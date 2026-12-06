@@ -4,7 +4,7 @@ Maintained by Peter Archibong (ArchibongHQ).
 
 ## What this is
 
-A daily agentic workflow that acquires every SportyBet Nigeria fixture,
+A daily agentic workflow that acquires every daily fixture,
 enriches it with cross-verified data SportyBet does not offer, evaluates
 every market family, books slip codes, and delivers a standalone HTML board
 at 06:00 WAT (Africa/Lagos).
