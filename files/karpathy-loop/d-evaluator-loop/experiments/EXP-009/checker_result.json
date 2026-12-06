@@ -1,0 +1,43 @@
+{
+ "checker": "independent re-run",
+ "evaluator_version": "evaluator-v1.0.0-2026-12-03",
+ "data_source": "db:/home/hatch/workspace/scratch/karpathy-loop-phase1-2026-12-03/goat_history.db[delivered-grades]",
+ "before": {
+  "n_decisive": 96,
+  "n_win": 68,
+  "n_loss": 28,
+  "logloss_model": 0.595985,
+  "logloss_market": 0.598242,
+  "brier_model": 0.199919,
+  "brier_market": 0.196696,
+  "brier_skill": -0.016388,
+  "claimed_edge": 0.01457,
+  "realised_edge": -0.08492,
+  "edge_gap": -0.09949,
+  "realised_edge_se": 0.044661,
+  "hit_rate": 0.708333
+ },
+ "after": {
+  "n_decisive": 96,
+  "n_win": 68,
+  "n_loss": 28,
+  "logloss_model": 0.629228,
+  "logloss_market": 0.598242,
+  "brier_model": 0.204648,
+  "brier_market": 0.196696,
+  "brier_skill": -0.040431,
+  "claimed_edge": 0.052559,
+  "realised_edge": -0.08492,
+  "edge_gap": -0.137479,
+  "realised_edge_se": 0.044661,
+  "hit_rate": 0.708333
+ },
+ "checks": {
+  "before_logloss_matches": true,
+  "after_logloss_matches": true,
+  "before_brier_matches": true,
+  "after_brier_matches": true,
+  "n_decisive_matches": true
+ },
+ "verdict": "CONFIRM"
+}

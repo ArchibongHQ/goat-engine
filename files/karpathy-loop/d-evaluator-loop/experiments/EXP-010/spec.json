@@ -1,0 +1,11 @@
+{
+ "id": "EXP-010",
+ "change": "Corner discount: subtract 0.04 from p for corners picks (R11 value)",
+ "why": "R11 already discounts corners ~4 points in confidence; applying the same discount to the scored probability tests whether the scored p carries the same bias.",
+ "expected": "Log-loss roughly unchanged (only 7 corners picks on 2 Dec).",
+ "transform": "corner_shift",
+ "params": {
+  "delta": -0.04
+ },
+ "mechanism": "Corners were 3W/4L on 2 Dec at middling odds; a 4-point cut slightly reduces the penalty on the 4 losses and slightly raises it on the 3 wins \u2014 near-neutral at this n."
+}

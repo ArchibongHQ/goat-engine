@@ -1,0 +1,998 @@
+#!/usr/bin/env python3
+"""Build the G.O.A.T. All-Fixtures HTML file (v1).
+
+One self-contained HTML file with every fixture acquired on the run date:
+a header (home v away, league, day, date, kickoff WAT, level, eventId)
+plus one "Fixture data" dropdown per fixture with four nested sections:
+(a) enriched stats, (b) odds comparison, (c) xG & missing info,
+(d) all markets & odds.
+
+Spec: ~/workspace/your_files/daily-oracle-plan/goat-fixtures-html-plan-2026-12-02.md
+as approved by Peter 2 Dec 2026 ~21:05 WAT, AS AMENDED ~21:06 WAT:
+SKIP OddsPapi and OddsPortal entirely. The odds-comparison section is
+MSport 1X2 trio ONLY -- there are no OddsPapi rows and no OddsPortal rows
+anywhere, not even "not sampled" rows for them.
+
+Decisions as approved (plan SS8):
+  D3 (a) MSport 1X2-only in v1.
+  D4 (a) Midday re-run yes -- NOTE ONLY: the midday refresh re-runs this
+         builder over the refreshed run folder and re-delivers the file
+         with late additions (same filename pattern, new dashboard
+         timestamp; never silently extend the morning file after
+         delivery). The midday path itself is NOT built here.
+  D5 (a) Goal Verifier label per fixture header, where a verdict exists.
+  D6 (a) Split at ~40 MB by time of day into two files; never truncate
+         markets silently. Implemented via --split-mb (default 40).
+  D7 (a) Accept live-download xG coverage (football-data.co.uk
+         current-season download; ~9% on a cup-heavy weekday).
+
+This is a DATA file, not a second board: no slip codes, no stakes, no
+booking data of any kind. codes.json / slips.json are never read.
+
+Rendering helpers are IMPORTED from build_report.py (esc, fmt_odds,
+_fmt_form, _fmt_h2h, _fmt_ou_rates, _fmt_top_scorers, _fmt_injuries,
+inventory_rows, time_block, kickoff_short, _table_row, _fmt_table_row,
+_fmt_goals_split, CSS) -- never re-implemented here. Import resolution
+searches, in order: this script's own directory, the run dir given on
+the command line, then the live files dir
+~/workspace/goals/daily-oracle-report-pipeline/files/. The directory
+that supplies build_report.py is put on sys.path first so its own
+`import slip_builder` resolves.
+
+Failure policy: a missing REQUIRED input file fails loudly with a named
+error and non-zero exit -- never silently produce a partial file. A
+missing per-fixture comparison entry is tolerated and rendered with its
+reason.
+
+Determinism: fixtures are sorted by (kickoff, eventId); the dashboard
+generation timestamp is the only wall-clock value and is fixed with
+--generated-at for byte-identical re-runs.
+
+Usage:
+  python3 build_fixtures_file.py --run-dir ~/workspace/daily-runs/2026-12-02 \\
+      --out all_fixtures_2026-12-02.html [--date 2026-12-02]
+      [--split-mb 40] [--generated-at "2026-12-02 06:00 WAT"]
+Defaults: --run-dir is the current directory; --out defaults to
+all_fixtures_<date>.html inside the run dir; --date defaults to the
+date of the first fixture's kickoff.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+WAT = timezone(timedelta(hours=1))  # Africa/Lagos has no DST; UTC+1 always.
+
+LIVE_FILES_DIR = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/files")
+
+NOT_AVAILABLE = "Not publicly available"
+
+# Standing "not publicly available" list (plan SS3c): no source has these.
+NPA_LIST = ["npxG", "PSxG", "set-piece xG", "lower-league injuries",
+            "PPDA", "field tilt"]
+
+# Split threshold default (D6 (a)): ~40 MB.
+DEFAULT_SPLIT_MB = 40.0
+
+
+# ------------------------------------------------------------------ imports
+def load_build_report(script_dir, run_dir):
+    """Import build_report.py, searching script dir, run dir, live dir.
+
+    Returns the loaded module. Raises RuntimeError naming every directory
+    searched if build_report.py is found in none of them.
+    """
+    candidates = []
+    for d in (script_dir, run_dir, LIVE_FILES_DIR):
+        if d:
+            d = os.path.abspath(d)
+            if d not in candidates:
+                candidates.append(d)
+    searched = []
+    for d in candidates:
+        path = os.path.join(d, "build_report.py")
+        searched.append(path)
+        if os.path.isfile(path):
+            # build_report.py does `import slip_builder` at module level,
+            # so its directory must be on sys.path before loading it.
+            if d not in sys.path:
+                sys.path.insert(0, d)
+            spec = importlib.util.spec_from_file_location(
+                "goat_build_report", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    raise RuntimeError(
+        "build_report.py not found in any of: " + ", ".join(searched))
+
+
+# ------------------------------------------------------------------- loading
+class MissingInputError(Exception):
+    """A required run-folder input file is absent or unreadable."""
+
+
+def required_inputs(run_dir, date):
+    """(relative path, absolute path) pairs for every input.
+
+    The two midday inputs (OPTIONAL_INPUTS) only exist after the 12:00
+    midday refresh; a 06:00 morning build proceeds without them.
+    """
+    rels = [
+        "events.json",
+        "fixtures.json",
+        "enrichment_v2.json",
+        "verdicts.json",
+        "msport_comparison.json",
+        "football_data.json",
+        os.path.join("football_data", "derived.json"),
+        os.path.join("midday", "news", "team_news.json"),
+        os.path.join("midday", "odds", "midday_odds.json"),
+        "consensus_%s.json" % date,
+    ]
+    return [(r, os.path.join(run_dir, r)) for r in rels]
+
+
+def load_json(path, rel):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        raise MissingInputError(
+            "Required input missing: %s (looked for %s)" % (rel, path))
+    except (json.JSONDecodeError, OSError, ValueError) as exc:
+        raise MissingInputError(
+            "Required input unreadable: %s (%s: %s)" % (rel, path, exc))
+
+
+OPTIONAL_INPUTS = frozenset([
+    os.path.join("midday", "news", "team_news.json"),
+    os.path.join("midday", "odds", "midday_odds.json"),
+    # FIX-FIRST-2 (red-team RT2): enrichment_v2.json is
+    # optional too. build_report.py already loads it
+    # fail-open; when the odds gate BLOCKS Stage 4 — or
+    # Stage 4 times out — no enrichment file exists, and
+    # the fixtures file must still build (with NPA rows),
+    # not abort with MissingInputError.
+    "enrichment_v2.json",
+])
+
+
+def load_inputs(run_dir, date):
+    """Load every input. Fails loudly on the first missing REQUIRED one.
+
+    consensus_<date>.json and midday/odds/midday_odds.json are verified
+    present and loaded, but their contents are NOT rendered: consensus is
+    a next-day scoring input (plan SS3b) and midday_odds carries booked-leg
+    live odds, which must never appear in this booking-free file.
+
+    The two midday inputs — and enrichment_v2.json — are OPTIONAL: the
+    midday inputs only exist after the 12:00 refresh, and enrichment
+    is absent when Stage 4 was gate-BLOCKED or timed out, so a 06:00
+    morning build must not fail on any of them. A missing optional
+    input defaults to {} — team_news then renders "No
+    team-news check for this fixture (top fixtures only at midday)" for
+    every fixture, and midday_odds is never rendered anyway. A midday
+    file that exists but is unreadable still fails loudly.
+    """
+    data = {}
+    for rel, path in required_inputs(run_dir, date):
+        if rel in OPTIONAL_INPUTS and not os.path.isfile(path):
+            data[rel] = {}
+        else:
+            data[rel] = load_json(path, rel)
+    return data
+
+
+# ------------------------------------------------------------------ helpers
+def _num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt2(x):
+    v = _num(x)
+    return ("%.2f" % v) if v is not None else None
+
+
+def _val(x, fmt=None):
+    """A value string, or NOT_AVAILABLE when the datum is absent."""
+    if x is None or x == "":
+        return NOT_AVAILABLE
+    if fmt:
+        try:
+            return fmt(x)
+        except (TypeError, ValueError):
+            return NOT_AVAILABLE
+    return str(x)
+
+
+def _rate_line(d):
+    """'for X / against Y (n=N, league mean Z)' from a non-goal rate dict."""
+    if not isinstance(d, dict):
+        return None
+    fa = _num(d.get("for_avg"))
+    aa = _num(d.get("against_avg"))
+    if fa is None and aa is None:
+        return None
+    n = d.get("for_n", d.get("against_n"))
+    lm = _num(d.get("league_mean_prior"))
+    s = "for %.1f / against %.1f" % (
+        fa if fa is not None else float("nan"),
+        aa if aa is not None else float("nan"))
+    s = s.replace("nan", NOT_AVAILABLE)
+    if n is not None:
+        s += " (n=%s" % n
+        if lm is not None:
+            s += ", league mean %.2f" % lm
+        s += ")"
+    elif lm is not None:
+        s += " (league mean %.2f)" % lm
+    return s
+
+
+def _strip_urls(text):
+    """Remove http(s) URLs from free text so the file stays link-free."""
+    import re
+    return re.sub(r"https?://\S+", "[link removed]", text)
+
+
+def _day_name(ko):
+    try:
+        return datetime.strptime(ko[:10], "%Y-%m-%d").strftime("%A")
+    except (ValueError, TypeError):
+        return "Unknown day"
+
+
+def _ko_sort_key(fx):
+    return (fx.get("ko") or "", fx.get("eventId") or "")
+
+
+# ------------------------------------------------------------- stats section
+def stats_rows(br, event, enrich, team_news_entry):
+    """(Metric, Value) rows for section (a). Never an empty value."""
+    esc = br.esc
+    rows = []
+
+    def add(metric, value):
+        rows.append((metric, value if value else NOT_AVAILABLE))
+
+    st = (event or {}).get("stats") or {}
+    ext = (event or {}).get("external") or {}
+    enr = enrich or {}
+    enr_inner = enr.get("enrichment") or {}
+    ids = st.get("ids") or {}
+    home_uid = ids.get("home_uid")
+    away_uid = ids.get("away_uid")
+    home = (event or {}).get("home") or (enr.get("home") if enr else None) or ""
+    away = (event or {}).get("away") or (enr.get("away") if enr else None) or ""
+
+    # Venue
+    venue = None
+    stadium = st.get("stadium") or {}
+    if stadium.get("name"):
+        venue = stadium["name"]
+        if stadium.get("city"):
+            venue += ", %s" % stadium["city"]
+        if stadium.get("country"):
+            venue += ", %s" % stadium["country"]
+        if stadium.get("capacity"):
+            venue += " (capacity %s)" % stadium["capacity"]
+    if not venue:
+        mc = enr_inner.get("match_context") or {}
+        v = (mc.get("venue") or {}).get("value")
+        if v:
+            venue = str(v)
+    add("Venue", venue)
+
+    # League table + goals split (reused helpers, gismo season tables)
+    for side, uid, name in (("Home", home_uid, home), ("Away", away_uid, away)):
+        row = br._table_row(event, uid) if event else None
+        add("League table — %s (%s)" % (side, name),
+            br._fmt_table_row(row) if row is not None else None)
+        add("Goals home/away split — %s" % side,
+            br._fmt_goals_split(row, side == "Home") if row is not None else None)
+
+    # Form (reused helper, gismo match form)
+    for side, key in (("Home", "home"), ("Away", "away")):
+        add("Last-5 form — %s" % side,
+            br._fmt_form(event, key) if event else None)
+
+    # Head-to-head (reused helper)
+    add("Head-to-head",
+        br._fmt_h2h(event, home_uid, away_uid) if event else None)
+
+    # Over/Under rates (reused helper)
+    for side, uid in (("Home", home_uid), ("Away", away_uid)):
+        s, n = br._fmt_ou_rates(event, uid) if event else (None, None)
+        add("Over/Under rates — %s" % side,
+            ("%s (%s)" % (s, n)) if s and n else s)
+
+    # Match performance summary (enrichment; summaries only)
+    mp = enr_inner.get("match_performance") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        perf = mp.get(key) or {}
+        parts = []
+        for label, field in (("PPG", "ppg"), ("position", "league_position"),
+                             ("points", "points"), ("Over 2.5", "over25_pct"),
+                             ("Over 1.5", "over15_pct"),
+                             ("clean sheets", "clean_sheet_pct"),
+                             ("rest days", "rest_days")):
+            cell = perf.get(field) or {}
+            v = cell.get("value") if isinstance(cell, dict) else None
+            if v is not None:
+                if field in ("over25_pct", "over15_pct", "clean_sheet_pct"):
+                    parts.append("%s %.1f%%" % (label, float(v)))
+                elif field == "rest_days":
+                    parts.append("%s %.1f" % (label, float(v)))
+                elif field == "ppg":
+                    parts.append("PPG %.2f" % float(v))
+                else:
+                    parts.append("%s %s" % (label, v))
+        add("Season performance — %s" % side,
+            " · ".join(parts) if parts else None)
+
+    # Non-goal rates: corners / shots / halves are summaries, never raw
+    # per-match arrays (plan SS3a -- the main size saving).
+    ngr = enr.get("non_goal_rates") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        sd = ngr.get(key) or {}
+        for label, field in (("Corners", "corners"),
+                             ("Shots on target", "shots_on_target"),
+                             ("Shots off target", "shots_off_target"),
+                             ("Shots blocked", "shots_blocked"),
+                             ("Goal attempts", "goal_attempts"),
+                             ("Fouls", "fouls"),
+                             ("Possession %", "possession")):
+            line = _rate_line(sd.get(field))
+            if field == "possession" and line is None:
+                # FIX3 Fix 4 (5 Dec 2026): the last-5 possession row was NPA
+                # on 725/727 fixtures, yet enrichment.tactical holds a
+                # Verified SEASON-average possession for 328 cells (Villa
+                # 51.15, Rayo 51.85). Keep the last-5 row as NPA and add
+                # the season average as its OWN row — labelled as a season
+                # average, never as last-5, so the reader can tell which
+                # basis the number has.
+                add("%s — %s (last 5)" % (label, side), None)
+                tac = (enr_inner.get("tactical") or {}).get(key) or {}
+                cell = tac.get("possession_pct") or {}
+                pv = _num(cell.get("value")) if isinstance(cell, dict) else None
+                if pv is not None:
+                    add(f"Possession % — {side} (season average)",
+                        "%.1f%% (season average — %s; retrieved %s; "
+                        "last-5 possession not acquired)"
+                        % (pv, cell.get("source") or
+                           "sportradar gismo stats_season_uniqueteamstats",
+                           cell.get("retrieved_at") or "—"))
+                continue
+            add("%s — %s (last 5)" % (label, side), line)
+        n = sd.get("matches_with_data", sd.get("matches_considered"))
+        if n is not None:
+            add("Non-goal rates basis — %s" % side,
+                "%s of %s last-5 matches with data"
+                % (n, sd.get("matches_considered", n)))
+
+    # Halves splits (enrichment goal_timing_halves)
+    gth = enr.get("goal_timing_halves") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        hd = gth.get(key) or {}
+        if hd and _num(hd.get("avg_1h_goals_for")) is not None:
+            add("Halves splits — %s" % side,
+                "1H goals for %.2f / against %.2f · 2H goals for %.2f / "
+                "against %.2f (%s matches)"
+                % (hd["avg_1h_goals_for"], hd["avg_1h_goals_against"],
+                   hd["avg_2h_goals_for"], hd["avg_2h_goals_against"],
+                   hd.get("matches", "?")))
+        else:
+            add("Halves splits — %s" % side, None)
+
+    # Top scorers / injuries (reused helpers, gismo). The injuries helper
+    # takes the fixture's team uids so it can filter the league-wide
+    # season list to these two clubs (FIX3 Fix 4: unfiltered it listed
+    # other clubs' players on 163 fixtures).
+    add("Top scorers (league)",
+        br._fmt_top_scorers(event) if event else None)
+    add("Injuries / suspensions (gismo)",
+        br._fmt_injuries(event, home_uid, away_uid) if event else None)
+
+    # Injuries from enrichment squad availability (names, capped at 5)
+    sa = enr_inner.get("squad_availability") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        sd = sa.get(key) or {}
+        cell = sd.get("confirmed_injuries_gismo") or {}
+        val = cell.get("value") if isinstance(cell, dict) else None
+        if isinstance(val, list) and val:
+            names = []
+            for p in val[:5]:
+                if isinstance(p, dict):
+                    nm = p.get("player") or "?"
+                    stt = p.get("status") or ""
+                    names.append("%s (%s)" % (nm, stt) if stt else nm)
+            txt = "; ".join(names)
+            if len(val) > 5:
+                txt += " (+%d more)" % (len(val) - 5)
+            add("Confirmed injuries — %s" % side, txt)
+        elif isinstance(cell, dict) and cell.get("status") == NOT_AVAILABLE:
+            add("Confirmed injuries — %s" % side, None)
+        else:
+            add("Confirmed injuries — %s" % side, None)
+
+    # Elo (enrichment, falls back to event external)
+    elo = enr_inner.get("elo") or {}
+    ext_elo = ext.get("elo") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        cell = elo.get(key) or {}
+        v = cell.get("value") if isinstance(cell, dict) else None
+        if v is None:
+            e2 = ext_elo.get(key) or {}
+            v = e2.get("elo")
+            rank = e2.get("rank")
+            add("Elo rating — %s" % side,
+                ("Elo %s" % v + (" · rank %s" % rank if rank else ""))
+                if v is not None else None)
+        else:
+            add("Elo rating — %s" % side, "Elo %s" % v)
+
+    # Weather at kickoff (Open-Meteo via event external)
+    w = ext.get("weather") or {}
+    wv = w.get("value") or {}
+    wval = None
+    if _num(wv.get("temperature_c")) is not None:
+        wval = ("%.1f°C · precipitation %s mm · wind %s km/h"
+                % (wv["temperature_c"], wv.get("precipitation_mm", "?"),
+                   wv.get("wind_speed_kmh", wv.get("wind_speed", "?"))))
+        if wv.get("venue"):
+            wval = "%s — %s" % (wv["venue"], wval)
+    add("Weather at kickoff", wval)
+
+    # Team news (midday check; 26 fixtures only on 2 Dec)
+    if team_news_entry:
+        findings = _strip_urls(team_news_entry.get("findings") or "")
+        legs = team_news_entry.get("leg_verdicts") or []
+        leg_txt = "; ".join(
+            "%s %s: %s" % (l.get("market", "?"), l.get("outcome", "?"),
+                           l.get("verdict", "?"))
+            for l in legs if isinstance(l, dict)) or "none recorded"
+        add("Team news (midday check %s)"
+            % (team_news_entry.get("checked_at") or "12:00–12:25 WAT"),
+            "%s — Leg verdicts: %s" % (findings, leg_txt)
+            if findings else "Leg verdicts: %s" % leg_txt)
+    else:
+        add("Team news",
+            "No team-news check for this fixture "
+            "(top fixtures only at midday)")
+
+    # Referee (enrichment; usually not publicly available)
+    ref = enr_inner.get("referee") or {}
+    rcell = ref.get("referee") or {}
+    if isinstance(rcell, dict) and rcell.get("value"):
+        add("Referee", str(rcell["value"]))
+    else:
+        add("Referee", None)
+
+    # FIX3 Fix 5 + livescore rows (5 Dec 2026): fields distilled into
+    # enrichment but previously never rendered. The row builders live in
+    # build_report.py so both HTML files render the same rows; this file's
+    # rows are (metric, value) pairs only, so each row's source +
+    # retrieval timestamp rides inside the value string. A genuinely
+    # absent field renders NPA, never blank. Fail-open: a bad value in
+    # one fixture's packet must never crash the whole build.
+    try:
+        extra = (list(br._enrichment_rows(enrich, event))
+                 + list(br._livescore_rows(enrich, event)))
+    except Exception:
+        extra = []
+    for metric, value, source, ts, present in extra:
+        if present and value:
+            add(metric, "%s (source: %s; retrieved %s)" % (value, source, ts))
+        else:
+            add(metric, None)
+
+    return [(m, esc(v)) for m, v in rows]
+
+
+# ------------------------------------------------------------- odds section
+def msport_row(br, msport_entry):
+    """MSport 1X2 trio + margin ONLY (amended spec). Returns HTML text."""
+    esc = br.esc
+    if not msport_entry:
+        return ("MSport: no comparison entry for this fixture — "
+                "no price, not evidence of anything.")
+    trio = msport_entry.get("msport_1x2") or {}
+    if not trio or _num(trio.get("Home")) is None:
+        note = msport_entry.get("note") or ""
+        return ("MSport: no price — fixture not listed, or 0 markets at "
+                "retrieval" + (" (%s)" % esc(note) if note else "") + ".")
+    try:
+        parts = []
+        inv_sum = 0.0
+        for k in ("Home", "Draw", "Away"):
+            o = float(trio[k])
+            inv_sum += 1.0 / o
+            parts.append("%s @ %s" % (k, br.fmt_odds(o)))
+        margin = (inv_sum - 1.0) * 100.0
+        return ("MSport 1X2: %s · overround %.1f%%"
+                % (" · ".join(parts), margin))
+    except (TypeError, ValueError, KeyError):
+        return ("MSport: no price — fixture not listed, or 0 markets at "
+                "retrieval.")
+
+
+# ---------------------------------------------------------------- xG section
+def xg_rows(br, event, fd_block, derived, fotmob_count):
+    """Rows for section (c). Never substitutes a league average for a team
+    figure; never invents. Returns a list of (label, html) rows."""
+    esc = br.esc
+    rows = []
+
+    if fd_block and fd_block.get("covered"):
+        xg = fd_block.get("xg") or {}
+        teams = fd_block.get("teams") or {}
+        home_rates = (teams.get("home") or {}).get("season_rates") or {}
+        away_rates = (teams.get("away") or {}).get("season_rates") or {}
+        # Venue-appropriate: home team at home, away team away.
+        hf = _fmt2(xg.get("home_season_xg_for"))
+        ha = _fmt2(xg.get("home_season_xg_against"))
+        af = _fmt2(xg.get("away_season_xg_for"))
+        aa = _fmt2(xg.get("away_season_xg_against"))
+        hm = home_rates.get("matches_home")
+        am = away_rates.get("matches_away")
+        lah = _fmt2(xg.get("league_avg_home_xg"))
+        laa = _fmt2(xg.get("league_avg_away_xg"))
+        # League-average context: block first, derived.json as fallback.
+        if lah is None or laa is None:
+            lg = _league_avg_xg(derived, fd_block.get("division"))
+            if lah is None:
+                lah = lg[0]
+            if laa is None:
+                laa = lg[1]
+        home = (event or {}).get("home") or "Home"
+        away = (event or {}).get("away") or "Away"
+        rows.append(("xG — %s (home)" % home,
+                     "xG for %s / against %s — %s home games"
+                     % (hf or NOT_AVAILABLE, ha or NOT_AVAILABLE,
+                        hm if hm is not None else "?")))
+        rows.append(("xG — %s (away)" % away,
+                     "xG for %s / against %s — %s away games"
+                     % (af or NOT_AVAILABLE, aa or NOT_AVAILABLE,
+                        am if am is not None else "?")))
+        rows.append(("League average xG (context only)",
+                     "home %.2f / away %.2f per game — context only, never "
+                     "substituted for a team figure"
+                     % (float(lah), float(laa)))
+                    if lah is not None and laa is not None
+                    else ("League average xG (context only)",
+                          NOT_AVAILABLE))
+        rows.append(("Provenance",
+                     "Season-to-date xG, football-data.co.uk, %s, data "
+                     "through %s; %s matches per team"
+                     % (esc(fd_block.get("division_label") or
+                            fd_block.get("division") or "?"),
+                        esc(fd_block.get("data_through") or "?"),
+                        home_rates.get("matches", "?"))))
+        if fd_block.get("stale"):
+            rows.append(("Stale warning",
+                         "This division is flagged stale in the "
+                         "football-data download — treat the xG figures "
+                         "with caution."))
+    elif fd_block:
+        reason = fd_block.get("reason") or fd_block.get("note") or \
+            "league not covered by football-data"
+        rows.append(("xG", "xG not available — %s" % esc(reason)))
+    else:
+        rows.append(("xG",
+                     "xG not available — no football-data block for this "
+                     "fixture (no acquisition record)."))
+
+    rows.append(("FotMob xG",
+                 "Not presented as a live xG source — FotMob xG returned "
+                 "values for %d fixture(s) on this run; see football-data "
+                 "xG above where covered." % fotmob_count))
+    rows.append(("Not publicly available (no source has these)",
+                 ", ".join(NPA_LIST) + " — recorded as such, never invented."))
+    return rows
+
+
+def _league_avg_xg(derived, division):
+    """(home, away) league-average xG from derived.json, or (None, None)."""
+    try:
+        leagues = (derived or {}).get("leagues") or {}
+        lg = leagues.get(division) or {}
+        return (_fmt2(lg.get("avg_home_xg")), _fmt2(lg.get("avg_away_xg")))
+    except Exception:
+        return (None, None)
+
+
+# ----------------------------------------------------------- markets section
+def markets_html(br, event, verdict):
+    """Full inventory from events.json odds.markets, grouped by market
+    group, each market one row with all outcomes inline. Never truncated.
+    Reuses build_report.inventory_rows; grouping is derived from the same
+    market order the helper iterates."""
+    esc = br.esc
+    markets = ((event or {}).get("odds") or {}).get("markets") or []
+    inv = br.inventory_rows(event or {}, verdict or {})
+    # inventory_rows iterates `markets` in order, skipping non-dicts.
+    groups = []
+    idx = 0
+    for m in markets:
+        if not isinstance(m, dict):
+            continue
+        groups.append(m.get("group") or "Other")
+        idx += 1
+    if len(groups) != len(inv):
+        # Defensive: never silently drop a row; fall back to flat listing.
+        groups = ["Other"] * len(inv)
+    parts = ["<p class='meta'>%d markets offered on SportyBet Nigeria. "
+             "Every market with every outcome @ odds — never truncated.</p>"
+             % len(inv)]
+    cur = None
+    for (name, spec, oc, selected), grp in zip(inv, groups):
+        if grp != cur:
+            if cur is not None:
+                parts.append("</table>")
+            cur = grp
+            parts.append("<h4>%s</h4>" % esc(grp))
+            parts.append("<table><tr><th>Market</th><th>Line</th>"
+                         "<th>Outcomes &amp; odds</th></tr>")
+        cls = " class='sel'" if selected else ""
+        parts.append("<tr%s><td>%s</td><td>%s</td><td class='num'>%s</td></tr>"
+                     % (cls, esc(name), esc(spec) if spec else "—",
+                        esc(oc) if oc else "—"))
+    if cur is not None:
+        parts.append("</table>")
+    if not inv:
+        parts.append("<p>Acquisition record unavailable — no market "
+                     "inventory for this fixture.</p>")
+    return "".join(parts), len(inv), sum(
+        len(m.get("outcomes") or []) for m in markets
+        if isinstance(m, dict))
+
+
+# ------------------------------------------------------------ fixture block
+def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
+                  fd_block, derived, team_news_entry, fotmob_count):
+    """One fixture block: header + selection line + GV label + dropdown."""
+    esc = br.esc
+    eid = fx["eventId"]
+    home = fx.get("home") or (event or {}).get("home") or "?"
+    away = fx.get("away") or (event or {}).get("away") or "?"
+    league = fx.get("league") or (event or {}).get("league") or "?"
+    ko = fx.get("ko") or (event or {}).get("kickoff_wat") or ""
+    day = _day_name(ko)
+    date = ko[:10] if len(ko) >= 10 else "?"
+    kickoff = ko[11:16] if len(ko) >= 16 else ko
+    level = (verdict or {}).get("level") or "Level not recorded"
+    hour = None
+    try:
+        hour = int(ko[11:13])
+    except (ValueError, TypeError):
+        hour = None
+    tlabel = br.time_block(hour)[1] if hour is not None else ""
+
+    # Selection line + Goal Verifier label (D5 (a)).
+    if verdict:
+        sel = ("Selection: %s %s%s @ %s · confidence %s%% · value edge %s"
+               % (verdict.get("market") or "?",
+                  verdict.get("outcome") or "",
+                  (" (%s)" % verdict["specifier"])
+                  if verdict.get("specifier") else "",
+                  br.fmt_odds(verdict.get("odds")),
+                  _fmt2(verdict.get("confidence")) or "?",
+                  br.fmt_edge(verdict.get("value_edge"))))
+        rationale = verdict.get("rationale") or ""
+        if rationale:
+            sel += " — " + _strip_urls(str(rationale))
+        gv_label = verdict.get("verifier_label")
+        gv = verdict.get("goal_verifier") or {}
+        if gv_label:
+            gv_txt = str(gv_label)
+        elif isinstance(gv, dict) and gv.get("action"):
+            gv_txt = "Goal Verifier: %s" % gv["action"]
+        else:
+            gv_txt = "Goal Verifier: not run"
+    else:
+        sel = ("No selection — no verdict issued for this fixture.")
+        gv_txt = ""
+
+    head = ["<section class='card' id='%s'>" % esc(eid),
+            "<div class='fixture-head'><span class='teams'>%d. %s v %s"
+            "</span>" % (n, esc(home), esc(away))]
+    if verdict:
+        head.append("<span class='badge pick'>Selection</span>")
+    else:
+        head.append("<span class='badge nobet'>No selection</span>")
+    head.append("</div>")
+    head.append("<div class='meta'>%s · %s, %s · Kickoff %s WAT%s · %s · "
+                "%s</div>"
+                % (esc(league), esc(day), esc(date), esc(kickoff),
+                   (" · " + esc(tlabel)) if tlabel else "",
+                   esc(level), esc(eid)))
+    if gv_txt:
+        head.append("<div class='meta'>%s</div>" % esc(gv_txt))
+    head.append("<p>%s</p>" % esc(sel))
+
+    if event is None:
+        head.append("<p><b>Acquisition record unavailable</b> — this "
+                    "fixture is in fixtures.json but has no record in "
+                    "events.json, so no SportyBet stats or market "
+                    "inventory exist for it.</p>")
+
+    # Four nested sub-sections inside one parent dropdown.
+    srows = stats_rows(br, event, enrich, team_news_entry) \
+        if event is not None or enrich else None
+    if srows is None:
+        srows = [("Enriched stats",
+                  "Acquisition record unavailable — no stats for this "
+                  "fixture.")]
+    stats_html = ("<table><tr><th>Metric</th><th>Value</th></tr>"
+                  + "".join("<tr><td>%s</td><td>%s</td></tr>" % (m, v)
+                            for m, v in srows)
+                  + "</table>")
+    odds_html = "<p>%s</p>" % esc(msport_row(br, msport_entry))
+    xrows = xg_rows(br, event, fd_block, derived, fotmob_count)
+    xg_html = ("<table><tr><th>Metric</th><th>Value</th></tr>"
+               + "".join("<tr><td>%s</td><td>%s</td></tr>" % (m, v)
+                         for m, v in xrows)
+               + "</table>")
+    if event is None:
+        m_html, n_markets, n_outcomes = (
+            "<p>Acquisition record unavailable — no market inventory for "
+            "this fixture.</p>", 0, 0)
+    else:
+        m_html, n_markets, n_outcomes = markets_html(br, event, verdict)
+
+    head.append(
+        "<details><summary>Fixture data</summary>"
+        "<details><summary>(a) Enriched stats</summary>%s</details>"
+        "<details><summary>(b) Odds comparison — MSport 1X2 only</summary>"
+        "%s</details>"
+        "<details><summary>(c) xG &amp; missing info</summary>%s</details>"
+        "<details><summary>(d) All markets &amp; odds (%d markets)</summary>"
+        "%s</details>"
+        "</details></section>"
+        % (stats_html, odds_html, xg_html, n_markets, m_html))
+    return "".join(head), n_markets, n_outcomes
+
+
+# ------------------------------------------------------------------- render
+def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
+    """Render the full document for a fixture list. Returns (html, stats)."""
+    esc = br.esc
+    blocks = []
+    n_verdict = 0
+    n_msport = 0
+    n_xg = 0
+    n_markets = 0
+    n_outcomes = 0
+    for i, fx in enumerate(fixtures, 1):
+        eid = fx["eventId"]
+        event = ctx["events"].get(eid)
+        verdict = ctx["verdicts"].get(eid)
+        blk, nm, no = fixture_block(
+            br, i, fx, event, verdict, ctx["enrich"].get(eid),
+            ctx["msport"].get(eid),
+            ctx["fd_blocks"].get(eid), ctx["derived"],
+            ctx["team_news"].get(eid), ctx["fotmob_count"])
+        blocks.append(blk)
+        if verdict:
+            n_verdict += 1
+        ms = ctx["msport"].get(eid) or {}
+        if (ms.get("msport_1x2") or {}).get("Home") is not None:
+            n_msport += 1
+        fb = ctx["fd_blocks"].get(eid) or {}
+        if fb.get("covered"):
+            n_xg += 1
+        n_markets += nm
+        n_outcomes += no
+    stats = {
+        "fixtures": len(fixtures),
+        "with_verdict": n_verdict,
+        "without_verdict": len(fixtures) - n_verdict,
+        "msport_priced": n_msport,
+        "xg_covered": n_xg,
+        "markets": n_markets,
+        "outcomes": n_outcomes,
+    }
+    dash = (
+        "<div class='card'><h2>Coverage dashboard — %s%s</h2>"
+        "<table>"
+        "<tr><td>Fixtures</td><td>%d</td></tr>"
+        "<tr><td>With a verdict (selection)</td><td>%d</td></tr>"
+        "<tr><td>Without a verdict</td><td>%d</td></tr>"
+        "<tr><td>MSport 1X2 priced</td><td>%d</td></tr>"
+        "<tr><td>Football-data xG covered</td><td>%d</td></tr>"
+        "<tr><td>Markets rendered</td><td>%d</td></tr>"
+        "<tr><td>Outcomes rendered</td><td>%d</td></tr>"
+        "<tr><td>Generated</td><td>%s</td></tr>"
+        "</table>"
+        "<p class='sub'>Data file — no booking data of any kind. "
+        "Selections (where shown) are the board's verdicts; the "
+        "board report carries the booking details. Odds comparison is "
+        "MSport 1X2 only. xG is football-data.co.uk season xG where "
+        "covered; "
+        "FotMob xG is not presented as a live source.</p></div>"
+        % (esc(date), esc(title_suffix), stats["fixtures"],
+           stats["with_verdict"], stats["without_verdict"],
+           stats["msport_priced"], stats["xg_covered"], stats["markets"],
+           stats["outcomes"], esc(generated_at)))
+    doc = ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+           "<title>G.O.A.T. — All fixtures %s%s</title><style>%s</style>"
+           "</head><body><main>"
+           "<h1>G.O.A.T. — All fixtures, %s%s</h1>"
+           "<p class='sub'>Every fixture acquired on %s, in kickoff order, "
+           "with its enriched stats, odds comparison, xG &amp; missing "
+           "info, and full market inventory. %d fixtures.</p>"
+           "%s%s"
+           "</main></body></html>"
+           % (esc(date), esc(title_suffix), br.CSS, esc(date),
+              esc(title_suffix), esc(date), stats["fixtures"], dash,
+              "".join(blocks)))
+    return doc, stats
+
+
+def split_parts(fixtures):
+    """D6 (a): split by time of day. Morning (< 12:00 WAT) vs the rest;
+    if either side is empty, split the kickoff-ordered list at its
+    midpoint so both parts are non-empty."""
+    morning_ids = set()
+    morning = []
+    for f in fixtures:
+        h = _hour(f)
+        if h is not None and h < 12:
+            morning.append(f)
+            morning_ids.add(f.get("eventId"))
+    rest = [f for f in fixtures if f.get("eventId") not in morning_ids]
+    if morning and rest:
+        return [("morning", morning), ("afternoon/evening", rest)]
+    mid = len(fixtures) // 2
+    return [("part 1", fixtures[:mid]), ("part 2", fixtures[mid:])]
+
+
+def _hour(fx):
+    try:
+        return int((fx.get("ko") or "")[11:13])
+    except (ValueError, TypeError):
+        return None
+
+
+# --------------------------------------------------------------------- main
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Build the G.O.A.T. All-Fixtures HTML file (v1).")
+    ap.add_argument("--run-dir", default=".",
+                    help="Run folder holding the input JSON files.")
+    ap.add_argument("--out", default=None,
+                    help="Output HTML path. Default: "
+                         "all_fixtures_<date>.html in the run dir.")
+    ap.add_argument("--date", default=None,
+                    help="Run date (YYYY-MM-DD). Default: date of the "
+                         "first fixture's kickoff.")
+    ap.add_argument("--split-mb", type=float, default=DEFAULT_SPLIT_MB,
+                    help="Split into two time-of-day files if the output "
+                         "would exceed this many MB (D6 (a), default 40).")
+    ap.add_argument("--generated-at", default=None,
+                    help="Dashboard generation timestamp (WAT). Default: "
+                         "now. Pass a fixed value for byte-identical "
+                         "re-runs.")
+    args = ap.parse_args(argv)
+
+    run_dir = os.path.abspath(args.run_dir)
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    try:
+        br = load_build_report(script_dir, run_dir)
+    except RuntimeError as exc:
+        print("ERROR: %s" % exc, file=sys.stderr)
+        return 2
+
+    # Date first (needed for the consensus_<date>.json required input).
+    fixtures_raw = load_json(os.path.join(run_dir, "fixtures.json"),
+                             "fixtures.json") \
+        if os.path.isfile(os.path.join(run_dir, "fixtures.json")) else None
+    if fixtures_raw is None:
+        print("ERROR: Required input missing: fixtures.json (looked for %s)"
+              % os.path.join(run_dir, "fixtures.json"), file=sys.stderr)
+        return 2
+    if not isinstance(fixtures_raw, list) or not fixtures_raw:
+        print("ERROR: fixtures.json is empty or not a list — nothing to "
+              "render.", file=sys.stderr)
+        return 2
+    date = args.date or (fixtures_raw[0].get("ko") or "")[:10]
+    if not date:
+        print("ERROR: cannot determine the run date (no --date and no "
+              "kickoff on the first fixture).", file=sys.stderr)
+        return 2
+
+    try:
+        data = load_inputs(run_dir, date)
+    except MissingInputError as exc:
+        print("ERROR: %s" % exc, file=sys.stderr)
+        return 2
+
+    fixtures = sorted(fixtures_raw, key=_ko_sort_key)
+    events = data["events.json"]
+    events_by_id = {e["eventId"]: e for e in events
+                    if isinstance(e, dict) and e.get("eventId")}
+    verdicts_raw = data["verdicts.json"]
+    verdicts_list = verdicts_raw.get("verdicts") \
+        if isinstance(verdicts_raw, dict) else verdicts_raw
+    verdicts_by_id = {v["eventId"]: v for v in (verdicts_list or [])
+                      if isinstance(v, dict) and v.get("eventId")}
+    enrich = data["enrichment_v2.json"]
+    if not isinstance(enrich, dict):
+        enrich = {}
+    msport = data["msport_comparison.json"]
+    if not isinstance(msport, dict):
+        msport = {}
+    fd = data["football_data.json"]
+    fd_blocks = (fd or {}).get("blocks") or {}
+    derived = data[os.path.join("football_data", "derived.json")]
+    team_news_raw = data[os.path.join("midday", "news", "team_news.json")]
+    team_news = {}
+    for entry in (team_news_raw or {}).get("fixtures") or []:
+        if isinstance(entry, dict) and entry.get("eventId"):
+            e2 = dict(entry)
+            e2["checked_at"] = team_news_raw.get("checked_at_wat")
+            team_news[entry["eventId"]] = e2
+    # FotMob xG count (data-driven; FotMob is NOT presented as a live
+    # source -- plan SS3c).
+    fotmob_count = 0
+    for e in events:
+        fm = (e.get("external") or {}).get("fotmob") or {}
+        if (fm.get("xg_home") or {}).get("xg") is not None or \
+           (fm.get("xg_away") or {}).get("xg") is not None:
+            fotmob_count += 1
+
+    ctx = {"events": events_by_id, "verdicts": verdicts_by_id,
+           "enrich": enrich, "msport": msport, "fd_blocks": fd_blocks,
+           "derived": derived, "team_news": team_news,
+           "fotmob_count": fotmob_count}
+
+    generated_at = args.generated_at or datetime.now(WAT).strftime(
+        "%Y-%m-%d %H:%M WAT")
+
+    out = args.out
+    if out is None:
+        out = os.path.join(run_dir, "all_fixtures_%s.html" % date)
+    out = os.path.abspath(out)
+
+    doc, stats = render(br, fixtures, ctx, date, generated_at)
+    size_mb = len(doc.encode("utf-8")) / 1024 / 1024
+    written = []
+    if size_mb > args.split_mb:
+        # D6 (a): split by time of day into two files, never truncate.
+        parts = split_parts(fixtures)
+        stem, ext = os.path.splitext(out)
+        for i, (label, part) in enumerate(parts, 1):
+            pdoc, pstats = render(br, part, ctx, date, generated_at,
+                                  title_suffix=" — %s" % label)
+            pout = "%s_part%d%s" % (stem, i, ext)
+            with open(pout, "w", encoding="utf-8") as f:
+                f.write(pdoc)
+            written.append(pout)
+            print("Wrote %s: %.2f MB (%d fixtures, %s)"
+                  % (pout, len(pdoc.encode("utf-8")) / 1024 / 1024,
+                     pstats["fixtures"], label))
+        print("Split at %.1f MB (full file would be %.2f MB); "
+              "no markets truncated." % (args.split_mb, size_mb))
+    else:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(doc)
+        written.append(out)
+        print("Wrote %s: %.2f MB" % (out, size_mb))
+    print("Fixtures rendered: %d (with verdict %d, without %d)"
+          % (stats["fixtures"], stats["with_verdict"],
+             stats["without_verdict"]))
+    print("MSport priced: %d · xG covered: %d · markets: %d · outcomes: %d"
+          % (stats["msport_priced"], stats["xg_covered"], stats["markets"],
+             stats["outcomes"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,2434 @@
+# G.O.A.T. findings register
+
+**Seeded:** 1 Dec 2026 (ORACLE import item 3) · **Owner:** coordinator (Peter decides fixes) ·
+**Location (planned):** plan §16A, adjacent to §16 (run checklist) — see `evidence_item3.md` for the exact proposed section text ·
+**Machine-readable shape:** each entry is a `### F-NNN` block with the nine fields below; `acceptance.py --register` parses this file and rejects entries without evidence.
+
+## Rules (binding)
+
+1. **Every new finding gets an id** (`F-NNN`, next free number) the moment it is found — before any fix is discussed.
+2. **Every finding has evidence anchored to file:line, probe output, or a command** — a claim without evidence is not a finding. It is a hunch; write it in the run log, not here.
+3. **A fix is not "done" until its evidence doc exists** — the evidence doc (see `evidence_convention.md`) records the exact commands run and the raw output pasted, not summarised. No evidence doc, no ship.
+4. **Status lifecycle:** `open` → `fixed` (fix landed) → `verified` (an independent re-check after the fix confirmed the hole closed). A fix never marks itself verified.
+5. **Severity:** CRITICAL = the gate can pass a bad board/booking or lose a live code. HIGH = a real correctness hole. MEDIUM = an assurance or hygiene hole that weakens a check. LOW = a minor hole or wording defect.
+6. **Claims about what exists on disk need an `ls`, not a citation** — the import-proposal review (F-057, F-060) caught two false "already exists" claims that a directory listing would have prevented.
+7. **Never tune a test to match a bug.** If a fix changes behaviour, the test changes because the behaviour was wrong and the evidence doc says why — the golden-master warning (F-063).
+8. **Line numbers cite the pre-fix file** as named in the source review, unless the entry says otherwise. The 1 Dec gate scripts were rewritten in the fix rounds; a pre-fix line number will not match the current file.
+
+## Counts at seeding
+
+| Severity | Count |
+|---|---|
+| CRITICAL | 22 |
+| HIGH | 14 |
+| MEDIUM | 19 |
+| LOW | 12 |
+| LOW/MEDIUM | 3 |
+| **Total** | **70** |
+
+| Status | Count |
+| open | 12 |
+| fixed | 12 |
+| verified | 46 |
+| **Total** | **70** |
+
+**Sources seeded from:** the Gstack /review of the 1 Dec gate code (`gstack_review_report_2026-12-01.md`, 45 findings — the report's "46" is a counting slip by one; 45 is the correct count), the focused follow-up review (`fix_review_report_2026-12-01.md`, 11 findings), and the import-proposal review (`oracle_import_proposal_review_2026-12-01.md`, 13 findings: 4 HIGH + 4 MEDIUM + 5 LOW). The 45 Gstack findings were verified closed by the focused review's spot-checks; the item-3 builder did **not** re-probe each one — their status rests on that review, as each entry's Verifier field says. The 11 focused-review findings were fixed in the follow-up round the same afternoon; their Verifier field records the 152-test suite run, not a second independent review. F-070 was added after seeding on the coordinator's instruction (1 Dec 2026, same day): the "22 divisions" claim vs the verified 21.
+
+---
+
+## Entries
+
+### F-001 — is_srl() is case-sensitive, SRL guard evadable by spelling
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §A1
+- Claim: The SRL guard matches 'SRL' in the league and names ending 'Srl' only, so a 'srl'/'SRL' spelling evades it.
+- Evidence: gstack_review_report_2026-12-01.md §A1; run_checklist.py:39 (pre-fix). Observed data uses 'Srl', so latent.
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Case-insensitive SRL match.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-002 — acq-count masks a FAIL with a WARN
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §A2
+- Claim: An if/elif chain means a sweep-totalNum mismatch (WARN) hides events with no market inventory (FAIL) when both hold.
+- Evidence: gstack_review_report_2026-12-01.md §A2; run_checklist.py:121 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Both conditions evaluated independently.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-003 — acq-identity claims a level check it never performs
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §A3
+- Claim: Evidence says 'level labelled per verdict' but the code only checks eventId uniqueness in events.json; a verdict with no level field still passes.
+- Evidence: gstack_review_report_2026-12-01.md §A3; run_checklist.py:129 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Verdicts scanned for the Senior/U21/U23/Women's label.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-004 — acq-enrich trusts self-reported coverage
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §A4
+- Claim: Missing coverage shares default to 1 (100%), a None share crashes with TypeError, and claimed shares are never spot-checked against the verdicts.
+- Evidence: gstack_review_report_2026-12-01.md §A4; run_checklist.py:131 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Keys required, shapes validated, sample spot-checked.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-005 — Validator gates only top_10 / top_40 slips
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B1
+- Claim: Slip membership and the R19/R24/R26 loop hardcode the two names, so on the 22-category daily board the other 20 categories' legs are never checked and their DNB/halves failures are downgraded to WARN.
+- Evidence: gstack_review_report_2026-12-01.md §B1; validate_board.py:87,145 (pre-fix). Five independent confirmations (core, maintainability CRITICAL, API contract, testing, adversarial F7).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Every slips-dict entry with a legs list is gated.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-006 — Validator crashes instead of FAILing on malformed verdicts
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B2
+- Claim: float(x['odds']) with odds None raises TypeError; p_win = 0 raises ZeroDivisionError in the R25 fair-odds computation; missing eventId raises KeyError; raw_prob '72%' raises ValueError; combined_score None raises TypeError. One bad verdict aborts the whole gate with a traceback.
+- Evidence: gstack_review_report_2026-12-01.md §B2; validate_board.py (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Per-verdict try/except recording FAIL; corrupt input files print RESULT: FAIL and exit 1.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-007 — Checklist reports PASS when the validator never ran
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B3
+- Claim: val_status() returns PASS whenever a rule has no recorded findings; it never distinguishes 'ran, clean' from 'did not run'. If slips.json is missing/empty/corrupt, or the validator crashes (stderr discarded, only stdout read), items an-no-under, an-dnb, an-halves, an-rule21 and an-score all record PASS claiming 'no findings'.
+- Evidence: gstack_review_report_2026-12-01.md §B3; run_checklist.py:97 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Validator runs whenever verdicts exist; val_status returns PENDING/FAIL, never PASS, when the validator did not run or errored; stderr captured into evidence.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-008 — R17 Under-ban evaded by totals-family market names
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B4
+- Claim: is_under() matches market-name spellings only ('Over/Under', 'O/U', 'Total Goals'). A SELECTION on '2nd Half - Total' outcome 'Under 2.5' and on '2nd Half - Away Team Total' outcome 'Under 1.5' both PASS; 'Double Chance & Total', '1st Half - 1X2 & Total', 'Halftime/Fulltime & Total' and 'Both Halves Over 1.5' with outcome 'No' also escape. Those names exist in the 1 Dec inventory.
+- Evidence: gstack_review_report_2026-12-01.md §B4; validate_board.py:40 (pre-fix). Demonstrated by probe; control 'Over/Under' correctly FAILs.
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Under direction detected from outcome/specifier semantics, not a name allowlist (totals family only). Residual GG/NG-variant hole is a separate finding, F-048.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code). All five totals-family evasions verified FAIL after the fix; is_under_text masking verified against all 45 real original_under_market values (0 false negatives).
+
+### F-009 — R13 halves cross-check is blind in three ways
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §B5
+- Claim: (a) It silently passes when the 1X2 win rate is unparseable — parse_1x2_win's regexes do not match the live batch text format ('Home @1.06 raw 87% vs 89.5%'), so the regex fallback is effectively dead; Almere and NAC on the live board match neither regex. (b) The check is symmetric (abs(...) > 10) while its docstring says only an implied match-win exceeding the 1X2 win by >10 is certainly wrong. (c) The fallback is side-blind: it returns the first H/A number regardless of which side the verdict selected.
+- Evidence: gstack_review_report_2026-12-01.md §B5; validate_board.py:133 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). 'Cannot cross-check' reported (FAIL if in a slip, WARN otherwise); check made one-sided as documented; 1X2 parse made side-aware.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-010 — R22 silently skips verdicts with no score breakdown
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §B6
+- Claim: if bd: guards the recompute, so a combined_score of 99.0 with no breakdown passes unverified; and there is no range check, so consistently inflated components (confidence 150, edge 999, score 200) pass because the weighted sum still matches.
+- Evidence: gstack_review_report_2026-12-01.md §B6; validate_board.py:110 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Missing breakdown on a SELECTION is a finding; components/total range-checked to [0, 100] before recompute.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-011 — No sanity bounds on DNB probabilities
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §B7
+- Claim: p_win/p_draw outside [0,1], or p_win + p_draw > 1, produce nonsense EV edges that are compared as if meaningful; p_win = 0 crashes (see F-006).
+- Evidence: gstack_review_report_2026-12-01.md §B7; validate_board.py:121 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Validated 0 < p_win <= 1, 0 <= p_draw < 1, p_win + p_draw <= 1 before computing fair; FAIL on violation.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-012 — No Double Chance arithmetic check exists
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §B8
+- Claim: The checklist item and plan rule 25 claim 'DNB/DC arithmetic', but only market == 'Draw No Bet' is checked — exact-string, so a DNB under any variant name escapes too, and no DC edge is ever verified.
+- Evidence: gstack_review_report_2026-12-01.md §B8; validate_board.py (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). DC branch mirroring the DNB EV check (fair DC odds from the complement win probability); DNB matched by family/name normalisation.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-013 — R24 does not check specifier, and FAILs where the docstring says WARN
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §B9
+- Claim: The docstring promises market_id + specifier + outcome, but only market_id and outcome are tested; a leg whose specifier was dropped upstream (None) passes. And the R24 bookAs check appends to fails for every SELECTION verdict, slip or not, while the docstring defines FAIL as slip verdicts plus structural checks only.
+- Evidence: gstack_review_report_2026-12-01.md §B9; validate_board.py:136,154 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). FAIL when specifier is None ('' stays valid for line-free markets); non-slip R24 failures route to WARN.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-014 — R19 trusts the slip leg's self-reported fields
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B10
+- Claim: A missing raw_prob defaults to 100 and passes the >=65 bar; the check reads the slip's copy of raw_prob, not the verdict's, so a stale or inflated copy passes while the verdict says <65; and the pivot exemption keys on an unverified boolean — any leg can set pivoted=true and dodge the bar with no evidence of a pivot.
+- Evidence: gstack_review_report_2026-12-01.md §B10; validate_board.py:151 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Missing raw_prob defaults to 0 (fail closed); compared against the verdict's raw_prob via byid; pivoted legs must carry the original Under market, verified Under-direction via is_under().
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-015 — R21 no-bet reasons are free-text keywords, never verified against the packet
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §B11
+- Claim: Allowed reasons are substring matches ('kick', 'started', 'no market', 'srl', 'buffer', 'data void'), so 'fixture postponed' / 'match abandoned' / 'no usable data' FAIL the board while 'no markets offered' passes even when the event has a full inventory and 'kicked off' passes even when kickoff is hours away — the validator never receives events.json.
+- Evidence: gstack_review_report_2026-12-01.md §B11; validate_board.py:102 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Structured no_bet_reason_code from a fixed enum, cross-checked against the packet (markets present, kickoff time, data presence).
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-016 — R26 never compares a slip leg's bookAs fields to its verdict
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §B12
+- Claim: Each leg is checked only for being a SELECTION, raw_prob >= 65 and market_id/outcome presence. A leg whose market_id, specifier or outcome was corrupted during slip construction passes, and the binder trusts the leg — E3 would book a different market than was analysed.
+- Evidence: gstack_review_report_2026-12-01.md §B12; validate_board.py:145 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). FAIL when the leg's (market_id, specifier, outcome) differs from its verdict's.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-017 — Duplicate eventIds in the verdicts file are never checked
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B13
+- Claim: byid = {x['eventId']: x for x in vs} silently keeps the last copy, so R26/R19 can validate a slip leg against the wrong verdict copy.
+- Evidence: gstack_review_report_2026-12-01.md §B13; validate_board.py:144 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). FAIL on duplicate or missing/null eventIds before building byid.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-018 — an-checklist verifies key names, not coverage
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B14
+- Claim: It FAILs only on non-canonical evaluated_families keys and WARNs only when the dict is empty. Demonstrated: a verdict evaluating only 1x2 passes with 'canonical keys only' — the exact failure mode Peter's 1 Dec cross-check exposed. events.json (the offered inventory) is already loaded in the same script.
+- Evidence: gstack_review_report_2026-12-01.md §B14; run_checklist.py:152 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Each verdict's evaluated_families compared against the families the event's inventory actually offers; FAIL on missing families.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-019 — an-halves-data checks half the rule
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §B15
+- Claim: It checks half-level data presence but never asserts the H2H minimum-5-meetings rule its title requires, and it only covers Both Halves selections — Win Either Half selections depend on half-level data just as much (rule 13) but are never checked.
+- Evidence: gstack_review_report_2026-12-01.md §B15; run_checklist.py:171 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Extended to Win Either Half; H2H minimum asserted.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-020 — an-previews enforces half the required bar
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: gstack_review_report_2026-12-01.md §B16
+- Claim: Code enforces >=5 previews for the top 20; plan rule 16 requires the full 10-source treatment for the top ~20 plus every near-gate and uncertain fixture. Near-gate/uncertain fixtures are never checked at all.
+- Evidence: gstack_review_report_2026-12-01.md §B16; run_checklist.py:178 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Enforces >=10 for the top 20; near-gate/uncertain fixtures checked too; template text reconciled with rule 16.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-021 — load() conflates corrupt with absent
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B17
+- Claim: It catches every exception and returns the default, so a truncated verdicts.json makes the checklist exit 0 with every analysis item N/A ('no verdicts file') and slip-validate PENDING — the checklist passes a run whose verdicts file is garbage. Same for corrupt slips/booking/codes.
+- Evidence: gstack_review_report_2026-12-01.md §B17; run_checklist.py:31 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). 'File absent' distinguished from 'file present but unparsable'; the affected items FAIL with the parse error as evidence.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-022 — The exit gate is fail-open for PENDING
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §B18
+- Claim: It returns 1 only when a blocking item is FAIL, so a blocking item left PENDING (validator never ran, booking never happened) does not stop the run. Combined with F-021, a run where validation/booking never ran exits 0.
+- Evidence: gstack_review_report_2026-12-01.md §B18; run_checklist.py:327 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). --final mode added: any blocking item not PASS fails the run; PENDING tolerated only for interim runs.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-023 — slip-build evidence is clobbered by the R19 status
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §B19
+- Claim: The cap/duplicate checks set slip-build, then line 210 overwrites it with the R19 validator status — when both fail, the cap violation disappears from the output.
+- Evidence: gstack_review_report_2026-12-01.md §B19; run_checklist.py:210 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Cap/dup evidence combined with R19 evidence instead of overwritten.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-024 — book-verify passes a slip whose E3 call FAILED and produced no code
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C1
+- Claim: It never checks b.get('code') is non-null or b.get('error') is empty. Demonstrated: a booking file with code=None, error='E3 bizCode=50001', requested=10, booked=10, totalOdds=None yields book-verify PASS, book-live PASS, book-buffer PASS, slip-merge PASS, exit 0.
+- Evidence: gstack_review_report_2026-12-01.md §C1; run_checklist.py:246 (pre-fix). Probe demonstrated.
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). FAIL when any slip has error set or code None; totalOdds None treated as a problem; separate coded count added.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-025 — The book-* checks pass vacuously on a wrong-schema booking file
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C2
+- Claim: They iterate booking.get('slips', {}) and treat a missing slips key as 'nothing to check'. Demonstrated with the real booking_v5.json (flat schema, no slips key): book-live PASS '0 legs dropped', book-buffer PASS, book-verify PASS — while that file actually dropped 2 of 40 legs. Only slip-merge FAILs, and only by accident.
+- Evidence: gstack_review_report_2026-12-01.md §C2; run_checklist.py:231 (pre-fix). Demonstrated on real booking_v5.json.
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Booking file schema validated first; FAIL the book-* items when it lacks the expected {'slips': {...}} shape; one canonical booking schema pinned across all scripts.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-026 — A ticket-legs mismatch is only a printed warning, and the delivered total is then wrong
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C3
+- Claim: If the E3 ticket contains fewer selections than were bound (server-side drop), the code prints 'WARNING: ticket legs X != booked Y' and still records the code with totalOdds from all bound legs; book-verify never reads ticket_legs. Peter would be handed a code whose real total differs from the reported total, with fewer legs than listed.
+- Evidence: gstack_review_report_2026-12-01.md §C3; book_v6_corrected.py:204, book_over15_3odds.py (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). ticket_legs != booked treated as a slip error (recorded, code not delivered); FAILed in book-verify.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-027 — A crash mid-run loses already-booked codes
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C4
+- Claim: Booking results are written only at the end of main(), after both slips are booked. A crash during the second slip leaves the first slip's code live on SportyBet with no record anywhere — an orphan code that can never be delivered or audited, and a second run would book the slip again. The run history already records this exact failure (service restart mid-run, unknown orphan codes).
+- Evidence: gstack_review_report_2026-12-01.md §C4; book_v6_corrected.py:231, book_over15_3odds.py:237 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Each slip's code journaled to disk immediately after its E3 success (write-through per slip, in a finally), before booking the next.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-028 — The E3 share-code POST is retried up to 5 times although it is not idempotent
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C5
+- Claim: post_json retries on any exception, including a lost/truncated response after the server already created the code. No idempotency key is sent and no share-code read endpoint is used. A retry after a successful-but-unseen POST creates a second live code; the run records only the last one. Orphan codes from exactly this mechanism are already a known problem in this run's history.
+- Evidence: gstack_review_report_2026-12-01.md §C5; book_v6_corrected.py:40, book_over15_3odds.py:52 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Retry only when no HTTP response was received at all (curl failure with empty stdout); on a received-but-unparseable response, surface the ambiguity instead of re-POSTing.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-029 — Re-running a booking script books the same slips again
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §C6
+- Claim: Neither script checks whether its output booking file already holds a code for the slip. A manual re-run (after a crash, or a retry of a 'failed' run) creates fresh codes and orphans the earlier ones. The daily cron's guard (skip if today's report + codes exist) does not protect a direct re-invocation.
+- Evidence: gstack_review_report_2026-12-01.md §C6; both book scripts (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Refuse to book a slip that already has a code in the output file unless --force is passed.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-030 — One malformed event aborts the entire booking run
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C7
+- Claim: book_slip() calls bind_live() with no try/except, so a non-numeric estimateStartTime, a non-numeric live odd, or an unexpected E2 JSON shape raises out of the leg loop and kills the script mid-run — after earlier slips may already be booked and, per F-027, unrecorded.
+- Evidence: gstack_review_report_2026-12-01.md §C7; book_v6_corrected.py:172, book_over15_3odds.py:172 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Each leg's bind wrapped in try/except; leg recorded as unmatched with reason bind_error:<type>; slip continues; slip fails only if zero legs bind.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-031 — The bind_live fallback chain has zero test coverage
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §C8
+- Claim: It is the exact logic behind the two booking bugs in this project's own history (v5 bookAs abbreviation bug; v6 market-name bug), and the near-identical chain is duplicated in both scripts.
+- Evidence: gstack_review_report_2026-12-01.md §C8; book_v6_corrected.py:72, book_over15_3odds.py:88 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). 22 binder tests with canned E2 payloads (exact, outcome-prefix, market-id, market-id-outcome uniqueness, specifier-tolerant only when the outcome carries the line, name-normalised, BOOK_AS_NOT_OFFERED, kickoff_too_close/kickoff_unknown/already_started, fetch retry).
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-032 — book-verify is circular and slip-merge compares eventIds only
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §C9
+- Claim: The total is recomputed from the same bound_odds that produced totalOdds, so the comparison can never disagree on a substitution; slip-merge compares only eventId sets. A booking that bound a different market than the slip specified (e.g. via a fallback) passes both.
+- Evidence: gstack_review_report_2026-12-01.md §C9; run_checklist.py:220,250 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Bound marketId + specifier recorded in booked_legs; the (marketId, specifier, outcome) triple compared against the slip leg's triple, FAIL on mismatch; bound_odds vs analysed_odds kept as an informational drift note only.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-033 — book-verify FAILs on any legitimate drop
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C10
+- Claim: It FAILs whenever requested != booked, which contradicts book-live/book-buffer in the same checklist: those explicitly allow drops for market_gone/kickoff_too_close, and the v5 run (38/40, two genuinely unbookable legs) was a legitimate delivered outcome. The first future run with one legitimate drop under the standard schema fails a blocking item.
+- Evidence: gstack_review_report_2026-12-01.md §C10; run_checklist.py:252 (pre-fix). v5 run 38/40 as the legitimate-drop example.
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). requested != booked allowed when every shortfall leg is accounted for in unmatched with an allowed reason; FAIL only on an unaccounted shortfall.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-034 — The book-live/book-buffer allowlist does not match the binder's real vocabulary
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C11
+- Claim: Grounded across all 8 booking files in the run folder: the only unmatched reason ever seen is 'BOOK_AS_NOT_OFFERED'; 'market_gone' is never emitted by any booking script, while bind_live() does emit 'fetch_failed:bizCode_X' and 'already_started:<status>' — both legitimate, expected outcomes. The first leg dropped for either reason FAILs two blocking items.
+- Evidence: gstack_review_report_2026-12-01.md §C11; run_checklist.py:234 (pre-fix). Grounded across all 8 booking files in ~/workspace/daily-runs/2026-12-01/.
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Allowlist aligned with the binder's real vocabulary, including the fetch_failed: / already_started: prefixes; phantom 'market_gone' removed or made emitted by the binder.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-035 — book-verify never checks that a booked slip HAS a codes.json entry
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: gstack_review_report_2026-12-01.md §C12
+- Claim: if c and ... means a booked slip with no codes.json entry at all records no problem; extra codes in codes.json (orphans) are never flagged; the superseded-codes list is never verified although the template promises 'superseded codes listed as never-to-use'.
+- Evidence: gstack_review_report_2026-12-01.md §C12; run_checklist.py:254 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). FAIL when a booked slip has no codes.json entry; codes.json entries with no matching booking slip flagged; superseded list verified present and no superseded code delivered.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-036 — Over 1.5 legs are selected by home-team substring match, guarded only by an assert
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §C13
+- Claim: 'Coventry City' in x['home'] matches the real club, its U21 side and its SRL side alike — the identity hazard plan rule 11 warns against. With a Senior+Junior pair both holding an Over 1.5 selection, the lookup finds 2 hits and the AssertionError aborts the whole booking with no output. And assert is stripped under python3 -O: zero hits then raises IndexError and multiple hits silently take the first match.
+- Evidence: gstack_review_report_2026-12-01.md §C13; book_over15_3odds.py:226 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Legs resolved by eventId, with an explicit check (not assert) raising a clear error on zero or multiple matches.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-037 — Transient E2 errors drop legs instead of being retried
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §C14
+- Claim: A non-10000 bizCode returns fetch_failed:bizCode_... immediately, while transport/parse failures are retried 3x. A transient server-side error ('system busy') drops the leg outright.
+- Evidence: gstack_review_report_2026-12-01.md §C14; bind_live (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). E2 fetch retried once on a non-10000 bizCode.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-038 — Missing kickoff data skips the buffer check entirely
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: gstack_review_report_2026-12-01.md §C15
+- Claim: When estimateStartTime is absent the kickoff-buffer check is skipped and a null matchStatus is treated as 'not started', so a match whose start data is missing could be bound after kickoff (E3 would most likely reject it, but the local guard is supposed to catch it).
+- Evidence: gstack_review_report_2026-12-01.md §C15; both book scripts (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Missing kickoff data treated as unverifiable; leg skipped (kickoff_unknown).
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-039 — slip-build never checks the category list
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §C16
+- Claim: It checks only leg counts (<=40) and per-slip eventId uniqueness, although its template verify text promises '22 categories, max 40 legs, ranked by combined score; no Agree/Modify slips, no All-selections slip'. It never checks category names against the approved 22, never verifies legs are ordered by combined score, and never rejects banned slip types.
+- Evidence: gstack_review_report_2026-12-01.md §C16; run_checklist.py:203 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Names checked against the approved 22; legs verified sorted by combined_score descending; FAIL on any banned category name.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-040 — checklist.html renders evidence unescaped — stored HTML injection from feed data
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §D1
+- Claim: The fragment interpolates {x['evidence']}, {x['title']} and {x['rule']} raw. Evidence carries team names, market names and drop reasons from the SportyBet API and agent-written verdicts — external, untrusted data. A <script> or </table> smuggled in a team or market string would execute when the fragment is opened in a browser. build_report.py's renderer escapes the same fields correctly, so the two renderers have already diverged.
+- Evidence: gstack_review_report_2026-12-01.md §D1; run_checklist.py:312 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Fragment escaped with html.escape; badge colours shared via checklist.json.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-041 — Non-atomic checklist writes + a crash-on-corrupt-JSON report loader = a killed run kills the delivery
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §D2
+- Claim: The checklist is written with a plain open(...,'w') (not atomic), and build_report.py load() does an unguarded json.load. If the run is killed mid-write (a service restart mid-run is already a known event in this environment), checklist.json is left truncated and the report build dies with JSONDecodeError — no report.html, no 06:00 delivery. Same crash class in checklist_section(): the badge-colour lookup {...}[x['status']] raises KeyError on any unexpected status, and x['title']/x['rule'] raise on a missing key.
+- Evidence: gstack_review_report_2026-12-01.md §D2; run_checklist.py, build_report.py:28 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Atomic write via temp file + os.replace; tolerant load and .get() with a default colour.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-042 — checklist_section() renders whatever checklist.json is present with no check that it describes this board
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: gstack_review_report_2026-12-01.md §D3
+- Claim: No version, hash, date or board fingerprint is compared against the verdicts/slips being reported. A stale checklist from an earlier board version (e.g. the v6_corrected checklist appended to a v3 report, or a checklist from before a re-book) is displayed as the current run's verification.
+- Evidence: gstack_review_report_2026-12-01.md §D3; build_report.py:670 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Verdicts/slips file hashes (fingerprint) recorded in checklist.json and verified in checklist_section(); mismatched checklist refused or labelled stale.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-043 — rep-build only checks that report.html exists
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: gstack_review_report_2026-12-01.md §D4
+- Claim: n_cards is computed and never used; a report.html containing zero fixture cards still passes.
+- Evidence: gstack_review_report_2026-12-01.md §D4; run_checklist.py:270 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Parsed fixture/card count compared against len(vs); FAIL/WARN on mismatch; Selection/No-bet badge tallies checked.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-044 — Dead code cluster
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: gstack_review_report_2026-12-01.md §D5
+- Claim: VALIDATOR ternary prefers a nonexistent validate_board.json; unused math import; unused n_cards; unused path in checklist_section(); BADGE colour dict duplicated in both files.
+- Evidence: gstack_review_report_2026-12-01.md §D5; run_checklist.py:16,21,270, build_report.py:674 (pre-fix).
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Dead code deleted; badge map shared.
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-045 — No regression tests exist for the gate code
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: gstack_review_report_2026-12-01.md §D6
+- Claim: The validator rules, checklist items, booking bind fallbacks and report checklist rendering have no tests; every finding above was verified by ad-hoc probes, not by a suite that would catch a future edit silently breaking a gate.
+- Evidence: gstack_review_report_2026-12-01.md §D6; whole candidate set (pre-fix). No test files existed.
+- Status: verified
+- Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). 114-test regression suite added (tests/run_tests.py, exit non-zero on failure), run in the pipeline before booking. Suite is 152 tests after the follow-up fixes; verified green by the item-3 builder on 1 Dec 2026 (Ran 152 tests in 5.139s, OK).
+- Verifier: Focused review 1 Dec 2026 ~16:30 WAT (fix_review_report_2026-12-01.md, 'Verified closed' spot-checks, each re-probed against the fixed code).
+
+### F-046 — --final exits 1 on a clean board: rep-deliver is PENDING by design at checklist time
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: fix_review_report_2026-12-01.md finding 1
+- Claim: run_checklist.py: rep-deliver is blocking: true in run_checklist.json, and main() sets it PENDING whenever --delivered is not passed. But the pipeline runs the checklist after booking and before the report is built and delivered — delivery has not happened yet, so rep-deliver is necessarily PENDING. The --final gate (any blocking item FAIL or PENDING stops the run) therefore cannot pass a clean run. Both updated crons wire exactly this state, so the 22:00 early pass and the 2 Dec 04:15 pipeline would halt at the checklist step on a clean board.
+- Evidence: fix_review_report_2026-12-01.md finding 1; probe1.py probe A: clean synthetic board (1 selection, full booking, code ABC123, ticket_legs = booked = 1, totals recompute) run with --final gives exit 1, zero FAILs, one PENDING item: rep-deliver.
+- Status: verified
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). rep-deliver exempted from the --final PENDING check (a WARN on a blocking item still does not stop a run). Both crons gained an explicit close-out step (re-run the checklist with --delivered + --final after delivery).
+- Verifier: Coordinator end-to-end verification 1 Dec 2026 ~16:30 WAT: clean board + --final exits 0 with and without --delivered; no-booking board + --final exits 1 (recorded in MEMORY.md).
+
+### F-047 — run_checklist.py crashes instead of FAILing on batch-shaped input
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: fix_review_report_2026-12-01.md finding 2
+- Claim: (a) evaluated_families as a list of dicts — the shape the real 1 Dec board records on all 180 verdicts — makes set() raise TypeError: unhashable type: 'dict'; the script dies with a traceback and no checklist.json is written at all. (b) combined_score=None crashes the an-previews sort (TypeError comparing NoneType); a combined_score recorded as a string crashes the same way.
+- Evidence: fix_review_report_2026-12-01.md finding 2; (a) reproduced by running the checklist on a copy of the real run folder; (b) probe1.py probe D.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). Every shape assumption in the checklist guarded the way the validator was guarded for F-006: wrong-shaped input FAILs its item, never crashes the gate. Regression tests added for both inputs.
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-048 — R17 still evaded by GG/NG-variant market names
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: fix_review_report_2026-12-01.md finding 3
+- Claim: validate_board.py: is_under() flags BTTS/GG only on the exact names m in ('BTTS', 'GG/NG'). Live inventory names offering a bare No outcome escape it: '1st Half - GG/NG', '2nd Half - GG/NG', 'Home Team Or GG/NG', 'Away Team Or GG/NG', 'Draw Or GG/NG', 'GG/NG 2+', 'No Draw Both Teams To Score Y/N', 'Over/Under & GG/NG', '1X2 & GG/NG', 'DC & GG/NG', 'Double Chance & GG/NG', 'DC & 1st Half Both Teams Score'. The totals-family evasions from F-008 are all closed; the GG/NG family was fixed by exact-name match, not by the outcome semantics the review prescribed. The corrected 1 Dec board has no such selection, so this is a future-board hole, not a delivered-board problem.
+- Evidence: fix_review_report_2026-12-01.md finding 3; table of 12 escaping market names, all present in the 1 Dec events.json inventory.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). BTTS direction flagged by family semantics: market name contains a BTTS marker (GG/NG, BTTS, Both Teams) and the outcome is the No side (No alone, or ending in '& No' / '& no'). Includes the main-thread one-liner closing a Both Halves endswith hole in is_under_text. The 1st/2nd Half GG/NG mixed outcomes Yes/No / No/Yes are deliberately NOT flagged (one half is NG — a judgment call, noted in the code). Tests added for the variant names.
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-049 — R13 cross-check silently defeated by p_win_match recorded as a percent
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: fix_review_report_2026-12-01.md finding 4
+- Claim: validate_board.py: parse_1x2_win() returns float(x['p_win_match']) * 100 with no bounds check. A Win Either Half verdict with p_win_h1=0.34, p_win_h2=0.55, p_win_match=28.7 (percent, not probability) gives exit 0, no R13 finding — w1x2 becomes 2870, so implied minus w1x2 can never exceed 10. The control with p_win_match=0.287 correctly FAILs (implied ~41% vs 28.7%, gap 12). The DNB/DC checks got bounds validation (F-011); R13 did not get any.
+- Evidence: fix_review_report_2026-12-01.md finding 4; probe3.py.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). All three rates (p_win_h1, p_win_h2, p_win_match) bounds-checked to [0, 1] before use; a value outside [0, 1] is a finding, same as F-011.
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-050 — Wrong-shape or empty verdicts file makes the checklist exit 0, all N/A
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: fix_review_report_2026-12-01.md finding 5
+- Claim: A verdicts.json that parses but is not a list and has no verdicts key ({'foo': 1}), or an empty list ([]), makes every analysis item N/A and slip-validate N/A, and the checklist exits 0. The validator itself FAILs on both inputs (RESULT: FAIL, exit 1), but run_checklist.py never runs it — if vs: is false, so the validator is skipped and the items go N/A. F-021 closed the corrupt (unparseable) case; the parseable-but-wrong-shape and empty cases are the same hole one step over.
+- Evidence: fix_review_report_2026-12-01.md finding 5; probe1.py probes B/C.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). 'Verdicts file present but yields no verdicts' treated as FAIL on the analysis items (and slip-validate), or the validator run regardless with its RESULT: FAIL driving the items.
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-051 — C9 triple check is silently skipped when the booking file records no bound ids
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: fix_review_report_2026-12-01.md finding 6
+- Claim: run_checklist.py, book-verify: a booked leg with bound_market_id is None and bound_specifier is None is skipped with the note 'triple check skipped: booking file predates bound-marketId recording' — and book-verify still PASSes. Verified: a booking whose legs carry no bound ids gives book-verify: PASS; the same booking with bound ids present and the outcome changed to 'Under 1.5' gives book-verify: FAIL. The skip is necessary for the pre-fix 1 Dec booking file, but it is unconditional: any future binder that drops the bound-id fields — or a hand-edited booking file — bypasses the C9 verification entirely, with only a note in the evidence.
+- Evidence: fix_review_report_2026-12-01.md finding 6; probe3.py.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). FAIL (or WARN on a blocking item with a separate flag) when a booking file from a run after the fix lacks bound ids; the skip kept only for files that predate the fix (e.g. by version/date).
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-052 — R19 trusts the slip leg's raw_prob when the verdict is silent
+
+- Date: 2026-12-01
+- Severity: LOW/MEDIUM
+- Source: fix_review_report_2026-12-01.md finding 7
+- Claim: _check_slip_leg uses the leg's value when the verdict has none (raw = raw_leg if raw_leg is not None else raw_verdict) and only FAILs when both are missing. The F-014 fix was 'compare against the verdict's raw_prob' — when the verdict has none, the leg's copy is unverifiable and should not be trusted. The existing test (test_missing_raw_prob_fails_closed) sets raw_prob=None on the verdict and the leg (same dict), so it only covers the both-missing case.
+- Evidence: fix_review_report_2026-12-01.md finding 7; probe4.py: leg raw_prob=80, verdict raw_prob missing gives exit 0, no R19 finding.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). FAIL when the verdict has no raw_prob (the leg's copy cannot be verified against anything).
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-053 — R21 missing-code still only WARNs — contradicts the plan as updated
+
+- Date: 2026-12-01
+- Severity: LOW/MEDIUM
+- Source: fix_review_report_2026-12-01.md finding 8
+- Claim: The plan (§6 rule 21, as updated in this fix round) says a missing no_bet_reason_code is a FAIL 'from the 2 Dec run'. The validator (NO_BET branch) still only appends a WARN on a missing code (the migration path for the 1 Dec board, which predates codes). Either the code needs the escalation or the plan needs correcting — as written, code and plan disagree about the 2 Dec run.
+- Evidence: fix_review_report_2026-12-01.md finding 8; plan §6 rule 21 vs validate_board.py NO_BET branch.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). Missing code escalated to FAIL (from the 2 Dec run); the 1 Dec board is the last board the WARN migration path covers. Visible in the fixed2 smoke: an-rule21 moved WARN to FAIL on the Morocco v Venezuela Women no-bet (checklist_v6_corrected_fixed2.json: 13 PASS / 3 FAIL / 3 WARN / 2 N/A).
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-054 — Corrupt journal treated as empty — re-books
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: fix_review_report_2026-12-01.md finding 9
+- Claim: Both book scripts, main(): a corrupt journal file is caught with except Exception: journal = {} and the run proceeds to book slips that may already have live codes. Atomic writes make a corrupt journal unlikely, but fail-closed would refuse to book (or require --force) instead of assuming nothing was booked.
+- Evidence: fix_review_report_2026-12-01.md finding 9; both book scripts main().
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). Abort with a clear error on a corrupt journal file.
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-055 — build_report.py main() crashes on confidence=None
+
+- Date: 2026-12-01
+- Severity: LOW/MEDIUM
+- Source: fix_review_report_2026-12-01.md finding 10
+- Claim: build_report.py:867: mean_conf = sum(v['confidence'] for v in verdicts_sorted) — no guard. The v6_corrected board's single NO_BET verdict (Morocco v Venezuela Women, sr:match:76915646) has confidence=None (as do its odds/value_edge), so main() dies with TypeError: unsupported operand type(s) for +: 'float' and 'NoneType' after writing slips.json but before the report. The original 1 Dec verdicts.json has no None confidences, so the 1 Dec delivery was unaffected. This line was not part of the reviewed diff (the review covered only checklist_section()), so it is reported as an observation, not a finding against the fixes — but it is a latent delivery-killer if 2 Dec batches write confidence=None on no-bets (the natural shape for a no-bet).
+- Evidence: fix_review_report_2026-12-01.md finding 10; build_report.py:867; verdict sr:match:76915646 in verdicts_v6_corrected.json.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). One-line guard (v.get('confidence') or 0, or skip no-bets in the mean).
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-056 — Minor notes (grouped): R22 docstring/code mismatch; parse_1x2_win on list-form evaluated_families; slip_categories skips a mixed legs list; acq-count self-compares when fixtures.json is absent; acq-identity checks level presence, not membership; slip-build ranking check skipped for string legs; book-verify skips the ticket-legs check when the key is absent
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: fix_review_report_2026-12-01.md finding 11
+- Claim: Seven small holes: (1) the validate_board.py module docstring lists R22 as a structural (always-FAIL) check, but a missing score_breakdown or an out-of-range component on a non-slip verdict is only a WARN. (2) parse_1x2_win on list-form evaluated_families raises AttributeError ('list' object has no attribute 'get'), caught per-verdict as a misleading R26 'validator error' FAIL. (3) slip_categories silently skips a category whose legs list mixes dicts and non-sr:match: strings. (4) acq-count self-compares when fixtures.json is absent (total=None gives count_ok=True, PASS evidence prints len(events) as the sweep total). (5) acq-identity checks level presence, not membership — a verdict with level='Banana' passes. (6) slip-build ranking check skipped for string legs. (7) book-verify skips the ticket-legs check when the key is absent (ticket_legs is None gives no comparison).
+- Evidence: fix_review_report_2026-12-01.md finding 11; seven sub-notes.
+- Status: fixed
+- Fix: Follow-up fix round, 1 Dec 2026 ~16:14-16:30 WAT (four fix agents + one main-thread one-liner; regression suite grown to 152 tests, all passing). Docstring made to match the code (or vice versa); isinstance(ef, dict) guard in parse_1x2_win; mixed legs lists gated, not skipped; acq-count fails closed when fixtures.json is absent; acq-identity checks level membership in Senior/U21/U23/Women's; string legs get the ranking check or a warning; book-verify treats a missing ticket_legs key as a finding.
+- Verifier: Follow-up fix round, 1 Dec 2026; 152-test suite green (verified by the item-3 builder: Ran 152 tests in 5.139s, OK).
+
+### F-057 — Proposal §3 'scoring + CLV already built' is false — no scoring code exists
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: oracle_import_proposal_review_2026-12-01.md §H1
+- Claim: The proposal lists 'scoring + CLV' under 'Already built in G.O.A.T. — do not re-import', but the goal files directory contains only run_checklist.py, run_checklist.json, validate_board.py, send_telegram.py, tests/ and the plan; there is no results-scoring script, no CLV script, and no results.json anywhere in the workspace. The only mention is run_checklist.py:835-843, which checks whether yesterday's results.json exists — it does not write one. The plan itself contradicts the proposal: §13 items 2-3 say automated results fetch/scoring and CLV tracking 'take effect from the 2 Dec run' — i.e. planned, not built.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §H1; evidence: goal files directory listing; find over ~/workspace returns no results.json; plan §13 items 2-3.
+- Status: open
+- Fix: Move 'scoring + CLV' out of 'already built' into a 'planned, not yet built' note. Re-scope entry 5 (or add a 5a): build the results fetch + scoring + CLV plumbing first, then wire grading.py into it — and re-estimate the effort for the combined work. Put 5a before the grading work in the build order.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 5 builder.
+
+### F-058 — Entry 1 imports the single-delivery law without reconciling it with G.O.A.T.'s drafted Telegram delivery
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: oracle_import_proposal_review_2026-12-01.md §H2
+- Claim: ORACLE's law (one daily delivery = one HTML document; picks-as-Telegram-TEXT suppressed unless ORACLE_ALLOW_PICKS_TEXT=on) prohibits the codes-text message the pipeline is about to send. G.O.A.T.'s drafted delivery (telegram_cron_amendment_draft.md) does the opposite: 'Telegram carries the same codes + summary text in one sendMessage (1,882 characters for a full 22-category day) and report.html as a document.' Nor can the codes move into the document caption — the caption cap is 1024 chars and the full-day codes text is 1,882.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §H2; telegram_cron_amendment_draft.md vs ORACLE process report §2.4.
+- Status: open
+- Fix: State the adaptation explicitly in entry 1: the HTML document is the canonical delivery; the codes-text message is an allowed companion (the Telegram equivalent of the caption, since the caption cannot hold it); name which artifact is the dedupe key in the ledger. One paragraph.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 1 builder.
+
+### F-059 — Entry 6's first slice, as specified, would not have caught Bradford
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: oracle_import_proposal_review_2026-12-01.md §H3
+- Claim: The proposal's effort line says 're-derive only the Top 10 / Top 40 legs from events.json + structured fields, in a separate script', but the Bradford failure was wrong half-win rates recorded in the verdicts' own structured fields (p_win_h1 ~34% / p_win_h2 ~55%, implying a ~48% match win against the 1X2's 28.7%). Re-deriving the arithmetic from those same fields checks the arithmetic — which was never the broken part — and would pass a wrong board. The 'Why' paragraph promises re-derivation from the packet; the effort line specifies the verdicts' structured fields as an input. The two sentences contradict each other, and the effort line is the one a builder would implement.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §H3; plan §6 rule 13 extension (Bradford halves rates).
+- Status: open
+- Fix: Specify the inputs precisely: the first slice re-derives half-win rates from raw half-level data (timeline / match_statistics via events.json + the gismo packet), independent of the verdicts' recorded p_win_h1/p_win_h2; the verdicts' fields are the comparison target, never an input. Same for DNB/DC: re-derive p_win/p_draw from the live 1X2 market, not from the verdicts' p_win/p_draw.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 6 builder.
+
+### F-060 — Entry 4's 'both already exist' is false, and the weekly volume figure is wrong
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: oracle_import_proposal_review_2026-12-01.md §H4
+- Claim: The proposal says the backtest harness 'needs the raw-response archive as per-date snapshots + results files (both already exist)' and 'the weekly review moves weights on ~100-180 fixtures a week — mostly noise.' In fact ~/workspace/daily-runs/ contains exactly one date folder (2026-12-01); the only snapshot is 2026-12-01/events.json; there are no results files anywhere (see F-057). And 100-180 is the daily fixture volume (1 Dec: 180) — a week is ~1,000-1,260 scored rows. At the 2 Dec 06:30 review the scored population is v3 (62) + v4 (70) + 93 fallback picks + NU4BPM (38 legs) = ~263 rows over ~180 fixtures with heavy overlap — below the gate's minN 300. So the gate, correctly applied, blocks any weight move at the first review, which contradicts plan rule 26's framing of 2 Dec 06:30 as 'the first weight-fitting point'.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §H4; ~/workspace/daily-runs/ listing (one date folder); 1 Dec sweep 180 fixtures.
+- Status: open
+- Fix: Correct the archive claim (one day deep; grows daily from the 2 Dec run) and the weekly volume (~1,000-1,260 rows/week; the gate's value is in the per-family/per-band slices, not the headline n). State explicitly that 2 Dec 06:30 is a measurement/baseline review under the gate — no weight moves until n>=300 — and update plan rule 26's wording to match, or set a documented interim minN for the first review.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 4 builder.
+
+### F-061 — REVIEW_PASSES = 2 has no defined referent in G.O.A.T.
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: oracle_import_proposal_review_2026-12-01.md §M1
+- Claim: ORACLE's two passes are two runs of the LLM analyst review over provisional slips (the rule exists because a review once shipped while the board was rebuilt after it — ~1 leg in 5 had no verdict). G.O.A.T. has no analyst review pass at all; its review is the validator + the checklist. Entry 6 bundles the constant without saying what pass 1 and pass 2 are in G.O.A.T.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §M1; ORACLE process report §1.
+- Status: open
+- Fix: Define the two passes (e.g. pass 1 = validate_board.py rule checks, pass 2 = independent verifier re-derivation; or two independent agent reviews of the board) or drop the item from entry 6.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 6 builder.
+
+### F-062 — The WITHHELD page implies a delivery-policy change the proposal doesn't flag
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: oracle_import_proposal_review_2026-12-01.md §M2
+- Claim: ORACLE delivers a WITHHELD page when validation withholds the board, 'so a blocked morning can never look like a dead worker'. Plan §16 says the opposite for G.O.A.T.: a FAIL on a blocking item stops the run — 'no booking, no delivery of that part.' Importing the WITHHELD page means delivering something even when the gate fails, and the proposal doesn't say where (this chat? Telegram? both?) or that this changes §16.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §M2; plan §16 vs ORACLE process report §2.4.
+- Status: open
+- Fix: Name it as a decision for Peter (deliver a WITHHELD page naming the failing checks vs deliver nothing on a failed gate) and specify the channel.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 1 builder / Peter.
+
+### F-063 — The golden-master honourable mention would pin buggy outputs if taken literally
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: oracle_import_proposal_review_2026-12-01.md §M3
+- Claim: 'Freeze 1 Dec's inputs-to-outputs as a behaviour-lock.' 1 Dec's outputs include the v6 board the validator now fails (Bradford halves, DNB not-lose edges) and the corrected board it still fails on 2 items (FCSB DC, Morocco R21). The process report itself warns 'the old suite can ENCODE a defect — headline '12 slips' on a page drawing 9; corrected with the fix, not by changing the test to match the bug.'
+- Evidence: oracle_import_proposal_review_2026-12-01.md §M3; validator smoke on the corrected board: 2 FAIL / 24 WARN.
+- Status: open
+- Fix: Pin the golden master to the corrected board (verdicts_v6_corrected.json + slips_v6_corrected.json) or, better, to the first board that exits the validator clean — and state which files constitute the corpus.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: coordinator / Peter.
+
+### F-064 — Entry 1's deadline is contingent on Peter's Telegram steps, which the build order doesn't acknowledge
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: oracle_import_proposal_review_2026-12-01.md §M4
+- Claim: Step 1 says entry 1 lands 'before the 2 Dec 06:00 delivery' and 'the ledger must exist before the first send' — but the bot is not created, no token is vaulted, and Peter has not pressed Start. If he hasn't done those by tonight, there is no first Telegram send on 2 Dec and entry 1 cannot be live-tested.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §M4.
+- Status: open
+- Fix: Reframe step 1 as 'before the first Telegram send (target 2 Dec 06:00, contingent on Peter's three setup steps); if Telegram isn't ready, the 2 Dec delivery goes out via chat only and entry 1 lands with the first Telegram send.'
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 1 builder.
+
+### F-065 — Entry 3's acceptance script overlaps the existing suite without a stated delta
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: oracle_import_proposal_review_2026-12-01.md §L1
+- Claim: run_checklist.py + the 152-test regression suite already are reviewer-runnable scripts with exact expected outputs. The proposal should say in one sentence what the acceptance script adds: evidence anchoring (file/line/probe-output citations per claim) and the F-04 prove-it-can-go-red check. Also, 'one acceptance script per run' over-extends ORACLE's per-phase acceptance script — in G.O.A.T. it is one script per run folder, which is what run_checklist.py already is. Clarify.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §L1.
+- Status: fixed
+- Fix: Fixed by this item (ORACLE import item 3, 1 Dec 2026). DELTA (stated in acceptance.py header and in evidence_item3.md, one sentence): the suite tests code behaviour; the acceptance script proves a whole RUN's artifacts are present, consistent and reproducible, AND it proves the gate can go red — it builds a deliberately broken copy of the board (one mutated DNB verdict using the banned not-lose edge, one Under-direction selection) and requires the validator to FAIL it (exit 1); if the validator passes the mutant, the acceptance script FAILS.
+- Verifier: Item-3 builder, 1 Dec 2026: acceptance.py header carries the delta sentence; tests/test_item3_acceptance.py covers the mutant logic; evidence_item3.md records the full acceptance run against a copy of the 1 Dec run folder.
+
+### F-066 — Entry 5's FH λ-scaling regression test is premature
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: oracle_import_proposal_review_2026-12-01.md §L2
+- Claim: G.O.A.T. has no λ code — there is no fitted model until entry 8 — so there is nothing to test yet. The DC de-vig x2 test belongs in entry 5 (validator arithmetic exists today); the FH λ-scaling test belongs with entry 8. Move it.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §L2.
+- Status: open
+- Fix: Move the FH λ-scaling regression test from entry 5 to entry 8; keep the DC de-vig x2 test in entry 5.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 5 builder.
+
+### F-067 — Entry 8 lists P(Under 2.5) as a first-class output without the rule-17 guard in the same breath
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: oracle_import_proposal_review_2026-12-01.md §L3
+- Claim: Pricing Under 2.5 as a model-internal quantity is consistent with rule 17 (Under markets are priced in the checklist, never selected), but listing it among the outputs that 'fill G.O.A.T.'s biggest gap' reads as a selection candidate unless the proposal says explicitly it is model-internal only — feeding the AH pivot and draw modelling, never a selectable market.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §L3; plan §6 rule 17.
+- Status: open
+- Fix: Say explicitly in entry 8 that P(Under 2.5) is model-internal only — feeding the AH pivot and draw modelling, never a selectable market.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: import item 8 builder.
+
+### F-068 — The shadow bar (n>=150) is kept without engaging the thin-family timing problem
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: oracle_import_proposal_review_2026-12-01.md §L4; A7 ratification re-verification
+- Claim: (as seeded) The proposal rejects starting lower than n=150 but never quantifies time-to-150 per family; a thin family could take months, stalling the shadow queue.
+- Evidence: `shadow.py` module docstring table, re-verified from the live board by the A7 ratifier: `verdicts_v6_corrected.json` (124 fixtures, 123 selections) scaled ×180/124 gives 9 families reaching 150 in <30 days (asian_handicap 3.0d, team_totals 6.5d, double_chance 6.9d, totals 8.6d, draw_no_bet 8.6d, 1x2 9.4d, corners 10.3d, halves 17.2d, btts 25.8d) and 7 thin families (both_halves / to_qualify / goal_bounds 103.3d each; result_and_totals, cards_shots_fouls_offsides, handicap_3way, asian_totals 0 selections). Interim bar implemented: `shadow.py` INTERIM_MIN_N=50, INTERIM_MIN_LOGLOSS_EDGE=0.05, INTERIM_MIN_ROI=0.05, INTERIM_THIN_DAYS=30, with mandatory owner review (`owner_approval_required` always True) and the conditional-promotion tripwire (must clear the full bar by n=150 or demote). Tests: `tests/test_item7_shadow.py::TestPromotionInterimBar` (6 tests).
+- Status: fixed
+- Fix: Time-to-150 quantified per family (table above) + documented interim bar for thin families, as the seeded fix asked. CLOSE-OUT: this entry replaces the live F-068 block (status `open`); filed from `builds/holistic/A7/findings_entries.md` (A7 ratification, 1 Dec 2026).
+- Verifier: A7 ratifier re-computed the table from `verdicts_v6_corrected.json` on 1 Dec 2026 — all 9/7 figures reproduce exactly. Interim-bar tests pass (39/39 item-7 suite).
+
+### F-069 — Citation and wording nits (5 sub-items)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: oracle_import_proposal_review_2026-12-01.md §L5
+- Claim: (a) Entry 1 cites workflows/daily_run.md for the WITHHELD page; the process report places it in PIPELINE_MAP.md §4b. (b) §1.2 'an LLM cascade selects under hard gates' is loose — per the code explorer, ORACLE's LLM can only veto/downgrade a leg, never add one or change a number. The proposal's own do-not-import section gets this right; §1.2 should match it. (c) The two explorer reports disagree on whether ORACLE's live method ships any Under-direction pick (product: Under 3.5/4.5 remain, LOW_ENV-gated; process §1: 'Under/BTTS-No never ship'). The proposal follows the product reading without noting the conflict. It doesn't change the decision (don't import either way), but footnote it. (d) The ladder-aware de-vig honourable mention omits the product explorer's caveat that ORACLE's anchor path serves 0 rungs today — adopt the classification, not the anchor. (e) Core/Full slip codes ('Small') understates the surface: it doubles E3 calls, journal entries and codes-table rows (up to 44 codes on a 22-category day), and the <5% Core threshold needs one line reconciling with the plan's sub-1% lottery-ticket labelling.
+- Evidence: oracle_import_proposal_review_2026-12-01.md §L5 (a)-(e).
+- Status: open
+- Fix: Fix the five nits in the proposal: correct the WITHHELD citation; tighten §1.2 to 'LLM vetoes only'; footnote the Under disagreement; adopt the ladder classification, not the anchor; re-estimate Core/Full and reconcile the <5% threshold with the sub-1% lottery-ticket labelling.
+- Verifier: Unfixed at register seeding (1 Dec 2026). Owner: coordinator (proposal edit).
+
+### F-070 — "22 divisions" claim vs the verified 21
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: Coordinator instruction, 1 Dec 2026 (football-data Phases 1-2 completion: "21 divisions, not 22 as first counted")
+- Claim: The football-data module covers 22 divisions. It covers 21: the DIVISIONS list has 21 entries and coverage.json records 21 divisions.
+- Evidence: football_data/refresh.py:54-56 — DIVISIONS = ["E0", "E1", "E2", "E3", "SC0", "SC1", "SC2", "SC3", "D1", "D2", "SP1", "SP2", "I1", "I2", "F1", "F2", "N1", "B1", "P1", "T1", "G1"] (parsed with ast: 21 entries, no 22nd); ~/workspace/daily-runs/2026-12-01/football_data/coverage.json — "staleness" has 21 keys (B1, D1, D2, E0, E1, E2, E3, F1, F2, G1, I1, I2, N1, P1, SC0, SC1, SC2, SC3, SP1, SP2, T1). The wrong number is also embedded in code: refresh.py:609 returns the reason string "league not in the 22 divisions (...)" (seen in dryrun_2026-12-01.json for every uncovered league).
+- Status: fixed
+- Fix: Use 21 in all docs, code and reports — including the refresh.py:609 reason string, which still reads "22 divisions" in the 1 Dec run folder at seeding time. Correction carried in the coordinator's final report.
+- Verifier: Item-3 builder verification, 1 Dec 2026: DIVISIONS list parsed from refresh.py (21 entries) and coverage.json staleness keys counted (21). The code-string correction itself is carried in the coordinator's final report, not verified in this file.
+
+### F-071 — min_venue_n: contract says 5, ingestion report says 1
+
+- Date: 2026-12-01
+- Severity: LOW/MEDIUM
+- Source: E10 build (plan item E10); `builds/holistic/E10/min_venue_n_verdict.md`
+- Claim: The two ORACLE methodology reports disagree on `min_venue_n`. The ingestion report (`oracle_methodology_ingestion_features.md`, §3.1 step 9 and §4.5) records `min_venue_n = 1` (≥1 venue match per side or NO BET), quoting an engine message "insufficient stats: venue matches home X, away Y (need 1)". The current-engine report (`oracle_current_engine.md`, §3.1) records `min_venue_n = 5`, citing `contract/method_params.json` `slips.stats` directly.
+- Evidence: The two quoted passages (file:line in `builds/holistic/E10/min_venue_n_verdict.md`); grep: `min_venue_n` occurs in `oracle_methodology_ingestion_features.md:431,801` (= 1) and `oracle_current_engine.md:72` (= 5) and `goat_story_selector_merge_design.md:316,325-326` (discrepancy note) and `goat_holistic_implementation_plan.md:154,250` (same note).
+- Status: open
+- Fix: E10 verdict (binding for the G.O.A.T. build): 5 binds — the contract value, per the current-engine report's direct contract citation and the B1 design §C6 instruction to read the contract value at implementation time. Full reasoning in `builds/holistic/E10/min_venue_n_verdict.md`. Blast radius small: in G.O.A.T. it is a thin-data flag threshold, not a filter (rule 21): below-threshold fixtures are flagged `thin_data: true`, shrunk to the league mean, Data < 40, confidence discounted — never no-bet. Follow-up (B1 build): at implementation time, read `slips.stats.min_venue_n` from the contract AND check what the live story-engine code enforces (the "need 1" message). If code enforces 1 while the contract says 5, log that as a further ORACLE contract-vs-code discrepancy here; do not change G.O.A.T.'s value (5) on that basis alone. Confirmed by B1-F1 (F-171).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: B1 builder (E10 carries the same fix). Close criteria: B1 builder records the contract value read + the code behaviour observed, with file/line or command evidence, in this entry; entry moves to fixed, then verified by a second check.
+
+### F-072 — Weather ×0.97 per rain/wind flag — DROPPED entirely (Peter ruling 3, 1 Dec 2026)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E10 build (plan item E10); Peter ruling 3, `builds/holistic/INTEGRATION_RULINGS.md` §3
+- Claim: The bad-weather adjustment carried from ORACLE into the B1 design (central estimate: bad weather ×0.97 per rain/wind flag — `goat_story_selector_merge_design.md` §1 step 9 / §5 step 6; holistic plan B1 step 6) is an owner judgement, not a fitted number, and its rain direction is contested by the best-measured evidence found. Kepler Quant measured 6,108 English-league matches (top four divisions, 2022/23–2024/25): rain did NOT lower goals — no rain 2.62 goals/match (n=3,400), light rain <2mm 2.69 (n=1,525); Over 2.5 48.6% dry vs 51.3% light rain; closing prices also did not treat rain as an Under signal. Two other secondary sources disagree with each other (BetsMode: heavy rain 2.41 vs 2.68 dry over 5 PL seasons; FreeSoccerTips: Championship heavy rain ~2.8 vs ~2.5 dry). Wind's effect on the NUMBER of goals is explicitly unclear in the Kepler data (most disruptive to play style, ambiguous on totals). No arXiv paper on weather → goals was found (three searches + the 1 Dec arXiv sweep: no weather paper).
+- Evidence: `builds/holistic/E10/research_note.md` (sources S1–S6 with URLs, accessed 1 Dec 2026); Kepler article https://keplerquant.com/blog/weather-in-football-betting. Staged draft filed as `builds/holistic/E10/findings_entries_proposed.md` F-072.
+- Status: fixed
+- Fix: FIXED BY OWNER RULING — Peter ruling 3 (1 Dec 2026, `builds/holistic/INTEGRATION_RULINGS.md` §3) drops the ×0.97 weather factor entirely: no weather adjustment is applied to expected total goals. The staged draft's proposed action (validate the factor under the A4 significance gate, factor unchanged) is SUPERSEDED and is not filed. Amended plan text (E10 P1/P3/P4): weather only ever drops confidence; it never directly selects an Under-direction market, per rule 17; the ×0.97 per rain/wind flag is dropped entirely. Takes effect from the 2 Dec run. The Kepler evidence is supporting context, not the reason for the drop; the reason is the owner's ruling. Cross-item flag: B1's staged `story_selector.py` still implements the factor (`mu_home *= 0.97` / `mu_away *= 0.97` per rain/wind flag) — the B1 landing owner must remove it there too; and the live pipeline cron's step 6 weather sentence ("shifts totals toward Under") needs a separate cron-body fix.
+- Verifier: Peter ruling 3 (1 Dec 2026). No A4-gate validation of a dropped factor is owed.
+
+### F-073 — Proportional de-vig overstates longshot fair probability vs power/Shin — E5 to validate OO-EPC per market family
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E9 build (plan item E9); `builds/holistic/E9/research_note.md` (draft F-071, renumbered F-073)
+- Claim: Proportional de-vig overstates longshot fair probability vs power/Shin (122,130-match test: proportional far off, power/additive level-best). E9 reports all three methods + spread. E5 to validate OO-EPC (Goto 2026) per market family on scored data before it becomes any default; FL-GLM parameter fitted per family, never imported with an assumed sign.
+- Evidence: `builds/holistic/E9/research_note.md` (sources 11–12, read via the 1 Dec arXiv proposals doc; coordinator re-verified all five load-bearing papers on arxiv.org/abs on 1 Dec 2026); E9 `odds_compare_core.py` reports all three de-vig methods + spread.
+- Status: open
+- Fix: E5 validates OO-EPC per market family on scored data before it becomes any default (per-family validation gate); FL-GLM parameter fitted per family, never imported with an assumed sign. OO-EPC / FL-GLM NOT adopted as the E9 default — that belongs to E5 (ladder-aware de-vig).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E5 builder (per-family validation).
+
+### F-074 — Secondary-source claim "Shin == additive on two-way markets" is false
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E9 build (plan item E9); `builds/holistic/E9/research_note.md` (draft F-072, renumbered F-074)
+- Claim: The secondary-source claim "Shin == additive on two-way markets" is false under the standard Shin inversion (verified: 0.10pp gap on 1.83/1.95). Do not cite it as exact; E9 code + tests record the corrected position.
+- Evidence: `builds/holistic/E9/research_note.md`; verified 0.10pp gap on 1.83/1.95; E9 `odds_compare_core.py` + tests record the corrected position.
+- Status: open
+- Fix: Do not cite "Shin == additive on two-way" as exact. E9 code + tests already record the corrected position.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E9 builder.
+
+### F-075 — Bookmaker margin varies by league
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E9 build (plan item E9); `builds/holistic/E9/research_note.md` (draft F-073, renumbered F-075)
+- Claim: Bookmaker margin varies by league (Coventry 1.8% NG / 3.0% MSport vs Arnett Gardens 8.0% / 9.4%). Any "market average margin" quoted in reports must name the leagues it covers; per-fixture margins are the honest unit.
+- Evidence: `builds/holistic/E9/research_note.md`; Coventry v Ipswich 1.8% (SportyBet NG) / 3.0% (MSport) vs Arnett Gardens 8.0% / 9.4% (measured 1 Dec 2026).
+- Status: open
+- Fix: Any "market average margin" quoted in reports must name the leagues it covers; per-fixture margins are the honest unit.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: report owner.
+
+### F-076 — Phase 2 AH sign convention unverified
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: D1 build (plan item D1); `builds/holistic/D1/INTEGRATION.md` (F-D1-1)
+- Claim: Plan A4 says Phase 2 `backtest.py` "grades AH inverted"; inspection shows its AH candidate uses `p_cover = P(gd > ah_line)` while G.O.A.T.'s grader settles on `gd + line > 0`. Whether that is an inversion depends on football-data.co.uk's `AHh` sign convention, which is not stated in the plan. D1 uses the grader convention.
+- Evidence: `builds/holistic/D1/INTEGRATION.md` (F-D1-1); Phase 2 `backtest.py` AH candidate `p_cover = P(gd > ah_line)` vs G.O.A.T. grader `gd + line > 0`.
+- Status: open
+- Fix: Verify the football-data.co.uk `AHh` sign before citing any Phase 2 AH number; do not reuse the Phase 2 AH branch until verified. D1 uses the grader convention.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: D1 builder.
+
+### F-077 — archangel licence unclear — research-only at check (owner decision recorded: proceed per Peter ruling 4)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: D1 build (plan item D1); `builds/holistic/D1/INTEGRATION.md` (F-D1-2); Peter ruling 4, `builds/holistic/INTEGRATION_RULINGS.md`
+- Claim: The archangel (archangel0x01 `football-odds-movements-2018-2026`, Kaggle) licence is unclear — the Kaggle page (fetched 1 Dec 2026) carries no licence text at all; the author funnels to a paid bundle (vigarchive.com). Download stopped; outputs must not feed shipped calibration until a permissive licence is recorded verbatim in `LICENCE_VERDICT.json`.
+- Evidence: `builds/holistic/D1/LICENCE_VERDICT.json` (`"status": "unclear"`, `"licence_text": null`, Kaggle page checked 1 Dec 2026); `builds/holistic/D1/INTEGRATION.md` (F-D1-2).
+- Status: open
+- Fix: Owner decision recorded — Peter ruling 4 (1 Dec 2026): "D1 + D3 licences — PROCEED. Use and implement as planned. Peter lifts the research-only restriction; record his call as the licence decision (archangel licence still formally unclear, adamgbor unverified — proceed per owner instruction, note it)." Recorded in `LICENCE_VERDICT.json` as an `owner_decision` object (`{"decision": "proceed", "decided_by": "Peter", "date": "2026-12-01", "source": "builds/holistic/INTEGRATION_RULINGS.md ruling 4", "note": "Licence still formally unclear; proceed per owner instruction. Research-only restriction lifted."}`), in the landed README licence section, in `databases/SOURCES.md`, and here. Landing note: the D1 licence-gate update — `fetch.py` `licence_gate()` now accepts either a permissive licence with licence text OR a recorded owner decision (`owner_decision.decision == "proceed"`); the gate stays as the only check between the module and an unlicensed download. Download stopped until the gate update lands. The licence itself remains formally unclear; no licence text may be invented.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: Peter / coordinator (licence decision); D1 builder (gate update).
+
+### F-078 — De-vigging comparison after E5 lands
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: D1 build (plan item D1); `builds/holistic/D1/INTEGRATION.md` (F-D1-3)
+- Claim: D1 keeps proportional de-vigging (Goto 2026 gain 0.0002–0.0013 log-loss; SportsLabs: <1.5e-4 nats, not significant). Peter approved P3 (OO-EPC now inside E5, FL-GLM at the 30-day gate) 1 Dec ~19:50 WAT.
+- Evidence: `builds/holistic/D1/INTEGRATION.md` (F-D1-3); Goto 2026 gain 0.0002–0.0013 log-loss; SportsLabs <1.5e-4 nats.
+- Status: open
+- Fix: After the licence gate lands, re-run `clv_reference.py` under OO-EPC vs proportional on archangel closes and report whether reference bands move materially.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: D1 builder.
+
+### F-079 — message_id: 0 recorded as SENT
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E4 build (plan item E4); `builds/holistic/E4/findings_register_entries.md` (F-NEW-1)
+- Claim: A Bot API reply with `ok: true` and `message_id: 0` is a delivered message. Status: FALSE — corrected by staged patch 01 (not yet applied at drafting).
+- Evidence: Official Bot API reference, §Message (Bot API 10.5, read 1 Dec 2026): "`message_id` … 0 for ephemeral messages. In specific instances … the server might automatically schedule a message instead of sending it immediately. In such cases, this field will be 0 and the relevant message will be unusable until it is actually sent." Live verification 1 Dec 2026: `delivery_ledger.classify_outcome(ok=True, message_id=0)` → `SENT` on the unpatched code. Source file: `builds/holistic/E4/findings_register_entries.md`.
+- Status: fixed
+- Fix: Staged `patch_01_message_id_zero.md` — treat 0 exactly like a missing `message_id` (AMBIGUOUS) in `classify_outcome()` and at the three `send_telegram.py` call sites; sender exits 1 when the ledger outcome is AMBIGUOUS. This also implements ruling A1 (INTEGRATION_RULINGS.md §8): an AMBIGUOUS send returns exit 1. Impact if unpatched: a scheduled (not yet sent) message would be recorded SENT, its dedupe key would block a genuine re-send, and the run would count a delivery that never arrived. Low likelihood on this channel (private 1:1 chat, text + document), but the same class of trap A1 was built to close.
+- Verifier: E4 tests `test_e4_telegram.py::TestMessageIdZero` (fail on unpatched code, pass on patched copies; 15/15 OK on patched scratch copies). Status moves fixed → verified only after the coordinator's §7 verification re-check.
+
+### F-080 — No builder exists for telegram_codes_message.txt
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E4 build (plan item E4); `builds/holistic/E4/findings_register_entries.md` (F-NEW-2)
+- Claim: Draft cron amendment (1 Dec ~16:20 WAT) step 10 "first write[s] the codes + summary text to `<run folder>/telegram_codes_message.txt` (built from codes.json + the booking files + verdicts…)". Status: FALSE as a description of the live pipeline — no such script exists. Scoped search of the live pipeline files finds no writer of that file; the 1 Dec measurement was a one-off `/tmp/measure_telegram.py`.
+- Evidence: `builds/holistic/E4/findings_register_entries.md` (F-NEW-2); scoped search of the live pipeline files (no writer of `telegram_codes_message.txt`); one-off `/tmp/measure_telegram.py`.
+- Status: fixed
+- Fix: Staged `patch_02_codes_message_builder.md` — new script `build_telegram_codes_message.py` (staged in `builds/holistic/E4/`), with the Under-direction guard on the Strongest 5 and the refuse-to-write rule for a slip with legs but no code. Verified against the real 1 Dec run folder: 1,864 UTF-16 units, 39 lines (measured Message B: 1,882, 39). Impact if unpatched: on the first live Telegram morning, step 10 would fail on a missing file and the Telegram send would not happen.
+- Verifier: E4 tests `test_e4_telegram.py::TestCodesMessageBuilder`. Status moves fixed → verified only after the coordinator's §7 verification re-check.
+
+### F-085 — "Up to 44 codes/day" undercounts the E6 per-code ceiling (true max 52)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E6 build (plan item E6); `builds/holistic/E6/reconciliation.md` (draft F-071, renumbered F-085)
+- Claim: Plan §2 correction L5 / item E6: Core/Full "doubles E3 calls, journal entries and codes-table rows (up to 44 codes on a 22-category day)". 44 = 22 categories × 2 variants counts Top 10 singles as one code, but it is ten separate codes. Counted per code, the Full day is 20 category codes + 10 singles + 1 High-odds acca = 31 codes, and Core adds at most one distinct code per non-singles category (21: 20 categories + High-odds acca) = 52 codes maximum. This is a counting correction, not a rule conflict.
+- Evidence: `book_slips.py` order list (20 categories) + 10 singles loop + `finalize_run.py` High-odds acca; `codes.json` 1 Dec (22 display rows incl. 10 singles in one row); `builds/holistic/E6/demo_core_1dec_corrected.txt` (7 distinct Cores) and `builds/holistic/E6/journal_codes_design.md` §1.
+- Status: open
+- Fix: Use 52 as the design ceiling for the journal, codes table and report; keep "44" only as the per-category (not per-code) figure, or correct L5/E6 to 52. The realistic count is lower — a Core identical to its Full books no second code (short slips: Top 3 treble, 3 odds slip, BTTS on 1 Dec), and on the corrected 1 Dec board only 7 of the 20 `book_slips.py` categories produced a distinct Core — but the journal, codes table and report must be built for 52 rows, not 44.
+- Verifier: Coordinator check against `book_slips.py` + `finalize_run.py` at integration.
+
+### F-086 — "Free API carries xG for 66 leagues" is WRONG
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: D2 build (plan item D2); `builds/holistic/D2/research_note.md` (F-D2-1)
+- Claim: The plan and the design doc both state the free API carries "xG and shot data for 66 leagues". Live sources agree the opposite: xG/stat columns are paid-tier only (Personal €19/mo or €49 All-Seasons Pass). The free key gives results, tables, fixtures with probabilities, goal timing and projections — no xG, no shots, no corners.
+- Evidence: `builds/holistic/D2/research_note.md` (F-D2-1, live sources 2, 3 and 4); `builds/holistic/D2/api.py:262-269` (`fetch_xg()` raises `TierError` on a free key or no key, verified in code).
+- Status: open
+- Fix: Correct plan §D2 + design §2.1/§2.4 to "xG paid-tier only". Impact: xG coverage stays 26.7% after this item; the API xG path is NOT built as a live capability; `api.py` lands as an offline tool and is NOT called from `acquire.py` or any daily path. Even on a paid key the benefit is likely zero for lower leagues (League Two/WSL carry "shots + goal min", not xG). OD13 stays no; no paid key is to be created without the OD13 decision (price + coverage table first).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: Peter (note pending) / D2 builder.
+
+### F-087 — "92 leagues including third/fourth tiers, women's and youth" overstates the youth/women's cover
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: D2 build (plan item D2); `builds/holistic/D2/research_note.md` (F-D2-2)
+- Claim: True for tiers (National League North/South, 3. Liga, Serie C groups, Segunda B groups are in the 92) but the youth cover is one league (Primavera 1) and the women's cover is four leagues in the static CSV (five via the API incl. WSL). The board's youth fixtures are cups and U21 leagues, none of which are in the 92.
+- Evidence: `builds/holistic/D2/research_note.md` (F-D2-2); `builds/holistic/D2/league_list_verification.md` (gate evidence); `builds/holistic/D2/derived_fc.json` (92 leagues, 2,176 league-team rows).
+- Status: open
+- Fix: Qualify the sentence in plan §D2 (scope-down in the verification report; no code change).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: D2 builder.
+
+### F-088 — OO-EPC evidence is 1X2-only, not universal
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E5 build (plan item E5); `builds/holistic/B1/findings_register_entry.md` (F-088 section) + `builds/holistic/E5/research_note.md` §4 (F-E5-1, same content)
+- Claim: Goto et al. 2026 (arXiv:2604.17194) validates OO-EPC on 1X2 books; Shin/power beat it for Bet365, power for William Hill. OO-EPC is the B1 default per Peter's P3 approval (1 Dec ~19:50 WAT) and the coordinator ruling (1 Dec ~20:08 WAT), but it is approved-but-unvalidated on SportyBet Nigeria prices until `validate_devig_default` runs on G.O.A.T.'s own scored fixtures (first scored morning 3 Dec 2026). There is no evidence for corners/totals/cards/ladders.
+- Evidence: Goto et al. 2026, arXiv:2604.17194 (verified by live search 1 Dec 2026 ~19:52 WAT); `builds/holistic/E5/research_note.md` §4; `builds/holistic/B1/story_selector.py:223` (`DEVIG_METHOD_DEFAULT = "oo_epc"`).
+- Status: open
+- Fix: OO-EPC must win on 1X2; losing families revert to the legacy mapping with the negative result recorded. Reversion is applied only by `apply_family_devig_reversions()`, never automatically. Per-family validation decides the mapping per family on scored data (`validate_devig_default`, first scored morning 3 Dec).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: B1/E5 builder (first scored morning 3 Dec 2026).
+
+### F-089 — HFPTS blend + candidate choice + per-league helpers missing from model_core (P3 + A8 text)
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-01)
+- Claim: Plan A8 (correction P3) requires the HFPTS blend (`p_comb`) to compete with the directive grid on held-out data under the A4 gate, and the A8 technical shape lists "per-league reliability cells, per-league rho". The built `model_core.py` had neither the blend nor a candidate-choice function nor any per-league grouping helper (`hfpts_blend`, `compare_candidates`, `calibration_by_league`, `fit_rho_by_league` all absent — verified by attribute check 1 Dec 2026).
+- Evidence: `grep`/`hasattr` audit of live `model_core.py`; blend formula verified verbatim in `oracle_current_engine.md:80`, `oracle_methodology_ingestion_features.md:536`, `oracle_methodology_pricing_selection.md:47`, `hfpts_selection_engine.py:848-875`.
+- Status: fixed
+- Fix: Staged Patch 1 in `builds/holistic/A8/` (`patch_model_core.diff`, `model_core_patched.py`): `hfpts_reliability`, `hfpts_edge_ceiling`, `hfpts_blend` (A=3.0, W=Σ(w·n/(n+8)), ceiling +0.08 applied first), `compare_candidates` (grid/blend/tie/no-flip/insufficient-data), `calibration_by_league`, `fit_rho_by_league`. 39 new tests in `test_a8_ratification.py` (incl. mutation tests).
+- Verifier: `test_a8_ratification.py` (52/52 OK on the staged patched copy). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-090 — Log-pool-weight gate (Pitcan 2026) added to the foundation (P1, approved)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-02)
+- Claim: Every future model must report its log-opinion-pool weight vs the market; w ≈ 0 fails however good its accuracy looks (Pitcan 2026, arXiv:2608.11505: tuned Dixon-Coles earns weight 0.000 vs the margin-free close on 7,220 Serie A matches, RPS 0.1972 vs market 0.1905).
+- Evidence: Abstract verified on arxiv.org/abs/2608.11505 and via search results 1 Dec 2026 (see `builds/holistic/A8/research_note.md` R7).
+- Status: fixed
+- Fix: Staged Patch 2: `model_core.log_pool_weight` (geometric pool, grid-searched w in [0,1] on log-loss, ties return the smallest w). Runbook §4 makes w > 0 with the A4 CI excluding zero a required ship condition for Decision A. P1 approved by Peter 1 Dec 2026 ~19:50 WAT.
+- Verifier: `test_a8_ratification.py` (52/52 OK on the staged patched copy). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-091 — Fitted calibration map: temperature / Platt / Dirichlet (P5, approved)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-03)
+- Claim: At the 30-day gate the interim band discounts are replaced by a fitted 1-parameter temperature scaling on logit(p), with a Platt intercept added ONLY if a base-rate bias is shown; Dirichlet calibration is the correct multiclass successor for 1X2 (Kull et al. 2019, arXiv:1910.12656). The fitted map must beat the band map AND the prior-shift null on held-out Brier AND log-loss. Isotonic last, if ever (Manokhin & Grønhaug 2026: isotonic worsened log-loss +3.22% on average).
+- Evidence: Guo et al. 2017, arXiv:1706.04599; proposals doc §(c)5; `builds/holistic/A8/research_note.md`.
+- Status: fixed
+- Fix: Staged Patch 2/2b: `apply_temperature` / `fit_temperature`, `apply_platt` / `fit_platt`, `apply_dirichlet` / `fit_dirichlet`. Runbook §5 specifies the order of preference and the ship bar. P5 approved by Peter 1 Dec 2026 ~19:50 WAT.
+- Verifier: `test_a8_ratification.py` (52/52 OK on the staged patched copy). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-092 — Prior-shift SHIPPED calibration: NOT approved, only the null benchmark built (open decision)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-04)
+- Claim: The question of shipping any prior-shift calibration — including landing it before the 30-day gate as an immediate, no-fitting-required improvement (proposals doc §"Conflicts", open decision) — is NOT approved. P5 requires the fitted map to beat the prior-shift null, which needs the null to be computable.
+- Evidence: Proposals doc §(c)5 + §(d) N4; Peter's approval 1 Dec 2026 ~19:50 WAT covered P1–P5 with the prior-shift question explicitly remaining unapproved. Source file: `builds/holistic/A8/findings_register_entries.md`.
+- Status: open
+- Fix: `apply_prior_shift` / `fit_prior_shift_strength` are built as a benchmark only (labelled BENCHMARK ONLY in code, docstrings, and tests; a test asserts the label). They must never be wired into a live calibration path. The shipped-map decision stays open for Peter.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: Peter (decision).
+
+### F-093 — Negative goal dependence: the fit must test ρ>0; never force λ₃>0
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-05)
+- Claim: Goal dependence can be negative (Nolan et al. 2026, arXiv:2608.07168 — EPL). A bivariate-Poisson shared component λ₃ cannot represent negative dependence; the Dixon-Coles τ can (ρ>0 deflates draws).
+- Evidence: Verified numerically 1 Dec 2026: ρ=+0.1 → P(draw) 0.235 vs 0.260 at ρ=0 (λh=1.5, λa=1.0); `fit_rho` already searches [−0.50, 0.50] in both directions. Source file: `builds/holistic/A8/findings_register_entries.md`.
+- Status: verified
+- Fix: Runbook §6 rule (no code change — the code was already correct).
+- Verifier: Numerical verification 1 Dec 2026 (see `builds/holistic/A8/research_note.md` §2); `fit_rho` searches [−0.50, 0.50].
+
+### F-094 — Skellam-vs-grid boundary diff is grid truncation, not a Skellam error (informational)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-06)
+- Claim: The build finding "Skellam cross-checked to ~1e-6" holds in the interior: worst abs diff 6.3e-07 for |k| ≤ 5 across 7 (λh, λa) pairs. At the boundary (|k| = 10) the diff reaches 7.8e-05, which is the scoreline grid's truncation (mass beyond max_goals=10), not a Skellam error. AH Skellam-vs-grid worst 6.2e-05, same cause.
+- Evidence: Numerical verification script, 1 Dec 2026 (see `builds/holistic/A8/research_note.md` §2).
+- Status: verified
+- Fix: None needed. Recorded so a future reader does not "fix" the Bessel series on the basis of the boundary number.
+- Verifier: Numerical verification 1 Dec 2026 (`builds/holistic/A8/research_note.md` §2).
+
+### F-095 — P4 CatBoost design: E1 pi-ratings schema handshake pending; no ML stack in this VM
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-07)
+- Claim: The CatBoost + pi-ratings design (`catboost_pi_ratings_design.md`) is written, but (a) E1 has not published a pi-ratings schema yet (checked 1 Dec 2026 ~19:54 WAT: E1 staging holds football-data wiring only), so the feature-contract handshake is pending; (b) `sklearn`, `catboost`, and `numpy` are all absent from this VM (imports fail, Python 3.12.3), so the fit needs a separate fit environment.
+- Evidence: E1 staging-dir listing; import probes 1 Dec 2026. Source file: `builds/holistic/A8/findings_register_entries.md`.
+- Status: open
+- Fix: Design states the contract E1 must publish (§2.1) and the runtime rule: if CatBoost is unavailable at day 30, the fit does not run (NO-FLIP), never a from-scratch reimplementation. (E1 has since delivered `pi_ratings_feature_schema.md` — coordinator to confirm the schema against A8's staged P4 design at integration; see coordinator log E1 row.)
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E1 (schema) / coordinator (fit environment).
+
+### F-096 — Kaunitz consensus-outlier screen (P8): NOT approved, NOT built
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-08)
+- Claim: P8 (Kaunitz et al. 2017, arXiv:1710.02824 — bet only when one book's price stands far above the cross-bookmaker consensus) is the one genuinely new item from the arXiv sweep needing approval as a C1 swap trigger. It was NOT among the five approved proposals.
+- Evidence: Proposals doc §(c) P8 + approval record (P1–P5 approved 1 Dec 2026 ~19:50 WAT; P8 remains unapproved). Source file: `builds/holistic/A8/findings_register_entries.md`.
+- Status: open
+- Fix: None — nothing built. If approved later, it lands in C1, not A8.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: Peter (approval decision).
+
+### F-097 — Full regression suite did not complete in this session (pre-existing, unrelated to A8)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-09)
+- Claim: The full suite (`tests/run_tests.py`, claimed 513 tests OK, skipped=2) did not complete in this session: run 1 exited 120 with the log truncated mid-`test_item4_harness`; a background re-run's log file later vanished from the full /tmp. The visible failures are in `test_item4_harness` football-data loader tests (data-dependent). No live file was touched by this task (staging-dir discipline), so these failures cannot be caused by A8 work.
+- Evidence: `/tmp/a8_full_suite.log` (165 lines, truncated); `test_item8_model` standalone: 73 tests OK on live code; staged suite: 125 tests OK (73 existing + 52 new). Source file: `builds/holistic/A8/findings_register_entries.md`.
+- Status: open
+- Fix: Coordinator to re-run the full suite in a clean environment and confirm the 513 baseline. A8's own modules are green in isolation.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (suite re-run).
+
+### F-098 — /tmp tmpfs full (512M, 100%) during this session (environment note)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-10)
+- Claim: /tmp filled during this session (other agents' test artifacts: item3/item4 dirs, E2 JSONs). A8's mutant scratch was moved to `builds/holistic/A8/.mutants/`; the patch scripts were moved from /tmp into the staging dir. Fit jobs must not assume /tmp capacity.
+- Evidence: `df -h /tmp` 1 Dec 2026 ~19:54 WAT. Source file: `builds/holistic/A8/findings_register_entries.md`.
+- Status: verified
+- Fix: Staging-dir scratch for A8 (done). Wider /tmp hygiene is the coordinator's call — other agents' files were NOT deleted.
+- Verifier: `df -h /tmp` 1 Dec 2026 ~19:54 WAT (A8-side mitigation done; environment note stands).
+
+### F-099 — Future draw-model candidates, not built (diagonal inflation, zero-inflated Skellam)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-11)
+- Claim: Karlis & Ntzoufras (2003) propose a diagonal-inflation extension for draws; Karlis & Ntzoufras (2009) propose a zero-inflated Skellam. Both are legitimate future draw-model refinements for a later gate. Neither is in the plan and neither is built here.
+- Evidence: `builds/holistic/A8/research_note.md` R2/R3.
+- Status: open
+- Fix: None now. Propose at a future gate with held-out evidence.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (future gate).
+
+### F-100 — Skellam inversion as a second market-implied-lambda cross-check (proposed, not built)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A8 build (plan item A8); `builds/holistic/A8/findings_register_entries.md` (F-NEW-A8-12)
+- Claim: Feng, Polson & Xu (2016, arXiv:1604.03614) fit a two-parameter Skellam to the full market odds matrix to recover implied scoring rates. That is a second cross-check beside `fit_lambdas_from_1x2` for the day-30 fit's lambda sanity check.
+- Evidence: `builds/holistic/A8/research_note.md` R4.
+- Status: open
+- Fix: None now — proposed as a fit-time cross-check step; needs no new approval to check with, but any use beyond a diagnostic needs a findings entry first.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: A8 builder (day-30 fit).
+
+### F-101 — TOL_FIELD_PTS = 5.0 vs design doc D3 (3 pts for DC probability)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A6 build (plan item A6); `builds/holistic/A6/C1_HANDOVER.md` §7 (F-A6-01)
+- Claim: `TOL_FIELD_PTS = 5.0` in `verify_board.py` vs design doc D3 (3 pts for DC probability). The plan C1 thresholds list only the ±1.5 pp edge tolerance. Measured impact on 1 Dec: nil (all 5 DNB/DC legs already MISMATCH).
+- Evidence: `verify_board.py` constants; design doc §D3; plan C1 thresholds list; probe in `builds/holistic/A6/C1_HANDOVER.md` §7 (measured impact nil on 1 Dec).
+- Status: open
+- Fix: C1 aligns or justifies when calibrating; no patch now (zero scored days — research note §2.2).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder (calibration).
+
+### F-102 — D4-P2 not implementable: Confidence component not invertible from board fields
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A6 build (plan item A6); `builds/holistic/A6/C1_HANDOVER.md` §7 (F-A6-02)
+- Claim: D4-P2 is not implementable: the Confidence component is not invertible from board fields (best hypothesis 59%, 70/118). Edge component is exact (123/123).
+- Evidence: Probe in this ratification (band-map hypotheses A/B/C; Edge component exact 123/123); `builds/holistic/A6/C1_HANDOVER.md` §7.
+- Status: open
+- Fix: C1 slice 2: analysis records the applied band per leg, or C1 defines re-derived confidence explicitly.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder (slice 2).
+
+### F-103 — D8 not implementable from events.json: 44% false-positive rate
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A6 build (plan item A6); `builds/holistic/A6/C1_HANDOVER.md` §7 (F-A6-03)
+- Claim: D8 is not implementable from `events.json`: one line per market id; 44% false-positive rate measured (22/50 leg-checks).
+- Evidence: D8 probe in this ratification (4 examples in the final report); `builds/holistic/A6/C1_HANDOVER.md` §7.
+- Status: open
+- Fix: C1 slice 2: S4 full-inventory snapshot per fixture as a new verifier input.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder (slice 2).
+
+### F-104 — Pre-flight alias crash: live cron passes --slips top_10,top_40 but slips.json uses display names
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: A6 build (plan item A6); `builds/holistic/A6/C1_HANDOVER.md` §7 (F-A6-04)
+- Claim: Live cron bodies invoke pass 2 with `--slips top_10,top_40`, but the daily `slips.json` uses display names (`Top 10 singles`, `40 best`, …); `slip_legs()` raises on an unknown category → exit 2 INPUT_ERROR.
+- Evidence: Cron bodies viewed 1 Dec 2026 (pipeline 04:15, early pass 22:00); `slips.json` category list vs `slips_v6_corrected.json` keys; `builds/holistic/A6/C1_HANDOVER.md` §7.
+- Status: fixed
+- Fix: FIXED BY COORDINATOR 1 Dec 2026 ~20:25 WAT (before the 22:00 early pass): alias map `SLIP_ALIASES` in `verify_board.py` `slip_legs()` (top_10 ↔ "Top 10 singles", top_40 ↔ "40 best"); both spellings resolve to canonical keys, unknown categories still raise. +4 regression tests (test_m–p) in `tests/test_item6_verifier.py`; item-6 tests 16/16 OK. Filed here as a closed record.
+- Verifier: Coordinator smoke on the corrected board (canonical path hash matches A6 exactly, 23 AGREE / 14 MISMATCH / 3 UNVERIFIABLE; a display-named equivalent slips file gives identical 23/14/3 with identical per-leg verdicts); full-suite verification of the alias fix 517 OK (skipped=2), 1 Dec ~20:47 WAT.
+
+### F-105 — D12 product check has no recorded combined-odds total to compare against
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A6 build (plan item A6); `builds/holistic/A6/C1_HANDOVER.md` §7 (F-A6-05)
+- Claim: D12 product check has no recorded total to compare against (the slips file carries no combined-odds field).
+- Evidence: `slips_v6_corrected.json` structure probe; `builds/holistic/A6/C1_HANDOVER.md` §7.
+- Status: open
+- Fix: C1 slice 2: check the product against `booking_<date>.json` combined odds.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder (slice 2).
+
+### F-106 — mean_combined_score equals mean(corrected) score, not mean(combined)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A6 build (plan item A6); `builds/holistic/A6/C1_HANDOVER.md` §7 (F-A6-06)
+- Claim: `mean_combined_score` on the 1 Dec board equals mean(corrected) score, not mean(combined) (top_40: 69.92 vs 70.47).
+- Evidence: Probe in this ratification; the slips file's own `ranking` field documents corrected-score ranking; `builds/holistic/A6/C1_HANDOVER.md` §7.
+- Status: open
+- Fix: P-A6-01 accepts either basis and records which matched; C1 (or the slips builder) to rename or document the field.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder / slips builder.
+
+### F-107 — n=1 mismatches measured 5, not the eyeballed ~6 / plan's 3
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A6 build (plan item A6); `builds/holistic/A6/C1_HANDOVER.md` §7 (F-A6-07)
+- Claim: Review M2's "~6 of 14 mismatches on n=1" was an eyeball count; measured via structured `n`: 5 (plan's "3 on n=1" counted only totals/AH).
+- Evidence: P-A6-03 fields on the real board; `builds/holistic/A6/C1_HANDOVER.md` §7.
+- Status: open
+- Fix: None — recording only; the minimum-n rule (C1) uses the structured field.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder (minimum-n rule).
+
+### F-108 — Connector doc still describes the vault/surrogate flow
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: Telegram-agent build; `builds/holistic/telegram-agent/findings_register_entries.md` (F-TA-01)
+- Claim: `~/workspace/custom-connectors/custom.telegram/CONNECTOR.md` describes the Telegram connection as a vaulted `custom.telegram` credential reached through the dynamic-credentials surrogate (`url_path_segment:/bot{}/`). Since 1 Dec 2026 ~20:05 WAT (Peter's direction) the token lives in the project `.env` (`TELEGRAM_BOT_TOKEN` via `goat_env.py`) and `send_telegram.py` was rewired; the vault/surrogate code is removed. The connector doc is now wrong about how to connect, verify, and re-vault.
+- Evidence: Re-read of the rewired `send_telegram.py` (1 Dec ~20:14 WAT) + `builds/holistic/telegram-agent/research_note.md` §"Credentials update"; `~/workspace/custom-connectors/custom.telegram/CONNECTOR.md` (vault/surrogate flow).
+- Status: open
+- Fix: Coordinator/owner updates the connector doc to the `.env` flow (canonical file, `goat_env.py` loader, `verify` / `get-chat-id` commands unchanged, re-issue = new token into the `.env`, never paste a value in chat). The Telegram agent build already follows the `.env` flow and must not be changed back.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator / connector-doc owner.
+
+### F-109 — Verifier has no fixed verdict filename, so the G3 gate reads the checklist
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: Telegram-agent build; `builds/holistic/telegram-agent/findings_register_entries.md` (F-TA-02)
+- Claim: `verify_board.py` writes its report only to a caller-given `--out` path; no fixed `verify_<date>.json` exists in a run folder. The Telegram agent's G3 (verifier verdict) gate therefore checks, in order: `withheld_<date>.json` absent; `checklist.json` present with `book-live` / `book-verify` PASS; any `verify_*.json` present without a WITHHELD/FAIL verdict. That is sufficient and fail-closed, but it is a composite check rather than one verdict file.
+- Evidence: `verify_board.py` args (`"out": None`, report written only `if args["out"]`), read 1 Dec 2026.
+- Status: open
+- Fix: Optional — when the coordinator wires the verifier into the pipeline, give it a fixed output name (`verify_<date>.json`) and record it in the run manifest. The agent needs no change — it already checks any `verify_*.json` present.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (verifier wiring).
+
+### F-110 — Slip alias map duplicated between the agent and E8 recodes
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: Telegram-agent build; `builds/holistic/telegram-agent/findings_register_entries.md` (F-TA-03)
+- Claim: `safety_gates.SLIP_ALIASES` (display name → slip key) duplicates E8 `recodes.DISPLAY_TO_SLIP`. If the two drift, the agent fails closed (refuses a slip name recodes understands, or routes a re-book to the wrong slip key — the gate's G5 then refuses it as not-missing). No wrong booking can result, but a valid re-book could be refused until the maps are re-synced.
+- Evidence: This build's `safety_gates.py` vs `builds/holistic/E8/recodes.py`.
+- Status: open
+- Fix: Single source of truth — the agent should import `DISPLAY_TO_SLIP` from `recodes.py` when live, with the built-in map as fallback. One-line change at integration time; add a test that the two maps agree on the 1 Dec `codes.json` keys.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: telegram-agent builder (at E8 landing).
+
+### F-111 — Two chat-id sources with defined precedence
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: Telegram-agent build; `builds/holistic/telegram-agent/findings_register_entries.md` (F-TA-04)
+- Claim: Peter's chat id now has two sources: `TELEGRAM_CHAT_ID` in the project `.env` (read first, via `goat_env`) and `hidden_files/telegram.json` (written by `get-chat-id`). Precedence is defined (env wins) and both are read by `send_telegram.py` and the agent the same way. If Peter ever re-creates the bot or a second account presses Start, the two sources can disagree — the env value wins silently.
+- Evidence: Rewired `send_telegram.py::load_chat_id` + this build's `telegram_agent.load_expected_chat_id`.
+- Status: open
+- Fix: None in code. Operational rule: after any bot re-creation, refresh BOTH (re-run `get-chat-id`, update the `.env` value). If they ever disagree, the agent logs which source it used (add a one-line note to the status output at integration time). Documented, needs no code change.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (operational rule).
+
+### F-112 — /tmp 100% full blocks the full-suite re-run (infrastructure)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: Telegram-agent build; `builds/holistic/telegram-agent/findings_register_entries.md` (F-TA-05)
+- Claim: `/tmp` (512 MB tmpfs) has been 100% full since ~19:55 WAT 1 Dec 2026 (largest: two `goat_item4_*` dirs ~169 MB each, one `item3_test_*` dir ~116 MB, plus many small `tmp*` dirs). The full regression suite needs ≥500 MB free in `/tmp`. Any suite run attempted in this state fails on infrastructure, not on gates.
+- Evidence: `df -h` + `du -sh /tmp/*`, 1 Dec 2026 ~20:15 WAT. Source file: `builds/holistic/telegram-agent/findings_register_entries.md`.
+- Status: open
+- Fix: Coordinator clears stale `/tmp` scratch (other builders' temp dirs — confirm none is still in use) before the post-copy suite re-run. This build used workspace scratch instead and deleted it afterwards. Evidence is dated 1 Dec ~20:15 WAT; the coordinator must re-check `/tmp` before the post-landing suite run — do not file stale disk figures without re-measuring.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (environment).
+
+### F-113 — Fix loop's deadline semantics vs the live watchers — handoff unspecified
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: Verifier-agent build; `builds/holistic/verifier-agent/research_note.md` §4 (F-VA-01)
+- Claim: The design (§8.2) has the watcher checking every 15 minutes during 04:15–06:00 plus 05:30, and the live crons have watchers at 06:25/22:45 (plan OD11: keep the live watchers; add 15-minute in-window checks only if a WITHHELD ever misses its fix window). The agent's fix loop escalates at the 06:00 delivery deadline. The research (R6/R8) supports escalating on deadline, but the handoff between the agent's escalation and the watcher crons (who pages Peter, and does the 06:25 watcher re-trigger a fix the agent already escalated?) is not specified anywhere the agent could read.
+- Evidence: `builds/holistic/verifier-agent/research_note.md` §4 (F-VA-01); design §8.2; live watcher crons 06:25/22:45 (plan OD11).
+- Status: open
+- Fix: The coordinator defines the handoff in the invocation wiring (one owner of the page, one owner of the re-trigger) before the first live WITHHELD.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator / Peter (decision).
+
+### F-114 — Adjudication output needs a stated home for its output
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: Verifier-agent build; `builds/holistic/verifier-agent/research_note.md` §4 (F-VA-02)
+- Claim: The agent's adjudication records live in the audit log. The design's §8.3 checklist merge and the 06:30 review do not name where adjudication/escalation records surface (report? checklist item? review packet?). An ESCALATED leg could sit unread in a log file.
+- Evidence: `builds/holistic/verifier-agent/research_note.md` §4 (F-VA-02); `builds/holistic/verifier-agent/INTEGRATION.md` §3 (checklist wiring); design §8.3.
+- Status: open
+- Fix: The coordinator adds an `an-verifier-agent` checklist item (or a review-packet section) naming the audit log + sign-off file as its evidence, so an ESCALATED leg cannot sit unread in a log file. No staged patch exists for this item; the coordinator must hand-add it to `run_checklist.json` + `run_checklist.py`.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (checklist wiring).
+
+### F-115 — 1 Dec v3-era verdicts.json contains ONE SRL fixture (Coventry City Srl v Ipswich Town Srl, sr:match:77286138) recorded as NO_BET
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: Coordinator log, 1 Dec 2026 ~20:30 WAT (coordinator-found during verifier-agent smoke verification); `builds/holistic/COORDINATOR_LOG.md`
+- Claim: The 1 Dec v3-era `verdicts.json` (180 verdicts) contains ONE SRL fixture — Premier League SRL, Coventry City Srl v Ipswich Town Srl, sr:match:77286138, kickoff 11:00 WAT 1 Dec — recorded as NO_BET (market 1X2, odds 2.3). Contained: never selected, never booked. The corrected v6 board (124 fixtures) is clean (0 SRL). The staged C1 gate's SRL_IN_UNIVERSE on that file is a TRUE POSITIVE on presence.
+- Evidence: `builds/holistic/COORDINATOR_LOG.md` (coordinator verification notes, 1 Dec ~20:30 WAT); `~/workspace/daily-runs/2026-12-01/verdicts.json` (180 verdicts, one SRL: sr:match:77286138); corrected v6 board (124 fixtures, 0 SRL).
+- Status: open
+- Fix: Open check before the 2 Dec 04:15 run: verify the acquisition sweep excludes SRL at the boundary (why did sr:match:77286138 flow into verdicts as a NO_BET instead of being discarded at acquisition?).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (acquisition boundary check before the 2 Dec 04:15 run).
+
+### F-116 — BetExplorer pages fetched for the run date only, not per kickoff day
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E3 build (plan item E3), ORACLE parity check
+- Claim: `results_fetch.py::fetch_all` calls `betexplorer_rows([date])`, while ORACLE calls it with one page per distinct kickoff day in the slate (`days = sorted({_record_day(r, date) for r in records} | {date})`, `oracle_fetch_results.py`). A fixture kicking off across the WAT midnight boundary (or a folder holding two dates' fixtures) gets no second-source check or fill, and the ±1-day tolerance in `find_betexplorer_row` can only match rows from pages actually fetched. On 1 Dec all 180 fixtures kicked off 1 Dec, so impact that day was nil.
+- Evidence: `results_fetch.py` (live) `fetch_all` second-source block; `oracle_fetch_results.py:679`; E3 test `TestBetExplorerMultiDay` (fails on live, passes patched).
+- Status: fixed
+- Fix: Staged patch `01-results-fetch-multiday-plus-away-fallback.patch` (fetch `be_days` from the slate).
+- Verifier: E3 tests `test_e3_score_path.py::TestBetExplorerMultiDay` (36-test file, patched-tree run 36/36).
+
+### F-117 — match_closing_price accepts in-play and undated closes
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E3 build (plan item E3), window-rule audit
+- Claim: `clv.match_closing_price` (the `closing_prices.json` path that `scoring.py` prefers) performs no timestamp check, so an entry sampled at/after kickoff or with no timestamp at all is accepted as the close. The strict-before-kickoff rule existed only on the jsonl path (`closing_odds.latest_closing`). Latent while no writer exists; an in-play price pasted in as the close would manufacture CLV. Research grounding: Pitcan 2026 (arXiv:2608.11505) — the close is the benchmark precisely because it is pre-kickoff; ORACLE `clv.py` drops undated snapshots verbatim.
+- Evidence: `clv.py::match_closing_price` (live, no `parse_utc` call); E3 test `TestClosingPricesWindow` (5 of 6 tests fail on live).
+- Status: fixed
+- Fix: Staged patch `02-clv-closing-prices-window.patch` + test update `05-test-update-closing-price-window.patch`.
+- Verifier: E3 tests `TestClosingPricesWindow` (patched-tree run 36/36).
+
+### F-118 — Verdicts without market_family make every closing capture unusable
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E3 build (plan item E3), 1 Dec live-data audit
+- Claim: The 1 Dec `verdicts.json` (v3 board) carries `market_family: None` on all 180 picks. `closing_odds` corroboration keys off `market_family`, so all 25 closing rows captured on 1 Dec were published unusable (`no partner concept for family None`) and CLV was 0/123. The v6 board populates the family (123/124), so the defect is in the verdict builder path, not in closing capture — but nothing in the gate requires the family, so a family-less board can reach scoring silently.
+- Evidence: `daily-runs/2026-12-01/verdicts.json` (180/180 None); `daily-runs/2026-12-01/closing_odds/2026-12-01.jsonl` (25 rows, 0 usable); `verdicts_v6_corrected.json` (123/124 with family).
+- Status: open
+- Fix: Staged patch `03-closing-odds-family-inference-plus-extra-verdicts.patch` (market-name inference fallback inside `closing_odds.py`, so the closing leg works on a family-less pick) — the upstream fix (verdict builder always populating `market_family` + a gate check) is still OPEN. 2 Dec checklist §1 checks family coverage before 06:00.
+- Verifier: E3 tests `TestFamilyInference` incl. the 1 Dec replay shape (patched-tree run 36/36); upstream fix needs its own verification.
+
+### F-119 — T-30m snapshot driver missing; closing_prices.json has no writer
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E3 build (plan item E3); also an E2 known gap and a note in the `goat-closing-sweep` cron body
+- Claim: `closing_odds_snapshot.py` is a CLI tool with no driver, and nothing in the pipeline writes `closing_prices.json` — the artifact `scoring.py` prefers for the close. The per-candidate 20-min sweep works, so the close exists, but the T-25..35 + T-30m leg of the plan's closing definition is unwired and the first-preference path is dead code.
+- Evidence: `grep -rn closing_prices.json` over the live files dir shows readers only (`scoring.py`, `clv.py`, `learning.py` docstring); no writer; sweep cron body ("the T-30m odds-only re-snapshot has no driver yet").
+- Status: fixed
+- Fix: Staged `new_files/closing_snapshot_driver.py` (copy to the files dir); cron amendment proposed in `integration_note.md` §5 (driver tick + `--extra-verdicts` on the sweep). Coordinate with E2 — this is E2's listed follow-up; keep one driver, not two (coordinator decision: land E3's driver, drop E2's `t30m_snapshot_driver.py`).
+- Verifier: E3 tests `TestSnapshotDriver` incl. the driver→matcher→CLV round-trip (patched-tree run 36/36); live cron wiring still to be verified after the amendment lands.
+
+### F-120 — Sweep never sees early-pass (00:00–06:00) verdicts
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E3 build (plan item E3); noted in the `goat-closing-sweep` cron body
+- Claim: The sweep reads only `verdicts.json`. The 22:00 early pass writes its 00:00–06:00 fixtures to `early_verdicts.json`, so those fixtures get no SportyBet close and fall back to the football-data consensus (~14% coverage, time-gated to the next refresh).
+- Evidence: Sweep cron body; `closing_odds.py::main` (live) loads one verdicts file only.
+- Status: fixed
+- Fix: Staged patch `03-closing-odds-family-inference-plus-extra-verdicts.patch`; cron amendment proposed in `integration_note.md` §5.
+- Verifier: E3 tests `TestExtraVerdicts` (patched-tree run 36/36); live verification needs the amended sweep to run against a real early-pass night.
+
+### F-121 — score_slips cannot read the real slips.json shape; per-slip ROI silently empty
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E3 build (plan item E3), score-path audit
+- Claim: `scoring.score_slips` expects `{name: {legs: [leg-dicts]}}`, but the real `slips.json` is `{"date", …, "slips": [{"name", "legs": ["sr:match:…", …]}]}` — legs are bare eventId strings. The function therefore returns `{}` on the real file and `scores.json["slips"]` is empty: per-slip ROI (promised in `scoring.py`'s docstring) never exists, silently.
+- Evidence: `daily-runs/2026-12-01/slips.json` (22 slips, string legs); `scoring.py::score_slips` (live) + `main()` passing the whole doc; E3 test `TestScoreSlipsRealShape` (errors on live, passes patched).
+- Status: fixed
+- Fix: Staged patch `04-scoring-slips-real-shape.patch` (unwrap all three shapes; resolve string legs via `verdicts_by_id`; unresolvable legs recorded, never guessed).
+- Verifier: E3 tests `TestScoreSlipsRealShape` (patched-tree run 36/36).
+
+### F-122 — Home lastxextended failure loses the fixture without trying the away side
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E3 build (plan item E3), chain audit
+- Claim: In `results_fetch._fetch_one_gismo`, a `RuntimeError` from the home side's `stats_team_lastxextended` fetch returns `error` immediately; the away side's doc (which carries the same match) is never tried. A single-doc blip therefore loses a resolvable fixture for the run (it is retried next run, and BetExplorer can still fill it, so the impact is one run of delay, not a wrong score).
+- Evidence: `results_fetch.py::_fetch_one_gismo` (live); E3 test `TestAwayUidFallback` (fails on live, passes patched).
+- Status: fixed
+- Fix: Staged patch `01-results-fetch-multiday-plus-away-fallback.patch` (try the other side; error only if no doc could be read).
+- Verifier: E3 tests `TestAwayUidFallback` (patched-tree run 36/36).
+
+### F-123 — Unscored slips report verdict "L"
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E3 build (plan item E3), score-path audit (not patched)
+- Claim: In `scoring.score_slips`, a slip whose legs are all unsettled (`no_result` — e.g. scored before any result exists) gets `slip_verdict: "L"`, because the verdict logic treats "no settled letters" the same as "a leg lost". On the morning before results that mislabels every slip a loser. No other module consumes `slip_verdict` today, and no existing test pins the behaviour, so the blast radius is the report text only — but the 3 Dec scores.json will carry it.
+- Evidence: `scoring.py::score_slips` (live) `if not letters or …: verdict = "L"`; no test or consumer references `slip_verdict` outside `scoring.py`.
+- Status: open
+- Fix: Proposed — verdict `"unsettled"` (or `"pending"`) when no leg is settled yet; A5 owner to decide and test. Deliberately left out of the E3 patch set — verdict semantics belong to the A5 owner; a one-word change with no test coverage either way is not worth a drive-by.
+- Verifier: None yet — needs the A5 owner's test.
+
+### F-124 — Doctrine difference: bookmaker fallback vs G.O.A.T. hold on conflicting evidence
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E3 research (research_note.md §4.1)
+- Claim: NetBet/bet365 settlement rules fall back to their own statistics when independent evidence conflicts; G.O.A.T.'s D7 holds the fixture ungraded instead. This is a genuine doctrine difference, not an error in either: for a calibration ledger a guessed score would silently corrupt every result, while a held fixture costs one row of coverage. Recorded so the difference is a decision, not an accident.
+- Evidence: NetBet "All Sports Rules", bet365 "Football Sports Rules" (URLs in `builds/holistic/E3/research_note.md`); plan D7 / `results_fetch.py` `apply_second_source`.
+- Status: open
+- Fix: None — record the doctrine and the reason.
+- Verifier: `builds/holistic/E3/research_note.md` §4.1.
+
+### F-125 — ESPN/TheSportsDB consensus fallback not adopted for the daily path
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E3 research (research_note.md §3.3)
+- Claim: ORACLE's manual fallback (`scrape_match_results.py`, min_consensus=2 over ESPN/BetExplorer/TheSportsDB) exists for a days-long gismo outage. It was considered for E3 and NOT adopted: it is a third tier for an outage, not part of the daily path, and adding it now would widen the daily path without a live failure to justify it. If gismo is ever down for days, this is the first thing to reach for.
+- Evidence: `oracle_scores_odds_probe_scores.md` §2.3/§7; `builds/holistic/E3/research_note.md` §3.3.
+- Status: open
+- Fix: None now; adopt only on a proven multi-day gismo outage.
+- Verifier: None — future work trigger.
+
+### F-126 — handicap_3way / asian_totals show 0 offered because SportyBet NG names those lines "Handicap" / "Over/Under" — unmeasurable by name, not zero
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A7 ratification (build finding in plan §A7, recorded only in the `shadow.py` docstring, never filed in the register)
+- Claim: The plan §A7 build finding says `handicap_3way`/`asian_totals` show 0 offered. That zero is a measurement artefact: no market on 1 Dec carried the name "3-Way Handicap" or "Asian Total" — SportyBet NG labels those lines "Handicap" and "Over/Under", so the two canonical keys are not separately measurable from market names alone. Their lines live inside the Handicap / Over-Under markets. Treating the offered rate as zero would wrongly classify both families as un-offerable and stall their shadow accrual; treating it as unmeasured is correct.
+- Evidence: `shadow.py` docstring (the `*` footnote under the time-to-150 table); `events.json` 1 Dec market inventory (no "3-Way Handicap" / "Asian Total" market names). The two families are in `THIN_FAMILIES_2026_12_01` on the selection-rate projection (0 selections), which is the honest basis — not the offered rate.
+- Status: open
+- Fix: (1) Record this entry. (2) When the shadow feed is built (P-A7-2), resolve these two families by market-ID/specifier mapping against the Handicap and Over/Under markets, not by market name — or record them explicitly as "offered rate unmeasured" in every promotion report until a mapping exists. (3) Do not let a 0 offered rate feed the days-to-150 projection.
+- Verifier: A promotion report that lists handicap_3way / asian_totals with offered-rate "unmeasured" (not 0), or with a market-ID-based mapping and its evidence.
+
+### F-127 — Shadow tagging and the slip guard exist but nothing in the pipeline calls them
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A7 ratification (wiring audit)
+- Claim: A7 is "built + integrated, 39/39 tests", but the integration is module-level, not pipeline-level. No live file imports `shadow.py` or `promotion_report.py`: `run_checklist.py` and `validate_board.py` contain no "shadow" reference; `book_slips.py` has no shadow guard before `create_code`; no verdict file carries a `track` field (`verdicts.json`: 0 occurrences; `verdicts_v6_corrected.json`: 0 occurrences); no `flags.json` exists in the run folder; no `scores.json` in `promotion_report.py`'s `{"rows": [...]}` shape exists outside a staging dry-run. All 16 canonical families therefore default to live, no shadow family exists, and the "shadow pick can never enter a slip" property is currently true by vacuity (there are no shadow picks), not by enforcement.
+- Evidence: Grep over `~/workspace/goals/daily-oracle-report-pipeline/files/*.py` (no `import shadow` outside `shadow.py`/`promotion_report.py` and their tests); `book_slips.py:259-268` (`book_slip`/`_book_one` call `create_code` with no guard); `grep -c '"track"' verdicts.json` = 0; `find daily-runs -name flags.json` = none; `find daily-runs -name scores.json` = only `builds/item5/dryrun/scores.json` (scoring.py's shape, not promotion_report's).
+- Status: fixed
+- Fix: Staged patch P-A7-3 (exact old/new text, coordinator applies — shared-file edits are coordinator-only): (1) stamp `track` on verdicts at assembly time (`assemble_verdicts.py` + `shadow.tag_board`, registry seeded from `flags.json`); (2) hard guard in `book_slips.py::_book_one` — `shadow.assert_no_shadow_in_slips` on the slip legs with the verdicts lookup, before `create_code`, failing the slip (not the run) on violation; (3) nightly `promotion_report.py` run over the adapter's scores file (command in P-A7-3; no new cron invented here — the coordinator wires the schedule). Closed by P-A7-3 landing (per the G3 landing plan). Until then, the 2 Dec shadow-first B1 rollout has no enforcement behind it.
+- Verifier: A 2 Dec run folder containing verdicts with `track` fields, a `flags.json`, a `promotion_report.json`, and a booking log showing the guard ran; plus a negative test (a synthetic shadow leg in a slip refuses to book).
+
+### F-128 — No feed from A5 settlement scoring to the promotion gate
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A7 ratification (schema audit of `learning.py` / `scoring.py` vs `promotion_report.py`)
+- Claim: `promotion_report.py` documents a `scores.json` schema (`family`, `track`, `p`, `fair_prob`, `odds`, `outcome`, `date`) that nothing produces. `learning.py` rows carry `p_raw`/`p_cal`, `fair` (= raw implied 1/odds, NOT de-vigged), `market_type` (family_outcome) and NO `family` / `track` fields; `scoring.py` pick rows carry `market_family` but no `track` and no de-vigged fair probability. The promotion gate therefore cannot run on real scored rows today — only on hand-built synthetic files. The `fair` field is a trap: using raw implied 1/odds as `fair_prob` would make the market look systematically worse than it is (the margin is still in it).
+- Evidence: `learning.py:184-200` (row construction — no `family`/`track` keys); `scoring.py:252-271` (pick row — no `track`); `promotion_report.py` module docstring (expected schema); `builds/item5/dryrun/scores.json` (scoring.py shape: `picks`/`slip_legs`, no `rows` key).
+- Status: fixed
+- Fix: Staged patch P-A7-2: (1) two-line `learning.py` change stamping `family` and `track` onto scored rows; (2) new staged module `shadow_feed.py` mapping learning rows → promotion rows (`p` = `p_raw`, NOT `p_cal` — the gate compares the model's probability, not the band-discounted claimed confidence; `fair_prob` supplied only by a caller-provided de-vigged resolver, never from the row's `fair` field; rows without `fair_prob` count for ROI only and the gate fails closed). The de-vigged `fair_prob` feed itself is B1 step (1) pool pricing / E5's OO-EPC de-vigging (P3, approved 1 Dec ~19:50 WAT) — until it lands, promotion log-loss cannot fire on real rows, by design. Closed by P-A7-2 landing (per the G3 landing plan).
+- Verifier: A scored run whose learning rows carry `family`/`track`, an adapter run producing promotion rows, and a `promotion_report.json` built from real (not synthetic) rows.
+
+### F-129 — filter_slips_by_flags silently drops legs whose family cannot be resolved
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A7 ratification (behavioural probe)
+- Claim: `shadow.filter_slips_by_flags` drops a slip leg when `flag_for(flags, family)` is shadow/disabled — but for a leg with no `market_family` and no verdict lookup, `family` is None and `flag_for` returns "shadow" (unknown → shadow). The leg is silently removed from the slip. This contradicts the function's own docstring ("Live legs are untouched") and the never-remove discipline, and it disagrees with the sibling functions: `exclude_shadow_legs` keeps unresolvable legs and `find_shadow_legs` does not flag them. A live leg that merely lacks its family annotation would vanish from a slip with no record.
+- Evidence: Probe 1 Dec 2026 (staged): a slip with legs `[{"eventId": "sr:match:1"}, {"eventId": "sr:match:2", "market_family": "totals", "track": "live"}]` under default (all-live) flags came back with only `sr:match:2` from `filter_slips_by_flags`, while `exclude_shadow_legs` kept both and `find_shadow_legs` found none. Source file: `builds/holistic/A7/findings_entries.md`.
+- Status: fixed
+- Fix: Staged patch P-A7-1: `filter_slips_by_flags` keeps legs whose family cannot be resolved (`if fam is None: return False`), matching `exclude_shadow_legs`/`find_shadow_legs`. The hard guard remains `assert_no_shadow_in_slips`, which judges only what it can resolve — so slip legs should always carry their track, copied from their verdict at build time. Closed by P-A7-1 landing (per the G3 landing plan; applied to the STAGING copy of `shadow.py` only at drafting — the live file is untouched pending coordinator approval).
+- Verifier: `tests/test_a7_ratify.py::TestPatchA71UnresolvableLeg` (3 tests, incl. the probe above as a regression test and the agreement check) — 24/24 staged tests pass. Live suite unaffected (513 tests re-run green — see integration note).
+
+### F-130 — Promotion gate re-checks a fixed-n threshold nightly: repeated peeking without a sequential-validity correction
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A7 ratification research (Balachandran 2026, arXiv:2609.17560, DISCERN) — see `builds/holistic/A7/research_note.md`
+- Claim: `shadow.promote()` is a fixed-n test (n≥150 full bar, n≥50 interim) re-evaluated every night as rows accrue. Re-checking a fixed threshold as n grows inflates the false-promotion probability: the statistically valid form is an anytime-valid confidence sequence, valid at every stopping time (DISCERN: miscoverage 0.0002 at nominal 5% over 14,000+ replayed audit streams). A7's mitigations — tighter interim bars (0.05 nats, +5% ROI), mandatory owner review, conditional interim status with demotion by n=150 — blunt the risk but do not remove it. Separately, n≥150 / n≥50 is thin evidence for a small true edge (A4's own maths: proving a 55% win-rate edge needs ~1,400 bets; SBS's gates rest on a full week of high-frequency observations, Dutta 2026, arXiv:2607.28577). The plan's bars are owner judgements and stand; the honest statement is that they screen against obviously-bad families, not prove an edge — the A4 significance gate remains the proof standard for calibration/weight changes.
+- Evidence: `shadow.py::promote` (fixed-n, no CI); DISCERN abstract (arXiv:2609.17560); SBS abstract (arXiv:2607.28577); A4 gate maths in plan §A4.
+- Status: open
+- Fix: Before the first real promotion decision, add an anytime-valid sequential check on the log-loss edge (or, at minimum, a bootstrap CI on the edge, as A4 already does for weight moves) as an additional promotion condition, and record the choice in this register. Needs Peter/coordinator approval as a threshold-adjacent change. DECIDED: Peter ruling 7 (1 Dec ~21:24 WAT) — the anytime-valid check is REQUIRED before the first promotion. There is no code that enforces this yet: what the landed code does enforce is that `shadow.promote()` / `demote()` always set `owner_approval_required: True` (live `shadow.py:596,677`) and `promotion_report.py` never writes `flags.json` — so no promotion can happen without a human flip. The coordinator must add the anytime-valid sequential check (or bootstrap CI on the log-loss edge) as an additional promotion condition before the first real promotion decision, and record the choice here. Until then the gate is recommend-only and holds. Do NOT silently rewrite n≥150 / n≥50.
+- Verifier: A promotion decision accompanied by its sequential/CI evidence, not just the point estimates.
+
+### F-131 — B1 first-week kill switch has no minimum-n in the plan (open decision)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A7 ratification / B1 shadow-readiness note
+- Claim: Plan §B1 states the kill switch as "if a promoted story's first-week hit rate falls > 5 pts below its claimed final_p" with no minimum number of decided legs. A kill switch that can fire on 3 legs is as bad as one that can never fire. The staged `story_shadow.py::kill_switch_check` takes `min_n` as an explicit parameter with a staging default of 20 — that default is a staging choice, NOT a plan number, and must not be read as approved.
+- Evidence: Plan §B1 "Timing" paragraph (kill-switch sentence, no min-n); `story_shadow.py::kill_switch_check` (parameterised, default 20).
+- Status: open
+- Fix: DECIDED: Peter ruling 7 (1 Dec ~21:24 WAT) — B1 kill-switch min-n is 20 (staged default), reviewed after 30 days. Enforced in the landed `story_shadow.py` — `KILL_SWITCH_DEFAULT_MIN_N = 20` (line 66); `kill_switch_check(story, rows, window_days=..., min_n=KILL_SWITCH_DEFAULT_MIN_N)` (line 257); `n_dec < min_n` cannot fire (line 288). Coordinator action on landing: the staged docstring (lines 23–24, 264–268) still says the default "is a staging choice, NOT a plan number" — update that wording to record Peter's ruling (min 20, review after 30 days). The family-level kill switch in `shadow.py` (demote on last-100 window, min 50 rows) is unaffected; the 20 applies to the B1 per-story first-week switch.
+- Verifier: A recorded decision (this entry updated) + the armed switch's min-n in code.
+
+### F-132 — Zero Stage 5 outputs in the 1 Dec run folder
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E1 build (plan item E1); coordinator log E1 row; `builds/holistic/E1/integration_note.md`
+- Claim: The 1 Dec run folder contains ZERO Stage 5 outputs — no `football_data.json`, 0/180 blocks in `events.json` — although the record said "live-smoke-verified"; the smoke ran separately and the delivered `events.json` predates it. (A4 calls this "consistent, not a gap" — first live use is the 2 Dec run per plan; E1's F-132 stands as the record correction: the "live-smoke-verified" claim about the delivered folder was false.)
+- Evidence: `builds/holistic/E1/integration_note.md` (verifier against the real 1 Dec run folder correctly FAILs: `FD-USE1..5: FAIL` (no `football_data.json`, no blocks in `events.json`), `FD-USE6: PASS`, `FD-OVERALL: FAIL`, exit 1); `builds/holistic/COORDINATOR_LOG.md` (E1 row: F-E1-1 MAJOR, F-132).
+- Status: fixed
+- Fix: E1 patches E1-1 (Stage 5 proof in `acquire.py` + Stage 5b pi-ratings), E1-2 + E1-3 (`acq-fd-proof` checklist item) land before the 2 Dec 04:15 pipeline; the proof lands before 04:15. Tonight's early pass will also have zero Stage 5 outputs — expected; the fix lands before 04:15.
+- Verifier: `verify_football_data_uses.py --write-proof` on the 2 Dec run folder (expect PASS or PASS_WITH_TIME_GATED; Use 5b stays TIME_GATED until the 3 Dec morning scoring); checklist item `acq-fd-proof` present (22 items total). Note: E1 had no standalone draft entry file — this entry is composed from the coordinator log summary + E1 evidence; coordinator to verify wording at filing.
+
+### F-133 — fd CLV soft benchmark (Avg consensus, not a sharp close)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E1 build (plan item E1); `builds/holistic/E1/artifact_spec.md` (Use 5)
+- Claim: The football-data CLV (Use 5) is measured against an independent market consensus (Avg/Max/Betfair Exchange), not against SportyBet's own prices — but NO Pinnacle columns exist in the 2026/27 files (verified live 1 Dec: E2.csv has zero PS* columns; 2025/26 had PSCH/PSCD/PSCA), so the consensus is from Avg/Max/Betfair Exchange only, never a sharp line. Research note: beating a no-vig Pinnacle close predicts profit (StatPair, 25,007 matches); the Avg consensus is softer than a Pinnacle close, so positive CLV vs this consensus is a weaker signal than sharp CLV.
+- Evidence: `builds/holistic/E1/artifact_spec.md` (Use 5: closing_consensus; honest limit stated); verified live 1 Dec 2026 (E2.csv zero PS* columns).
+- Status: open
+- Fix: Report fd-consensus CLV separately (`scoring.py` already breaks `mean_clv` down `by_reference`) and never pool it with sharp CLV. Record (benchmark, not a defect). Note: E1 had no standalone draft entry file — this entry is composed from the coordinator log summary + E1 `artifact_spec.md`; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E1 builder.
+
+### F-134 — HT-score method confirmed (vs minute-split)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E1 build (plan item E1); `builds/holistic/E1/artifact_spec.md` (Use 2)
+- Claim: Both Halves rates are measured from real half-time scores (HTHG/HTAG), not the old 50/50 halves split. Research grounding: independent sources put the first-half goal share at 44.2–44.5% (Alberti et al. 2013; football-data.co.uk 39,857-match sample, 44.3%); the backtest measured 44.69% — consistent. Minute-based splits undercount the first half (41.6% naive) because stoppage-time goals are recorded as minute 46+; the HT-score method used here is the correct one.
+- Evidence: `builds/holistic/E1/artifact_spec.md` (Use 2: `measured_both_halves`, `measured_from` = "half-time goals (HTHG/HTAG) in this division — measured, never inferred"); backtest first-half share 44.69%.
+- Status: open
+- Fix: None — record (method confirmation). Note: E1 had no standalone draft entry file — this entry is composed from the coordinator log summary + E1 `artifact_spec.md`; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E1 builder.
+
+### F-135 — No coded consumer until B1 (uses 1–4 packet-level)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E1 build (plan item E1); `builds/holistic/E1/artifact_spec.md`; `builds/holistic/E1/integration_note.md`
+- Claim: Uses 1–4 are proved at packet level. No coded consumer reads those blocks yet; the coded consumer is the B1 story selector (not built). The verification script records `consumer: packet (agent-read; ...)` for uses 1–4 and never claims code consumption.
+- Evidence: `builds/holistic/E1/artifact_spec.md` ("What this spec deliberately does NOT claim": uses 1–4 proved at packet level; no coded consumer); `builds/holistic/E1/verify_football_data_uses.py` (records `consumer: packet`).
+- Status: open
+- Fix: Record; B1 to update `artifact_spec.md` + verifier consumer strings when it starts reading the blocks. Any future claim of code consumption must update the spec and the script together. Note: E1 had no standalone draft entry file — this entry is composed from the coordinator log summary + E1 evidence; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: B1 builder (when it starts reading the blocks).
+
+### F-136 — validate_board.py reads the wall clock (determinism hole)
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E7 build (plan item E7); `builds/holistic/E7/findings_proposed.md` (F-E7-01)
+- Claim: `validate_board.py` `_r21_cross_check` calls `datetime.now(timezone.utc).astimezone(WAT)` for every no-bet with a `kicked_off`/`buffer` code. The same board validated at two different times can give two different verdicts. It does NOT fire on the 1 Dec corrected board (the single NO_BET has no structured code), which is why the frozen validate transcript reproduces byte-for-byte — but the first future board with a `kicked_off`/`buffer` no-bet would break the golden master.
+- Evidence: `validate_board.py:612` (live file); staged patch test proves the branch flips with the reference time (synthetic board: `--as-of 09:00` → FAIL, `--as-of 11:00` → PASS on a 10:00 kickoff).
+- Status: open
+- Fix: Staged `patches/validate_board_asof.patch` — `--as-of` flag injecting the reference time; live behaviour unchanged when the flag is absent. Status: STAGED, not applied (coordinator decision — DEFERRED to the next integration window, with separate review + full-suite re-run + manifest hash rebuild).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (deferred patch decision).
+
+### F-137 — Plan wording: which byte streams the golden master pins
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E7 build (plan item E7); `builds/holistic/E7/findings_proposed.md` (F-E7-02)
+- Claim: Plan E7 / C1 §12.3 say "the gate must reproduce the frozen outputs byte-for-byte on re-run" without saying which byte streams count. `verify_board.py` stdout embeds the `--out` path, so it can never be byte-stable across invocations with different paths; only its `--out` JSON is a pure function of the inputs.
+- Evidence: Two verify runs to different `--out` paths: JSON sha256 identical (`00d25599…`), stdout differs only in the final "report written to …" line. Source file: `builds/holistic/E7/findings_proposed.md`.
+- Status: open
+- Fix: Proposed (doc only): one line in C1 §12.3 — "pinned outputs are the verify `--out` JSON bytes and the validate stdout bytes; verify stdout is not pinned." Research grounding: Zylos (2026) decision order, `builds/holistic/E7/research_note.md` R4. Needs a plan-owner call.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: plan owner (C1 §12.3 wording).
+
+### F-138 — Plan wording: the corpus roles have no file names
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E7 build (plan item E7); `builds/holistic/E7/findings_proposed.md` (F-E7-03)
+- Claim: E7 names the corpus by role ("events packet, gismo packet, live inventory snapshot, verdict file + swap log") without file names, and "verdict file" is ambiguous (the board's `verdicts_*.json` vs the verifier's `verifier_result_*.json`).
+- Evidence: This build resolved the roles to exact files in `corpus/manifest.json` (inputs: events/enrichment/verdicts/slips/sweep/fixtures; outputs: validate stdout + verify `--out` JSON + empty swap log). The resolution is a judgement call, recorded here.
+- Status: open
+- Fix: Proposed (doc only): adopt the manifest's file list as the canonical corpus definition in E7.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: plan owner (E7 wording).
+
+### F-139 — Buffered validate stdout lost on redirect (observation, unconfirmed)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E7 build (plan item E7); `builds/holistic/E7/findings_proposed.md` (F-E7-04)
+- Claim: In this session, two `python3 validate_board.py … > file` runs on the v6 board exited 1 with a 0-byte transcript; the same command with `python3 -u` (and piped through `tail`) reproduced normally, and a later `python3 -u … > file` run also reproduced normally. The two empty runs are unexplained — possibly an environment buffering/reaping quirk, not a code defect (the code returns normally through `main()`, which flushes on exit).
+- Evidence: `/tmp/e7probe/validate_v6.txt`, `validate_v6b.txt` (0 bytes, exit 1) vs `validate_v6c.txt` (17 FAIL / 27 WARN, exit 1, `-u`). Source file: `builds/holistic/E7/findings_proposed.md`.
+- Status: open
+- Fix: OBSERVATION, not a defect. The golden-master runner mandates `python3 -u` for both passes, which reproduces reliably. If a buffered run loses output again, re-open as a defect with the new evidence.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E7 builder (re-open only with new evidence).
+
+### F-140 — FCSB DC edge is −4.5 pts on market-derived probabilities
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E7 build (plan item E7); `builds/holistic/E7/findings_proposed.md` (F-E7-05)
+- Claim: The FCSB Double Chance verdict records `raw_edge: +4.8` with no `p_win`/`p_draw`. Margin-removed live 1X2 (1.21/5.7/10.0 → 0.750/0.159/0.091) gives DC 1X P = 0.909, fair 1.10, book 1.05, EV −4.5 pts. Merely adding the fields would FAIL R25 on the edge line (|−4.5 − 4.8| = 9.3 > 1.5). The v2 fix must re-analyse the leg (recompute edge + combined score + re-rank), not patch one field.
+- Evidence: `events.json` FCSB 1X2 market; `_check_dc` in `validate_board.py:537-581`; worked arithmetic in `builds/holistic/E7/upgrade_path.md`.
+- Status: open
+- Fix: Fixed by the v2 upgrade procedure; the v1 master pins the failing state until then. Owned by the v2 upgrade (re-analysis: recompute edge + score + re-rank, not a one-field patch).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: v2 upgrade owner.
+
+### F-141 — No swap log exists (C1 swap engine unbuilt)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E7 build (plan item E7); `builds/holistic/E7/findings_proposed.md` (F-E7-06)
+- Claim: There is no `verifier_swaps_*.json` anywhere in the 1 Dec run folder. The built slice-1 verifier only labels/drops legs; it has no swap engine, so the 1 Dec board produced no swaps and no swap log.
+- Evidence: `ls` of the run folder; `verify_board.py` source (no swap code path).
+- Status: open
+- Fix: LOGGED (expected; C1 slices 2–3). The frozen swap log is the explicit empty log (`swaps: [], swap_engine: "not_built"`). It is replaced by a real schema-valid C1 §7.1 log at the promotion where the swap engine first runs.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder (slices 2–3).
+
+### F-142 — getUpdates cannot read back an outbound send
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A1 build (plan item A1); `builds/holistic/A1/INTEGRATION_NOTE.md` §4 (F-A1-1)
+- Claim: Plan §A1 / C1 §8.2 and the built code told the operator to resolve AMBIGUOUS entries "via getUpdates". The Bot API returns only inbound updates on getUpdates and has no getMessage/read-history method (sources in `builds/holistic/A1/research_note.md` §Change 1); the valid read-back is the message visible in the chat history on Peter's device. No threshold or behaviour is affected.
+- Evidence: `builds/holistic/A1/research_note.md` §Change 1 (Bot API: getUpdates returns inbound updates only, no read-history method); plan §A1 / C1 §8.2 wording.
+- Status: open
+- Fix: The code wording is fixed by the A1 patches; the plan/cron wording ("resolve ... only after read-back") should be aligned the same way when the cron text is next edited — the pipeline cron's M3 resolve procedure must name chat history instead of getUpdates. Open until that wording lands.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (cron wording).
+
+### F-143 — WITHHELD page sent via Telegram would be recorded under the wrong artifact
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A1 build (plan item A1); `builds/holistic/A1/INTEGRATION_NOTE.md` §4 (F-A1-2)
+- Claim: The pipeline cron step 6 says a WITHHELD page goes out "via send_telegram.py send-document" once Telegram is wired — but `send-document` hardcodes artifact `report.html`. Sending `withheld.html` that way would write a SENT entry for `report.html` and block the later corrected-board delivery of the real report for that date.
+- Evidence: `send_telegram.py` `send-document` (artifact hardcoded `report.html`); pipeline cron step 6 wording; `builds/holistic/A1/INTEGRATION_NOTE.md` §4.
+- Status: open
+- Fix: When E4 wires Telegram, the WITHHELD send needs its own artifact key (`withheld.html`) in `send_telegram.py` — or the page goes out in chat only and Telegram carries just a text notice. Do NOT apply the cron amendment's step-6 Telegram line verbatim until this is decided.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E4 builder (wiring).
+
+### F-144 — Headline CLV is vs the vigged close (supplementary clv_log_novig field proposed)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-NEW-CLV-NOVIG)
+- Claim: `clv.py::clv_for_pick` compares against the quoted SportyBet close / vigged football-data consensus; the corroboration check confirms overround > 1 but nothing strips the margin. Research (Pinnodds, TheRundown, Verdecto; Pitcan 2026 — see `builds/holistic/A5/research_note.md` §2) is unanimous: headline CLV must be vs the no-vig/fair close; raw CLV vs a vigged close is "always more flattering" (Verdecto example: raw +6.06% vs no-vig +1.65%).
+- Evidence: `clv.py::clv_for_pick`; `builds/holistic/A5/research_note.md` §2 (Pinnodds, TheRundown, Verdecto, Pitcan 2026).
+- Status: open
+- Fix: Proposed — add a supplementary `clv_log_novig` field (de-vigged from the full closing trio/pair the corroboration step already verifies) alongside the existing raw log CLV; report both in `mean_clv`. The plan's log-form CLV stays the headline for comparability with the 1 Dec dry run. Needs coordinator approval before building; small E2-adjacent change (corroborating legs plumbed through `closing_entry_for_pick`), not an A5 rebuild.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (approval decision).
+
+### F-145 — learning.py fair is raw implied, never de-vigged
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-NEW-FAIR-DEVIG)
+- Claim: `learning.py` documents `fair` as 1/odds (raw implied) and `fair_is_raw_implied` is always True; the old docstring promised a de-vigged fair "where derivable" (fixed honestly by patch 03). Deriving the de-vigged fair from the 1X2 ladder (DC/DNB/1X2) is a follow-up, not built here — it should use `grading.devig_1x2_method` (patch 06) so the OO-EPC choice is consistent with the CLV path.
+- Evidence: `learning.py` (`fair` = 1/odds, `fair_is_raw_implied` always True); `builds/holistic/A5/findings_register_entries.md` (F-NEW-FAIR-DEVIG).
+- Status: open
+- Fix: Proposed — build the derivation as a follow-up item; until then the learning rows keep the honest raw-implied definition.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (follow-up item).
+
+### F-146 — closing_prices.json has no producer
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-NEW-CLOSING-PRICES)
+- Claim: `closing_prices.json` has readers (`scoring.py`, `clv.py`, `learning.py`) but no producer anywhere in live code; the jsonl capture (`closing_odds/<date>.jsonl`) is the live producer. Either the file is a legacy reference that should be removed from the readers' fallback chain, or a producer should be written. Left as-is by A5 (no behaviour changed).
+- Evidence: `grep -rn closing_prices.json` over the live files dir (readers only: `scoring.py`, `clv.py`, `learning.py` docstring; no writer); `builds/holistic/A5/findings_register_entries.md` (F-NEW-CLOSING-PRICES).
+- Status: fixed
+- Fix: ANSWERED by E3's driver — `closing_snapshot_driver.py` (E3, `builds/holistic/E3/new_files/closing_snapshot_driver.py`) is the writer for `closing_prices.json` (the artifact `scoring.py` prefers, which previously had NO writer). Per the coordinator log, F-146 is answered by E3's driver; the E2/E3 driver reconciliation lands ONE driver (E3's). Live cron wiring (driver tick inside the `goat-closing-sweep` job) still to be verified after the amendment lands.
+- Verifier: E3 tests `TestSnapshotDriver` (driver→matcher→CLV round-trip, patched-tree run 36/36); live verification after the amended sweep tick runs.
+
+### F-147 — T-30m snapshot driver missing; early-pass fixtures uncovered
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-NEW-T30M)
+- Claim: `closing_odds_snapshot.py` is a stdout-only CLI (no writer, no `--run-dir`/`--window`), so snapshot closes cannot reach `scoring.py`'s CLV path; the closing sweep reads `verdicts.json` only, so 00:00–06:00 WAT early-pass fixtures (`early_*.json`) get no closing capture.
+- Evidence: `closing_odds_snapshot.py` (stdout-only CLI); sweep reads `verdicts.json` only; `builds/holistic/A5/t30m_driver_contract.md`.
+- Status: fixed
+- Fix: ANSWERED by E3's driver — `closing_snapshot_driver.py` (E3) with `--extra-verdicts` (repeatable) covers early-pass verdicts; E3-P3 adds `--extra-verdicts` to the sweep. Per the coordinator log, F-147 is answered by E3's driver, pending the E2/E3 reconciliation (one driver lands — E3's). Until the driver tick lands, the 3 Dec checklist records the gap as expected `unavailable` CLV, not an error.
+- Verifier: E3 tests `TestSnapshotDriver` + `TestExtraVerdicts` (patched-tree run 36/36); live verification needs the amended sweep to run against a real early-pass night.
+
+### F-148 — Schema-v2 candidate: record per-stage inputs_hash alongside each idempotency key
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A2 build (plan item A2); `builds/holistic/A2/research_note.md` (FR-A2-1)
+- Claim: Record the per-stage `inputs_hash` alongside each idempotency key in the manifest, so a consumer can verify the fingerprint without recomputing it (IETF fingerprint rule, made explicit). The property already holds cryptographically; this is observability, not a fix.
+- Evidence: `builds/holistic/A2/research_note.md` (FR-A2-1); `run_manifest.py` (per-stage idempotency keys, no `inputs_hash` recorded).
+- Status: open
+- Fix: Schema-v2 candidate — NOT a patch; schema v1 is frozen for the 2 Dec run. File as open, do not implement at landing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (schema-v2 item).
+
+### F-149 — Schema-v2 candidate: add run_date to each AgentError dict
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A2 build (plan item A2); `builds/holistic/A2/research_note.md` (FR-A2-2)
+- Claim: Add `run_date` to each `AgentError` dict at manifest-build time (RFC 9457 `instance` analogue) so an error copied out of a manifest still names its run.
+- Evidence: `builds/holistic/A2/research_note.md` (FR-A2-2); `run_manifest.py` (`AgentError` dicts carry no `run_date`).
+- Status: open
+- Fix: Schema-v2 candidate — NOT a patch; schema v1 is frozen for the 2 Dec run. File as open, do not implement at landing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (schema-v2 item).
+
+### F-150 — No circuit breaker on repeated source failures (future item, not A2)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A2 build (plan item A2); `builds/holistic/A2/research_note.md` (FR-A2-3)
+- Claim: Paul & Nandy (2026) measured circuit breakers at −89% cascade propagation. G.O.A.T. retries a failed source up to 3 times with backoff but has no breaker. After the first live weeks, measure whether repeated source failures cascade into the checklist; a breaker is a separate item if the data supports it.
+- Evidence: `builds/holistic/A2/research_note.md` (FR-A2-3); Paul & Nandy (2026).
+- Status: open
+- Fix: Future item, not A2 — no code change. Measure after the first live weeks; a breaker is a separate item if the data supports it.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (future item).
+
+### F-151 — "AH prices populated in 0 of 36,065 rows" is a parser gap, not a data gap
+
+- Date: 2026-12-01
+- Severity: CRITICAL
+- Source: A4 build (plan item A4); `builds/holistic/A4/findings_entries.md` (draft F-071)
+- Claim: The football-data corpus carries no usable AH closing prices (plan §A4; `builds/item4/evidence_item4.md` §7: "AvgAHH/AvgAHA are populated in 0 of 36,065 rows"; "football-data's CSVs carry no usable AH closing prices for these divisions").
+- Evidence: Raw CSV headers carry the full AH price set (`AvgCAHH/AvgCAHA`, `B365CAHH/B365CAHA`, `AvgAHH/AvgAHA`, `B365AHH/B365AHA`); re-counted 1 Dec 2026 ~19:50 WAT: 38,675 raw rows, `AvgCAHH` populated in 38,646 (99.9%). `refresh.py::parse_csv`'s odds whitelist keeps the AH LINES (`AHh`, `AHCh`) but drops all eight AH price columns, so parsed rows never carry them. `backtest.py::load_seasons` reads via `parse_csv` (line 129) — that is how the 0-count was produced. `fd_match_to_legs` therefore yields zero `fd_ah` legs; the fd-replay total 180,109 = 108,063 (1X2) + 72,046 (O/U 2.5). The AH sign discrepancy in Phase 2 `backtest.py:440` (`gd > ah_line`, inverted) stands as caught — it never fired only because the parser starved it of prices.
+- Status: open
+- Fix: Patch_01 (add the eight AH price columns to the `parse_csv` whitelist). Simulated effect on a temp copy: 36,034 AH legs over five seasons (2122: 7,316; 2223: 7,249; 2324: 7,247; 2425: 7,129; 2526: 7,093); fd-replay corpus 180,109 → 216,143 legs. Plan §J's AH row ("0 → ~60,000 (archangel)") should read "0 → ~36,000 (football-data, after the parser patch) → ~60,000 (archangel)"; D1 stays valuable (Pinnacle prices + movements) but is no longer the ONLY AH route. The §A4/§D1 sentences need the matching correction (true of parsed rows, false of raw rows).
+- Verifier: `tests/test_a4_ah_parser_patch.py` (3/3 pass) — the live parser drops the columns; the patched copy yields exactly one AH leg per scored match.
+
+### F-152 — The gate's trials count must count every variant tried, including discarded ones
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A4 build (plan item A4); `builds/holistic/A4/findings_entries.md` (draft F-072)
+- Claim: The significance gate's trial-count deflation (floor × √trials, Bonferroni CI level) is only as honest as the trial count fed to it.
+- Evidence: White (2000), "A Reality Check for Data Snooping", Econometrica — the correction only works on what you record; every variant tried, including discarded ones, must be in the comparison (naive p = 0.0036 → reality-check p = 0.2040 over 3,654 models). Bailey & López de Prado (2014) make the same point the other way: the binding constraint on a multi-candidate search is the NUMBER of trials. The gate mechanism already exists (`trials` parameter); nothing in the review process currently forces an honest count into it. Source file: `builds/holistic/A4/findings_entries.md`.
+- Status: open
+- Fix: Process, not code. Every 06:30 review records the trial count in the gate report, counting every weight/config variant tried — including discarded ones — and the count is written into the findings register entry for that review. No code change (the mechanism is already there).
+- Verifier: Review-template check (each gate report from the 3 Dec review onward carries a `trials` value with a one-line justification).
+
+### F-153 — The 0.002 effect floor is a screen; the bootstrap CI is the test
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A4 build (plan item A4); `builds/holistic/A4/findings_entries.md` (draft F-073)
+- Claim: Nothing in the research contradicts minN 300 / floor 0.002 / 95% CI / 1,000 bootstraps — but the floor must not be mistaken for the test itself.
+- Evidence: Pitcan 2026 (arXiv:2608.11505) — a REAL, detectable RPS gap (market vs model) was +0.0067 with 95% CI [0.0046, 0.0088] over n = 2,660 test matches, ~3.5× the 0.002 floor. At n = 300 the standard error of a paired RPS diff (sd ≈ 0.05) is ≈ 0.003, so the floor alone sits below one standard error. Consistent with the plan's own caveat ("minN 300 cannot prove a small edge — it only stops the obviously noisy moves"). No threshold rewritten. Source file: `builds/holistic/A4/findings_entries.md`.
+- Status: verified
+- Fix: None. Recorded so no future builder "tightens" the gate by raising the floor alone, or "loosens" it by citing the floor as proof. The CI does the work; the floor only screens trivial effects before bootstrapping.
+- Verifier: `tests/test_a4_gate_mutations.py` (`test_mutation_floor_removed_would_pass_trivial_delta` proves the floor screens a 0.001 delta that the CI alone would accept).
+
+### F-154 — P1 log-pool gate staged (Pitcan 2026); C1 side still to build
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A4 build (plan item A4); `builds/holistic/A4/findings_entries.md` (draft F-074)
+- Claim: The P1 log-pool-weight gate is staged for A4 (approved by Peter 1 Dec 2026 ~19:50 WAT). The C1 side (pool-weight check on swap triggers in the verifier's P2) is NOT part of this patch.
+- Evidence: `logpool_gate.py` (staged) + `patch_02_logpool_gate.md`; tests `tests/test_a4_logpool.py` (10/10 pass): placebo w = 0, informative w > 0 + accept, competitive-accuracy mutation (60% accuracy matching the market, w = 0 → reject), sub-minN block, market_source refusal, determinism, per-family label. Note recorded in the test: against a CALIBRATED market no model can strictly beat it on argmax accuracy without carrying signal — so the honest form of the proposal's mutation test is the competitive-accuracy one, not a strict-beats one.
+- Status: open
+- Fix: Land patch_02 (copy in `logpool_gate.py`, apply the four wiring changes to `significance_gate.py`, copy in the tests). C1's builder takes the verifier-P2 side. Note: the C1↔A4 "one-import swap" is NOT a literal one-import swap — A4's `logpool_gate.py` exposes no `load_pool_weights` / `pool_weight_status`; C1's `goat_verifier_poolweight.py` stays the verifier-side consumer until a producer/adapter exists (see the G2 landing plan §A4.3).
+- Verifier: `tests/test_a4_logpool.py` + `tests/test_a4_wiring_after_landing.py` (skipped until patch_02 lands, then asserts the wiring).
+
+### F-155 — P5 dual-score gate staged; fitted map itself is A8's at 30 days
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A4 build (plan item A4); `builds/holistic/A4/findings_entries.md` (draft F-075)
+- Claim: The P5 dual-score calibration-map gate is staged for A4 (approved by Peter 1 Dec 2026 ~19:50 WAT). The fitted map itself (temperature scaling, Platt intercept, Dirichlet for 1X2) is NOT built here — it is A8's at the 30-day gate.
+- Evidence: `calibration_gate.py` (staged) + `patch_03_calibration_gate.md`; tests `tests/test_a4_calibration_gate.py` (12/12 pass): both-scores accept; Brier-only reject (Foster & Hart case); log-loss-only reject (mirror); neither reject; sub-minN block; temperature fit on train → gate accepts on held-out; MCB/DSC/UNC decomposition (miscalibration shows as MCB); SmoothECE sanity; reliability-table counts. Citations verified live 1 Dec 2026: Foster & Hart 2026, arXiv:2605.26703 (calibeating need not imply proper calibeating); Wheatcroft 2019, arXiv:1908.08980 (ignorance score identifies perfect forecasts fastest).
+- Status: open
+- Fix: Land patch_03 (copy in `calibration_gate.py` + tests; the `significance_gate.py` header pointer is shared with patch_02 — do not apply twice). A8 takes the production fit at the 30-day gate, judged by this gate on held-out rows.
+- Verifier: `tests/test_a4_calibration_gate.py`.
+
+### F-156 — Pinnacle coverage of minor leagues likely absent — plan claim WRONG (Jamaica PL has a full history)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-1)
+- Claim: "Pinnacle coverage of minor leagues (e.g. Jamaica Premier League) is likely absent" is WRONG. Arnett Gardens v Chapelton Maroons (Jamaica Premier League) has a full Pinnacle market-101 history (148 points/outcome, close 1.625/3.94/4.62). Full-board sweep (measured 1 Dec 2026): 70.6% of all settled fixtures (60/85) and 75.0% of settled 1X2 selections (6/8) have a Pinnacle close.
+- Evidence: `builds/holistic/E2/parser_proof.md` §4; Arnett Gardens v Chapelton Maroons market-101 history (148 points/outcome, close 1.625/3.94/4.62).
+- Status: verified
+- Fix: Plan claim corrected — Jamaica PL has a full 148-pt/outcome history; 70.6% of settled fixtures / 75.0% of settled 1X2 selections have a Pinnacle close. No code change.
+- Verifier: `builds/holistic/E2/parser_proof.md` §4 (measured 1 Dec 2026); E2 tests `test_e2_real_shape.py` (44/44 OK).
+
+### F-157 — Built history + fixtures parsers return None on real OddsPapi responses
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-2)
+- Claim: The built history + fixtures parsers return None on real OddsPapi responses (shape mismatch: nested dicts, not top-level arrays; `participant1Name` not `homeTeam`). The "first real response unproven" gap was a real defect, not just unproven.
+- Evidence: `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-2); `builds/holistic/E2/sharp_closing_real.py` (staged rewrite); real OddsPapi responses (nested dicts, `participant1Name`).
+- Status: fixed
+- Fix: Fixed by the staged rewrite (§1 of PATCH_NOTES — streaming parsers + doc parsers in `sharp_closing_real.py`, merged into live `sharp_closing.py` per E2-M1).
+- Verifier: E2 tests `test_e2_real_shape.py` (44/44 OK, incl. real trimmed fixtures).
+
+### F-158 — load_scope 1x2 filter matches zero real verdicts
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-3)
+- Claim: `sharp_history_pull.load_scope` filters `market_family == "1x2"`; real verdicts carry `market == "1X2"` and no `market_family` — scope is empty on real data (0 of 53 1X2 verdicts match).
+- Evidence: `sharp_history_pull.py::load_scope` (live, line 71); real verdicts carry `market: "1X2"` and no `market_family` key; `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-3).
+- Status: fixed
+- Fix: Fix §2 of PATCH_NOTES (E2-M2): `load_scope` accepts `market == "1X2"` OR `market_family == "1x2"` and normalises both to family `1x2`. Same root cause, second site (coordinator-added E2-M4): `sharp_closing.py::fetch_sharp_close` gates on `market_family == "1x2"` — apply the same normalisation there.
+- Verifier: E2 tests `test_e2_real_shape.py` (asserts the fixed behaviour: `market_family == "1x2"` on rows built from real verdicts).
+
+### F-159 — closing_quote_for gets fam=None (A5/E3-owned, same root as F-118)
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-4)
+- Claim: Real verdicts carry no `market_family`, so `closing_odds.closing_quote_for` receives `fam=None` and marks every sweep row `usable=False`. Same root cause as F-118.
+- Evidence: `closing_odds.py::capture_due` passes the pick straight to `closing_quote_for` with `fam=None` (live, line 236); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-4).
+- Status: fixed
+- Fix: Fixed by E3-P3 (`family_for_pick` inside `closing_quote_for` covers the sweep and every other caller). E2's §4 one-liner is superseded — do not apply both.
+- Verifier: E3 tests `TestFamilyInference` (patched-tree run 36/36).
+
+### F-160 — CLV must use the FAIR close, not raw
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-5)
+- Claim: `sharp_clv_for_pick` measures CLV on the RAW Pinnacle close; the literature is unanimous for the FAIR (de-vigged) close (raw flatters by the margin: 2.7–11.2% measured).
+- Evidence: `clv.py::sharp_clv_for_pick` (live, line 165 — computes on the raw close only, no `fair_odds` reference); margins 2.7–11.2% measured; `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-5).
+- Status: fixed
+- Fix: Fix §3 of PATCH_NOTES (E2-M3): `sharp_clv_for_pick` computes sharp CLV on the FAIR close when `fair_odds` is present (raw kept for audit); output gains `closing_odds_fair` + `clv_basis` (`"fair"` / `"raw (fair unavailable)"`). Fall back to raw only when `fair_odds` is absent (old files), flagged, never silently.
+- Verifier: E2 tests `test_e2_real_shape.py` (44/44 OK).
+
+### F-161 — Cap gates history pulls too
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-6)
+- Claim: `/v4/historical-odds` is quota-free BUT "refused once your quota is used up" — the cap gates the history path too.
+- Evidence: OddsPapi FAQ (historical-odds refused once quota used up); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-6).
+- Status: fixed
+- Fix: Ledger `allow()` check before history pulls (§2 of PATCH_NOTES, E2-M2). Note the December baseline: the live `cost_ledger.json` is reconciled at 13 used / 237 left (not the E2 seed 8/242, not the brief's stale 12/238); `oddspapi_call_ledger.py` `SEED_DECEMBER_2026` must be 13 before first use (or the month ledger pre-seeded from the reconciled record).
+- Verifier: E2 tests `test_e2_real_shape.py` (44/44 OK); ledger summary must read mtd 13 for 2026-12.
+
+### F-162 — trueStartTime unreliable; SportyBet kickoff is the cut
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-7)
+- Claim: OddsPapi `trueStartTime` is usually the real kickoff, but is sometimes None and was once 61s BEFORE the scheduled start (Huda Hue 1 Dec). SportyBet's kickoff stays the authoritative cut; `trueStartTime` is recorded for audit only.
+- Evidence: `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-7); Huda Hue 1 Dec (`trueStartTime` 61s before scheduled start).
+- Status: open
+- Fix: Record (nuance) — SportyBet's kickoff stays the authoritative cut; `trueStartTime` audit-only. No code change.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: E2 builder.
+
+### F-163 — Outcomes objects unordered; live sharp_closing.py needs the fix
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-8)
+- Claim: The outcomes objects in real OddsPapi responses are NOT ordered (live board lists them 103, 102, 101). The staged streaming parsers originally assumed 101/102/103 order and returned None on the re-pulled live board. This defect would also have broken the live `sharp_closing.py` streaming path on real boards — apply the same key-scan fix there.
+- Evidence: `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-8); real OddsPapi responses (outcomes 103, 102, 101); live `sharp_closing.py` streaming path (`iter_json_array_elements` + `_history_point`).
+- Status: fixed
+- Fix: Fixed in `sharp_closing_real.py`: both streaming parsers now scan the outcomes object key-by-key via `_next_key` (+ `_open_outcomes`, `_close_two` for the history parser's brace accounting after per-point streaming). The doc parsers were already order-independent (dict access). The unordered-outcomes fix lands in live `sharp_closing.py` as part of merge E2-M1. Covered by the real trimmed fixtures in `test_e2_real_shape.py` (44 tests, all green). Timestamp format fixed at the same time (`_iso_millis` — millisecond ISO).
+- Verifier: E2 tests `test_e2_real_shape.py` (44/44 OK, incl. real trimmed fixtures with out-of-order outcomes).
+
+### F-164 — SportsGameOdds adds nothing
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-9)
+- Claim: On this key's Amateur tier SportsGameOdds adds NOTHING for E2 — 2 soccer leagues (UCL, MLS), no Pinnacle, no Championship, no historical prices. Do NOT integrate; do NOT displace the OddsPapi design.
+- Evidence: `builds/holistic/E2/measurement/sportsgameodds_eval.json` (5 calls: `/v2/leagues` returns 8 leagues, 2 soccer — UCL, MLS; UCL events carry 8 bookmakers and NO Pinnacle; Coventry v Ipswich NOT FOUND; finalised events return data but 0 bookmakers — no historical prices, no closing line); locked in by `TestSportsGameOddsVerdict` in `test_e2_real_shape.py`.
+- Status: verified
+- Fix: None — do NOT integrate SportsGameOdds; `sportsgameodds_eval.py` stays in staging (evaluation script only). `SPORTS_GAMEODDS_KEY` stays held in the `.env` for re-evaluation only if the tier changes (e.g. Pro upgrade — then re-check Pinnacle presence + league list).
+- Verifier: `builds/holistic/E2/measurement/sportsgameodds_eval.json`; `TestSportsGameOddsVerdict` in `test_e2_real_shape.py`.
+
+### F-165 — Suite step timeout (300s) is shorter than the measured suite runtime (~563s); step 2 always FAILs
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: A3 ratification live acceptance run, 1 Dec 2026 ~20:00 WAT; `builds/holistic/A3/staged_findings_entries.md` (draft F-082)
+- Claim: `acceptance.py` step 2 runs the regression suite with timeout=300, written when the suite was 152 tests (~10s). The 513-test suite now takes ~563s, so step 2 is killed at 300s (exit 124, "(no Ran line)") on every run — acceptance can never PASS end-to-end even on a clean board, and the failure looks like a suite failure rather than a timeout.
+- Evidence: `builds/holistic/A3/evidence_acceptance_live_2026-12-01.log` step 2 ("exit: 124 / expected: exit 0 and an OK result line / observed: (no Ran line)"); `builds/holistic/A3/evidence_suite_rerun2_2026-12-01.log` ("Ran 513 tests in 563.620s / OK (skipped=2)").
+- Status: open
+- Fix: Staged patch A3-1 — `SUITE_TIMEOUT_S = 900`. If the suite passes 900s, the timeout itself is the finding, not the suite.
+- Verifier: Unfiled at ratification (1 Dec 2026). Owner: A3 builder.
+
+### F-166 — /tmp exhaustion recurred: suite went red on ENOSPC (199 errors)
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: A3 ratification live re-run, 1 Dec 2026 ~19:47 WAT; builds/BUILD_INTEGRATION.md review (same failure at 482 tests); `builds/holistic/A3/staged_findings_entries.md` (draft F-077)
+- Claim: /tmp is a 512 MB tmpfs shared by all builders' probes and the suite's temp copies (events.json alone is ~170 MB; the item-3 tests copy it per test). On 1 Dec ~19:47 WAT the full suite failed with 199 errors, all OSError: [Errno 28] No space left on device (two leaked item3_test_* dirs, 337 MB, from crashed runs; /tmp at 100%). The same failure mode already hit the build review at 482 tests ("the suite needs >=500 MB free"). A gate that goes red for environmental reasons teaches the team to ignore red gates — the opposite of the F-04 lesson.
+- Evidence: `builds/holistic/A3/evidence_suite_rerun_2026-12-01.log` — "Ran 513 tests in 109.387s / FAILED (failures=1, errors=199, skipped=2)"; `df -h /tmp`: "tmpfs 512M 512M 0 100% /tmp"; `du`: item3_test_wk8czxz0 169M, item3_test_x8a5wara 168M. After removing the two leaked dirs and re-running with TMPDIR on the large filesystem: "Ran 513 tests in 563.620s / OK (skipped=2)".
+- Status: open
+- Fix: Staged patch A3-4 (`acceptance.py` temp-space pre-flight check with a printed TMPDIR remedy) + invoke the suite and `acceptance.py` with TMPDIR on the large filesystem until /tmp is enlarged or the temp copies are shrunk (the review already shrank one copy: `test_item4_harness` builds a synthetic 3-event events.json instead of copying the 176 MB live file).
+- Verifier: Unfiled at ratification (1 Dec 2026). Owner: coordinator (environment) + A3 builder (patch A3-4).
+
+### F-167 — Acceptance step 5 temp dir breaks the manifest write; rep-calib WARNs on every acceptance run
+
+- Date: 2026-12-01
+- Severity: LOW/MEDIUM
+- Source: A3 ratification live run, 1 Dec 2026; `run_checklist.py:840-842`; `builds/holistic/A3/staged_findings_entries.md` (draft F-081)
+- Claim: `run_checklist.py` derives run_date from the run folder basename and refuses to write a manifest for a non-date basename. Acceptance step 5 ran it in `acceptance_checklist_<random>`, so the manifest was never written and rep-calib WARNed ("manifest not written: refusing to write an invalid manifest: run_date is not YYYY-MM-DD") on every acceptance run — the step never exercised the manifest path it is supposed to check.
+- Evidence: `builds/holistic/A3/evidence_acceptance_live_2026-12-01.log` step 5 (counts 12 PASS / 4 FAIL / 4 WARN / 1 PENDING, rep-calib WARN); direct probe: same checklist on a 2026-12-01-named copy writes `manifest.json` (3,330 bytes) and rep-calib becomes N/A ("no results.json for 2026-11-30 yet"), counts 12 PASS / 4 FAIL / 3 WARN / 1 N/A / 1 PENDING.
+- Status: open
+- Fix: Staged patch A3-5 — step 5 runs the checklist in a `<tmp>/<run-date>/` subdir. Verified by the direct probe above and by `tests/test_a3_ratification.py::ChecklistDateDirTest`.
+- Verifier: Unfiled at ratification (1 Dec 2026). Owner: A3 builder.
+
+### F-168 — Evidence anchoring unchecked: parser accepts any non-empty Evidence; 29 live entries lack a file:line
+
+- Date: 2026-12-01
+- Severity: LOW/MEDIUM
+- Source: A3 ratification audit of parse_register + findings_register.md, 1 Dec 2026; plan §A3 delta (L1); `builds/holistic/A3/staged_findings_entries.md` (draft F-079)
+- Claim: The plan's L1 delta for A3 is "evidence anchoring (file/line/probe-output citations per claim)", but `parse_register` only checked that Evidence was non-empty — bare prose ("confirmed during review") would pass. Audit: all 70 live entries carry some anchor, but only 41 carry a file:line; 29 carry a file reference without a line (F-006, F-012, F-029, F-037, F-038, F-045–F-069).
+- Evidence: A3 ratification anchor audit (`builds/holistic/A3/evidence_acceptance_live_2026-12-01.log` companion run): anchor-class histogram 39 file:line+section, 20 file-only+section, 9 file-only, 2 file:line; 29 entries without file:line listed in full in the audit output.
+- Status: open
+- Fix: Staged patch A3-2 enforces an anchor (file reference, probe-output citation, evidence doc, or command) — the live register passes 70/70 under it. Follow-up (not imposed): tighten to file:line, which requires upgrading the 29 file-only entries first.
+- Verifier: Unfiled at ratification (1 Dec 2026). Owner: A3 builder.
+
+### F-169 — Mutant-red covers only 2 operators; a 40-leg cap mutant cannot be built (no validator cap rule)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A3 ratification, 1 Dec 2026; research: Kahani & Bagherzadeh 2026 (arXiv 2611.09895v1), arXiv 2610.02928; `builds/holistic/A3/staged_findings_entries.md` (draft F-080)
+- Claim: Step 4 proved the gate can go red on exactly two fault classes (R25 DNB edge, R17 Under). Restriction-removal is the least detected fault class in the literature (0.19–0.28 kill rate), and G.O.A.T.'s two restriction rules (R21 structured no-bet code, R11 no duplicate eventId) were untested. Separately, the 40-leg slip cap has no validator rule at all (cap enforcement is at booking time and reports not_available per A2/E2), so no cap mutant can be built until a cap rule exists.
+- Evidence: `acceptance.py` step 4 (live file — only build_mutant_board, two operators); arXiv 2611.09895v1 §Abstract ("Restriction-removal (Res-Rem) is the least detected fault for the baselines (0.19 to 0.28 vs 1.000)"); plan §A2 (cap enforcement reports not_available).
+- Status: open
+- Fix: Staged patch A3-3 adds the R11 + R21 restriction mutants (both verified killed live on the 1 Dec board: R11 2→3 FAILs, R21 sel->nobet 2→5 FAILs). The cap mutant stays open until a validator cap rule exists — file it against the cap-rule work, not against `acceptance.py`.
+- Verifier: Unfiled at ratification (1 Dec 2026). Owner: A3 builder (patch A3-3); cap rule owner: coordinator.
+
+### F-170 — acceptance.py step-6 docstring stale: "These modules are not built yet"
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A3 ratification read of acceptance.py, 1 Dec 2026; `builds/holistic/A3/staged_findings_entries.md` (draft F-078)
+- Claim: The module docstring for step 6 says the delivery ledger (import item 1), RunManifest (item 2) and results.json "are not built yet". Items 1 and 2 were built and integrated 1 Dec 2026 (ledger file present; manifest written by `run_checklist.py`) — the wording misleads a reviewer into thinking the step is a placeholder for unbuilt work.
+- Evidence: `acceptance.py` module docstring step 6 (live file, `~/workspace/goals/daily-oracle-report-pipeline/files/acceptance.py`); `builds/holistic/A3/evidence_acceptance_live_2026-12-01.log` step 6 ("delivery ledger (import item 1): present").
+- Status: open
+- Fix: Staged patch A3-0 (docstring only) — step 6 stays advisory/SKIP by design; promoting it to blocking is a coordinator decision, not taken here.
+- Verifier: Unfiled at ratification (1 Dec 2026). Owner: A3 builder.
+
+### F-171 — min_venue_n: 5 binds (contract), not 1 (ingestion report)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: B1 build (plan item B1); `builds/holistic/B1/findings_register_entry.md` (B1-F1)
+- Claim: The design notes two values. `oracle_current_engine.md:72` (contract gates for the story path) sets min_venue_n = 5 (with min_played = 5, corner_cap = 0.9). `oracle_methodology_ingestion_features.md` lines 431 and 801 say 1.
+- Evidence: `oracle_current_engine.md:72` (contract gates for the story path, min_venue_n = 5); `oracle_methodology_ingestion_features.md:431,801` (= 1); `builds/holistic/B1/findings_register_entry.md` (B1-F1).
+- Status: open
+- Fix: Decision: 5 binds. In G.O.A.T. it is a flag threshold (thin-data path), never a filter — a fixture with venue_n < 5 gets thin_data / Data < 40 treatment, not exclusion. File against the ingestion report; the design doc's open decision is closed as 5. Confirms E10's F-071 verdict. Follow-up (B1 build): at implementation time, read `slips.stats.min_venue_n` from the contract AND check what the live story-engine code enforces.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: B1 builder (implementation-time check).
+
+### F-172 — M2 grid constants unavailable; M0 is the default
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: B1 build (plan item B1); `builds/holistic/B1/findings_register_entry.md` (B1-F2)
+- Claim: The design specifies an "M2-calibrated 11x11 Dixon-Coles-type grid", but the fitted M2 constants (ORACLE's `.tmp/cs_model.json`) are not available in the methodology reports, so there is nothing to port.
+- Evidence: `builds/holistic/B1/findings_register_entry.md` (B1-F2); design doc (M2-calibrated grid specified, constants absent from the methodology reports).
+- Status: open
+- Fix: Decision: grid is M0 (rho = −0.13) by default; M2 activates only if fitted constants are supplied via the `m2` parameter. A8's fit supplies the constants; B1 does not invent them.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: A8 builder (M2 fit at the 30-day gate).
+
+### F-173 — De-vig divergence (pricing report §5 #11)
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: B1 build (plan item B1); `builds/holistic/B1/findings_register_entry.md` (B1-F3)
+- Claim: Contract says Shin everywhere; directive code says Shin only for 1X2 + power otherwise; live HFPTS uses proportional for two-way.
+- Evidence: `builds/holistic/B1/findings_register_entry.md` (B1-F3); pricing report §5 #11; contract / directive code / live HFPTS (`model_core.py`).
+- Status: open
+- Fix: Decision: none of the three is treated as ground truth. The legacy mapping (proportional two-way / Shin three-way / power many-way) is retained as `legacy_devig_market`, and OO-EPC is the new default per the P3 approval + coordinator ruling (see F-088). Per-family validation decides the mapping per family on scored data.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: B1/E5 builder (per-family validation on scored data).
+
+### F-174 — E5 hook shape superseded by inventory-level ladder wiring
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: B1 build (plan item B1); `builds/holistic/B1/findings_register_entry.md` (B1-F4)
+- Claim: The design's `devig_hook(odds, market_kind)` cannot express ladder pricing (it needs the whole rung group, not one odds list).
+- Evidence: `builds/holistic/B1/findings_register_entry.md` (B1-F4); `builds/holistic/B1/ladder_interface.md` (inventory-level interface); `builds/holistic/B1/story_selector.py` (`price_ladders_for_event`).
+- Status: fixed
+- Fix: Decision: ladders are wired at inventory level (`price_ladders_for_event` consuming E5's `detect_ladder_groups` + `devig_ladder_market`, per `ladder_interface.md`). The old hook is deprecated (returns None). `ladder_interface.md` exists in B1/ (copied from E5/) — the earlier "missing" note is superseded.
+- Verifier: `builds/holistic/B1/tests/test_story_selector.py` (69/69 OK, incl. Holstein Kiel corners ladder tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-175 — "Against" rates approximated by league mean
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: B1 build (plan item B1); `builds/holistic/B1/findings_register_entry.md` (B1-F5)
+- Claim: Where enrichment lacks a team's "against" rates (goals/corners conceded splits), B1 approximates them from the league mean with the thin-data flag, never inventing team-specific rates. (Also filed here 2 Dec 2026, integration review: story_selector.py's TEAM_GOALS devig invents the Under counterpart as `[o, o*1.5]` — a synthetic pair, not a measured rate; flagged in a code comment at the call site, to be replaced with a measured Under price when the book offers one.)
+- Evidence: `builds/holistic/B1/findings_register_entry.md` (B1-F5); `builds/holistic/B1/story_selector.py` (league-mean approximation + thin-data flag).
+- Status: open
+- Fix: Enrichment to supply true against-rates per team (D-series item); until then the approximation + flag stands.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: D-series builder (enrichment against-rates).
+
+### F-176 — "42 leagues" is wrong — the file contains 38 divisions
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: D3 build (plan item D3); `builds/holistic/D3/trial_report.md` §9 (F-NEW-1)
+- Claim: "42 leagues" is wrong — the file contains 38 divisions. Correct the plan §D3 and design doc §3 to 38.
+- Evidence: `builds/holistic/D3/trial_report.md` §9 (F-NEW-1); staged lake: 38 divisions verified (unique division list from lake files across 27 season dirs: ARG, AUT, B1, BRA, CHN, D1, D2, DEN, E0–E3, EC, F1, F2, FIN, G1, I1, I2, IRL, JAP, MEX, N1, NOR, P1, POL, ROM, RUS, SC0–SC3, SP1, SP2, SUI, SWE, T1, USA).
+- Status: open
+- Fix: Correct plan §D3 and design doc §3 to 38 divisions.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (plan wording).
+
+### F-177 — "~1 GB" is wrong — the dataset is 56.9 MB total
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: D3 build (plan item D3); `builds/holistic/D3/trial_report.md` §9 (F-NEW-2)
+- Claim: "~1 GB" is wrong — the dataset is 56.9 MB total. Correct the plan/design sizing; no disk concern.
+- Evidence: `builds/holistic/D3/trial_report.md` §9 (F-NEW-2); `Matches.csv` 45,600,576 bytes + `EloRatings.csv` 11,302,269 bytes (sha256 verified in `builds/holistic/D3/trial_report.md`).
+- Status: open
+- Fix: Correct the plan/design sizing to 56.9 MB; no disk concern.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator (plan wording).
+
+### F-178 — adamgbor's "Odd*" columns are NOT Bet365 odds — they are football-data average odds
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: D3 build (plan item D3); `builds/holistic/D3/trial_report.md` §9 (F-NEW-3)
+- Claim: adamgbor's "Odd*" columns are NOT Bet365 odds — they are football-data average odds (proven 100% exact on settled seasons). Do not cite the dataset's Bet365 description.
+- Evidence: `builds/holistic/D3/trial_report.md` §9 (F-NEW-3); Odd* == football-data Avg* at 100.00% on settled seasons (n=28,249); == Bet365 at 5–16%; == any closing column at 1–8%. Max* == fd Max* at 100% every season.
+- Status: open
+- Fix: Do not cite the dataset's Bet365 description. PRICE-BASED USE FORBIDDEN: Odd* == football-data Avg* — the dataset's own "Bet365 outcome probabilities" description is wrong. All closing columns (`*C`) are EMPTY in the lake by design, so a price replay yields zero legs instead of wrong legs (`PROVENANCE.json`: `price_use_allowed: false`, `closing_columns_populated: []`).
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: D3 builder.
+
+### F-179 — Unsettled-season average odds are unreliable (~8.5% match) — re-run the season-aware trial before any refresh
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: D3 build (plan item D3); `builds/holistic/D3/trial_report.md` §9 (F-NEW-4)
+- Claim: Unsettled-season average odds are unreliable (~8.5% match) — any future refresh must re-run the season-aware trial before ingesting, and ingest must keep emptying unsettled Avg*.
+- Evidence: `builds/holistic/D3/trial_report.md` §9 (F-NEW-4); Odd* matches fd Avg at only ~8.5% on 2025/26–2026/27; first trial run returned FAIL until the season-aware rule (settled = season ended ≥90 days before max date) isolated the cause. Ingest rule verified in code (`ingest.py:184-207` `map_row`: `if fd_col.startswith("Avg") and not settled: continue`); staged lake: 612 unsettled-season rows with Avg* emptied.
+- Status: open
+- Fix: Any future refresh must re-run the season-aware trial before ingesting, and ingest must keep emptying unsettled Avg*. The trial is the gate, not a one-off. Landing note (D3 ingest HF-mirror refusal patch): `ingest.py` as staged does NOT refuse HF-mirror files — it accepts whichever recorded checksum matches (`kaggle-original` OR `hf-mirror`); the HF mirror (230,557 rows) is an older snapshot and must NOT be used for ingest. Required landing patch (after the provenance loop, ~line 275): refuse unless `provenance_label == "kaggle-original"`, and record `source_provenance` in the written `PROVENANCE.json`.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: D3 builder (trial gate on every refresh).
+
+### F-180 — adamgbor licence unverified — verify on the Kaggle page before shipped calibration use
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: D3 build (plan item D3); `builds/holistic/D3/trial_report.md` §9 (F-NEW-5); Peter ruling 4, `builds/holistic/INTEGRATION_RULINGS.md`
+- Claim: adamgbor licence unverified — verify on the Kaggle page before shipped calibration use. Kaggle page unreadable 1 Dec 2026 (browser-service failures, not retried). Corpus is research/training-only until verified; must not feed shipped calibration.
+- Evidence: `builds/holistic/D3/trial_report.md` §9 (F-NEW-5); `builds/holistic/D3/lake/PROVENANCE.json` (trial scope limits, licence line).
+- Status: open
+- Fix: Owner decision recorded — Peter ruling 4 (1 Dec 2026): "D1 + D3 licences — PROCEED. Use and implement as planned. Peter lifts the research-only restriction; record his call as the licence decision (archangel licence still formally unclear, adamgbor unverified — proceed per owner instruction, note it)." Recorded in the landed `lake/PROVENANCE.json` (`licence_decision` field, ruling 4 verbatim; the `trial_scope_limits` licence line amended to state the ruling-4 decision), the landed README licence line, `databases/SOURCES.md`, and here. Do NOT edit the historical `trial_report_kaggle.json` verdict — it is the record of the trial as run. The licence itself remains unverified; no licence text may be invented.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: Peter / coordinator (licence decision).
+
+### F-181 — Corners/cards-history benefit applies only to the 21 football-data divisions, not the 17 extra leagues
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: D3 build (plan item D3); `builds/holistic/D3/trial_report.md` §9 (F-NEW-6)
+- Claim: The corners/cards-history benefit applies only to the 21 football-data divisions (and only ~51% there), not to the 17 extra leagues (0% stats). The D3 benefit statement should say so.
+- Evidence: `builds/holistic/D3/trial_report.md` §9 (F-NEW-6); schema: stats ~51% overall; 0% corners/shots/fouls/cards/HT in all 17 extra divisions.
+- Status: open
+- Fix: The D3 benefit statement should say the corners/cards-history benefit applies only to the 21 football-data divisions (and only ~51% there), not to the 17 extra leagues.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: D3 builder (benefit statement).
+
+### F-182 — SR 26-2 supersedes SR 11-7 as the model-risk standard cited by the verifier
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: C1 build (plan item C1); `builds/holistic/C1/research_note.md` §1 (findings entry (a))
+- Claim: SR 11-7 defines independent validation as three parts: conceptual soundness, ongoing monitoring, and outcomes analysis — with "effective challenge" by reviewers independent of the model's developers. The design doc cited SR 11-7; research showed it was superseded on 17 April 2026 by SR 26-2. The verifier cites SR 26-2 as the current standard and SR 11-7 as the design's reference; the principles are unchanged, so no threshold moved.
+- Evidence: Board of Governors of the Federal Reserve System & OCC, "Supervisory Guidance on Model Risk Management" (SR 11-7), 4 April 2011, https://www.federalreserve.gov/boarddocs/srletters/2011/sr1107.pdf; SR 26-2 (17 April 2026), https://dualitytech.com/blog/model-risk-management-for-ai/ ; `builds/holistic/C1/research_note.md` §1.
+- Status: open
+- Fix: The three-part structure maps directly onto C1: P2 re-derivation is the conceptual-soundness check (an independent derivation path, zero shared imports with the analysis), the 06:30 swap scoring is ongoing monitoring, and the calibration/scoring of swapped vs kept legs is outcomes analysis. Record (citation update, not a defect). Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + `builds/holistic/C1/research_note.md` §1; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder.
+
+### F-183 — Pitcan 0.000 pool weight supports p_mm as check-not-veto
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: C1 build (plan item C1); `builds/holistic/C1/research_note.md` §3 (findings entry (b))
+- Claim: A tuned Dixon–Coles model on 7,220 Serie A matches earned log-opinion-pool weight 0.000 against the margin-free close despite 53.4% accuracy (RPS 0.1972 vs market 0.1905; paired difference +0.0067, 95% CI [0.0046, 0.0088]). A shots-on-target variant earned 0.35 against the goals model but still 0.000 against the market. The model was better calibrated (slope 0.995 vs market 1.103) but less sharp. The Pitcan result reinforces OD8: p_mm is a check, not a veto — a model can be right on average and still add nothing the market does not already price.
+- Evidence: Pitcan, "Tuned Dixon–Coles vs the market" (2026), https://arxiv.org/abs/2608.11505; `builds/holistic/C1/research_note.md` §3.
+- Status: open
+- Fix: P1 is implemented as approved (Peter, 1 Dec 2026 ~19:50 WAT) — `goat_verifier_poolweight.py` fits the log-pool weight of the model/feature evidence against the de-vigged fair price, and the swap engine (`goat_verifier_swap.py`, `_apply_pool_gate`) requires w > 0 for any swap whose evidence rests on a model/feature. Accuracy alone never justifies a swap: the test suite contains a construction where the model is 100% accurate and the market 80% accurate, yet the pool weight is exactly 0 and the swap is refused. Record (supports check-not-veto). Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + `builds/holistic/C1/research_note.md` §3; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder.
+
+### F-184 — P8 (Kaunitz consensus-outlier screen) as a potential future C1 swap trigger — needs approval; NOT built
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: C1 build (plan item C1); `builds/holistic/C1/research_note.md` §5 (findings entry (c))
+- Claim: P8 — Kaunitz consensus-outlier screen (bet only when one book's price stands far above the cross-bookmaker consensus) — is a potential future C1 swap trigger. It was NOT among the five approved proposals (P1–P5 approved 1 Dec 2026 ~19:50 WAT; P8 remains unapproved). NOT approved, NOT built.
+- Evidence: Kaunitz et al. 2017, arXiv:1710.02824; proposals doc §(c) P8 + approval record; `builds/holistic/C1/research_note.md` §5.
+- Status: open
+- Fix: None — nothing built. If approved later, it lands in C1, not A8. Recorded as a future candidate needing Peter's approval. Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + `builds/holistic/C1/research_note.md` §5; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: Peter (approval decision).
+
+### F-185 — D4 delta-method assumption
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: C1 build (plan item C1); `builds/holistic/C1/goat_verifier_rederive.py:703` (`rederived_combined_score` docstring)
+- Claim: The re-derived combined score is the recorded score plus 0.30 × (re-derived edge − recorded edge) + 0.30 × (re-derived probability − recorded probability, in points). This is a first-order (slope-1) approximation: the analysis's component maps are not published inputs, so only the DELTA is re-derived, never the absolute mapping.
+- Evidence: `builds/holistic/C1/goat_verifier_rederive.py:703` (`rederived_combined_score` docstring — D4 delta method, shared by the D4 check and by swap-candidate scoring, so the two can never diverge).
+- Status: open
+- Fix: Record the assumption (first-order delta approximation; absolute mapping never re-derived). Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + the `goat_verifier_rederive.py` docstring; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder.
+
+### F-186 — S4/S5 pool-gate exemption for review (safety repairs, not model-evidence swaps)
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: C1 build (plan item C1); `builds/holistic/C1/research_note.md` §3 (findings entry (e))
+- Claim: The pool-weight gate is three-state (pass / blocked / unknown); S4/S5 are exempt (safety repairs, not model-evidence swaps) — recorded as a scoping decision for review.
+- Evidence: `builds/holistic/C1/research_note.md` §3 (P1 implementation: `_apply_pool_gate` requires w > 0 for swaps whose evidence rests on a model/feature; S4/S5 exempt); `builds/holistic/C1/goat_verifier_swap.py` (`_apply_pool_gate`).
+- Status: open
+- Fix: Record the scoping decision for review — S4/S5 (safety repairs) are exempt from the pool-weight gate; the exemption is a design decision, not an oversight. Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + `builds/holistic/C1/research_note.md` §3; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: coordinator / reviewer (scoping decision).
+
+### F-187 — Pool-weight bootstrap cost ~35 s per fit
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: C1 build (plan item C1); `builds/holistic/C1/goat_verifier_poolweight.py` (module docstring)
+- Claim: The pool-weight bootstrap costs ~35 s per fit (1,000-resample seeded bootstrap, refitting w per resample). The naive version recomputed logs on every evaluation and took ~40 s for a 200-resample fit; the landed module precomputes log-probabilities once.
+- Evidence: `builds/holistic/C1/goat_verifier_poolweight.py:62` (module docstring: naive version ~40 s for a 200-resample fit); `DEFAULT_RESAMPLES = 1000`, `DEFAULT_SEED = 7`.
+- Status: open
+- Fix: Record (performance note, not a defect). Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + the `goat_verifier_poolweight.py` docstring; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder.
+
+### F-188 — D1 one-sided 1X2 comparison
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: C1 build (plan item C1); `builds/holistic/C1/goat_verifier_rederive.py:870` (D1 check)
+- Claim: The 1X2 comparison in the D1 halves check is ONE-SIDED (consistent with R13): the lower-bound formula systematically understates match-win for strong teams (e.g. lambdas 2.5/0.7 give a lower bound of 0.49 against a true 0.72), because a team can win the match while losing one half by fewer goals than it won the other. Only the Bradford direction — halves data claiming MORE than the market — is a disagreement; a lower bound below the 1X2 is the formula being loose, not the data being wrong.
+- Evidence: `builds/holistic/C1/goat_verifier_rederive.py:870` (comment: "The 1X2 comparison is ONE-SIDED (findings entry, consistent with R13)").
+- Status: open
+- Fix: Record the one-sided design decision (consistent with R13). Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + the `goat_verifier_rederive.py` comment; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder.
+
+### F-189 — D4 family scoping
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: C1 build (plan item C1); `builds/holistic/C1/goat_verifier_rederive.py:712` (`rederived_combined_score` docstring)
+- Claim: Family scoping (design clarification): for 1X2 legs the re-derived probability IS the market-implied probability, so the probability delta would re-flag the D5 gap at a tighter tolerance — every genuine value pick would become a D4 mismatch. The probability question for 1X2 legs is D5's job (8 pp tolerance, web-fact escape), so prob_delta is 0 there. For DNB/DC the edge delta carries the check (D2/D3's domain); for statistical families (halves/totals/corners/AH/BTTS) both deltas apply.
+- Evidence: `builds/holistic/C1/goat_verifier_rederive.py:712` (docstring: "Family scoping (design clarification, filed as a findings entry)").
+- Status: open
+- Fix: Record the family-scoping design clarification. Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + the `goat_verifier_rederive.py` docstring; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder.
+
+### F-190 — DNB conditioned win-probability vs per-stake EV
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: C1 build (plan item C1); `builds/holistic/C1/goat_verifier_rederive.py:469-474` (DNB win probability)
+- Claim: The D2/D3 re-derivation computes the DNB win probability CONDITIONED on no draw (the win probability conditioned on no draw, not the raw win probability), from the live 1X2 margin-removed prices — and the EV edge is then computed per stake on that conditioned probability. The conditioned probability and the per-stake EV are different quantities; the check compares the recorded edge against the conditioned-probability EV, not against a raw-probability EV.
+- Evidence: `builds/holistic/C1/goat_verifier_rederive.py:469-474` ("the win probability CONDITIONED on no draw, not the raw win probability"; "live 1X2 margin-removed, conditioned on no draw (DNB win prob)"); `goat_verifier_rederive.py:890` (D2/D3: DNB/DC from the live 1X2).
+- Status: open
+- Fix: Record the distinction (conditioned win-probability vs per-stake EV) so a future reader does not "fix" the D2/D3 check by substituting the raw win probability. Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + the `goat_verifier_rederive.py` code comments; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: C1 builder.
+
+### F-191 — Score-route swaps can land below 1.25 — floor question for the review gate
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: C1 build (plan item C1); `builds/holistic/C1/goat_verifier_swap.py:258-265`; `builds/holistic/C1/integration_note.md` §"Smoke-run findings" item 4
+- Claim: The 1.25 floor attaches ONLY to the p_mm route (`swap_min_pmm_odds: 1.25` in `verifier_params.json`). The score route (`score_gain >= 2.0`) has no odds floor at any value — no floor below 1.25 exists on score-route swaps anywhere in the staged code. The smoke run confirms it: score-route swap targets at 1.05/1.12/1.13/1.14/1.15. This matches design §6.2(6) — it is not a deviation.
+- Evidence: `builds/holistic/C1/goat_verifier_swap.py:258-265` (the only place the floor is applied); `builds/holistic/C1/verifier_params.json` (`swap_min_pmm_odds: 1.25`, `swap_min_score_gain: 2.0`, `swap_min_pmm_gain: 0.04`); `builds/holistic/C1/integration_note.md` (smoke-run findings item 4: score-route targets at 1.05/1.12/1.13/1.14/1.15).
+- Status: open
+- Fix: PENDING Peter's approval; recommendation is a 1.25 floor on BOTH swap routes. Do NOT implement until he approves (brief ruling 6). Note: C1 had no standalone draft entry file — this entry is composed from the coordinator log one-liner + the G5 landing plan §3c + the `goat_verifier_swap.py` code; coordinator to verify wording at filing.
+- Verifier: Unfiled at drafting (1 Dec 2026). Owner: Peter (approval decision); C1 builder (implementation if approved).
+
+### F-192 — slip-pending verdict had no structured rule code
+
+- Date: 2026-12-01
+- Severity: HIGH
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-A5-01)
+- Claim: A 1X2 pick whose price had been pushed out of bounds (SportyBet odds moved) produced a verdict but no structured code, so downstream rule checks could not classify it. The staged build's check-queue (`builds/holistic/A5/check_queue.py`, 6 rules) flagged it as `slip-pending`.
+- Evidence: `builds/holistic/A5/check_queue.py` (6 rules, `slip-pending` flagged); `builds/holistic/A5/findings_register_entries.md` (F-A5-01).
+- Status: fixed
+- Fix: Fixed by patch 01 (A5 staging): add `rule_code: slip-pending` to verdicts where the price was pushed out of bounds by SportyBet odds movement. Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
+- Verifier: `builds/holistic/A5/tests/test_a5_patch_01.py` (staged A5 tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-193 — stamped odds_open not recorded per pick
+
+- Date: 2026-12-01
+- Severity: MEDIUM
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-A5-02)
+- Claim: The staged build's check-queue flagged that a stamped `odds_open` was not recorded per pick — the open price each pick was stamped at was not in the verdicts file.
+- Evidence: `builds/holistic/A5/check_queue.py`; `builds/holistic/A5/findings_register_entries.md` (F-A5-02).
+- Status: fixed
+- Fix: Fixed by patch 02 (A5 staging): record a stamped `odds_open` per pick in the verdicts file. Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
+- Verifier: `builds/holistic/A5/tests/test_a5_patch_02.py` (staged A5 tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-194 — docstring errors in learning.py and scoring.py
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-A5-03)
+- Claim: The staged build's check-queue flagged docstring errors in `learning.py` and `scoring.py` — the docstrings contradicted the code's actual behaviour (notably the de-vigged-fair claim in `learning.py`, see F-145).
+- Evidence: `learning.py` / `scoring.py` docstrings (live files); `builds/holistic/A5/findings_register_entries.md` (F-A5-03).
+- Status: fixed
+- Fix: Fixed by patch 03 (A5 staging): docstrings corrected to match actual behaviour (`fair` = raw implied, `fair_is_raw_implied` always True). Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
+- Verifier: `builds/holistic/A5/tests/test_a5_patch_03.py` (staged A5 tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-195 — Brier-skill None for single-row families
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-A5-04)
+- Claim: The staged build's check-queue flagged that Brier skill is None for single-row families — a family with a single scored row has no Brier-skill value, so the learning summary carries a gap for that family.
+- Evidence: `builds/holistic/A5/check_queue.py`; `learning.py` (Brier-skill computation); `builds/holistic/A5/findings_register_entries.md` (F-A5-04).
+- Status: fixed
+- Fix: Fixed by patch 04 (A5 staging): single-row families now carry an explicit Brier-skill treatment (no silent None gap in the learning summary). Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
+- Verifier: `builds/holistic/A5/tests/test_a5_patch_04.py` (staged A5 tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-196 — P5 triptych (Brier + log loss + reliability) not wired into the learning summary
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-A5-05)
+- Claim: The staged build's check-queue flagged that the P5 triptych (Brier score + log loss + reliability table) was not wired into the learning summary — the dual-score gate (see F-155) needs both scores reported, and the summary carried neither.
+- Evidence: `builds/holistic/A5/check_queue.py`; `learning.py` (learning summary); `builds/holistic/A5/findings_register_entries.md` (F-A5-05).
+- Status: fixed
+- Fix: Fixed by patch 05 (A5 staging): P5 triptych wired into the learning summary (Brier + log loss + reliability table). Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
+- Verifier: `builds/holistic/A5/tests/test_a5_patch_05.py` (staged A5 tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+### F-197 — P3 OO-EPC hook wired unconditionally; should be opt-in only
+
+- Date: 2026-12-01
+- Severity: LOW
+- Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-A5-06)
+- Claim: The staged build's check-queue flagged that the P3 OO-EPC hook was wired unconditionally — the OO-EPC (odds-only expected-probability-curve) hook should be opt-in only, so it does not change the default scoring path unless explicitly enabled.
+- Evidence: `builds/holistic/A5/check_queue.py`; `scoring.py` / `grading.py` (OO-EPC hook wiring); `builds/holistic/A5/findings_register_entries.md` (F-A5-06).
+- Status: fixed
+- Fix: Fixed by patch 06 (A5 staging): P3 OO-EPC hook made opt-in only. Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
+- Verifier: `builds/holistic/A5/tests/test_a5_patch_06.py` (staged A5 tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
+
+---
+
+### F-198 — Booking drops legs on SportyBet bizCode 19411 (rate limit): PACE 0.15s + no bind retry
+
+- Date: 2026-12-04
+- Severity: HIGH
+- Source: 4 Dec 2026 morning board + proper re-book (Peter's order 4 Dec ~11:52 WAT)
+- Claim: The booker bound E2 event fetches at PACE = 0.15s with no retry on a 19411 body, so SportyBet's rate limit (fires after ~30-40 rapid requests) dropped legs wholesale at the BIND stage. The morning run lost 117 of 163 intended legs to `fetch_failed:bizCode_19411` (45 booked); the morning re-book lost a further 52 the same way. The limit is transient (a 3/3 E2 probe at ~11:53 WAT returned bizCode 10000) and flares under rapid pace — the midday scrape's unpaced ~60/min pace failed 192/254 the same way, and its retry passes kept 19411 hot through the re-book.
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-04/book_main_slips.py:82` — `PACE = 0.15` (pre-fix operative copy, md5 eb2680736944cb2d9f8ebdbbbd5aa714).
+  - `~/workspace/daily-runs/2026-12-04/book_main_slips.py:524-531` (pre-fix) — `bind_live` fetched once via `get_json` and returned `fetch_failed:bizCode_19411` immediately; no retry, no backoff.
+  - `~/workspace/daily-runs/2026-12-04/booking_2026-12-04.json` — morning short codes (45/163) with 116 unmatched legs, all `fetch_failed:bizCode_19411`.
+  - Re-book attempt 2 log `~/workspace/scratch/daily-2026-12-04-rebook/rebook_live_run3.log` — 16 x 19411 flares, all recovered via 120s escalating backoff max 5x; final bound 143 legs, lost_to_19411 = 0.
+  - Midday scrape `~/workspace/daily-runs/2026-12-04/midday/odds/midday_odds.json` — S4 62/254 ok, 192 failures, mostly transient 19411 from its own rapid pace.
+  - 19411 probe 12:06:57 WAT: 3/3 bizCode 10000 (sr:match:72284216, 75881484, 75174756).
+- Status: fixed
+- Fix: Landed in the LIVE booker `~/workspace/goals/daily-oracle-report-pipeline/files/book_main_slips.py` (md5 0020c0161202ff68207e18c5491e61be), rescued as the canonical copy — it did not exist in the live files dir before (GitHub migration §3 rescue gap; the operative copy lived only in run folders). Changes, all in that file: `PACE` 0.15 → 2.0 (`BIND_19411_MAX_RETRIES = 5`, `BIND_19411_BASE_BACKOFF_S = 120`); `bind_live` now retries a 19411 body — evict the cached 19411 body, back off 120s escalating (120/240/360/480/600), re-fetch, max 5 retries; any other non-10000 bizCode returns immediately (no retry). The E3 retry rule is UNCHANGED (curl 6/7 only, max 3; ambiguity never retried) — verified by test. The 4 Dec run-folder operative copy is left untouched as the record of what ran (md5 eb2680736944cb2d9f8ebdbbbd5aa714). STAGING RULE recorded in the file header: future runs sync the booker from the live files dir and re-pin RUN / JOURNAL / SLIPS_JSON_MD5 for the day; never copy it forward from a run folder.
+- Verifier: `~/workspace/goals/daily-oracle-report-pipeline/files/tests/test_book_main_slips_pace.py` — 9 tests, all pass (PACE floor, 19411 retry-then-bind, 19411 exhaustion after 5 retries with backoffs [120,240,360,480,600], other-bizCode not retried, cache fast-path preserved, E3 rule unchanged). Existing book tests green: `test_book_scripts` + `test_booking_driver` + `test_ne12_specifier` — 63 tests, 0 failures. Live-copy `--dry-run --run-dir ~/workspace/daily-runs/2026-12-04` exits 0 ("dry-run OK: 9 morning slips match slips.json leg-for-leg; Overnight preserved; nothing written"). Diff live vs 4 Dec operative shows ONLY the F-198 patch (52 changed lines).
+- Related facts recorded with this finding (same session, not the same fix):
+  - Share-READ response shape: every share-READ outcome carries `odds=None` in this session's responses (systematic, not per-leg) — verification must use count + unavailability, with the product computed from bound selections, never from share-READ odds. The live booker has no share-READ verify step (its `create_code` returns the E3 product and `journal_code` runs immediately after E3 success, before any verification), so it is not exposed to this failure; the 12:10 WAT crash was in the staging re-book script only (`verify_code` read a product from share-READ odds and raised `TypeError: float(None)` after minting a Tier 1 code whose value was never logged or journaled — that code is live on SportyBet under an UNKNOWN code and is unrecoverable; never deliverable).
+  - Record-after-E3 rule: a minted code must be logged + journaled IMMEDIATELY after E3 returns, before verification — a crash after minting must never again lose a live code's value. The live booker already follows this (`journal_code` immediately after `create_code`); the staging re-book script was fixed the same way before attempt 2.
+  - Midday-retry contention: the midday worker's unpaced retry passes (passes 2-4, 0/47 ok) kept 19411 hot through the re-book window; a retry that fails wholesale should stop and back off rather than hammer the endpoint. Out of scope for this fix; noted for the midday worker.
+- Evidence doc: `~/workspace/daily-runs/2026-12-04/evidence/evidence_book_main_slips_pacing_2026-12-04.md`
+
+---
+
+### F-199 — verify_fixtures_file check 1 false positive on a 0-market event
+
+- Date: 2026-12-04
+- Severity: LOW
+- Source: 4 Dec 2026 midday refresh — rebuilt all-fixtures file verification
+- Claim: Check 1 (Fixture presence) in `verify_fixtures_file.py` fails on the 4 Dec board even though the built file is complete and correct. It counts blocks containing "Acquisition record unavailable" and requires them to equal the fixtures missing from events.json — but the builder emits the same phrase for a fixture that HAS an events.json record with 0 markets, so the count is 26 blocks vs 25 missing.
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-04/verify_fixtures_file.py:152` — `no_record_blocks` counts every block containing "Acquisition record unavailable"; `:163` requires `sorted(no_record_blocks) == sorted(missing_ids)`.
+  - `~/workspace/daily-runs/2026-12-04/build_fixtures_file.py:599` (`markets_html`) — emits "Acquisition record unavailable — no market inventory for this fixture." when `inv` is empty (event exists, 0 markets). The event-is-None paths at `:670`, `:680`, `:694` are the cases the verifier intends to count.
+  - Fixture `sr:match:67912906` (FC Dila Gori v FC Spaeri), events.json record with `market_count: 0`, `markets: []` — a genuine 0-market S4, not a fetch failure.
+  - Rebuilt file (264 fixtures incl. 10 late-added): `SUMMARY: 8/9 checks passed`, `FAILED: check 1 (Fixture presence)` — 25 missing vs 26 phrase blocks; checks 2–9 all PASS (markets 38597/38597, outcomes 162409/162409, determinism byte-identical).
+  - Morning-only rebuild from the untouched morning inputs (254 fixtures) reproduces the identical failure (25 missing, 26 phrase blocks) — pre-existing, not caused by the late-added staging.
+  - Extra-block identification via the verifier's own `section_blocks`: `['sr:match:67912906']`.
+- Status: open
+- Fix: Not applied in this run (gate scripts are live files; not patched mid-run). Suggested: the verifier should count only the event-is-None rendering (e.g. match the `<b>Acquisition record unavailable</b>` header at `build_fixtures_file.py:670`), or the builder should use a distinct phrase for the 0-market case. Candidate for the Sunday review / report-revamp follow-up.
+- Evidence doc: `~/workspace/daily-runs/2026-12-04/evidence/evidence_fixtures_check1_zero_market_2026-12-04.md`
+- Addendum 2026-12-05 (~14:00 WAT, midday refresh): recurred at scale. The rebuilt `all_fixtures_2026-12-05.html` (785 fixtures) verified 8/9 with check 1 the only failure: 657 "Acquisition record unavailable" blocks vs 32 fixtures missing from events.json. The 657 decomposes exactly as 625 zero-market events (the F-206 poisoned S4 fixtures, which HAVE event records with 0 markets) + 32 missing (30 phantom `sr:match:11111111*` + 2 kicked-off late-added). Checks 2–9 all pass (markets/outcomes exact 33154/130367; byte-deterministic with a fixed `--generated-at`). The file was delivered with the failure named, per the 4 Dec precedent. The verifier fix (count only the event-is-None rendering, or a distinct builder phrase for 0-market) is still owed to the Sunday review / fix loop.
+
+### F-200 — early_acquire.py accepts an S4 rate-limit JSON as a successful fetch
+
+- Date: 2026-12-04 (early pass for 5 Dec 2026)
+- Severity: MEDIUM
+- Source: 5 Dec early pass — S4 odds step
+- Claim: `early_acquire.py` STEP 3 treats a SportyBet rate-limit response (bizCode 19411, HTTP 200, parseable JSON) as a successful fetch, recording the fixture with 0 markets and no retry. 6 of 15 early fixtures were recorded with 0 markets this way; all 6 list 10–81 markets in the sweep and returned real markets on a later re-fetch.
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-05/raw/early_odds_<id>.json` for sr:match:77474906, sr:match:111111114578208, sr:match:77321692, sr:match:111111114410352, sr:match:111111114387240, sr:match:111111114604190 — all `{"bizCode": 19411, "innerMsg": "Rate Limit Exceeded", ...}` with no `data.markets`.
+  - `~/workspace/daily-runs/2026-12-05/early_acquire.log` — "odds 15/15", "S4 failures: 0" despite 6 empty inventories.
+  - `~/workspace/daily-runs/2026-12-05/refetch_s4.py` + `refetch_s4.log` — all 6 re-fetched OK after a ~20 min cooldown (10/16/71/16/24/17 markets) and patched into early_events.json.
+  - Code: `early_acquire.py` `curl_get` succeeds on HTTP 200 + parseable JSON; the S4 loop never inspects `bizCode` or `data.markets`.
+  - Same failure class as F-198 (booker 19411 pacing), fixed in `book_main_slips.py` but not in the acquirer.
+- Status: open
+- Fix: Not applied mid-run (gate scripts are live files; not patched mid-run). Suggested: in `early_acquire.py` STEP 3 (and check the main `acquire.py` S4 fetch for the same flaw), treat a non-10000 bizCode — or empty `data.markets` where the listing advertises markets — as a fetch failure and retry with backoff, recording a distinct `rate_limited` reason. Workaround used this run: `refetch_s4.py`. Candidate for the Sunday review.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_s4_ratelimit_early_2026-12-05.md`
+
+### F-201 — merge_early.py rebuild crashes on a NO_BET verdict (bookAs None)
+
+- Date: 2026-12-04 (early pass for 5 Dec 2026)
+- Severity: LOW
+- Source: 5 Dec early pass — post-verifier slip rebuild
+- Claim: `merge_early.py rebuild` crashes with `TypeError: 'NoneType' object is not subscriptable` on `v["bookAs"]["market_name"]` (line 193) and `v["bookAs"]["selection_desc"]` (line 201) when the board contains a NO_BET verdict, whose `bookAs` is None. The crash happens after `early_slips.json` and `early_slip_rebuild.json` are written, so the rebuilt slip was on disk; the re-run after the patch completed cleanly (4 eligible, 6 ineligible).
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-05/merge_early.py` (pre-patch lines 188–201) — report dicts and the ineligible print loop index `v["bookAs"]` unguarded; the Palmeiras NO_BET (`sr:match:77260348`, data_void) has `bookAs: null`.
+  - `~/workspace/daily-runs/2026-12-05/early_rebuild.log` — first run traceback; second run after the patch: "rebuild: 4 eligible, 6 ineligible" + "Overnight (supported only): 4 legs, combined odds 2.96".
+  - Why it never fired before: the 4 Dec early board had 6 selections and 0 no-bets.
+- Status: open
+- Fix: Applied in this run's folder only (run-folder script, not a live gate file): both report dicts and the print loop now use `(v.get("bookAs") or {}).get("market_name") or v.get("market")` (same for `selection_desc`/`outcome`). Port the guard to the run-folder template / next early-pass copy.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_early_checklist_fails_2026-12-05.md` (F-201 section)
+
+### F-202 — run_checklist.py book-verify false FAIL on the early Overnight slip
+
+- Date: 2026-12-04 (early pass for 5 Dec 2026)
+- Severity: MEDIUM
+- Source: 5 Dec early pass — final checklist
+- Claim: `run_checklist.py` book-verify FAILs with "Overnight: booked slip has no codes.json entry" even though the booking, the codes file and the journal all agree on code JGH1NP. The checker builds `code_by_cat` keyed by canonical slip name (`slip_canonical("Overnight")` → `"overnight"`) but looks the entry up with the raw booking key (`"Overnight"`), which misses. The checker's comment assumes booking keys are normalized; the main run's booking file is, but the early booker keys its slips by display name.
+- Evidence:
+  - `~/workspace/goals/daily-oracle-report-pipeline/files/run_checklist.py` — `SLIP_DISPLAY_TO_NORMALIZED["Overnight"] = "overnight"`; `code_by_cat` built at the `slip_canonical(c.get("category"))` loop; booking loop `c = code_by_cat.get(name)` with raw `name` from `booking["slips"]`.
+  - `~/workspace/daily-runs/2026-12-05/early_booking.json` (slips keys `['Overnight']`, code JGH1NP, totalOdds 2.98, booked 4), `early_codes.json` (`[{"category": "Overnight", "code": "JGH1NP", ...}]`), `early_booking_journal.json` (code JGH1NP) — all agreeing; all four legs carry bound market/specifier/outcome ids; recomputed product 2.98 matches.
+  - Why it never fired before: the 4 Dec early checklist ran in recovery mode with book-verify N/A (validator exit None, 20 N/A) — this is the first early pass to run the full --final checklist with booking + codes + verifier wired.
+  - Same failure class as NE23 (2 Dec 2026 regen slip-merge/book-verify keying mismatch), the other direction.
+- Status: open
+- Fix: Not applied mid-run (live gate file). Suggested: canonicalize the booking key at the lookup — `c = code_by_cat.get(slip_canonical(name))` and `if slip_canonical(name) not in code_by_cat` — or key `code_by_cat` by the raw category as well. Candidate for the Sunday review / gate fix round.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_early_checklist_fails_2026-12-05.md` (F-202 section)
+
+### F-203 — story validator V-T1: story data score vs driver thin_data mismatch
+
+- Date: 2026-12-04 (early pass for 5 Dec 2026)
+- Severity: LOW
+- Source: 5 Dec early pass — final checklist, st-story-rules (non-blocking, advisory)
+- Claim: The story validator's V-T1 rule fires on JEF, Universitario and Guarani — "Data 35 < 40 but thin_data is false". The story engine scores data coverage 35/100 for those fixtures while the driver set `thin_data=false` (its own data score 60, from gismo stats + 8–9 previews). The two engines score "data" on different scales/inputs, so V-T1 fires on a cross-engine mismatch, not a board defect. The Goal Verifier audited all three legs independently and kept them (Guarani KEEP_LABELLED only on the D10 preview-count label; JEF and Universitario KEEP + SUPPORTED, both on the slip).
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-05/early_checklist_final.log` — st-story-rules FAIL text.
+  - `~/workspace/goals/daily-oracle-report-pipeline/files/run_checklist.py:1237-1243` — the four story items are non-blocking ("shadow is advisory on the 2 Dec run").
+  - `~/workspace/daily-runs/2026-12-05/early_verifier_result_2026-12-05.json` — JEF and Universitario KEEP/SUPPORTED; Guarani KEEP_LABELLED/NOT_SUPPORTED (D10 only).
+- Status: open
+- Fix: Not applied mid-run. Suggested: reconcile the two data scores (story engine should use the driver's data/thin flag, or V-T1 should compare like with like) — or document the scale difference. Advisory only; does not block delivery.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_early_checklist_fails_2026-12-05.md` (F-203 section)
+
+### F-204 — acceptance.py FAILs on an early-pass folder (filename + suite-timeout)
+
+- Date: 2026-12-04 (early pass for 5 Dec 2026)
+- Severity: LOW
+- Source: 5 Dec early pass — acceptance step
+- Claim: `acceptance.py` FAILs on an early-pass folder by construction: presence, validator-real, mutant-red and checklist-final all key the main-run filenames (`verdicts.json`, `slips.json`, `events.json`, `booking.json`, `codes.json`, `report.html`), which the early pass does not produce (it uses `early_*` names; the plain `verdicts.json`/`slips.json` were removed after the promote sync). The suite step FAILs separately with exit 124 (timeout, no Ran line) — the standalone suite passed earlier in this run (2572 tests OK, 595.7s); the acceptance suite step ran concurrently with another chat's withheld-evening test suite on the 1.5-CPU box and was CPU-starved (~2:22 CPU over ~7 min wall), so the timeout is contention, not a test failure.
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-05/early_acceptance.log` — full per-step output (presence lists each missing main-run file; suite exit 124; validator-real/mutant-red cite the missing `verdicts.json`; checklist-final temp-copy counts 2 FAIL / 5 PENDING).
+  - `~/workspace/daily-runs/2026-12-05/early_regression.log` — standalone suite PASS, 2572 tests OK.
+- Status: open
+- Fix: Not applied mid-run. Suggested: teach `acceptance.py` an early mode (accept `--verdicts/--slips/--booking/--codes` paths, or an `--early` flag), and/or raise the suite-step timeout / serialize suite runs when another suite is in flight. Per the task body the acceptance verdict does not block delivery.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_early_checklist_fails_2026-12-05.md` (F-204 section)
+
+### F-205 — acquire.py stalls indefinitely on one hung gismo request (no per-query overall timeout)
+
+- Date: 2026-12-05 (~05:15–05:28 WAT)
+- Severity: MEDIUM
+- Source: 5 Dec 2026 daily run — acquisition Stage 2 (Sportradar gismo stats)
+- Claim: `acquire.py` (PID 5048) stalled for 12+ minutes in Stage 2 with zero new raw files written while the process stayed alive on one open socket. The gismo fetch path (`fetch()` with `requests.Session().get(timeout=25)`, one retry on 429/503 only) has no per-fixture or per-query overall timeout, and `requests` timeout=25 is per-read — a trickling/hung response can hold the call indefinitely. A handled failure returns None and the loop continues, so the stall is a hung request, not a handled failure.
+- Evidence:
+  - Newest `raw/gismo/` file at the stall check: `stats_team_info_32485.json` 05:15:04 WAT; `find raw -newermt '-3 minutes'` = 0 files; `match_info_*.json` frozen at 181; `acquire_main.log` last write 05:11:48 WAT (`gismo 150/720`).
+  - `/proc/5048/status` State `S`, wchan `poll_schedule_timeout.constprop.0`, one open socket (fd 3); CPU ~22 s in 62 min of life.
+  - `~/workspace/daily-runs/2026-12-05/acquire.py:44-72` (`fetch`), `:286-299` (`gismo`), `:29` (`PACE = 0.15`).
+- Status: open
+- Fix: Restart applied mid-run (not a code change): SIGTERM to 5048, restarted detached `python3 acquire.py` (PID 21504) in the run folder; resumes from disk cache (`gismo()`/`curl_get_json` reuse valid cached raw files, `load_raw_json` returns None on corrupt JSON); verified past the stall point in ~1 min (match_info 181 -> 185, fresh files flowing). Suggested code fix: bound each gismo query with an overall timeout (curl -m with retries, as Stage 1 does) and consider a checklist item for acquire liveness. Candidate for the Sunday review / gate fix round.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_acquire_gismo_stall_2026-12-05.md`
+
+### F-206 — Stage 1 caches bizCode 19411 error bodies as successful S4 responses (625/720 fixtures left with no markets)
+
+- Date: 2026-12-05 (~07:36–07:48 WAT)
+- Severity: HIGH
+- Source: 5 Dec 2026 daily run — acquisition Stage 1 (SportyBet event odds) + analysis batches 4/5/6
+- Claim: `acquire.py` Stage 1 fires 720 `curl_get_json` calls to the SportyBet event endpoint (`factsCenter/event?eventId=...&productId=3`) with no pacing between fixtures and no bizCode check. SportyBet rate-limited after ~95 rapid requests; `curl_get_json` treats any HTTP 200 + valid JSON as success, so the 19411 error bodies were saved to `raw/odds/{mno}.json` as if good. Stage 1 then records `market_count: 0` + `error: no usable response (HTTP 200)` for those fixtures, and every restart reuses the poisoned cache (file exists + parses), so the failure is permanent until the cache is repaired. Batches 4/5/6 analysed fixtures with no markets: 49 selections / 305 no-bets across 354 fixtures (batch 4: 11 SEL / 107 `no_markets`; batch 5: 18 SEL / 100 `data_void`; batch 6: 20 SEL / 98 `data_void`), vs 4 Dec's 228 selections / 1 no-bet. No early-pass fixture is affected (0 of the 625 are early fixtures; JGH1NP safe).
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-05/raw/odds/73555762.json` — literal `{"bizCode":19411,"innerMsg":"Rate Limit Exceeded","message":"Rate limit exceeded. Please try again later. Constantly refreshing will result in a longer timeout."}`; the matching good file `raw/odds/72221458.json` has `bizCode:10000` + `data` with 1266 markets.
+  - Count over `raw/odds/` (720 files): 95 good (have `data`), 625 poisoned (no `data`), 0 unreadable.
+  - `~/workspace/daily-runs/2026-12-05/events.json`: 625 fixtures `market_count==0`, all with the same error; all 720 `retrieved_at` stamps fall in one second (2026-12-05T05:38:52Z–53Z) — the restart's Stage 1 was reading cache, not fetching live.
+  - `~/workspace/daily-runs/2026-12-05/acquire.py:76-103` (`curl_get_json`: returns any HTTP 200 + parseable JSON, no bizCode check; saves body to `out_path` before validating) and `:232-276` (Stage 1 loop: no pacing, `st = 200 if js is not None else None` so a 19411 body is labelled "HTTP 200").
+- Status: open
+- Fix: Data repair mid-run (not a code change): paced re-fetch of the 625 poisoned S4 responses with 19411 retry + escalating 120s backoff, overwriting a cache file only on a verified-good response (bizCode 10000 + `data` present), then re-run `acquire.py` to re-assemble `events.json` and re-run all 6 batches serialized. Suggested code fix for the fix round: `curl_get_json` must reject non-10000 bizCode bodies (never cache them) and Stage 1 needs pacing between S4 calls (2.0s, as the F-198 booker does); the validator should fail the board if a large share of fixtures have zero markets. Candidate for the Sunday review / gate fix round.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_s4_19411_cache_poisoning_2026-12-05.md`
+
+### F-207 — analyse_batch2/3 crash on None measured_both_halves team (missing null guard; same latent bug in batches 1/4)
+
+- Date: 2026-12-05 (~07:14–07:19 WAT; attempt-2 crashes)
+- Severity: MEDIUM
+- Source: 5 Dec 2026 daily run — analysis batches 2 and 3, attempt 2 (memory free, OOM ruled out)
+- Claim: `build_cands` in the batch scripts subscripts `mbh["home_team"]["under_1_5_no_pct"]` / `mbh["away_team"]["under_1_5_no_pct"]` after only checking that `measured_both_halves` itself is truthy. For some fixtures the football-data attachment has `measured_both_halves` present but `home_team` (batch 2) or `away_team` (batch 3) set to `None`, so the subscript raises `TypeError: 'NoneType' object is not subscriptable` and the script dies with no output (atomic write at the end). Deterministic and data-dependent, not transient. Batch 2 crashed on sr:match:72478758 (Racing Santander v RC Deportivo, index 79/119, 79 processed first); batch 3 on sr:match:72513350 (Bayer Leverkusen v Borussia Mönchengladbach, index 109/118, 109 processed first). The identical unguarded expression exists in analyse_batch1.py:655-657 and analyse_batch4.py:668-670 — batch 4 survived only because none of its market-bearing fixtures hit a None team block; after the F-206 repair far more fixtures will carry markets, so the branch will be reached more often and batches 1/4 are at risk on re-run. `build_batch5.py:771-773` already uses the safe pattern (`(mbh.get("home_team") or {}).get(...)`); `analyze_batch6.py` has no such expression.
+- Evidence:
+  - Batch 2 attempt 2 stderr: `analyse_batch2.py line 1083 -> build_cands line 665: p_no = 0.5 * (mbh["home_team"]["under_1_5_no_pct"] + mbh["away_team"]["under_1_5_no_pct"]) — TypeError: 'NoneType' object is not subscriptable` (exit 1, 32.8s, 5.8 GB free).
+  - Batch 3 attempt 2 stderr: same expression at `analyse_batch3.py line 672` (exit 1, 31.4s, 5.3 GB free).
+  - `grep measured_both_halves` over the run-folder batch scripts: the unguarded 3-line pattern in batches 1, 2, 3, 4; the guarded pattern in batch 5 only.
+- Status: open
+- Fix: Applied mid-run to the run-folder copies of analyse_batch1/2/3/4.py: replace the truthiness guard with a None-safe extraction (mirror the batch-5 pattern — `ht`/`at` via `(mbh.get(team) or {}).get("under_1_5_no_pct")`, measured branch only when both are non-None, else the existing Poisson fallback), then `py_compile` all four. The live `files/analyse_batch4.py` also carries this unguarded expression (plus its two known None bugs, F-registry) — sync at the next live update. The re-run of batches 1–4 after the F-206 repair is the verification.
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_batch_both_halves_none_crash_2026-12-05.md`
+
+### F-208 — analysis records p_win as P(home) always; R25 + evidence audit require the selected side's win probability (DC X2 legs fail validation and audit)
+
+- Date: 2026-12-05 (~13:14–13:25 WAT)
+- Severity: MEDIUM
+- Source: 5 Dec 2026 midday refresh — late-added board analysis + Goal Verifier evidence audit
+- Claim: The midday late-added analysis script records `p_win` as the HOME win probability for every pick (`'p_win': round(ph / 100.0, 3)`), but both checkers require `p_win` to be the SELECTED side's win probability (the NE7 convention). For a Double Chance X2 pick the validator computes P = p_win + p_draw = P(home) + P(draw) = the 1X probability, so the recomputed EV is wildly wrong and the leg fails R25 (`RAW_EDGE_MISMATCH` + false `STRONG_NEGATIVE_EV`), and the evidence audit's `_rule25_ev` does the same via `_oriented_model_probs`. The recorded `raw_edge` on the verdict is correct; the checkers' EV is wrong for X2. The same stale pattern is in the 4 Dec midday script; it never surfaced there because the 4 Dec late-added board had no X2 picks (P1 clean, 7/7 SUPPORTED, code H6F1QW). The live batch builders already carry the D3 fix (3 Dec 2026, `p_win_for_pick` in analyse_batch1.py:856) — only the midday script was stale.
+- Evidence:
+  - `~/workspace/daily-runs/2026-12-04/midday/midday_analyse_late.py:685` — `'p_win': round(ph / 100.0, 3), 'p_draw': round(pd / 100.0, 3)` (always P(home)).
+  - `~/workspace/daily-runs/2026-12-05/validate_board.py:625-670` (`_check_dc` docstring: "p_win is the selected side's win probability (home for 1X, away for X2)"; `:656` `p = (1 - pd) if kind == "12" else (pw + pd)`).
+  - `~/workspace/goals/daily-oracle-report-pipeline/files/goal_verifier_evidence.py:701` — `_oriented_model_probs`: "p_win is the selected side's win probability (NE7 convention)"; `:2144-2162` `_rule25_ev` recomputes the rule-25 EV from that orientation; `:2054` `RAW_EDGE_MISMATCH` when the recomputed EV differs from the stated EV by > 3 pts. The same module's DC delta recompute (`:1108-1120`) disambiguates the convention from the record's own raw_prob, so the delta stays correct under either convention — only the EV path is convention-sensitive.
+  - CE Mercadal (`sr:match:73584768`), Double Chance X2 @1.23: recorded `p_win 0.185`, `p_draw 0.229`, `raw_prob 81.5`, `raw_edge +0.2`. Correct EV: P = 0.815, fair 1.227, EV = 0.815 × (1.23 − 1.227) = +0.24 pts. Validator/audit EV: P = 0.185 + 0.229 = 0.414, fair 2.42, EV = 0.414 × (1.23 − 2.42) = −49.1 pts — hence `RAW_EDGE_MISMATCH` and a false `STRONG_NEGATIVE_EV` flag and a WEAKLY_SUPPORTED audit.
+  - First verifier run on the 5 Dec late-added board (before the fix): P1 exit 1 with 8 R25 FAILs, all Double Chance X2 legs; audits 19 SUPPORTED / 14 WEAKLY_SUPPORTED. True EV edges for the 8 X2 legs (recorded `raw_edge`): Mercadal +0.2, Swedru All Blacks +21.3, Belchite −6.6, Inter Ibiza +0.3, PE Sant Jordi −18.9, Barquereno +9.9, Pueblonuevo −1.4, Lyon La Duchere +3.0 — only PE Sant Jordi is genuinely strong-negative. The other 6 WEAKLY legs (Aep Polemidion, Maccabi Tel Aviv U19, Atzeneta, Aduana, Almazan, Laredo) are 1X/12 DC picks where the validator's P is correct, so their `STRONG_NEGATIVE_EV` is genuine.
+  - `~/workspace/daily-runs/2026-12-05/analyse_batch1.py:856-875` (`p_win_for_pick`, D3 fix 3 Dec 2026: "the verdict's p_win is ALWAYS the SELECTED side's 1X2 win probability") and `:1234-1236` (applied) — the live batch builders are already correct; the midday script was the only stale copy.
+- Status: open
+- Fix: Applied mid-run to the run-folder midday script only (`~/workspace/daily-runs/2026-12-05/midday/midday_analyse_late.py`, before the verdict construction): compute `p_win_sel = pa` for X2 / Away picks (`outcome` in ('Away', 'Draw or Away') or starting 'Away ('), else `ph`, and record `'p_win': round(p_win_sel / 100.0, 3)`. Re-ran the analysis (32 selections; Aep Polemidion became a buffer no-bet at 13:21 WAT), then the verifier: P1 exit 0, 0 findings; audits 26 SUPPORTED / 6 WEAKLY_SUPPORTED — the 7 X2 legs that were artifact-WEAKLY flipped to SUPPORTED; PE Sant Jordi stays WEAKLY (genuine −18.9 edge). The 6 remaining WEAKLY legs are genuine STRONG_NEGATIVE_EV and are not booked. Follow-up for the fix loop / Sunday review: audit every other script that records `p_win` (batch 5 builder, `build_batch5.py`, and any other midday/early copies) for the same stale pattern, and add a regression test asserting `p_win` = selected-side win prob on an X2 fixture. The old book run (19 legs, started before the fix) was killed before minting (SIGTERM, no code minted, no booking file) and re-run fresh against the corrected board (26 SUPPORTED legs).
+- Evidence doc: `~/workspace/daily-runs/2026-12-05/evidence/evidence_r25_dc_x2_2026-12-05.md`
+
+### F-209 — §3(d) corners investigation: corner arms suppressed for good reasons — no arm change
+
+- Date: 2026-12-05 (Stage 1 story slice)
+- Severity: LOW
+- Source: Value audit §3(d) — corner story arms made ZERO corner picks across 533 story picks.
+- Claim: The suppression is for good reasons, not a bug. (1) Coverage is complete: corner legs exist on exactly the 34 fixtures offering a corners market at status 0 (34/34 on 4 Dec, no coverage hole). (2) Distance-line corner legs lose fairly on combined score: median winner-minus-best-corner gap 0.9 pts, because the corner model agrees with the market (delta_p ~0/negative, so the Edge component is 0) and final_p ~0.5-0.6 gives a low Confidence component. (3) The high-scoring far-below-distance corner lines (e.g. Team Away Corners 2.5 at combined 66.9) are correctly excluded by the V-L1 distance-line rule (B15) — they are the near-certain short-odds pattern this fix exists to kill; on the 4 Dec re-run 16 fixtures had a corner leg outscoring the winner (max +17.7 pts) and every one was a below-distance line excluded by `_line_rules_selectable`. (4) The "corner -4 stacking with thin-data -5" hypothesis does NOT hold in this module: there is no thin -5 subtraction in `combined_score` (thin data caps the Data component at 39 for EVERY story, not corners alone); the -4 is the only corner-specific penalty and it is interim calibration (plan SS15, Loop-owned — not hand-tuned). (5) The arm CAN win: a corner leg with delta_p >= +15 scores a full Edge component and wins outright; none occurred on 4 Dec.
+- Evidence:
+  - 4 Dec board re-run (staging, `runs/4dec-stage1/`): fixtures with corner legs 34/229; corner picks 0; best-corner gap median 0.9, min -17.7, max 34.6; corner within 5 pts of winner on 21 fixtures; 16 fixtures where the best corner outscored the winner, all below-distance (e.g. `sr:match:72478746` Team Away Corners 2.5 score 57.22 vs winner 53.28, distance line 4.5, `_line_rules_selectable` False; `sr:match:72513346` Team Away Corners 1.5 score 72.2 vs winner 60.24, distance 4.5).
+  - `story_selector.py:CORNER_COMBINED_DISCOUNT` comment records the investigation.
+- Status: verified
+- Fix: None — no change; recorded here and in the code comment. Do NOT hand-tune the corner discount (Loop's job, plan SS15).
+
+### F-210 — WEH indexing overwrote the per-side markets, so one side never got a leg (Stage 1 fix)
+
+- Date: 2026-12-05 (Stage 1 story slice)
+- Severity: MEDIUM
+- Source: Stage 1 book-odds verification — `book_odds_for_leg` returned None for Win Either Half legs, traced to the indexer.
+- Claim: The real book offers PER-SIDE markets ("Home/Away To Win Either Half", Yes/No outcomes, 112 fixtures each on 4 Dec); the old `index_inventory` did `idx["weh"] = clean` per market, so the last market seen overwrote the first and one side never got a leg (and the Yes/No outcomes carried no side, so `build_legs` skipped them anyway). The whitelisted Win Either Half family (#7) was therefore unproducible by the story on real inventory.
+- Evidence:
+  - 4 Dec `events.json`: markets "Home To Win Either Half" and "Away To Win Either Half" (Yes/No); no combined "Win Either Half" market. Old code path: `idx["weh"]` ended as the last per-side market only.
+  - `story_selector.py:index_inventory` WEH branch + `build_legs` WEH block (Stage 1, `MODULE_VERSION = "2026-12-05.stage1.1"`).
+- Status: fixed
+- Fix: `index_inventory` normalises WEH to `{side: {"Yes": o, "No": o}}`, accumulating per side (flat synthetic shape kept for the old test packets); `build_legs` de-vigs each side's Yes/No pair for `p_fair` (model-only, flagged, when no No price exists); `book_odds_for_leg` resolves WEH through the per-side engine markets. Verified by `tests.test_story_fix_stage1` (28 tests) and the 4 Dec re-run (HALVES picks 15, incl. WEH legs built for both sides). Live landing pending integration.
+
+### F-211 — grading.py grades half GG/NG picks as full-match BTTS (inflates §4 swap profit 56.48u -> 5.30u)
+
+- Date: 2026-12-05 (~10:30 WAT; §4 run 3 measurement)
+- Severity: HIGH
+- Source: §4 verifier package, run 3 on the delivered 4 Dec board (measure_4dec.py + grading.grade_goat_pick)
+- Claim: `grading.grade_goat_pick` grades ANY pick whose family is `btts` via the `btts_yes`/`btts_no` legs, i.e. FULL-MATCH both-teams-to-score. `goat_verifier_rederive.infer_family` maps "1st Half - GG/NG", "2nd Half - GG/NG" and "1st/2nd Half GG/NG" to family `btts`, so the §4 swap targets (64x 1st Half GG/NG, 9x 1st/2nd Half GG/NG, 1x 2nd Half GG/NG = 74/77 targets) were graded as full-match BTTS. Full-match BTTS is far more likely than first-half BTTS, so wins were overstated: as graded, targets W 33, +56.48u; re-graded against the true half scores (results.json fixtures rows, ht_home/ht_away vs home_score/away_score), targets W 17, +5.30u; 26 of 74 GG/NG grades changed. Sample: Club Aurora v Independiente Petrolero, HT 0-0 FT 1-1 — 1st Half GG/NG Yes @3.6 graded W, truly L. The story-accuracy numbers are UNAFFECTED (0 of 228 story picks are GG/NG markets). The single "1X2 - 1UP" target (MSP Batna, FT 0-0) was verified correct by hand: home never led, so L stands. Measurement only — it does not change any pick; it changes how swap outcomes are scored.
+- Status: fixed
+- Fix: Fixed in the landing (Slice 4, staging): grading.py gains _grade_btts_pick (1st/2nd Half GG/NG Yes/No from HT scores; combined 1st/2nd Half GG/NG pairs from HT + 2H scores) wired into both the btts and halves branches, plus regression test test_half_btts_grades_on_the_half_score (HT 0-0 FT 1-1 half-GG -> L). Verified per-target against Slice 5's regrade_ggng.py on all 74 GG/NG swap targets — zero mismatches; full 77-target aggregate W 17 / +5.30u matches regrade_ggng_summary.json exactly. Correction script (measurement only): regrade_ggng.py in impl/proof-verifier/.
+- Evidence: run-3 `measure_out/measure_4dec_summary.json` (targets W 33, +56.48u as graded); `measure_out/regrade_ggng_summary.json` (W 17, +5.30u corrected); `regrade_ggng.py`.
+
+### F-212 — Combined-score weights desync: goat_scoring.py (D-c/C1) uses 0.40 Edge / 0.20 Confidence; validate_board.py R22 recomputes 0.30 / 0.30 — 6 Dec early board withheld
+
+- Date: 2026-12-05 (~22:43 WAT; 6 Dec early pass)
+- Severity: HIGH
+- Source: 6 Dec early pass gate run — validate_board.py on early_verdicts.json + early_slips.json
+- Claim: The live scoring module and the board validator disagree on the rule-22 combined-score weights. `goat_scoring.combined_score` (live files dir) computes total = 0.40 x Edge + 0.20 x Confidence + 0.15 x Data + 0.15 x LowVar + 0.10 x News (docstring: "Weights (D-c/C1, changed 5 Dec 2026)"); `validate_board.py` R22 recomputes total = 0.30 x Edge + 0.30 x Confidence + 0.15 x Data + 0.15 x LowVar + 0.10 x News and FAILs when the difference exceeds 0.5. The plan (§6 rule 22), AGENTS.md, and the task body all state Edge 30 / Confidence 30 / Data 15 / LowVar 15 / News 10. The scoring change landed 5 Dec 19:04 (goat_scoring.py mtime) AFTER validate_board.py (mtime 5 Dec 16:08) and after the 5 Dec early board was produced, so the validator was never updated to match. The 6 Dec early driver imports the live goat_scoring.py, so all 24 of its combined scores use the new weights and the validator rejects 23 of 24 (the one that passes agrees by coincidence). The picks themselves are ranked under the new weights, so a weights fix changes the board, not just the numbers — it is a scoring-rule decision, not a mechanical fix, and was NOT overridden mid-run.
+- Evidence:
+  - `goat_scoring.py:677-701` combined_score (0.40/0.20), mtime 2026-12-05 19:04; `validate_board.py:487-491` R22 recompute (0.30/0.30, tolerance +/-0.5), mtime 2026-12-05 16:08.
+  - 5 Dec early verdicts match the plan weights exactly (sr:match:77363068 cs 59.6 = w30 59.59, w40 53.52; sr:match:77474902 cs 48.25 = w30 48.25, w40 41.75) — produced before the D-c/C1 change.
+  - 6 Dec early verdicts match the new weights exactly (sr:match:77363154 cs 75.63 = w40 75.62, w30 75.07; sr:match:77407190 cs 79.69 = w40 79.69, w30 75.91; sr:match:77389068 cs 88.54 = w40 88.54, w30 86.26).
+  - Validator output 5 Dec ~22:43 WAT: "24 verdicts checked, 23 FAIL, 0 WARN" (all R22), "RESULT: FAIL — do not book"; checklist `~/workspace/daily-runs/2026-12-06/checklist.json` (7 PASS, 4 FAIL, 2 WARN, 10 N/A, 5 PENDING, exit 1); WITHHELD event `~/workspace/daily-runs/2026-12-06/withheld_2026-12-06.json` + `withheld.html` (6 checks named: an-score, slip-validate, book-buffer, book-live, book-verify, slip-merge).
+- Status: fixed
+- Fix: DECIDED and applied 5 Dec ~22:52 WAT by the F-212 fix agent, on the parent's brief: the D-c/C1 weights (0.40 Edge / 0.20 Confidence) are the correct side — approved by Peter 5 Dec ~09:20 WAT (FIX_PLAN.md §9 decision D-c, option C1) and landed in live goat_scoring.py; the validator was stale, never updated after the landing. The fix changes NO scoring weights and NO board content (the 6 Dec early board already uses C1 — the entry's "a weights fix changes the board" is corrected: only the checkers changed): it aligns the checkers to the approved engine weights. (1) validate_board.py:487-491 R22 recomputation 0.30/0.30 → 0.40/0.20. (2) goat_verifier.py:1004-1006 post-swap combined_score recomputation 0.30/0.30 → 0.40/0.20 — same desync in the verifier path; a swapped leg would otherwise carry an old-weight combined_score that R22 then fails. Both py_compile clean. Verification: validate_board.py on the 6 Dec early board now passes — "24 verdicts checked, 0 FAIL, 0 WARN / RESULT: PASS — board may be booked", exit 0 (was 23 FAIL before the fix; the 22:45 watcher independently confirmed all 24 pass under C1). Regression: the 5 Dec board (built pre-landing, old weights) now fails R22 as expected — all 615 SELECTION verdicts match the OLD-weight recomputation within 0.5, proving the validator now enforces C1 and the failures are exactly the weight change (delta = 0.10×(edge−confidence)). Left untouched deliberately: goat_verifier_rederive.py:1150 (rederived_combined_score — its 0.30 factors are a damped first-order approximation on calibrated-edge POINTS, not the Rule 22 weights; whether they should track C1 is a verifier-design decision for the verifier owner) and story_selector.py:3021 (stale Rule 22 comment only; story selector out of scope for this agent). goal_verifier_evidence.py already accepts EITHER weight set (SCORE_WEIGHTS + SCORE_WEIGHTS_NEW, dual-tolerant since the 5 Dec D-c fix) — no change needed. Evidence doc: ~/workspace/daily-runs/2026-12-06/evidence/evidence_f212_weights_2026-12-05.md. The early board still cannot book yet: the suite gate is still red (NE13, 1 error — latest log suite-after-gatefix2.log, 2,695 tests, 590s) and the story merge + verifier run are pending (separate agents). The WITHHELD page is superseded only when those clear and the corrected board is delivered with a note.
+
+### F-213 — Story selector V-T1 invariant not enforced in reverse: thin_data False with data_100 < 40 passes the guard
+- Evidence: early-slip completion agent, 6 Dec ~00:51 WAT. The selector's docstring states `thin_data <=> data_100 < 40`, but its guard (story_selector.py:4376) enforces only one direction; the reverse (thin_data False but data_100 < 40) slips through. 4 of 32 story verdicts violated it (data_100 35, thin_data False) and failed validator rule V-T1 (story_validator.py:178). EventIds: 76760650, 77389068, 77389070, 77357954. Fixed in the run folder only (thin_data=true + note on the 4 verdicts; backup early_story/story_verdicts.pre-vt1fix.json).
+- Status: open
+- Fix: add the two-way guard to the live story_selector.py (enforce thin_data <=> data_100 < 40 in both directions); re-run the story selector over the 6 Dec early board to confirm 0 V-T1 failures.
+- Verifier: validator V-T1 passes on the early board (24 verdicts, 0 FAIL); the live selector's guard is the two-way check. Owner: story selector owner.
+
+### F-214 — v2 enrichment timed out on the 60-minute Stage 4 cap; nothing stopped analysis proceeding without the v2 data (6 Dec board delayed ~3.5 h)
+
+- Date: 2026-12-06 (~06:03 WAT; run 1 started 05:03)
+- Severity: HIGH
+- Source: 6 Dec 02:00 pipeline run — `acquire.py` Stage 4 (enrich_v2.py) + `acquire_main.log`
+- Claim: `enrich_v2.py` fetches 4,679 match-statistics + 9,019 timelines strictly
+  sequentially (no ThreadPool/concurrent/multiprocessing anywhere in the file) inside a
+  hard 60-minute Stage 4 cap (`acquire.py` Stage 4: `subprocess.run([sys.executable,
+  os.path.join(WORK, "enrich_v2.py")], capture_output=True, text=True, timeout=3600)`).
+  On 6 Dec the run started late (05:03, after 4 VM restarts) and the cap killed it at
+  ~600/9,019 timelines. The pipeline then carried on toward analysis without the v2
+  data — no gate in code stops analysis when `enrichment_v2.json` is missing or
+  incomplete. The run was saved only by a one-off hold instruction to the resume
+  coordinator (~06:31 WAT), not by any permanent rule.
+- Evidence:
+  - `acquire_main.log` (6 Dec, verbatim): "STAGE 4 could not run: Command
+    '['/usr/bin/python3', '/home/hatch/workspace/daily-runs/2026-12-06/enrich_v2.py']'
+    timed out after 3600 seconds; v1 outputs above are unaffected".
+  - 6 Dec `enrich_v2.py`: sequential loops `stats_by_id` (~line 838) and
+    `timeline_by_id` (~line 851) calling `gismo_cached` per id; grep for
+    ThreadPool/concurrent/multiprocessing/`Thread(` returns nothing.
+  - Recovery: re-run #1 (06:18) killed by VM restart #6 at 2,700/9,019 timelines;
+    re-run #2 "relaunch2" (06:47) finished ~07:58 — `enrichment_v2.json` 79,678,881
+    bytes, 9,017/9,019 timelines parsed, `coverage_v2.json` 18,325 bytes.
+    Sequential fetch rate ~94–112 timelines/min; full cold sequential wall time ~95 min.
+  - Fix plan: `~/workspace/goals/daily-oracle-report-pipeline/files/enrich-v2-fix-plan-2026-12-06.md`
+    (four fixes + 01:00 move), approved by Peter 6 Dec ~08:01 WAT.
+- Status: open
+- Fix: the enrich-v2 fix package (build coordinator staging:
+  `~/workspace/scratch/enrich-v2-fix-2026-12-06/`, plan `shared/plan.md`):
+  (1) parallel fetcher (4–8 threads, same retries/cache-resume, byte-compatible output);
+  (2) v2 pre-fetch in the 22:00 prep (conditional on the fetcher's measured time, per
+  CEO review); (3) Stage 4 cap 3600 → 7200 s; (4) hard gate before analysis
+  (≥98% parsed + exact fixture count, retry-then-WITHHELD, never a hard stop on first
+  failure); (5) pipeline watchdog, alert-only first (auto-restart deferred, per CEO
+  review — never touches booking); (6) start 02:00 → 01:00 last. Landing order:
+  cap first, then fetcher + gate together, then pre-fetch if justified, then 01:00.
+  Gate never lands before the fetcher. Land one piece at a time, suite re-run after each.
+- Verifier: staging replay on 6 Dec data completes `enrichment_v2.json` in <30 min;
+  gate blocks analysis on missing/truncated/mismatched files; suite green after each
+  landing. Owner: enrich-v2 fix build coordinator.

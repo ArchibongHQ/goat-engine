@@ -1,0 +1,102 @@
+[
+ {
+  "approved_by": "Jarvis (integration coordinator, per approved holistic plan E7)",
+  "at_utc": "2026-12-01T23:35:56.628284+00:00",
+  "from_version": "v1",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "Re-baseline frozen outputs after A6 (D12 slip arithmetic + D9 phantom check report sections; re-derivation diagnostics low_n/n/lambda_source/rederived_edge) and C1 (SAFETY_DROP -> SAFETY_WITHHELD rename) gate changes. Reviewed diff: summary counts identical (23 AGREE / 14 MISMATCH / 3 UNVERIFIABLE / 0 safety, ENGINE_MISMATCH, board hash unchanged); per-leg diffs are only the 4 new diagnostic fields; top-level diffs are only the 2 new report sections + the rename. No verdict, reason, probability or edge value changed.",
+  "to_version": "v2",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 23,
+   "legs": 40,
+   "mismatch": 14,
+   "mismatch_rate": 0.3783783783783784,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
+ },
+ {
+  "approved_by": "Jarvis (GOAT Neural Engine build coordinator, per Peter-approved 2 Dec 2026 build)",
+  "at_utc": "2026-12-02T09:26:39.971183+00:00",
+  "from_version": "v2",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "Re-baseline frozen outputs after the GOAT Neural Engine landing (2 Dec 2026): NE6 fix-8 validate_board.py R11 phantom backstop (the frozen 1 Dec board's 3 phantom fixtures now FAIL R11 instead of WARN R25: validate 2 FAIL/24 WARN -> 5 FAIL/21 WARN) and NE5 Goal Verifier rename (pass_name 'Goal Verifier \u2014 independent re-derivation', +scope 'slice1', +verifier_name 'Goal Verifier'). Reviewed diff: only the 3 phantom FAIL lines (moved from WARN), the pass_name/scope/verifier_name additions; verify summary unchanged (23 AGREE / 14 MISMATCH / 3 UNVERIFIABLE / 0 safety, ENGINE_MISMATCH, board hash unchanged); no verdict, reason, probability or edge value changed.",
+  "to_version": "v3",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 23,
+   "legs": 40,
+   "mismatch": 14,
+   "mismatch_rate": 0.3783783783783784,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
+ },
+ {
+  "approved_by": "Jarvis (GOAT Neural Engine build coordinator, per Peter-approved 2 Dec 2026 build; NE20 suite-failure triage)",
+  "at_utc": "2026-12-02T11:13:35.879749+00:00",
+  "from_version": "v3",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "Re-baseline frozen outputs after the NE19 D12 fix (2 Dec 2026): verify_board.py + goat_verifier_rederive.py D12 approved-slip lists changed from the retired 22 slip names to the approved 10, so the frozen 1 Dec board's top_10/top_40 categories now correctly FAIL D12 (category_ok true->false, 2 retired-name findings, slip_arithmetic ok true->false). Reviewed diff: ONLY the slip_arithmetic section of verify_v6_corrected.json in both determinism runs (run 1 == run 2); validate stdout byte-identical; verify summary unchanged (23 AGREE / 14 MISMATCH / 3 UNVERIFIABLE / 0 safety, ENGINE_MISMATCH, board hash unchanged 926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7); no verdict, reason, probability or edge value changed.",
+  "to_version": "v4",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 23,
+   "legs": 40,
+   "mismatch": 14,
+   "mismatch_rate": 0.3783783783783784,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
+ },
+ {
+  "approved_by": "Peter Archibong (D25 approved 3 Dec 2026 as part of the 32 decisions)",
+  "at_utc": "2026-12-03T00:50:35.989846+00:00",
+  "from_version": "v4",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "D25 (Peter-approved 3 Dec 2026, Phase 1 decision 25 of 32): xg_lambdas no longer derives matches from pts/ppg; fixtures without an explicit matches cell re-derive via the halves path. 4 legs change lambda_source xg->halves (Barnsley FC v Wycombe Wanderers Handicap, Burton Albion v Wigan Athletic Handicap, Oxford United v Sheffield Wednesday Over/Under, York City FC v Shrewsbury Town Over/Under); agree 23->24, mismatch 14->13; board hash unchanged; no leg added or removed. Reviewed by the Phase 1 /review agent and verified leg-by-leg against the frozen report.",
+  "to_version": "v5",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
+ },
+ {
+  "approved_by": "Peter Archibong (C1 weights, FIX_PLAN section 9 decision D-c, approved 5 Dec 2026 ~09:20 WAT)",
+  "at_utc": "2026-12-05T22:25:09.154783+00:00",
+  "from_version": "v5",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "F-212: validator R22 now uses Peter-approved D-c/C1 weights (0.40 Edge / 0.20 Confidence) to match the engine; the frozen 1 Dec board was built with old Rule 22 weights (0.30/0.30), so it now correctly fails R22 on 115 verdicts (5 FAIL -> 120 FAIL, 21 WARN unchanged). Legitimate approved behaviour change, not a regression.",
+  "to_version": "v6",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
+ }
+]

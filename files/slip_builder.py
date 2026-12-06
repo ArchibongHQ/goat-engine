@@ -1,0 +1,2741 @@
+#!/usr/bin/env python3
+"""Config-driven slip construction for the GOAT Neural Engine (NE14).
+
+Builds the APPROVED 10-slip structure (Peter, 2 Dec 2026 ~08:47 WAT,
+"Yes, build it as defined"), which replaces plan section 14's 22
+categories. All slip-construction parameters live in slips_config.json —
+tiers, caps, bands, the Tier 4 quota rule, family definitions,
+eligibility thresholds, pools, build order and board order. This module
+contains NO category lists, market lists, time windows, leg caps or odds
+bands of its own; it reads them from the config.
+
+Slip-eligibility contract (coordinator's decision, implemented exactly):
+a leg is slip-eligible iff its FINAL selection (post-swap) passes BOTH
+  (Q2) the Goal Verifier evidence audit verdict == SUPPORTED, and
+  (Q1) no strong disagreement from the story engine.
+Strong disagreement = the Goal Verifier action is SWAP with trigger
+GOAL_STORY or GOAL_BOTH, or action is KEEP_LABELLED with a story-driven
+trigger. Consequences: KEEP legs are eligible iff audit == SUPPORTED;
+KEEP_LABELLED legs are never eligible; SWAP legs are judged on the TARGET
+via goal_verifier.swap_target_audit — eligible iff that verdict is
+SUPPORTED, and NOT eligible when swap_target_audit is absent (the
+integration fallback).
+
+5 Dec 2026 value fix (FIX_PLAN §5/§9, Peter-approved): three further
+vetoes apply to every audit-passing leg, uniformly across all slips
+including the lottery quota (a slip books short rather than padding
+with a vetoed leg):
+  (V1) calibrated-edge floor (D-a A2): the recorded calibrated edge
+       (verdict ``value_edge``) must be >= -5. This is an EDGE floor,
+       not an odds floor: a 1.01 line with genuinely positive calibrated
+       edge could still book, and a 2.50 line with negative edge could
+       not. It explicitly reverses the NE31 no-gate principle for value
+       only; no odds ceiling/floor may decide a selection.
+  (V2) market-level whitelist (D-b B2, Amendments A2/A3 5 Dec 2026):
+       a leg in a cut family (asian_totals,
+       cards_shots_fouls_offsides) is ineligible, and H1 Over 0.5
+       legs are additionally excluded. 2nd Half Over 0.5 is KEPT
+       (Second Half Goals Over, key second_half_goals). Corners 10
+       stays (D-f).
+  (V3) story-disagreement block (D-d Dd1, flag-only): a pick carrying
+       ``story_disagrees: true`` with no ``story_resolution`` — or with
+       ``story_resolution`` "unresolved" (the merge's word for a
+       disagreement with no recorded reason) — cannot be booked until
+       a re-pick is recorded (``engine_stands:<reason>`` or
+       ``moved_to_story``). A recorded ``story_abstains:<scope>``
+       (fix round 3, C9: the story has no view on the pick's family,
+       corners only) is NOT a disagreement and releases the block.
+       The flag labels; it never deletes the leg from the board.
+Tier 1 (three_odds) synthetic legs bypass eligibility() by design
+(they carry no goal_verifier block — the block describes the selected
+pick, not the line) and keep the C2/C5 support test; the floor does
+not re-gate them.
+
+Build order (config global.build_order): Tier 1 (three_odds) first, then
+Tier 5 pools + Tier 4 ticket, then Tier 2 from Tier 4, then Tier 3 from
+Tier 1 + Tier 2 + Tier 5. Tier 1 builds first so its legs claim nesting
+counts before the other slips, and so Tier 3 (which reads Tier 1's built
+legs) always sees them.
+Board order (config global.board_order): Tier 1, Tier 2, Tier 3, Tier 4,
+Tier 5 (within Tier 5: 20,000 odds, Defensible 10, Match result 10,
+Halves 10, Corners 10, Overnight).
+
+D8 slip honesty (3 Dec 2026): every built slip carries an "honesty"
+diagnostics dict (see slip_honesty.py) — the acca gap (claimed vs
+honest hit rate), the outlier-robust edge summary, and the
+slip-level Kaunitz consensus-outlier flag (reusing the live S6
+screen). All three checks are REPORT-ONLY: no leg is removed and no
+ranking changes. build_slips()/build_board() take an optional
+``consensus`` argument (a loaded consensus dict, a path to a
+consensus file, or None); with None the consensus check reports
+"no_consensus" and the other two checks still run.
+
+Nesting cap (3 Dec 2026, Peter-approved): a fixture may appear in at
+most ``global.nesting.max_slips_per_leg`` slips (5). The ceiling is
+enforced at build time, in build order: when a slip is built, a leg
+whose fixture is already in 5 slips is skipped and the next eligible
+leg is taken instead (see _apply_nest_cap, called by every build
+function). A leg is never removed from the board; only slip
+eligibility is affected, and a slip books short (with the shortfall
+reported) rather than padding. Exposure is still counted and reported
+(see build_board). The old standalone exposure_cap.py rebalancer is
+still never imported or called — the ceiling lives in the builder
+itself now.
+
+Tier 1 calibrated pool (4 Dec 2026, Peter-approved plan, C2/C5
+decision 4 Dec 2026 ~11:28 WAT): the three_odds slip (Tier 1) sources
+from the calibrated pool — every main-run fixture rated by
+tier1_ratings.rate_fixture (Dixon-Coles attack x defence lambda,
+separate home/away ratings, shrunk to the league mean; home term
++0.2/-0.2; rho correction; book-implied lambda as cross-check only),
+gated by the §2.1/§2.2 support test (Over 2.5 price Tier A < 1.50,
+Tier B 1.50-1.69 or Tier C 1.70-2.10; combined expected goals >= 2.5,
+strong >= 3.0; league prior passes; not thin-data; no
+youth/reserve/U21/U23/friendlies/no-data competitions; no relegation
+six-pointers; dead rubbers eligible with confirmed line-ups) and
+ranked c_hat-first (the band-discounted calibrated P(Over 1.5), no
+band preference). It books as FT Over 1.5 at the live book odds
+(strict market id-18 lookup in the events inventory). The builder
+takes optional ``events`` (loaded events.json list, a path to it, or
+None), ``enrichment`` (keyed by eventId), ``league_table`` (the B2
+table) and stakes labels (tier1_stakes.label_board output, or the
+parsed path + as_of to label the board here); it never reads
+events.json itself. Accumulate to target 2.50, hard ceiling 3.50
+(try later legs that fit before stopping); 4 legs preferred, a 5th
+only to reach 2.50 and only if p_model >= 75%; never 6. Book iff
+legs >= 3, product >= 2.00 and joint hit rate (prod p_model) >= 25%;
+otherwise no slip. The slip prints the joint hit rate, the
+market-implied joint and break-even 1/odds (see slip_joint_rates).
+See _build_tier1_calibrated_pool(). The 3 Dec 2026 W pool
+(_build_over25_edge_pool, ranked by the Over 2.5 edge) is retired
+and removed, not kept as a fallback.
+
+The old 5-slip exposure cap (exposure_cap.py, MAX_SLIPS_PER_FIXTURE = 5)
+is NOT applied as a standalone rebalancer: this module never imports
+or calls it, and no rebalancing step runs over its output. The ceiling
+itself IS enforced at build time (3 Dec 2026, see _apply_nest_cap):
+a leg already in ``global.nesting.max_slips_per_leg`` slips is skipped
+when a later slip is built, and the next eligible leg is taken instead.
+Exposure is counted and reported (see build_board) so nesting stays
+visible.
+
+NE25 (2 Dec 2026): the three_odds slip (Tier 1) no longer sources from
+the board's selected legs. Its build carries pool_source
+"totals_best_line": the pool is every fixture whose evaluated totals
+best line — evaluated_families.totals.best_line, emitted by the
+analysis stage as the totals family's best line by combined score — IS
+Over/Under Over 1.5, not thin_data, with the story engine's pick on
+that same line, and the line's raw probability >= 65%. The legs are
+synthetic verdict-shaped dicts built from the line (marked
+sourced_from="totals_best_line", evaluated_not_selected=True,
+h2h_check="unavailable"); they carry no goal_verifier block, because
+that block describes the selected pick, not the line. The line has no
+evidence-audit verdict and no H2H Over 1.5 rate exists in the archive,
+so both are recorded unavailable, never invented. See
+_build_totals_best_line(). Superseded 4 Dec 2026 (C2/C5 decision):
+three_odds now sources from tier1_calibrated_pool; the totals-line
+builder is retained but no live category uses it.
+
+Backward-compatible surface (kept for the regen / booking / report
+drivers): load_config, category_names, display_map, singles_categories,
+never_rebook_categories, global_caps, kickoff_dt, split_by_kickoff,
+split_for_site_cap, build_slips(verdicts, board_lists, cfg,
+exclude_event_ids, regen_time, consensus, events). build_slips()
+ignores board_lists (the old merge board lists no longer exist — pools
+are computed here among eligible legs only) but keeps the parameter so
+existing callers (build_report.build_slips, book_main_slips.categories)
+keep working. build_board() is the full entry point: it also returns
+pools, eligibility counts and exposure. ``events`` (optional) is the
+events inventory for the three_odds calibrated pool — a loaded
+events.json list, a path to it, or None (no inventory: three_odds
+builds empty with the reason recorded). ``enrichment`` (optional) is
+the enrichment dict keyed by eventId (a path, a dict, or None);
+``league_table`` (optional) is the B2 league base-rate table (a path,
+a dict, or None — None tries the default league_base_rates.json
+beside this module); ``stakes_labels`` (optional) is the
+tier1_stakes.label_board output, or the board is labelled here from
+``stakes_parsed_path`` + ``stakes_as_of`` (+ ``team_mapping``). With
+neither, the stakes gates fail open and the notes say so.
+"""
+import json
+import math
+import os
+import re
+from datetime import datetime, timedelta
+
+from goal_verifier_story import picks_agree  # NE25: story agreement on a
+# best-line (not the selected pick) for the three_odds totals pool.
+# goal_verifier_story lives in this same directory; its own import
+# resolves goat_verifier_rederive from there too, so this import works
+# wherever slip_builder is imported from (the live files dir is on
+# sys.path as a fallback in every driver).
+
+try:
+    # D8 slip honesty checks. The import is defensive: if
+    # slip_honesty.py is not beside this module (e.g. a partial
+    # landing), slips still build and each slip records
+    # honesty {"status": "unavailable"} instead of crashing the run.
+    import slip_honesty
+    _HONESTY_AVAILABLE = True
+except ImportError:  # pragma: no cover - missing sibling module
+    slip_honesty = None
+    _HONESTY_AVAILABLE = False
+
+try:
+    # Tier 1 calibrated pool (4 Dec 2026, C2/C5): the ratings module
+    # (Dixon-Coles attack x defence lambda + calibrated P(Over 1.5))
+    # and the stakes module (six-pointer / dead-rubber labels +
+    # line-up check). Defensive like slip_honesty: if the modules are
+    # not beside this module (e.g. a partial landing), Tier 1 builds
+    # empty with the reason recorded instead of crashing the run.
+    # Both modules must sit beside slip_builder.py at landing.
+    import tier1_ratings as _TIER1_RATINGS
+    import tier1_stakes as _TIER1_STAKES
+    _TIER1_MODULES_AVAILABLE = True
+except ImportError:  # pragma: no cover - missing sibling modules
+    _TIER1_RATINGS = None
+    _TIER1_STAKES = None
+    _TIER1_MODULES_AVAILABLE = False
+
+DEFAULT_CONFIG_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "slips_config.json")
+
+# Default B2 league base-rate table for the Tier 1 calibrated pool
+# (used only when no league_table is passed in — see
+# _tier1_rate_board). The table must sit beside slip_builder.py at
+# landing (~/workspace/goals/daily-oracle-report-pipeline/files/
+# league_base_rates.json).
+DEFAULT_LEAGUE_TABLE_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "league_base_rates.json")
+
+VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
+                     "composite_first_reach", "accumulate")
+VALID_POOL_SOURCES = ("selected", "totals_best_line",
+                      "tier1_calibrated_pool")
+VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
+                   "calibrated_p")
+VALID_POOLS = ("eligible", "eligible_early")
+
+# 5 Dec 2026 value fix (FIX_PLAN §5/§9, Peter-approved D-a A2 / D-b B2 /
+# D-d Dd1). The floor and cut list are read from the config when present
+# (global.eligibility.value_floor / .cut_families); the defaults below
+# are the approved values, used when the config does not name them.
+VALUE_FLOOR_DEFAULT = -5.0
+CUT_FAMILIES = frozenset((
+    "asian_totals", "cards_shots_fouls_offsides"))
+# H1 Over 0.5 under the market-level whitelist (D-b B2, Amendment A2):
+# the cut is the first-half MATCH-total market ONLY ("1st Half -
+# Over/Under" / "1st Half - Total"). First-half TEAM-total Over 0.5
+# ("1st Half - Home O/U" / "1st Half - Away O/U", family team_totals)
+# and first-half corners Over 0.5 are KEPT families — the old cut
+# (any "1st Half"-prefixed market with outcome "Over 0.5") vetoed
+# them too, disagreeing with the merge (goat_merge._infer_family maps
+# those to team_totals, kept). FIX (review F9, 5 Dec 2026).
+HALF_TOTAL_MARKETS = ("1st Half - Over/Under", "1st Half - Total")
+HALF_TOTAL_OUTCOME = "Over 0.5"
+# Story-disagreement resolutions that release the D-d booking block.
+STORY_RESOLUTION_STANDS_PREFIX = "engine_stands:"
+STORY_RESOLUTION_MOVED = "moved_to_story"
+# FIX (fix round 3, C9, 5 Dec 2026): the merge records
+# "story_abstains:corners_no_view" when a corners pick disagrees with
+# a story pick that is not a corners pick — the story has no view on
+# corners (its single pick is a goals-model pick; see
+# goat_merge._resolve_story), so there is no disagreement to resolve
+# and the abstention releases the block exactly like a re-pick does.
+# Scoped to the "story_abstains:" prefix: only the merge writes it,
+# only for corners picks, and only when the story pick on record is
+# not a corners pick. Any other resolution still fails closed.
+STORY_RESOLUTION_ABSTAINS_PREFIX = "story_abstains:"
+# FIX (review F6, 5 Dec 2026): the merge (goat_merge._resolve_story)
+# records "unresolved" when a story disagreement has no recorded
+# reason. That is now one shared vocabulary word: the builder
+# recognises it explicitly as blocked-with-reason, instead of failing
+# closed as "story_resolution_unrecognised:unresolved" (43 re-run legs
+# carried the wrong reason; the blocking outcome is unchanged).
+STORY_RESOLUTION_UNRESOLVED = "unresolved"
+VALID_CLAUSE_KEYS = ("market_exact", "market_contains", "market_startswith",
+                     "outcome_exact", "outcome_contains",
+                     "outcome_startswith")
+
+
+class SlipConfigError(ValueError):
+    """Raised when a slips config is malformed or violates a hard cap."""
+
+
+# ---------------------------------------------------------------- config
+
+def load_config(path=None):
+    """Load and validate a slips config (v2.0, 10-slip structure).
+
+    Validation is fail-closed: the category list must be exactly the
+    approved slips in board order, no category may be a retired name,
+    build recipes must reference slips / pools / families that exist,
+    and every max_legs must sit under the global 40-leg ceiling and the
+    50-leg site cap.
+    """
+    path = path or DEFAULT_CONFIG_PATH
+    with open(path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    if not isinstance(cfg, dict):
+        raise SlipConfigError(f"{path}: config must be a JSON object")
+    glob = cfg.get("global") or {}
+    ceiling = glob.get("max_legs_per_slip")
+    site_max = glob.get("site_max_legs")
+    if not isinstance(ceiling, int) or ceiling <= 0:
+        raise SlipConfigError(f"{path}: global.max_legs_per_slip must be a "
+                              "positive integer")
+    if not isinstance(site_max, int) or site_max <= 0:
+        raise SlipConfigError(f"{path}: global.site_max_legs must be a "
+                              "positive integer")
+    approved = cfg.get("approved_slips")
+    if not isinstance(approved, list) or not approved:
+        raise SlipConfigError(f"{path}: approved_slips must be a "
+                              "non-empty list")
+    retired = set(cfg.get("retired") or [])
+    if set(approved) & retired:
+        raise SlipConfigError(
+            f"{path}: approved slip(s) also listed retired: "
+            f"{sorted(set(approved) & retired)}")
+    board_order = (glob.get("board_order") or [])
+    if board_order != approved:
+        raise SlipConfigError(
+            f"{path}: global.board_order must equal approved_slips in "
+            "board order (Tier 1, Tier 2, Tier 3, Tier 4, Tier 5)")
+    build_order = glob.get("build_order") or []
+    if sorted(build_order) != sorted(approved):
+        raise SlipConfigError(
+            f"{path}: global.build_order must list exactly the approved "
+            "slips (Tier 5 pools + Tier 4 first, then Tier 2, then Tier 3)")
+    fams = (glob.get("families") or {})
+    if not isinstance(fams, dict):
+        raise SlipConfigError(f"{path}: global.families must be an object")
+    for fam_name, fam in fams.items():
+        if not isinstance(fam, dict):
+            continue  # documentation keys such as "note"
+        for clause in fam.get("clauses") or []:
+            for key in clause:
+                if key not in VALID_CLAUSE_KEYS:
+                    raise SlipConfigError(
+                        f"{path}: family {fam_name!r} has unknown clause "
+                        f"key {key!r}")
+    pools = (glob.get("pools") or {})
+    for pool_name, pool in pools.items():
+        if not isinstance(pool, dict):
+            continue  # documentation keys such as "note"
+        if pool.get("rank_key") not in VALID_RANK_KEYS:
+            raise SlipConfigError(
+                f"{path}: pool {pool_name!r} has unknown rank_key "
+                f"{pool.get('rank_key')!r}")
+        if not isinstance(pool.get("n"), int) or pool["n"] <= 0:
+            raise SlipConfigError(
+                f"{path}: pool {pool_name!r} n must be a positive integer")
+    cats = cfg.get("categories")
+    if not isinstance(cats, list) or not cats:
+        raise SlipConfigError(f"{path}: categories must be a non-empty list")
+    names = [c.get("name") for c in cats if isinstance(c, dict)]
+    if names != approved:
+        raise SlipConfigError(
+            f"{path}: categories must be exactly the approved slips in "
+            f"board order; got {names}")
+    for cat in cats:
+        name = cat["name"]
+        if name in retired:
+            raise SlipConfigError(
+                f"{path}: category {name!r} is RETIRED and must not be built")
+        if not cat.get("display"):
+            raise SlipConfigError(f"{path}: category {name!r} has no display name")
+        if cat.get("rank_key") not in VALID_RANK_KEYS:
+            raise SlipConfigError(
+                f"{path}: category {name!r} has unknown rank_key "
+                f"{cat.get('rank_key')!r}")
+        max_legs = cat.get("max_legs")
+        if not isinstance(max_legs, int) or max_legs <= 0:
+            raise SlipConfigError(
+                f"{path}: category {name!r} max_legs must be a positive integer")
+        if max_legs > ceiling:
+            raise SlipConfigError(
+                f"{path}: category {name!r} max_legs {max_legs} exceeds the "
+                f"global {ceiling}-leg ceiling")
+        if max_legs > site_max:
+            raise SlipConfigError(
+                f"{path}: category {name!r} max_legs {max_legs} exceeds the "
+                f"SportyBet site cap of {site_max} legs")
+        build = cat.get("build") or {}
+        kind = build.get("kind")
+        if kind not in VALID_BUILD_KINDS:
+            raise SlipConfigError(
+                f"{path}: category {name!r} has unknown build kind "
+                f"{kind!r} (want one of {sorted(VALID_BUILD_KINDS)})")
+        if kind == "top_n":
+            if build.get("pool") not in VALID_POOLS:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} top_n needs pool in "
+                    f"{sorted(VALID_POOLS)}")
+            if not isinstance(build.get("n"), int) or build["n"] <= 0:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} top_n needs a positive n")
+            if build["n"] > max_legs:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} top_n n {build['n']} "
+                    f"exceeds max_legs {max_legs}")
+            fam = build.get("family")
+            if fam is not None and fam not in fams:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} references unknown family "
+                    f"{fam!r}")
+        elif kind == "accumulate":
+            # NE24: an accumulate build accumulates eligible legs until
+            # the running product first reaches the config target.
+            # Same pool/filter keys as top_n, plus target and cap; the
+            # take rule lives in _build_accumulate.
+            # NE25: pool_source "totals_best_line" sources the pool from
+            # every fixture's evaluated totals best line instead of from
+            # the selected legs; "selected" (default) keeps NE24.
+            if build.get("pool") not in VALID_POOLS:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} accumulate needs pool in "
+                    f"{sorted(VALID_POOLS)}")
+            if build.get("pool_source", "selected") not in VALID_POOL_SOURCES:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} accumulate needs "
+                    f"pool_source in {sorted(VALID_POOL_SOURCES)}")
+            if not (isinstance(build.get("target"), (int, float)) and
+                    build["target"] > 0):
+                raise SlipConfigError(
+                    f"{path}: category {name!r} accumulate needs a "
+                    "positive target")
+            # 3 Dec 2026: an accumulate build may carry a ceiling (the
+            # take stops BEFORE any leg that would push the running
+            # product to >= the ceiling). When present it must sit above
+            # the target, or the target could never be reached.
+            acc_ceiling = build.get("ceiling")
+            if acc_ceiling is not None and not (
+                    isinstance(acc_ceiling, (int, float)) and
+                    acc_ceiling > build["target"]):
+                raise SlipConfigError(
+                    f"{path}: category {name!r} accumulate ceiling must "
+                    f"be a number above the target {build['target']}")
+            # The Tier 1 calibrated pool ranks by c_hat — the
+            # band-discounted calibrated P(Over 1.5) carried on the
+            # synthetic leg — so its rank_key must be "calibrated_p",
+            # and its joint input / floors must be the decided C2/C5
+            # values (joint on p_model, floor 25%, product floor 2.00,
+            # band cap 2.10, 5th-leg gate p_model >= 75%).
+            if build.get("pool_source") == "tier1_calibrated_pool":
+                if cat.get("rank_key") != "calibrated_p":
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool ranks by c_hat, so "
+                        "rank_key must be 'calibrated_p'")
+                if build.get("joint_input") not in (
+                        "p_model", "c_hat", "p_market"):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool joint_input must be "
+                        "'p_model', 'c_hat' or 'p_market'")
+                _jf = build.get("joint_floor")
+                if not (isinstance(_jf, (int, float)) and 0 < _jf < 1):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool joint_floor must be a "
+                        "number in (0, 1)")
+                _pf = build.get("product_floor")
+                if not (isinstance(_pf, (int, float)) and 1 < _pf < 10):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool product_floor must be "
+                        "a number in (1, 10)")
+                if not (isinstance(build.get("band_cap"),
+                                   (int, float)) and
+                        build["band_cap"] > 1.70):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool band_cap must be a "
+                        "number above 1.70")
+                if "admit_band_c" in build and not isinstance(
+                        build["admit_band_c"], bool):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool admit_band_c must be a "
+                        "boolean")
+                if build.get("fifth_key") not in ("p_model_pct", "c_hat"):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool fifth_key must be "
+                        "'p_model_pct' or 'c_hat'")
+                if not (isinstance(build.get("fifth_min"),
+                                   (int, float)) and
+                        0 < build["fifth_min"] <= 100):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool fifth_min must be a "
+                        "number in (0, 100]")
+                if "strict_tier" in build and not isinstance(
+                        build["strict_tier"], bool):
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} "
+                        "tier1_calibrated_pool strict_tier must be a "
+                        "boolean")
+            if not isinstance(build.get("cap"), int) or build["cap"] <= 0:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} accumulate needs a "
+                    "positive integer cap")
+            if build["cap"] > max_legs:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} accumulate cap "
+                    f"{build['cap']} exceeds max_legs {max_legs}")
+            fam = build.get("family")
+            if fam is not None and fam not in fams:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} references unknown family "
+                    f"{fam!r}")
+        elif kind == "pool_union":
+            for pool_name in build.get("pools") or []:
+                if pool_name not in pools:
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} references unknown pool "
+                        f"{pool_name!r}")
+            if sum(pools[p]["n"] for p in build.get("pools") or []) > max_legs:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} pool_union nominal size "
+                    f"exceeds max_legs {max_legs}")
+        elif kind == "first_reach":
+            if build.get("source_slip") not in names:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} first_reach references "
+                    f"unknown source slip {build.get('source_slip')!r}")
+            if build.get("cap", 0) > max_legs:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} first_reach cap exceeds "
+                    f"max_legs {max_legs}")
+            if not (isinstance(build.get("floor"), (int, float)) and
+                    isinstance(build.get("ceiling"), (int, float)) and
+                    0 < build["floor"] < build["ceiling"]):
+                raise SlipConfigError(
+                    f"{path}: category {name!r} first_reach needs "
+                    "0 < floor < ceiling")
+        elif kind == "composite_first_reach":
+            for base in build.get("base_slips") or []:
+                if base not in names:
+                    raise SlipConfigError(
+                        f"{path}: category {name!r} composite references "
+                        f"unknown base slip {base!r}")
+            if build.get("rest_pool") != "tier5_union":
+                raise SlipConfigError(
+                    f"{path}: category {name!r} composite rest_pool must "
+                    "be 'tier5_union'")
+            if build.get("cap", 0) > max_legs:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} composite cap exceeds "
+                    f"max_legs {max_legs}")
+            if not (isinstance(build.get("floor"), (int, float)) and
+                    isinstance(build.get("ceiling"), (int, float)) and
+                    0 < build["floor"] < build["ceiling"]):
+                raise SlipConfigError(
+                    f"{path}: category {name!r} composite needs "
+                    "0 < floor < ceiling")
+    cfg["_path"] = path
+    return cfg
+
+
+def category_names(cfg):
+    return [c["name"] for c in cfg["categories"]]
+
+
+def display_map(cfg):
+    return {c["name"]: c["display"] for c in cfg["categories"]}
+
+
+def singles_categories(cfg):
+    # The 10-slip structure has no singles categories (Top 10 singles is
+    # a pool inside the 20,000-odds slip, not separate codes). Kept so the
+    # booking driver keeps working unchanged.
+    return [c["name"] for c in cfg["categories"] if c.get("singles")]
+
+
+def never_rebook_categories(cfg):
+    return [c["name"] for c in cfg["categories"] if c.get("never_rebook")]
+
+
+def global_caps(cfg):
+    glob = cfg.get("global") or {}
+    return glob.get("max_legs_per_slip"), glob.get("site_max_legs")
+
+
+# ---------------------------------------------------------------- helpers
+
+def kickoff_dt(x):
+    return datetime.fromisoformat(x["kickoff_wat"].replace("Z", "+00:00"))
+
+
+def _hhmm(x):
+    return kickoff_dt(x).strftime("%H:%M")
+
+
+def _parse_time(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def combined_odds(legs):
+    prod = 1.0
+    for v in legs:
+        prod *= float(v["odds"])
+    return prod
+
+
+def split_for_site_cap(legs, site_max):
+    """Split a leg list into sequential parts of <= site_max legs."""
+    if len(legs) <= site_max:
+        return [("", list(legs))]
+    parts = []
+    for i in range(0, len(legs), site_max):
+        chunk = legs[i:i + site_max]
+        parts.append((f"_part{(i // site_max) + 1}", chunk))
+    return parts
+
+
+def split_by_kickoff(items, regen_time_wat):
+    """Split fixtures/verdicts by kickoff vs the regeneration time (WAT).
+
+    Returns (included, excluded): included holds only items whose kickoff
+    is STRICTLY AFTER regen_time_wat; excluded holds everything at or
+    before it.
+    """
+    regen = _parse_time(regen_time_wat)
+    included, excluded = [], []
+    for item in items:
+        (included if kickoff_dt(item) > regen else excluded).append(item)
+    return included, excluded
+
+
+# ---------------------------------------------------------------- ranking
+
+def _rank_combined(legs):
+    return sorted(legs, key=lambda x: (-(x.get("combined_score") or 0),
+                                        -(x.get("raw_prob") or 0),
+                                        x["kickoff_wat"]))
+
+
+def _edge_of(v):
+    sb = v.get("score_breakdown") or {}
+    if isinstance(sb, dict) and sb.get("edge") is not None:
+        return sb["edge"]
+    return v.get("value_edge") or 0
+
+
+def _rank_edge(legs):
+    return sorted(legs, key=lambda x: (-_edge_of(x),
+                                        -(x.get("combined_score") or 0),
+                                        x["kickoff_wat"]))
+
+
+RANKERS = {"combined_score": _rank_combined, "edge": _rank_edge}
+
+
+def _rank_edge_winsorized(legs):
+    """D8 opt-in rank key: rank by winsorized edge (slip_honesty).
+    Falls back to the plain edge rank when slip_honesty is
+    unavailable, so a config naming this key still builds."""
+    if _HONESTY_AVAILABLE:
+        return slip_honesty.rank_edge_winsorized(legs)
+    return _rank_edge(legs)
+
+
+RANKERS["edge_winsorized"] = _rank_edge_winsorized
+
+
+def _rank_calibrated_p(legs):
+    """Rank by c_hat descending (Tier 1 calibrated pool). Legs without
+    a c_hat sort last. The pool builder itself ranks rated dicts via
+    tier1_ratings.rank_pool; this entry exists so the rank key is real
+    wherever a RANKERS lookup happens (e.g. a future builder)."""
+    return sorted(legs, key=lambda x: (-(x.get("c_hat") if x.get("c_hat")
+                                          is not None else -1),
+                                        x["kickoff_wat"]))
+
+
+RANKERS["calibrated_p"] = _rank_calibrated_p
+
+
+# ------------------------------------------------------- family matching
+
+def _matches_clause(v, clause):
+    market = v.get("market") or ""
+    outcome = v.get("outcome") or ""
+    if "market_exact" in clause:
+        if market not in (clause["market_exact"] or []):
+            return False
+    if "market_contains" in clause:
+        if clause["market_contains"] not in market:
+            return False
+    if "market_startswith" in clause:
+        if not market.startswith(clause["market_startswith"]):
+            return False
+    if "outcome_exact" in clause:
+        if outcome != clause["outcome_exact"]:
+            return False
+    if "outcome_contains" in clause:
+        if clause["outcome_contains"] not in outcome:
+            return False
+    if "outcome_startswith" in clause:
+        if not outcome.startswith(clause["outcome_startswith"]):
+            return False
+    return True
+
+
+def in_family(v, family_name, cfg):
+    """True when a verdict's FINAL market+outcome is in the family.
+
+    Families are views, not a partition: a leg may belong to several.
+    """
+    fam = ((cfg.get("global") or {}).get("families") or {}).get(family_name)
+    if fam is None:
+        return False
+    return any(_matches_clause(v, clause)
+               for clause in fam.get("clauses") or [])
+
+
+# NE31 (2 Dec 2026, Peter: remove ALL odds bounds + the 65% bar): the
+# old is_low_variance() lived here — raw_prob >= 65 AND odds <= 1.55.
+# Both halves are removed entirely, so the function has no content
+# left: the rule-19 low-variance FAMILY SET survives elsewhere (the
+# builders' in_set flag and the slip_builder family pools), but no
+# odds ceiling, no odds floor and no probability bar gates a leg any
+# more. The three call sites below now take every eligible leg.
+
+
+def is_over_1_5(v, cfg):
+    """Tier 1 'Over 1.5 goals only' (config global.over_1_5)."""
+    rule = ((cfg.get("global") or {}).get("over_1_5") or {})
+    market = v.get("market") or ""
+    if "market_exact" in rule and market not in (rule["market_exact"] or []):
+        return False
+    if "outcome_exact" in rule and v.get("outcome") != rule["outcome_exact"]:
+        return False
+    return True
+
+
+# ------------------------------------------------- value-fix vetoes (5 Dec 2026)
+#
+# FIX_PLAN §5/§9 (Peter-approved D-a A2, D-b B2, D-d Dd1). These run in
+# eligibility() AFTER the audit dispatch: a leg that fails Q2/Q1 keeps
+# its existing audit reason, and only an audit-passing leg can be
+# vetoed here. The same helpers are reused by book_main_slips.py's
+# pre-E3 re-check, so the builder and the booker can never drift apart
+# on what the floor or the whitelist means.
+
+def _value_floor_of(cfg):
+    """The approved calibrated-edge floor (D-a A2): config
+    global.eligibility.value_floor when present, else -5.0."""
+    elig_cfg = ((cfg or {}).get("global") or {}).get("eligibility") or {}
+    floor = _num(elig_cfg.get("value_floor"))
+    return VALUE_FLOOR_DEFAULT if floor is None else floor
+
+
+def _cut_families_of(cfg):
+    """The cut families (D-b B2, Amendment A2): config global.eligibility.cut_families
+    when present, else the approved two keys."""
+    elig_cfg = ((cfg or {}).get("global") or {}).get("eligibility") or {}
+    cut = elig_cfg.get("cut_families")
+    if isinstance(cut, (list, tuple, set)) and cut:
+        return frozenset(str(k).strip().lower() for k in cut)
+    return CUT_FAMILIES
+
+
+def _goat_scoring_sibling():
+    """goat_scoring loaded by explicit file path from beside this module.
+
+    FIX (review F14, 5 Dec 2026): calibrated_edge_of used to do a bare
+    ``import goat_scoring`` as a fallback. tier1_ratings puts the LIVE
+    files dir first on sys.path, so in a staging run that bare import
+    could resolve to the live (pre-fix) goat_scoring. This loader reads
+    the sibling file directly (the same staging-first pattern the proof
+    used) and verifies by __file__; a missing sibling fails closed
+    (None) instead of importing a wrong copy. The module is stdlib-only
+    and pure, so loading it under its own name here is side-effect
+    free. Cached after the first load.
+    """
+    cached = getattr(_goat_scoring_sibling, "_mod", None)
+    if cached is not None:
+        return cached
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "goat_scoring.py")
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "goat_scoring_sibling", path)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if os.path.dirname(os.path.abspath(mod.__file__)) != here:
+        return None
+    _goat_scoring_sibling._mod = mod
+    return mod
+
+
+def calibrated_edge_of(v):
+    """The leg's calibrated edge in points, or None when it cannot be
+    determined. The verdict's recorded ``value_edge`` IS the calibrated
+    edge (the engine stores the band-discounted calibrated edge there;
+    QUANT_AUDIT.md §8; goat_merge Fix 2 maintains it as the FINAL
+    pick's edge). Fallback: recompute from the recorded fields via
+    goat_scoring.recorded_calibrated_edge() (same definition), loaded
+    from the sibling file by explicit path (see _goat_scoring_sibling);
+    a leg with neither is unmeasurable, never assumed to pass."""
+    edge = _num(v.get("value_edge"))
+    if edge is not None:
+        return edge
+    _gs = _goat_scoring_sibling()
+    if _gs is None:
+        return None
+    try:
+        return _gs.recorded_calibrated_edge(
+            v, (v.get("market_family") or "").strip().lower())
+    except Exception:  # pragma: no cover - defensive
+        return None
+
+
+def value_floor_check(v, cfg):
+    """(V1) D-a A2 floor: calibrated edge >= floor. Returns
+    (True, None) or (False, reason). A leg with no determinable
+    calibrated edge fails closed — it cannot be shown to clear the
+    floor. Raw edge is never consulted: it is miscalibrated on short
+    prices, which is why the old F7 raw-edge gate was removed."""
+    floor = _value_floor_of(cfg)
+    edge = calibrated_edge_of(v)
+    if edge is None:
+        return False, "no_calibrated_edge"
+    if edge < floor:
+        return False, "value_floor:%.1f<%.1f" % (edge, floor)
+    return True, None
+
+
+def whitelist_check(v, cfg=None):
+    """(V2) D-b B2 market-level whitelist (Amendment A2): cut families and H1
+    Over 0.5 are ineligible. Returns (True, None) or (False, reason).
+    A leg with no recorded family is NOT vetoed here — the null-family
+    defect belongs to the merge/validator (QUANT_AUDIT.md §7), and a
+    missing label is not a cut family. The H1 rule needs no family:
+    it reads market + outcome, so it still catches a null-family
+    half-total leg."""
+    fam = (v.get("market_family") or "").strip().lower()
+    if fam and fam in _cut_families_of(cfg):
+        return False, "cut_family:%s" % fam
+    market = v.get("market") or ""
+    if ((v.get("outcome") or "") == HALF_TOTAL_OUTCOME
+            and market in HALF_TOTAL_MARKETS):
+        return False, "cut_halves_over_0_5"
+    return True, None
+
+
+def story_check(v):
+    """(V3) D-d Dd1 flag-only block: a pick carrying
+    ``story_disagrees: true`` with no ``story_resolution`` cannot be
+    booked until a re-pick is recorded. ``engine_stands:<reason>`` or
+    ``moved_to_story`` releases it; ``story_abstains:<scope>`` releases
+    it too (fix round 3, C9: the story has no view on the pick's
+    family — corners only — so the flag records an abstention, not a
+    disagreement); ``unresolved`` (the merge's word for a disagreement
+    with no recorded reason) blocks with the honest reason
+    ``story_disagrees_unresolved``. Any other recorded resolution is
+    unrecognised and fails closed. Returns (True, None) or
+    (False, reason)."""
+    if v.get("story_disagrees") is not True:
+        return True, None
+    res = v.get("story_resolution")
+    if res is None:
+        return False, "story_disagrees_unresolved"
+    if res == STORY_RESOLUTION_UNRESOLVED:
+        return False, "story_disagrees_unresolved"
+    if isinstance(res, str) and (
+            res == STORY_RESOLUTION_MOVED
+            or res.startswith(STORY_RESOLUTION_STANDS_PREFIX)
+            or res.startswith(STORY_RESOLUTION_ABSTAINS_PREFIX)):
+        return True, None
+    return False, "story_resolution_unrecognised:%s" % (res,)
+
+
+def _post_audit_vetoes(v, cfg):
+    """The three value-fix vetoes on an audit-passing leg, in order:
+    story block, whitelist, value floor. Returns (True, "eligible")
+    or (False, reason)."""
+    ok, reason = story_check(v)
+    if not ok:
+        return False, reason
+    ok, reason = whitelist_check(v, cfg)
+    if not ok:
+        return False, reason
+    ok, reason = value_floor_check(v, cfg)
+    if not ok:
+        return False, reason
+    return True, "eligible"
+
+
+# ------------------------------------------------------------ eligibility
+
+def _trigger_of(gv):
+    """The Goal Verifier trigger: the explicit ``trigger`` field on the
+    block when present (m7 — goal_verifier.py stores it since the
+    2 Dec 2026 review fix), else the prefix of reason before the first
+    ':' (legacy blocks without the field)."""
+    if isinstance(gv, dict) and isinstance(gv.get("trigger"), str) \
+            and gv["trigger"].strip():
+        return gv["trigger"].strip()
+    reason = (gv or {}).get("reason") or ""
+    return reason.split(":")[0].strip()
+
+
+def eligibility(v, cfg):
+    """The slip-eligibility contract for one verdict.
+
+    Returns (eligible: bool, reason: str). The reason names the failing
+    check, or 'eligible'. The verdict's top-level fields are the FINAL
+    (post-swap) selection; goal_verifier.evidence_audit describes the
+    ORIGINAL pick for SWAP legs, so it is never used to judge a swap.
+    After the audit dispatch, the 5 Dec 2026 value-fix vetoes apply
+    (_post_audit_vetoes): story-disagreement block (D-d), market-level
+    whitelist (D-b), calibrated-edge floor >= -5 (D-a). A leg that fails
+    Q2/Q1 keeps its audit reason; only an audit-passing leg is vetoed.
+    """
+    elig_cfg = ((cfg.get("global") or {}).get("eligibility") or {})
+    supported = elig_cfg.get("audit_supported_verdict", "SUPPORTED")
+    ineligible_audits = set(
+        elig_cfg.get("audit_ineligible_verdicts") or
+        ["WEAKLY_SUPPORTED", "NOT_SUPPORTED", "UNVERIFIABLE"])
+    strong_triggers = set(
+        elig_cfg.get("strong_disagreement_triggers") or
+        ["GOAL_STORY", "GOAL_BOTH"])
+    target_field = elig_cfg.get("swap_target_audit_field",
+                                "swap_target_audit")
+    if v.get("verdict") != "SELECTION":
+        return False, f"not_selection:{v.get('verdict')}"
+    gv = v.get("goal_verifier")
+    if not isinstance(gv, dict):
+        return False, "no_goal_verifier"
+    action = gv.get("action")
+    audit = (gv.get("evidence_audit") or {}).get("verdict")
+    # F7 history (kept, not deleted). NE31 (2 Dec 2026, Peter: "No cap
+    # or gating anything"): the NE28 F7 hard gate lived here — it
+    # excluded an otherwise SUPPORTED leg from every slip when its RAW
+    # edge was under +3pts or (1X2) its raw probability was under 65%.
+    # It was REMOVED ENTIRELY (not reverted to a ranking penalty, not
+    # lowered), because raw edge is miscalibrated on short prices.
+    # 5 Dec 2026 value fix (FIX_PLAN §5, Peter-approved D-a A2): the
+    # gate returns in a NEW form — an EDGE gate, not the old raw-edge
+    # gate. A leg is slip-eligible only if its CALIBRATED edge
+    # (verdict ``value_edge``) is >= -5 (tolerance floor; the WEAKLY
+    # tripwire at <= -10 is the verifier's, §4). The old raw-edge < +3
+    # gate is NOT restored. The gate is enforced by _post_audit_vetoes()
+    # on every audit-passing leg below (KEEP and SWAP alike), alongside
+    # the D-b whitelist veto and the D-d story-disagreement block, so it
+    # applies to every slip uniformly, including the lottery quota —
+    # the lottery books short rather than padding with a below-floor leg.
+    if action == "KEEP":
+        if audit == supported:
+            return _post_audit_vetoes(v, cfg)
+        if audit in ineligible_audits:
+            return False, f"audit_{audit}"
+        return False, f"audit_{audit}"
+    if action == "KEEP_LABELLED":
+        # Never eligible: audit-driven means the audit is NOT_SUPPORTED;
+        # story-driven means Q1 strong disagreement.
+        return False, f"keep_labelled:{_trigger_of(gv)}"
+    if action == "SWAP":
+        # The driver's audit describes the ORIGINAL pick, not the target.
+        target = gv.get(target_field)
+        if not isinstance(target, dict):
+            # Integration fallback: no re-audit of the target exists.
+            return False, "swap_no_target_audit"
+        target_verdict = target.get("verdict")
+        if target_verdict == supported:
+            return _post_audit_vetoes(v, cfg)
+        return False, f"swap_target_{target_verdict}"
+    return False, f"unknown_action:{action}"
+
+
+def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
+    """Split verdicts into (eligible, ineligible) under the contract.
+
+    regen_time (optional): legs kicking off at or before it are excluded
+    from every slip, including Overnight. exclude_event_ids: legs dropped
+    from every slip (e.g. the ARNETT_ID guard in the report driver).
+    Returns (eligible, ineligible) where ineligible is a list of
+    (verdict, reason) pairs.
+    """
+    regen = _parse_time(regen_time)
+    excluded = set(exclude_event_ids or ())
+    eligible, ineligible = [], []
+    for v in verdicts:
+        if v.get("eventId") in excluded:
+            ineligible.append((v, "excluded_event_id"))
+            continue
+        if regen is not None and kickoff_dt(v) <= regen:
+            ineligible.append((v, "kicked_off"))
+            continue
+        ok, reason = eligibility(v, cfg)
+        (eligible if ok else ineligible).append(
+            v if ok else (v, reason))
+    return eligible, ineligible
+
+
+def compute_pools(eligible, cfg):
+    """The four 20,000-odds pools, ranked among eligible legs only.
+
+    Early-pass legs are excluded: they belong to the Overnight slip.
+    Returns {pool_name: [legs]} in config pools order.
+    """
+    pool_defs = ((cfg.get("global") or {}).get("pools") or {})
+    main_pool = [v for v in eligible if not v.get("early_pass_done")]
+    pools = {}
+    for name, spec in pool_defs.items():
+        if not isinstance(spec, dict):
+            continue  # documentation keys such as "note"
+        ranked = RANKERS[spec["rank_key"]](main_pool)
+        pools[name] = ranked[:spec["n"]]
+    return pools
+
+
+def pool_lists(eligible, cfg):
+    """Pool eventIds ({pool_name: [eventId, ...]}) for the regen driver.
+
+    The regen driver writes these into the regen verdicts file after the
+    verifier step so the report dashboard's Strongest 5 table resolves.
+    """
+    return {name: [v["eventId"] for v in legs]
+            for name, legs in compute_pools(eligible, cfg).items()}
+
+
+# ------------------------------------------------------------ slip builds
+
+def _one_leg_per_fixture(legs):
+    seen, out = set(), []
+    for v in legs:
+        if v["eventId"] in seen:
+            continue
+        seen.add(v["eventId"])
+        out.append(v)
+    return out
+
+
+def _dedup_key(v):
+    return (v["eventId"], v.get("market") or "")
+
+
+def _nest_cap_of(cfg):
+    """The nesting ceiling: the most slips one fixture may appear in.
+
+    Read from config global.nesting.max_slips_per_leg (default 5). A
+    leg whose fixture is already in that many slips is skipped by the
+    build taking it, and the next eligible leg is taken instead (see
+    _apply_nest_cap)."""
+    nesting = ((cfg.get("global") or {}).get("nesting") or {})
+    cap = nesting.get("max_slips_per_leg", 5)
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap <= 0:
+        return 5
+    return cap
+
+
+def _apply_nest_cap(ranked, counts, cap):
+    """Drop legs whose fixture is already in ``cap`` slips.
+
+    ``ranked`` is the build's ranked candidate list (already
+    one-leg-per-fixture); ``counts`` maps eventId -> slips built so far
+    containing it. Returns (kept, n_skipped). The cap is per fixture
+    ACROSS slips, never within one slip (a fixture appears at most once
+    per slip already); a skipped leg is never removed from the board,
+    only from this slip's take, and the build takes the next eligible
+    leg instead — or books short when the pool exhausts. ``counts``
+    must be the counts BEFORE this slip is built (build_slips updates
+    them in _record, after each slip)."""
+    kept, skipped = [], 0
+    for v in ranked:
+        if counts.get(v["eventId"], 0) >= cap:
+            skipped += 1
+        else:
+            kept.append(v)
+    return kept, skipped
+
+
+def _nest_cap_note(n_skipped, cap):
+    """The shared shortfall-note line when the cap skipped legs."""
+    return (f"nesting cap: {n_skipped} leg(s) already in {cap} slip(s) "
+            f"skipped; took the next eligible leg(s) instead")
+
+
+def _filtered_pool(cat, eligible, cfg):
+    """The shared pool filter for top_n and accumulate: pool split,
+    family, low-variance, Over 1.5-only, story agreement, thin-data
+    exclusion — in exactly the order _build_top_n always applied them.
+    Eligibility itself is unchanged; only the take rule differs."""
+    build = cat["build"]
+    if build["pool"] == "eligible_early":
+        pool = [v for v in eligible if v.get("early_pass_done")]
+    else:
+        # Main-run pools exclude early-pass legs: they belong to the
+        # Overnight slip (as before).
+        pool = [v for v in eligible if not v.get("early_pass_done")]
+    # 5 Dec 2026 value fix (D-b B2): defence in depth — eligibility()
+    # already vetoes cut-family / H1 Over 0.5 legs, so no such leg
+    # can reach a pool; drop any that does anyway (e.g. a caller that
+    # passed a pre-built list instead of eligible_legs() output). No
+    # cut-family pool is built (none exists after corners-in — Corners
+    # 10 stays, D-f).
+    pool = [v for v in pool if whitelist_check(v, cfg)[0]]
+    if build.get("family"):
+        pool = [v for v in pool if in_family(v, build["family"], cfg)]
+    # NE31: the low_variance pool filter is gone with is_low_variance
+    # (rule-19 odds ceiling + 65% bar removed). Family filters above
+    # still apply; nothing here filters on odds or probability.
+    if build.get("over_1_5_only"):
+        pool = [v for v in pool if is_over_1_5(v, cfg)]
+    if build.get("require_agree"):
+        pool = [v for v in pool
+                if ((v.get("goal_verifier") or {}).get("agreement") or {}
+                    ).get("agree") is True]
+    if build.get("exclude_thin_data"):
+        pool = [v for v in pool if not v.get("thin_data")]
+    return pool
+
+
+def _build_top_n(cat, eligible, cfg, nest_counts=None, nest_cap=5):
+    build = cat["build"]
+    pool = _filtered_pool(cat, eligible, cfg)
+    ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
+    # Nesting cap (3 Dec 2026): a leg already in nest_cap slips is
+    # skipped here and the next eligible leg takes its slot.
+    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
+    legs = ranked[:build["n"]]
+    qualified = len(pool)
+    shortfall = None
+    if build.get("quota") and len(legs) < build["n"]:
+        shortfall = (f"books short: {len(legs)} of {build['n']} — only "
+                     f"{qualified} eligible leg(s) in the pool; "
+                     f"supported-only wins, never pads with a weak leg")
+    elif not legs:
+        shortfall = ("empty: no eligible leg in the pool"
+                     + (" (early fixtures kicked off)" if build["pool"] ==
+                        "eligible_early" else ""))
+    notes = []
+    if n_skipped:
+        notes.append(_nest_cap_note(n_skipped, nest_cap))
+    return legs, qualified, shortfall, notes
+
+
+def _accumulate_take(ranked, target, cap, ceiling=None):
+    """The NE24 take rule, shared by the selected-legs and totals-line
+    accumulate builds: keep adding in rank order while the running
+    product is below target; stop at the first product >= target, at
+    the cap, or when the pool exhausts. With a ceiling (e.g. 3.50 for
+    three_odds): stop BEFORE any leg that would push the running
+    product to >= ceiling — that leg is not taken, and the slip books
+    with the honest product below the ceiling rather than overshooting
+    it. Returns (legs, product,
+    ceiling_stopped, ceiling_next_prod): ceiling_stopped is True when
+    the ceiling blocked the next leg, and ceiling_next_prod is the
+    product that leg would have produced."""
+    legs, prod = [], 1.0
+    ceiling_stopped, ceiling_next = False, None
+    for v in ranked:
+        if len(legs) >= cap:
+            break
+        nxt = prod * float(v["odds"])
+        if ceiling is not None and nxt >= ceiling:
+            ceiling_stopped, ceiling_next = True, nxt
+            break
+        legs.append(v)
+        prod = nxt
+        if prod >= target:
+            break
+    return legs, prod, ceiling_stopped, ceiling_next
+
+
+def _accumulate_shortfall(legs, prod, target, cap, qualified, empty_text,
+                          ceiling=None, ceiling_stopped=False,
+                          ceiling_next=None):
+    """The honest shortfall text for an accumulate build: an empty pool,
+    or the target not reached (cap-bound vs pool-exhausted vs
+    ceiling-blocked). None when the target was reached."""
+    if not legs:
+        return empty_text
+    if prod < target:
+        if ceiling_stopped:
+            return (f"target not reached: combined odds {prod:.2f} < "
+                    f"{target} — stopped by the {ceiling:.2f} ceiling: "
+                    f"the next leg would take combined odds to "
+                    f"{ceiling_next:.2f}; books short and reports it")
+        if len(legs) >= cap:
+            why = f"after {len(legs)} leg(s) (cap {cap})"
+        else:
+            why = (f"after {len(legs)} leg(s) — the eligible pool is "
+                   f"exhausted (only {qualified} leg(s) in it)")
+        return (f"target not reached: combined odds {prod:.2f} < "
+                f"{target} {why}; books short and reports it")
+    return None
+
+
+def _build_accumulate(cat, eligible, cfg, nest_counts=None, nest_cap=5):
+    """Accumulate filtered-pool legs in rank_key order until the
+    running product first reaches or exceeds the config target. The
+    pool filters are exactly _build_top_n's — only the take rule
+    changes: keep adding while the product is below target and stop at
+    the first product >= target. If the pool exhausts first the slip
+    books short with the honest total, even a 1-leg slip; never pads.
+    Max legs is the config cap (global ceiling). A config ceiling stops
+    the take before any leg that would push the product to >= the
+    ceiling. NOTE: no live category uses this builder today — Tier 1
+    three_odds routes to _build_tier1_calibrated_pool, and from the
+    4 Dec 2026 plan as decided (C2/C5: target 2.50, ceiling 3.50,
+    rank by calibrated probability, joint floor 25% on prod(p_model),
+    5th leg only if p_model >= 75%); the NE24 2.80 target named here
+    before is superseded."""
+    build = cat["build"]
+    target, cap = build["target"], build["cap"]
+    ceiling = build.get("ceiling")
+    pool = _filtered_pool(cat, eligible, cfg)
+    ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
+    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
+    legs, prod, stopped, nxt = _accumulate_take(ranked, target, cap, ceiling)
+    qualified = len(pool)
+    shortfall = _accumulate_shortfall(
+        legs, prod, target, cap, qualified,
+        "empty: no eligible leg in the pool",
+        ceiling=ceiling, ceiling_stopped=stopped, ceiling_next=nxt)
+    notes = []
+    if n_skipped:
+        notes.append(_nest_cap_note(n_skipped, nest_cap))
+    return legs, qualified, shortfall, notes
+
+
+def _num(value):
+    """A JSON number as a float, else None (bools are never numbers)."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _best_line_of(v):
+    """The verdict's evaluated totals best line, validated fail-closed.
+
+    Returns (line, None) when evaluated_families.totals.best_line is a
+    well-formed line dict, else (None, reason). Well-formed means the
+    market/outcome/odds/specifier/raw_prob/combined_score/market_id/
+    confidence fields are present with the right types (specifier must
+    be present — None is a failure; an empty string is valid only for a
+    line-free market, and Over/Under always carries one; market_id must
+    be non-empty, or the leg could never be booked or validated). Any
+    malformed, missing, or absent totals line is ineligible, never
+    guessed — which is also how fixtures from analysis batches whose
+    producers do not emit best_line (batches 1-3 have no surviving
+    builder) are treated. Optional numeric fields (implied_prob,
+    value_edge, raw_edge) and score_breakdown are carried through only
+    when well-formed."""
+    fams = v.get("evaluated_families")
+    if not isinstance(fams, dict):
+        return None, "no evaluated_families"
+    totals = fams.get("totals")
+    if not isinstance(totals, dict):
+        return None, "no totals family"
+    line = totals.get("best_line")
+    if not isinstance(line, dict):
+        return None, "no totals best_line recorded"
+    market = line.get("market")
+    outcome = line.get("outcome")
+    specifier = line.get("specifier")
+    if not isinstance(market, str) or not market.strip():
+        return None, "best_line market missing"
+    if not isinstance(outcome, str) or not outcome.strip():
+        return None, "best_line outcome missing"
+    if not isinstance(specifier, str):
+        return None, "best_line specifier missing (must be present)"
+    market_id = line.get("market_id")
+    if market_id is None or str(market_id).strip() == "":
+        return None, "best_line market_id missing"
+    odds = _num(line.get("odds"))
+    raw_prob = _num(line.get("raw_prob"))
+    combined = _num(line.get("combined_score"))
+    confidence = _num(line.get("confidence"))
+    if odds is None or odds <= 1.0:
+        return None, "best_line odds missing or <= 1.0"
+    if raw_prob is None:
+        return None, "best_line raw_prob missing"
+    if combined is None:
+        return None, "best_line combined_score missing"
+    if confidence is None:
+        return None, "best_line confidence missing"
+    clean = {
+        "market": market, "market_id": str(market_id),
+        "specifier": specifier, "outcome": outcome,
+        "odds": odds, "raw_prob": raw_prob,
+        "combined_score": combined, "confidence": confidence,
+    }
+    for key in ("implied_prob", "value_edge", "raw_edge"):
+        num = _num(line.get(key))
+        if num is not None:
+            clean[key] = num
+    sb = line.get("score_breakdown")
+    if isinstance(sb, dict):
+        clean["score_breakdown"] = sb
+    return clean, None
+
+
+def _synthetic_leg(v, line):
+    """A verdict-shaped leg for a totals best line (NE25).
+
+    The leg is NOT the verdict's selection: its market fields come from
+    the line, its numbers are the line's, and it carries markers saying
+    so (sourced_from, evaluated_not_selected, h2h_check,
+    story_agree_on_line). It deliberately carries NO goal_verifier
+    block: that block describes the SELECTED pick, not the line. The
+    booking driver binds on bookAs (which describes the line), the
+    validator checks the leg against the recorded best_line (the R26 /
+    R19 best-line exception), and the verifier's _update_slip_leg
+    skips legs carrying the sourced_from marker, so a swap on the
+    selected pick never rewrites the line. The source verdict's track
+    flag (if any) is copied so the shadow guard keeps judging the leg
+    by its fixture's track."""
+    leg = {
+        "eventId": v["eventId"],
+        "home": v.get("home"), "away": v.get("away"),
+        "league": v.get("league"), "level": v.get("level"),
+        "kickoff_wat": v.get("kickoff_wat"),
+        "verdict": "SELECTION",
+        "market": line["market"], "market_id": line["market_id"],
+        "specifier": line["specifier"], "outcome": line["outcome"],
+        "odds": line["odds"], "raw_prob": line["raw_prob"],
+        "combined_score": line["combined_score"],
+        "confidence": line["confidence"],
+        "value_edge": line.get("value_edge"),
+        "score_breakdown": line.get("score_breakdown"),
+        "thin_data": False,
+        "early_pass_done": bool(v.get("early_pass_done")),
+        "pivoted": False, "original_under_market": None,
+        "bookAs": {"market_name": line["market"],
+                   "specifier": line["specifier"],
+                   "selection_desc": line["outcome"],
+                   "market_id": line["market_id"]},
+        "sourced_from": "totals_best_line",
+        "evaluated_not_selected": True,
+        "h2h_check": "unavailable",
+        "story_agree_on_line": True,
+    }
+    if line.get("implied_prob") is not None:
+        leg["implied_prob"] = line["implied_prob"]
+    if line.get("raw_edge") is not None:
+        leg["raw_edge"] = line["raw_edge"]
+    if v.get("track") is not None:
+        leg["track"] = v["track"]
+    return leg
+
+
+def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
+                            exclude_event_ids=None, nest_counts=None,
+                            nest_cap=5):
+    """NE25: build three_odds from the WHOLE day's fixtures — every
+    fixture whose evaluated totals line is Over 1.5 — instead of only
+    from the board's selected legs.
+
+    The pool is every SELECTION verdict whose evaluated totals best
+    line (evaluated_families.totals.best_line, emitted by the analysis
+    stage) IS Over/Under Over 1.5, the fixture is not thin_data, the
+    story engine's pick is that same Over 1.5 line (picks_agree on the
+    line, not on the selected pick — a fixture whose story pick is a
+    different market does NOT qualify even if its totals line is Over
+    1.5), and the line's raw probability is >= the rule-19 floor (the
+    validator's R19 requires it on every non-pivot slip leg). Main-run
+    fixtures only (early-pass legs belong to Overnight); kicked-off and
+    excluded fixtures are out, as in eligible_legs. The line has no
+    evidence-audit verdict — the Goal Verifier audits the selected pick
+    only — so the pool does NOT require the selected pick to be
+    slip-eligible (Q1+Q2): that would re-impose selected-only sourcing
+    through the back door. Line support is the engine's combined score
+    + story agreement + not-thin, a weaker standard than a selected
+    leg's Q1+Q2, and the leg says so (h2h_check unavailable: no H2H
+    Over 1.5 rate exists in the archive). Qualifying lines rank by the
+    LINE's combined score (desc), then raw probability — the same
+    _rank_combined order — and accumulate per NE24 (first-reach the
+    target, book short on exhaustion, cap 40).
+
+    Returns (legs, qualified, shortfall, notes): qualified is the pool
+    size; notes carry the exclusion counts so a thin pool is explained,
+    not silent."""
+    build = cat["build"]
+    target, cap = build["target"], build["cap"]
+    # NE31: the line's 65% raw-probability bar is gone (it was read from
+    # global.low_variance.min_raw_prob). A qualifying Over 1.5 line is
+    # admitted at whatever probability the data gives it.
+    regen = _parse_time(regen_time)
+    excluded = set(exclude_event_ids or ())
+    require_agree = build.get("require_agree", True)
+    exclude_thin = build.get("exclude_thin_data", True)
+    pool, reasons = [], {}
+    for v in verdicts:
+        if v.get("eventId") in excluded:
+            reasons["excluded_event_id"] = reasons.get(
+                "excluded_event_id", 0) + 1
+            continue
+        if regen is not None and kickoff_dt(v) <= regen:
+            reasons["kicked_off"] = reasons.get("kicked_off", 0) + 1
+            continue
+        if v.get("verdict") != "SELECTION":
+            reasons["not_selection"] = reasons.get("not_selection", 0) + 1
+            continue
+        if v.get("early_pass_done"):
+            reasons["early_pass"] = reasons.get("early_pass", 0) + 1
+            continue
+        if exclude_thin and v.get("thin_data"):
+            reasons["thin_data"] = reasons.get("thin_data", 0) + 1
+            continue
+        line, why = _best_line_of(v)
+        if line is None:
+            reasons[f"best_line:{why}"] = reasons.get(
+                f"best_line:{why}", 0) + 1
+            continue
+        if not is_over_1_5(line, cfg):
+            reasons["best_line_not_over_1_5"] = reasons.get(
+                "best_line_not_over_1_5", 0) + 1
+            continue
+        # NE31: no raw-probability bar on the line (was line_raw_below_65).
+        if require_agree:
+            story_pick = ((v.get("goal_verifier") or {}).get("agreement")
+                          or {}).get("story_pick")
+            agree, _unmapped = picks_agree(line, story_pick)
+            if not agree:
+                reasons["story_disagrees_on_line"] = reasons.get(
+                    "story_disagrees_on_line", 0) + 1
+                continue
+        pool.append(_synthetic_leg(v, line))
+    ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
+    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
+    legs, prod, stopped, nxt = _accumulate_take(
+        ranked, target, cap, build.get("ceiling"))
+    qualified = len(pool)
+    shortfall = _accumulate_shortfall(
+        legs, prod, target, cap, qualified,
+        "empty: no evaluated Over 1.5 line in the pool",
+        ceiling=build.get("ceiling"), ceiling_stopped=stopped,
+        ceiling_next=nxt)
+    notes = []
+    if reasons:
+        notes.append("three_odds pool exclusions: " + ", ".join(
+            f"{k}={n}" for k, n in sorted(reasons.items())))
+    if n_skipped:
+        notes.append(_nest_cap_note(n_skipped, nest_cap))
+    if legs:
+        notes.append(
+            f"three_odds sourced from evaluated totals best lines "
+            f"(NE25): {len(legs)} leg(s), combined odds {prod:.2f}; "
+            f"line support is engine score + story agreement + "
+            f"not-thin (no evidence audit on the line; H2H check "
+            f"unavailable)")
+    return legs, qualified, shortfall, notes
+
+
+# ------------------------------------------------- Tier 1 calibrated pool
+# 4 Dec 2026 (Peter-approved plan, C2/C5 decision 4 Dec 2026 ~11:28 WAT):
+# the three_odds slip (Tier 1) sources from the calibrated pool — every
+# main-run fixture rated by tier1_ratings.rate_fixture (Dixon-Coles
+# attack x defence lambda, separate home/away ratings, time-decayed,
+# shrunk to the league mean; home term +0.2/-0.2; rho correction;
+# book-implied lambda as cross-check only), gated by the §2.1/§2.2
+# support test and ranked c_hat-first. It replaces the 3 Dec 2026 W
+# pool (_build_over25_edge_pool, retired — see below) and the NE25
+# totals-best-line pool. The W pool ranked by the Over 2.5 edge and
+# booked as FT Over 1.5; the calibrated pool ranks by c_hat — the
+# band-discounted calibrated P(Over 1.5) — with the Over 2.5 price as
+# a band gate only (Tier A < 1.50, Tier B 1.50-1.69, Tier C 1.70-2.10),
+# and books as FT Over 1.5 at the live book odds.
+#
+# RETIRED: _build_over25_edge_pool and _synthetic_over25_leg were
+# removed in this change (4 Dec 2026, C2/C5). They are NOT kept as a
+# fallback: the W pool is superseded by decision, and keeping it would
+# let a stale config silently rebuild the old slip. The generic
+# helpers _events_by_id and ft_over_1_5_odds are retained (the
+# inventory lookup is still needed by the calibrated pool's rating
+# step, via tier1_ratings). _parse_over_line and the _OVER25_RE /
+# _OVER15_RE patterns were removed with the W pool — totals-reason
+# parsing now lives in tier1_ratings.parse_over_line, which the
+# compiler reuses rather than re-implementing. The only reason regex
+# kept here is the 1 Dec adapter (list-format verdicts, whose totals
+# reason has no P/imp pattern).
+#
+# The pool, gates, ranking and accumulation mirror the §5 validation
+# reference (validation/backtest.py widened_gates + rate_day and
+# validation/candidates.py accumulate_cand) exactly, so the staging
+# compiler reproduces the C2/C5 candidate slips on 1-4 Dec. The gates
+# the reference did NOT compute — competition exclusion, relegation
+# six-pointer exclusion, kickoff gate, dead-rubber line-up demotion —
+# are implemented here and verified non-binding on 1-4 Dec by the
+# reproduction test (compiler/test_tier1_compiler.py); a binding gate
+# is a reported deviation, never a silent fix. The strict-tier clause
+# (§2.2c: an unmeasured league needs Tier A + strong xG) is an
+# explicit default-OFF flag — the reference does not enforce it, and
+# enforcing it changes the slips (see REPORT.md, open decision #1).
+
+_TIER1_BOOKING_BUFFER_MIN = 10  # plan §2.1: kickoff must clear regen + 10 min
+_OVER25_SIMPLE_RE = re.compile(r"Over 2\.5 @([\d.]+)")
+
+
+def _events_by_id(events):
+    """The events inventory as {eventId: event}.
+
+    ``events`` is the loaded events.json list, a path to it, a dict
+    with an "events" key, or None (no inventory supplied). Returns {}
+    when no inventory is supplied. The builder never reads events.json
+    itself — the caller passes the inventory in."""
+    if events is None:
+        return {}
+    if isinstance(events, str):
+        with open(events, encoding="utf-8") as f:
+            events = json.load(f)
+    if isinstance(events, dict):
+        events = events.get("events") or []
+    return {e["eventId"]: e for e in events
+            if isinstance(e, dict) and e.get("eventId")}
+
+
+def ft_over_1_5_odds(event):
+    """The live full-time Over 1.5 price for one event (strict lookup).
+
+    Market id "18" (Over/Under) only, outcome "Over 1.5" only — team
+    totals (id 19) and half totals are not the FT total. Returns the
+    odds as a float, or None when the book does not offer FT Over 1.5
+    on the fixture."""
+    if not isinstance(event, dict):
+        return None
+    for m in ((event.get("odds") or {}).get("markets") or []):
+        if m.get("id") == "18" and m.get("name") == "Over/Under" \
+                and "Over 1.5" in (m.get("outcomes") or {}):
+            return float(m["outcomes"]["Over 1.5"])
+    return None
+
+
+# ------------------------------------------------------- joint-rate printing
+# Shared §9.1 helper (plan §2.5 / §9.1): every slip prints the same three
+# numbers, labelled. Applied to Tier 1 now; the all-slips rollout is a
+# follow-on — other slips' legs do not yet carry the joint inputs, so
+# their joint fields come back None and only break_even is populated,
+# never invented.
+
+_TIER1_JOINT_PCT_KEY = {"c_hat": "c_hat", "p_model": "p_model_pct",
+                        "p_market": "p_market_pct"}
+
+
+def _tier1_joint_value(leg, key):
+    """One leg's joint-input value as a fraction (0..1).
+
+    Mirrors validation/candidates.py joint_value. Works on rated dicts
+    and on Tier 1 synthetic legs — both carry c_hat / p_model_pct /
+    p_market_pct as percents. Returns None when the leg lacks the
+    input, so a joint over such legs is None, never guessed."""
+    if key == "c_hat":
+        return (leg["c_hat"] / 100.0) if leg.get("c_hat") is not None else None
+    pct_key = _TIER1_JOINT_PCT_KEY.get(key)
+    if pct_key is None:
+        return None
+    return (leg[pct_key] / 100.0
+            if leg.get(pct_key) is not None else None)
+
+
+def slip_joint_rates(legs, joint_input=None):
+    """The three numbers every slip prints (§2.5 / §9.1), labelled.
+
+    legs: leg dicts with "odds" and, where the leg carries them,
+    "c_hat" / "p_model_pct" / "p_market_pct" (percents). Returns:
+      joint_hit_rate: product of the joint_input values over the legs
+        (None when joint_input is None or any leg lacks it);
+      joint_c_hat: product of c_hat over the legs (None when any leg
+        lacks c_hat) — the comparison figure on a Tier 1 slip;
+      market_implied_joint: product of the margin-removed implied
+        probabilities (p_market_pct) over the legs (None when any leg
+        lacks it);
+      break_even: 1 / combined odds (None when there are no legs);
+      joint_input: the input name used (None when not computed).
+    Legs from different matches are treated as independent (Karlis &
+    Ntzoufras 2003). Tier 1's joint input is p_model (the C2/C5
+    decision) — the joint hit rate is prod(p_model), NOT prod(c_hat)."""
+    out = {"joint_input": joint_input, "joint_hit_rate": None,
+           "joint_c_hat": None, "market_implied_joint": None,
+           "break_even": None}
+    if not legs:
+        return out
+    prod = 1.0
+    for leg in legs:
+        prod *= float(leg["odds"])
+    out["break_even"] = round(1.0 / prod, 4) if prod > 0 else None
+    if joint_input is not None:
+        jv = [_tier1_joint_value(leg, joint_input) for leg in legs]
+        if all(v is not None for v in jv):
+            joint = 1.0
+            for v in jv:
+                joint *= v
+            out["joint_hit_rate"] = round(joint, 4)
+    jv_ch = [_tier1_joint_value(leg, "c_hat") for leg in legs]
+    if all(v is not None for v in jv_ch):
+        joint_ch = 1.0
+        for v in jv_ch:
+            joint_ch *= v
+        out["joint_c_hat"] = round(joint_ch, 4)
+    jv_m = [_tier1_joint_value(leg, "p_market") for leg in legs]
+    if all(v is not None for v in jv_m):
+        mj = 1.0
+        for v in jv_m:
+            mj *= v
+        out["market_implied_joint"] = round(mj, 4)
+    return out
+
+
+def _tier1_normalize_verdict(v):
+    """Normalise a verdict's evaluated_families to the dict form
+    tier1_ratings.rate_fixture expects.
+
+    1 Dec verdicts carry a LIST (family "goals_totals"); later days
+    carry a dict. Mirrors validation/backtest.py
+    normalize_1dec_verdict. Returns (normalised_verdict,
+    was_list_format). Thin_data / early_pass_done keys do not exist on
+    1 Dec — .get() defaults them to False."""
+    ef = v.get("evaluated_families")
+    if isinstance(ef, list):
+        d = {}
+        for f in ef:
+            fam = f.get("family")
+            if fam == "goals_totals":
+                fam = "totals"
+            d[fam] = f
+        nv = dict(v)
+        nv["evaluated_families"] = d
+        return nv, True
+    return v, False
+
+
+# ------------------------------------------------- competition exclusion (§2.1.5)
+_COMPETITION_NAME_MARKERS = ("u19", "u20", "u21", "u23", "youth",
+                             "reserve", "reserves", "friendly",
+                             "friendlies")
+
+
+def _tier1_competition_excluded(league_name, league_table):
+    """The §2.1.5 competition exclusion for one league name.
+
+    Two sources, either excludes: (a) the B2 league table's
+    board_leagues row for this league name, when its status is
+    "excluded_competition" (the table classified the 4 Dec board's
+    league names; a name it covers stays excluded on any day); (b) a
+    name-pattern match on youth / reserve / U21 / U23 / friendly
+    markers (the fallback for league names the table does not cover).
+    Women's senior leagues are NOT excluded by name alone — only the
+    youth / friendly markers above exclude. Returns
+    (excluded, reason)."""
+    name = league_name or ""
+    bl = None
+    if isinstance(league_table, dict):
+        board = league_table.get("board_leagues") or {}
+        if isinstance(board, dict):
+            bl = board.get(name)
+        elif isinstance(board, list):
+            # B2 table shape: board_leagues is a LIST of row dicts
+            # with a "league" key (94 rows on the 4 Dec board), not a
+            # dict keyed by name.
+            for row in board:
+                if isinstance(row, dict) and row.get("league") == name:
+                    bl = row
+                    break
+    if isinstance(bl, dict) and bl.get("status") == "excluded_competition":
+        return True, "excluded_competition:%s" % (
+            bl.get("reason") or "B2 table")
+    low = name.lower()
+    for marker in _COMPETITION_NAME_MARKERS:
+        if marker in low:
+            return True, "excluded_competition:name:%s" % marker
+    return False, ""
+
+
+def _tier1_synthetic_leg(v, r):
+    """A verdict-shaped leg for a Tier 1 calibrated-pool fixture.
+
+    The leg is NOT the verdict's selection: it books full-time
+    Over 1.5 at the LIVE book odds (ft_over15_odds from the events
+    inventory, via tier1_ratings), on a fixture that passed the §2.1 /
+    §2.2 support test. Markers say so
+    (sourced_from="tier1_calibrated_pool", evaluated_not_selected=True,
+    h2h_check="unavailable"); it carries NO goal_verifier block (that
+    block describes the selected pick, not the line). The leg's printed
+    confidence is c_hat — the band-discounted calibrated P(Over 1.5) —
+    never the raw model P (raw_prob carries the undiscounted p_model
+    for reference); confidence_basis says so. value_edge is the model
+    edge (p_model − p_market, percent points). The Dixon-Coles
+    lambdas, combined-xG band, market band, disagreement flag and
+    league status ride on the leg top-level for B8 scoring. The
+    booking driver binds on bookAs (which describes the line)."""
+    totals = (v.get("evaluated_families") or {}).get("totals") or {}
+    p_model = r.get("p_model_pct")
+    p_market = r.get("p_market_pct")
+    leg = {
+        "eventId": r["eventId"],
+        "home": r.get("home"), "away": r.get("away"),
+        "league": r.get("league"), "level": v.get("level"),
+        "kickoff_wat": v.get("kickoff_wat"),
+        "verdict": "SELECTION",
+        "market": "Over/Under", "market_id": "18",
+        "specifier": "total=1.5", "outcome": "Over 1.5",
+        "odds": r.get("ft_over15_odds"),
+        "raw_prob": p_model,
+        "combined_score": totals.get("combined_score"),
+        "confidence": r.get("c_hat"),
+        "confidence_basis": "calibrated_p_over15",
+        "implied_prob": p_market,
+        "value_edge": (round(p_model - p_market, 1)
+                       if p_model is not None and p_market is not None
+                       else None),
+        "score_breakdown": {
+            "c_hat": r.get("c_hat"),
+            "p_model_pct": p_model,
+            "p_market_pct": p_market,
+            "band_gap": r.get("band_gap"),
+            "band_label": r.get("band_label"),
+            "lam_h": r.get("lam_h"), "lam_a": r.get("lam_a"),
+            "lam_book": r.get("lam_book"),
+            "combined_xg": r.get("combined_xg"),
+            "xg_band": r.get("xg_band"),
+            "xg_source": r.get("xg_source"),
+            "market_band": r.get("market_band"),
+            "over25_odds": r.get("over25_odds"),
+            "disagree": r.get("disagree"),
+            "disagree_pts": r.get("disagree_pts"),
+            "shape_pass": r.get("shape_pass"),
+            "league_status": r.get("league_status"),
+            "league_over15_prior": r.get("league_over15_prior"),
+            "value_edge_basis": "p_model - p_market (percent points)",
+        },
+        "c_hat": r.get("c_hat"),
+        "p_model_pct": p_model,
+        "p_market_pct": p_market,
+        "lam_h": r.get("lam_h"), "lam_a": r.get("lam_a"),
+        "combined_xg": r.get("combined_xg"),
+        "xg_band": r.get("xg_band"),
+        "market_band": r.get("market_band"),
+        "over25_odds": r.get("over25_odds"),
+        "disagree": r.get("disagree"),
+        "shape_pass": r.get("shape_pass"),
+        "league_status": r.get("league_status"),
+        "thin_data": False,
+        "early_pass_done": bool(v.get("early_pass_done")),
+        "pivoted": False, "original_under_market": None,
+        "bookAs": {"market_name": "Over/Under",
+                   "specifier": "total=1.5",
+                   "selection_desc": "Over 1.5",
+                   "market_id": "18"},
+        "sourced_from": "tier1_calibrated_pool",
+        "evaluated_not_selected": True,
+        "h2h_check": "unavailable",
+    }
+    if v.get("track") is not None:
+        leg["track"] = v["track"]
+    return leg
+
+
+def _tier1_gates(r, build, thin, early, stakes_label, league_table,
+                 enforce_strict_tier=False):
+    """The Tier 1 pool gates on one rated fixture (plan §2.1 + §2.2,
+    C2/C5 decision). r is a tier1_ratings.rate_fixture dict. Returns
+    (passes, reason). The order mirrors the §5 reference gates
+    (backtest.widened_gates) with the specified gates added after
+    them, so a reference-gate failure keeps the reference reason:
+    thin_data, early_pass, band (C admitted only to band_cap when
+    admit_band_c, else all C out), xg_reject, league_below_floor,
+    shape_fail, over15_unpriced (FT Over 1.5 unpriced in the
+    inventory — plan §2.1.3 priced-inventory gate; a leg with no live
+    Over 1.5 price cannot be booked, so it never reaches the pool) —
+    then competition exclusion, six-pointer exclusion,
+    dead-rubber line-up demotion, and the strict-tier clause.
+
+    The dead-rubber line-up check DEMOTES, it does not exclude (B5:
+    an unavailable line-up check does not exclude the leg — it ranks
+    below all line-up-confirmed legs). The demotion is recorded on the
+    rated dict (r["dead_rubber_demoted"]) and applied by the caller
+    when it partitions the ranked pool; a dead rubber WITH confirmed
+    line-ups is not demoted. stakes_label None (no stakes labels
+    supplied) fails open: unknown labels never exclude.
+
+    The strict-tier clause (§2.2c: an unmeasured league needs Tier A +
+    strong xG) is default-OFF — the §5 reference does not enforce it,
+    and enforcing it changes the slips (open decision #1, REPORT.md).
+    It is a gate, not a demotion, when switched on."""
+    if thin:
+        return False, "thin_data"
+    if early:
+        return False, "early_pass"
+    band_cap = build.get("band_cap", 2.10)
+    admit_c = build.get("admit_band_c", True)
+    if r["market_band"] == "C":
+        if not admit_c:
+            return False, "market_band_C"
+        o25 = r.get("over25_odds")
+        if o25 is None or o25 > band_cap:
+            return False, "band_C_above_2.10"
+    if r["xg_band"] == "reject":
+        return False, "xg_reject"
+    if r["league_status"] == "excluded_below_floor":
+        return False, "league_below_floor"
+    if not r["shape_pass"]:
+        return False, "shape_fail"
+    if r.get("ft_over15_odds") is None:
+        return False, "over15_unpriced"
+    comp_excl, comp_why = _tier1_competition_excluded(
+        r.get("league"), league_table)
+    if comp_excl:
+        return False, comp_why
+    label = (stakes_label or {}).get("label")
+    if label == "six-pointer":
+        return False, "six_pointer"
+    if label == "dead-rubber":
+        lineup = (stakes_label or {}).get("lineup_check") or {}
+        if lineup.get("status") != "confirmed":
+            r["dead_rubber_demoted"] = True
+    if enforce_strict_tier and \
+            r.get("league_status") == "no_rate_strict_tier":
+        # "no_rate_strict_tier" IS the unmeasured status: league_lookup
+        # returns it when no division code and no board-league row carry
+        # a sourced multi-season rate (the B2 table has no "unmeasured"
+        # status string — an earlier draft compared against that literal
+        # and never fired; fixed 4 Dec 2026, see REPORT.md).
+        if not (r["market_band"] == "A" and r["xg_band"] == "strong"):
+            return False, "strict_tier_unmeasured"
+    return True, "pass"
+
+
+def _tier1_rank_pool(pool):
+    """Rank a gate-passing pool: c_hat-first via tier1_ratings.rank_pool,
+    with the dead-rubber demotion partition (demoted legs — dead
+    rubbers without confirmed line-ups — below all other legs,
+    preserving rank_pool order within each group). No-op when no leg
+    is demoted. Shared by _tier1_rate_board and by callers that
+    re-filter an already-rated board (variants, tests)."""
+    ranked = _TIER1_RATINGS.rank_pool(
+        [r for r in pool if r.get("c_hat") is not None])
+    if any(r.get("dead_rubber_demoted") for r in ranked):
+        ranked = ([r for r in ranked
+                   if not r.get("dead_rubber_demoted")]
+                  + [r for r in ranked if r.get("dead_rubber_demoted")])
+    return ranked
+
+
+def _tier1_rate_board(verdicts, events, enrichment, league_table,
+                      stakes_labels, build, regen_time=None,
+                      exclude_event_ids=None, enforce_strict_tier=False):
+    """Rate every verdict for Tier 1 and apply the pool gates.
+
+    verdicts: the day's verdict dicts (any format — 1 Dec list-format
+    verdicts are normalised here). events: the events inventory
+    (list, path, dict, or None). enrichment: the enrichment dict
+    keyed by eventId (a path to it, a dict, or None). league_table:
+    the B2 table dict (a path to it, a dict, or None — None tries the
+    default path beside this module, then falls back to the global
+    prior / league mean inside tier1_ratings). stakes_labels: the
+    {eventId: label-dict} from tier1_stakes.label_board, or None (all
+    labels unknown — the stakes gates fail open, recorded in notes).
+    build: the category build config (band_cap, admit_band_c).
+    regen_time: the regen time for the kickoff gate (None disables
+    it — the reproduction test passes None, mirroring the §5
+    reference, which computed no kickoff gate).
+
+    Returns (rated, ranked_pool, reasons, notes, verdict_by_id):
+    rated is every fixture rate_fixture returned (with kickoff_wat /
+    thin_data / early_pass_done attached); ranked_pool is the
+    gate-passing pool in rank order (c_hat-first via
+    tier1_ratings.rank_pool, dead-rubber-demoted legs last);
+    reasons counts every exclusion by reason; verdict_by_id maps
+    eventId to the NORMALISED verdict (for the synthetic leg)."""
+    notes = []
+    reasons = {}
+    if _TIER1_RATINGS is None:
+        notes.append("tier1 modules unavailable — tier1_ratings.py / "
+                     "tier1_stakes.py not importable beside "
+                     "slip_builder.py; Tier 1 builds empty")
+        return [], [], {"tier1_modules_unavailable": 1}, notes, {}
+    if isinstance(enrichment, str):
+        with open(enrichment, encoding="utf-8") as f:
+            enrichment = json.load(f)
+    if not isinstance(enrichment, dict):
+        enrichment = {}
+    if isinstance(league_table, str):
+        with open(league_table, encoding="utf-8") as f:
+            league_table = json.load(f)
+    elif league_table is None:
+        if os.path.exists(DEFAULT_LEAGUE_TABLE_PATH):
+            with open(DEFAULT_LEAGUE_TABLE_PATH,
+                      encoding="utf-8") as f:
+                league_table = json.load(f)
+            notes.append("league table loaded from the default path "
+                         "beside slip_builder.py")
+        else:
+            league_table = None
+            notes.append("no league table supplied and no default at "
+                         "league_base_rates.json beside slip_builder.py "
+                         "— league priors fall back to the global prior "
+                         "/ league mean inside tier1_ratings")
+    if stakes_labels is None:
+        notes.append("no stakes labels supplied — six-pointer / "
+                     "dead-rubber gates fail open (every label unknown)")
+    regen = _parse_time(regen_time)
+    buffer_until = None
+    if regen is not None:
+        buffer_until = regen + timedelta(
+            minutes=_TIER1_BOOKING_BUFFER_MIN)
+    inventory = _events_by_id(events)
+    excluded = set(exclude_event_ids or ())
+    rated, ranked, verdict_by_id = [], [], {}
+    for v in verdicts:
+        eid = v.get("eventId")
+        if eid in excluded:
+            reasons["excluded_event_id"] = reasons.get(
+                "excluded_event_id", 0) + 1
+            continue
+        nv, was_list = _tier1_normalize_verdict(v)
+        verdict_by_id[eid] = nv
+        ev = inventory.get(eid)
+        if ev is None:
+            reasons["no_event_packet"] = reasons.get(
+                "no_event_packet", 0) + 1
+            continue
+        if buffer_until is not None and kickoff_dt(nv) <= buffer_until:
+            reasons["kicked_off"] = reasons.get("kicked_off", 0) + 1
+            continue
+        r = _TIER1_RATINGS.rate_fixture(
+            ev, nv, enrichment.get(eid), league_table)
+        r["kickoff_wat"] = nv.get("kickoff_wat")
+        r["thin_data"] = bool(nv.get("thin_data"))
+        r["early_pass_done"] = bool(nv.get("early_pass_done"))
+        if was_list:
+            # 1 Dec: the totals reason has no P/imp pattern, so the
+            # module's parser cannot set the market band — take it
+            # from the analysis-time Over 2.5 price in the reason
+            # (backtest.OVER25_RE_1DEC), labelled by source.
+            reason = ((nv.get("evaluated_families") or {}).get("totals")
+                      or {}).get("reason") or ""
+            m = _OVER25_SIMPLE_RE.search(reason)
+            if m:
+                o25 = float(m.group(1))
+                r["over25_odds"] = o25
+                r["market_band"] = ("A" if o25 < 1.50 else
+                                    "B" if o25 < 1.70 else "C")
+                r["band_source"] = "reason_over25_1dec"
+        rated.append(r)
+        ok, why = _tier1_gates(
+            r, build, r["thin_data"], r["early_pass_done"],
+            (stakes_labels or {}).get(eid), league_table,
+            enforce_strict_tier=enforce_strict_tier)
+        if not ok:
+            reasons[why] = reasons.get(why, 0) + 1
+            continue
+        ranked.append(r)
+    ranked = _tier1_rank_pool(ranked)
+    n_no_c_hat = sum(1 for r in rated if r.get("c_hat") is None)
+    if n_no_c_hat:
+        reasons["no_c_hat"] = n_no_c_hat
+    if any(r.get("dead_rubber_demoted") for r in ranked):
+        n_dem = sum(1 for r in ranked if r.get("dead_rubber_demoted"))
+        notes.append("dead-rubber demotion: %d leg(s) without confirmed "
+                     "line-ups ranked below all other legs" % n_dem)
+    if reasons:
+        notes.append("three_odds calibrated-pool exclusions: " + ", ".join(
+            f"{k}={n}" for k, n in sorted(reasons.items())))
+    return rated, ranked, reasons, notes, verdict_by_id
+
+
+def _tier1_accumulate(ranked, build):
+    """The Tier 1 accumulation (plan §2.4, C2/C5 decision) — a faithful
+    port of validation/candidates.py accumulate_cand, with parameters
+    from the category build config. ranked: rank_pool-ordered rated
+    dicts (ft_over15_odds is the booked price). 4 legs preferred
+    (stop at 4 once the product reaches the acceptable-landing floor:
+    min(2.80, target) — 2.80 for a 3.00 target, the target itself when
+    the target is lower, C4/C5); a 5th leg only to reach the target
+    and only if it passes the quality gate (fifth_key >= fifth_min);
+    never 6. Ceiling: if the next leg would push the product above
+    the ceiling, try later legs for one that fits (a leg landing
+    exactly on the ceiling IS taken — the reference uses >, not >=).
+    Book iff legs >= 3 AND product >= product_floor AND the joint
+    (product of the joint_input values) >= joint_floor. Returns a
+    dict: legs (rated dicts), product, book, joint, joint_c_hat,
+    market_joint, break_even, failed_tests (the book-test failures,
+    empty when the slip books), notes (accumulation decisions worth
+    recording, e.g. a 5th-leg stop).
+
+    5th-leg prefix rule (review critical #3, 4 Dec 2026): a 5th leg
+    is taken only if the current prefix fails the book test, or the
+    joint after taking it stays >= joint_floor — otherwise the
+    accumulation stops at the prefix and the decision is recorded in
+    the returned "notes". The plan (§2.4) says a 5th leg "may" be
+    taken, so stopping is inside the recipe's latitude; the 5th-leg
+    quality gate (fifth_key >= fifth_min) still applies. cap comes
+    from build["cap"] — the loop bound is the config cap, never a
+    hardcoded leg count. When no legs accumulate, product is None,
+    not 1.0 — the multiplicative identity is not a real product."""
+    target = build["target"]
+    ceiling = build.get("ceiling")
+    joint_key = build.get("joint_input", "p_model")
+    joint_floor = build.get("joint_floor", 0.25)
+    product_floor = build.get("product_floor", 2.00)
+    stop4_floor = min(2.80, target)
+    fifth_key = build.get("fifth_key", "p_model_pct")
+    fifth_min = build.get("fifth_min", 75.0)
+    cap = build["cap"]
+    legs, prod = [], 1.0
+    acc_notes = []
+    i = 0
+    while i < len(ranked) and len(legs) < cap:
+        if len(legs) >= 4 and prod >= stop4_floor:
+            break
+        cand = ranked[i]
+        i += 1
+        odds = cand.get("ft_over15_odds")
+        if not odds:
+            continue
+        if len(legs) == 4 and (cand.get(fifth_key) or 0) < fifth_min:
+            continue  # 5th leg needs the quality gate
+        if ceiling is not None and prod * odds > ceiling:
+            # try later legs for one that fits under the ceiling
+            fitted = None
+            for j in range(i, len(ranked)):
+                o2 = ranked[j].get("ft_over15_odds")
+                if o2 and prod * o2 <= ceiling and (
+                        len(legs) < 4
+                        or (ranked[j].get(fifth_key) or 0) >= fifth_min):
+                    fitted, i = ranked[j], j + 1
+                    break
+            if fitted is None:
+                break
+            cand, odds = fitted, fitted["ft_over15_odds"]
+        if len(legs) == 4:
+            # 5th-leg prefix check (review critical #3, 4 Dec 2026):
+            # take the 5th leg only if the 4-leg prefix fails the
+            # book test, or the joint after taking it stays >= the
+            # joint floor. Otherwise stop at the prefix — the 5th
+            # leg multiplies the joint ~0.78-0.81x and can un-book
+            # a bookable slip (2 Dec C5: prefix 2.17 / 32.0%
+            # booked, the 5th leg dropped the joint to 24.58%).
+            prefix_joint = None
+            _pj = [_tier1_joint_value(lg, joint_key) for lg in legs]
+            if all(v is not None for v in _pj):
+                prefix_joint = 1.0
+                for v in _pj:
+                    prefix_joint *= v
+            prefix_passes = (len(legs) >= 3 and prod >= product_floor
+                             and prefix_joint is not None
+                             and prefix_joint >= joint_floor)
+            cand_joint = _tier1_joint_value(cand, joint_key)
+            joint_after = (None if prefix_joint is None
+                           or cand_joint is None
+                           else prefix_joint * cand_joint)
+            if prefix_passes and joint_after is not None \
+                    and joint_after < joint_floor:
+                acc_notes.append(
+                    "stopped at %d legs: 5th leg %s would drop joint "
+                    "prod(%s) from %.1f%% to %.1f%%, below the %.0f%% "
+                    "floor (prefix %d legs @%.2f)"
+                    % (len(legs), cand.get("eventId"), joint_key,
+                       prefix_joint * 100.0, joint_after * 100.0,
+                       joint_floor * 100.0, len(legs), prod))
+                break
+        legs.append(cand)
+        prod *= odds
+        if prod >= target and len(legs) >= 4:
+            break
+        if prod >= target and len(legs) >= 3:
+            break
+    if not legs:
+        return {"legs": [], "product": None, "book": False,
+                "joint": None, "joint_c_hat": None,
+                "market_joint": None, "break_even": None,
+                "failed_tests": ["no legs accumulated"],
+                "notes": acc_notes}
+    jv = [_tier1_joint_value(leg, joint_key) for leg in legs]
+    joint = None
+    if all(v is not None for v in jv):
+        joint = 1.0
+        for v in jv:
+            joint *= v
+    jv_ch = [_tier1_joint_value(leg, "c_hat") for leg in legs]
+    joint_ch = None
+    if all(v is not None for v in jv_ch):
+        joint_ch = 1.0
+        for v in jv_ch:
+            joint_ch *= v
+    jv_m = [_tier1_joint_value(leg, "p_market") for leg in legs]
+    mj = None
+    if all(v is not None for v in jv_m):
+        mj = 1.0
+        for v in jv_m:
+            mj *= v
+    be = round(1.0 / prod, 4) if prod > 0 else None
+    failed = []
+    if len(legs) < 3:
+        failed.append("legs %d < 3" % len(legs))
+    if prod < product_floor:
+        failed.append("product %.2f < %.2f" % (prod, product_floor))
+    if joint is None:
+        failed.append("joint unavailable (a leg lacks %s)" % joint_key)
+    elif joint < joint_floor:
+        failed.append("joint %.1f%% < %.0f%%" % (
+            joint * 100.0, joint_floor * 100.0))
+    book = not failed
+    return {"legs": legs, "product": prod, "book": book,
+            "joint": (round(joint, 4) if joint is not None else None),
+            "joint_c_hat": (round(joint_ch, 4)
+                            if joint_ch is not None else None),
+            "market_joint": round(mj, 4) if mj is not None else None,
+            "break_even": be, "failed_tests": failed,
+            "notes": acc_notes}
+
+
+def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
+                                 enrichment=None, league_table=None,
+                                 stakes_labels=None,
+                                 stakes_parsed_path=None,
+                                 stakes_as_of=None, team_mapping=None,
+                                 regen_time=None,
+                                 exclude_event_ids=None,
+                                 nest_counts=None, nest_cap=5,
+                                 enforce_strict_tier=None):
+    """Build three_odds from the Tier 1 calibrated pool (plan §2,
+    C2/C5 decision 4 Dec 2026).
+
+    Pool: all main-run fixtures analysed today, kickoff after regen
+    time (+10-min booking buffer), FT Over 1.5 offered (market 18)
+    and priced, not thin-data, not youth/reserve/U21/U23/friendlies/
+    no-data competitions, not leagues with a multi-season Over 1.5
+    base rate below 70% (>= 200 matches), not relegation six-pointers.
+    Dead rubbers are eligible with confirmed line-ups (without them
+    they are demoted in ranking, not excluded). Supported = Over 2.5
+    price Tier A (< 1.50), Tier B (1.50-1.69) or Tier C (1.70-2.10)
+    AND combined expected goals >= 2.5 (strong >= 3.0) AND the league
+    prior passes. Rank by c_hat, c_hat-first with no band preference.
+    Accumulate to target 2.50, hard ceiling 3.50; 4 legs preferred, a
+    5th only to reach 2.50 and only if p_model >= 75%; never 6. Book
+    iff legs >= 3, product >= 2.00 and joint hit rate (prod p_model)
+    >= 25%; otherwise NO slip — the legs are empty and the would-be
+    accumulation is recorded in the notes, never booked short.
+
+    ``events`` is the events inventory (loaded events.json list, a
+    path to it, or None). With None the pool is empty — the FT Over
+    1.5 price cannot be sourced — and the shortfall says so plainly.
+    ``enrichment`` is the enrichment dict keyed by eventId (a path,
+    a dict, or None). ``league_table`` is the B2 table (a path, a
+    dict, or None — None tries the default path beside this module).
+    Stakes labels come from ``stakes_labels`` (the
+    tier1_stakes.label_board output) when given; otherwise from
+    ``stakes_parsed_path`` + ``stakes_as_of`` (+ ``team_mapping``),
+    which label the board here; with neither, the stakes gates fail
+    open (every label unknown) and the notes say so.
+    ``enforce_strict_tier`` overrides the config "strict_tier" flag
+    (default False — see _tier1_gates).
+
+    Returns (legs, qualified, shortfall, notes): qualified is the
+    pool size; notes carry the exclusion counts, the would-be
+    accumulation and the book-test outcome, so a no-slip day is
+    explained, not silent."""
+    build = cat["build"]
+    if enforce_strict_tier is None:
+        enforce_strict_tier = bool(build.get("strict_tier", False))
+    if stakes_labels is None and stakes_parsed_path is not None \
+            and _TIER1_STAKES is not None:
+        stakes_labels = _TIER1_STAKES.label_board(
+            verdicts, stakes_parsed_path, stakes_as_of or "",
+            enrichment_by_id=(enrichment if isinstance(enrichment, dict)
+                              else None),
+            team_mapping=team_mapping)
+    rated, ranked, reasons, notes, verdict_by_id = _tier1_rate_board(
+        verdicts, events, enrichment, league_table, stakes_labels,
+        build, regen_time=regen_time,
+        exclude_event_ids=exclude_event_ids,
+        enforce_strict_tier=enforce_strict_tier)
+    qualified = len(ranked)
+    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
+    acc = _tier1_accumulate(ranked, build)
+    notes.extend(acc.get("notes") or [])
+    would_be = acc["legs"]
+    joint_key = build.get("joint_input", "p_model")
+    if acc["joint"] is not None:
+        joint_txt = "joint prod(%s) %.1f%%" % (
+            joint_key, acc["joint"] * 100.0)
+    else:
+        joint_txt = "joint prod(%s) unavailable" % joint_key
+    if would_be:
+        notes.append(
+            "three_odds calibrated pool: accumulated %d leg(s) @%.2f, "
+            "%s, joint prod(c_hat) %s; book %s" % (
+                len(would_be), acc["product"], joint_txt,
+                ("%.1f%%" % (acc["joint_c_hat"] * 100.0)
+                 if acc["joint_c_hat"] is not None else "unavailable"),
+                "YES" if acc["book"] else "NO"))
+    if n_skipped:
+        notes.append(_nest_cap_note(n_skipped, nest_cap))
+    if enforce_strict_tier:
+        notes.append("strict-tier clause ON (unmeasured leagues need "
+                     "Tier A + strong xG) — non-default; see REPORT.md "
+                     "open decision #1")
+    if not inventory_present(events) and not rated:
+        shortfall = ("empty: no events inventory supplied — FT Over 1.5 "
+                     "odds cannot be sourced (pass events= to "
+                     "build_slips)")
+        return [], qualified, shortfall, notes
+    if not ranked and not would_be:
+        if not rated:
+            shortfall = ("empty: no fixture could be rated for Tier 1 "
+                         "(see exclusion reasons)")
+        else:
+            shortfall = "empty: no fixture in the Tier 1 calibrated pool"
+        return [], qualified, shortfall, notes
+    if not acc["book"]:
+        if would_be:
+            acc_txt = ("accumulated %d leg(s) @%.2f, %s"
+                       % (len(would_be), acc["product"], joint_txt))
+        else:
+            # product is None when no legs accumulate — the @product
+            # figure is omitted, not printed as 1.00 (review
+            # informational, slip_builder.py:1739).
+            acc_txt = "accumulated 0 leg(s), %s" % joint_txt
+        shortfall = ("no slip: book test failed — "
+                     + "; ".join(acc["failed_tests"]) + "; " + acc_txt)
+        return [], qualified, shortfall, notes
+    legs = [_tier1_synthetic_leg(verdict_by_id[r["eventId"]], r)
+            for r in would_be]
+    notes.append(
+        "three_odds sourced from the Tier 1 calibrated pool: "
+        "%d leg(s), combined odds %.2f; pool %d fixture(s), ranked by "
+        "c_hat (band-discounted calibrated P(Over 1.5)), booked as FT "
+        "Over 1.5 at live book odds; joint prod(p_model) %.1f%%, "
+        "market-implied joint %s, break-even %.1f%%" % (
+            len(legs), acc["product"], qualified,
+            acc["joint"] * 100.0,
+            ("%.1f%%" % (acc["market_joint"] * 100.0)
+             if acc["market_joint"] is not None else "unavailable"),
+            acc["break_even"] * 100.0
+            if acc["break_even"] is not None else 0.0))
+    return legs, qualified, None, notes
+
+
+def inventory_present(events):
+    """True when an events inventory was supplied (list, path or dict
+    with at least one event). Used only for the Tier 1 empty-pool
+    shortfall wording."""
+    if events is None:
+        return False
+    if isinstance(events, str):
+        try:
+            with open(events, encoding="utf-8") as f:
+                events = json.load(f)
+        except (OSError, ValueError):
+            return False
+    if isinstance(events, dict):
+        events = events.get("events") or []
+    return bool(events)
+
+def _build_pool_union(cat, pools, nest_counts=None, nest_cap=5):
+    legs, seen_keys, seen_events = [], set(), set()
+    n_skipped = 0
+    for pool_name in cat["build"]["pools"]:
+        for v in pools.get(pool_name) or []:
+            # Nesting cap (3 Dec 2026): a leg already in nest_cap slips
+            # is skipped here; the pool is not refilled from the next
+            # ranked leg (the pools are dashboard lists, computed before
+            # any slip is built) — the union holds fewer legs instead.
+            if (nest_counts or {}).get(v["eventId"], 0) >= nest_cap:
+                n_skipped += 1
+                continue
+            key = _dedup_key(v)
+            if key in seen_keys or v["eventId"] in seen_events:
+                continue
+            seen_keys.add(key)
+            seen_events.add(v["eventId"])
+            legs.append(v)
+    legs = _rank_combined(legs)
+    nominal = sum(len(pools.get(p) or [])
+                  for p in cat["build"]["pools"])
+    shortfall = None
+    if len(legs) < nominal:
+        shortfall = (f"union {len(legs)} of nominal {nominal} legs — the "
+                     f"pools overlap by construction (Top 3 ⊆ Strongest 5 "
+                     f"⊆ Top 10 singles, all ranked by combined score); "
+                     f"the slip holds literally the deduplicated union, "
+                     f"never padded")
+    notes = []
+    if n_skipped:
+        notes.append(_nest_cap_note(n_skipped, nest_cap))
+    return legs, nominal, shortfall, notes
+
+
+def _build_first_reach(cat, source_legs, nest_counts=None, nest_cap=5):
+    """Accumulate source legs in combined-score order until the running
+    product first reaches the band floor. Report the actual product
+    honestly even if it overshoots the band ceiling."""
+    build = cat["build"]
+    floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
+    ranked, n_skipped = _apply_nest_cap(
+        _rank_combined(source_legs), nest_counts or {}, nest_cap)
+    legs, prod = [], 1.0
+    for v in ranked:
+        if len(legs) >= cap:
+            break
+        legs.append(v)
+        prod *= float(v["odds"])
+        if prod >= floor:
+            break
+    shortfall = None
+    if not legs:
+        shortfall = "empty: the source slip has no legs"
+    elif prod < floor:
+        if len(legs) >= cap:
+            why = f"after {len(legs)} leg(s) (cap {cap})"
+        else:
+            why = (f"after {len(legs)} leg(s) — the source pool is "
+                   f"exhausted (only {len(source_legs)} leg(s) in it)")
+        shortfall = (f"band floor not reached: combined odds "
+                     f"{prod:.2f} < {floor} {why}; books short and "
+                     f"reports it")
+    elif prod > ceiling:
+        shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
+                     f"{ceiling} — reported honestly, not trimmed")
+    notes = []
+    if n_skipped:
+        notes.append(_nest_cap_note(n_skipped, nest_cap))
+    return legs, len(source_legs), shortfall, notes
+
+
+def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
+                     nest_cap=5):
+    """Tier 3: base (Tier 1 + Tier 2 legs) + rest from the Tier 5 union.
+
+    Rest legs are low-variance, deduplicated by eventId+market against
+    the base, added in combined-score order until the running product
+    first reaches the band floor. Hard cap 25 legs. Nesting cap (3 Dec
+    2026): a base or rest leg whose fixture is already in nest_cap
+    slips is skipped — the base then accumulates further rest legs to
+    reach the floor instead, or books short when the rest pool
+    exhausts."""
+    build = cat["build"]
+    floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
+    counts = nest_counts or {}
+    base, seen_keys, seen_events = [], set(), set()
+    excluded_notes = []
+    n_skipped_base = 0
+    for base_name in build["base_slips"]:
+        for v in (built.get(base_name) or {}).get("legs") or []:
+            # NE31: the low-variance exclusion is gone (rule-19 odds
+            # ceiling + 65% bar removed). Base-slip legs enter as built.
+            if counts.get(v["eventId"], 0) >= nest_cap:
+                n_skipped_base += 1
+                continue
+            key = _dedup_key(v)
+            if key in seen_keys or v["eventId"] in seen_events:
+                continue
+            seen_keys.add(key)
+            seen_events.add(v["eventId"])
+            base.append(v)
+    prod = combined_odds(base)
+    # The Tier 5 union lists the same leg once per Tier 5 slip it is in
+    # (e.g. a top leg is in both the 20,000-odds pool and Defensible 10),
+    # so the rest pool must be deduplicated by eventId+market BEFORE
+    # ranking and accumulating — otherwise the same leg is added several
+    # times and the running product is inflated.
+    rest_pool, seen_rest = [], set()
+    n_skipped_rest = 0
+    for v in tier5_legs:
+        # A rest leg already in nest_cap slips is skipped (a base leg
+        # skipped above is blocked here too — it is already at the cap —
+        # so it cannot re-enter through the rest pool).
+        if counts.get(v["eventId"], 0) >= nest_cap:
+            n_skipped_rest += 1
+            continue
+        key = _dedup_key(v)
+        if (key in seen_keys or v["eventId"] in seen_events or
+                key in seen_rest or v.get("early_pass_done")):
+            continue  # already in the base, already seen, or Overnight:
+            # Overnight legs never enter the composite; they belong to
+            # the early pass
+        # NE31: the low-variance filter is gone (rule-19 odds ceiling +
+        # 65% bar removed). The rest pool takes every Tier 5 leg.
+        seen_rest.add(key)
+        rest_pool.append(v)
+    rest_pool = _rank_combined(rest_pool)
+    legs = list(base)
+    for v in rest_pool:
+        if len(legs) >= cap or prod >= floor:
+            break
+        legs.append(v)
+        seen_keys.add(_dedup_key(v))
+        seen_events.add(v["eventId"])
+        prod *= float(v["odds"])
+    shortfall = None
+    notes = list(excluded_notes)
+    if n_skipped_base or n_skipped_rest:
+        notes.append(
+            f"nesting cap: {n_skipped_base} base leg(s) and "
+            f"{n_skipped_rest} rest leg(s) already in {nest_cap} slip(s) "
+            f"skipped; took the next eligible leg(s) instead")
+    if not legs:
+        shortfall = "empty: no base or rest leg qualified"
+    elif prod < floor:
+        if len(legs) >= cap:
+            why = f"after {len(legs)} leg(s) (cap {cap})"
+        else:
+            why = (f"after {len(legs)} leg(s) — the Tier 5 rest pool is "
+                   f"exhausted (only {len(rest_pool)} rest leg(s) outside "
+                   f"the base)")
+        shortfall = (f"band floor not reached: combined odds "
+                     f"{prod:.2f} < {floor} {why}; books short and "
+                     f"reports it")
+    elif prod > ceiling:
+        shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
+                     f"{ceiling} — reported honestly, not trimmed")
+    qualified = len(base) + len(rest_pool)
+    return legs, qualified, shortfall, notes
+
+
+def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
+                regen_time=None, consensus=None, events=None,
+                enrichment=None, league_table=None, stakes_labels=None,
+                stakes_parsed_path=None, stakes_as_of=None,
+                team_mapping=None, enforce_strict_tier=None):
+    """Build the 10 approved slips from verdicts carrying goal_verifier
+    blocks. board_lists is accepted and IGNORED (the old merge board
+    lists no longer exist; pools are computed here among eligible legs
+    only) — kept so existing callers keep working.
+
+    ``consensus`` (optional): a loaded consensus dict, a path to a
+    consensus file, or None — passed to the D8 slip-level consensus
+    check only; None means that check reports "no_consensus" and the
+    other two honesty checks still run.
+
+    ``events`` (optional): the events inventory for the three_odds
+    calibrated pool — a loaded events.json list, a path to it, or
+    None. With None the pool is empty (the FT Over 1.5 price cannot be
+    sourced) and three_odds books empty with the reason recorded.
+    ``enrichment`` (optional): the enrichment dict keyed by eventId
+    (a path, a dict, or None). ``league_table`` (optional): the B2
+    league base-rate table (a path, a dict, or None — None tries the
+    default league_base_rates.json beside this module).
+    ``stakes_labels`` (optional): the tier1_stakes.label_board output
+    ({eventId: label-dict}); when None and ``stakes_parsed_path`` is
+    given, the board is labelled here from that path + ``stakes_as_of``
+    (+ ``team_mapping``). With neither, the stakes gates fail open.
+    ``enforce_strict_tier`` (optional): overrides the config
+    "strict_tier" flag for three_odds (default False — see
+    _tier1_gates). All Tier 1 inputs are keyword-only and
+    backward-compatible: existing callers that pass none of them get
+    the degraded-but-honest Tier 1 behaviour (global prior / league
+    mean, stakes fail-open), recorded in the slip notes.
+
+    Nesting cap (3 Dec 2026): slips are built in config build_order and
+    each build skips legs whose fixture is already in
+    ``global.nesting.max_slips_per_leg`` slips (5), taking the next
+    eligible leg instead; a slip books short rather than padding.
+
+    Returns an ordered dict in board order: name -> {"legs": [...],
+    "qualified": int, "category": <config entry>, "combined_odds": float,
+    "shortfall": str | None, "notes": [str, ...], "honesty": {...},
+    "joint_rates": {...}}.
+    "qualified" is the pre-cap pool size. The output slip list is
+    asserted to be exactly the 10 approved slips; no retired category
+    can be built. "honesty" is the D8 diagnostics dict (report-only:
+    it never removes or re-orders a leg). "joint_rates" is the §9.1
+    shared printing (joint hit rate, joint c_hat, market-implied
+    joint, break-even) — populated for Tier 1, break-even only for
+    slips whose legs do not yet carry the joint inputs."""
+    if cfg is None:
+        cfg = load_config()
+    elif isinstance(cfg, str):
+        cfg = load_config(cfg)
+    approved = list(cfg["approved_slips"])
+    retired = set(cfg.get("retired") or [])
+    build_order = (cfg.get("global") or {}).get("build_order") or approved
+    cats = {c["name"]: c for c in cfg["categories"]}
+    eligible, _ineligible = eligible_legs(
+        verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude_event_ids)
+    pools = compute_pools(eligible, cfg)
+    built = {}
+    # Nesting cap state: eventId -> slips built so far containing it.
+    # Updated in _record, after each slip is built, so every build sees
+    # the counts BEFORE its own slip.
+    nest_cap = _nest_cap_of(cfg)
+    nest_counts = {}
+
+    def _record(name, legs, qualified, shortfall=None, notes=None):
+        legs = _one_leg_per_fixture(list(legs))
+        assert len({v["eventId"] for v in legs}) == len(legs), (
+            f"{name}: a fixture appears twice in one slip")
+        combined = combined_odds(legs) if legs else None
+        # D8: honesty diagnostics are report-only and attached here so
+        # every slip carries them whatever its build kind was.
+        if _HONESTY_AVAILABLE:
+            honesty = slip_honesty.honesty_for_slip(
+                name, legs, combined_odds=combined, consensus=consensus)
+        else:
+            honesty = {"slip": name, "status": "unavailable",
+                       "note": "slip_honesty.py not importable — "
+                               "D8 checks skipped, slips built as usual"}
+        # §9.1: the shared joint-rate printing. joint_input comes from
+        # the category build config (Tier 1: "p_model"); categories
+        # without one get None joints and only break_even — the
+        # all-slips rollout is a follow-on.
+        joint_rates = slip_joint_rates(
+            legs, cat["build"].get("joint_input"))
+        built[name] = {
+            "legs": legs,
+            "qualified": qualified,
+            "category": cats[name],
+            "combined_odds": combined,
+            "shortfall": shortfall,
+            "notes": list(notes or []),
+            "honesty": honesty,
+            "joint_rates": joint_rates,
+        }
+        for v in legs:
+            nest_counts[v["eventId"]] = \
+                nest_counts.get(v["eventId"], 0) + 1
+
+    for name in build_order:
+        cat = cats[name]
+        kind = cat["build"]["kind"]
+        if kind == "top_n":
+            legs, qualified, shortfall, notes = _build_top_n(
+                cat, eligible, cfg,
+                nest_counts=nest_counts, nest_cap=nest_cap)
+            _record(name, legs, qualified, shortfall, notes)
+        elif kind == "accumulate":
+            if cat["build"].get("pool_source") == "totals_best_line":
+                # NE25: three_odds sources from the whole day's evaluated
+                # totals best lines, not from the selected legs — so it
+                # reads the full verdicts (not the Q1+Q2-eligible list)
+                # and carries its own exclusion reasons as notes.
+                legs, qualified, shortfall, notes = _build_totals_best_line(
+                    cat, verdicts, cfg, regen_time=regen_time,
+                    exclude_event_ids=exclude_event_ids,
+                    nest_counts=nest_counts, nest_cap=nest_cap)
+                _record(name, legs, qualified, shortfall, notes)
+            elif cat["build"].get("pool_source") == "tier1_calibrated_pool":
+                # Tier 1 calibrated pool (4 Dec 2026, C2/C5): every
+                # main-run fixture rated by tier1_ratings, gated by
+                # the §2.1/§2.2 support test, ranked c_hat-first,
+                # booked as FT Over 1.5 at live book odds from the
+                # events inventory. Reads the full verdicts, like
+                # NE25. The Tier 1 inputs (enrichment, league table,
+                # stakes labels/paths) are passed through from
+                # build_slips; with none supplied the pool degrades
+                # gracefully (see _build_tier1_calibrated_pool).
+                legs, qualified, shortfall, notes = _build_tier1_calibrated_pool(
+                    cat, verdicts, cfg, events=events,
+                    enrichment=enrichment, league_table=league_table,
+                    stakes_labels=stakes_labels,
+                    stakes_parsed_path=stakes_parsed_path,
+                    stakes_as_of=stakes_as_of,
+                    team_mapping=team_mapping,
+                    regen_time=regen_time,
+                    exclude_event_ids=exclude_event_ids,
+                    nest_counts=nest_counts, nest_cap=nest_cap,
+                    enforce_strict_tier=enforce_strict_tier)
+                _record(name, legs, qualified, shortfall, notes)
+            else:
+                legs, qualified, shortfall, notes = _build_accumulate(
+                    cat, eligible, cfg,
+                    nest_counts=nest_counts, nest_cap=nest_cap)
+                _record(name, legs, qualified, shortfall, notes)
+        elif kind == "pool_union":
+            legs, qualified, shortfall, notes = _build_pool_union(
+                cat, pools, nest_counts=nest_counts, nest_cap=nest_cap)
+            _record(name, legs, qualified, shortfall, notes)
+        elif kind == "first_reach":
+            source = built[cat["build"]["source_slip"]]["legs"]
+            legs, qualified, shortfall, notes = _build_first_reach(
+                cat, source, nest_counts=nest_counts, nest_cap=nest_cap)
+            _record(name, legs, qualified, shortfall, notes)
+        elif kind == "composite_first_reach":
+            # The rest pool is the union of the Tier 5 slips' legs —
+            # Tier 5 membership comes from the config (tier == 5), not
+            # from a hardcoded list.
+            tier5_names = [c["name"] for c in cfg["categories"]
+                           if c.get("tier") == 5]
+            tier5_legs = []
+            for t5 in tier5_names:
+                tier5_legs.extend(built[t5]["legs"])
+            legs, qualified, shortfall, notes = _build_composite(
+                cat, built, tier5_legs, cfg,
+                nest_counts=nest_counts, nest_cap=nest_cap)
+            _record(name, legs, qualified, shortfall, notes)
+        else:  # pragma: no cover - load_config rejects unknown kinds
+            raise SlipConfigError(f"unknown build kind {kind!r}")
+    out = {name: built[name] for name in approved}
+    # The output slip list is exactly the 10 approved slips, in board
+    # order; no retired category may be built.
+    assert list(out) == approved, (
+        f"slip list {list(out)} != approved {approved}")
+    assert not (set(out) & retired), (
+        f"retired categor(ies) built: {sorted(set(out) & retired)}")
+    return out
+
+
+def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
+                consensus=None, events=None, enrichment=None,
+                league_table=None, stakes_labels=None,
+                stakes_parsed_path=None, stakes_as_of=None,
+                team_mapping=None, enforce_strict_tier=None):
+    """Full build with pools, eligibility funnel and exposure.
+
+    Returns {"slips": <build_slips() output>, "pools": {pool_name:
+    [eventId, ...]}, "eligibility": {"eligible": n, "ineligible": n,
+    "by_reason": {reason: n}}, "exposure": {"max_slips_per_fixture": n,
+    "fixtures_over_5": {eventId: count}}, "swap_fallback": bool,
+    "honesty": {"flagged_slips": {slip: [flags]}, "n_flagged": n}}
+    where swap_fallback is True when NO verdict carried a
+    swap_target_audit (every SWAP leg was judged ineligible by the
+    fallback path), and "honesty" summarises the D8 flags across the
+    board (per-slip detail lives on each slip's "honesty" dict).
+    ``consensus`` is passed through to build_slips (see there).
+    ``events`` is the events inventory for the three_odds calibrated
+    pool (see build_slips); with None three_odds builds empty. The
+    Tier 1 inputs (``enrichment``, ``league_table``,
+    ``stakes_labels`` / ``stakes_parsed_path`` + ``stakes_as_of`` +
+    ``team_mapping``, ``enforce_strict_tier``) are passed through to
+    build_slips unchanged (see there). The exposure
+    counts are post-cap: with the nesting cap enforced (3 Dec 2026),
+    max_slips_per_fixture is at most the config ceiling and
+    fixtures_over_5 is empty.
+    """
+    if cfg is None:
+        cfg = load_config()
+    elif isinstance(cfg, str):
+        cfg = load_config(cfg)
+    slips = build_slips(verdicts, None, cfg,
+                        exclude_event_ids=exclude_event_ids,
+                        regen_time=regen_time, consensus=consensus,
+                        events=events, enrichment=enrichment,
+                        league_table=league_table,
+                        stakes_labels=stakes_labels,
+                        stakes_parsed_path=stakes_parsed_path,
+                        stakes_as_of=stakes_as_of,
+                        team_mapping=team_mapping,
+                        enforce_strict_tier=enforce_strict_tier)
+    eligible, ineligible = eligible_legs(
+        verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude_event_ids)
+    by_reason = {}
+    for _v, reason in ineligible:
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+    counts = {}
+    for info in slips.values():
+        for v in info["legs"]:
+            counts[v["eventId"]] = counts.get(v["eventId"], 0) + 1
+    swap_fallback = not any(
+        isinstance((v.get("goal_verifier") or {}).get(
+            ((cfg.get("global") or {}).get("eligibility") or {}).get(
+                "swap_target_audit_field", "swap_target_audit")), dict)
+        for v in verdicts)
+    # D8 board-level flag summary (per-slip detail is on each slip).
+    flagged_slips = {}
+    for name, info in slips.items():
+        flags = (info.get("honesty") or {}).get("flags") or []
+        if flags:
+            flagged_slips[name] = list(flags)
+    return {
+        "slips": slips,
+        "pools": pool_lists(eligible, cfg),
+        "eligibility": {
+            "eligible": len(eligible),
+            "ineligible": len(ineligible),
+            "by_reason": dict(sorted(by_reason.items(),
+                                     key=lambda kv: -kv[1])),
+        },
+        "exposure": {
+            "max_slips_per_fixture": max(counts.values()) if counts else 0,
+            "fixtures_over_5": {e: c for e, c in counts.items() if c > 5},
+            "fixtures_in_5": {e: c for e, c in counts.items() if c == 5},
+        },
+        "swap_fallback": swap_fallback,
+        "honesty": {"flagged_slips": flagged_slips,
+                    "n_flagged": len(flagged_slips)},
+    }
+
+
+# ------------------------------------------- slips.json leg shape (defect 2)
+#
+# 4 Dec 2026 defect: slips.json carried full leg objects on Overnight
+# only; the other 9 slips carried bare eventId strings. Root cause was
+# the display-layer writer (build_report.py:427 in the live file, which
+# stripped legs to [v["eventId"] for v in legs]). The Design Taste
+# Phase 4 defect-2 fix (~/workspace/scratch/peters-taste-2026-12-04/
+# report-revamp/phase4/defects/, DEFECTS-REPORT.md "Defect 2") fixed
+# that writer to emit full leg objects via _leg_object() over the
+# Overnight-shape field list — that fix is already present in this
+# staging dir's build_report.py. The builder owns the same shape here
+# so the contract lives in one place and no writer can strip it again:
+# leg_object() is the Phase 4 projection, applied verbatim, and
+# slips_document() serialises build_slips()/build_board() output to
+# the slips.json document with full leg objects on EVERY slip.
+# The slips.json writer (build_report.main) should call
+# slips_document() instead of projecting legs itself; the booker
+# (book_main_slips.verify_against_slips) refuses a slips.json that
+# still carries a bare eventId string, so a stripped file can never
+# be booked from again.
+
+# The full-leg object shape for slips.json, taken from the Overnight
+# slip's legs (the 22:00 early pass preserved them as objects). Fields
+# are read off the leg dict itself (verdict or synthetic leg); a field
+# the leg does not carry reads None and is never invented — that is
+# the case for exactly two fields on the synthetic three_odds legs:
+# market_family and raw_edge do not exist for a synthetic Over 1.5
+# line (the leg is a line, not a selection). Copied verbatim from the
+# Phase 4 fix (build_report._LEG_FIELDS) so the two can never drift.
+LEG_FIELDS = (
+    "away", "combined_score", "confidence", "eventId", "home",
+    "kickoff_wat", "league", "market", "market_family", "market_id",
+    "odds", "outcome", "pivoted", "raw_edge", "raw_prob", "specifier",
+    "thin_data",
+)
+
+
+def leg_object(v):
+    """One slip leg as a full object in the Overnight shape."""
+    return {k: v.get(k) for k in LEG_FIELDS}
+
+
+def slips_document(built, display=None):
+    """Serialise build_slips() output to the slips.json document.
+
+    ``built`` is the ordered dict build_slips() returns (name ->
+    {"legs": [...], "combined_odds": ..., ...}); ``display`` is the
+    optional internal-name -> display-name map (slip_builder
+    .display_map). Every slip carries full leg objects — never bare
+    eventId strings. hit_rate is the joint confidence product, as the
+    report writer computes it; None for an empty slip. The envelope
+    (date / generated_at / note) is the writer's, not the builder's.
+    """
+    slips = []
+    for name, info in built.items():
+        legs = [leg_object(v) for v in info["legs"]]
+        hit = None
+        if legs:
+            hit = 1.0
+            for v in legs:
+                hit *= float(v.get("confidence") or 0) / 100.0
+        slips.append({
+            "name": (display or {}).get(name, name),
+            "note": "; ".join(
+                [s for s in (list(info.get("notes") or [])
+                             + ([info["shortfall"]]
+                               if info.get("shortfall") else []))
+                 if s]),
+            "legs": legs,
+            "combined_odds": info.get("combined_odds"),
+            "hit_rate": hit,
+        })
+    return {"slips": slips}

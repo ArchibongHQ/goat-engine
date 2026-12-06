@@ -1,0 +1,20 @@
+{
+  "id": "RT-01",
+  "family": "temperature",
+  "condition": "T1_direction_refuted",
+  "evidence": {
+    "distinct_attempts": 2,
+    "n_current": 183,
+    "largest_n_delta": 0.008068,
+    "largest_n_id": "P2-202",
+    "reason": "P2-202 worsened log-loss by +0.008068 on the largest held-out set (n=183); the direction is wrong on fresh data, not merely unproven."
+  },
+  "parent_experiment_ids": [
+    "P2-202",
+    "P2-102"
+  ],
+  "n_current": 183,
+  "gate_met": false,
+  "method_blocked": true,
+  "gate_condition": "gate_met_or_method_blocked"
+}

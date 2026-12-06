@@ -1,0 +1,197 @@
+{
+ "1": [
+  "asian_handicap",
+  "away",
+  1.5
+ ],
+ "10": [
+  "team_totals",
+  "home",
+  1.5
+ ],
+ "11": [
+  "halves",
+  "home_win_either_half",
+  null
+ ],
+ "12": [
+  "team_totals",
+  "home",
+  1.5
+ ],
+ "13": [
+  "asian_handicap",
+  "away",
+  -1.0
+ ],
+ "14": [
+  "totals",
+  "over",
+  3.0
+ ],
+ "15": [
+  "asian_handicap",
+  "away",
+  1.0
+ ],
+ "16": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "17": [
+  "result_totals",
+  "home_or_over25",
+  null
+ ],
+ "18": [
+  "halves",
+  "away_win_either_half",
+  null
+ ],
+ "19": [
+  "result_totals",
+  "away_or_over25",
+  null
+ ],
+ "2": [
+  "totals",
+  "over",
+  3.0
+ ],
+ "20": [
+  "btts",
+  "yes",
+  null
+ ],
+ "21": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "22": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "23": [
+  "totals",
+  "over",
+  2.0
+ ],
+ "24": [
+  "double_chance",
+  "home_or_away",
+  null
+ ],
+ "25": [
+  "result_totals",
+  "away_or_over25",
+  null
+ ],
+ "26": [
+  "halves",
+  "home_win_either_half",
+  null
+ ],
+ "27": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "28": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "29": [
+  "corners",
+  "over",
+  9.5
+ ],
+ "3": [
+  "result_totals",
+  "away_or_over25",
+  null
+ ],
+ "30": [
+  "corners",
+  "over",
+  9.5
+ ],
+ "31": [
+  "both_halves",
+  "under15_no",
+  null
+ ],
+ "32": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "33": [
+  "asian_handicap",
+  "away",
+  1.0
+ ],
+ "34": [
+  "result_totals",
+  "away_or_over25",
+  null
+ ],
+ "35": [
+  "1x2",
+  "home",
+  null
+ ],
+ "36": [
+  "totals",
+  "over",
+  3.0
+ ],
+ "37": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "38": [
+  "result_totals",
+  "away_or_over25",
+  null
+ ],
+ "39": [
+  "btts",
+  "yes",
+  null
+ ],
+ "4": [
+  "totals",
+  "over",
+  2.5
+ ],
+ "5": [
+  "halves",
+  "home_win_either_half",
+  null
+ ],
+ "6": [
+  "totals",
+  "over",
+  3.0
+ ],
+ "7": [
+  "btts",
+  "yes",
+  null
+ ],
+ "8": [
+  "halves",
+  "home_win_either_half",
+  null
+ ],
+ "9": [
+  "totals",
+  "over",
+  3.0
+ ]
+}

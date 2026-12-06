@@ -1,0 +1,11 @@
+{
+ "id": "EXP-011",
+ "change": "Corner boost: add 0.04 to p for corners picks",
+ "why": "Opposite direction to EXP-010.",
+ "expected": "Log-loss roughly unchanged or slightly worse.",
+ "transform": "corner_shift",
+ "params": {
+  "delta": 0.04
+ },
+ "mechanism": "As EXP-010 in reverse; corners lost more than they won, so claiming more confidence on them should cost a little."
+}

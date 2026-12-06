@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Build the daily "Feeling Lucky" slip from the delivered board.
+
+Feeling Lucky plan (Peter approved 4 Dec 2026):
+~/workspace/your_files/daily-oracle-plan/feeling-lucky-plan-2026-12-04.md
+
+Selection — a fixture qualifies only if ALL of these hold:
+  1. Supported-only: slip_builder.eligibility() (Goal Verifier audit ==
+     SUPPORTED, no strong disagreement) — the same contract as the board.
+  2. Calibrated edge (verdict value_edge) >= +8.
+  3. Band-discounted confidence >= 70.
+  4. Combined score >= 60.
+  5. No Under-direction market (defense check — rule 17 already forbids
+     Under selections in the engine; a hit here would mean an engine
+     violation, so it is logged, not silently dropped).
+  6. Kickoff more than 10 minutes after the booking time (--as-of,
+     default now), re-checked at build time.
+  7. Not SRL (defense check — SRL never reaches verdicts).
+
+One pick per fixture (the board's selection). Legs rank by calibrated
+edge desc, then confidence desc, then combined score desc. Up to 50 legs
+(site max), never a quota. If 0 qualify, no slip is built and the
+"no slip today" message is what goes out (see send_feeling_lucky.py).
+
+Reads verdicts.json from --run-dir (default GOAT_RUN_DIR or today's run
+folder). Writes feeling_lucky.json to --out-dir (default the run folder).
+--dry-run accepts the flag for interface consistency (the builder writes
+only a file, so it behaves the same; use --out-dir to keep a dry-run
+out of a delivered board folder).
+
+Usage:
+    python3 build_feeling_lucky.py --run-dir <run folder> [--as-of ISO]
+        [--out-dir <dir>] [--dry-run]
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+
+# slip_builder lives in the run folder (the copy the board used) with the
+# live files dir as fallback — the same pattern book_main_slips.py uses.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/files"))
+sys.path.insert(0, _HERE)
+import slip_builder  # noqa: E402
+
+EDGE_MIN = 8.0
+CONF_MIN = 70
+COMBINED_MIN = 60
+MAX_LEGS = 50
+KICKOFF_BUFFER_MIN = 10
+
+
+def _parse_time(text):
+    if not text:
+        return None
+    try:
+        t = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t
+
+
+def _is_under_direction(v):
+    """True when the selection is an Under-direction market.
+
+    The outcome desc decides: a leading 'Under' is Under-direction.
+    'BTTS No' is Under-direction too. 'Both Halves Under 1.5 - No' is
+    NOT Under-direction (betting NO on both-halves-under is an
+    Over-direction bet, and it is in the low-variance family set).
+    The market NAME is never used: 'Over/Under' carries both sides.
+    """
+    outcome = (v.get("outcome") or "").strip().lower()
+    market = (v.get("market") or "").strip().lower()
+    if outcome.startswith("under"):
+        return True
+    if outcome == "no" and ("btts" in market or "both teams" in market):
+        return True
+    return False
+
+
+def _is_srl(v):
+    league = v.get("league") or ""
+    if "SRL" in league:
+        return True
+    for team in (v.get("home") or "", v.get("away") or ""):
+        if team.endswith("Srl"):
+            return True
+    return False
+
+
+def _one_line_reason(v):
+    """One data-backed reason line from the verdict's rationale."""
+    r = (v.get("rationale") or "").strip()
+    if r:
+        # First sentence, cleaned of newlines, capped at 160 chars.
+        first = re.split(r"(?<=[.!?])\s+", r.replace("\n", " ").strip())[0]
+        if len(first) > 160:
+            first = first[:157].rsplit(" ", 1)[0] + "..."
+        return first
+    return (f"Calibrated edge +{v.get('value_edge')} at "
+            f"{v.get('confidence')}% confidence.")
+
+
+def select_legs(verdicts, cfg, as_of):
+    """Return (legs, excluded) where excluded maps reason -> count."""
+    legs = []
+    excluded = {}
+    for v in verdicts:
+        if v.get("verdict") != "SELECTION":
+            excluded["not_selection"] = excluded.get("not_selection", 0) + 1
+            continue
+        ok, why = slip_builder.eligibility(v, cfg)
+        if not ok:
+            excluded[f"eligibility:{why}"] = \
+                excluded.get(f"eligibility:{why}", 0) + 1
+            continue
+        if (v.get("value_edge") if v.get("value_edge") is not None else -99) < EDGE_MIN:
+            excluded["edge_below_8"] = excluded.get("edge_below_8", 0) + 1
+            continue
+        if (v.get("confidence") or 0) < CONF_MIN:
+            excluded["confidence_below_70"] = \
+                excluded.get("confidence_below_70", 0) + 1
+            continue
+        if (v.get("combined_score") or 0) < COMBINED_MIN:
+            excluded["combined_below_60"] = \
+                excluded.get("combined_below_60", 0) + 1
+            continue
+        if _is_under_direction(v):
+            excluded["under_direction"] = \
+                excluded.get("under_direction", 0) + 1
+            continue
+        if _is_srl(v):
+            excluded["srl"] = excluded.get("srl", 0) + 1
+            continue
+        ko = _parse_time(v.get("kickoff_wat"))
+        if ko is None:
+            excluded["no_kickoff"] = excluded.get("no_kickoff", 0) + 1
+            continue
+        if (ko - as_of).total_seconds() <= KICKOFF_BUFFER_MIN * 60:
+            excluded["kickoff_too_close"] = \
+                excluded.get("kickoff_too_close", 0) + 1
+            continue
+        legs.append(v)
+    legs.sort(key=lambda z: (-(z.get("value_edge") or -99),
+                             -(z.get("confidence") or 0),
+                             -(z.get("combined_score") or 0)))
+    return legs[:MAX_LEGS], excluded
+
+
+def _leg_record(v):
+    return {
+        "eventId": v.get("eventId"),
+        "home": v.get("home"),
+        "away": v.get("away"),
+        "league": v.get("league"),
+        "kickoff_wat": v.get("kickoff_wat"),
+        "market": v.get("market"),
+        "outcome": v.get("outcome"),
+        "odds": v.get("odds"),
+        "market_id": v.get("market_id"),
+        "specifier": v.get("specifier"),
+        "bookAs": v.get("bookAs") or {},
+        "value_edge": v.get("value_edge"),
+        "raw_edge": v.get("raw_edge"),
+        "confidence": v.get("confidence"),
+        "combined_score": v.get("combined_score"),
+        "reason": _one_line_reason(v),
+        "rationale": v.get("rationale") or "",
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-dir", default=None)
+    ap.add_argument("--out-dir", default=None)
+    ap.add_argument("--as-of", default=None,
+                    help="ISO booking time for the kickoff filter "
+                         "(default: now). Use a past time only for a "
+                         "dry-run on an old board.")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
+        os.path.expanduser(f"~/workspace/daily-runs/{today}")
+    out_dir = args.out_dir or run_dir
+    as_of = _parse_time(args.as_of) or datetime.now(timezone.utc)
+
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    with open(verdicts_path, encoding="utf-8") as f:
+        board = json.load(f)
+    verdicts = board.get("verdicts") or []
+    if board.get("date") != today and not args.dry_run:
+        print(f"WARNING: board date {board.get('date')} != today {today} "
+              f"(run {board.get('run')})")
+
+    cfg_path = os.path.join(run_dir, "slips_config.json")
+    if not os.path.exists(cfg_path):
+        cfg_path = os.path.expanduser(
+            "~/workspace/goals/daily-oracle-report-pipeline/files/slips_config.json")
+    cfg = slip_builder.load_config(cfg_path)
+
+    legs, excluded = select_legs(verdicts, cfg, as_of)
+    total = 1.0
+    for leg in legs:
+        total *= float(leg.get("odds") or 1.0)
+    total = round(total, 2)
+
+    out = {
+        "date": board.get("date"),
+        "built_at_utc": datetime.now(timezone.utc).isoformat(),
+        "as_of_utc": as_of.isoformat(),
+        "run_dir": run_dir,
+        "thresholds": {
+            "calibrated_edge_min": EDGE_MIN,
+            "confidence_min": CONF_MIN,
+            "combined_score_min": COMBINED_MIN,
+            "max_legs": MAX_LEGS,
+            "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
+        },
+        "qualifying_legs": len(legs),
+        "total_odds": total if legs else None,
+        "legs": [_leg_record(v) for v in legs],
+        "excluded": excluded,
+        "code": None,
+    }
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, "feeling_lucky.json")
+    tmp = out_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=2)
+    os.replace(tmp, out_path)
+    print(f"feeling_lucky: {len(legs)} legs, total odds {total if legs else '-'}")
+    print(f"excluded: {excluded}")
+    for leg in out["legs"]:
+        print(f"  {leg['home']} v {leg['away']} | {leg['market']} "
+              f"{leg['outcome']} @{leg['odds']} | edge {leg['value_edge']} "
+              f"conf {leg['confidence']} combined {leg['combined_score']}")
+    if not legs:
+        print("NO SLIP: no fixture met the thresholds (see excluded counts)")
+    print(f"wrote {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

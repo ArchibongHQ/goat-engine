@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""NE27 regression tests: the regen report must never again show placeholder
+codes for a slip that has a code (2 Dec 2026 incident).
+
+Root causes fixed here:
+  1. PLACEMENT — the regen driver wrote codes.json to the regen folder while
+     build_report.py reads BASE/codes.json (the run root, holding the MORNING
+     board's codes). The driver now archives the morning codes and places
+     the regen codes at the run root.
+  2. NO RE-RUN — the report was built 67 s before codes.json existed and
+     never re-rendered. The driver now re-renders after booking and
+     verifies the rendered table shows every booked code, failing loudly.
+  3. NAME COLLISION — "Defensible 10" exists in both name sets, so the
+     stale report showed the morning code RH3MBW under the regen slip.
+     With (1) the builder reads only the current board's codes.
+  4. OVERNIGHT GAP — the builder dropped empty-pool slips entirely, so the
+     Overnight slip (pool empty, code KWTDBC already booked by the early
+     pass) had no row. It now renders as a standing-code row.
+
+Run: python3 -m unittest discover -s tests -v
+(or: python3 tests/run_tests.py — this file is discovered with the rest)
+No booking, no network, no live files: synthetic verdicts + temp dirs only.
+"""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
+sys.path.insert(0, STAGE)
+sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import slip_builder  # noqa: E402
+import regenerate_board as rb  # noqa: E402
+from test_slip_structure import make_verdict  # noqa: E402
+
+# build_report.py is loaded from the LIVE files dir (the canonical copy
+# under fix), the same way test_build_report.py loads it from a run folder.
+_spec = importlib.util.spec_from_file_location(
+    "build_report_ne27", os.path.join(STAGE, "build_report.py"))
+br = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(br)
+
+CONFIG = os.path.join(STAGE, "slips_config.json")
+
+# The 2 Dec regen codes (display-name map, as book_main_slips.py writes
+# them) and the morning codes they must never be mixed with.
+REGEN_CODES = {
+    "3 odds": "", "100 odds": "XYSRAG", "1000 odds": "L2XLNA",
+    "Lottery ticket": "Y1US6E", "20,000 odds": "K85U8B",
+    "Defensible 10": "K85U8B", "Match result 10": "JP6XFL",
+    "Halves 10": "GFBDCR", "Corners 10": "J5FMKD",
+    "Overnight": "KWTDBC",
+}
+MORNING_CODES = {
+    "Strongest 5": "L5ZH56", "Top 3 treble": "L91HSQ",
+    "3 odds slip": "JNKZWS", "Best value 5": "METSR6",
+    "Defensible 10": "RH3MBW", "Value acca, max 10": "M9XBZV",
+    "Top Best 20": "V3PK9L", "40 best": "Q4LFVK", "Goals": "LEJRWG",
+    "Match result": "VFQQ9S", "Handicap & DNB": "XBCF54",
+    "Halves": "HS6M69", "Team goals": "GSYH0D", "Corners": "WZR4ZU",
+    "Morning": "GU63M3", "Afternoon": "VL0BV3", "Night": "QDCM8X",
+    "High-odds acca": "W3RPPS",
+}
+STALE_WORDING = "updated before the 06:00 delivery"
+
+
+def with_totals_line(v, odds=1.30, raw_prob=70.0, combined=60.0):
+    """Attach the totals inputs: the verdict's evaluated totals best
+    line (Over/Under Over 1.5, NE25) and the totals reason pricing
+    Over 2.5 and Over 1.5 (W pool, 3 Dec 2026), plus a story pick that
+    IS that same line, so the three_odds pool admits it."""
+    line = {"market": "Over/Under", "outcome": "Over 1.5",
+            "specifier": "total=1.5", "market_id": "18", "odds": odds,
+            "raw_prob": raw_prob, "combined_score": combined,
+            "confidence": 65}
+    v["evaluated_families"] = {
+        "totals": {
+            "best_line": dict(line),
+            "reason": (f"Priced: Over 1.5 @{odds} P {raw_prob}% imp "
+                       f"65.0%; Over 2.5 @2.00 P 50.0% imp 45.0%."),
+            "combined_score": combined}}
+    v["goal_verifier"]["agreement"]["story_pick"] = {
+        "market": "Over/Under", "outcome": "Over 1.5",
+        "specifier": "total=1.5"}
+    return v
+
+
+def board_verdicts():
+    """Six identical eligible goals legs: enough for the goals slips, none
+    for the match-result / halves / corners / overnight pools (the
+    Overnight pool is empty — no early verdicts — which is the (d) case).
+    Each also carries the NE25 totals best line so the 3-odds slip builds."""
+    return [with_totals_line(make_verdict(i, odds=1.30, raw_prob=70.0,
+                                          combined=60.0, edge=5.0,
+                                          kickoff="20:45"))
+            for i in range(1, 7)]
+
+
+def events_for(verdicts):
+    # The events inventory for the W pool: FT Over 1.5 offered at 1.30
+    # (strict market id 18) on every fixture.
+    return [{"eventId": v["eventId"], "home": v["home"], "away": v["away"],
+             "stats": {}, "odds": {"markets": [
+                 {"id": "18", "name": "Over/Under",
+                  "outcomes": {"Over 1.5": 1.30, "Under 1.5": 3.50}}]}}
+            for v in verdicts]
+
+
+class BuildSlipsStandingCodeCase(unittest.TestCase):
+    def setUp(self):
+        self.cfg = slip_builder.load_config(CONFIG)
+        self.verdicts = board_verdicts()
+        self.data = {"verdicts": self.verdicts, "date": "2026-12-02"}
+
+    def test_empty_pool_with_code_renders_standing_row(self):
+        slips = br.build_slips(self.verdicts, self.data, codes=REGEN_CODES,
+                               events=events_for(self.verdicts))
+        by_name = {s["name"]: s for s in slips}
+        self.assertIn("Overnight", by_name)
+        row = by_name["Overnight"]
+        self.assertEqual(row["legs"], [])
+        self.assertTrue(row.get("standing_code"))
+        self.assertIsNone(row["combined_odds"])
+        self.assertIsNone(row["hit_rate"])
+        self.assertIn("Standing code", row["note"])
+        # The legged slips are untouched by the standing logic.
+        self.assertGreater(len(by_name["3 odds"]["legs"]), 0)
+
+    def test_empty_pool_without_code_produces_no_row(self):
+        codes = {k: v for k, v in REGEN_CODES.items() if k != "Overnight"}
+        slips = br.build_slips(self.verdicts, self.data, codes=codes,
+                               events=events_for(self.verdicts))
+        self.assertNotIn("Overnight", {s["name"] for s in slips})
+
+    def test_no_codes_arg_preserves_old_behaviour(self):
+        slips = br.build_slips(self.verdicts, self.data,
+                               events=events_for(self.verdicts))
+        self.assertNotIn("Overnight", {s["name"] for s in slips})
+
+
+class SlipTableCodeCellCase(unittest.TestCase):
+    def setUp(self):
+        self.cfg = slip_builder.load_config(CONFIG)
+        self.slips = br.build_slips(board_verdicts(),
+                                    {"verdicts": board_verdicts(),
+                                     "date": "2026-12-02"},
+                                    codes=REGEN_CODES,
+                                    events=events_for(board_verdicts()))
+
+    def test_coded_slips_show_their_code_not_a_placeholder(self):
+        html_out = br.slip_table(self.slips, REGEN_CODES)
+        for code in ("XYSRAG", "K85U8B", "KWTDBC"):
+            self.assertIn(code, html_out)
+        self.assertNotIn(STALE_WORDING, html_out)
+        self.assertNotIn("RH3MBW", html_out)
+
+    def test_legged_slip_without_code_uses_accurate_wording(self):
+        html_out = br.slip_table(self.slips, REGEN_CODES)
+        # 3 odds has legs but no code in REGEN_CODES.
+        self.assertIn("Code not yet booked", html_out)
+        self.assertNotIn(STALE_WORDING, html_out)
+
+    def test_standing_row_labels_its_code(self):
+        html_out = br.slip_table(self.slips, REGEN_CODES)
+        self.assertIn("<b>KWTDBC</b>", html_out)
+        self.assertIn("Standing code", html_out)
+
+    def test_no_codes_at_all_says_so_plainly(self):
+        html_out = br.slip_table(self.slips, None)
+        self.assertIn("will be added to this table once booking completes",
+                      html_out)
+        self.assertNotIn(STALE_WORDING, html_out)
+        self.assertNotIn("before the 06:00 WAT delivery", html_out)
+
+
+class MainEndToEndCase(unittest.TestCase):
+    """Run the fixed builder's main() in a temp dir: the regen codes file
+    is what it reads, a stale morning codes file sitting next to it under
+    its archived name must never leak in (the (c) collision regression)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="ne27-main-")
+        self._orig_base = br.BASE
+        br.BASE = self.dir
+        verdicts = board_verdicts()
+        with open(os.path.join(self.dir, "verdicts.json"), "w") as f:
+            json.dump({"verdicts": verdicts, "date": "2026-12-02"}, f)
+        with open(os.path.join(self.dir, "events.json"), "w") as f:
+            json.dump(events_for(verdicts), f)
+        with open(os.path.join(self.dir, "codes.json"), "w") as f:
+            json.dump({"date": "2026-12-02", "codes": REGEN_CODES}, f)
+        # The archived morning codes: present in the same directory, under
+        # the name place_regen_codes() gives them. The builder must ignore
+        # this file entirely — it reads only BASE/codes.json.
+        with open(os.path.join(self.dir, "codes_morning_2026-12-02.json"),
+                  "w") as f:
+            json.dump({"date": "2026-12-02", "codes": MORNING_CODES}, f)
+
+    def tearDown(self):
+        br.BASE = self._orig_base
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_report_shows_regen_codes_and_never_morning_codes(self):
+        br.main([])
+        with open(os.path.join(self.dir, "report.html"),
+                  encoding="utf-8") as f:
+            html_out = f.read()
+        for code in ("XYSRAG", "K85U8B", "KWTDBC"):
+            self.assertIn(code, html_out)
+        self.assertNotIn("RH3MBW", html_out)
+        self.assertNotIn("L5ZH56", html_out)
+        self.assertNotIn(STALE_WORDING, html_out)
+        self.assertIn("Standing code", html_out)
+        # slips.json (verifier/checklist input) must not gain a 0-leg slip.
+        with open(os.path.join(self.dir, "slips.json")) as f:
+            written = json.load(f)["slips"]
+        self.assertNotIn("Overnight", [s["name"] for s in written])
+        self.assertTrue(all(s["legs"] for s in written))
+
+
+def _table_html(rows):
+    """Minimal slip-codes table: rows is a list of (display, legs, code_html)."""
+    body = "".join(
+        f"<tr><td>{i}. {d}</td><td class='num'>{n}</td>"
+        f"<td class='num'>1.00</td><td class='num'>—</td><td>{c}</td></tr>"
+        for i, (d, n, c) in enumerate(rows, 1))
+    return ("<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
+            "<th>Est. hit rate</th><th>Code</th></tr>" + body + "</table>")
+
+
+class PlaceRegenCodesCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ne27-place-")
+        self.run_dir = os.path.join(self.tmp, "run")
+        self.regen_dir = os.path.join(self.tmp, "regen")
+        os.makedirs(self.run_dir)
+        os.makedirs(self.regen_dir)
+        with open(os.path.join(self.run_dir, "codes.json"), "w") as f:
+            json.dump({"date": "2026-12-02", "codes": MORNING_CODES}, f)
+        with open(os.path.join(self.regen_dir, "codes.json"), "w") as f:
+            json.dump({"date": "2026-12-02", "codes": REGEN_CODES}, f)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_archives_morning_and_places_regen(self):
+        archive, root = rb.place_regen_codes(self.run_dir, self.regen_dir,
+                                             "2026-12-02")
+        self.assertEqual(
+            archive, os.path.join(self.run_dir, "codes_morning_2026-12-02.json"))
+        with open(archive) as f:
+            self.assertEqual(json.load(f)["codes"], MORNING_CODES)
+        with open(root) as f:
+            self.assertEqual(json.load(f)["codes"], REGEN_CODES)
+        # The regen-folder copy is the untouched source.
+        with open(os.path.join(self.regen_dir, "codes.json")) as f:
+            self.assertEqual(json.load(f)["codes"], REGEN_CODES)
+
+    def test_second_run_is_a_noop(self):
+        rb.place_regen_codes(self.run_dir, self.regen_dir, "2026-12-02")
+        archive, _ = rb.place_regen_codes(self.run_dir, self.regen_dir,
+                                          "2026-12-02")
+        self.assertIsNone(archive)
+        self.assertFalse(os.path.exists(os.path.join(
+            self.run_dir, "codes_morning_2026-12-02_2.json")))
+
+    def test_archive_name_collision_gets_a_suffix(self):
+        with open(os.path.join(self.run_dir, "codes_morning_2026-12-02.json"),
+                  "w") as f:
+            json.dump({"date": "2026-12-02", "codes": {"kept": "yes"}}, f)
+        archive, _ = rb.place_regen_codes(self.run_dir, self.regen_dir,
+                                          "2026-12-02")
+        self.assertEqual(
+            archive,
+            os.path.join(self.run_dir, "codes_morning_2026-12-02_2.json"))
+        with open(os.path.join(self.run_dir, "codes_morning_2026-12-02.json")) as f:
+            self.assertEqual(json.load(f)["codes"], {"kept": "yes"})
+
+    def test_missing_regen_codes_raises(self):
+        os.remove(os.path.join(self.regen_dir, "codes.json"))
+        with self.assertRaises(rb.RegenError):
+            rb.place_regen_codes(self.run_dir, self.regen_dir, "2026-12-02")
+        # The morning codes are untouched when placement fails.
+        with open(os.path.join(self.run_dir, "codes.json")) as f:
+            self.assertEqual(json.load(f)["codes"], MORNING_CODES)
+
+
+class VerifyReportCodesCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ne27-verify-")
+        self.cfg = slip_builder.load_config(CONFIG)
+        # Reduced map: only the slips the synthetic table below renders.
+        # The other board slips are "" here so the row checks are scoped
+        # to the table under test (the full 10-slip case is covered by
+        # the dry end-to-end rebuild, not by these unit rows).
+        self.codes = {"3 odds": "", "100 odds": "XYSRAG",
+                      "Defensible 10": "K85U8B", "Overnight": "KWTDBC"}
+        self.codes_path = os.path.join(self.tmp, "codes.json")
+        self.report_path = os.path.join(self.tmp, "report.html")
+        with open(self.codes_path, "w") as f:
+            json.dump({"date": "2026-12-02", "codes": self.codes}, f)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write_report(self, rows):
+        with open(self.report_path, "w") as f:
+            f.write(_table_html(rows))
+
+    def _good_rows(self):
+        return [
+            ("3 odds", 4, "<i>Code not yet booked — this table updates once "
+                          "booking completes.</i>"),
+            ("100 odds", 6, "XYSRAG"),
+            ("Defensible 10", 6, "K85U8B"),
+            ("Overnight", 0, "<b>KWTDBC</b> <i>Standing code — already "
+                             "booked; no legs in this board's pool.</i>"),
+        ]
+
+    def test_passes_when_every_code_is_shown_in_its_row(self):
+        self._write_report(self._good_rows())
+        ok, problems = rb.verify_report_codes(
+            self.tmp, self.codes_path, self.report_path, self.cfg)
+        self.assertTrue(ok, problems)
+        self.assertEqual(problems, [])
+
+    def test_fails_when_a_code_is_not_in_its_row(self):
+        rows = [("3 odds", 4, "<i>Code not yet booked — this table updates "
+                              "once booking completes.</i>"),
+                ("100 odds", 6, "<i>Code not yet booked — this table updates "
+                                "once booking completes.</i>"),
+                ("Defensible 10", 6, "K85U8B"),
+                ("Overnight", 0, "<b>KWTDBC</b>")]
+        self._write_report(rows)
+        ok, problems = rb.verify_report_codes(
+            self.tmp, self.codes_path, self.report_path, self.cfg)
+        self.assertFalse(ok)
+        self.assertTrue(any("100 odds" in p and "XYSRAG" in p
+                            for p in problems), problems)
+
+    def test_fails_when_a_slip_has_a_code_but_no_row(self):
+        rows = [("3 odds", 4, "<i>Code not yet booked.</i>"),
+                ("Defensible 10", 6, "K85U8B"),
+                ("Overnight", 0, "<b>KWTDBC</b>")]
+        self._write_report(rows)
+        ok, problems = rb.verify_report_codes(
+            self.tmp, self.codes_path, self.report_path, self.cfg)
+        self.assertFalse(ok)
+        self.assertTrue(any("100 odds" in p and "no row" in p
+                            for p in problems), problems)
+
+    def test_fails_on_stale_placeholder_wording_anywhere(self):
+        rows = self._good_rows()
+        self._write_report(rows)
+        with open(self.report_path, "a") as f:
+            f.write("<p>Codes being booked — updated before the 06:00 "
+                    "delivery</p>")
+        ok, problems = rb.verify_report_codes(
+            self.tmp, self.codes_path, self.report_path, self.cfg)
+        self.assertFalse(ok)
+        self.assertTrue(any("06:00" in p for p in problems), problems)
+
+    def test_fails_when_no_slip_of_the_board_is_booked(self):
+        with open(self.codes_path, "w") as f:
+            json.dump({"date": "2026-12-02",
+                       "codes": {k: "" for k in self.codes}}, f)
+        self._write_report(self._good_rows())
+        ok, problems = rb.verify_report_codes(
+            self.tmp, self.codes_path, self.report_path, self.cfg)
+        self.assertFalse(ok)
+        self.assertTrue(any("no slip" in p for p in problems), problems)
+
+    def test_missing_report_file_fails(self):
+        ok, problems = rb.verify_report_codes(
+            self.tmp, self.codes_path,
+            os.path.join(self.tmp, "no-such-report.html"), self.cfg)
+        self.assertFalse(ok)
+        self.assertTrue(any("missing" in p for p in problems), problems)
+
+
+if __name__ == "__main__":
+    unittest.main()

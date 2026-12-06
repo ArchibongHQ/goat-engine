@@ -1,0 +1,276 @@
+"""Story-selector validator rules V-S1..V-C1 (holistic plan item B1, STAGED).
+
+These are the staged additions to the live ``validate_board.py`` (pass 1).
+They are written as pure functions over the board artefacts so the
+regression suite can prove each rule can go red (mutation tests in
+``tests/test_story_selector.py``) before the coordinator wires them into
+the live validator. See ``patch_validate_board.diff`` for the exact hook
+point (after the R26 slip checks, before the final RESULT line).
+
+Rules (design SS8.1):
+  V-S1 story in the adapted list (FAIL)
+  V-S2 no Under-direction selection in ANY family (FAIL)
+  V-P1 pivot is complete and auditable (FAIL)
+  V-P2 pivot passes both tests, recomputed (FAIL)
+  V-L1 distance-from-central-estimate (FAIL)
+  V-L2 step-down recorded (FAIL) — NE31: the low-variance-set test is
+       gone; only the reason-recorded check remains
+  V-T1 thin-data consistency (FAIL)
+  V-N1 non-senior routing (FAIL)
+  V-B1 benchmark never booked (FAIL)
+  V-F1 fallback flagged (FAIL)
+  V-C1 central-estimate adjustments logged (WARN)
+"""
+
+# FIX PLAN §3 Stage 1 (5 Dec 2026, market-level whitelist D-b B2,
+# Slice 2) as REVISED by Amendments A2/A3 (5 Dec 2026 ~09:50/09:52
+# WAT): the 5 new arms (§3(a)) are added — DOUBLE_CHANCE,
+# GOAL_BOUNDS, TO_QUALIFY, RESULT_TOTALS, H2_DOUBLE_CHANCE — but
+# only CARDS / SHOTS / FOULS / OFFSIDES are retired. BTTS and
+# TEAM_GOALS STAY: their families (btts, team_totals) are kept
+# families under A2, so a verdict carrying those story names must
+# NOT fail V-S1. NOTE (review F11, 5 Dec 2026): this list agrees with
+# Slice 2's story_selector.py SELECTABLE_STORIES, which lists
+# BTTS/TEAM_GOALS as selectable story arms (Amendment A2: their
+# families, btts/team_totals, are kept families). The old comment here
+# wrongly said Slice 2 still retired BTTS/TEAM_GOALS — it does not.
+SELECTABLE_STORIES = [
+    "GOALS", "BTTS", "TEAM_GOALS", "RESULT_HANDICAP", "HALVES",
+    "CORNERS", "DOUBLE_CHANCE", "GOAL_BOUNDS", "TO_QUALIFY",
+    "RESULT_TOTALS", "H2_DOUBLE_CHANCE",
+]
+RETIRED_STORIES_STAGE1 = [
+    "CARDS", "SHOTS", "FOULS", "OFFSIDES",
+]
+PIVOT_CUSHION = 0.25
+PIVOT_MIN_EDGE_PTS = 3.0
+# NE31 (2 Dec 2026): LOWVAR_MAX_ODDS = 1.55, LOWVAR_MIN_PROB = 0.65
+# and PIVOT_MIN_PROB = 0.55 are REMOVED with the V-L2 low-variance-set
+# test they fed (rule-19 odds ceiling + 65% bar gone). PIVOT_CUSHION
+# and PIVOT_MIN_EDGE_PTS stay — they are V-P2's pivot tests, not bounds.
+
+
+def _is_under_leg(leg):
+    """Under-direction in any family, including count-family Unders and
+    Both Halves Under 1.5 - Yes.
+
+    The ``direction`` field is authoritative whenever present (every leg
+    the selector builds carries one). The market-name fallback must NOT
+    match the family name "Over/Under" itself -- that substring flagged
+    every Over totals leg as Under (fixed 1 Dec 2026). It only fires for
+    legs with NO direction field, where an "Under ..." outcome string is
+    the only signal."""
+    if not isinstance(leg, dict):
+        return False
+    direction = leg.get("direction")
+    if direction == "over":
+        return False
+    if direction in ("under", "no"):
+        return True
+    market = str(leg.get("market") or "")
+    if market.strip() == "Both Halves Under 1.5 - Yes":
+        return True
+    outcome = str(leg.get("outcome") or "")
+    if outcome.strip().lower().startswith("under"):
+        return True
+    return False
+
+
+def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
+    """Check the B1 validator rules over story verdicts.
+
+    verdicts: list of story verdict dicts (story_verdicts.json "verdicts").
+    slips: the slips dict (name -> legs) or None (V-N1 / V-B1 need it).
+    benchmark: the price-only Top 40 doc or None.
+    codes: the codes.json content or None.
+    Returns (fails, warns): lists of "V-XX: ..." strings.
+    """
+    fails, warns = [], []
+
+    def fail(msg):
+        fails.append(msg)
+
+    for v in verdicts:
+        if not isinstance(v, dict):
+            fail("V-S1: a story verdict is not an object")
+            continue
+        eid = v.get("eventId") or "?"
+        sel = v.get("selection")
+        story = v.get("story")
+        if v.get("no_bet"):
+            continue
+        # V-S1: story in the adapted list; CORRECT_SCORE / PLAYER_SHOTS
+        # never appear as a selection.
+        if story is not None and story not in SELECTABLE_STORIES:
+            fail("V-S1: %s selects story %r (not in the adapted list)"
+                 % (eid, story))
+        if sel is not None and sel.get("story") not in SELECTABLE_STORIES:
+            fail("V-S1: %s selection story %r (not in the adapted list)"
+                 % (eid, sel.get("story")))
+        if sel is None:
+            fail("V-S1: %s has no selection and no no_bet flag" % eid)
+            continue
+        # V-S2: no Under-direction selection in any family.
+        if _is_under_leg(sel):
+            fail("V-S2: %s selects an Under-direction market (%s)"
+                 % (eid, sel.get("market")))
+        for leg in v.get("legs") or []:
+            if leg.get("eligible") and _is_under_leg(leg):
+                fail("V-S2: %s has an eligible Under-direction leg (%s)"
+                     % (eid, leg.get("market")))
+        # V-P1 / V-P2: pivot completeness + both tests, recomputed.
+        if sel.get("pivoted") or v.get("pivoted"):
+            rec = sel.get("pivot_record") or v.get("pivot_record") or {}
+            orig = rec.get("original_story") or sel.get("pivot_original_story")
+            if not orig:
+                fail("V-P1: %s pivoted leg names no original Under story/market" % eid)
+            else:
+                rationale = str(v.get("selection", {}).get("market") or "")
+                if orig not in str(sel) and orig not in str(v.get("story_scores", {})):
+                    # The original must be NAMED on the verdict (record or
+                    # rationale); the pivot_record carries it.
+                    if not rec.get("original_story"):
+                        fail("V-P1: %s pivot record lacks the original Under story" % eid)
+            cushion = rec.get("cushion")
+            edge = rec.get("edge_pts")
+            if cushion is None or edge is None:
+                fail("V-P2: %s pivoted leg records no cushion/edge" % eid)
+            else:
+                if cushion < PIVOT_CUSHION:
+                    fail("V-P2: %s pivot cushion %.3f < %.2f" % (eid, cushion, PIVOT_CUSHION))
+                if edge < PIVOT_MIN_EDGE_PTS:
+                    fail("V-P2: %s pivot raw edge %.2f < +%.0f" % (eid, edge, PIVOT_MIN_EDGE_PTS))
+            # Recompute the cushion from the recorded central estimate.
+            central = v.get("central") or {}
+            gd = central.get("goal_diff")
+            line = sel.get("line")
+            if gd is not None and isinstance(line, (int, float)):
+                recomputed = abs(gd) + line
+                if abs(recomputed - (cushion or recomputed)) > 0.01:
+                    fail("V-P2: %s pivot cushion %.3f does not recompute "
+                         "from goal_diff %.2f and line %s (%.3f)"
+                         % (eid, cushion, gd, line, recomputed))
+        # V-L1: distance from the central estimate (at most one rung).
+        ld = sel.get("line_distance")
+        ls = sel.get("line_selected")
+        if ld is not None and ls is not None and ld != ls:
+            offered = sorted({l.get("line") for l in (v.get("legs") or [])
+                              if l.get("story") == sel.get("story")
+                              and l.get("market") == sel.get("market")
+                              and isinstance(l.get("line"), (int, float))})
+            if offered and ld in offered and ls in offered:
+                if offered.index(ls) < offered.index(ld) - 1:
+                    fail("V-L1: %s selected line %s is more than one rung "
+                         "below the distance line %s" % (eid, ls, ld))
+            elif isinstance(ld, (int, float)) and isinstance(ls, (int, float)):
+                if ls < ld - 1.0:
+                    fail("V-L1: %s selected line %s is more than one rung "
+                         "below the distance line %s" % (eid, ls, ld))
+        # V-L2: step-down recorded. NE31: the low-variance-set test
+        # (selected line in the low-variance set, pivot escape, lean
+        # escape) is gone with the rule-19 odds ceiling / 65% bar.
+        # Only the auditability check remains: a selected line that
+        # differs from the distance line must record why.
+        if ld is not None and ls is not None and ld != ls:
+            if not sel.get("step_down_reason"):
+                fail("V-L2: %s line_selected != line_distance with no "
+                     "step-down reason recorded" % eid)
+        # V-T1: thin_data <=> Data component < 40.
+        data100 = v.get("data_100")
+        thin = bool(v.get("thin_data"))
+        if data100 is not None:
+            if thin and data100 >= 40:
+                fail("V-T1: %s thin_data true but Data %d >= 40" % (eid, data100))
+            if (not thin) and data100 < 40:
+                fail("V-T1: %s Data %d < 40 but thin_data is false" % (eid, data100))
+        # V-F1: fallback flagged with the error recorded; fallback leg
+        # still satisfies rules 17/19/21/25.
+        if v.get("fallback"):
+            if not v.get("fallback_error"):
+                fail("V-F1: %s fallback:true records no error" % eid)
+            if _is_under_leg(sel):
+                fail("V-F1: %s fallback leg is Under-direction" % eid)
+            if not sel.get("eventId") and not v.get("eventId"):
+                fail("V-F1: %s fallback leg has no eventId" % eid)
+        # V-C1 (WARN): adjustments logged with value + source.
+        for adj in v.get("adjustments") or []:
+            if not isinstance(adj, dict) or "value" not in adj or "source" not in adj:
+                warns.append("V-C1: %s adjustment entry lacks a value/source: %r"
+                             % (eid, adj))
+            if isinstance(adj, dict) and adj.get("name", "").startswith("weather"):
+                weather = None
+                # A weather adjustment needs a weather reading on the verdict.
+                if v.get("weather_present") is False:
+                    warns.append("V-C1: %s weather adjustment without a weather reading" % eid)
+        # DNB/DC legs must carry structured p_win/p_draw (FCSB regression).
+        if sel.get("market") in ("DNB", "DC", "Double Chance"):
+            if sel.get("p_win") is None or sel.get("p_draw") is None:
+                fail("V-S1: %s %s leg lacks structured p_win/p_draw fields "
+                     "(FCSB regression)" % (eid, sel.get("market")))
+
+    # V-N1: no non-senior leg in a senior slip (checked against the slip files).
+    if slips:
+        # NE19: the small high-conviction slip is now Tier 1 "3 odds"
+        # (Peter, 2 Dec 2026 ~08:47 WAT). The old names ("Strongest 5",
+        # "Top 3 treble", "3 odds slip") are retired. "20,000 odds" is
+        # NOT listed: it is a 23-leg composite embedding the Strongest 5
+        # / Top 3 pools, not a small high-conviction slip -- and the
+        # first loop below already fails for ANY slip (except one
+        # literally named "non-senior") containing a non-senior leg, so
+        # this second loop only adds the "small high-conviction slip"
+        # wording for "3 odds"; coverage does not depend on it.
+        senior_slips = ("3 odds",)
+        non_senior_ids = {v.get("eventId") for v in verdicts
+                          if isinstance(v, dict)
+                          and not (v.get("routing") or {}).get("senior_eligible", True)}
+        for name, legs in slips.items():
+            if not isinstance(legs, list):
+                continue
+            if str(name).strip().lower() == "non-senior":
+                continue
+            for leg in legs:
+                eid = leg.get("eventId") if isinstance(leg, dict) else None
+                if eid in non_senior_ids:
+                    fail("V-N1: non-senior fixture %s appears in senior slip %r" % (eid, name))
+            if str(name).strip() in senior_slips:
+                for leg in legs:
+                    eid = leg.get("eventId") if isinstance(leg, dict) else None
+                    if eid in non_senior_ids:
+                        fail("V-N1: non-senior fixture %s appears in small "
+                             "high-conviction slip %r" % (eid, name))
+    # V-B1: the price-only Top 40 benchmark has no code, no journal entry,
+    # no leg in any booked slip.
+    if benchmark is not None:
+        if isinstance(benchmark, dict):
+            if benchmark.get("code") or benchmark.get("booking_code"):
+                fail("V-B1: price-only Top 40 benchmark carries a booking code")
+            for leg in benchmark.get("legs") or []:
+                if isinstance(leg, dict) and (leg.get("code") or leg.get("booked")):
+                    fail("V-B1: benchmark leg %s carries a code/booked flag"
+                         % leg.get("eventId"))
+        if slips and isinstance(benchmark, dict):
+            bench_keys = {(l.get("eventId"), l.get("market"), l.get("line"))
+                          for l in benchmark.get("legs") or []
+                          if isinstance(l, dict)}
+            for name, legs in slips.items():
+                if not isinstance(legs, list):
+                    continue
+                for leg in legs:
+                    if not isinstance(leg, dict):
+                        continue
+                    key = (leg.get("eventId"), leg.get("market"), leg.get("line"))
+                    if key in bench_keys and leg.get("source") == "price-only":
+                        fail("V-B1: price-only benchmark leg %s is in booked slip %r"
+                             % (leg.get("eventId"), name))
+    if codes is not None and isinstance(benchmark, dict):
+        codes_text = str(codes)
+        for leg in benchmark.get("legs") or []:
+            if isinstance(leg, dict) and leg.get("eventId") and leg["eventId"] in codes_text:
+                # A benchmark eventId appearing in codes.json is only a
+                # failure when the benchmark leg itself is the coded leg;
+                # the slip check above is the precise one, so this is a
+                # warning, not a failure.
+                warns.append("V-B1: benchmark eventId %s appears in codes.json "
+                             "(check it is not the benchmark leg)"
+                             % leg.get("eventId"))
+    return fails, warns

@@ -1,0 +1,784 @@
+#!/usr/bin/env python3
+"""goat_verify — the Jarvis CLI for the Goal Verifier (NE8, 2 Dec 2026).
+
+The verifier-agent operator, as a command-line entry point. It operates
+the Goal Verifier end-to-end over one run folder and signs off with a
+run record. It is an OPERATOR, not a decider:
+
+- It runs the deterministic gate (goat_verifier.py P1 -> P2 -> P3) through
+  the verifier agent (verifier_agent.py), which owns adjudication, swap
+  approve/refuse, the WITHHELD fix loop, and the sign-off.
+- It NEVER decides a market, an edge, a probability, or a threshold.
+  Every decision is made by the deterministic modules; the CLI's only
+  decision is whether the agent's signed-off board also passes the
+  CLI's independent guardrail re-check (same deterministic functions,
+  same thresholds read from verifier_params.json). A guardrail failure
+  exits non-zero and logs a refusal — it never rewrites a swap.
+- It NEVER writes outside the run folder. Every path the CLI writes is
+  resolved under --run-dir (or the dry-run scratch copy of it) and
+  checked before the write. There is no --out-dir option.
+
+Usage:
+  goat_verify --date 2026-12-02 --run-dir DIR [--stage p1p2|p3]
+      [--verifier-dir DIR] [--agent-dir DIR] [--scope slice1|all]
+      [--dry-run] [--reader none] [--fixed-timestamp ISO]
+      [--agent-timeout 900] [--gate-timeout 600]
+      [--max-fix-attempts 3] [--deadline 06:00]
+
+Exit codes: 0 = signed off (board may book); 1 = WITHHELD (do not book);
+2 = usage / CLI error / guardrail refusal (also WITHHELD — the wrapper
+writes the event).
+
+Outputs (all inside the run folder):
+  verifier_agent_log_<date>.jsonl   one JSONL line per action (agent +
+                                     CLI actions; see verifier_agent_audit)
+  verifier_agent_log_<date>.json    replayable agent log (agent-owned)
+  verifier_agent_signoff_<date>.json  agent sign-off (agent-owned)
+  goat_verify_run_<date>.json       CLI run record (counts, swaps,
+                                     sign-off line)
+  verifier_correction_<date>.json   only when a WITHHELD was cleared by
+                                     the fix loop: the correction note
+  checklist.json                    NEVER written by this CLI (INTEGRATION:
+                                     run_checklist.py is the single writer
+                                     of verifier_exit / verifier_result)
+  withheld_<date>.json              written by the agent on WITHHELD;
+                                     the CLI writes one itself only on a
+                                     guardrail refusal
+
+Dry-run (--dry-run): the four board inputs (+ checklist.json and
+pool_weights.json when present) are copied into a fresh scratch dir
+under $TMPDIR (default ~/workspace/scratch/neural-engine/ne8-jarvis-cli)
+and the whole run happens there. The live run folder is hashed before
+and after and reported untouched.
+
+Stdlib only. No LLM key: the reader hook (goat_verify_reader.py) ships NullReader.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from goat_verify_reader import load_reader  # noqa: E402
+from verifier_agent_audit import (  # noqa: E402
+    append_jsonl_action, validate_jsonl_log)
+
+WAT = ZoneInfo("Africa/Lagos")
+CLI_VERSION = "goat-verify 1.0.0"
+AGENT_VERSION = "goat-verifier-agent 1.0.0"
+DEFAULT_SCRATCH = os.path.expanduser(
+    "~/workspace/scratch/neural-engine/ne8-jarvis-cli")
+DEFAULT_VERIFIER_DIR = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/files")
+DELIVERY_DEADLINE_WAT = "06:00"
+SWAP_TRIGGERS = ("S1", "S2", "S3", "S4", "S5")
+BOARD_INPUTS = ("verdicts.json", "slips.json", "events.json",
+                "enrichment_v2.json", "enrichment.json",
+                "checklist.json", "pool_weights.json")
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def now_wat_iso():
+    return datetime.now(WAT).isoformat()
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _inside(base, path):
+    """True iff the resolved ``path`` is inside the resolved ``base``."""
+    base = os.path.realpath(base)
+    path = os.path.realpath(path)
+    return os.path.commonpath([base, path]) == base
+
+
+def _write_json_in_run_dir(run_dir, name, obj):
+    """Atomic JSON write, confined to the run folder. Raises if the
+    target would escape it."""
+    path = os.path.join(run_dir, name)
+    if not _inside(run_dir, path):
+        raise ValueError("refusing to write outside the run folder: %s" % path)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(obj, handle, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+    return path
+
+
+class GoatVerify:
+    """One CLI run. Owns the JSONL audit lines the CLI itself writes;
+    the agent appends its own lines to the same file."""
+
+    def __init__(self, args):
+        self.args = args
+        self.date = args["date"]
+        self.run_dir = os.path.abspath(args["run_dir"])
+        self.effective_dir = self.run_dir
+        self.dry_run = bool(args.get("dry_run"))
+        self.run_id = "%sT%s" % (self.date, "04:15")
+        self.started = time.time()
+        self.jsonl_path = None
+        self._seq = 0
+        self._live_hashes_before = {}
+        self.reader = None
+
+    # -- CLI audit lines (same schema as the agent's, same file) -------
+    def _log(self, action, inputs, reasoning, outcome, detail=""):
+        if self.jsonl_path is None:
+            return None
+        self._seq += 1
+        record = {
+            "action_id": "C-%03d" % self._seq,
+            "seq": self._seq,
+            "timestamp_utc": now_iso(),
+            "timestamp_wat": now_wat_iso(),
+            "action": action,
+            "inputs": inputs or {},
+            "reasoning_summary": reasoning or "",
+            "outcome": outcome,
+            "outcome_detail": detail or "",
+        }
+        try:
+            append_jsonl_action(self.jsonl_path, record, self.run_id)
+        except Exception:
+            pass
+        return record
+
+    # -- runtime self-check: no market-decision code path exists -------
+    def self_check(self, agent_dir):
+        """Scan the staged operator modules for a market-decision code
+        path. Patterns are built by concatenation so this file itself
+        never contains the forbidden literals. A hit is a hard failure:
+        the CLI refuses to run."""
+        # Fragments, so no forbidden literal appears in this file.
+        join = "".join
+        patterns = [
+            join(["def ", "sel", "ect_"]),
+            join(["def ", "cho", "ose_"]),
+            join(["def ", "pi", "ck_"]),
+            join(["sel", "ect_market"]),
+            join(["cho", "ose_market"]),
+            join(["pi", "ck_market"]),
+        ]
+        hits = []
+        for name in ("goat_verify", "verifier_agent.py",
+                     "verifier_agent_audit.py", "verifier_fixloop.py",
+                     "reader.py"):
+            path = os.path.join(agent_dir, name)
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as handle:
+                src = handle.read()
+            for pat in patterns:
+                if pat in src:
+                    hits.append("%s: %r" % (name, pat))
+        if hits:
+            self._log("cli_self_check",
+                      {"agent_dir": agent_dir, "hits": hits},
+                      "Self-check FAILED: a market-decision code path "
+                      "exists in the operator modules — refusing to run.",
+                      "FAILED", "; ".join(hits))
+            return False
+        self._log("cli_self_check", {"agent_dir": agent_dir},
+                  "Self-check passed: no market-decision code path in "
+                  "the operator modules.", "PASSED")
+        return True
+
+    # -- dry-run: copy the board into scratch, run there ---------------
+    def prepare_dry_run(self):
+        scratch_base = (os.environ.get("TMPDIR")
+                        or DEFAULT_SCRATCH)
+        stamp = datetime.now(WAT).strftime("%H%M%S")
+        dest = os.path.join(scratch_base, "dryrun-%s-%s"
+                            % (self.date, stamp))
+        os.makedirs(dest, exist_ok=True)
+        copied = []
+        for name in BOARD_INPUTS:
+            src = os.path.join(self.run_dir, name)
+            if os.path.exists(src):
+                self._live_hashes_before[name] = sha256_file(src)
+                shutil.copy2(src, os.path.join(dest, name))
+                copied.append(name)
+        self.effective_dir = dest
+        self.jsonl_path = os.path.join(
+            dest, "verifier_agent_log_%s.jsonl" % self.date)
+        self._log("cli_dryrun_copy",
+                  {"source_run_dir": self.run_dir, "scratch_dir": dest,
+                   "copied": copied},
+                  "Dry run: board inputs copied to scratch; the live "
+                  "run folder will not be written.",
+                  "COPIED")
+        return dest
+
+    def verify_live_untouched(self):
+        """Dry-run guarantee: every live input hashes the same as
+        before the run. Returns (ok, changed list)."""
+        changed = []
+        for name, before in self._live_hashes_before.items():
+            path = os.path.join(self.run_dir, name)
+            if not os.path.exists(path):
+                changed.append("%s: deleted" % name)
+            elif sha256_file(path) != before:
+                changed.append("%s: hash changed" % name)
+        return (not changed), changed
+
+    # -- deterministic guardrail re-check (second line of defence) -----
+    def guardrail_check_swaps(self, params, swaps, pool_weights):
+        """Re-validate every swap record in the difference log using the
+        DETERMINISTIC verifier functions — never the CLI's own numbers.
+
+        Rules (identical to verifier_agent.approve_swaps, re-checked
+        independently here so a signed-off board with a failing swap
+        cannot slip through): trigger in S1–S5; same-fixture record
+        with original/swapped blocks; not Under-direction (C1's
+        is_under_direction); margin >= swap_min_score_gain combined
+        score OR >= swap_min_pmm_gain p_mm at odds >= swap_min_pmm_odds
+        (thresholds read from params, never literals); P1 pool-weight
+        gate for model-backed swaps (C1's pool_weight_status when the
+        module and weights exist, else the record's own status).
+
+        Returns a list of problem dicts (empty = all swaps pass)."""
+        verifier_dir = self.args["verifier_dir"]
+        sys.path.insert(0, verifier_dir)
+        try:
+            from goat_verifier_rederive import (infer_family,
+                                                is_under_direction)
+        except Exception:
+            infer_family = None
+            is_under_direction = None
+        try:
+            from goat_verifier_poolweight import pool_weight_status
+        except Exception:
+            pool_weight_status = None
+        min_score = params.get("swap_min_score_gain")
+        min_pmm = params.get("swap_min_pmm_gain")
+        min_pmm_odds = params.get("swap_min_pmm_odds")
+        pool_cfg = params.get("pool_weight") or {}
+        min_n = pool_cfg.get("min_n", 300) if isinstance(pool_cfg, dict) else 300
+        problems = []
+        for rec in swaps or []:
+            if not isinstance(rec, dict) or rec.get("kind") != "swap":
+                continue
+            swap_id = rec.get("swap_id")
+            trigger = rec.get("trigger")
+            event_id = rec.get("event_id")
+            found = []
+            if trigger not in SWAP_TRIGGERS:
+                found.append("trigger %r is not one of S1–S5" % (trigger,))
+            swapped = rec.get("swapped") or {}
+            original = rec.get("original") or {}
+            if not swapped or not original:
+                found.append("swap record is missing the original/swapped block")
+            if swapped:
+                if is_under_direction is not None and infer_family is not None:
+                    family = infer_family(swapped.get("market") or "",
+                                          swapped.get("outcome") or "")
+                    under = bool(is_under_direction(
+                        family, swapped.get("market") or "",
+                        swapped.get("outcome") or ""))
+                else:
+                    text = ("%s %s" % (swapped.get("market") or "",
+                                       swapped.get("outcome") or "")).lower()
+                    under = "under" in text
+                if under:
+                    found.append("swap target is Under-direction (rule 17, absolute)")
+            delta = rec.get("delta") or {}
+            d_score = delta.get("d_combined_score")
+            d_pmm = delta.get("d_p_mm")
+            odds = swapped.get("odds")
+            margin_ok = False
+            if (d_score is not None and min_score is not None
+                    and d_score >= min_score):
+                margin_ok = True
+            if (d_pmm is not None and min_pmm is not None
+                    and d_pmm >= min_pmm and odds is not None
+                    and min_pmm_odds is not None and odds >= min_pmm_odds):
+                margin_ok = True
+            if not margin_ok:
+                found.append(
+                    "swap margin fails: d_combined_score=%s (need >= %s) "
+                    "and d_p_mm=%s at odds %s (need >= %s at odds >= %s)"
+                    % (d_score, min_score, d_pmm, odds, min_pmm, min_pmm_odds))
+            if trigger == "S1":
+                status = None
+                if pool_weight_status is not None and pool_weights:
+                    try:
+                        status, _detail, _w = pool_weight_status(
+                            pool_weights, "p_mm", min_n=min_n)
+                    except Exception:
+                        status = None
+                if status == "blocked":
+                    found.append("pool-weight gate (P1): blocked")
+                elif rec.get("pool_weight_status") == "blocked":
+                    found.append("pool-weight gate (P1): the swap log "
+                                 "itself records pool_weight_status=blocked")
+            elif trigger in ("S2", "S3") and rec.get("pool_weight_status") == "blocked":
+                found.append("pool-weight gate (P1): the swap log records "
+                             "pool_weight_status=blocked for this model-backed swap")
+            if found:
+                problems.append({"swap_id": swap_id, "event_id": event_id,
+                                 "trigger": trigger, "problems": found})
+        return problems
+
+    def _write_withheld_event(self, codes):
+        """CLI-side withheld event (guardrail refusal only — the agent
+        writes its own on every other WITHHELD path). Prefers C1's
+        writer so the shape stays identical; local fallback otherwise."""
+        try:
+            sys.path.insert(0, self.args["verifier_dir"])
+            from goat_verifier_withheld import write_withheld_event
+            return write_withheld_event(
+                self.effective_dir, self.date, self.run_id, list(codes), "")
+        except Exception:
+            event = {
+                "date": self.date, "run_id": self.run_id,
+                "event_type": "WITHHELD", "failing_checks": list(codes),
+                "verdict_file": "", "timestamp_utc": now_iso(),
+                "fixed": False, "fix_attempts": [],
+            }
+            return _write_json_in_run_dir(
+                self.effective_dir, "withheld_%s.json" % self.date, event)
+
+    # -- correction note (fix loop cleared a WITHHELD) ------------------
+    def write_correction_note(self, agent_log, verdict):
+        """Emit the board with a correction note when the fix loop
+        cleared a WITHHELD. Returns the note path or None (no fix
+        attempts in the log = nothing to correct)."""
+        actions = (agent_log or {}).get("actions") or []
+        attempts = [a for a in actions if a.get("action") == "fix_attempt"]
+        if not attempts:
+            return None
+        diagnosed = [a for a in actions
+                     if a.get("action") == "diagnose_withheld"]
+        codes = []
+        if diagnosed:
+            codes = list((diagnosed[0].get("inputs") or {}).get("failing_checks") or [])
+        vpath = os.path.join(self.effective_dir,
+                             "verifier_result_%s.json" % self.date)
+        note = {
+            "date": self.date,
+            "run_id": self.run_id,
+            "correction": True,
+            "original_withheld_codes": codes,
+            "fix_attempts": len(attempts),
+            "cleared_verdict": (verdict or {}).get("verdict"),
+            "verdict_hash": sha256_file(vpath) if os.path.exists(vpath) else None,
+            "note": ("Board was WITHHELD (%s) and cleared by the fix loop "
+                     "after %d attempt(s); the re-gated board was signed "
+                     "off. The original WITHHELD page is superseded by "
+                     "this correction note."
+                     % (", ".join(codes) if codes else "unknown cause",
+                        len(attempts))),
+            "timestamp_wat": now_wat_iso(),
+        }
+        path = _write_json_in_run_dir(
+            self.effective_dir, "verifier_correction_%s.json" % self.date, note)
+        self._log("cli_correction_note",
+                  {"original_withheld_codes": codes,
+                   "fix_attempts": len(attempts),
+                   "verdict_hash": note["verdict_hash"]},
+                  note["note"], "EMITTED")
+        return path
+
+    # -- agent invocation ------------------------------------------------
+    def agent_command(self):
+        a = self.args
+        agent_dir = a["agent_dir"]
+        cmd = [sys.executable, os.path.join(agent_dir, "verifier_agent.py"),
+               "--date", self.date, "--run-dir", self.effective_dir,
+               "--stage", a.get("stage") or "p1p2",
+               "--verifier-dir", a["verifier_dir"],
+               "--verifier-params", a["verifier_params"],
+               "--scope", a.get("scope") or "slice1",
+               "--agent-timeout", str(a.get("agent_timeout") or 900),
+               "--gate-timeout", str(a.get("gate_timeout") or 600),
+               "--max-fix-attempts", str(a.get("max_fix_attempts") or 3),
+               "--deadline", a.get("deadline") or DELIVERY_DEADLINE_WAT]
+        if a.get("blocking"):
+            cmd.append("--blocking")
+        if (a.get("stage") or "p1p2") == "p1p2":
+            cmd += ["--verdicts", os.path.join(self.effective_dir, "verdicts.json"),
+                    "--slips", os.path.join(self.effective_dir, "slips.json"),
+                    "--events", os.path.join(self.effective_dir, "events.json"),
+                    "--enrichment", os.path.join(self.effective_dir, "enrichment_v2.json")]
+        else:
+            cmd += ["--booking", os.path.join(self.effective_dir, "booking.json"),
+                    "--codes", os.path.join(self.effective_dir, "codes.json"),
+                    "--verified-slips", os.path.join(
+                        self.effective_dir, "swapped_slips_%s.json" % self.date)]
+        pool_path = os.path.join(self.effective_dir, "pool_weights.json")
+        if os.path.exists(pool_path):
+            cmd += ["--pool-weights", pool_path]
+        fix_config = os.path.join(agent_dir, "fix_config.json")
+        if os.path.exists(fix_config):
+            cmd += ["--fix-config", fix_config]
+        if a.get("fixed_timestamp"):
+            cmd += ["--fixed-timestamp", a["fixed_timestamp"]]
+        return cmd
+
+    def _read_json(self, name):
+        path = os.path.join(self.effective_dir, name)
+        if not os.path.exists(path):
+            return None
+        try:
+            with open(path, encoding="utf-8") as handle:
+                return json.load(handle)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _swap_records(raw):
+        """Normalise the difference log to a list of records. The live
+        gate writes {"records": [...]}; the staging spec described a
+        bare list. Accept both — a dict-shaped log iterated as a list
+        would silently skip every swap re-check."""
+        if isinstance(raw, dict):
+            raw = raw.get("records")
+        return raw if isinstance(raw, list) else []
+
+    # -- run record + sign-off line --------------------------------------
+    def write_run_record(self, decision, verdict, agent_exit, counts):
+        signoff = self._read_json(
+            "verifier_agent_signoff_%s.json" % self.date)
+        vpath = os.path.join(self.effective_dir,
+                             "verifier_result_%s.json" % self.date)
+        verdict_hash = sha256_file(vpath) if os.path.exists(vpath) else None
+        board_hash = None
+        agent_log = self._read_json("verifier_agent_log_%s.json" % self.date)
+        if agent_log:
+            board_hash = agent_log.get("board_hash")
+        if decision == "SIGNED_OFF":
+            line = ("GOAT Goal Verifier %s: %s — %d legs adjudicated, "
+                    "%d swaps approved, %d refused, %d escalated; "
+                    "verdict hash %s; run %s."
+                    % (self.date, (verdict or {}).get("verdict"),
+                       counts.get("legs_adjudicated", 0),
+                       counts.get("swaps_approved", 0),
+                       counts.get("swaps_refused", 0),
+                       counts.get("escalated_legs", 0),
+                       (verdict_hash or "")[:12], self.run_id))
+        else:
+            line = ("GOAT Goal Verifier %s: WITHHELD — %s; run %s."
+                    % (self.date,
+                       ", ".join(counts.get("withheld_codes") or ["WITHHELD"]),
+                       self.run_id))
+        record = {
+            "cli_version": CLI_VERSION,
+            "agent_version": AGENT_VERSION,
+            "date": self.date,
+            "run_id": self.run_id,
+            "decision": decision,
+            "dry_run": self.dry_run,
+            "source_run_dir": self.run_dir,
+            "effective_run_dir": self.effective_dir,
+            "agent_exit": agent_exit,
+            "verdict": (verdict or {}).get("verdict"),
+            "verdict_hash": verdict_hash,
+            "board_hash": board_hash,
+            "signoff_present": bool(signoff),
+            "signoff_line": line,
+            "counts": counts,
+            "elapsed_seconds": round(time.time() - self.started, 1),
+            "finished_wat": now_wat_iso(),
+        }
+        _write_json_in_run_dir(self.effective_dir,
+                               "goat_verify_run_%s.json" % self.date, record)
+        return record
+
+    # -- main run ---------------------------------------------------------
+    def run(self):
+        a = self.args
+        agent_dir = a["agent_dir"]
+        if not os.path.isdir(self.run_dir):
+            print("goat_verify: --run-dir %s is not a directory" % self.run_dir)
+            return 2
+        if self.dry_run:
+            self.prepare_dry_run()
+        else:
+            self.jsonl_path = os.path.join(
+                self.effective_dir, "verifier_agent_log_%s.jsonl" % self.date)
+            for name in ("verdicts.json", "slips.json"):
+                path = os.path.join(self.run_dir, name)
+                if os.path.exists(path):
+                    self._live_hashes_before[name] = sha256_file(path)
+        self._log("cli_start",
+                  {"date": self.date, "run_id": self.run_id,
+                   "stage": a.get("stage") or "p1p2",
+                   "scope": a.get("scope") or "slice1",
+                   "dry_run": self.dry_run,
+                   "run_dir": self.run_dir,
+                   "effective_dir": self.effective_dir,
+                   "verifier_dir": a["verifier_dir"]},
+                  "Jarvis CLI starting the Goal Verifier over %s "
+                  "(dry run: %s)." % (self.run_dir, self.dry_run),
+                  "STARTED")
+        if not self.self_check(agent_dir):
+            print("goat_verify: self-check failed — refusing to run")
+            return 2
+        try:
+            self.reader = load_reader(a.get("reader"))
+        except ValueError as exc:
+            print("goat_verify: %s" % exc)
+            return 2
+
+        cmd = self.agent_command()
+        self._log("cli_agent_invoke",
+                  {"command": cmd},
+                  "Invoking the verifier agent (operator) as a "
+                  "subprocess; the CLI operates the agent, it does not "
+                  "re-decide the gate.", "STARTED")
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  timeout=int(a.get("agent_timeout") or 900) + 300)
+            agent_exit = proc.returncode
+            agent_tail = (proc.stdout or "")[-1500:]
+        except subprocess.TimeoutExpired:
+            self._log("cli_agent_invoke", {},
+                      "Agent subprocess exceeded its budget — fail closed.",
+                      "TIMEOUT")
+            print("goat_verify: WITHHELD — AGENT_TIMEOUT")
+            return self._finish_withheld(["AGENT_TIMEOUT"], 1)
+        except Exception as exc:
+            self._log("cli_agent_invoke", {},
+                      "Agent subprocess could not start: %s: %s"
+                      % (type(exc).__name__, exc), "CRASH")
+            print("goat_verify: WITHHELD — AGENT_CRASH (%s)" % exc)
+            return self._finish_withheld(["AGENT_CRASH"], 1)
+        self._log("cli_agent_invoke",
+                  {"agent_exit": agent_exit},
+                  "Agent exited %s." % agent_exit,
+                  "PASS" if agent_exit == 0 else "WITHHELD", agent_tail)
+
+        verdict = self._read_json("verifier_result_%s.json" % self.date)
+        swaps = self._swap_records(
+            self._read_json("verifier_swaps_%s.json" % self.date))
+        signoff_path = os.path.join(
+            self.effective_dir, "verifier_agent_signoff_%s.json" % self.date)
+        agent_log = self._read_json("verifier_agent_log_%s.json" % self.date)
+        actions = (agent_log or {}).get("actions") or []
+        counts = {
+            "legs_adjudicated": sum(
+                1 for x in actions if x.get("action") == "adjudicate_leg"),
+            "swaps_approved": sum(
+                1 for x in actions if x.get("action") == "approve_swap"),
+            "swaps_refused": sum(
+                1 for x in actions if x.get("action") == "refuse_swap"),
+            "escalated_legs": sum(
+                1 for x in actions
+                if x.get("action") == "adjudicate_leg"
+                and x.get("outcome") == "ESCALATED"),
+            "fix_attempts": sum(
+                1 for x in actions if x.get("action") == "fix_attempt"),
+            "withheld_codes": list((verdict or {}).get("hard_failures") or
+                                   (verdict or {}).get("failing_checks") or []),
+        }
+
+        if agent_exit != 0 or not os.path.exists(signoff_path):
+            # WITHHELD: the agent already wrote the event and drove the
+            # fix loop. The WITHHELD page stands — the CLI adds nothing
+            # except its run record and the
+            # dry-run guarantee. The withheld codes come from the
+            # withheld event the agent wrote (not the PASS verdict's
+            # empty hard_failures) so the run record names the real
+            # cause, e.g. AGENT_SWAP_REFUSED.
+            event = self._read_json("withheld_%s.json" % self.date)
+            codes = list((event or {}).get("failing_checks") or
+                         counts["withheld_codes"] or ["WITHHELD"])
+            # INTEGRATION: no checklist write here — run_checklist.py is
+            # the single writer (see module docstring).
+            return self._finish_withheld(codes, agent_exit or 1, verdict, counts)
+
+        # Signed off by the agent — the CLI's independent guardrail
+        # re-check is the second line of defence.
+        try:
+            params = json.load(open(a["verifier_params"], encoding="utf-8"))
+        except Exception:
+            params = (verdict or {}).get("params") or {}
+        pool_weights = self._read_json("pool_weights.json")
+        guardrail_problems = self.guardrail_check_swaps(params, swaps, pool_weights)
+        self._log("cli_guardrail_check",
+                  {"swaps_checked": len([s for s in swaps
+                                         if isinstance(s, dict)
+                                         and s.get("kind") == "swap"]),
+                   "problems": len(guardrail_problems)},
+                  "Guardrail re-check over the swap log using the "
+                  "deterministic verifier functions and the params "
+                  "thresholds: %d problem(s)."
+                  % len(guardrail_problems),
+                  "PASSED" if not guardrail_problems else "REFUSED",
+                  json.dumps(guardrail_problems)[:1000])
+        if guardrail_problems:
+            for problem in guardrail_problems:
+                self._log("cli_refuse_swap",
+                          {"swap_id": problem.get("swap_id"),
+                           "event_id": problem.get("event_id"),
+                           "trigger": problem.get("trigger"),
+                           "before": None, "after": None},
+                          "Guardrail REFUSED swap %s: %s. The CLI cannot "
+                          "approve a swap that fails the deterministic "
+                          "checks, and it cannot rewrite the swap — the "
+                          "run is WITHHELD."
+                          % (problem.get("swap_id"),
+                             "; ".join(problem.get("problems") or [])),
+                          "REFUSED",
+                          "; ".join(problem.get("problems") or []))
+            self._write_withheld_event(["CLI_SWAP_GUARDRAIL_REFUSED"])
+            print("goat_verify: WITHHELD — CLI_SWAP_GUARDRAIL_REFUSED "
+                  "(%d swap(s) fail the deterministic checks)"
+                  % len(guardrail_problems))
+            return self._finish_withheld(["CLI_SWAP_GUARDRAIL_REFUSED"], 2,
+                                         verdict, counts)
+
+        # Reader second opinion (v1: NullReader — advisory only).
+        try:
+            opinion = self.reader.read_opinion(verdict, swaps, params)
+        except Exception as exc:
+            opinion = {"opinion": "error",
+                       "reason": "%s: %s" % (type(exc).__name__, exc)}
+        self._log("reader_opinion",
+                  {"reader": getattr(self.reader, "name", "?"),
+                   "opinion": opinion.get("opinion")},
+                  "Reader second opinion (advisory only — never a "
+                  "decider): %s."
+                  % opinion.get("reason", opinion.get("opinion")),
+                  "ADVISORY")
+
+        # INTEGRATION: no checklist write here — run_checklist.py is
+        # the single writer (see module docstring).
+        correction = self.write_correction_note(agent_log, verdict)
+        record = self.write_run_record("SIGNED_OFF", verdict, agent_exit, counts)
+        self._log("cli_finish",
+                  {"decision": "SIGNED_OFF",
+                   "verdict": (verdict or {}).get("verdict"),
+                   "correction_note": bool(correction)},
+                  "Signed off: %s" % record["signoff_line"], "SIGNED_OFF")
+        if self.dry_run:
+            ok, changed = self.verify_live_untouched()
+            self._log("cli_dryrun_verify",
+                      {"live_untouched": ok, "changed": changed},
+                      "Dry-run guarantee: live run folder %s."
+                      % ("untouched" if ok else "CHANGED: %s" % changed),
+                      "VERIFIED" if ok else "FAILED")
+            if not ok:
+                print("goat_verify: dry-run guarantee FAILED — live files "
+                      "changed: %s" % changed)
+                return 2
+        print("goat_verify: SIGNED_OFF %s — %s"
+              % (self.date, record["signoff_line"]))
+        return 0
+
+    def _finish_withheld(self, codes, exit_code, verdict=None, counts=None):
+        counts = counts or {"withheld_codes": list(codes)}
+        counts["withheld_codes"] = list(codes)
+        record = self.write_run_record("WITHHELD", verdict, exit_code, counts)
+        self._log("cli_finish",
+                  {"decision": "WITHHELD", "codes": list(codes)},
+                  "WITHHELD — %s" % record["signoff_line"], "WITHHELD")
+        if self.dry_run:
+            ok, changed = self.verify_live_untouched()
+            self._log("cli_dryrun_verify",
+                      {"live_untouched": ok, "changed": changed},
+                      "Dry-run guarantee: live run folder %s."
+                      % ("untouched" if ok else "CHANGED: %s" % changed),
+                      "VERIFIED" if ok else "FAILED")
+            if not ok:
+                return 2
+        print("goat_verify: WITHHELD — %s (%s)"
+              % (", ".join(codes), record["signoff_line"]))
+        return 1 if exit_code == 1 else exit_code
+
+
+def parse_args(argv):
+    args = {"stage": "p1p2", "scope": "slice1", "blocking": False,
+            "dry_run": False, "date": None, "run_dir": None,
+            "verifier_dir": DEFAULT_VERIFIER_DIR,
+            "agent_dir": HERE, "verifier_params": None,
+            "reader": "none", "fixed_timestamp": None,
+            "agent_timeout": "900", "gate_timeout": "600",
+            "deadline": None, "max_fix_attempts": "3"}
+    # Strict allowlist: an unknown flag is a usage error, never silently
+    # accepted — in particular there is NO --out-dir option, so no caller
+    # can redirect the CLI's writes out of the run folder.
+    known = {"date", "run_dir", "verifier_dir", "agent_dir",
+             "verifier_params", "reader", "fixed_timestamp",
+             "agent_timeout", "gate_timeout", "deadline",
+             "max_fix_attempts", "stage", "scope"}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--blocking", "--dry-run"):
+            args[arg[2:].replace("-", "_")] = True
+            i += 1
+        elif arg.startswith("--") and i + 1 < len(argv):
+            key = arg[2:].replace("-", "_")
+            if key not in known:
+                print("goat_verify: unknown option %s" % arg)
+                return None
+            args[key] = argv[i + 1]
+            i += 2
+        elif arg.startswith("--"):
+            print("goat_verify: unknown option %s" % arg)
+            return None
+        else:
+            print("goat_verify: unexpected positional %s" % arg)
+            return None
+    if args["verifier_params"] is None:
+        args["verifier_params"] = os.path.join(args["verifier_dir"],
+                                               "verifier_params.json")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(list(sys.argv[1:] if argv is None else argv))
+    if args is None:
+        return 2
+    for required in ("date", "run_dir"):
+        if not args.get(required):
+            print("goat_verify: --%s is required" % required.replace("_", "-"))
+            return 2
+    if args["stage"] not in ("p1p2", "p3"):
+        print("goat_verify: --stage must be p1p2 or p3")
+        return 2
+    if not os.path.isdir(args["verifier_dir"]):
+        print("goat_verify: --verifier-dir %s is not a directory"
+              % args["verifier_dir"])
+        return 2
+    if not os.path.exists(os.path.join(args["agent_dir"], "verifier_agent.py")):
+        print("goat_verify: no verifier_agent.py in --agent-dir %s"
+              % args["agent_dir"])
+        return 2
+    cli = GoatVerify(args)
+    try:
+        return cli.run()
+    except Exception as exc:
+        # Last-resort fail-closed: an unhandled CLI exception is a
+        # WITHHELD, never a pass.
+        try:
+            cli._log("cli_error", {},
+                     "Unhandled CLI exception: %s: %s"
+                     % (type(exc).__name__, exc), "WITHHELD")
+        except Exception:
+            pass
+        print("goat_verify: WITHHELD — CLI_ERROR (%s: %s)"
+              % (type(exc).__name__, exc))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

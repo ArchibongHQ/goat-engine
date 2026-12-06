@@ -1,0 +1,65 @@
+{
+ "baseline_name": "pinned baseline \u2014 current engine, held-out archive",
+ "brier": {
+  "market": 0.196696,
+  "model": 0.199919,
+  "note": "model slightly WORSE than the market on Brier while slightly better on log-loss \u2014 the two metrics disagree, which is why log-loss is primary and Brier is co-reported",
+  "skill": -0.016388
+ },
+ "calibration_hit_rate_vs_confidence": {
+  "claimed_edge": 0.01457,
+  "edge_gap_pp": -9.95,
+  "hit_rate": 0.708333,
+  "realised_edge": -0.08492,
+  "realised_edge_se_pp": 4.47,
+  "verdict": "market beat G.O.A.T. (2 Dec calibration block, n=96 decisive)"
+ },
+ "clv": {
+  "coverage": 0.224,
+  "definition": "clv.mean_clv over rows with clv == 'available' and usable == True (partner leg present + positive overround); goal_bounds excluded (no partner concept)",
+  "mean_log": 0.018,
+  "mean_pct": 1.8,
+  "n_with_closing": 28,
+  "note": "Tracker-published value. The outcome-rows clv_log column gives a different, broader figure (mean -3.44% over 121 picks with any closing row, goal_bounds included) and is NOT the baseline \u2014 the two computations differ by definition, recorded here so nobody mixes them up.",
+  "sharp_clv_pinnacle": {
+   "coverage": 0.056,
+   "mean_pct": -4.79,
+   "n_with_sharp": 7,
+   "note": "OddsPapi history pull; kickoff-proxy quality; one outlier -35.86%"
+  }
+ },
+ "data_source": "historical DB goat_history.db (Slice C, schema v1) \u2014 read-only; verified to reproduce the snapshot baseline exactly (see evaluator_pin.json db_reconciliation)",
+ "evaluator_version": "evaluator-v1.0.0-2026-12-03",
+ "gate": {
+  "consequence": "every keep from this baseline is PROVISIONAL (thin archive, n<300); no weight moves on this evidence",
+  "current_n_decisive": 96,
+  "gate_met": false,
+  "min_n_decisive": 300
+ },
+ "held_out_n": {
+  "decisive_win_loss": 96,
+  "loss": 28,
+  "note": "2 Dec scores.json records 125 selections but outcomes.jsonl carries 124 is_pick rows (1-row gap, tracker note, minor)",
+  "picks": 124,
+  "push_excluded": 2,
+  "ungraded_excluded": 26,
+  "win": 68
+ },
+ "overall_scored_days": {
+  "dec_1": "65 W / 61 L / 2 push, hit rate 51.6%, ROI -12.0%",
+  "dec_2": "68 W / 28 L / 2 push, hit rate 70.8%, ROI -8.7% (not comparable: 97/125 picks at odds <1.30 and 26 halves picks ungradeable)",
+  "graded_picks_total": 226
+ },
+ "pinned": "2026-12-03 WAT by Slice D (Phase 1 Step 6)",
+ "primary_gate_metric_log_loss": {
+  "market_raw_implied_1_over_odds": 0.598242,
+  "model": 0.595985,
+  "reproduced_from": "evaluator.py score_picks() over held-out p_raw vs fair=1/odds; matches calibration_tracker.json 2 Dec brier_primary exactly",
+  "skill_vs_market": 0.002257
+ },
+ "split": {
+  "held_out": "2026-12-02 (most recent scored day)",
+  "note": "3 Dec has no scores yet (run in progress, results unsettled); held-out grows by one scored day at a time",
+  "train_reference": "2026-12-01 (p_raw absent on all 129 picks \u2014 contributes 0 decisive rows to the log-loss baseline, matching plan \u00a72.1)"
+ }
+}

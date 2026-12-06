@@ -1,0 +1,11 @@
+{
+ "id": "MACH-B01",
+ "change": "BUDGET TEST: transform that sleeps 10 s, run under a 5 s test budget",
+ "why": "Proves the fixed experiment budget kills a runaway run and it is logged as a crash.",
+ "expected": "CRASH \u2014 budget exceeded.",
+ "transform": "sleep_test",
+ "params": {
+  "seconds": 10
+ },
+ "mechanism": ""
+}

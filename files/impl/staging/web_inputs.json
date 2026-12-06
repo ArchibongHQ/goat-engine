@@ -1,0 +1,1441 @@
+{
+ "1": {
+  "n": 1,
+  "modal_preview_score": [
+   1,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    2,
+    1
+   ],
+   [
+    1,
+    0
+   ]
+  ],
+  "model": {},
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "season stats (CAF 0.0% artefacts - thin, not evidence)",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "league_position",
+    "sources": "pack lists both 3rd; web Africain 3rd, Yanga 4th",
+    "resolution": "flagged; does not change pick"
+   }
+  ],
+  "notes": "Africain winless in 4, scoreless in 3; Yanga scored 10 in last 5 (web)."
+ },
+ "2": {
+  "n": 2,
+  "modal_preview_score": [
+   3,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    3,
+    2
+   ],
+   [
+    2,
+    1
+   ]
+  ],
+  "model": {
+   "season_over35_pct": {
+    "home": 38.5,
+    "away": 46.2
+   }
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "league_position",
+    "sources": "pack Coventry 14th; web 15th",
+    "resolution": "flagged"
+   }
+  ],
+  "notes": "United concede 2.23/game, 0% clean sheets."
+ },
+ "3": {
+  "n": 3,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ],
+   [
+    2,
+    2
+   ],
+   [
+    3,
+    2
+   ]
+  ],
+  "model": {},
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Brentford W-L-W-W-D, City L-L-D-D-W (web league form). Over 2.5 SportyBet 1.49."
+ },
+ "4": {
+  "n": 4,
+  "modal_preview_score": [
+   2,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    1
+   ],
+   [
+    1,
+    1
+   ],
+   [
+    2,
+    0
+   ]
+  ],
+  "model": {
+   "expected_total_goals": 2.85,
+   "over25_pct": 59.4
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Villa unbeaten in last 9 league games; Palace lost 7 straight."
+ },
+ "5": {
+  "n": 5,
+  "modal_preview_score": [
+   2,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    1
+   ],
+   [
+    3,
+    1
+   ],
+   [
+    1,
+    1
+   ]
+  ],
+  "model": {
+   "win_home_pct": 45.1
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Villarreal won 3 straight; Sociedad lost 4 straight."
+ },
+ "6": {
+  "n": 6,
+  "modal_preview_score": [
+   3,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    3,
+    1
+   ]
+  ],
+  "model": {
+   "season_over35_pct": {
+    "home": 66.7
+   }
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Barca 56 goals in 15 league games; Celta lost last 4."
+ },
+ "7": {
+  "n": 7,
+  "modal_preview_score": [
+   3,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    3,
+    2
+   ]
+  ],
+  "model": {
+   "draw_pct": 26.6,
+   "expected_total_goals": 2.41
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "goals",
+    "sources": "two previews 3-2 vs one model Under 2.5 + BTTS No",
+    "resolution": "disagreement recorded; BTTS substitute still pays more than Draw-or-GG"
+   },
+   {
+    "field": "injuries",
+    "sources": "pack injury list only partly matches web list",
+    "resolution": "flagged"
+   }
+  ],
+  "notes": "Draw-or-GG not whitelisted; BTTS Yes 1.44 > 1.36."
+ },
+ "8": {
+  "n": 8,
+  "modal_preview_score": [
+   2,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    1
+   ]
+  ],
+  "model": {
+   "win_home_pct": 52,
+   "over25_pct": [
+    62,
+    65
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Freiburg 3rd, Hoffenheim 15th, 6 out/suspended."
+ },
+ "9": {
+  "n": 9,
+  "modal_preview_score": [
+   2,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    2
+   ],
+   [
+    2,
+    2
+   ],
+   [
+    3,
+    2
+   ],
+   [
+    2,
+    1
+   ]
+  ],
+  "model": {
+   "expected_total_goals": 3.2,
+   "over25_pct": 63,
+   "season_over35_pct": {
+    "home": 72.7,
+    "away": 72.7
+   }
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "3 of 4 previews see 4-5 goals; 4th sees exactly 3 (push)."
+ },
+ "10": {
+  "n": 10,
+  "modal_preview_score": [
+   3,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    3,
+    1
+   ]
+  ],
+  "model": {
+   "win_home_pct": 69.4
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Gladbach bottom, 5 pts, 1 league win; Leverkusen unbeaten in 13 vs Gladbach."
+ },
+ "11": {
+  "n": 11,
+  "modal_preview_score": [
+   3,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    3,
+    1
+   ],
+   [
+    2,
+    1
+   ]
+  ],
+  "model": {
+   "win_home_pct": 61
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form",
+    "sources": "pack LWWWL vs Tipstop all-competitions D,D,W,W,L",
+    "resolution": "web league form used; H2H note kept (Mainz won last two at Leipzig, both 1-2)"
+   }
+  ],
+  "notes": "Leipzig perfect at home; Mainz 3 straight away defeats."
+ },
+ "12": {
+  "n": 12,
+  "modal_preview_score": [
+   2,
+   0
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    0
+   ]
+  ],
+  "model": {
+   "win_home_pct": 79,
+   "exp_goals_home": 2.6,
+   "exp_goals_away": 0.7
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Angers conceded 28, joint-most in Ligue 1; 1 pt in 7."
+ },
+ "13": {
+  "n": 13,
+  "modal_preview_score": [
+   0,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    0,
+    1
+   ]
+  ],
+  "model": {
+   "win_away_pct": 68,
+   "exp_goals_home": 0.82,
+   "exp_goals_away": 1.58,
+   "fair_price_pick": 1.79
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "h2h",
+    "sources": "TipIQ Porto won 15 of 18 vs two sites no earlier meeting on record",
+    "resolution": "reported, not resolved; does not change pick"
+   }
+  ],
+  "notes": "Porto 12 wins from 12. Fair price for Porto -1 is 1.79."
+ },
+ "14": {
+  "n": 14,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [],
+  "model": {
+   "expected_total_goals": 3.74,
+   "over25_pct": 72,
+   "over35_pct": 51.5
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "h2h",
+    "sources": "Goalystats AZ won 3 of last 5 vs OptimaGoal PSV unbeaten in 7 straight meetings",
+    "resolution": "reported, not resolved; does not change pick"
+   },
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Modal 1-2 derived from stated projections 1.50-2.24 (Poisson modal). PSV scored in 44 straight Eredivisie matches."
+ },
+ "15": {
+  "n": 15,
+  "modal_preview_score": [
+   1,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    1
+   ]
+  ],
+  "model": {
+   "win_home_pct": [
+    38,
+    47
+   ],
+   "draw_pct": [
+    23,
+    28
+   ],
+   "win_away_pct": [
+    30,
+    34
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "team news (confirmed injury list)"
+  ],
+  "conflicts": [
+   {
+    "field": "form_points",
+    "sources": "pack Fortuna 24 pts from 15 vs web 23 from 14",
+    "resolution": "flagged; does not change pick"
+   }
+  ],
+  "notes": "Most likely 1-1; AH +1.0 loses only on a 2+ goal Fortuna win."
+ },
+ "16": {
+  "n": 16,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ]
+  ],
+  "model": {
+   "expected_total_goals": [
+    3.46,
+    3.6
+   ],
+   "over25_pct": [
+    65,
+    70
+   ],
+   "btts_pct": [
+    65,
+    70
+   ]
+  },
+  "consensus_odds": {
+   "pick": {
+    "low": 1.4,
+    "high": 1.52
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "team news (web verification of pack injury list: Asensio, Ake, Oosterwolde)"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Web market Over 2.5 1.40-1.52; quoted 1.50 in line."
+ },
+ "17": {
+  "n": 17,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "win_home_pct": [
+    48,
+    55
+   ],
+   "over25_pct": [
+    53,
+    55
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Norwich unbeaten in 7 (2.1 xG/game); Wrexham unbeaten in 5 but out-shot heavily."
+ },
+ "18": {
+  "n": 18,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ]
+  ],
+  "model": {
+   "win_away_pct": [
+    41,
+    44
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "goals",
+    "sources": "7 of 10 models lean 1-1 draw (dissenting note)",
+    "resolution": "kept in; form/fitness favour away side leading at some point"
+   }
+  ],
+  "notes": "West Brom unbeaten in 9; Portsmouth 14 players out."
+ },
+ "19": {
+  "n": 19,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ]
+  ],
+  "model": {
+   "over25_pct": 62,
+   "btts_pct": [
+    62,
+    66
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "form",
+    "sources": "one source Hertha unbeaten in 13 vs another last-five including a Hertha loss",
+    "resolution": "sources disagree with each other; recorded"
+   }
+  ],
+  "notes": "Hertha top, 37 pts from 13, unbeaten away."
+ },
+ "20": {
+  "n": 20,
+  "modal_preview_score": [
+   1,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    1
+   ],
+   [
+    2,
+    1
+   ]
+  ],
+  "model": {
+   "win_home_pct": 43,
+   "win_away_pct": 32,
+   "exp_goals_home": 1.6,
+   "exp_goals_away": 1.4,
+   "btts_pct": [
+    60,
+    61
+   ]
+  },
+  "consensus_odds": {
+   "pick": null,
+   "substitutes": [
+    {
+     "market": "btts_yes",
+     "low": 1.55,
+     "high": 1.62,
+     "odds": 1.585
+    }
+   ],
+   "one_x_two": {
+    "home": [
+     2.09,
+     2.25
+    ],
+    "draw": [
+     3.4,
+     3.61
+    ],
+    "away": [
+     2.8,
+     3.1
+    ]
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds (pick and substitute)",
+   "exact Away Win Either Half web price"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Models favour HOME (43% vs 32%); previews say 2-1 Fortuna."
+ },
+ "21": {
+  "n": 21,
+  "modal_preview_score": [
+   2,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    1
+   ]
+  ],
+  "model": {
+   "expected_total_goals": 3.5,
+   "over25_pct": [
+    62,
+    66
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Quoted 1.70 stale vs SportyBet 1.82. Pinnacle fair Over 3 1.76."
+ },
+ "22": {
+  "n": 22,
+  "modal_preview_score": [
+   1,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    1
+   ]
+  ],
+  "model": {
+   "expected_total_goals": [
+    1.4,
+    2.8
+   ],
+   "over25_pct": 52
+  },
+  "consensus_odds": {
+   "pick": null,
+   "substitutes": [
+    {
+     "market": "totals_over_2.5",
+     "low": 1.57,
+     "high": 1.69,
+     "odds": 1.63
+    }
+   ],
+   "fair_price_pick_line": [
+    1.35,
+    1.4
+   ]
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news",
+   "cup stats (Charleroi 0% Over 1.5/2.5, St. Truiden 100% - tiny-sample artefacts)"
+  ],
+  "conflicts": [
+   {
+    "field": "goals",
+    "sources": "one model expects 2.8 goals vs another 1.5-1.3 tipping Under 3.5",
+    "resolution": "models split; recorded"
+   }
+  ],
+  "notes": "Fair price for Over 2 stated 1.35-1.40; Over 2.5 pays 1.57-1.69."
+ },
+ "23": {
+  "n": 23,
+  "modal_preview_score": [
+   1,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    1
+   ],
+   [
+    1,
+    2
+   ]
+  ],
+  "model": {
+   "over25_pct": [
+    63,
+    66
+   ],
+   "btts_pct": 68
+  },
+  "consensus_odds": {
+   "pick": null,
+   "over25_web": {
+    "low": 1.64,
+    "high": 1.69
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Over 2.5 web 1.64-1.69; 1.39 about fair for Over 2."
+ },
+ "24": {
+  "n": 24,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "draw_pct": 25
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form",
+    "sources": "Genk exact form order differs between sources",
+    "resolution": "treated as poor recent form, no single string trusted"
+   },
+   {
+    "field": "win_pct",
+    "sources": "Forepitch Genk 74% to win vs Smoance Beerschot 67% (opposite outliers)",
+    "resolution": "both recorded as outliers; DC shape fits the disagreement"
+   }
+  ],
+  "notes": "Never drawn in 6 meetings (3 wins each). 1X2 consensus ~3.3-3.5 / 3.9 / 2.05."
+ },
+ "25": {
+  "n": 25,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ],
+   [
+    1,
+    3
+   ]
+  ],
+  "model": {
+   "expected_total_goals": [
+    3.0,
+    3.1
+   ],
+   "over25_pct": [
+    57,
+    58
+   ],
+   "btts_pct": [
+    60,
+    64
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "team news (partially - Forepitch lists 4 Rudes + 5 Istra out/doubtful, names not shown)"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Istra won last 4 meetings; Istra to win 2.24-2.25, Over 2.5 ~1.74."
+ },
+ "26": {
+  "n": 26,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "expected_total_goals": [
+    2.1,
+    2.9
+   ],
+   "over25_pct": [
+    35,
+    58
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "SportyBet odds"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "h2h",
+    "sources": "Randers won 4 of last 5 meetings vs AGF form (unbeaten in 5, 11 scored, 2 conceded)",
+    "resolution": "form right now with home side; H2H noted"
+   }
+  ],
+  "notes": "AGF to win 1.46-1.58; win-one-half at 1.27 a much easier ask."
+ },
+ "27": {
+  "n": 27,
+  "modal_preview_score": [
+   0,
+   3
+  ],
+  "preview_scorelines": [
+   [
+    0,
+    3
+   ],
+   [
+    1,
+    4
+   ]
+  ],
+  "model": {
+   "expected_total_goals": [
+    4.0,
+    4.1
+   ],
+   "over25_pct": [
+    74,
+    77
+   ]
+  },
+  "consensus_odds": {
+   "pick": {
+    "low": 1.33,
+    "high": 1.33
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "model_outlier",
+    "sources": "AccuratePredict claims Al Shabab 49% to win, Under 2.5 at 69%",
+    "resolution": "discarded as unreliable - contradicts every other source and its own page text"
+   }
+  ],
+  "notes": "Kuwait SC unbeaten in 32 league games; last meeting Kuwait 5-1."
+ },
+ "28": {
+  "n": 28,
+  "modal_preview_score": [
+   2,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    1
+   ]
+  ],
+  "model": {
+   "expected_total_goals": 3.1,
+   "over25_pct": [
+    58,
+    61
+   ],
+   "btts_pct": [
+    65,
+    66
+   ]
+  },
+  "consensus_odds": {
+   "pick": null,
+   "substitutes": [
+    {
+     "market": "totals_over_2.5",
+     "low": 1.57,
+     "high": 1.62,
+     "odds": 1.57
+    }
+   ]
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   }
+  ],
+  "notes": "Most likely 2-1 wins Over 2.5; 1.27 too short for Over 2."
+ },
+ "29": {
+  "n": 29,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "corners_total_proj": [
+    11.1,
+    11.9
+   ],
+   "corners_over95_pct": 67,
+   "corners_hit_rate_pct": 92.6
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "team news verification (pack lists Bodo missing Evjen and Mikkelsen - web did not confirm or deny)"
+  ],
+  "conflicts": [],
+  "notes": "Aalesund 5.19 for + 8.15 against = 13.33/game; Over 9.5 in 92.6% of last 27."
+ },
+ "30": {
+  "n": 30,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "corners_total_proj": 12.0,
+   "corners_over95_pct": [
+    67,
+    76
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "team news"
+  ],
+  "conflicts": [],
+  "notes": "Valerenga 5.7 for / 7.6 against; Rosenborg 7.2 for / 3.4 against; Over 2.5 goals 74-76%."
+ },
+ "31": {
+  "n": 31,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "expected_total_goals": [
+    3.1,
+    3.2
+   ],
+   "over25_pct": [
+    62,
+    63
+   ],
+   "both_halves_no_pct": 76
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "h2h",
+    "sources": "one source Lusail won all three past meetings vs another Al Rayyan won last 1-0 on 20 Aug 2026",
+    "resolution": "reported; goals case survives both versions"
+   }
+  ],
+  "notes": "Model puts Both Halves U1.5 No at 76% vs 78% implied - close enough to fair."
+ },
+ "32": {
+  "n": 32,
+  "modal_preview_score": [
+   3,
+   1
+  ],
+  "preview_scorelines": [
+   [
+    3,
+    0
+   ],
+   [
+    3,
+    1
+   ],
+   [
+    2,
+    0
+   ]
+  ],
+  "model": {
+   "expected_total_goals": [
+    3.7,
+    3.8
+   ],
+   "over25_pct": [
+    70,
+    76
+   ]
+  },
+  "consensus_odds": {
+   "pick": {
+    "low": 1.25,
+    "high": 1.3
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds"
+  ],
+  "conflicts": [
+   {
+    "field": "injuries",
+    "sources": "one source lists no absences reported for both sides vs named injury lists (LiveScore et al)",
+    "resolution": "named lists trusted"
+   }
+  ],
+  "notes": "Market Over 2.5 1.25-1.30; quoted 1.35 at/slightly above best - fair, not a steal."
+ },
+ "33": {
+  "n": 33,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ]
+  ],
+  "model": {
+   "pick_model_pct": [
+    78,
+    80
+   ]
+  },
+  "consensus_odds": {
+   "pick": null
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds"
+  ],
+  "conflicts": [
+   {
+    "field": "form",
+    "sources": "pack Dundee WLDWW vs web unanimous: Dundee lost last five league games",
+    "resolution": "web trusted; pack form line must not be used"
+   },
+   {
+    "field": "goals",
+    "sources": "Oddschecker predicts Dundee 2-1; market moved toward Dundee 2.80 to 2.40",
+    "resolution": "dissenting note kept; +1.0 cushion refunds a 1-goal Dundee win"
+   }
+  ],
+  "notes": "10 of 10 models pick Falkirk; eskape.pro Falkirk +1 about 78-80%."
+ },
+ "34": {
+  "n": 34,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ]
+  ],
+  "model": {
+   "win_away_pct": [
+    51,
+    55
+   ],
+   "over25_pct": 57
+  },
+  "consensus_odds": {
+   "pick": null,
+   "away_win": 1.6,
+   "over25_web": {
+    "low": 1.45,
+    "high": 1.55
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds"
+  ],
+  "conflicts": [
+   {
+    "field": "form_last5",
+    "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+   },
+   {
+    "field": "injuries",
+    "sources": "one source lists no absences reported vs named injury lists (WMRtips et al)",
+    "resolution": "named lists trusted"
+   }
+  ],
+  "notes": "Every preview 1-2; Hearts beat this side 5-0 last time."
+ },
+ "35": {
+  "n": 35,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "win_home_pct": [
+    72,
+    80
+   ]
+  },
+  "consensus_odds": {
+   "pick": {
+    "low": 1.22,
+    "high": 1.33
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "venue",
+    "sources": "Lucas Moripe Stadium vs Loftus Versfeld",
+    "resolution": "disputed; does not affect pick"
+   }
+  ],
+  "notes": "Sundowns unbeaten (9W 2D), 32 goals; Polokwane 1 win all season."
+ },
+ "36": {
+  "n": 36,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "expected_total_goals": [
+    3.7,
+    4.1
+   ],
+   "over25_pct": [
+    73,
+    74
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "goals",
+    "sources": "one model (Oddsmith) expects only 3.4 goals, tips Under 3.5",
+    "resolution": "minority view kept in"
+   },
+   {
+    "field": "venue",
+    "sources": "some sites list Swissporarena (Luzern ground); game is at Thun",
+    "resolution": "Thun ground confirmed"
+   }
+  ],
+  "notes": "Over 2.5 1.27-1.35, Over 3.5 1.77-1.80; Over 3 sits fairly between."
+ },
+ "37": {
+  "n": 37,
+  "modal_preview_score": null,
+  "preview_scorelines": [],
+  "model": {
+   "expected_total_goals": [
+    3.7,
+    3.8
+   ],
+   "over25_pct": [
+    71,
+    72
+   ]
+  },
+  "consensus_odds": {
+   "pick": {
+    "low": 1.36,
+    "high": 1.37
+   }
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "price_outlier",
+    "sources": "InBet lists Over 2.5 at 1.88 vs 1.36-1.37 everywhere else",
+    "resolution": "looks stale, not a real disagreement"
+   }
+  ],
+  "notes": "League averages 3.41 goals/game; only recent meeting 3-2."
+ },
+ "38": {
+  "n": 38,
+  "modal_preview_score": [
+   1,
+   2
+  ],
+  "preview_scorelines": [
+   [
+    1,
+    2
+   ]
+  ],
+  "model": {
+   "expected_total_goals": [
+    3.0,
+    3.3
+   ],
+   "over25_pct": [
+    51,
+    60
+   ],
+   "btts_pct": [
+    54,
+    67
+   ],
+   "win_away_pct": [
+    48,
+    49
+   ]
+  },
+  "consensus_odds": {},
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "last-five form detail",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "form",
+    "sources": "no source lists either side last five in detail",
+    "resolution": "pack form lines could not be verified or contradicted - recorded as not found"
+   }
+  ],
+  "notes": "Colwyn favourites 1.87-1.91; models disagree on goals half (Over 2.5 51% vs 60%)."
+ },
+ "39": {
+  "n": 39,
+  "modal_preview_score": [
+   2,
+   0
+  ],
+  "preview_scorelines": [
+   [
+    2,
+    0
+   ]
+  ],
+  "model": {
+   "expected_total_goals": [
+    2.9,
+    3.0
+   ],
+   "over25_pct": [
+    56,
+    59
+   ],
+   "over35_pct": 34,
+   "btts_pct": 57
+  },
+  "consensus_odds": {
+   "pick": null,
+   "substitutes": [
+    {
+     "market": "btts_yes",
+     "low": 1.91,
+     "high": 1.91,
+     "odds": 1.91
+    },
+    {
+     "market": "totals_over_2.5",
+     "low": 1.53,
+     "high": 1.53,
+     "odds": 1.53
+    },
+    {
+     "market": "totals_over_3.5",
+     "low": 2.25,
+     "high": 2.25,
+     "odds": 2.25
+    }
+   ],
+   "over25_web": 1.53,
+   "over35_web": 2.25
+  },
+  "web_form": null,
+  "missing": [
+   "SportyBet odds",
+   "team news"
+  ],
+  "conflicts": [
+   {
+    "field": "model_outlier",
+    "sources": "thefootballpredictions predicts a draw as main pick vs every other source (TNS win 65-72%)",
+    "resolution": "treated as outlier"
+   }
+  ],
+  "notes": "Over 3 ~45% model vs 54% needed; BTTS 57% vs fair 1.75, pays 1.91."
+ }
+}

@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Merge the 6 main analysis batch files + early verdicts for 5 Dec 2026.
+
+Reads analysis_results/batch_1..6.json ({"batch": N, "verdicts": [...]}) and
+early_verdicts.json (6 already-booked overnight verdicts). Writes verdicts.json
+({"date","run","generated_at_utc","verdicts": [...184...]}) sorted by kickoff,
+plus merge_main_report.json. Exit 1 on any validation problem (fix the batch
+file, do not book). Derives market_family from evaluated_families when the
+batch omitted the top-level field. Recomputes combined_score from the
+breakdown and corrects it when it differs by >0.5.
+
+NE6 (GOAT Neural Engine): after assembly, the board is normalised through
+the canonical live module goat_merge (fixes 2/5/6/7/9/12/15 — one
+margin-removed implied_prob / value_edge definition, corners citations,
+pivot audit fields + gate, Win Either Half fields, phantom drop, best-pick
+scores, proxy-priced note, negative-EV labels). See goat_merge.py.
+"""
+import itertools
+import json, os, re, sys
+from datetime import datetime, timezone
+
+# NE6 promotion: the merge normalisation lives in the canonical live
+# module goat_merge (~/workspace/goals/daily-oracle-report-pipeline/files/
+# goat_merge.py once landed).
+# INTEGRATION: the integrated tree root (parent of run-folder/) is
+# tried first; post-landing that dir is the run folder, which holds no
+# goat_merge.py, so the check falls through to the live pipeline dir.
+# (m3, review 2 Dec 2026: the NE6 staging-dir fallback is removed — a
+# staging path must not be baked into a landing file.)
+for _p in (os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+           "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files"):
+    if os.path.exists(os.path.join(_p, "goat_merge.py")):
+        sys.path.insert(0, _p)
+        break
+from goat_merge import (MergeValidationError, enrichment_by_id,  # noqa: E402
+                        events_by_id, load_json, normalise_board)
+
+# RUN may be overridden for tests / future runs:
+#   GOAT_RUN_DIR=/path/to/run python3 merge_main.py
+RUN = os.environ.get("GOAT_RUN_DIR",
+                     "/home/hatch/workspace/daily-runs/2026-12-06")
+CANONICAL = ['1x2', 'double_chance', 'draw_no_bet', 'asian_handicap',
+             'handicap_3way', 'totals', 'asian_totals', 'team_totals', 'btts',
+             'both_halves', 'halves', 'result_and_totals', 'goal_bounds',
+             'excluded_goals', 'halves_double_chance',
+             'to_qualify', 'corners', 'cards_shots_fouls_offsides']
+PERMITTED_NB_CODES = {'kicked_off', 'buffer', 'no_markets', 'srl', 'data_void'}
+REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
+            "market", "specifier", "outcome", "odds", "confidence",
+            "implied_prob", "value_edge", "edge_basis", "rationale",
+            "bookAs", "flag_for_oddsportal", "evaluated_families",
+            "score_breakdown", "combined_score", "p_win", "p_draw",
+            "pivoted", "thin_data", "previews_found", "level",
+            "market_family"]
+
+def is_under_direction(v):
+    fam = v.get('market_family') or ''
+    out = v.get('outcome') or ''
+    if fam in ('corners', 'cards_shots_fouls_offsides'):
+        return False
+    if fam in ('totals', 'asian_totals', 'team_totals', 'halves'):
+        return out.startswith('Under')
+    if fam == 'btts':
+        return out == 'No'
+    if fam == 'both_halves':
+        return out == 'Yes'
+    if fam == 'result_and_totals':
+        return 'Under' in out
+    if fam == 'goal_bounds':
+        return bool(re.match(r'^\s*0\s*[-–]', out))
+    return False
+
+def main():
+    problems, corrections = [], []
+    want = []
+    for i in range(1, 7):
+        b = json.load(open(os.path.join(RUN, 'analysis_batches', f'batch_{i}.json')))
+        want.extend(b['eventIds'])
+    verdicts, seen = [], set()
+    for i in range(1, 7):
+        p = os.path.join(RUN, 'analysis_results', f'batch_{i}.json')
+        if not os.path.exists(p):
+            problems.append(f'MISSING batch file: {p}')
+            continue
+        part = json.load(open(p))
+        vs = part['verdicts'] if isinstance(part, dict) else part
+        for v in vs:
+            eid = v.get('eventId')
+            if eid in seen:
+                problems.append(f'duplicate eventId {eid} (batch {i})')
+            seen.add(eid)
+            verdicts.append(v)
+    missing = [e for e in want if e not in seen]
+    extra = [e for e in seen if e not in set(want)]
+    if missing:
+        problems.append(f'missing fixtures: {len(missing)} {missing[:10]}')
+    if extra:
+        problems.append(f'extra fixtures not in universe: {len(extra)} {extra[:10]}')
+
+    for v in verdicts:
+        eid = v.get('eventId')
+        for k in REQUIRED:
+            # market_family may be present-but-null (batches write null on
+            # NO_BETs); treat null like missing so derivation can fire.
+            if k not in v or (k == 'market_family' and v.get(k) is None):
+                # market_family derivable from evaluated_families; level derivable from league
+                if k == 'market_family':
+                    sel = [f for f, d in (v.get('evaluated_families') or {}).items()
+                           if isinstance(d, dict) and d.get('selected')]
+                    if len(sel) == 1:
+                        v['market_family'] = sel[0]
+                        corrections.append((eid, 'market_family derived', sel[0]))
+                    elif v.get('verdict') == 'NO_BET':
+                        # NO_BETs have no selected market by definition; a
+                        # null family is the expected shape, not a defect.
+                        pass
+                    else:
+                        problems.append(f'{eid}: market_family missing, cannot derive (selected={sel})')
+                elif k == 'level':
+                    lg = (v.get('league') or '').lower()
+                    v['level'] = ('U21' if 'u21' in lg else 'U23' if 'u23' in lg
+                                  else "Women's" if ('women' in lg or "women's" in lg) else 'Senior')
+                    corrections.append((eid, 'level derived', v['level']))
+                else:
+                    problems.append(f'{eid}: missing required field {k}')
+        # NO_BET verdicts carry no selected market; a null family is the
+        # expected shape (batches write market_family: null explicitly).
+        if v.get('verdict') != 'NO_BET' and v.get('market_family') not in CANONICAL:
+            problems.append(f"{eid}: non-canonical family {v.get('market_family')!r}")
+        if v.get('verdict') == 'SELECTION':
+            bd = v.get('score_breakdown') or {}
+            try:
+                recomputed = (0.30 * float(bd.get('edge', 0)) + 0.30 * float(bd.get('confidence', 0))
+                              + 0.15 * float(bd.get('data', 0)) + 0.15 * float(bd.get('lowvar', 0))
+                              + 0.10 * float(bd.get('news', 0)))
+            except Exception:
+                problems.append(f'{eid}: score_breakdown not numeric: {bd}')
+                continue
+            old = v.get('combined_score')
+            if old is None or abs(float(old) - recomputed) > 0.5:
+                corrections.append((eid, 'combined_score', f'{old} -> {round(recomputed, 2)}'))
+                v['combined_score'] = round(recomputed, 2)
+            for k, val in bd.items():
+                if val is None or not (0 <= float(val) <= 100):
+                    problems.append(f'{eid}: score component {k}={val} out of range')
+            if v.get('specifier') is None:
+                problems.append(f'{eid}: specifier is null (must be present; "" if line-free)')
+            if is_under_direction(v):
+                problems.append(f"{eid}: UNDER-direction selection {v.get('market')} {v.get('outcome')!r} — rule 17")
+            if v.get('pivoted') and not v.get('original_under_market'):
+                problems.append(f'{eid}: pivoted=true but no original_under_market')
+            fam = v.get('market_family')
+            if fam in ('totals', 'asian_totals', 'team_totals', 'corners'):
+                if not re.search(r'\d', v.get('outcome') or ''):
+                    problems.append(f"{eid}: outcome desc lacks a line: {v.get('market')} {v.get('outcome')!r}")
+            if fam in ('draw_no_bet', 'double_chance'):
+                if v.get('p_win') is None or v.get('p_draw') is None:
+                    problems.append(f'{eid}: DNB/DC verdict missing structured p_win/p_draw')
+            if fam == 'halves' and 'Win Either Half' in (v.get('market') or ''):
+                for k in ('p_win_h1', 'p_win_h2', 'p_win_match'):
+                    if v.get(k) is None:
+                        problems.append(f'{eid}: Win Either Half verdict missing {k}')
+            if v.get('raw_prob') is not None and not v.get('pivoted') and float(v['raw_prob']) < 65:
+                # Rule 19: legitimate as a verdict (rule 21 — every fixture
+                # gets its best market), but it must NEVER appear in a slip.
+                # Recorded here, not a merge failure; both slip builders
+                # filter these legs out of every category.
+                corrections.append((eid, 'slip_excluded raw_prob<65 non-pivot',
+                                    v['raw_prob']))
+        elif v.get('verdict') == 'NO_BET':
+            code = v.get('no_bet_reason_code')
+            if code not in PERMITTED_NB_CODES:
+                problems.append(f"{eid}: NO_BET without valid no_bet_reason_code: {code!r}")
+        else:
+            problems.append(f"{eid}: unknown verdict {v.get('verdict')!r}")
+
+    srl = [v for v in verdicts if 'srl' in (v.get('league') or '').lower()
+           or (v.get('home') or '').endswith('Srl') or (v.get('away') or '').endswith('Srl')]
+    if srl:
+        problems.append(f"SRL fixtures present: {[v['eventId'] for v in srl]}")
+
+    # Early verdicts: already booked overnight fixtures, appended as-is.
+    early = json.load(open(os.path.join(RUN, 'early_verdicts.json')))['verdicts']
+    for v in early:
+        v['early_pass_done'] = True
+        if 'level' not in v:
+            lg = (v.get('league') or '').lower()
+            v['level'] = ('U21' if 'u21' in lg else 'U23' if 'u23' in lg
+                          else "Women's" if ('women' in lg or "women's" in lg) else 'Senior')
+            corrections.append((v['eventId'], 'level derived (early)', v['level']))
+        if v['eventId'] in seen:
+            problems.append(f"early eventId already in main batches: {v['eventId']}")
+        seen.add(v['eventId'])
+        verdicts.append(v)
+
+    # NE6: canonical merge normalisation (adjudication fixes 2/5/6/7/9/12/15).
+    # Runs over the full board (main batches + early verdicts). Correctable
+    # definition violations are fixed in place and logged in corrections;
+    # unverifiable ones land in problems, which fail the run below
+    # (exit 1) — never silently. See goat_merge.py for the definitions.
+    events = {}
+    ev_path = os.path.join(RUN, 'events.json')
+    if os.path.exists(ev_path):
+        events = events_by_id(load_json(ev_path))
+    else:
+        problems.append('events.json missing — implied_prob cannot be '
+                        'margin-removed (fix 2 unverifiable)')
+    enrichment = {}
+    en_path = os.path.join(RUN, 'enrichment_v2.json')
+    if os.path.exists(en_path):
+        enrichment = enrichment_by_id(load_json(en_path))
+    nrep = normalise_board(verdicts, events, enrichment, strict=False)
+    problems.extend(nrep['problems'])
+    corrections.extend(nrep['corrections'])
+    for _v in verdicts:
+        if _v.get('flag_for_review'):
+            corrections.append((_v.get('eventId'), 'flagged for review',
+                                '; '.join(_v.get('flag_reasons') or [])))
+
+    verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
+    sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']
+    nbs = [v for v in verdicts if v.get('verdict') != 'SELECTION']
+    data_voids = [v for v in nbs if v.get('no_bet_reason_code') == 'data_void']
+    if len(data_voids) > 2:
+        problems.append(f'{len(data_voids)} data-void no-bets (max 2): {[v["eventId"] for v in data_voids]}')
+
+    # Date comes from the run folder (GOAT_RUN_DIR), never a hardcoded value.
+    run_date = os.path.basename(os.path.normpath(RUN))
+    out = {"date": run_date, "run": "main",
+           "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+           "verdicts": verdicts}
+    # Ranked slip lists for build_report.py / book_main_slips.py (combined
+    # score; longshot cap: implied_prob < 30 can never anchor a slip).
+    main_sels = [v for v in sels if not v.get('early_pass_done')]
+    def rank_key(v):
+        return (-(v.get('combined_score') or 0), -(v.get('raw_prob') or 0),
+                v.get('kickoff_wat') or '')
+    ranked = sorted(main_sels, key=rank_key)
+    anchorable = [v for v in ranked if (v.get('implied_prob') or 0) >= 30]
+    out["strongest_5"] = [v['eventId'] for v in anchorable[:5]]
+    out["top_3_treble"] = [v['eventId'] for v in anchorable[:3]]
+    LOWVAR_FAMS = {'totals', 'asian_totals', 'team_totals', 'btts', 'both_halves',
+                   'halves', 'goal_bounds', 'result_and_totals', 'to_qualify',
+                   'corners', 'cards_shots_fouls_offsides', 'asian_handicap'}
+    def is_lowvar(v):
+        if v.get('pivoted'):
+            return True
+        if v.get('market_family') in LOWVAR_FAMS:
+            return True
+        if v.get('market_family') in ('1x2', 'draw_no_bet') and (v.get('odds') or 99) <= 1.60:
+            return True
+        return False
+    cands = [v for v in anchorable if is_lowvar(v)][:15]
+    best_trip, best_diff = None, None
+    for trip in itertools.combinations(cands, 3):
+        prod = 1.0
+        for v in trip:
+            prod *= float(v['odds'])
+        if best_diff is None or abs(prod - 3.00) < best_diff:
+            best_diff, best_trip = abs(prod - 3.00), trip
+    out["three_odds_slip"] = [v['eventId'] for v in best_trip] if best_trip else []
+    def edge_key(v):
+        return (-(v.get('score_breakdown') or {}).get('edge', 0),
+                -(v.get('combined_score') or 0), v.get('kickoff_wat') or '')
+    by_edge = sorted(main_sels, key=edge_key)
+    out["best_value_5"] = [v['eventId'] for v in by_edge[:5]]
+    out["value_acca_10"] = [v['eventId'] for v in by_edge[:10]]
+    def _edge(v):
+        re_ = v.get('raw_edge')
+        return re_ if re_ is not None else (v.get('value_edge') or 0)
+    out["defensible_10"] = [v['eventId'] for v in ranked
+                            if (v.get('confidence') or 0) >= 60 and _edge(v) >= 0][:10]
+    out["top_best_20"] = [v['eventId'] for v in ranked[:20]]
+    out["forty_best"] = [v['eventId'] for v in ranked[:40]]
+    with open(os.path.join(RUN, 'verdicts.json'), 'w') as f:
+        json.dump(out, f, indent=2)
+    json.dump({"problems": problems, "corrections": corrections,
+               "ne6": nrep["counts"],
+               "counts": {"verdicts": len(verdicts), "selections": len(sels),
+                          "no_bets": len(nbs), "pivoted": sum(1 for v in sels if v.get('pivoted')),
+                          "thin_data": sum(1 for v in sels if v.get('thin_data')),
+                          "flagged_for_review": nrep["flagged"]}},
+              open(os.path.join(RUN, 'merge_main_report.json'), 'w'), indent=2)
+    print(f"verdicts: {len(verdicts)} ({len(sels)} selections, {len(nbs)} no-bets, "
+          f"{sum(1 for v in sels if v.get('pivoted'))} pivoted, "
+          f"{sum(1 for v in sels if v.get('thin_data'))} thin-data)")
+    print(f"corrections: {len(corrections)}")
+    for c in corrections:
+        print('  -', c)
+    print(f"PROBLEMS: {len(problems)}")
+    for p in problems:
+        print('  -', p)
+    return 0 if not problems else 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())

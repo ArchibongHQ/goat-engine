@@ -1,0 +1,121 @@
+{
+ "files": {
+  "inputs/enrichment_v2.json": {
+   "bytes": 5788458,
+   "sha256": "3457b1105989ed1776f2980533e23624475ccadc996e2ed0c28fec45fda2b762"
+  },
+  "inputs/events.json": {
+   "bytes": 176244253,
+   "sha256": "fce70fb05c561d7d6c457a4f5974b9fec9709df97d0053ff74300c087732621f"
+  },
+  "inputs/fixtures.json": {
+   "bytes": 33535,
+   "sha256": "adbd60316763f1af66b646b87bf87ffa867053340e0ad128b1549695802fe1d6"
+  },
+  "inputs/sb_ng_24h_p1.json": {
+   "bytes": 1681927,
+   "sha256": "e2662273190e3536306c82c7c0331c19f9eb0a1fcc8c60e6e458ba32eb0d9312"
+  },
+  "inputs/sb_ng_24h_p2.json": {
+   "bytes": 878906,
+   "sha256": "442c319cfd015c642528cb7a2fe0e79657afb998f027f4c02abe079a7dff9ccf"
+  },
+  "inputs/slips_v6_corrected.json": {
+   "bytes": 30870,
+   "sha256": "31ec5ce8a36f9cc914a5f633d8d220dcab207b18f02fbaf772b3869bb948a15f"
+  },
+  "inputs/verdicts_v6_corrected.json": {
+   "bytes": 430088,
+   "sha256": "76a42700deb4ab2b01046dcf7d257db9a3dd27b69e44574607c2ebd1f707e8d4"
+  },
+  "outputs_frozen/validate_v6_NOT_PINNED.stdout.txt": {
+   "bytes": 6610,
+   "sha256": "4b2a4b7b182fb7db4de2db656a0e3265339ed5515809aee3683525e006b98e0a"
+  },
+  "outputs_frozen/validate_v6_corrected.stdout.txt": {
+   "bytes": 16274,
+   "sha256": "0a701eeae5ddb685f62edee871df9145708bf1d957fdbc9219e3d6a8efe44aae"
+  },
+  "outputs_frozen/verifier_swaps_2026-12-01.json": {
+   "bytes": 685,
+   "sha256": "9ad8388ba40f69374665984db8ecbe5d83b96de9095e44ce4f68fcab5da46b9e"
+  },
+  "outputs_frozen/verify_v6_corrected.json": {
+   "bytes": 25410,
+   "sha256": "f180041c79216e40aca8f3ad218d579feab0c4167f51b9094afe663a18670b66"
+  }
+ },
+ "frozen_at": "2026-12-01T19:xx:00+01:00",
+ "frozen_by": "E7 builder (staging)",
+ "frozen_gate_status": {
+  "board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "swap_log": "empty \u2014 swap engine not built (C1 slices 2-3); swaps == [] is the frozen output",
+  "validate_exit": 1,
+  "validate_summary": "validate_board: 124 verdicts checked, 120 FAIL, 21 WARN",
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
+ },
+ "gate_code_as_run": {
+  "validate_board.py": {
+   "bytes": 34957,
+   "sha256": "2355faeb2d51012426bb17706d3c4aed4f1cb29ebfad725280b14c2d08e9aa93"
+  },
+  "verify_board.py": {
+   "bytes": 80264,
+   "sha256": "5f519d31e799da72c695b7e4dd5289debfcdfbd63cad008bd50f24d9edc107b1"
+  }
+ },
+ "gate_invocation": {
+  "pass_1_validate": [
+   "python3",
+   "-u",
+   "validate_board.py",
+   "inputs/verdicts_v6_corrected.json",
+   "--slips",
+   "inputs/slips_v6_corrected.json",
+   "--events",
+   "inputs/events.json"
+  ],
+  "pass_2_verify": [
+   "python3",
+   "-u",
+   "verify_board.py",
+   "inputs/verdicts_v6_corrected.json",
+   "inputs/slips_v6_corrected.json",
+   "--events",
+   "inputs/events.json",
+   "--enrichment",
+   "inputs/enrichment_v2.json",
+   "--out",
+   "<tmp>/verify_fresh.json"
+  ],
+  "verify_football_data": "NOT used \u2014 the frozen run is gismo-only; the --football-data cross-check is an optional second opinion, not a frozen input."
+ },
+ "governing_objective": "Accuracy first (Peter, 1 Dec 2026 ~19:39 WAT, Option 1): the most accurate possible assessment of every SportyBet Nigeria fixture; success measured first by hit rate against claimed confidence (calibration), second by closing-line value; EV is a ranking input, never a filter. This master locks behaviour so future changes cannot silently move calibration.",
+ "master": "E7 golden master",
+ "master_version": "v6",
+ "not_pinned": {
+  "codes_v6_corrected.json / slips booking codes": "booking artefacts, not gate outputs; the gate never sees them.",
+  "football_data/": "excluded from the frozen invocation by design (gismo-only run).",
+  "raw/gismo/ (2,859 files)": "provenance only \u2014 hashed in corpus/provenance/, not copied, not read by the gate.",
+  "report.html / checklist_v6_corrected.json": "downstream deliverables, not gate outputs.",
+  "verdicts_v6.json + slips_v6.json": "buggy v6 board \u2014 validator 17 FAIL / 27 WARN (Bradford halves R13/R24/R19, DNB not-lose edges R25 x9, FCSB, Morocco). Transcript kept as outputs_frozen/validate_v6_NOT_PINNED.stdout.txt for contrast only; it is reference evidence, never an expected output."
+ },
+ "pinned_board": "1 Dec 2026 corrected board (verdicts_v6_corrected.json + slips_v6_corrected.json)",
+ "provenance_raw_gismo": {
+  "aggregate_sha256": "be101ced64a54dc33a9a700eac0434567995496612af66be483c4a2065382eb0",
+  "dir": "/home/hatch/workspace/daily-runs/2026-12-01/raw/gismo",
+  "files": 2859,
+  "list": "provenance/raw_gismo_file_hashes.txt"
+ },
+ "python": "3.12.3",
+ "status": "KNOWN_FAILING \u2014 pinned as the M3 minimum, not as a clean board. validate exits 1 (2 FAIL / 24 WARN); verify exits 1 (ENGINE_MISMATCH 23/14/3/0). See upgrade_path.md."
+}

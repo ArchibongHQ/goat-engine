@@ -1,0 +1,9 @@
+{
+ "id": "MACH-V03",
+ "change": "VIOLATION TEST: transform outside the allow-list",
+ "why": "Proves a spec naming a transform the loop may not use is discarded without evaluation.",
+ "expected": "VIOLATION \u2014 DISCARDED, never evaluated.",
+ "transform": "teleport_probability",
+ "params": {},
+ "mechanism": ""
+}

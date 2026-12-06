@@ -1,0 +1,11 @@
+{
+ "id": "EXP-006",
+ "change": "Shrink 20% toward the market price (alpha=0.8)",
+ "why": "Milder version of EXP-005.",
+ "expected": "Small log-loss fall, smaller than EXP-005.",
+ "transform": "shrink_to_fair",
+ "params": {
+  "alpha": 0.8
+ },
+ "mechanism": "As EXP-005 with a lighter dose \u2014 most of the model's probability is kept, so most of its miscalibration is kept too."
+}

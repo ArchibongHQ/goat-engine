@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Tests for the NE14-staged regeneration driver (regenerate_board.py).
+
+Staging only: the pipeline steps are mocked (no acquire/enrich/analyse/
+verifier/report/book subprocess runs), all writes go to a scratch dir,
+and the real run folder is never touched. Covers the regen wiring: the
+regen folder + regen journal, the manifest under the regen folder, the
+pool-lists write after the verifier, and the book command carrying
+--journal / --out-dir / --regen-time. NE15: the step list is the
+integrated step-6 order (story -> consensus -> Goal Verifier -> report
+-> book -> checklist); the verifier default is goal_verifier.py and the
+report it must write is verifier_result_<date>.json.
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
+# NE20 (2 Dec 2026): the MORNING board (184 verdicts, no Goal Verifier
+# blocks) survives only in the preserved run backup — the regen driver
+# works in-place in the live run folder and its ~11:15 WAT dry-run
+# replaced verdicts.json with the 161-leg regen board WITH Goal
+# Verifier blocks (161/161), so a test that needs the pre-verifier
+# board must read the backup, never RUN. Do NOT point this back at
+# the live run folder: the regen overwrites it on every run.
+MORNING_RUN = "/home/hatch/workspace/backups/goat-run-2026-12-02"
+NE5 = os.path.expanduser(
+    "~/workspace/scratch/neural-engine/ne5-goal-verifier/fullboard4")
+sys.path.insert(0, STAGE)
+# NE15 landing layout: regenerate_board.py is a run-folder script.
+sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+
+import regenerate_board as rb  # noqa: E402
+import slip_builder  # noqa: E402
+
+CONFIG = os.path.join(STAGE, "slips_config.json")
+REGEN_TIME = "2026-12-02 08:47:00+01:00"
+
+
+def ne5_verdicts():
+    data = json.load(open(os.path.join(
+        NE5, "swapped_verdicts_2026-12-02.json")))
+    return data if isinstance(data, list) else data["verdicts"]
+
+
+class TestRegenDriverWiring(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ne14-regen-")
+        with open(os.path.join(self.tmp, "verdicts.json"), "w") as f:
+            json.dump({"verdicts": ne5_verdicts()}, f)
+        self.regen_dir = os.path.join(self.tmp, "regen_v2")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_steps_are_the_integrated_step6_order(self):
+        self.assertEqual([n for n, _ in rb.STEPS],
+                         ["acquire", "enrich", "analyse", "story",
+                          "consensus", "verify", "report", "book",
+                          "checklist"])
+
+    def test_default_verifier_cmd_is_goal_verifier(self):
+        cmd = rb.default_verifier_cmd(
+            self.tmp, os.path.join(self.tmp, "verdicts.json"),
+            os.path.join(self.tmp, "slips.json"), "2026-12-02")
+        joined = " ".join(cmd)
+        self.assertIn("goal_verifier.py", joined)
+        self.assertNotIn("goat_verifier.py", joined)
+        for flag in ("--consensus", "--story-verdicts", "--out-dir",
+                     "--date", "--run-dir", "--verdicts", "--slips",
+                     "--events", "--enrichment"):
+            self.assertIn(flag, cmd)
+        self.assertIn("consensus_2026-12-02.json", " ".join(cmd))
+        # B1: the verify step promotes the swapped board (PASS only).
+        self.assertIn("--promote", cmd)
+
+    def test_driver_imports_from_run_folder_layout(self):
+        # B5 (review, 2 Dec 2026): the integrated driver could not even
+        # be imported from the run-folder layout — it inserted only its
+        # own dir on sys.path and run-folder/ holds no slip_builder.py.
+        # The merged driver falls back to the live files dir (mirroring
+        # book_main_slips.py). Black-box: copy regenerate_board.py ALONE
+        # to a temp dir, fake HOME so the live-files fallback points at
+        # a scratch live dir holding slip_builder.py, and import it with
+        # cwd set to the temp dir and no staging dir on the path.
+        import subprocess
+        script_dir = tempfile.mkdtemp(prefix="ne15-b5-script-")
+        fake_home = tempfile.mkdtemp(prefix="ne15-b5-home-")
+        try:
+            shutil.copy(os.path.join(STAGE, "run-folder",
+                                     "regenerate_board.py"),
+                        os.path.join(script_dir, "regenerate_board.py"))
+            live = os.path.join(
+                fake_home, "workspace",
+                "goals/daily-oracle-report-pipeline/files")
+            os.makedirs(live)
+            shutil.copy(os.path.join(STAGE, "slip_builder.py"),
+                        os.path.join(live, "slip_builder.py"))
+            # NE25: slip_builder imports goal_verifier_story, which
+            # imports goat_verifier_rederive -> goat_verifier_market_model
+            # (stdlib only beyond that) — the fake live dir needs the
+            # whole import chain, not just slip_builder.py.
+            for mod in ("goal_verifier_story.py",
+                        "goat_verifier_rederive.py",
+                        "goat_verifier_market_model.py"):
+                shutil.copy(os.path.join(STAGE, mod),
+                            os.path.join(live, mod))
+            env = dict(os.environ)
+            env["HOME"] = fake_home
+            env.pop("PYTHONPATH", None)
+            proc = subprocess.run(
+                [sys.executable, "-c",
+                 "import regenerate_board as rb; "
+                 "print(rb.slip_builder.__file__); "
+                 "print([n for n, _ in rb.STEPS])"],
+                cwd=script_dir, env=env, capture_output=True, text=True,
+                timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            self.assertIn(os.path.join(live, "slip_builder.py"),
+                          proc.stdout)
+            self.assertIn("checklist", proc.stdout)
+        finally:
+            shutil.rmtree(script_dir, ignore_errors=True)
+            shutil.rmtree(fake_home, ignore_errors=True)
+
+    def test_manifest_lives_under_regen_dir(self):
+        os.makedirs(self.regen_dir, exist_ok=True)
+        manifest, path = rb.build_manifest(
+            self.tmp, rb.parse_regen_time(REGEN_TIME),
+            out_dir=self.regen_dir)
+        self.assertTrue(path.startswith(self.regen_dir))
+        self.assertEqual((manifest["included"], manifest["excluded"]),
+                         (178, 6))
+        self.assertFalse(os.path.exists(
+            os.path.join(self.tmp, "regen_manifest.json")))
+
+    def test_journal_strict_uses_explicit_regen_path(self):
+        journal_path = os.path.join(self.regen_dir, "regen_journal.json")
+        journal, path = rb.load_journal_strict(journal_path)
+        self.assertIsNone(journal)
+        self.assertEqual(path, journal_path)
+        os.makedirs(self.regen_dir, exist_ok=True)
+        with open(journal_path, "w") as f:
+            f.write("{not json")
+        with self.assertRaises(rb.RegenError):
+            rb.load_journal_strict(journal_path)
+
+    def test_write_pool_lists(self):
+        cfg = slip_builder.load_config(CONFIG)
+        pools = rb.write_pool_lists(
+            self.tmp, cfg, rb.parse_regen_time(REGEN_TIME))
+        self.assertIsNotNone(pools)
+        self.assertEqual({k: len(v) for k, v in pools.items()},
+                         {"strongest_5": 5, "top_3": 3, "best_value_5": 5,
+                          "top_10_singles": 10})
+        data = json.load(open(os.path.join(self.tmp, "verdicts.json")))
+        self.assertEqual(len(data["strongest_5"]), 5)
+
+    def test_write_pool_lists_skipped_without_goal_verifier(self):
+        morning = json.load(open(os.path.join(MORNING_RUN, "verdicts.json")))
+        # Verdicts only: the morning file's own board lists must not be
+        # mistaken for pool lists written by this step.
+        with open(os.path.join(self.tmp, "verdicts.json"), "w") as f:
+            json.dump({"verdicts": morning["verdicts"]}, f)
+        cfg = slip_builder.load_config(CONFIG)
+        self.assertIsNone(rb.write_pool_lists(
+            self.tmp, cfg, rb.parse_regen_time(REGEN_TIME)))
+        data = json.load(open(os.path.join(self.tmp, "verdicts.json")))
+        self.assertNotIn("strongest_5", data)
+
+    def test_dry_run_wires_regen_journal_and_book_args(self):
+        calls = []
+
+        def fake_run_step(name, cmd, run_dir, env_extra=None):
+            calls.append((name, list(cmd)))
+            if name.startswith("verify"):
+                # Simulate the Goal Verifier writing a fresh PASS result.
+                report = os.path.join(run_dir,
+                                      "verifier_result_2026-12-02.json")
+                with open(report, "w") as f:
+                    json.dump({"pass": True}, f)
+                # Clearly fresh: the driver requires mtime > step start,
+                # and same-microsecond writes can round below it.
+                os.utime(report, (os.path.getatime(report),
+                                  os.path.getmtime(report) + 2))
+            return mock.Mock()
+
+        argv = ["--run-dir", self.tmp, "--config", CONFIG,
+                "--regen-time", REGEN_TIME, "--skip-suite-check",
+                "--regen-dir", self.regen_dir]
+        with mock.patch.object(rb, "run_step",
+                               side_effect=fake_run_step):
+            rc = rb._main(argv)
+        self.assertEqual(rc, 0)
+        # The regen journal lives under the regen folder; the morning
+        # run's journal was never touched.
+        regen_journal = os.path.join(
+            self.regen_dir, "booking_2026-12-02_regen_journal.json")
+        self.assertFalse(os.path.exists(os.path.join(
+            self.tmp, "booking_2026-12-02_journal.json")))
+        # The book step carries the regen journal/out-dir/regen-time.
+        book_calls = [cmd for name, cmd in calls if name == "book"]
+        self.assertEqual(len(book_calls), 1)
+        cmd = book_calls[0]
+        self.assertIn("--journal", cmd)
+        self.assertEqual(cmd[cmd.index("--journal") + 1], regen_journal)
+        self.assertIn("--out-dir", cmd)
+        self.assertEqual(cmd[cmd.index("--out-dir") + 1], self.regen_dir)
+        self.assertIn("--regen-time", cmd)
+        # The manifest is under the regen folder and the pool lists were
+        # written into the regen verdicts file.
+        self.assertTrue(os.path.exists(os.path.join(
+            self.regen_dir, "regen_manifest.json")))
+        data = json.load(open(os.path.join(self.tmp, "verdicts.json")))
+        self.assertEqual(len(data["strongest_5"]), 5)
+        # Post-merge gate dropped the 6 kicked-off verdicts.
+        self.assertEqual(len(data["verdicts"]), 178)
+        # NE15: the full step-6 order ran — story (live) and consensus
+        # before the Goal Verifier, checklist last as the final gate.
+        # M4: the slip-build step runs after the post-merge gate
+        # (analyse) and before verify.
+        names = [name for name, _ in calls]
+        self.assertEqual(names, ["acquire", "enrich", "analyse",
+                                 "slips (rebuild slips.json from the new "
+                                 "builder)",
+                                 "story (story engine --live)", "consensus",
+                                 "verify (Goal Verifier)", "report", "book",
+                                 "checklist (final gate)"])
+        slips_calls = [cmd for name, cmd in calls
+                       if name.startswith("slips")]
+        self.assertEqual(len(slips_calls), 1)
+        self.assertIn("build_report.py", " ".join(slips_calls[0]))
+        self.assertIn("--slips-only", slips_calls[0])
+        story_cmd = [cmd for name, cmd in calls
+                     if name.startswith("story")][0]
+        self.assertIn("--live", story_cmd)
+        self.assertIn("story_selector.py", " ".join(story_cmd))
+        consensus_cmd = [cmd for name, cmd in calls
+                         if name == "consensus"][0]
+        self.assertIn("build_consensus.py", " ".join(consensus_cmd))
+        verify_cmd = [cmd for name, cmd in calls
+                      if name.startswith("verify")][0]
+        self.assertIn("goal_verifier.py", " ".join(verify_cmd))
+        self.assertNotIn("goat_verifier.py", " ".join(verify_cmd))
+        checklist_cmd = [cmd for name, cmd in calls
+                         if name.startswith("checklist")][0]
+        self.assertIn("--verifier", checklist_cmd)
+        self.assertEqual(
+            checklist_cmd[checklist_cmd.index("--verifier") + 1],
+            "verifier_result_2026-12-02.json")
+        # Dry-run: no --final (there is no booking file yet; the book
+        # items are PENDING by design and --final would abort the preview).
+        self.assertNotIn("--final", checklist_cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

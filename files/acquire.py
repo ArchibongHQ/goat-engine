@@ -1,0 +1,1179 @@
+#!/usr/bin/env python3
+"""Daily acquisition for the 2 Dec 2026 run.
+Primary source: SportyBet (fixtures already acquired -> fixtures.json).
+Stages: 1) S4 odds + market inventory, 2) Sportradar gismo stats,
+3) external enrichment (FotMob, beyondELO, Open-Meteo, FootyMetrics),
+4) enrichment v2 (enrich_v2.py: match_statistics + timelines + sportList
+   + Stats_to_acquire enrichment standard; writes enrichment_v2.json and
+   coverage_v2.json). Stage 4 never fails the run - see the block at the
+   end of this file.
+5) football-data enrichment (football_data_loader.py: runs
+   football_data/refresh.py for this run date against events.json and
+   attaches the full canonical packet block (league base rates, measured
+   Both Halves, shrinkage targets, xG) to each event in events.json;
+   writes football_data.json and a football_data summary into
+   coverage.json). Stage 5 never fails the run - a refresh failure is
+   logged and the v1/v2 outputs above stand.
+No bets, no logins, no invented data: a field with no source is null.
+Run: python3 acquire.py  (writes events.json, coverage.json, report.md)
+"""
+import json, os, re, time, unicodedata, sys
+from datetime import datetime, timezone
+from urllib.parse import quote
+import requests
+
+WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
+RUN_DATE = os.path.basename(WORK)  # "YYYY-MM-DD"; the run folder is the date
+RAW = os.path.join(WORK, "raw")
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"}
+PACE = 0.15
+TS = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+session = requests.Session()
+session.headers.update(UA)
+_last_call = [0.0]
+failures = {}          # source -> count
+failure_notes = []     # human-readable failure lines (capped)
+
+def note(source, msg):
+    failures[source] = failures.get(source, 0) + 1
+    if len(failure_notes) < 200:
+        failure_notes.append(f"[{source}] {msg}")
+
+def fetch(url, timeout=25, source="http"):
+    """GET with pacing and one retry on 429/503. Returns (status, parsed_json_or_None, raw_text_or_None)."""
+    global _last_call
+    for attempt in (1, 2):
+        dt = time.time() - _last_call[0]
+        if dt < PACE:
+            time.sleep(PACE - dt)
+        _last_call[0] = time.time()
+        try:
+            r = session.get(url, timeout=timeout)
+        except Exception as e:
+            note(source, f"{url[:120]} -> {type(e).__name__}: {e}")
+            return None, None, None
+        if r.status_code in (429, 503) and attempt == 1:
+            wait = r.headers.get("Retry-After")
+            try:
+                w = min(float(wait), 5.0) if wait else 1.5
+            except ValueError:
+                w = 1.5
+            time.sleep(w)
+            continue
+        if r.status_code != 200:
+            note(source, f"{url[:120]} -> HTTP {r.status_code}")
+            return r.status_code, None, None
+        try:
+            return r.status_code, r.json(), r.text
+        except ValueError:
+            return r.status_code, None, r.text
+    return None, None, None
+
+
+# Fix 1 (5 Dec 2026) — F-198 port: SportyBet rate-limits the event endpoint
+# with bizCode 19411 inside an HTTP 200 valid-JSON body
+# ({"bizCode":19411,"innerMsg":"Rate Limit Exceeded",...}). The old code
+# retried only on non-200/unparseable JSON, so a 19411 body was returned as
+# a success and Stage 1 cached it as market_count 0 (slice E: 9 of the 15
+# "zero-market" IDs hit 19411 on first probe; all cleared on slower retry).
+# Rules, mirroring book_main_slips.py bind_live (F-198):
+#  * bizCode 10000 (or no bizCode key, e.g. a legacy cache file) -> success.
+#  * bizCode 19411 -> rate-limit rejection: evict the cached body, sleep an
+#    escalating backoff, retry (max ACQUIRE_19411_MAX_RETRIES). A 19411 body
+#    is NEVER cached as an event's odds.
+#  * any other bizCode -> rejected immediately (evicted, not returned).
+# Backoff base is 60s, not the binder's 120s: Stage 1 is a bulk fetch of
+# ~750 events and slice E cleared all 9 flares with a 10s cooldown + 6s
+# pacing, so 60s is conservative against the evidence while far cheaper
+# than the binder's 120s base. Raise ACQUIRE_19411_BASE_BACKOFF_S to 120
+# to match the binder exactly.
+SB_BIZCODE_OK = 10000
+SB_BIZCODE_RATE_LIMIT = 19411
+ACQUIRE_19411_MAX_RETRIES = 5
+ACQUIRE_19411_BASE_BACKOFF_S = 60
+# FIX-FIRST (review F14): last bizCode curl_get_json rejected, so the
+# Stage-1 caller can name the reason in the event's error field instead
+# of the generic "no usable response (HTTP None)". Reset on each call.
+_LAST_BIZCODE = {"value": None}
+
+
+def _evict_cached_body(out_path, source, url, why):
+    """Delete a cached response body that must never be reused (Fix 1)."""
+    try:
+        os.remove(out_path)
+    except OSError:
+        pass
+    note(source, f"{url[:120]} -> cached body evicted ({why})")
+
+
+def curl_get_json(url, out_path, source="sportybet", max_attempts=5):
+    """curl GET with retries + growing backoff. Returns parsed JSON or None.
+    Caches the raw response at out_path; a valid cached file is reused.
+    bizCode-aware (Fix 1, F-198 port): a body whose bizCode is not 10000 is
+    never returned as a success. 19411 (rate limit) is retried with
+    escalating backoff after evicting the cached body; any other non-10000
+    bizCode is rejected (and evicted) immediately. Genuine transport
+    failures keep the existing 5-attempt behaviour."""
+    import subprocess
+    _LAST_BIZCODE["value"] = None
+    if os.path.exists(out_path):
+        cached = load_raw_json(out_path)
+        if cached is not None:
+            # FIX-FIRST (review F14): an explicit null bizCode is the
+            # same as a missing one (live path treats both as success) —
+            # only a non-null, non-10000 code is rejected.
+            if isinstance(cached, dict) and "bizCode" in cached \
+                    and cached.get("bizCode") is not None \
+                    and cached.get("bizCode") != SB_BIZCODE_OK:
+                # A cached 19411 (or other non-10000) body is not odds.
+                _evict_cached_body(
+                    out_path, source, url,
+                    f"cached bizCode={cached.get('bizCode')}")
+            else:
+                return cached
+    backoff = 1.0
+    rate_limit_retries = 0
+    attempt = 0
+    while attempt < max_attempts:
+        attempt += 1
+        try:
+            r = subprocess.run(
+                ["curl", "-s", "-m", "30", "-A", UA["User-Agent"],
+                 "-o", out_path, "-w", "%{http_code}", url],
+                capture_output=True, text=True, timeout=40)
+        except Exception as e:
+            note(source, f"{url[:120]} -> curl exception: {e}")
+            return None
+        code = (r.stdout or "").strip()
+        if r.returncode == 0 and code == "200":
+            js = load_raw_json(out_path)
+            if js is None:
+                note(source, f"{url[:120]} -> HTTP 200 but unparseable JSON")
+            else:
+                biz = js.get("bizCode") if isinstance(js, dict) else None
+                if biz is None or biz == SB_BIZCODE_OK:
+                    return js
+                if biz == SB_BIZCODE_RATE_LIMIT:
+                    # Rate-limit body: evict it, back off, retry. The retry
+                    # does not consume a transport attempt (a 19411 is a
+                    # successful HTTP round-trip, not a transport failure).
+                    rate_limit_retries += 1
+                    _evict_cached_body(
+                        out_path, source, url,
+                        f"bizCode=19411 (rate-limit retry "
+                        f"{rate_limit_retries}/{ACQUIRE_19411_MAX_RETRIES})")
+                    if rate_limit_retries > ACQUIRE_19411_MAX_RETRIES:
+                        _LAST_BIZCODE["value"] = SB_BIZCODE_RATE_LIMIT
+                        note(source, f"{url[:120]} -> bizCode=19411 retries "
+                                     f"exhausted ({ACQUIRE_19411_MAX_RETRIES}); "
+                                     f"no odds recorded for this event")
+                        return None
+                    time.sleep(ACQUIRE_19411_BASE_BACKOFF_S * rate_limit_retries)
+                    attempt -= 1
+                    continue
+                _LAST_BIZCODE["value"] = biz
+                _evict_cached_body(
+                    out_path, source, url, f"bizCode={biz} rejected")
+                note(source, f"{url[:120]} -> bizCode={biz} rejected "
+                             f"(not {SB_BIZCODE_OK}); no odds recorded")
+                return None
+        else:
+            note(source, f"{url[:120]} -> curl exit={r.returncode} http={code or '?'} (attempt {attempt})")
+        if attempt < max_attempts:
+            time.sleep(backoff)
+            backoff *= 2
+    return None
+
+def norm(name):
+    """One normaliser for every source: lowercase, strip accents/punct, strip club suffixes."""
+    if not name:
+        return ""
+    s = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode()
+    s = s.lower()
+    s = re.sub(r"[^a-z0-9 ]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    for suf in (" fc", " cf", " sc", " afc", " ac", " u21", " u23", " ii", " b"):
+        if s.endswith(suf):
+            s = s[: -len(suf)].strip()
+    return s
+
+def digits_only(v):
+    return isinstance(v, str) and v.isdigit() or isinstance(v, int)
+
+def parse_dt(s):
+    """Parse an ISO datetime; treat naive values as UTC so aware/naive maths never fails."""
+    d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d
+
+def load_raw_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+# SportyBet Mexico catalogue is a SUBSET of Nigeria's (live browser check,
+# 1 Dec 01:05 WAT): Kenya and Ethiopia domestic leagues are NOT offered on
+# Mexico; Jamaica Premier League and Romania Cup ARE. Country comes from
+# gismo team countrycode, never from team names. Unverified -> None.
+MEXICO_ABSENT_COUNTRIES = {"kenya", "ethiopia"}
+MEXICO_CONTINENTAL = ("caf", "champions league", "confederation", "africa",
+                      "world cup", "friendly", "international", "nations", "qualification")
+
+def mexico_flag(ev):
+    stats = ev.get("stats") or {}
+    mi_list = stats.get("match_info") or []
+    mi = (mi_list[0].get("data", {}) if mi_list else {}) or {}
+    match = mi.get("match") or {}
+    teams = match.get("teams") or {}
+    hc = ((teams.get("home") or {}).get("countrycode") or {}).get("name", "") or ""
+    ac = ((teams.get("away") or {}).get("countrycode") or {}).get("name", "") or ""
+    tourn = ((mi.get("tournament") or {}).get("name") or "") or ""
+    league_n = norm(ev.get("league"))
+    if league_n == "romania cup":
+        return True, "Romania Cup confirmed offered on SportyBet Mexico (browser check 1 Dec 01:05 WAT)"
+    if league_n == "premier league" and hc.lower() == "jamaica" and ac.lower() == "jamaica":
+        return True, "Jamaica Premier League confirmed offered on SportyBet Mexico (browser check 1 Dec 01:05 WAT)"
+    if hc.lower() in MEXICO_ABSENT_COUNTRIES and ac.lower() in MEXICO_ABSENT_COUNTRIES:
+        if not any(m in tourn.lower() for m in MEXICO_CONTINENTAL):
+            return False, (f"Domestic league in {hc} ({tourn or ev.get('league')}) — "
+                           "Kenya/Ethiopia leagues not offered on SportyBet Mexico. "
+                           "INFORMATIONAL ONLY: booking is against Nigeria SportyBet, "
+                           "so this does not block the fixture.")
+    return None, "Not verified against the Mexico catalogue (informational only; booking is against Nigeria SportyBet)"
+
+def atomic_write(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+# ---------------------------------------------------------------- fixtures
+fixtures = json.load(open(os.path.join(WORK, "fixtures.json")))
+today = []
+dropped = {}
+
+# PERMANENT GUARD (Peter, 1 Dec 2026): SRL (simulated) fixtures are NEVER
+# acquired, analysed or booked. A fixture is SRL if its league contains
+# "SRL" or either team name ends in "Srl". The filter below drops them at
+# the in-scope stage; the hard check after the loop stops the run if one
+# ever survives (e.g. a new naming variant) instead of letting it be analysed.
+def is_srl(r):
+    league = (r.get("league") or "")
+    home = (r.get("home") or "")
+    away = (r.get("away") or "")
+    return ("srl" in league.lower()
+            or home.strip().lower().endswith(" srl")
+            or away.strip().lower().endswith(" srl"))
+
+for r in fixtures:
+    ko = r.get("ko", "")
+    if not ko.startswith("2026-12-06"):
+        dropped["kickoff_not_2026-12-06"] = dropped.get("kickoff_not_2026-12-06", 0) + 1
+        continue
+    if not r.get("home") or not r.get("away") or not r.get("eventId"):
+        dropped["missing_identity"] = dropped.get("missing_identity", 0) + 1
+        continue
+    if not re.match(r"^sr:match:\d+$", r["eventId"]):
+        dropped["bad_event_id"] = dropped.get("bad_event_id", 0) + 1
+        continue
+    # NE6 fix 8 (adjudication defect 10): 11111111-prefixed eventIds have
+    # no Sportradar record -- phantom fixtures. Drop them here, at
+    # acquisition, so they never reach analysis, merge or booking. The
+    # same guard lives in goat_merge.is_phantom / drop_phantom_fixtures
+    # (the single source of truth) and validate_board.py fails any such
+    # verdict as a backstop.
+    if re.match(r"^sr:match:11111111", r["eventId"]):
+        dropped["phantom_11111111"] = dropped.get("phantom_11111111", 0) + 1
+        continue
+    if is_srl(r):
+        dropped["srl_simulated"] = dropped.get("srl_simulated", 0) + 1
+        continue
+    today.append(r)
+# Hard verification: zero SRL fixtures may remain in scope.
+survivors = [r for r in today if is_srl(r)]
+if survivors:
+    raise SystemExit(
+        "GUARD FAILURE: %d SRL fixture(s) survived the filter: %s"
+        % (len(survivors),
+           [(r.get("home"), r.get("away"), r.get("eventId")) for r in survivors]))
+# Hard verification: zero phantom 11111111 fixtures may remain in scope.
+phantoms = [r for r in today if re.match(r"^sr:match:11111111", r["eventId"])]
+if phantoms:
+    raise SystemExit(
+        "GUARD FAILURE: %d phantom 11111111 fixture(s) survived the filter: %s"
+        % (len(phantoms),
+           [(r.get("home"), r.get("away"), r.get("eventId")) for r in phantoms]))
+print(f"events in scope: {len(today)} (dropped: {dropped})", flush=True)
+os.makedirs(os.path.join(RAW, "odds"), exist_ok=True)
+os.makedirs(os.path.join(RAW, "gismo"), exist_ok=True)
+os.makedirs(os.path.join(RAW, "fotmob"), exist_ok=True)
+
+SB = "https://www.sportybet.com/api/ng/factsCenter/event?eventId={}&productId=3"
+GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
+
+# ---------------------------------------------------------------- stage 1: odds
+# Coordinator hunk (missing-stats fix round, Fix 5 — closes the Agent A/B gap):
+# the flattener used to keep only desc -> odds, dropping the book's own
+# per-outcome `probability` and each market's `lastOddsChangeTime`. Agent B's
+# enrich reads exactly market["outcomes_probability"] ({desc: probability})
+# and market["lastOddsChangeTime"] (enrich_v2.py, _book_probabilities), so
+# carry both through. `outcomes` keeps its old shape (desc -> odds) so every
+# existing consumer is unaffected.
+def _flatten_markets(mkts):
+    flat = []
+    for m in mkts:
+        outs = {}
+        out_probs = {}
+        for o in m.get("outcomes") or []:
+            desc = o.get("desc", "")
+            try:
+                outs[desc] = float(o.get("odds"))
+            except (TypeError, ValueError):
+                outs[desc] = None
+            # FIX-FIRST (review F9): omit a missing probability instead
+            # of storing None — an all-None market used to read as
+            # "present" in enrich and got marked Verified with no real
+            # number behind it. B's reader skips an empty dict.
+            try:
+                _pb = float(o.get("probability"))
+            except (TypeError, ValueError):
+                _pb = None
+            if _pb is not None:
+                out_probs[desc] = _pb
+        flat.append({"id": m.get("id"), "name": m.get("name"), "desc": m.get("desc"),
+                     "group": m.get("group"), "status": m.get("status"), "outcomes": outs,
+                     "outcomes_probability": out_probs,
+                     "lastOddsChangeTime": m.get("lastOddsChangeTime")})
+    return flat
+
+
+def _latest_odds_change(flat):
+    """Latest market-level lastOddsChangeTime across flattened markets, or None.
+
+    Values are ms-epoch numbers as the book sends them; non-numeric values are
+    ignored. Used as the event-level fallback Agent B's enrich reads
+    (odds.get("lastOddsChangeTime")) when no per-market value exists."""
+    latest = None
+    for m in flat:
+        v = m.get("lastOddsChangeTime")
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            continue
+        if latest is None or v > latest:
+            latest = v
+    return latest
+
+
+print("STAGE 1: SportyBet event odds + market inventory", flush=True)
+EARLY_IDS = {r["eventId"] for r in today if r.get("early_pass_done")}
+def _stage1_odds(ev, mno, url, raw_path):
+    """Fetch one fixture's SportyBet event odds (Fix 1 + red-team RT4).
+
+    Early-pass fixtures reuse the S4 response cached by early_acquire.py
+    and are NOT re-fetched — EXCEPT when the cached body carries a
+    rejected bizCode (e.g. a 19411 rate-limit flare captured at 22:00):
+    that poisoned cache would otherwise stay market_count 0 on every
+    later run/repair with no recovery route. On rejection, evict the
+    early cache file and fall through to the live fetch (which carries
+    the 19411 retry). A missing cache (js None) still just notes it —
+    the live path is not a substitute for a never-run early pass.
+    Returns (js, st) where st is 200 when a body was returned.
+    """
+    if ev["eventId"] in EARLY_IDS:
+        early_path = os.path.join(RAW, f"early_odds_{mno}.json")
+        js = load_raw_json(early_path)
+        st = 200 if js is not None else None
+        if js is None:
+            note("sportybet:event", f"{ev['eventId']}: early odds cache missing")
+        elif isinstance(js, dict) and js.get("bizCode") not in (None, SB_BIZCODE_OK):
+            # FIX-FIRST-2 (red-team RT4): poisoned early cache — evict
+            # and retry live instead of recording market_count 0 forever.
+            try:
+                os.remove(early_path)
+            except OSError:
+                pass
+            note("sportybet:event",
+                 f"{ev['eventId']}: early odds cache carried rejected "
+                 f"bizCode={js.get('bizCode')}; evicted, retrying live")
+            js = curl_get_json(url, raw_path, source="sportybet:event")
+            st = 200 if js is not None else None
+        return js, st
+    js = curl_get_json(url, raw_path, source="sportybet:event")
+    return js, 200 if js is not None else None
+
+
+for ev in today:
+    mno = ev["eventId"].split(":")[-1]
+    url = SB.format(quote(ev["eventId"], safe=""))
+    raw_path = os.path.join(RAW, "odds", f"{mno}.json")
+    js, st = _stage1_odds(ev, mno, url, raw_path)
+    ev["_match_no"] = mno
+    # Fix 1 (defense in depth): a non-10000 bizCode body is never odds, even
+    # if it reached here via the early-pass cache (which loads raw JSON
+    # directly, bypassing curl_get_json). curl_get_json already filters
+    # these on the live path; this catches the early-pass path.
+    # FIX-FIRST (review F14): an explicit null bizCode is success, like
+    # a missing key (curl_get_json live path) — only a non-null,
+    # non-10000 code is rejected.
+    if js and isinstance(js, dict) and js.get("data") \
+            and js.get("bizCode") in (None, SB_BIZCODE_OK):
+        data = js["data"]
+        if not os.path.exists(raw_path):
+            with open(raw_path, "w") as f:
+                json.dump(js, f)
+        mkts = data.get("markets") or []
+        flat = _flatten_markets(mkts)
+        ev["odds"] = {"retrieved_at": TS(), "source": "sportybet:event",
+                      "market_count": len(flat), "markets": flat,
+                      "market_names": [m["name"] for m in flat],
+                      "lastOddsChangeTime": _latest_odds_change(flat)}
+    else:
+        err = f"no usable response (HTTP {st})"
+        if _LAST_BIZCODE.get("value") is not None and not js:
+            # FIX-FIRST (review F14): curl_get_json returned None after a
+            # bizCode rejection — name it in the event record; the reason
+            # used to survive only in failure_notes (capped at 200).
+            err = (f"bizCode={_LAST_BIZCODE['value']} rejected/exhausted; "
+                   f"no odds recorded (HTTP {st})")
+        if js and isinstance(js, dict) and "bizCode" in js \
+                and js.get("bizCode") != SB_BIZCODE_OK:
+            # A rejected bizCode body is a failed fetch, not an unpriced
+            # fixture: market_count 0 here means "no odds retrieved", and
+            # the note records why. (Fix 1.)
+            err = (f"bizCode={js.get('bizCode')} rejected; "
+                   f"no odds recorded (HTTP {st})")
+            note("sportybet:event",
+                 f"{ev['eventId']}: bizCode={js.get('bizCode')} rejected at "
+                 f"Stage 1; no odds recorded")
+        ev["odds"] = {"retrieved_at": TS(), "source": "sportybet:event",
+                      "market_count": 0, "markets": [], "market_names": [],
+                      "error": err}
+    if (today.index(ev) + 1) % 30 == 0:
+        print(f"  odds {today.index(ev)+1}/{len(today)}", flush=True)
+
+# ---------------------------------------------------------------- stage 2: gismo
+print("STAGE 2: Sportradar gismo stats", flush=True)
+SEASON_QUERIES = ["stats_season_tables", "stats_season_goals", "stats_season_overunder",
+                  "stats_season_fixtures", "stats_season_uniqueteamstats",
+                  "stats_season_topgoals", "stats_season_topassists", "stats_season_injuries"]
+season_cache = {}
+
+def gismo(query, source="gismo"):
+    """Fetch one gismo query; returns the 'doc' payload or None. Season queries cached.
+    Raw responses are cached on disk, so a rerun reuses them instead of refetching."""
+    if query in season_cache:
+        return season_cache[query]
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", query)
+    raw_path = os.path.join(RAW, "gismo", f"{safe}.json")
+    cached = load_raw_json(raw_path)
+    if cached and isinstance(cached, dict) and cached.get("doc"):
+        payload = cached["doc"]
+        if query.split("/")[0] in SEASON_QUERIES:
+            season_cache[query] = payload
+        return payload
+    st, js, _ = fetch(GISMO.format(query), timeout=25, source=source)
+    payload = None
+    if js and isinstance(js, dict) and js.get("doc"):
+        payload = js["doc"]
+        try:
+            with open(raw_path, "w") as f:
+                json.dump(js, f)
+        except OSError:
+            pass
+    if query.split("/")[0] in SEASON_QUERIES:
+        season_cache[query] = payload
+    return payload
+
+for i, ev in enumerate(today):
+    mno = ev["_match_no"]
+    stats = {"retrieved_at": TS(), "source": "gismo"}
+    mi = gismo(f"match_info/{mno}")
+    if not mi:
+        stats["match_info"] = None
+        stats["error"] = "match_info returned no data"
+        ev["stats"] = stats
+        continue
+    stats["match_info"] = mi
+    try:
+        mdata = mi[0]["data"]
+        match = mdata["match"]
+        season_id = match.get("_seasonid")
+        teams = match.get("teams", {})
+        home = teams.get("home", {})
+        away = teams.get("away", {})
+        stadium = mdata.get("stadium") or {}
+        stats["ids"] = {
+            "season_id": season_id,
+            "home_id": home.get("_id"), "home_uid": home.get("uid"),
+            "away_id": away.get("_id"), "away_uid": away.get("uid"),
+            "tournament": (mdata.get("tournament") or {}).get("name"),
+            "season": (mdata.get("season") or {}).get("name"),
+        }
+        stats["stadium"] = {"name": stadium.get("name"), "city": stadium.get("city"),
+                            "country": stadium.get("country"), "capacity": stadium.get("capacity")}
+    except (KeyError, IndexError, TypeError) as e:
+        stats["error"] = f"match_info parse failed: {e}"
+        ev["stats"] = stats
+        continue
+    # per-match queries
+    stats["form"] = gismo(f"stats_match_form/{mno}")
+    stats["funfacts"] = gismo(f"match_funfacts/{mno}")
+    h_uid, a_uid = stats["ids"]["home_uid"], stats["ids"]["away_uid"]
+    if digits_only(str(h_uid)) and digits_only(str(a_uid)):
+        stats["h2h"] = gismo(f"stats_team_versusrecent/{h_uid}/{a_uid}")
+    else:
+        stats["h2h"] = None
+        note("gismo", f"{mno}: non-numeric uid, h2h skipped")
+    for side, uid in (("home", h_uid), ("away", a_uid)):
+        if digits_only(str(uid)):
+            stats[f"next5_{side}"] = gismo(f"stats_team_nextx/{uid}/5")
+            stats[f"team_info_{side}"] = gismo(f"stats_team_info/{uid}")
+            stats[f"avg_squad_{side}"] = gismo(f"stats_team_averagesquad/{uid}")
+        else:
+            stats[f"next5_{side}"] = stats[f"team_info_{side}"] = stats[f"avg_squad_{side}"] = None
+    # season-level (cached)
+    if digits_only(str(season_id)):
+        for q in SEASON_QUERIES:
+            stats[q] = gismo(f"{q}/{season_id}")
+    else:
+        for q in SEASON_QUERIES:
+            stats[q] = None
+        note("gismo", f"{mno}: non-numeric season id, season queries skipped")
+    ev["stats"] = stats
+    if (i + 1) % 30 == 0:
+        print(f"  gismo {i+1}/{len(today)} (season cache: {len(season_cache)})", flush=True)
+
+# ---------------------------------------------------------------- stage 3a: FotMob
+print("STAGE 3: external enrichment (FotMob, beyondELO, Open-Meteo, FootyMetrics)", flush=True)
+# Fix 5 (fetch part, 5 Dec 2026): the FotMob date was hardcoded 20261202 —
+# wrong for any other run day. It is now the run day (RUN_DATE, from the
+# run-folder name). NOTE: FotMob's api/data surface returned HTTP 401 with
+# an empty body on every probe 5 Dec ~15:06-15:09 WAT — bare browser UA,
+# +Accept, +Referer, full browser header set, www and non-www hosts, and
+# the teams endpoint too — so FotMob is BLOCKED as a source until the 401
+# is resolved elsewhere. No key/signup workaround is attempted here; a 401
+# still degrades gracefully to 0 indexed teams (see the note below).
+FOTMOB_DATE = RUN_DATE.replace("-", "")  # YYYYMMDD, e.g. 20261205
+FOTMOB_MATCHES_FILE = os.path.join(RAW, "fotmob", f"matches_{FOTMOB_DATE}.json")
+st, fm, _ = (None, load_raw_json(FOTMOB_MATCHES_FILE), None)
+if fm is None:
+    st, fm, _ = fetch(f"https://www.fotmob.com/api/data/matches?date={FOTMOB_DATE}", timeout=25, source="fotmob")
+    if fm is None and st == 401:
+        note("fotmob", "matches endpoint HTTP 401 (BLOCKED — 5 Dec 2026 probe: "
+                       "401 on all header variants, www + non-www, matches + "
+                       "teams endpoints; no key attempted); FotMob xG/injuries "
+                       "unavailable for this run")
+fotmob_by_team = {}
+if fm:
+    with open(FOTMOB_MATCHES_FILE, "w") as f:
+        json.dump(fm, f)
+    for lg in fm.get("leagues", []):
+        for m in lg.get("matches", []):
+            for side in ("home", "away"):
+                t = m.get(side) or {}
+                if t.get("id") and t.get("name"):
+                    fotmob_by_team.setdefault(norm(t["name"]), {"id": t["id"], "name": t["name"]})
+print(f"  FotMob teams indexed: {len(fotmob_by_team)}", flush=True)
+
+# FotMob team pages (xG etc.) for joined teams only
+fotmob_team_data = {}
+for key, t in fotmob_by_team.items():
+    tpath = os.path.join(RAW, "fotmob", f"team_{t['id']}.json")
+    js = load_raw_json(tpath)
+    if js is None:
+        st, js, _ = fetch(f"https://www.fotmob.com/api/data/teams?id={t['id']}", timeout=25, source="fotmob:team")
+    if js:
+        if not os.path.exists(tpath):
+            with open(tpath, "w") as f:
+                json.dump(js, f)
+        fotmob_team_data[key] = js
+print(f"  FotMob team pages fetched: {len(fotmob_team_data)}", flush=True)
+
+def extract_team_xg(team_json, team_id):
+    """Team-level season xG from FotMob's league-table xG column.
+
+    The team page JSON contains a league table whose 'xg' list has one entry
+    PER TEAM (id/teamId, xg, xgConceded, xPoints, ...). The entry matching
+    this team's own id is the team's xG. A naive recursive search would grab
+    another team's row, so match on id explicitly. Returns None if absent.
+    """
+    if not isinstance(team_json, dict) or not team_id:
+        return None
+    tables = []
+    for key in ("table", "overview"):
+        block = team_json.get(key)
+        if isinstance(block, dict):
+            block = block.get("table")
+        if isinstance(block, list):
+            tables.extend(block)
+    for tab in tables:
+        try:
+            rows = tab["data"]["table"]["xg"]
+        except (KeyError, TypeError):
+            continue
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if row.get("id") == team_id or row.get("teamId") == team_id:
+                out = {"xg": row.get("xg"), "xg_conceded": row.get("xgConceded"),
+                       "x_points": row.get("xPoints"), "xg_diff": row.get("xgDiff"),
+                       "xg_conceded_diff": row.get("xgConcededDiff"),
+                       "played": row.get("played"), "scores": row.get("scoresStr"),
+                       "position": row.get("position"),
+                       "source": "fotmob:team_table_xg"}
+                return {k: v for k, v in out.items() if v is not None} or None
+    return None
+
+# ---------------------------------------------------------------- stage 3b: beyondELO
+elo_by_team = {}
+be = load_raw_json(os.path.join(RAW, "beyondelo_teams.json"))
+if be is None:
+    st, be, _ = fetch("https://api.beyondelo.com/api/teams", timeout=25, source="beyondelo")
+if be and isinstance(be, dict):
+    with open(os.path.join(RAW, "beyondelo_teams.json"), "w") as f:
+        json.dump(be, f)
+    for t in be.get("data", []):
+        elos = t.get("team_elos") or []
+        if elos:
+            latest = sorted(elos, key=lambda e: e.get("recorded_at", ""))[-1]
+            elo_by_team[norm(t.get("name"))] = {"elo": latest.get("elo"),
+                                                "recorded_at": latest.get("recorded_at"),
+                                                "rank": t.get("rank")}
+print(f"  beyondELO teams indexed: {len(elo_by_team)}", flush=True)
+
+# ---------------------------------------------------------------- stage 3c: weather (Open-Meteo)
+geo_cache = {}
+def geocode(city, country):
+    key = f"{city}|{country}"
+    if key in geo_cache:
+        return geo_cache[key]
+    q = f"{city}, {country}" if country else city
+    st, js, _ = fetch(f"https://geocoding-api.open-meteo.com/v1/search?name={quote(q)}&count=1&language=en&format=json",
+                      timeout=25, source="open-meteo:geocode")
+    res = None
+    if js and js.get("results"):
+        r0 = js["results"][0]
+        res = {"latitude": r0.get("latitude"), "longitude": r0.get("longitude"),
+               "name": r0.get("name"), "country": r0.get("country")}
+    geo_cache[key] = res
+    return res
+
+weather_cache = {}
+for ev in today:
+    stt = (ev.get("stats") or {}).get("stadium") or {}
+    city, country = stt.get("city"), stt.get("country")
+    ko = ev.get("ko", "")
+    wx = {"source": "open-meteo", "retrieved_at": TS(), "value": None, "error": None}
+    if city:
+        g = geocode(city, country)
+        if g and g.get("latitude") is not None:
+            wkey = (round(g["latitude"], 2), round(g["longitude"], 2), ko[:13])
+            if wkey not in weather_cache:
+                hour = ko[11:13]
+                url = ("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}"
+                       "&hourly=temperature_2m,precipitation,wind_speed_10m,relative_humidity_2m"
+                       "&forecast_days=2&timezone=GMT").format(g["latitude"], g["longitude"])
+                st, js, _ = fetch(url, timeout=25, source="open-meteo:forecast")
+                weather_cache[wkey] = js
+            js = weather_cache[wkey]
+            if js:
+                try:
+                    times = js["hourly"]["time"]
+                    # ko is WAT (+01:00); forecast hours are GMT. Convert to UTC and match.
+                    ko_dt = parse_dt(ko.replace(" ", "T"))
+                    target = ko_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:00")
+                    idx = times.index(target) if target in times else None
+                    if idx is None:
+                        idx = min(range(len(times)),
+                                  key=lambda i: abs((parse_dt(times[i]) - ko_dt).total_seconds()))
+                    h = js["hourly"]
+                    wx["value"] = {
+                        "venue": f"{stt.get('name')}, {city}, {country}",
+                        "latitude": g["latitude"], "longitude": g["longitude"],
+                        "elevation_m": js.get("elevation"),
+                        "kickoff_hour_utc": times[idx],
+                        "temperature_c": h["temperature_2m"][idx],
+                        "precipitation_mm": h["precipitation"][idx],
+                        "wind_speed_kmh": h["wind_speed_10m"][idx],
+                        "humidity_pct": h["relative_humidity_2m"][idx],
+                    }
+                except (KeyError, IndexError, ValueError) as e:
+                    wx["error"] = f"forecast parse failed: {e}"
+            else:
+                wx["error"] = "forecast fetch failed"
+        else:
+            wx["error"] = f"geocode failed for {city}, {country}"
+    else:
+        wx["error"] = "no stadium city from gismo"
+    ev["weather"] = wx
+
+# elevation (batched in chunks of 20 — one long URL returns HTTP 400)
+pairs = []
+for ev in today:
+    w = (ev.get("weather") or {}).get("value") or {}
+    if w.get("latitude") is not None:
+        pairs.append((ev, w))
+for ci in range(0, len(pairs), 20):
+    chunk = pairs[ci:ci + 20]
+    lats = ",".join(str(w["latitude"]) for _ev, w in chunk)
+    lons = ",".join(str(w["longitude"]) for _ev, w in chunk)
+    st, js, _ = fetch(f"https://api.open-meteo.com/v1/elevation?latitude={lats}&longitude={lons}",
+                      timeout=25, source="open-meteo:elevation")
+    if js and js.get("elevation"):
+        for (_ev, w), e in zip(chunk, js["elevation"]):
+            w["elevation_m"] = e
+
+# ---------------------------------------------------------------- stage 3d: FootyMetrics league rates (best effort)
+print("  FootyMetrics league rates (best effort)", flush=True)
+fm_rates = {}   # normalised league name -> raw page text length / parsed rows
+try:
+    st, _js, html = fetch("https://footymetrics.com/leagues", timeout=25, source="footymetrics")
+    league_links = {}
+    if html:
+        # Anchors contain nested <span>/<img> before the league name, so capture
+        # the whole anchor inner HTML and strip tags to get the name.
+        for m in re.finditer(r'href="(/leagues/\d+-[^"]+)"[^>]*>(.*?)</a>', html, flags=re.S):
+            name = re.sub(r"<[^>]+>", " ", m.group(2))
+            name = re.sub(r"\s+", " ", name).strip()
+            if name:
+                league_links[norm(name)] = "https://footymetrics.com" + m.group(1)
+    print(f"  FootyMetrics leagues indexed: {len(league_links)}", flush=True)
+    sb_leagues = sorted({norm(ev["league"]) for ev in today})
+    matched = {L: league_links[L] for L in sb_leagues if L in league_links}
+    print(f"  FootyMetrics league matches: {len(matched)}/{len(sb_leagues)}", flush=True)
+    for L, url in list(matched.items())[:40]:
+        st, _j2, html2 = fetch(url, timeout=25, source="footymetrics")
+        if html2:
+            # strip tags to text, keep team rows that mention our teams
+            text = re.sub(r"<script.*?</script>", " ", html2, flags=re.S)
+            text = re.sub(r"<style.*?</style>", " ", text, flags=re.S)
+            text = re.sub(r"<[^>]+>", " ", text)
+            text = re.sub(r"\s+", " ", text)
+            fm_rates[L] = {"url": url, "text_len": len(text),
+                           "snippet": text[:2000]}
+except Exception as e:
+    note("footymetrics", f"league-rate pass failed: {e}")
+
+# ---------------------------------------------------------------- combine into events.json
+print("Combining events.json", flush=True)
+events = []
+for ev in today:
+    hn, an = norm(ev["home"]), norm(ev["away"])
+    fm_h = fotmob_by_team.get(hn) or {}
+    fm_a = fotmob_by_team.get(an) or {}
+    xg_h = extract_team_xg(fotmob_team_data.get(hn, {}), (fm_h or {}).get("id")) if hn in fotmob_team_data else None
+    xg_a = extract_team_xg(fotmob_team_data.get(an, {}), (fm_a or {}).get("id")) if an in fotmob_team_data else None
+    rec = {
+        "eventId": ev["eventId"],
+        "home": ev["home"], "away": ev["away"],
+        "league": ev["league"], "kickoff_wat": ev["ko"],
+        "early_pass_done": bool(ev.get("early_pass_done")),
+        "marketCount_listing": ev.get("markets"),
+        "bookable_on_mexico": None,
+        "bookable_on_mexico_reason": None,
+        "odds": ev.get("odds"),
+        "stats": ev.get("stats"),
+        "external": {
+            "fotmob": {"retrieved_at": TS(), "source": "fotmob",
+                       "home": fm_h or None, "away": fm_a or None,
+                       "xg_home": xg_h or None, "xg_away": xg_a or None},
+            "elo": {"retrieved_at": TS(), "source": "beyondelo",
+                    "home": elo_by_team.get(hn), "away": elo_by_team.get(an)},
+            "weather": ev.get("weather"),
+            "footymetrics_league": fm_rates.get(norm(ev["league"])),
+        },
+        "sources_used": ["sportybet:listing", "sportybet:event", "gismo", "fotmob",
+                         "beyondelo", "open-meteo"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
+    }
+    rec["bookable_on_mexico"], rec["bookable_on_mexico_reason"] = mexico_flag(ev)
+    rec["statscoverage"] = {
+        "odds_present": bool((ev.get("odds") or {}).get("market_count")),
+        "match_info_present": bool((ev.get("stats") or {}).get("match_info")),
+        "xg_present": bool(xg_h or xg_a),
+        "weather_present": bool((ev.get("weather") or {}).get("value")),
+        "elo_present": bool(elo_by_team.get(hn) or elo_by_team.get(an)),
+    }
+    events.append(rec)
+
+atomic_write(os.path.join(WORK, "events.json"), events)
+
+# Fix 2 (5 Dec 2026) — odds-coverage gate for enrichment.
+# On 5 Dec enrich_v2.py ran when only 95/720 fixtures had odds (13.2%) and
+# targeted 31 fixtures; the odds were later repaired for 133 fixtures but
+# enrichment was never re-run, so ~500 fixtures carry "Not acquired" for
+# corner/shots/cards rates although the gismo calls would succeed
+# (CONSOLIDATED-INVENTORY.md §2a/§5). This gate stops that sequence.
+# Threshold: 0.80 (80%). Interface (for enrich_v2.py / the coordinator):
+#   file: coverage.json, key: "odds_coverage_gate"
+#   fields: threshold, odds_present_count, events_total, odds_coverage,
+#           status ("PASS" | "BLOCKED"), enrich_v2_may_run (bool),
+#           analysis_may_proceed (bool), action_if_blocked, rerun_trigger
+# FIX-FIRST (review F2, 5 Dec 2026): the first version of this gate
+# REFUSED to run enrich_v2.py when BLOCKED — but the batch drivers load
+# enrichment_v2.json unguarded at import, so a sub-80% day crashed the
+# whole board (no verdicts, no slips, no delivery) instead of producing
+# the thin board the 5 Dec run produced. The gate now blocks ANALYSIS,
+# not enrichment: enrich_v2.py ALWAYS runs (so enrichment_v2.json always
+# exists, thin or not) and the gate record + the GATE-BLOCKED marker file
+# say whether the board may be built from it. After ANY odds repair
+# lands (repair_s4.py / rebuild_events_odds.py), enrich_v2.py MUST be
+# re-run against the repaired events.json — the gate record is the check
+# the repair scripts (or the coordinator) re-read, and the 04:15-04:35
+# repair + enrich re-run slot performs it.
+ODDS_COVERAGE_GATE_THRESHOLD = 0.80
+
+
+def odds_coverage_gate(events_total, odds_present_count,
+                       threshold=ODDS_COVERAGE_GATE_THRESHOLD):
+    """Odds-coverage gate for Stage 4 (Fix 2). Returns the gate record dict.
+    status is PASS iff odds coverage >= threshold, else BLOCKED."""
+    total = events_total or 0
+    present = odds_present_count or 0
+    coverage = round(present / total, 4) if total else 0.0
+    passed = total > 0 and coverage >= threshold
+    return {
+        "threshold": threshold,
+        "odds_present_count": present,
+        "events_total": total,
+        "odds_coverage": coverage,
+        "status": "PASS" if passed else "BLOCKED",
+        # FIX-FIRST (review F2): enrichment ALWAYS runs — see the header
+        # comment above. This field stays True by design so no consumer
+        # can mistake BLOCKED for "no enrichment file exists".
+        "enrich_v2_may_run": True,
+        # The gate blocks ANALYSIS: the board must not be built from a
+        # BLOCKED enrichment until odds are repaired and enrich is
+        # re-run (rerun_trigger below).
+        "analysis_may_proceed": passed,
+        "action_if_blocked": (
+            "BLOCKED: enrich_v2.py WILL still run (a thin packet beats "
+            "no packet — the batch drivers need enrichment_v2.json to "
+            "exist), but do NOT build the board from it. Repair odds "
+            "first (repair_s4.py / rebuild_events_odds.py), re-run "
+            "enrich_v2.py, and only build once odds_coverage >= 0.80."
+        ) if not passed else (
+            "PASS: odds coverage is at/above the 80% gate; enrich_v2.py "
+            "runs and the board may be built from the enrichment."
+        ),
+        "rerun_trigger": (
+            "After any odds repair lands (repair_s4.py / "
+            "rebuild_events_odds.py), enrich_v2.py MUST be re-run against "
+            "the repaired events.json before the board is built, and the "
+            "odds_coverage_gate in coverage.json re-checked."
+        ),
+    }
+
+# ---------------------------------------------------------------- coverage
+n = len(events)
+cov = {
+    "date": "2026-12-06",
+    "generated_at_utc": TS(),
+    "events_after_filters": n,
+    "dropped_records_by_reason": dropped,
+    "odds_present_share": round(sum(1 for e in events if e["statscoverage"]["odds_present"]) / n, 4),
+    "odds_present_count": sum(1 for e in events if e["statscoverage"]["odds_present"]),
+    "stats_present_share": round(sum(1 for e in events if e["statscoverage"]["match_info_present"]) / n, 4),
+    "stats_present_count": sum(1 for e in events if e["statscoverage"]["match_info_present"]),
+    "xg_share": round(sum(1 for e in events if e["statscoverage"]["xg_present"]) / n, 4),
+    "weather_share": round(sum(1 for e in events if e["statscoverage"]["weather_present"]) / n, 4),
+    "elo_share": round(sum(1 for e in events if e["statscoverage"]["elo_present"]) / n, 4),
+    "per_source_failures": failures,
+    "failure_notes": failure_notes,
+    "footymetrics_leagues_matched": len(fm_rates),
+    "fotmob_teams_indexed": len(fotmob_by_team),
+    "beyondelo_teams_indexed": len(elo_by_team),
+    "season_queries_cached": len(season_cache),
+    "bookable_on_mexico": {
+        "yes": sum(1 for e in events if e.get("bookable_on_mexico") is True),
+        "no": sum(1 for e in events if e.get("bookable_on_mexico") is False),
+        "unknown": sum(1 for e in events if e.get("bookable_on_mexico") is None),
+        "method": "gismo team countrycode + tournament; Kenya/Ethiopia domestic leagues confirmed absent on Mexico by live browser check 1 Dec 01:05 WAT; Jamaica PL and Romania Cup confirmed present; all else unverified",
+        "not_bookable_fixtures": [
+            f"{e['league']} | {e['home']} v {e['away']} | {e['kickoff_wat']}"
+            for e in events if e.get("bookable_on_mexico") is False
+        ],
+    },
+}
+# Fix 2: record the odds-coverage gate in coverage.json (interface for
+# enrich_v2.py / the coordinator — see odds_coverage_gate above).
+odds_gate = odds_coverage_gate(n, cov["odds_present_count"])
+cov["odds_coverage_gate"] = odds_gate
+# worst 5 leagues by coverage
+from collections import defaultdict
+by_league = defaultdict(lambda: {"n": 0, "odds": 0, "stats": 0, "xg": 0, "weather": 0, "elo": 0})
+for e in events:
+    b = by_league[e["league"]]
+    b["n"] += 1
+    for k, sk in (("odds", "odds_present"), ("stats", "match_info_present"),
+                  ("xg", "xg_present"), ("weather", "weather_present"), ("elo", "elo_present")):
+        if e["statscoverage"][sk]:
+            b[k] += 1
+worst = []
+for lg, b in by_league.items():
+    score = (b["odds"] + b["stats"] + b["xg"] + b["weather"] + b["elo"]) / (5 * b["n"])
+    worst.append((round(score, 2), lg, b))
+worst.sort()
+cov["worst_5_leagues"] = [{"league": lg, "coverage_score": s, "counts": b} for s, lg, b in worst[:5]]
+cov["leagues_total"] = len(by_league)
+atomic_write(os.path.join(WORK, "coverage.json"), cov)
+
+report = []
+report.append("# Acquisition report — 2 Dec 2026")
+report.append(f"Generated: {cov['generated_at_utc']}")
+report.append(f"Total events analysed: {n} (SportyBet fixtures kicking off 2 Dec WAT)")
+report.append(f"Odds coverage: {cov['odds_present_count']}/{n} = {cov['odds_present_share']:.1%}")
+report.append(f"Odds-coverage gate (Stage 4, Fix 2): {odds_gate['status']} — coverage {odds_gate['odds_coverage']:.1%} vs threshold {odds_gate['threshold']:.0%} (analysis may proceed: {odds_gate['analysis_may_proceed']})")
+report.append(f"Stats (gismo match_info) coverage: {cov['stats_present_count']}/{n} = {cov['stats_present_share']:.1%}")
+report.append(f"xG enrichment: {cov['xg_share']:.1%} | Weather: {cov['weather_share']:.1%} | Elo: {cov['elo_share']:.1%}")
+report.append(f"Leagues: {cov['leagues_total']} | FotMob teams indexed: {cov['fotmob_teams_indexed']} | beyondELO teams: {cov['beyondelo_teams_indexed']} | FootyMetrics leagues matched: {cov['footymetrics_leagues_matched']}")
+report.append(f"Bookable on SportyBet Mexico: yes={cov['bookable_on_mexico']['yes']} no={cov['bookable_on_mexico']['no']} unknown={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; no fixture dropped from analysis)")
+report.append("## 5 leagues with worst coverage")
+for w in cov["worst_5_leagues"]:
+    report.append(f"- {w['league']}: score {w['coverage_score']} — {w['counts']}")
+report.append("## Failures by source")
+for k, v in failures.items():
+    report.append(f"- {k}: {v} failures")
+report.append("## Notes")
+report.append("- LiveScore API dead (HTTP 410) — not used. ClubElo unreachable — beyondELO used instead.")
+report.append("- Understat getLeagueData returns HTML not JSON — not used; xG from FotMob team pages only.")
+report.append("- FBref not used for xG (Opta feed ended Jan 2026). API-Football has no key — not attempted.")
+report.append("- SoccerStats is bot-walled on plain requests — goal-timing bands not fetched in this batch run; gismo overunder/uniqueteamstats cover rates instead.")
+with open(os.path.join(WORK, "report.md"), "w") as f:
+    f.write("\n".join(report) + "\n")
+print("\n".join(report), flush=True)
+print("DONE", flush=True)
+
+# ---------------------------------------------------------------- stage 4 (v2, endpoint-probe P0/P1): enrichment standard
+# Runs enrich_v2.py (gismo match_statistics + stats_match_timeline for
+# non-goal-market fixtures, sportList validation, Stats_to_acquire
+# enrichment for every fixture) after events.json/coverage.json are
+# written, so every future run produces enrichment_v2.json and
+# coverage_v2.json as standard practice. Never fails the run: a stage 4
+# failure is logged in `failures` and the v1 outputs above stand.
+print("STAGE 4: enrichment v2 (match_statistics, timelines, sportList, Stats_to_acquire)", flush=True)
+if not odds_gate["analysis_may_proceed"]:
+    # FIX-FIRST (review F2): the gate blocks ANALYSIS, not enrichment.
+    # enrich_v2.py still runs below (a thin packet beats no packet —
+    # the batch drivers load enrichment_v2.json unguarded at import).
+    # The board must NOT be built from this enrichment until odds are
+    # repaired and enrich is re-run (04:15-04:35 slot); the GATE-BLOCKED
+    # marker file + the gate record in coverage.json say so.
+    print(f"  *** STAGE 4 GATE BLOCKED: "
+          f"{odds_gate['odds_present_count']}/{odds_gate['events_total']} odds "
+          f"= {odds_gate['odds_coverage']:.1%} < threshold "
+          f"{odds_gate['threshold']:.0%} — enrich_v2.py STILL RUNS, but the "
+          f"board must NOT be built from this enrichment ***", flush=True)
+    print(f"  {odds_gate['action_if_blocked']}", flush=True)
+    print(f"  {odds_gate['rerun_trigger']}", flush=True)
+    try:
+        with open(os.path.join(WORK, "GATE-BLOCKED"), "w") as _gf:
+            _gf.write("odds_coverage_gate BLOCKED: %s/%s odds = %.1f%% < %.0f%%\n"
+                      "Do NOT build the board from this enrichment.\n"
+                      "Repair odds, re-run enrich_v2.py, re-check the gate.\n"
+                      % (odds_gate["odds_present_count"], odds_gate["events_total"],
+                         odds_gate["odds_coverage"] * 100, odds_gate["threshold"] * 100))
+    except OSError:
+        pass
+    note("enrich_v2", f"STAGE 4 GATE BLOCKED: "
+                      f"{odds_gate['odds_coverage']:.1%} < "
+                      f"{odds_gate['threshold']:.0%}; enrich_v2.py runs anyway "
+                      f"(thin packet); board build blocked until repair + re-run")
+if True:
+    try:
+        import subprocess
+        _r = subprocess.run([sys.executable, os.path.join(WORK, "enrich_v2.py")],
+                            capture_output=True, text=True, timeout=3600)
+        if _r.stdout:
+            print(_r.stdout[-3000:], flush=True)
+        if _r.returncode != 0:
+            note("enrich_v2", f"enrich_v2.py exited {_r.returncode}: {(_r.stderr or '')[-500:]}")
+            print(f"  STAGE 4 FAILED (returncode {_r.returncode}); v1 outputs above are unaffected", flush=True)
+        else:
+            print("  STAGE 4 done: enrichment_v2.json + coverage_v2.json written", flush=True)
+    except Exception as _e:
+        note("enrich_v2", f"stage 4 could not run: {_e}")
+        print(f"  STAGE 4 could not run: {_e}; v1 outputs above are unaffected", flush=True)
+
+# ---------------------------------------------------------------- stage 5: football-data enrichment
+# Runs football_data/refresh.py for this run date (dry-run against
+# events.json) via football_data_loader.py, builds the canonical packet
+# block per fixture (Use 1 league base rates from derived.json; Use 2
+# measured Both Halves rates from HTHG/HTAG, league + per-team; Use 3
+# shrinkage targets — true season-long league means for corners, cards,
+# shots, shots on target and fouls; Use 4 HxG/AxG where FotMob lacks
+# it), attaches the block to each event in events.json (so it is IN the
+# analysis packet), writes football_data.json, and merges a football_data
+# summary into coverage.json. Never fails the run: any loader/refresh
+# failure returns football_data: not_available, is logged in `failures`,
+# and the v1/v2 outputs above stand. A fixture with no block is
+# "not covered" — never guessed. Stale divisions (>3 days) are flagged
+# on the block and never treated as fresh. 38 divisions, not 22.
+# (ORACLE import item 4; first live use: the 2 Dec run.)
+print("STAGE 5: football-data enrichment (refresh.py dry-run)", flush=True)
+try:
+    sys.path.insert(0, WORK)  # football_data_loader.py lives beside acquire.py
+    from football_data_loader import (load_football_data,
+                                      write_football_data_json,
+                                      attach_to_events)
+    _fd = load_football_data(RUN_DATE, WORK)
+    _fd_path = write_football_data_json(WORK, _fd)
+    if _fd["status"] == "ok":
+        _attached, _covered = attach_to_events(WORK, _fd)
+        cov = _fd.get("coverage") or {}
+        print(f"  STAGE 5 done: football_data.json written; "
+              f"{_attached} blocks attached into events.json "
+              f"({_covered} covered, {cov.get('covered')}/{cov.get('fixtures')} fixtures, "
+              f"stale divisions: {cov.get('stale_divisions') or 'none'})", flush=True)
+        try:
+            with open(os.path.join(WORK, "coverage.json")) as _f:
+                _cov_doc = json.load(_f)
+            _cov_doc["football_data"] = {
+                "status": "ok",
+                "covered": cov.get("covered"),
+                "fixtures": cov.get("fixtures"),
+                "coverage_pct": cov.get("coverage_pct"),
+                "by_division": cov.get("by_division"),
+                "stale_divisions": cov.get("stale_divisions"),
+            }
+            with open(os.path.join(WORK, "coverage.json"), "w") as _f:
+                json.dump(_cov_doc, _f, indent=1)
+        except Exception as _ce:
+            note("football_data", f"coverage.json merge failed: {_ce}")
+        # E1 proof (holistic plan item E1): emit one FD-USE<n> log line per
+        # football-data use and write football_data_proof.json into the run
+        # folder, via verify_football_data_uses.py (lives beside acquire.py).
+        # Best-effort only: a proof failure is logged, never fails the run.
+        # The 1 Dec lesson: the run folder once claimed Stage 5 was wired
+        # while carrying zero football-data artifacts — the proof file is
+        # what makes that sentence checkable from now on.
+        try:
+            _vscript = os.path.join(WORK, "verify_football_data_uses.py")
+            if os.path.exists(_vscript):
+                _vp = subprocess.run(
+                    [sys.executable, _vscript, WORK, "--date", RUN_DATE,
+                     "--write-proof"], capture_output=True, text=True,
+                    timeout=600)
+                print(_vp.stdout[-2000:], flush=True)
+                if _vp.returncode != 0:
+                    note("football_data",
+                         f"fd proof verification exited {_vp.returncode}")
+            else:
+                note("football_data",
+                     "verify_football_data_uses.py not beside acquire.py; "
+                     "FD-USE proof lines not emitted")
+        except Exception as _ve:
+            note("football_data", f"fd proof emit failed (non-fatal): {_ve}")
+    else:
+        note("football_data", f"football_data not_available: {_fd.get('reason')}")
+        print(f"  STAGE 5 not_available: {_fd.get('reason')}; "
+              "v1/v2 outputs above are unaffected", flush=True)
+        # E1 proof: a failed Stage 5 is six failed uses, stated plainly.
+        for _n in range(1, 7):
+            print(f"FD-USE{_n}: FAIL — football-data not_available: "
+                  f"{_fd.get('reason')}", flush=True)
+except Exception as _e:
+    note("football_data", f"stage 5 could not run: {_e}")
+    print(f"  STAGE 5 could not run: {_e}; v1 outputs above are unaffected", flush=True)
+
+# ---------------------------------------------------------------- stage 5b: pi-ratings enrichment (P4, approved 1 Dec ~19:50 WAT)
+# Computes pi-ratings in-house from the football-data corpus
+# (pi_ratings.py, Constantinou & Fenton 2013) and attaches a pi_ratings
+# block to each event in events.json, beside beyondELO. Enrichment only:
+# no fitted model, no selection influence — the CatBoost fit that consumes
+# these features belongs to A8 and happens only at the 30-day gate.
+# Best-effort like Stage 5: any failure is logged in `failures` and the
+# run continues with the v1/v2 + Stage 5 outputs standing.
+print("STAGE 5b: pi-ratings enrichment (football-data corpus replay)", flush=True)
+try:
+    _pi_script = os.path.join(WORK, "pi_ratings.py")
+    if os.path.exists(_pi_script):
+        _pi = subprocess.run(
+            [sys.executable, _pi_script, "--date", RUN_DATE,
+             "--run-dir", WORK, "--attach"],
+            capture_output=True, text=True, timeout=1200)
+        if _pi.returncode == 0:
+            try:
+                _pi_sum = json.loads(_pi.stdout)
+                print(f"  STAGE 5b done: pi-ratings computed "
+                      f"({_pi_sum.get('matches_replayed')} matches replayed, "
+                      f"{_pi_sum.get('teams_rated')} teams rated, "
+                      f"{(_pi_sum.get('coverage') or {}).get('fixtures', {}).get('covered')} "
+                      f"fixtures covered, "
+                      f"{_pi_sum.get('covered_in_events')} attached into events.json)",
+                      flush=True)
+            except Exception:
+                print("  STAGE 5b done: pi-ratings computed "
+                      "(summary unparsable, see output tail)", flush=True)
+                print(_pi.stdout[-1000:], flush=True)
+        else:
+            note("football_data",
+                 f"pi-ratings exited {_pi.returncode}: {(_pi.stderr or '')[-300:]}")
+            print(f"  STAGE 5b FAILED (returncode {_pi.returncode}); "
+                  "v1/v2 + Stage 5 outputs above are unaffected", flush=True)
+    else:
+        note("football_data",
+             "pi_ratings.py not beside acquire.py; pi-ratings not computed")
+        print("  STAGE 5b skipped: pi_ratings.py not beside acquire.py",
+              flush=True)
+except Exception as _e:
+    note("football_data", f"stage 5b could not run: {_e}")
+    print(f"  STAGE 5b could not run: {_e}; v1/v2 + Stage 5 outputs above "
+          "are unaffected", flush=True)
+
+# ---------------------------------------------------------------- stage 5c: Football Charts enrichment (D2, approved 1 Dec ~19:35 WAT)
+# Offline enrichment tables, never a live call. Runs only where
+# football-data has no coverage (merge_blocks enforces it).
+# File-based like Stage 5's attach_to_events: events.json is reloaded fresh
+# here — the in-memory `events` list is stale after Stage 5/5b attached
+# their blocks to the file, so attaching to it would clobber them.
+# ev["football_data"] is NOT replaced. Best-effort like Stage 5: any
+# failure is logged in `failures` and the run continues with the v1/v2 +
+# Stage 5/5b outputs standing.
+print("STAGE 5c: Football Charts enrichment (offline tables)", flush=True)
+try:
+    sys.path.insert(0, os.path.dirname(WORK))  # databases/ root for the import
+    from databases.football_charts import fixture_block as fc_block
+    _fc_dir = os.path.join(os.path.dirname(WORK), "databases", "football_charts")
+    _fc_derived = fc_block.load_derived(_fc_dir)
+    if _fc_derived is None:
+        note("football_charts", "football_charts: not_available (derived_fc.json not found)")
+        print("  STAGE 5c not_available: derived_fc.json not found; "
+              "v1/v2 + Stage 5/5b outputs above are unaffected", flush=True)
+    else:
+        _fc_events = load_raw_json(os.path.join(WORK, "events.json")) or []
+
+        def _fc_country_of(_ev):
+            try:
+                _m = _ev["stats"]["match_info"][0]["data"]["match"]
+                _t = _m.get("teams") or {}
+                for _side in ("home", "away"):
+                    _cc = (_t.get(_side) or {}).get("countrycode") or {}
+                    _name = _cc.get("name") if isinstance(_cc, dict) else _cc
+                    if _name:
+                        return _name
+            except Exception:
+                return None
+            return None
+
+        _fc_blocks = fc_block.build_blocks_for_events(_fc_events, _fc_derived, _fc_country_of)
+        _fc_attached = 0
+        _fc_covered = 0
+        for _ev in _fc_events:
+            _fd_blk = _ev.get("football_data") or {"covered": False}
+            _merged, _src = fc_block.merge_blocks(_fd_blk, _fc_blocks.get(_ev["eventId"]))
+            _ev["football_charts"] = _fc_blocks.get(_ev["eventId"])
+            _fc_attached += 1
+            if (_fc_blocks.get(_ev["eventId"]) or {}).get("covered"):
+                _fc_covered += 1
+        atomic_write(os.path.join(WORK, "events.json"), _fc_events)
+        print(f"  STAGE 5c done: {_fc_attached} football_charts blocks attached "
+              f"into events.json ({_fc_covered} covered)", flush=True)
+except Exception as _e:
+    note("football_charts", f"stage 5c could not run: {_e}")
+    print(f"  STAGE 5c could not run: {_e}; v1/v2 + Stage 5/5b outputs above "
+          "are unaffected", flush=True)

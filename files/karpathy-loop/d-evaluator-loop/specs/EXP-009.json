@@ -1,0 +1,13 @@
+{
+ "id": "EXP-009",
+ "change": "Band shift: add 0.05 to p for odds < 1.30 picks",
+ "why": "Opposite direction to EXP-008, to test both sides of the band-map value.",
+ "expected": "Log-loss rises.",
+ "transform": "band_shift",
+ "params": {
+  "odds_lo": 0.0,
+  "odds_hi": 1.3,
+  "delta": 0.05
+ },
+ "mechanism": "Raising the claimed probability on the shortest-odds band makes the model more confident exactly where it already overstates, so losses cost more."
+}

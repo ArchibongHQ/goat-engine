@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""Tests for the E7 golden master (behaviour-lock).
+
+Standalone: python3 tests/test_golden_master_e7.py   (from this staging dir)
+Live integration: copy this file to the pipeline files tests/ dir and the
+corpus + golden_master.py beside it; run_tests.py discovers it.
+
+Stdlib only (unittest + subprocess). The end-to-end tests run the LIVE
+gate code (validate_board.py / verify_board.py) as subprocesses against
+temp copies of the frozen corpus — nothing is written into the live run
+folder or the live files dir. A full run takes ~3 minutes: one
+golden_master check re-runs the gate three times over the 176 MB events
+packet (~2.5 min); the mutation test re-runs it once more. The fast
+tests (manifest, pinned failures, no-Under scan, compare unit, --as-of
+patch) take seconds.
+
+What each test proves:
+  (a) the corpus is intact (manifest hashes);
+  (b) the frozen outputs pin the KNOWN-FAILING corrected board, not a
+      clean one and not the buggy v6 board (M3);
+  (c) the gate reproduces the frozen outputs byte-for-byte, twice
+      (C1 section 12.3 determinism);
+  (d) a behaviour change FAILS the master with a named diff (mutation);
+  (e) the frozen board contains no Under-direction selection (rule 17);
+  (f) the no-removal invariant holds on the frozen board;
+  (g) promote refuses without a reviewed reason;
+  (h) the staged --as-of patch pins validate_board's wall-clock read.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STAGING = os.path.dirname(HERE)
+
+
+def _resolve(name, *candidates):
+    """Resolve a staged path in either layout: staging (sibling dirs) or
+    live (golden_master/ subdir under the pipeline files dir)."""
+    env = os.environ.get("GOAT_GOLDEN_" + name.upper())
+    if env:
+        return env
+    for cand in candidates:
+        if os.path.exists(cand):
+            return cand
+    return candidates[0]
+
+
+CORPUS = _resolve("corpus", os.path.join(STAGING, "corpus"),
+                  os.path.join(STAGING, "golden_master", "corpus"))
+GOLDEN = _resolve("script", os.path.join(STAGING, "golden_master.py"),
+                  os.path.join(STAGING, "golden_master", "golden_master.py"))
+PATCH = _resolve("patch", os.path.join(STAGING, "patches",
+                                       "validate_board_asof.patch"),
+                 os.path.join(STAGING, "golden_master", "patches",
+                              "validate_board_asof.patch"))
+# The two end-to-end tests re-run the gate over the 176 MB events packet
+# (~3 min). They run by default; set GOAT_GOLDEN_E2E=0 to skip them (e.g.
+# a pre-booking run) — the fast tests still guard the corpus. CI/nightly
+# must run with the default (E2E on).
+RUN_E2E = os.environ.get("GOAT_GOLDEN_E2E", "1") != "0"
+LIVE_FILES = os.environ.get(
+    "GOAT_LIVE_FILES",
+    "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
+RUN_DIR = "/home/hatch/workspace/daily-runs/2026-12-01"
+
+FROZEN_BOARD_HASH = "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7"
+KNOWN_FAILS = [
+    "R25 Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc",
+    "R21 Morocco v Venezuela",
+    # v3: the NE6 fix-8 R11 phantom backstop (landed 2 Dec 2026) catches
+    # the frozen board's 3 phantom 11111111 fixtures as FAILs (they were
+    # R25 WARNs under v2).
+    "R11 Gomora United v North West University FC",
+    "R11 Midlands Wanderers v Lerumo Lions",
+    "R11 Orbit College FC v Cape Town City F.C.",
+]
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+class TestGoldenMasterCorpus(unittest.TestCase):
+    def test_manifest_hashes_match(self):
+        """(a) Every corpus file hashes to its manifest entry."""
+        manifest = load_json(os.path.join(CORPUS, "manifest.json"))
+        # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
+        # (validator R22 0.30/0.30 -> 0.40/0.20; frozen validate output
+        # 5 FAIL -> 120 FAIL, verify summary unchanged; see
+        # promotion_log.json); the board hash is unchanged by the
+        # promote.
+        self.assertEqual(manifest["master_version"], "v6")
+        self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
+                         FROZEN_BOARD_HASH)
+        for rel, entry in manifest["files"].items():
+            p = os.path.join(CORPUS, rel)
+            self.assertTrue(os.path.isfile(p), "missing corpus file %s" % rel)
+            self.assertEqual(sha256_file(p), entry["sha256"],
+                             "hash changed for %s" % rel)
+        # The copied events packet is byte-identical to the live source.
+        self.assertEqual(
+            sha256_file(os.path.join(CORPUS, "inputs", "events.json")),
+            sha256_file(os.path.join(RUN_DIR, "events.json")))
+
+    def test_frozen_outputs_pin_known_failures(self):
+        """(b) The master pins the corrected board's FAILING outputs (M3):
+        validate 120 FAIL / 21 WARN, verify ENGINE_MISMATCH 24/13/3/0.
+        A master that claimed this board was clean would be a lie.
+        (v6: was 5 FAIL / 21 WARN before the F-212 C1 weight change,
+        landed 5 Dec 2026 — the validator's R22 recomputation moved
+        from 0.30/0.30 to the Peter-approved 0.40/0.20, so the frozen
+        board (built with old weights) now fails R22 on 115 verdicts;
+        the 5 known failures below are still present among the 120.)
+        (v5: was 23/14/3/0 before the D25 fix, landed 3 Dec 2026 —
+        fixtures without an explicit matches cell now re-derive via
+        halves instead of the pts/ppg-derived xG path.)
+        (v3: was 2 FAIL / 24 WARN before the NE6 fix-8 R11 phantom
+        backstop, landed 2 Dec 2026.)"""
+        validate_txt = read_text(os.path.join(
+            CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
+        self.assertIn("124 verdicts checked, 120 FAIL, 21 WARN", validate_txt)
+        fails = [ln for ln in validate_txt.splitlines()
+                 if ln.strip().startswith("FAIL ")]
+        self.assertEqual(len(fails), 120, fails)
+        for known in KNOWN_FAILS:
+            self.assertTrue(any(known in f for f in fails),
+                            "known failure not pinned: %s" % known)
+        self.assertIn("RESULT: FAIL", validate_txt)
+        verify = load_json(os.path.join(
+            CORPUS, "outputs_frozen", "verify_v6_corrected.json"))
+        self.assertEqual(verify["result"], "ENGINE_MISMATCH")
+        self.assertEqual(verify["summary"], {
+            "legs": 40, "agree": 24, "mismatch": 13, "unverifiable": 3,
+            # v2: C1 renamed safety_drops -> safety_withheld (count still 0).
+            "safety_withheld": 0,
+            "mismatch_rate": 0.35135135135135137})
+        self.assertEqual(verify["board_hash"], FROZEN_BOARD_HASH)
+        self.assertIn("sr:match:73932810", verify["mismatch_list"])  # FCSB
+        swaps = load_json(os.path.join(
+            CORPUS, "outputs_frozen", "verifier_swaps_2026-12-01.json"))
+        self.assertEqual(swaps["swaps"], [])
+        self.assertEqual(swaps["swap_engine"], "not_built")
+        # And the buggy v6 transcript next to it is DIFFERENT (17 FAIL) —
+        # proof the v6 board was not pinned.
+        v6_txt = read_text(os.path.join(
+            CORPUS, "outputs_frozen", "validate_v6_NOT_PINNED.stdout.txt"))
+        self.assertIn("17 FAIL, 27 WARN", v6_txt)
+        self.assertNotEqual(v6_txt, validate_txt)
+
+    def test_no_under_in_frozen_board(self):
+        """(e) Rule 17: no Under-direction selection in the frozen board."""
+        validate_txt = read_text(os.path.join(
+            CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
+        self.assertNotIn("R17 ", validate_txt)
+        verdicts = load_json(os.path.join(
+            CORPUS, "inputs", "verdicts_v6_corrected.json"))
+        for x in verdicts:
+            if x.get("verdict") != "SELECTION":
+                continue
+            outcome = str(x.get("outcome") or "")
+            market = str(x.get("market") or "")
+            self.assertFalse(
+                outcome.startswith("Under"),
+                "Under-direction outcome in frozen board: %s" % x.get("eventId"))
+            self.assertFalse(
+                market == "Both Halves Under 1.5" and outcome == "Yes",
+                "Both Halves Under selection in frozen board: %s"
+                % x.get("eventId"))
+
+    def test_no_removal_invariant_on_frozen_board(self):
+        """(f) C1 12.3: output verdict count == input verdict count; every
+        slip leg is a verdict; Top 10 is a subset of Top 40."""
+        verdicts = load_json(os.path.join(
+            CORPUS, "inputs", "verdicts_v6_corrected.json"))
+        slips = load_json(os.path.join(
+            CORPUS, "inputs", "slips_v6_corrected.json"))
+        self.assertEqual(len(verdicts), 124)
+        by_id = {x["eventId"] for x in verdicts}
+        top10 = [l["eventId"] for l in slips["top_10"]["legs"]]
+        top40 = [l["eventId"] for l in slips["top_40"]["legs"]]
+        self.assertEqual(len(top10), 10)
+        self.assertEqual(len(top40), 40)
+        self.assertTrue(set(top10) <= set(top40))
+        for eid in top10 + top40:
+            self.assertIn(eid, by_id, "slip leg with no verdict: %s" % eid)
+        # The 40-leg ceiling holds on the frozen slips (40 is a ceiling,
+        # and the frozen Top 40 sits exactly on it).
+        self.assertLessEqual(len(top40), 40)
+
+    @unittest.skipUnless(RUN_E2E, "GOAT_GOLDEN_E2E=0 (slow end-to-end test)")
+    def test_reproduce_byte_for_byte(self):
+        """(c) The live gate reproduces the frozen outputs byte-for-byte,
+        verify run twice (C1 12.3). Slow (~2.5 min): the gate parses the
+        176 MB events packet three times."""
+        r = run([sys.executable, GOLDEN, "check",
+                 "--live-files", LIVE_FILES])
+        self.assertEqual(r.returncode, 0,
+                         "golden master check failed:\n%s\n%s"
+                         % (r.stdout, r.stderr))
+        self.assertIn("GOLDEN MASTER: PASS", r.stdout)
+        self.assertIn(FROZEN_BOARD_HASH, r.stdout)
+
+    @unittest.skipUnless(RUN_E2E, "GOAT_GOLDEN_E2E=0 (slow end-to-end test)")
+    def test_mutation_fails_master_with_named_diff(self):
+        """(d) MUTATION TEST: flip one Top-40 leg's odds in a temp copy of
+        the corpus. The master must FAIL and the diff must name the
+        board_hash (the tripwire that covers every verdict + slip).
+        The temp corpus is built from SYMLINKS to the frozen files (plus
+        one real copy: the mutated verdicts file) — /tmp is a small tmpfs
+        and a full copy of the 176 MB events packet does not fit in it."""
+        with tempfile.TemporaryDirectory(prefix="goat_golden_mut_") as td:
+            corpus = os.path.join(td, "corpus")
+            for dirpath, _dirnames, filenames in os.walk(CORPUS):
+                rel = os.path.relpath(dirpath, CORPUS)
+                target_dir = corpus if rel == "." else os.path.join(corpus, rel)
+                os.makedirs(target_dir, exist_ok=True)
+                for name in filenames:
+                    os.symlink(os.path.join(dirpath, name),
+                               os.path.join(target_dir, name))
+            verdicts_p = os.path.join(corpus, "inputs",
+                                      "verdicts_v6_corrected.json")
+            verdicts = load_json(verdicts_p)
+            target = next(x for x in verdicts
+                          if x["eventId"] == "sr:match:73932810")  # FCSB
+            self.assertEqual(target["odds"], 1.05)
+            target["odds"] = 1.50  # the mutation: a behaviour change
+            os.unlink(verdicts_p)  # replace the symlink with a real file
+            with open(verdicts_p, "w", encoding="utf-8") as fh:
+                json.dump(verdicts, fh)
+            # --skip-manifest: the manifest hash SHOULD fail on the mutated
+            # file; what this test proves is that the GATE-output
+            # comparison also fails, with a named diff.
+            r = run([sys.executable, GOLDEN, "check", "--corpus", corpus,
+                     "--live-files", LIVE_FILES, "--skip-manifest"])
+            self.assertNotEqual(r.returncode, 0,
+                                "master PASSED on a mutated board — it is not "
+                                "a behaviour-lock:\n%s" % r.stdout)
+            self.assertIn("GOLDEN MASTER: FAIL", r.stdout)
+            self.assertIn("board_hash", r.stdout,
+                          "diff did not name the board_hash tripwire:\n%s"
+                          % r.stdout)
+
+    def test_compare_names_a_validate_diff(self):
+        """(d, fast unit half) A one-line change in fresh validate stdout
+        is reported as a named DIFF by the compare path, without running
+        the gate: mutate the frozen transcript in memory via check()'s
+        helpers by pointing it at a temp corpus whose frozen validate
+        output differs from a fresh run is covered end-to-end above; here
+        we assert the diff renderer itself names the file and the line."""
+        sys.path.insert(0, os.path.dirname(GOLDEN))
+        import golden_master as gm
+        frozen = b"validate_board: 124 verdicts checked, 2 FAIL, 24 WARN\n  FAIL R25 X\n"
+        fresh = (b"validate_board: 124 verdicts checked, 2 FAIL, 24 WARN\n"
+                 b"  FAIL R25 X\n  FAIL R17 Y: Under-direction selection\n")
+        diff = gm._unified_diff("validate_v6_corrected.stdout.txt",
+                                frozen, fresh)
+        self.assertIn("R17 Y", diff)
+        self.assertIn("frozen/validate_v6_corrected.stdout.txt", diff)
+
+    def test_promote_refuses_without_reason(self):
+        """(g) promote is a reviewed step: no reason => exit 2, and the
+        frozen outputs are untouched."""
+        before = {rel: sha256_file(os.path.join(CORPUS, rel))
+                  for rel in ("outputs_frozen/validate_v6_corrected.stdout.txt",
+                              "outputs_frozen/verify_v6_corrected.json")}
+        r = run([sys.executable, GOLDEN, "promote",
+                 "--live-files", LIVE_FILES])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--reason", r.stdout)
+        after = {rel: sha256_file(os.path.join(CORPUS, rel)) for rel in before}
+        self.assertEqual(before, after, "promote touched frozen outputs")
+
+
+class TestAsofPatch(unittest.TestCase):
+    def test_patch_applies_and_pins_wall_clock(self):
+        """(h) The staged patch applies cleanly to a temp copy of the live
+        validate_board.py, and --as-of makes the kicked_off cross-check
+        deterministic: same --as-of => identical stdout; different --as-of
+        => different verdict. Unpatched code rejects --as-of (exit 2)."""
+        with tempfile.TemporaryDirectory(prefix="goat_golden_patch_") as td:
+            patched = os.path.join(td, "validate_board.py")
+            shutil.copy(os.path.join(LIVE_FILES, "validate_board.py"), patched)
+            r = run(["patch", "-p1", "--dry-run", "-i", PATCH], cwd=td)
+            self.assertEqual(r.returncode, 0,
+                             "patch dry-run failed:\n%s\n%s" % (r.stdout, r.stderr))
+            r = run(["patch", "-p1", "-i", PATCH], cwd=td)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            verdicts = [{"eventId": "sr:match:1", "home": "A", "away": "B",
+                         "league": "Test", "verdict": "NO_BET",
+                         "no_bet_reason_code": "kicked_off",
+                         "no_bet_reason": "kicked off",
+                         "kickoff_wat": "2026-12-01 10:00:00+01:00"}]
+            events = [{"eventId": "sr:match:1", "home": "A", "away": "B",
+                       "league": "Test",
+                       "kickoff_wat": "2026-12-01 10:00:00+01:00"}]
+            v_path = os.path.join(td, "v.json")
+            e_path = os.path.join(td, "e.json")
+            with open(v_path, "w", encoding="utf-8") as fh:
+                json.dump(verdicts, fh)
+            with open(e_path, "w", encoding="utf-8") as fh:
+                json.dump(events, fh)
+
+            def run_patched(as_of):
+                return run([sys.executable, "-u", patched, v_path,
+                            "--events", e_path, "--as-of", as_of])
+            r1 = run_patched("2026-12-01T09:00:00+01:00")
+            r2 = run_patched("2026-12-01T09:00:00+01:00")
+            self.assertEqual(r1.stdout, r2.stdout,
+                             "same --as-of gave different output — not deterministic")
+            self.assertEqual(r1.returncode, 1)  # kickoff in the future
+            self.assertIn("reference time 2026-12-01T09:00:00+01:00", r1.stdout)
+            r3 = run_patched("2026-12-01T11:00:00+01:00")
+            self.assertEqual(r3.returncode, 0)  # kickoff in the past
+            self.assertNotEqual(r1.stdout, r3.stdout)
+            r4 = run([sys.executable, "-u",
+                      os.path.join(LIVE_FILES, "validate_board.py"),
+                      v_path, "--events", e_path,
+                      "--as-of", "2026-12-01T09:00:00+01:00"])
+            self.assertEqual(r4.returncode, 2)
+            self.assertIn("unknown option --as-of", r4.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

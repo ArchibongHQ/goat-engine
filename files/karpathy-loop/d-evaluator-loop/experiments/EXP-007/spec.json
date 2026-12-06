@@ -1,0 +1,11 @@
+{
+ "id": "EXP-007",
+ "change": "Amplify away from the market price (alpha=1.2)",
+ "why": "Opposite direction: if the model's edge is real, exaggerating it helps. Tests the other side.",
+ "expected": "Log-loss rises.",
+ "transform": "shrink_to_fair",
+ "params": {
+  "alpha": 1.2
+ },
+ "mechanism": "Pushing the probability further from the market price doubles down on the model's overconfidence, so the 28 losses cost more."
+}

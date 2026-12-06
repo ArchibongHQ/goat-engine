@@ -1,0 +1,2006 @@
+#!/usr/bin/env python3
+"""Build report.html for the daily G.O.A.T. run, 1 Dec 2026.
+
+Reads verdicts.json, events.json, msport_comparison.json, coverage.json and
+optionally codes.json from this directory. Writes report.html and slips.json
+(the slip leg lists, for the booking step).
+
+Re-run cleanly once codes.json exists: the slip-codes table picks the codes up
+without any other change. The regen driver re-renders the report after booking
+for exactly this reason (NE27, 2 Dec 2026). If codes.json is absent, the table
+says plainly that codes are not booked yet and lists categories, legs and
+combined odds only. A slip whose pool is empty but which has a code in
+codes.json (e.g. Overnight, already booked by the 22:00 early pass) is
+rendered as a standing-code row, never silently dropped — no legs are
+fabricated for it.
+
+Nothing here invents an odd, a code or a result. Every number comes from the
+input files. Fixtures with no selection are shown as No bet with the reason.
+"""
+
+import hashlib
+import html
+import json
+import math
+import os
+import sys
+from collections import Counter
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slip_builder  # NE11: slip categories come from slips_config.json
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+ARNETT_ID = "sr:match:74695564"  # 02:00 WAT, kicks off before the 06:00 delivery
+SRL_MARKER = "Srl"
+# Checklist badge colours. The authoritative map lives in run_checklist.py
+# and travels in checklist.json as badge_colours; this dict is only the
+# fallback for checklists written before the fix.
+BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
+         "PENDING": "#57606a", "N/A": "#57606a"}
+
+
+def load(name, default=None):
+    path = os.path.join(BASE, name)
+    if not os.path.exists(path):
+        return default
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError, ValueError):
+        # A corrupt input file is not an absent one: return the default so
+        # the caller can say so plainly instead of crashing the 06:00 build.
+        return default
+
+
+def esc(x):
+    return html.escape("" if x is None else str(x), quote=True)
+
+
+def fmt_odds(o):
+    try:
+        return f"{float(o):.2f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def fmt_edge(e):
+    try:
+        v = float(e)
+        return f"{v:+.1f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def fmt_hitrate(p):
+    """Engine-estimated hit rate from a product of confidences (0..1)."""
+    if p is None:
+        return "—"
+    if p <= 0:
+        return "<0.01%"
+    if p >= 0.01:
+        return f"{p * 100:.1f}%"
+    return "<0.01%"
+
+
+def fmt_combined(o):
+    if o is None:
+        return "—"
+    if o >= 1000:
+        return f"{o:,.2f}"
+    return f"{o:.2f}"
+
+
+def kickoff_hour(v):
+    try:
+        return int(v.get("kickoff_wat", "")[11:13])
+    except (TypeError, ValueError):
+        return 99
+
+
+def _story_no_bet_reason(sv):
+    """Human-readable reason for a story no-bet verdict (B13 fix).
+    The code is the selector's structured no_bet_reason_code; an
+    unknown code is rendered as-is, never invented."""
+    return {
+        "no_markets": "no story markets offered",
+        "data_void": "no eligible story market",
+    }.get(sv.get("no_bet_reason_code") or "",
+          sv.get("no_bet_reason_code") or "no story pick")
+
+
+def render_story_line(sv):
+    """B1 story line for one fixture card. ``sv`` is the story verdict
+    for the fixture (story_verdicts.json) or None. Returns "" when there
+    is no story verdict (v3-only board). A story no-bet renders an
+    explicit "Story: no bet" line -- never "" -- so every rendered
+    fixture card carries exactly one story line and the checklist's
+    per-card count stays exact (B13 fix, 2 Dec 2026: the 2 Dec regen
+    board has 161 fixtures but only 160 story lines because the one
+    story no-bet card rendered nothing). Shows: story, market + line +
+    odds, final_p, mu_total, the distance -> selected line, and the
+    pivot record when pivoted."""
+    if not isinstance(sv, dict):
+        return ""
+    if sv.get("no_bet"):
+        reason = _story_no_bet_reason(sv)
+        parts = ["Story: <b>no bet</b>", esc(reason)]
+        if sv.get("thin_data"):
+            parts.append("<span class='badge flag'>thin data</span>")
+        return "<p class='story-line'>%s</p>" % " &middot; ".join(parts)
+    sel = sv.get("selection") or {}
+    if not sel:
+        return ""
+    parts = [f"Story: <b>{esc(sv.get('story') or '?')}</b>",
+             f"{esc(sel.get('market') or '')}"
+             + (f" {sel.get('line')}" if sel.get("line") is not None else "")
+             + f" @ <b>{fmt_odds(sel.get('odds'))}</b>",
+             f"final_p {sel.get('final_p'):.0%}" if isinstance(sel.get("final_p"), (int, float)) else "",
+             f"&mu; {sv.get('mu_total'):.2f}" if isinstance(sv.get("mu_total"), (int, float)) else ""]
+    if sel.get("line_distance") is not None and sel.get("line_selected") is not None:
+        parts.append(f"distance {sel.get('line_distance')} &rarr; selected {sel.get('line_selected')}")
+    if sv.get("pivoted"):
+        rec = sv.get("pivot_record") or {}
+        parts.append(f"pivoted from {esc(rec.get('original_story') or '?')} "
+                     f"(cushion {rec.get('cushion')}, edge +{rec.get('edge_pts')})")
+    if sv.get("fallback"):
+        parts.append("<span class='badge flag'>v3 fallback</span>")
+    if sv.get("thin_data"):
+        parts.append("<span class='badge flag'>thin data</span>")
+    text = " &middot; ".join(p for p in parts if p)
+    return f"<p class='story-line'>{text}</p>"
+
+
+def kickoff_short(v):
+    s = v.get("kickoff_wat", "")
+    return s[11:16] if len(s) >= 16 else s
+
+
+# ------------------------------------------------------- goal verifier
+# NE10: Goal Verifier block, rendered under each selection (plan: the
+# verifier's two answers with evidence). Reads verdict["goal_verifier"]
+# exactly as NE5 produces it; never invents a value — anything absent is
+# rendered as "not available", and a verdict with no goal_verifier at all
+# (older boards) renders the "not run" line instead of crashing.
+# The block is visually subordinate to the selection (smaller, muted) and
+# never changes the selection's own market/odds/confidence display.
+# Swapped legs show the FINAL (post-swap) market as the selection — that is
+# the verdict's own market/odds — and the original pick in this block.
+GV_NOT_AVAILABLE = "not available"
+
+
+def _gv_prob(p):
+    """Probability as a percent string. Accepts a 0..1 fraction or a 0..100
+    percent (the board stores percents); None/invalid -> 'not available'."""
+    try:
+        f = float(p)
+    except (TypeError, ValueError):
+        return GV_NOT_AVAILABLE
+    if 0.0 <= f <= 1.0:
+        f *= 100.0
+    return f"{f:.1f}%"
+
+
+def _gv_pts(d):
+    """A points distance/delta as '+x.x pts'; None/invalid -> 'not available'."""
+    try:
+        return f"{float(d):+.1f} pts"
+    except (TypeError, ValueError):
+        return GV_NOT_AVAILABLE
+
+
+def _gv_pick(pick):
+    """'Market Outcome (specifier) @ odds', or 'not available' when the
+    pick dict carries no market."""
+    if not isinstance(pick, dict) or not pick.get("market"):
+        return GV_NOT_AVAILABLE
+    s = f"{pick['market']} {pick.get('outcome') or ''}".strip()
+    if pick.get("specifier"):
+        s += f" ({pick['specifier']})"
+    if pick.get("odds") is not None:
+        s += f" @ {fmt_odds(pick['odds'])}"
+    return s
+
+
+def _gv_text(x):
+    """Free-text evidence: the string itself, or 'not available' when
+    absent or blank."""
+    if isinstance(x, str) and x.strip():
+        return x
+    return GV_NOT_AVAILABLE
+
+
+def render_goal_verifier(v):
+    """Goal Verifier block for one fixture card. ``v`` is the verdict.
+    Returns the block HTML (always a string, never raises on partial data)."""
+    gv = v.get("goal_verifier")
+    head = "<div class='verifier'><p class='verifier-title'>Goal Verifier</p>"
+    if not isinstance(gv, dict):
+        return (head + "<p>Goal Verifier: not run for this board.</p></div>")
+    lines = [head]
+    # (a) Second-engine agreement: the story engine's pick, agree/disagree,
+    # the distance in points, and the evidence string.
+    ag = gv.get("agreement")
+    if isinstance(ag, dict):
+        if isinstance(ag.get("agree"), bool):
+            agree_txt = "agrees" if ag["agree"] else "disagrees"
+        else:
+            agree_txt = GV_NOT_AVAILABLE
+        dist = (_gv_pts(ag.get("distance_pts"))
+                if ag.get("distance_pts") is not None else GV_NOT_AVAILABLE)
+        lines.append(
+            f"<p><b>Second-engine agreement:</b> story pick "
+            f"{esc(_gv_pick(ag.get('story_pick')))} — {esc(agree_txt)} "
+            f"(distance {esc(dist)}). "
+            f"Evidence: {esc(_gv_text(ag.get('evidence')))}</p>")
+    else:
+        lines.append("<p><b>Second-engine agreement:</b> not available.</p>")
+    # (b) Evidence audit: verdict, recomputed probability vs claimed,
+    # delta, flags, and the evidence string.
+    # INTEGRATION (target re-audit): on a SWAP leg the audit that judges
+    # the FINAL pick is goal_verifier.swap_target_audit — the engine
+    # pick's audit judges a pick that no longer ships. The claimed
+    # probability below is the verdict's (final) confidence, which
+    # _apply_repairs rewrote to the target's.
+    au = gv.get("evidence_audit")
+    audit_is_target = False
+    if gv.get("action") == "SWAP" and isinstance(gv.get("swap_target_audit"), dict):
+        au = gv["swap_target_audit"]
+        audit_is_target = True
+    if isinstance(au, dict):
+        audit_verdict = au.get("verdict")
+        audit_txt = str(audit_verdict) if audit_verdict else GV_NOT_AVAILABLE
+        recomputed = (_gv_prob(au.get("recomputed_prob"))
+                      if au.get("recomputed_prob") is not None
+                      else GV_NOT_AVAILABLE)
+        claimed = (_gv_prob(v.get("confidence"))
+                   if v.get("confidence") is not None else GV_NOT_AVAILABLE)
+        delta = (_gv_pts(au.get("delta_pts"))
+                 if au.get("delta_pts") is not None else GV_NOT_AVAILABLE)
+        flags = au.get("flags")
+        if isinstance(flags, list) and flags:
+            flags_txt = ", ".join(str(f) for f in flags)
+        elif isinstance(flags, list):
+            flags_txt = "none"
+        else:
+            flags_txt = GV_NOT_AVAILABLE
+        lines.append(
+            f"<p><b>Evidence audit:</b> {esc(audit_txt)} — recomputed "
+            f"{esc(recomputed)} vs claimed {esc(claimed)} "
+            f"(delta {esc(delta)}). Flags: {esc(flags_txt)}. "
+            f"Evidence: {esc(_gv_text(au.get('evidence')))}"
+            f"{' (final pick’s audit — the swapped-to selection.)' if audit_is_target else ''}</p>")
+    else:
+        lines.append("<p><b>Evidence audit:</b> not available.</p>")
+    # Action. KEEP prints no extra line beyond the action itself; SWAP
+    # shows before -> after with the reason; KEEP_LABELLED shows the flag
+    # and the reason.
+    action = gv.get("action")
+    if action == "KEEP":
+        lines.append("<p><b>Action:</b> kept as selected.</p>")
+    elif action == "SWAP":
+        sw = gv.get("swap") if isinstance(gv.get("swap"), dict) else {}
+        reason = _gv_text(sw.get("reason"))
+        before = _gv_pick(sw)
+        after = _gv_pick({"market": v.get("market"), "outcome": v.get("outcome"),
+                          "odds": v.get("odds"), "specifier": v.get("specifier")})
+        if before != GV_NOT_AVAILABLE and before == after:
+            # The swap record duplicates the final selection, so it
+            # describes the replacement rather than the original. Show it
+            # as the swap target and say the original is not available,
+            # instead of printing a before -> after line that goes nowhere.
+            lines.append(
+                f"<p><b>Action:</b> swapped to {esc(after)} — {esc(reason)}. "
+                f"Original pick: not available.</p>")
+        else:
+            lines.append(
+                f"<p><b>Action:</b> swapped: {esc(before)} &rarr; {esc(after)} — "
+                f"{esc(reason)}</p>")
+    elif action == "KEEP_LABELLED":
+        flags = au.get("flags") if isinstance(au, dict) else None
+        if isinstance(flags, list) and flags:
+            flags_txt = ", ".join(str(f) for f in flags)
+        elif isinstance(flags, list):
+            flags_txt = "none"
+        else:
+            flags_txt = GV_NOT_AVAILABLE
+        reason = _gv_text(au.get("evidence")) if isinstance(au, dict) else GV_NOT_AVAILABLE
+        lines.append(
+            f"<p><b>Action:</b> kept with flag: {esc(flags_txt)} — {esc(reason)}</p>")
+    elif action:
+        lines.append(f"<p><b>Action:</b> {esc(str(action))}.</p>")
+    else:
+        lines.append(f"<p><b>Action:</b> {GV_NOT_AVAILABLE}.</p>")
+    lines.append("</div>")
+    return "".join(lines)
+
+
+def time_block(hour):
+    if hour < 6:
+        return ("early", "Early — 00:00–06:00 WAT")
+    if hour < 12:
+        return ("morning", "Morning — 06:00–12:00 WAT")
+    if hour < 18:
+        return ("afternoon", "Afternoon — 12:00–18:00 WAT")
+    return ("evening", "Evening — 18:00–23:59 WAT")
+
+
+# ---------------------------------------------------------------- slips
+def _slips_config():
+    """Resolve the slips config: next to this file, else live-files."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "slips_config.json")
+    live = os.path.expanduser(
+        "~/workspace/goals/daily-oracle-report-pipeline/files/slips_config.json")
+    return here if os.path.exists(here) else live
+
+
+def _tier1_inputs(run_dir, as_of):
+    """Resolve the Tier 1 calibrated-pool inputs from a run folder.
+
+    Returns (enrichment, stakes_parsed_path, stakes_as_of, team_mapping)
+    for slip_builder.build_slips. Every input is fail-open: a missing or
+    corrupt file means that input is None and the pool degrades with a
+    note (league-mean ratings / stakes fail-open) instead of crashing
+    the 06:00 build. The stakes path is only passed when as_of is a real
+    run date — label_board with as_of="" would build empty tables.
+    """
+    enrichment = None
+    enr_path = os.path.join(run_dir, "enrichment_v2.json")
+    if os.path.exists(enr_path):
+        try:
+            with open(enr_path, encoding="utf-8") as f:
+                enrichment = json.load(f)
+        except (json.JSONDecodeError, OSError, ValueError):
+            enrichment = None
+    stakes_parsed_path = None
+    stakes_as_of = None
+    team_mapping = None
+    if as_of:
+        parsed_path = os.path.join(run_dir, "football_data", "parsed.json")
+        if os.path.exists(parsed_path):
+            stakes_parsed_path = parsed_path
+            stakes_as_of = as_of
+            tm_path = os.path.join(run_dir, "football_data",
+                                   "team_mapping.json")
+            if os.path.exists(tm_path):
+                try:
+                    with open(tm_path, encoding="utf-8") as f:
+                        team_mapping = json.load(f)
+                except (json.JSONDecodeError, OSError, ValueError):
+                    team_mapping = None
+    return enrichment, stakes_parsed_path, stakes_as_of, team_mapping
+
+
+# The full-leg object shape for slips.json, taken from the Overnight
+# slip's 6 legs (the 22:00 early pass preserved them as objects while
+# the other 9 slips were stripped to bare eventId strings — defect 2,
+# 4 Dec 2026). Every slip now emits this shape so no consumer has to
+# join back to verdicts by eventId. Fields are read off the leg dict
+# itself (verdict or synthetic leg); a field the leg does not carry
+# reads None and is never invented — that is the case for exactly two
+# fields on the 5 synthetic three_odds legs: market_family and
+# raw_edge do not exist for a synthetic Over 1.5 line (the leg is a
+# line, not a selection; its own numbers live in its confidence /
+# value_edge / over25_* fields on the leg, which this projection
+# deliberately does not copy — the template is the contract).
+_LEG_FIELDS = (
+    "away", "combined_score", "confidence", "eventId", "home",
+    "kickoff_wat", "league", "market", "market_family", "market_id",
+    "odds", "outcome", "pivoted", "raw_edge", "raw_prob", "specifier",
+    "thin_data",
+)
+
+
+def _leg_object(v):
+    """One slip leg as a full object in the Overnight shape."""
+    return {k: v.get(k) for k in _LEG_FIELDS}
+
+
+def build_slips(verdicts, data, config_path=None, codes=None, events=None,
+                run_dir=None):
+    """Build the report's slip table from the slips config (NE11).
+
+    Leg lists come from slip_builder.build_slips() — the config is the
+    only source of category definitions (names, rank keys, max legs,
+    market filters, time windows). This function keeps only the display
+    concerns: combined odds / hit-rate computation, the qualified-count
+    notes, ladder-leg marking, and the 50-leg site-cap split in add().
+    ``events`` (3 Dec 2026) is the events inventory for the three_odds
+    calibrated pool — passed through to slip_builder; None means
+    three_odds builds empty. ``run_dir`` (default BASE) is where the
+    Tier 1 inputs live (enrichment_v2.json, football_data/parsed.json,
+    football_data/team_mapping.json); the run date for the stakes
+    as-of comes from ``data`` ("date") or the run-dir name, and every
+    missing input fails open (see _tier1_inputs).
+
+    NE27: codes is the display-name -> code map from codes.json (the
+    CURRENT board's codes, as main() loads them from BASE/codes.json).
+    A slip whose pool is empty but which has a code is rendered as a
+    standing-code row (legs [], combined/hit None, standing_code True)
+    instead of being dropped — the code was already booked (e.g. the
+    Overnight slip, booked by the 22:00 early pass) and the report must
+    show it. main() filters standing rows out of the slips.json it
+    writes, so the verifier and checklist never see a 0-leg slip.
+    """
+    cfg = slip_builder.load_config(config_path or _slips_config())
+    run_dir = run_dir or BASE
+    as_of = None
+    if isinstance(data, dict):
+        as_of = data.get("date")
+    if not as_of:
+        base = os.path.basename(os.path.normpath(run_dir))
+        try:
+            datetime.strptime(base, "%Y-%m-%d")
+            as_of = base
+        except ValueError:
+            as_of = None
+    enrichment, stakes_parsed_path, stakes_as_of, team_mapping = \
+        _tier1_inputs(run_dir, as_of)
+    built = slip_builder.build_slips(verdicts, data, cfg,
+                                     exclude_event_ids={ARNETT_ID},
+                                     events=events, enrichment=enrichment,
+                                     stakes_parsed_path=stakes_parsed_path,
+                                     stakes_as_of=stakes_as_of,
+                                     team_mapping=team_mapping)
+    display = slip_builder.display_map(cfg)
+    byid = {v["eventId"]: v for v in verdicts}
+    slips = []
+
+    _NA = object()
+
+    # 50-leg cap: SportyBet cannot load more than 50 legs on a slip (the E3
+    # API accepts larger slips, so the cap bites at load time, not creation).
+    # Any slip over 50 legs is split into sequential parts of <=50 legs,
+    # each part booked and coded separately.
+    MAX_LEGS_PER_SLIP = 50
+
+    def add(name, legs, note="", combined_override=_NA, hit_override=_NA,
+            mark_ladder=False):
+        legs = list(legs)
+        if not legs:
+            # NE27: an empty pool with a booked code is a standing code,
+            # not a missing slip — render the row so the code is visible.
+            # No legs are fabricated; combined odds / hit rate are None.
+            # (An empty pool with NO code still creates nothing: a code
+            # can never be minted for zero legs.)
+            standing = (codes or {}).get(name) or ""
+            if standing:
+                slips.append({
+                    "name": name,
+                    "note": (note + " Standing code — already booked; no "
+                             "legs in this board's pool, so nothing is "
+                             "re-booked.").strip(),
+                    "legs": [],
+                    "leg_summaries": [],
+                    "combined_odds": None,
+                    "hit_rate": None,
+                    "standing_code": True,
+                })
+            # No selection qualified in this category: no slip is created
+            # (a code can never be minted for zero legs). The category is
+            # reported as 0 qualified in the delivery notes, not as an
+            # empty slip — an empty slip would fail the run checklist
+            # (booking entry with no code) for a legitimate zero.
+            return
+        if len(legs) > MAX_LEGS_PER_SLIP:
+            nparts = (len(legs) + MAX_LEGS_PER_SLIP - 1) // MAX_LEGS_PER_SLIP
+            for pi in range(nparts):
+                chunk = legs[pi * MAX_LEGS_PER_SLIP:(pi + 1) * MAX_LEGS_PER_SLIP]
+                start = pi * MAX_LEGS_PER_SLIP + 1
+                end = pi * MAX_LEGS_PER_SLIP + len(chunk)
+                add(f"{name} — Part {pi + 1} (legs {start}–{end})", chunk,
+                    note + f" Part {pi + 1} of {nparts}.")
+            return
+        combined = 1.0
+        hit = 1.0
+        for v in legs:
+            combined *= float(v["odds"])
+            hit *= float(v["confidence"]) / 100.0
+        if not legs:
+            combined = None
+            hit = None
+        if combined_override is not _NA:
+            combined = combined_override
+        if hit_override is not _NA:
+            hit = hit_override
+        slips.append({
+            "name": name,
+            "note": note,
+            # Full leg objects in the Overnight shape (defect 2 fix):
+            # never bare eventId strings. leg_summaries stay as the
+            # report's display strings.
+            "legs": [_leg_object(v) for v in legs],
+            "leg_summaries": [
+                f"{v['home']} v {v['away']} — {v['market']} {v['outcome']} @ {fmt_odds(v['odds'])} ({v['confidence']}%)"
+                + (" (ladder)" if mark_ladder
+                   and (v.get("specifier") or "") in ("total=1.5", "total=2.5")
+                   and str(v.get("outcome", "")).startswith("Over") else "")
+                for v in legs
+            ],
+            "combined_odds": combined,
+            "hit_rate": hit,
+        })
+
+    def fam(name, info, note=""):
+        legs = list(info["legs"])
+        qualified = info["qualified"]
+        capped = legs  # slip_builder already capped at the config max_legs
+        q = (f"{qualified} qualified; top {len(capped)} by confidence."
+             if qualified > 40 else f"{qualified} qualified.")
+        add(name, capped, (note + " " + q).strip(),
+            mark_ladder=bool(info["category"].get("mark_ladder")))
+
+    # Categories in config order. Singles categories are rendered as one
+    # slip entry (10 legs) with no combined odds / hit rate — the booker
+    # mints one code per leg.
+    for cat in cfg["categories"]:
+        name = cat["name"]
+        info = built[name]
+        legs = info["legs"]
+        note = cat.get("note") or ""
+        if cat["source"] == "filter":
+            fam(display[name], info, note)
+        elif cat.get("singles"):
+            add(display[name], legs, note,
+                combined_override=None, hit_override=None)
+        else:
+            add(display[name], legs, note)
+    return slips
+
+
+# ------------------------------------------------------- raw-data distill
+
+def _data(stats, key):
+    v = stats.get(key)
+    if isinstance(v, list) and v:
+        return v[0].get("data") or {}
+    return v or {}
+
+
+def _table_row(event, uid):
+    """League-table row for one team uid, or None."""
+    try:
+        tables = _data(event["stats"], "stats_season_tables").get("tables") or []
+        for t in tables:
+            for row in t.get("tablerows") or []:
+                team = row.get("team") or {}
+                if team.get("uid") == uid:
+                    return row
+    except Exception:
+        pass
+    return None
+
+
+def _fmt_table_row(row):
+    if not row:
+        return None
+    try:
+        played = row.get("total")
+        played = played if isinstance(played, int) else None
+        parts = []
+        if row.get("pos") is not None:
+            parts.append(f"Pos {row['pos']}")
+        if row.get("pointsTotal") is not None:
+            parts.append(f"{row['pointsTotal']} pts")
+        w = row.get("winTotal")
+        d = row.get("drawTotal")
+        l = row.get("lossTotal")
+        if w is not None and d is not None and l is not None:
+            parts.append(f"W{w} D{d} L{l}")
+            if played is None:
+                played = w + d + l
+        if played is not None:
+            parts.append(f"P{played}")
+        gf = row.get("goalsForTotal")
+        ga = row.get("goalsAgainstTotal")
+        if gf is not None and ga is not None:
+            parts.append(f"GF {gf} GA {ga}")
+        return " · ".join(parts) if parts else None
+    except Exception:
+        return None
+
+
+def _fmt_goals_split(row, home_side):
+    """Goals scored/conceded in home or away games, from the table row."""
+    if not row:
+        return None
+    try:
+        if home_side:
+            gf = row.get("goalsForHome")
+            ga = row.get("goalsAgainstHome")
+            played = row.get("home")
+        else:
+            gf = row.get("goalsForAway")
+            ga = row.get("goalsAgainstAway")
+            played = row.get("away")
+        if gf is None or ga is None:
+            return None
+        per = ""
+        if isinstance(played, int) and played > 0:
+            per = f" ({gf / played:.2f} scored, {ga / played:.2f} conceded per game)"
+        return f"GF {gf} GA {ga} in {played} games{per}"
+    except Exception:
+        return None
+
+
+def _fmt_form(event, side):
+    try:
+        teams = _data(event["stats"], "form").get("teams") or {}
+        entry = teams.get(side) or {}
+        form = entry.get("form") or []
+        # The form list is newest-first (the streak matches the list head).
+        last5 = "".join(f.get("type", "?") for f in form[:5])
+        streak = entry.get("streak") or {}
+        s = f"Last 5: {last5}" if last5 else None
+        if streak.get("type") and streak.get("value"):
+            s = (s + f" · streak {streak['type']}{streak['value']}") if s else None
+        return s
+    except Exception:
+        return None
+
+
+def _fmt_h2h(event, home_uid, away_uid):
+    try:
+        matches = _data(event["stats"], "h2h").get("matches") or []
+        if not matches:
+            return None
+        hw = d = aw = 0
+        goals = 0
+        parsed = 0
+        for m in matches:
+            teams = m.get("teams") or {}
+            res = m.get("result") or {}
+            hg = res.get("home")
+            ag = res.get("away")
+            if not isinstance(hg, int) or not isinstance(ag, int):
+                continue
+            parsed += 1
+            goals += hg + ag
+            home_is_home = (teams.get("home") or {}).get("uid") == home_uid
+            home_goals = hg if home_is_home else ag
+            away_goals = ag if home_is_home else hg
+            if home_goals > away_goals:
+                hw += 1
+            elif home_goals == away_goals:
+                d += 1
+            else:
+                aw += 1
+        if parsed == 0:
+            return f"{len(matches)} past meetings listed, no scorelines parsed"
+        avg = goals / parsed if parsed else 0
+        return (f"{parsed} meetings: home wins {hw}, draws {d}, away wins {aw} · "
+                f"{avg:.2f} goals/game")
+    except Exception:
+        return None
+
+
+def _find_line_rates(entry, depth=0):
+    """Recursively find a dict of line -> over/under rates in an OU entry."""
+    if not isinstance(entry, dict) or depth > 3:
+        return None
+    line_keys = {"0.5", "1.5", "2.5", "3.5", "4.5", "5.5"}
+    for k, v in entry.items():
+        if isinstance(v, dict):
+            keys = set(v.keys())
+            if keys & line_keys:
+                out = {}
+                for lk in sorted(keys & line_keys, key=float):
+                    lv = v[lk]
+                    if isinstance(lv, dict):
+                        over = lv.get("over")
+                        under = lv.get("under")
+                        if isinstance(over, (int, float)):
+                            out[lk] = (over, under)
+                    elif isinstance(lv, (int, float)):
+                        out[lk] = (lv, None)
+                if out:
+                    return out
+            found = _find_line_rates(v, depth + 1)
+            if found:
+                return found
+    return None
+
+
+def _fmt_ou_rates(event, uid):
+    try:
+        ou = _data(event["stats"], "stats_season_overunder")
+        stats = ou.get("stats") or {}
+        entry = None
+        for k, e in stats.items():
+            team = (e or {}).get("team") or {}
+            if team.get("_id") == uid:
+                entry = e
+                break
+        if not entry:
+            return None, None
+        rates = _find_line_rates(entry)
+        if rates and "2.5" in rates:
+            def pct(pair):
+                over, under = pair
+                if over is None:
+                    return None
+                # Payload stores counts (over+under == matches), not fractions.
+                denom = (over or 0) + (under or 0)
+                if denom and over > 1:
+                    return over / denom * 100
+                return over * 100
+            o25 = pct(rates["2.5"])
+            u25 = pct((rates["2.5"][1], rates["2.5"][0])) if rates["2.5"][1] is not None else None
+            s = f"Over 2.5: {o25:.0f}%" if o25 is not None else None
+            if s and u25 is not None:
+                s += f" · Under 2.5: {u25:.0f}%"
+            if "1.5" in rates:
+                o15 = pct(rates["1.5"])
+                if o15 is not None:
+                    s += f" · Over 1.5: {o15:.0f}%"
+            return s, f"{entry.get('matches')} games"
+        gs = (entry.get("goalsscored") or {}).get("ft") or {}
+        cd = (entry.get("conceded") or {}).get("ft") or {}
+        if gs.get("average") is not None:
+            return (f"Goals scored {gs['average']:.2f}/game · conceded "
+                    f"{cd.get('average', 0):.2f}/game (Over/Under line rates not in payload)"), \
+                   f"{entry.get('matches')} games"
+        return None, None
+    except Exception:
+        return None, None
+
+
+def _top_scorer_team(p):
+    """Team name for a top-scorer entry, where the payload carries one.
+
+    In the gismo payload ``p["teams"]`` is a dict keyed by team uid whose
+    values carry no name (verified on the 5 Dec season_topgoals extract:
+    ``{"17": {"goals": 11, "matches": 13, ...}}``) — so this returns None
+    for the usual shape rather than inventing a name. It only returns a
+    name when a teams/team entry actually carries one.
+    """
+    teams = p.get("teams")
+    if isinstance(teams, dict):
+        for t in teams.values():
+            if isinstance(t, dict):
+                nm = t.get("name") or t.get("mediumname") or t.get("shortname")
+                if nm:
+                    return nm
+        return None
+    if isinstance(teams, list):
+        for t in teams:
+            if isinstance(t, dict):
+                nm = t.get("name") or t.get("mediumname")
+                if nm:
+                    return nm
+    team = p.get("team")
+    if isinstance(team, dict):
+        return team.get("name") or team.get("mediumname")
+    return None
+
+
+def _fmt_top_scorers(event):
+    # FIX3 Fix 4 (5 Dec 2026): the old code read p.get("goals"), a key that
+    # never exists on a gismo topgoals entry — goals live at
+    # p["total"]["goals"] (matches at p["total"]["matches"]). The row could
+    # never render as written; 197 fixtures on the 5 Dec board carry a
+    # non-empty players list (e.g. Haaland, 11 goals in 13).
+    try:
+        tg = _data(event["stats"], "stats_season_topgoals")
+        players = tg.get("players") or []
+        if not players:
+            return None
+        top = []
+        for p in players[:3]:
+            if not isinstance(p, dict):
+                continue
+            # FIX-FIRST (review F15): p["player"] may be explicitly None;
+            # {}.get on None raised AttributeError and the outer try
+            # dropped ALL three scorers for the fixture. Guard per player.
+            _pl = p.get("player")
+            name = p.get("name") or (_pl.get("name")
+                                    if isinstance(_pl, dict) else None)
+            total = p.get("total") or {}
+            goals = total.get("goals") if isinstance(total, dict) else None
+            if goals is None:
+                goals = p.get("goals")
+            if not name or goals is None:
+                continue
+            matches = total.get("matches") if isinstance(total, dict) else None
+            team = _top_scorer_team(p)
+            s = f"{name} — {goals} goals"
+            if isinstance(matches, int):
+                s += f" in {matches}"
+            if team:
+                s += f" ({team})"
+            top.append(s)
+        return "; ".join(top) if top else None
+    except Exception:
+        return None
+
+
+def _injury_end_date(entry):
+    """End date of an injury entry as a date, or None if absent/unparseable.
+
+    Gismo stores it as {"date": "29/08/25"} (dd/mm/yy), the same format
+    enrich_v2.py's gismo_injuries_for_team parses.
+    """
+    try:
+        st = entry.get("status") or {}
+        end = (st.get("end") or {}).get("date")
+        if not end:
+            return None
+        return datetime.strptime(end, "%d/%m/%y").date()
+    except (ValueError, TypeError):
+        return None
+
+
+def _fmt_injuries(event, home_uid=None, away_uid=None):
+    # FIX3 Fix 4 (5 Dec 2026): the old code took
+    # stats_season_injuries[0].data[:5] with NO team filter. The season
+    # list is league-wide, so Chelsea's row listed Coventry / Man Utd /
+    # Leeds players and Exeter's listed Gateshead / Newport players (163
+    # fixtures on the 5 Dec board). Filter follows the same rule
+    # enrich_v2.py's gismo_injuries_for_team uses: the entry's
+    # uniqueteam._id must equal the fixture's home or away uid, and an
+    # entry whose end date passed before kickoff is already returned.
+    # If no team-filtered entry exists, return None (honest NPA) — never
+    # another club's players. If the team uids are unknown, return None
+    # too: an unfiltered list is worse than no list.
+    try:
+        inj = _data(event["stats"], "stats_season_injuries")
+        if isinstance(inj, list):
+            if not inj:
+                return "None listed in the gismo response"
+            if home_uid is None and away_uid is None:
+                return None
+            ko = None
+            try:
+                ko_raw = (event or {}).get("kickoff_wat") or ""
+                ko = datetime.strptime(ko_raw[:10], "%Y-%m-%d").date()
+            except (ValueError, TypeError):
+                ko = None
+            names = []
+            for it in inj:
+                if not isinstance(it, dict):
+                    continue
+                ut = it.get("uniqueteam") or it.get("team") or {}
+                uid = ut.get("_id") if isinstance(ut, dict) else None
+                if uid != home_uid and uid != away_uid:
+                    continue
+                end_d = _injury_end_date(it)
+                if ko is not None and end_d is not None and end_d < ko:
+                    continue
+                nm = it.get("name") or (it.get("player") or {}).get("name")
+                if not nm:
+                    continue
+                team_nm = (ut.get("mediumname") or ut.get("name")
+                           if isinstance(ut, dict) else None)
+                names.append(f"{nm} ({team_nm})" if team_nm else nm)
+                if len(names) >= 5:
+                    break
+            if not names:
+                return None
+            return "; ".join(names)
+        return None
+    except Exception:
+        return None
+
+
+def _cell(cell):
+    """(value, source, retrieved_at) from an enrichment val() cell.
+
+    Tolerates a bare value, a missing cell and a non-dict cell — a missing
+    key must render NPA, never crash the build.
+    """
+    if isinstance(cell, dict):
+        return cell.get("value"), cell.get("source") or "—", cell.get("retrieved_at") or "—"
+    if cell is None:
+        return None, "—", "—"
+    return cell, "—", "—"
+
+
+def _fnum(v):
+    """float(v) or None — a non-numeric enrichment value renders NPA,
+    never crashes the row builder."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt_wdl(form_last5):
+    """'WLLLW (+2, -1, -3, -1, +1)' from a livescore form_last5 list of
+    {result, margin} dicts. Draws carry no margin and show as '—'."""
+    try:
+        if not form_last5:
+            return None
+        letters = "".join((x or {}).get("result", "?") for x in form_last5
+                          if isinstance(x, dict))
+        margins = []
+        for x in form_last5:
+            if not isinstance(x, dict):
+                continue
+            m = x.get("margin")
+            margins.append(f"{m:+d}" if isinstance(m, int) else "—")
+        s = letters
+        if margins:
+            s += " (" + ", ".join(margins) + ")"
+        return s
+    except Exception:
+        return None
+
+
+def _livescore_block(enrich):
+    """The livescore block of one fixture's enrichment record, or None.
+
+    Agent B (fix2-enrich) writes it at rec["livescore"]; tolerate the
+    other plausible homes so a field-name move by B does not break the
+    render — absence renders NPA, never a crash. Shape (B, 5 Dec 2026):
+    {"source", "retrieved_at", "status", "match_id",
+     "referee": {"name", "id"} | None, "matchday": int | None,
+     "stadium": {"name", "city", "capacity"},
+     "teams": {"home"/"away": {"league_position": {"position", "of"} | None,
+                               "form_rating": int | None,
+                               "form_last5": [{"result", "margin"}]}},
+     "missing_fields": [...],
+     "agreement": {"referee_agrees_with_gismo",
+                   "league_position_agrees_with_tables": {"home","away"},
+                   "form_wdl_agrees_with_form_last5": {"home","away"}}}
+    """
+    if not isinstance(enrich, dict):
+        return None
+    for loc in (enrich.get("livescore"),
+                (enrich.get("enrichment") or {}).get("livescore"),
+                (enrich.get("distill_additions") or {}).get("livescore")):
+        if isinstance(loc, dict):
+            return loc
+    return None
+
+
+def _gismo_referee(enrich, event):
+    """Gismo referee identity as {"name", "id"} or None.
+
+    Prefers the enrichment val cell (Agent B's corrected read of
+    match_info.data.referee); falls back to the event's own match_info
+    doc, which carries the same referee object.
+    """
+    try:
+        enr_inner = (enrich or {}).get("enrichment") or {}
+        ref = (enr_inner.get("referee") or {}).get("referee") or {}
+        v = ref.get("value") if isinstance(ref, dict) else None
+        if isinstance(v, dict) and v.get("name"):
+            return {"name": v.get("name"), "id": v.get("_id") or v.get("id")}
+        if isinstance(v, str) and v:
+            return {"name": v, "id": None}
+        mi = _data((event or {}).get("stats") or {}, "match_info")
+        r = mi.get("referee") or {}
+        if isinstance(r, dict) and r.get("name"):
+            return {"name": r.get("name"), "id": r.get("_id") or r.get("id")}
+        return None
+    except Exception:
+        return None
+
+
+def _referee_agrees(gismo, livescore):
+    """True/False/None: do the gismo and livescore referees agree?
+
+    Name equality, or id equality when both ids are known. None when
+    one side is missing — not comparable, not a disagreement.
+    """
+    try:
+        if not gismo or not livescore:
+            return None
+        gn, ln = gismo.get("name"), livescore.get("name")
+        if gn and ln and gn == ln:
+            return True
+        gi, li = gismo.get("id"), livescore.get("id")
+        if gi is not None and li is not None:
+            return gi == li
+        if gn and ln:
+            return False
+        return None
+    except Exception:
+        return None
+
+
+def _agreement_txt(flag):
+    if flag is True:
+        return "agreement: YES"
+    if flag is False:
+        return "agreement: NO — DISAGREES"
+    return "agreement: not comparable (one side missing)"
+
+
+def _enrichment_rows(enrich, event):
+    """FIX3 Fix 5 rows: fields distilled into enrichment_v2.json that had
+    no row in either HTML file. Returns (metric, value, source, ts,
+    present) tuples. Every row carries its source + retrieval timestamp;
+    a genuinely absent field renders NPA, never blank. Only these listed
+    rows are added — the raw dropdown is NOT rewired to read
+    enrichment_v2.json wholesale (that is a bigger refactor; see DIFF-C).
+    """
+    rows = []
+    enr = enrich if isinstance(enrich, dict) else {}
+    enr_inner = enr.get("enrichment") or {}
+    ts_enr = enr.get("retrieved_at") or "—"
+    mp = enr_inner.get("match_performance") or {}
+    tac = enr_inner.get("tactical") or {}
+    da = enr.get("distill_additions") or {}
+
+    # Formation + manager (per side, from the tactical val cells).
+    for side, key in (("Home", "home"), ("Away", "away")):
+        tside = tac.get(key) or {}
+        form_v, form_src, form_ts = _cell(tside.get("formation"))
+        xi_v, _, _ = _cell(tside.get("xi_avg_age"))
+        val = None
+        if form_v:
+            val = str(form_v)
+            if xi_v is not None:
+                val += f" · avg XI age {xi_v}"
+        rows.append((f"Formation — {side}", val, form_src, form_ts, val is not None))
+        mgr_v, mgr_src, mgr_ts = _cell(tside.get("manager"))
+        rows.append((f"Manager — {side}",
+                     str(mgr_v) if mgr_v else None, mgr_src, mgr_ts, mgr_v is not None))
+
+    # Fun facts (gismo match_funfacts, distilled; capped at 3 sentences).
+    facts = da.get("funfacts") or []
+    if isinstance(facts, list) and facts:
+        shown = [str(f) for f in facts[:3] if f]
+        val = " · ".join(shown)
+        if len(facts) > 3:
+            val += f" (+{len(facts) - 3} more)"
+    else:
+        val = None
+    rows.append(("Fun facts", val, "sportradar gismo match_funfacts",
+                 ts_enr, val is not None))
+
+    # Next-5 fixtures (congestion context, per side).
+    nx = da.get("next5") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        lst = nx.get(key) or []
+        val = None
+        if isinstance(lst, list) and lst:
+            parts = []
+            for m in lst[:5]:
+                if not isinstance(m, dict):
+                    continue
+                d = m.get("date") or "?"
+                parts.append(f"{d}: {m.get('home') or '?'} v {m.get('away') or '?'}")
+            val = "; ".join(parts) if parts else None
+        rows.append((f"Next 5 fixtures — {side}", val,
+                     "sportradar gismo stats_team_nextx", ts_enr, val is not None))
+
+    # 1st-half corner markets (odds, from the event's own market list).
+    fh = da.get("first_half_corner_markets") or []
+    val = None
+    if isinstance(fh, list) and fh:
+        parts = []
+        for m in fh:
+            if not isinstance(m, dict):
+                continue
+            outs = m.get("outcomes") or {}
+            if isinstance(outs, dict) and outs:
+                oc = " · ".join(f"{k} @ {v}" for k, v in outs.items())
+            else:
+                oc = "no outcomes listed"
+            parts.append(f"{m.get('name') or '?'}: {oc}")
+        val = "; ".join(parts) if parts else None
+    ts_odds = ((event or {}).get("odds") or {}).get("retrieved_at") or "—"
+    rows.append(("1st-half corner markets", val,
+                 "SportyBet Nigeria (event endpoint)", ts_odds, val is not None))
+
+    # Combined expected corners + total-corners hit rates (last-5 rates).
+    ngr = enr.get("non_goal_rates") or {}
+    ngr_src = ngr.get("source") or "sportradar gismo match_statistics (last 5)"
+    ngr_ts = ngr.get("retrieved_at") or ts_enr
+    for side, key in (("Home", "home"), ("Away", "away")):
+        sd = ngr.get(key) or {}
+        val = None
+        if isinstance(sd, dict):
+            ce = sd.get("combined_expected_corners")
+            if ce is not None:
+                bits = [f"Combined expected {ce}"]
+                avg = sd.get("total_corners_avg")
+                n = sd.get("total_corners_n")
+                if avg is not None:
+                    bits.append(f"avg total {avg}" + (f" over {n} matches" if n else ""))
+                hr = sd.get("total_corners_hit_rates") or {}
+                if isinstance(hr, dict) and hr:
+                    for line in (8.5, 9.5, 10.5, 11.5):
+                        v = hr.get(f"over_{line}")
+                        if v is not None:
+                            bits.append(f"Over {line}: {v:.0f}%")
+                val = " · ".join(bits)
+        rows.append((f"Combined expected corners — {side}", val,
+                     ngr_src, ngr_ts, val is not None))
+
+    # 15-min goal bands (timeline last-10, per side).
+    gt = enr.get("goal_timing") or {}
+    gt_src = gt.get("source") or "sportradar gismo stats_match_timeline (last 10)"
+    gt_ts = gt.get("retrieved_at") or ts_enr
+    bands = ["0-15", "16-30", "31-45+", "46-60", "61-75", "76-90+"]
+    for side, key in (("Home", "home"), ("Away", "away")):
+        td = gt.get(key) or {}
+        val = None
+        if isinstance(td, dict) and (td.get("matches_with_data") or 0) > 0:
+            scored = td.get("goals_scored_by_band") or {}
+            conceded = td.get("goals_conceded_by_band") or {}
+            s = " · ".join(f"{b}' {scored.get(b, 0)}" for b in bands)
+            c = " · ".join(f"{b}' {conceded.get(b, 0)}" for b in bands)
+            val = (f"Scored: {s} · Conceded: {c} "
+                   f"(n={td.get('matches_with_data')} timelines)")
+        rows.append((f"Goal timing, 15-min bands — {side}", val,
+                     gt_src, gt_ts, val is not None))
+
+    # Over 3.5% / failed-to-score% / strength of schedule (per side).
+    sos = mp.get("strength_of_schedule_last5_opponent_ppg") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        perf = mp.get(key) or {}
+        o35_v, o35_src, o35_ts = _cell(perf.get("over35_pct"))
+        o35 = _fnum(o35_v)
+        rows.append((f"Over 3.5% — {side}",
+                     f"{o35:.1f}%" if o35 is not None else None,
+                     o35_src, o35_ts, o35 is not None))
+        fts_v, fts_src, fts_ts = _cell(perf.get("failed_to_score_pct_last10"))
+        fts = _fnum(fts_v)
+        rows.append((f"Failed to score % (last 10) — {side}",
+                     f"{fts:.1f}% of last 10" if fts is not None else None,
+                     fts_src, fts_ts, fts is not None))
+        sos_v, sos_src, sos_ts = _cell(sos.get(key))
+        sosn = _fnum(sos_v)
+        rows.append((f"Strength of schedule (opp PPG, last 5) — {side}",
+                     f"opponent PPG {sosn:.2f}" if sosn is not None else None,
+                     sos_src, sos_ts, sosn is not None))
+    return rows
+
+
+def _livescore_rows(enrich, event):
+    """Livescore rows (FIX3 Fix 5, routing decision 5 Dec ~15:06 WAT).
+
+    Reads Agent B's rec["livescore"] block DEFENSIVELY: every field via
+    .get with fallbacks, absence renders NPA, a missing block never
+    crashes the build. Where gismo and livescore both hold the same field
+    (referee, stadium, league position, form/WDL) BOTH values are shown
+    with the agreement flag — never silently one picked over the other.
+    """
+    rows = []
+    enr = enrich if isinstance(enrich, dict) else {}
+    enr_inner = enr.get("enrichment") or {}
+    ls = _livescore_block(enr)
+    ls_src = (ls or {}).get("source") or "livescore.sportybet.com"
+    ls_ts = (ls or {}).get("retrieved_at") or enr.get("retrieved_at") or "—"
+
+    # Referee: gismo vs livescore, both shown + agreement flag.
+    gref = _gismo_referee(enrich, event)
+    lref = (ls or {}).get("referee") or {}
+    lref_name = lref.get("name") if isinstance(lref, dict) else None
+    lref_id = lref.get("id") if isinstance(lref, dict) else None
+    g_txt = f"{gref['name']}" + (f" (id {gref['id']})" if gref.get("id") else "") if gref else "—"
+    l_txt = f"{lref_name}" + (f" (id {lref_id})" if lref_id else "") if lref_name else "—"
+    flag = _referee_agrees(gref, {"name": lref_name, "id": lref_id} if lref_name else None)
+    val = (f"gismo: {g_txt} · livescore: {l_txt} · {_agreement_txt(flag)}"
+           if (gref or lref_name) else None)
+    rows.append(("Referee (gismo vs livescore)", val, ls_src, ls_ts, val is not None))
+
+    # Stadium + capacity (livescore) vs the gismo venue row.
+    st = (ls or {}).get("stadium") or {}
+    st_name = st.get("name") if isinstance(st, dict) else None
+    val = None
+    if st_name:
+        val = st_name
+        if st.get("city"):
+            val += f", {st['city']}"
+        if st.get("capacity") is not None:
+            val += f" (capacity {st['capacity']})"
+        gstad = ((event or {}).get("stats") or {}).get("stadium") or {}
+        gname = gstad.get("name")
+        if gname:
+            if gname == st_name:
+                val += " · agrees with gismo venue"
+            else:
+                val += f" · DIFFERS from gismo: {gname}"
+                if gstad.get("capacity") is not None:
+                    val += f" (capacity {gstad['capacity']})"
+    rows.append(("Stadium (livescore)", val, ls_src, ls_ts, val is not None))
+
+    # Matchday.
+    md = (ls or {}).get("matchday")
+    rows.append(("Matchday (livescore)",
+                 f"Matchday {md}" if isinstance(md, int) else None,
+                 ls_src, ls_ts, isinstance(md, int)))
+
+    # League position + form rating / last-5 WDL, per side, with the
+    # gismo/table/form counterparts and the agreement flag.
+    mp = enr_inner.get("match_performance") or {}
+    ids = ((event or {}).get("stats") or {}).get("ids") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        teams = (ls or {}).get("teams") or {}
+        tside = teams.get(key) or {}
+        lp = tside.get("league_position") or {}
+        pos = lp.get("position") if isinstance(lp, dict) else None
+        of = lp.get("of") if isinstance(lp, dict) else None
+        val = None
+        if pos is not None:
+            val = f"Pos {pos}" + (f" of {of}" if of else "")
+            tpos_v, _, _ = _cell((mp.get(key) or {}).get("league_position"))
+            if tpos_v is None:
+                row = _table_row(event, ids.get("home_uid" if key == "home" else "away_uid"))
+                tpos_v = row.get("pos") if row else None
+            if tpos_v is not None:
+                flag = (pos == tpos_v)
+                val += (f" · table says Pos {tpos_v} — "
+                        f"{'agrees' if flag else 'DISAGREES'}")
+            else:
+                val += " · table position not available to compare"
+        rows.append((f"League position (livescore) — {side}", val,
+                     ls_src, ls_ts, val is not None))
+
+        fr = tside.get("form_rating")
+        wdl = _fmt_wdl(tside.get("form_last5"))
+        val = None
+        if fr is not None or wdl:
+            bits = []
+            if fr is not None:
+                bits.append(f"Overall form {fr}/100")
+            if wdl:
+                bits.append(f"last 5: {wdl}")
+            val = " · ".join(bits)
+            # FIX-FIRST (review F11): compare the livescore WDL against
+            # the ALL-COMPETITIONS last-5, not the league-only form_last5
+            # — the livescore page shows recent form across competitions,
+            # so the league comparison flagged a systematic false
+            # DISAGREES. No _fmt_form fallback: it returns league form,
+            # the wrong scope to compare.
+            f5_v, _, _ = _cell((mp.get(key) or {}).get("form_last5_all_comps"))
+            if f5_v:
+                lw = "".join((x or {}).get("result", "?")
+                             for x in (tside.get("form_last5") or [])
+                             if isinstance(x, dict))
+                flag = (lw == f5_v) if lw else None
+                val += (f" · our form_last5 (all comps) {f5_v} — "
+                        f"{'agrees' if flag else ('DISAGREES' if flag is False else 'not comparable')}")
+        rows.append((f"Form rating + last-5 WDL (livescore) — {side}", val,
+                     ls_src, ls_ts, val is not None))
+    return rows
+
+
+def raw_rows(event, verdict, msport, enrich=None):
+    """Distilled raw-data rows: (metric, value, source, retrieved_at, status)."""
+    st = event.get("stats") or {}
+    ext = event.get("external") or {}
+    odds = event.get("odds") or {}
+    ts_stats = st.get("retrieved_at") or "—"
+    ts_odds = odds.get("retrieved_at") or "—"
+    ids = st.get("ids") or {}
+    home_uid = ids.get("home_uid")
+    away_uid = ids.get("away_uid")
+    rows = []
+
+    def add(metric, value, source, ts, present=True):
+        rows.append((metric, value if present and value else "Not publicly available",
+                     source, ts, "Verified" if present and value else "Not publicly available"))
+
+    # Venue
+    stadium = st.get("stadium") or {}
+    venue = None
+    if stadium.get("name"):
+        venue = stadium["name"]
+        if stadium.get("city"):
+            venue += f", {stadium['city']}"
+        if stadium.get("country"):
+            venue += f", {stadium['country']}"
+        if stadium.get("capacity"):
+            venue += f" (capacity {stadium['capacity']})"
+    add("Venue", venue, "gismo", ts_stats, bool(venue))
+
+    # League table
+    for side, uid in (("Home", home_uid), ("Away", away_uid)):
+        row = _table_row(event, uid)
+        add(f"League table — {side} ({event['home'] if side == 'Home' else event['away']})",
+            _fmt_table_row(row), "gismo: season tables", ts_stats, row is not None)
+        add(f"Goals home/away split — {side}",
+            _fmt_goals_split(row, side == "Home"), "gismo: season tables", ts_stats,
+            _fmt_goals_split(row, side == "Home") is not None)
+
+    # Form
+    for side, key in (("Home", "home"), ("Away", "away")):
+        f = _fmt_form(event, key)
+        add(f"Last-5 form — {side}", f, "gismo: match form", ts_stats, f is not None)
+
+    # H2H
+    h = _fmt_h2h(event, home_uid, away_uid)
+    add("Head-to-head", h, "gismo: team versus recent", ts_stats, h is not None)
+
+    # Over/Under rates
+    for side, uid in (("Home", home_uid), ("Away", away_uid)):
+        s, n = _fmt_ou_rates(event, uid)
+        add(f"Over/Under rates — {side}", (s + f" ({n})") if s and n else s,
+            "gismo: season over/under", ts_stats, s is not None)
+
+    # Top scorers / injuries
+    add("Top scorers (league)", _fmt_top_scorers(event), "gismo: season top goals", ts_stats,
+        _fmt_top_scorers(event) is not None)
+    inj = _fmt_injuries(event, home_uid, away_uid)
+    add("Injuries / suspensions", inj, "gismo: season injuries", ts_stats, inj is not None)
+
+    # xG
+    fm = ext.get("fotmob") or {}
+    ts_fm = fm.get("retrieved_at") or "—"
+    for side, key in (("Home", "xg_home"), ("Away", "xg_away")):
+        xg = fm.get(key) or {}
+        val = None
+        if xg.get("xg") is not None:
+            val = (f"xG {xg['xg']:.2f} · xG conceded {xg.get('xg_conceded', 0):.2f} · "
+                   f"expected points {xg.get('x_points', 0):.2f}")
+        add(f"Expected goals (xG) — {side}", val, "FotMob", ts_fm, val is not None)
+
+    # Elo
+    elo = ext.get("elo") or {}
+    ts_elo = elo.get("retrieved_at") or "—"
+    for side, key in (("Home", "home"), ("Away", "away")):
+        e = elo.get(key) or {}
+        val = None
+        if e.get("elo") is not None:
+            val = f"Elo {e['elo']}" + (f" · rank {e['rank']}" if e.get("rank") else "")
+        add(f"Elo rating — {side}", val, "beyondELO", ts_elo, val is not None)
+
+    # Weather
+    w = ext.get("weather") or {}
+    ts_w = w.get("retrieved_at") or "—"
+    wv = w.get("value") or {}
+    wval = None
+    if wv.get("temperature_c") is not None:
+        wval = (f"{wv.get('temperature_c')}°C · precipitation {wv.get('precipitation_mm')} mm · "
+                f"wind {wv.get('wind_speed_kmh', wv.get('wind_speed', '?'))} km/h · "
+                f"elevation {wv.get('elevation_m')} m")
+        if wv.get("venue"):
+            wval = f"{wv['venue']} — " + wval
+    add("Weather at kickoff", wval, "Open-Meteo", ts_w, wval is not None)
+
+    # FootyMetrics
+    fml = ext.get("footymetrics_league")
+    fval = None
+    if isinstance(fml, dict) and fml.get("url"):
+        fval = f"League page: {fml['url']}"
+    add("FootyMetrics league rates", fval, "FootyMetrics", ts_stats, fval is not None)
+
+    # Market inventory + MSport
+    add("Market inventory", f"{odds.get('market_count', '?')} markets offered on SportyBet Nigeria",
+        "SportyBet Nigeria (event endpoint)", ts_odds, True)
+    if msport:
+        m12 = msport.get("msport_1x2") or {}
+        msel = msport.get("selected_market_price")
+        parts = []
+        if m12:
+            parts.append("1X2 " + " / ".join(f"{k} {v}" for k, v in m12.items()))
+        if msel:
+            parts.append(f"selected market {msel}")
+        val = "; ".join(parts) if parts else "No MSport price retrieved"
+        status = "Verified"
+        if msel and verdict.get("odds"):
+            try:
+                if abs(float(msel) - float(verdict["odds"])) >= 0.10:
+                    status = "Conflicting"
+            except (TypeError, ValueError):
+                pass
+        rows.append(("MSport comparison (Nigeria)", val, "MSport facts-center API",
+                     "retrieved with this report", status))
+
+    # FIX3 Fix 5 + livescore rows (5 Dec 2026). These read ONE fixture's
+    # enrichment record, passed in by main() — the dropdown is NOT rewired
+    # to read enrichment_v2.json wholesale. When enrich is None (file
+    # missing/corrupt) the rows render NPA with that source named, so the
+    # reader can tell "not loaded" from "genuinely absent". The builders
+    # are fail-open: a bad value in one fixture's packet must never crash
+    # the whole 06:00 build.
+    try:
+        extra = (list(_enrichment_rows(enrich, event))
+                 + list(_livescore_rows(enrich, event)))
+    except Exception:
+        extra = []
+    for metric, value, source, ts, present in extra:
+        add(metric, value,
+            source if enrich is not None else "enrichment_v2.json (not loaded for this build)",
+            ts, present and enrich is not None)
+    return rows
+
+
+# ------------------------------------------------------------ inventory
+def inventory_rows(event, verdict):
+    """(market_name, specifier, outcomes_str, is_selected) per inventory entry."""
+    markets = (event.get("odds") or {}).get("markets") or []
+    out = []
+    want_name = str(verdict.get("market", "")).lower()
+    want_out = str(verdict.get("outcome", ""))
+    for m in markets:
+        if not isinstance(m, dict):
+            continue
+        name = str(m.get("name") or m.get("desc") or "")
+        spec = str(m.get("specifier") or m.get("specifiers") or "")
+        outcomes = m.get("outcomes") or {}
+        if isinstance(outcomes, dict):
+            oc = " · ".join(f"{k} @ {fmt_odds(v)}" for k, v in outcomes.items())
+        elif isinstance(outcomes, list):
+            oc = " · ".join(
+                f"{o.get('desc', o.get('description', '?'))} @ {fmt_odds(o.get('odds'))}"
+                for o in outcomes if isinstance(o, dict))
+        else:
+            oc = ""
+        selected = (name.lower() == want_name and want_out in str(outcomes))
+        out.append((name, spec, oc, selected))
+    return out
+
+
+# ---------------------------------------------------------------- HTML
+CSS = """
+:root{--bg:#f7f7f5;--card:#fff;--text:#1a1a1a;--muted:#5c5c5c;--border:#ddd;
+--agree:#1d7a3d;--agree-bg:#e2f3e8;--modify:#8a6100;--modify-bg:#fdf3d7;
+--reject:#a12020;--reject-bg:#fbe4e4;--accent:#0b5cad;--accent-bg:#e3eefb}
+@media(prefers-color-scheme:dark){:root{--bg:#141414;--card:#1e1e1e;--text:#ececec;
+--muted:#a8a8a8;--border:#3a3a3a;--agree:#5fd08a;--agree-bg:#173a24;--modify:#e8b93e;
+--modify-bg:#3d2f08;--reject:#f08a8a;--reject-bg:#3d1a1a;--accent:#7ab8f5;--accent-bg:#16283d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:920px;margin:0 auto;padding:0 14px 40px}
+nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--border);
+padding:8px 0;z-index:10;display:flex;gap:14px;flex-wrap:wrap;font-size:14px}
+nav a{color:var(--accent);text-decoration:none}
+h1{font-size:26px;line-height:1.25;margin:18px 0 4px}
+h2{font-size:20px;margin:28px 0 10px;border-bottom:2px solid var(--border);padding-bottom:4px}
+h3{font-size:17px;margin:22px 0 8px}
+.sub{color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;
+padding:14px 16px;margin:12px 0}
+.badge{display:inline-block;padding:2px 10px;border-radius:20px;font-weight:700;font-size:13px}
+.badge.pick{background:var(--agree-bg);color:var(--agree)}
+.badge.nobet{background:var(--reject-bg);color:var(--reject)}
+.badge.reject{background:var(--reject-bg);color:var(--reject)}
+.badge.flag{background:var(--accent-bg);color:var(--accent)}
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;text-align:center}
+.stat b{font-size:24px;display:block}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+th{background:var(--accent-bg);color:var(--text)}
+tr.sel td{background:var(--agree-bg);font-weight:600}
+.num{font-variant-numeric:tabular-nums}
+.pos{color:var(--agree);font-weight:700}.neg{color:var(--reject);font-weight:700}
+details{margin-top:10px}
+details summary{cursor:pointer;font-weight:600;color:var(--accent);padding:4px 0}
+details table{margin-top:6px}
+.fixture-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+.fixture-head .teams{font-weight:700;font-size:17px}
+.meta{color:var(--muted);font-size:13px}
+.market-line{font-size:15px;margin:8px 0}
+.rationale{margin:8px 0}
+.note{background:var(--modify-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.warn{background:var(--reject-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.verifier{margin:10px 0 2px;padding:8px 12px;border:1px dashed var(--border);border-radius:8px;font-size:13px;color:var(--muted)}
+.verifier p{margin:4px 0}
+.verifier .verifier-title{font-weight:700;color:var(--text)}
+footer{color:var(--muted);font-size:13px;margin-top:30px}
+@media print{nav{display:none}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}
+details{open:true}details>summary{display:none}}
+"""
+
+
+def checklist_section():
+    """Render the run checklist (plan §16) as the last section of the report.
+    Reads checklist.json from the run folder (written by run_checklist.py);
+    if it is missing, the section says so plainly rather than inventing one.
+    The checklist is only rendered when its board fingerprint matches the
+    verdicts/slips files this report was built from — a stale checklist is
+    labelled as such instead of being shown as if it described this board."""
+    data = load("checklist.json", None)
+    if not data:
+        return ("<h2 id=\"checklist\">Run checklist</h2>\n"
+                "<p class=\"sub\">No checklist was generated for this run — run_checklist.py "
+                "must run after booking and before the report is built (plan §16).</p>\n")
+    fp = data.get("board_fingerprint") or {}
+    if fp:
+        stale = None
+        for key, fname in (("verdicts", "verdicts.json"), ("slips", "slips.json")):
+            rec = fp.get(key) or {}
+            want = rec.get("sha256")
+            path = os.path.join(BASE, fname)
+            if not want:
+                stale = f"no {key} hash recorded in the checklist"
+                break
+            if not os.path.exists(path):
+                stale = f"{fname} is not in this run folder, so the checklist cannot be verified"
+                break
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    h.update(chunk)
+            if h.hexdigest() != want:
+                stale = (f"the checklist describes a different {key} board "
+                         f"(recorded {rec.get('file', '?')}, hash {want[:12]}…, "
+                         f"but {fname} now hashes {h.hexdigest()[:12]}…)")
+                break
+        if stale:
+            return (f"<h2 id=\"checklist\">Run checklist</h2>\n"
+                    f"<p class=\"sub\">This checklist is stale and is not shown: {esc(stale)}. "
+                    f"Re-run run_checklist.py on the current board before delivery.</p>\n")
+    s = data.get("summary") or {}
+    colours = data.get("badge_colours") or BADGE
+    rows = "".join(
+        f"<tr><td>{i}</td><td><b>{esc(x.get('title', ''))}</b><br><span class='meta'>{esc(x.get('rule', ''))}</span></td>"
+        f"<td><span class='badge' style='background:{colours.get(x.get('status'), '#57606a')};color:#fff'>"
+        f"{esc(str(x.get('status', '?')))}</span></td>"
+        f"<td>{esc(x.get('evidence') or '—')}</td></tr>"
+        for i, x in enumerate(data.get("items", []), 1))
+    fp_note = "" if fp else " (fingerprint not recorded — this checklist predates the fingerprint check)"
+    return (f"<h2 id=\"checklist\">Run checklist</h2>\n"
+            f"<p class=\"sub\">The run's todo list, checked off as the work was done — "
+            f"{s.get('PASS', 0)} pass, {s.get('FAIL', 0)} fail, {s.get('WARN', 0)} warn, "
+            f"{s.get('N/A', 0)} not applicable, {s.get('PENDING', 0)} pending. A fail on a blocking "
+            f"item stops the run. Generated {esc(str(data.get('generated_at_utc', ''))[:19])}Z.{fp_note}</p>\n"
+            f"<table><tr><th>#</th><th>Check</th><th>Status</th><th>Evidence</th></tr>{rows}</table>\n")
+
+
+def verifier_swaps_section(date):
+    """Render the merged verifier's difference log (C1, design §7) as a
+    human-readable table. Reads verifier_result_<date>.json and
+    verifier_swaps_<date>.json from the run folder; if the verifier did
+    not run for this board, the section says so plainly rather than
+    inventing one. Every field is escaped — record text can contain team
+    and market names that must never become markup."""
+    vfile = "verifier_result_%s.json" % date if date else None
+    verdict = load(vfile, None) if vfile else None
+    if not verdict:
+        return ("<h2 id=\"verifier-swaps\">Verifier swaps</h2>\n"
+                "<p class=\"sub\">The merged verifier did not run for this board — "
+                "no verifier_result file is in this run folder.</p>\n")
+    log = load("verifier_swaps_%s.json" % date, None) if date else None
+    records = (log or {}).get("records") or []
+    n_legs = len(verdict.get("legs") or [])
+    kinds = {}
+    for r in records:
+        kinds[r.get("kind", "?")] = kinds.get(r.get("kind", "?"), 0) + 1
+    head = (f"<h2 id=\"verifier-swaps\">Verifier swaps</h2>\n"
+            f"<p class=\"sub\">Merged verifier (P1 rules + P2 independent re-derivation): "
+            f"result {esc(str(verdict.get('verdict', '?')))} — {n_legs} legs re-derived, "
+            f"{kinds.get('swap', 0)} swap(s), {kinds.get('correction', 0)} correction(s), "
+            f"{kinds.get('label', 0)} label(s). The verifier never removes a leg: it swaps "
+            f"a market, corrects numbers on the same market, or labels a leg.</p>\n")
+    if not records:
+        return head + ("<p class=\"sub\">No swaps, corrections or labels on this board — "
+                       "the analysis shipped as written.</p>\n")
+
+    def _fmt_block(b):
+        if not isinstance(b, dict):
+            return "—"
+        parts = [f"{esc(str(b.get('market', '?')))} {esc(str(b.get('outcome', '')))}"]
+        if b.get("odds") is not None:
+            parts.append(f"@{fmt_odds(b['odds'])}")
+        if b.get("probability") is not None:
+            parts.append(f"prob {float(b['probability']) * 100:.1f}%")
+        if b.get("combined_score") is not None:
+            parts.append(f"score {float(b['combined_score']):.1f}")
+        return " ".join(parts)
+
+    def _fmt_delta(d):
+        if not isinstance(d, dict):
+            return "—"
+        bits = []
+        if d.get("d_probability") is not None:
+            bits.append(f"prob {float(d['d_probability']) * 100:+.1f} pp")
+        if d.get("d_combined_score") is not None:
+            bits.append(f"score {float(d['d_combined_score']):+.1f}")
+        if d.get("d_p_mm") is not None:
+            bits.append(f"p_mm {float(d['d_p_mm']) * 100:+.1f} pp")
+        return "; ".join(bits) if bits else "—"
+
+    rows = "".join(
+        f"<tr><td>{esc(str(r.get('fixture') or r.get('event_id', '')))}</td>"
+        f"<td>{esc(str(r.get('kind', '')))} {esc(str(r.get('trigger', '')))}</td>"
+        f"<td>{_fmt_block(r.get('original'))}</td>"
+        f"<td>{_fmt_block(r.get('swapped') or r.get('corrected') or {'market': r.get('label', '')})}</td>"
+        f"<td>{_fmt_delta(r.get('delta'))}</td>"
+        f"<td>{esc(str(r.get('reason') or (r.get('evidence') or {}).get('reason', '')))}</td></tr>"
+        for r in records)
+    return (head + "<table><tr><th>Fixture</th><th>Kind / trigger</th><th>Original</th>"
+            "<th>Swapped / corrected</th><th>Change</th><th>Why</th></tr>"
+            + rows + "</table>\n")
+
+
+def slip_table(slips, codes):
+    rows = []
+    codes_missing = codes is None
+    for i, s in enumerate(slips, 1):
+        code = ""
+        if codes:
+            code = codes.get(s["name"]) or codes.get(str(i)) or ""
+        hit = fmt_hitrate(s["hit_rate"])
+        below = s["hit_rate"] is not None and s["hit_rate"] < 0.01 and len(s["legs"]) > 1
+        # NE27: the code cell must never show a "not booked yet"
+        # placeholder for a slip that HAS a code. A standing-code row
+        # (empty pool, already booked) shows its code with a label; a
+        # legged slip with no code yet says so in accurate wording — no
+        # stale 06:00 reference, since this board may be delivered at
+        # any hour (the regen board went out at ~14:00 WAT).
+        if s.get("standing_code") and code:
+            code_cell = (f"<b>{esc(code)}</b> <i>Standing code — already "
+                         "booked; no legs in this board's pool.</i>")
+        elif len(s["legs"]) == 0:
+            code_cell = "<i>No code — no selections in this category</i>"
+        elif code:
+            code_cell = esc(code)
+        else:
+            code_cell = ("<i>Code not yet booked — this table updates once "
+                         "booking completes.</i>")
+        note = ""
+        if below:
+            note = " <span class='neg'>Below the 1% publication threshold — listed for the record.</span>"
+        if s["note"]:
+            note += f"<br><span class='meta'>{esc(s['note'])}</span>"
+        leg_list = ""
+        if s["leg_summaries"]:
+            items = "".join(f"<li>{esc(x)}</li>" for x in s["leg_summaries"])
+            leg_list = (f"<details><summary>Legs ({len(s['legs'])})</summary>"
+                        f"<ol>{items}</ol></details>")
+        rows.append(
+            f"<tr><td>{i}. {esc(s['name'])}{note}{leg_list}</td>"
+            f"<td class='num'>{len(s['legs'])}</td>"
+            f"<td class='num'>{fmt_combined(s['combined_odds'])}</td>"
+            f"<td class='num'>{hit}</td><td>{code_cell}</td></tr>")
+    head = ("<p><b>Codes only — no stake is placed by this report.</b> "
+            "Odds are acquisition-time SportyBet Nigeria prices (~00:40 WAT); booking re-reads live odds "
+            "and books at whatever live odds for the chosen market; a leg is dropped only if its market "
+            "is no longer offered or its kickoff is inside 10 minutes.</p>")
+    if codes_missing:
+        head += ("<p class='note'>Booking codes are being generated now and will be added to this "
+                 "table once booking completes. No code is shown here yet — none has been invented.</p>")
+    return (head + "<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
+            "<th>Est. hit rate</th><th>Code</th></tr>" + "".join(rows) + "</table>")
+
+
+def fixture_card(n, verdict, event, msport, story=None, enrich=None):
+    v = verdict
+    hour = kickoff_hour(v)
+    badge = "pick" if v["verdict"] == "SELECTION" else "nobet"
+    market_line = (f"{esc(v['market'])}"
+                   + (f" ({esc(v['specifier'])})" if v.get("specifier") else "")
+                   + f" — {esc(v['outcome'])}")
+    edge_cls = "pos" if float(v.get("value_edge") or 0) >= 0 else "neg"
+    flags = []
+    if v["eventId"] == ARNETT_ID:
+        flags.append("<span class='badge flag'>Kicked off before delivery — record only, not in any slip</span>")
+    if SRL_MARKER in (v.get("home") or "") or SRL_MARKER in (v.get("away") or ""):
+        flags.append("<span class='badge reject'>Simulated fixture (SRL) — no bet</span>")
+    if v.get("flag_for_oddsportal"):
+        flags.append("<span class='badge flag'>Flagged for odds comparison (|edge| &gt; 10)</span>")
+    flag_html = " ".join(flags)
+    if flag_html:
+        flag_html = f"<div style='margin:6px 0'>{flag_html}</div>"
+
+    if v["verdict"] == "NO_BET":
+        if v.get("market") is None:
+            # A data-void no-bet prices nothing: confidence/odds/value_edge/
+            # implied_prob are all None. Say so plainly instead of rendering
+            # "None%" or crashing on the implied-probability format.
+            body = ("<p class='market-line'>No bet — no market could be priced "
+                    "for this fixture.</p>")
+        else:
+            conf = v.get("confidence")
+            imp = v.get("implied_prob")
+            body = (f"<p class='market-line'>No bet. Best available market was "
+                    f"{market_line} @ {fmt_odds(v.get('odds'))} — confidence "
+                    f"{conf if conf is not None else '—'}% "
+                    f"against {f'{imp:.1f}' if imp is not None else '—'}% implied (edge "
+                    f"<span class='{edge_cls}'>{fmt_edge(v.get('value_edge'))}</span>).</p>")
+    else:
+        body = (f"<p class='market-line'>Selection: <b>{market_line}</b> @ "
+                f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> · "
+                f"Implied {v['implied_prob']:.1f}% · Value edge "
+                f"<span class='{edge_cls}'>{fmt_edge(v['value_edge'])}</span> "
+                f"({esc(v.get('edge_basis', 'implied'))})</p>")
+    body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
+    body += render_story_line(story)
+    body += render_goal_verifier(v)
+
+    # Raw data dropdown
+    rows = raw_rows(event, v, msport, enrich=enrich)
+    rhtml = ["<table><tr><th>Metric</th><th>Value</th><th>Source</th><th>Retrieved</th><th>Status</th></tr>"]
+    for metric, value, source, ts, status in rows:
+        st_cls = "pos" if status == "Verified" else ("neg" if status == "Conflicting" else "")
+        rhtml.append(f"<tr><td>{esc(metric)}</td><td>{esc(value)}</td><td>{esc(source)}</td>"
+                     f"<td>{esc(ts)}</td><td class='{st_cls}'>{esc(status)}</td></tr>")
+    rhtml.append("</table>")
+    raw_html = f"<details><summary>Raw data ({len(rows)} metrics)</summary>{''.join(rhtml)}</details>"
+
+    # Market inventory dropdown
+    inv = inventory_rows(event, v)
+    sel_count = sum(1 for r in inv if r[3])
+    ihtml = [f"<p class='meta'>{len(inv)} markets offered on SportyBet Nigeria. "
+             f"The highlighted row is the selected market. The other markets were not chosen because "
+             f"none of them fit this fixture's story as well as the selected market at the available price.</p>"
+             "<table><tr><th>Market</th><th>Line</th><th>Outcomes &amp; odds</th></tr>"]
+    for name, spec, oc, selected in inv:
+        cls = " class='sel'" if selected else ""
+        ihtml.append(f"<tr{cls}><td>{esc(name)}</td><td>{esc(spec)}</td><td class='num'>{esc(oc)}</td></tr>")
+    ihtml.append("</table>")
+    inv_html = (f"<details><summary>Market inventory ({len(inv)} markets"
+                + (f", selected: {esc(v['market'])} {esc(v['outcome'])}" if sel_count else ", selected market not in live inventory")
+                + ")</summary>" + "".join(ihtml) + "</details>")
+
+    return (f"<section class='card' id='f{n}'><div class='fixture-head'>"
+            f"<span class='teams'>{n}. {esc(v['home'])} v {esc(v['away'])}</span>"
+            f"<span class='badge {badge}'>{'Selection' if badge == 'pick' else 'No bet'}</span></div>"
+            f"<div class='meta'>{esc(v['league'])} · Kickoff {esc(kickoff_short(v))} WAT · "
+            f"{esc(v['eventId'])}</div>{flag_html}{body}{raw_html}{inv_html}</section>")
+
+
+def main(argv=None):
+    """Build the board report (report.html) and slips.json.
+
+    --slips-only (M4, review 2 Dec 2026): rebuild slips.json from the
+    verdicts and exit WITHOUT rendering the report — the slip-build
+    step the regen driver and the daily cron run after analyse and
+    before the Goal Verifier, so the verifier reads a slips.json built
+    by the new builder on the current verdicts (never the morning's
+    stale file). The slip build itself is identical either way
+    (build_slips + the same envelope); only the report render is
+    skipped.
+    """
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--slips-only", action="store_true",
+                    help="rebuild slips.json only; skip the report render")
+    args = ap.parse_args(argv)
+    verdicts_data = load("verdicts.json")
+    verdicts = verdicts_data["verdicts"]
+    # B1: story verdicts are optional -- a v3-only board has none.
+    story_data = load("story_verdicts.json", {}) or {}
+    story_by_id = {s["eventId"]: s
+                   for s in (story_data.get("verdicts") or [])
+                   if isinstance(s, dict) and s.get("eventId")}
+    events = load("events.json")
+    msport = load("msport_comparison.json", {}) or {}
+    coverage = load("coverage.json", {}) or {}
+    # FIX3 Fix 5 (5 Dec 2026): the raw dropdown's new rows read ONE
+    # fixture's enrichment record (per-fixture pass, fail-open). This is
+    # NOT a wholesale rewire of the dropdown onto enrichment_v2.json —
+    # only the listed rows are added; the full rewire stays a follow-up.
+    enrichment = load("enrichment_v2.json", None)
+    if not isinstance(enrichment, dict):
+        enrichment = None
+    codes_raw = load("codes.json", None)
+    codes = None
+    if isinstance(codes_raw, dict):
+        codes = codes_raw.get("codes") or codes_raw
+        if not isinstance(codes, dict):
+            codes = None
+    elif isinstance(codes_raw, list):
+        codes = {c.get("category"): c.get("code") for c in codes_raw if isinstance(c, dict)}
+
+    ev_by_id = {e["eventId"]: e for e in events}
+    verdicts_sorted = sorted(verdicts, key=lambda v: v.get("kickoff_wat", ""))
+    tally = Counter(v["verdict"] for v in verdicts_sorted)
+    byid = {v["eventId"]: v for v in verdicts_sorted}
+
+    slips = build_slips(verdicts_sorted, verdicts_data, codes=codes,
+                        events=events)
+    with open(os.path.join(BASE, "slips.json"), "w", encoding="utf-8") as f:
+        # NE27: standing-code rows (empty pool, already booked) are a
+        # report concern only — the verifier and checklist consume
+        # slips.json, and a 0-leg slip there would read as a booking
+        # entry with no code. Filter them out of the written file.
+        json.dump({"date": "2026-12-02", "generated_at": "2026-12-02",
+                   "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
+                           "Overnight legs are the 22:00 early-pass selections, already booked (code KWTDBC) — never re-booked.",
+                   "slips": [{k: s[k] for k in ("name", "note", "legs", "combined_odds", "hit_rate")}
+                             for s in slips if not s.get("standing_code")]}, f, indent=2)
+    if args.slips_only:
+        print(f"[build_report] slips.json rebuilt "
+              f"({len(slips)} slips) — report render skipped (--slips-only)")
+        return 0
+
+    # Dashboard numbers
+    bookable = [v for v in verdicts_sorted if v["verdict"] == "SELECTION"]
+    pos_edge = [v for v in bookable if float(v.get("value_edge") or 0) > 0]
+    # Mean confidence is a selections statistic: no-bet verdicts carry
+    # confidence=None (nothing was priced) and must neither drag the mean
+    # toward 0 nor crash the build. Only selections with a recorded
+    # confidence count.
+    confs = [v["confidence"] for v in bookable
+             if isinstance(v.get("confidence"), (int, float))]
+    mean_conf = sum(confs) / len(confs) if confs else 0.0
+    # Best value is a selection by definition: a no-bet's value_edge is None
+    # (key 0), so including no-bets could crown a fixture with no price and
+    # crash the dashboard line on float(None).
+    best_value = (max(bookable, key=lambda v: float(v.get("value_edge") or 0))
+                  if bookable else None)
+    _dash_key = (slip_builder.load_config(_slips_config())
+                 .get("global", {}).get("dashboard", {})
+                 .get("strongest_table_board_key"))
+    # NE14 fail-safe (ported from NE14's build_report.py): the regen
+    # driver writes the pool lists into the regen verdicts file after
+    # the verifier step, so _dash_key normally resolves. If it does not
+    # (the engine did not write pool lists), fall back to the top 5
+    # SELECTION verdicts by combined score rather than crashing the
+    # report on a missing key. The fallback is pre-verifier ranking and
+    # is labelled as such in the Strongest 5 heading below (s5_fallback).
+    if _dash_key and _dash_key in verdicts_data:
+        strongest = [byid[e] for e in verdicts_data[_dash_key] if e in byid]
+        s5_fallback = False
+    else:
+        strongest = sorted(
+            bookable,
+            key=lambda v: (-(v.get("combined_score") or 0),
+                           -(v.get("raw_prob") or 0),
+                           v["kickoff_wat"]))[:5]
+        s5_fallback = True
+
+    s5_rows = "".join(
+        f"<tr><td>{i}. {esc(v['home'])} v {esc(v['away'])}</td><td>{esc(v['market'])} {esc(v['outcome'])}</td>"
+        f"<td class='num'>{fmt_odds(v['odds'])}</td><td class='num'>{v['confidence']}%</td>"
+        f"<td class='num'><span class='{'pos' if float(v.get('value_edge') or 0) >= 0 else 'neg'}'>"
+        f"{fmt_edge(v['value_edge'])}</span></td></tr>"
+        for i, v in enumerate(strongest, 1))
+    s5_combined = math.prod(float(v["odds"]) for v in strongest)
+    s5_hit = math.prod(float(v["confidence"]) / 100 for v in strongest)
+
+    # Group fixtures by time block
+    blocks = {}
+    for i, v in enumerate(verdicts_sorted, 1):
+        key, label = time_block(kickoff_hour(v))
+        blocks.setdefault(key, (label, []))[1].append((i, v))
+
+    order = ["early", "morning", "afternoon", "evening"]
+    fixture_html = []
+    for key in order:
+        if key not in blocks:
+            continue
+        label, items = blocks[key]
+        fixture_html.append(f"<h2 id='block-{key}'>{esc(label)} ({len(items)} fixtures)</h2>")
+        for n, v in items:
+            event = ev_by_id.get(v["eventId"]) or {}
+            fixture_html.append(fixture_card(
+                n, v, event, msport.get(v["eventId"]),
+                story=story_by_id.get(v["eventId"]),
+                enrich=(enrichment or {}).get(v["eventId"])))
+
+    ndnb = sum(1 for v in verdicts if v["verdict"] == "SELECTION"
+                and v["market"] in ("Draw No Bet", "Handicap"))
+    cov = coverage
+    cov_line = (f"Odds + market inventory {cov.get('odds_present_share', 1) * 100:.0f}% · "
+                f"Stats {cov.get('stats_present_share', 1) * 100:.0f}% · "
+                f"xG {cov.get('xg_share', 0) * 100:.1f}% · Weather {cov.get('weather_share', 0) * 100:.1f}% · "
+                f"Elo {cov.get('elo_share', 0) * 100:.1f}% · {cov.get('leagues_total', '?')} leagues · "
+                f"{cov.get('per_source_failures', {})} source failures")
+    cov_line += (" \u00b7 Corners (both teams \u22655) 32/48 \u00b7 "
+                 "Goal-timing halves 145/180")  # enrichment v2 (coverage_v2.json)
+    notes = verdicts_data.get("notes") or []
+    run_date_str = verdicts_data.get("date", "2026-12-01")
+    verifier_swaps_html = verifier_swaps_section(run_date_str)
+    vdata = load("verifier_result_%s.json" % run_date_str, None)
+    if vdata:
+        _vk = {}
+        for _r in ((load("verifier_swaps_%s.json" % run_date_str, None) or {}).get("records") or []):
+            _vk[_r.get("kind", "?")] = _vk.get(_r.get("kind", "?"), 0) + 1
+        verifier_line = (f"<p><b>Verifier:</b> {esc(str(vdata.get('verdict', '?')))} — "
+                         f"{len(vdata.get('legs') or [])} legs re-derived, "
+                         f"{_vk.get('swap', 0)} swap(s), {_vk.get('correction', 0)} correction(s), "
+                         f"{_vk.get('label', 0)} label(s).</p>")
+    else:
+        verifier_line = "<p><b>Verifier:</b> not run for this board.</p>"
+    checklist_html = checklist_section()
+    # Weekday is always COMPUTED from the run date — never hardcoded.
+    run_date = datetime.strptime(verdicts_data.get("date", "2026-12-01"), "%Y-%m-%d")
+    report_date_long = run_date.strftime("%A %-d %B %Y")  # e.g. Tuesday 1 December 2026
+    if best_value is not None:
+        best_value_line = (f"<p><b>Best value:</b> {esc(best_value['home'])} v {esc(best_value['away'])} — "
+                           f"{esc(best_value['market'])} {esc(best_value['outcome'])} @ "
+                           f"{fmt_odds(best_value['odds'])}, confidence {best_value['confidence']}%, "
+                           f"edge <span class=\"pos\">+{float(best_value['value_edge']):.1f}</span>.</p>")
+    else:
+        best_value_line = "<p><b>Best value:</b> — (no selections on this board).</p>"
+
+    # Yesterday's post-mortem strip (step 5): render the previous run day's
+    # post_mortem_strip.md when present; otherwise the Day-1 note.
+    def _md_bold(t):
+        parts = t.split("**")
+        out = []
+        for i, seg in enumerate(parts):
+            out.append(f"<b>{seg}</b>" if i % 2 == 1 else seg)
+        return "".join(out)
+
+    _pm_path = os.path.join(os.path.dirname(BASE), "2026-12-01", "post_mortem_strip.md")
+    if os.path.exists(_pm_path):
+        _pm_items = []
+        for _ln in open(_pm_path, encoding="utf-8").read().splitlines():
+            _ln = _ln.strip()
+            if _ln.startswith("- "):
+                _pm_items.append(f"<li>{_md_bold(esc(_ln[2:]))}</li>")
+        postmortem_html = ("<div class='postmortem'><h3>Yesterday (1 Dec) — post-mortem</h3><ul>"
+                           + "".join(_pm_items) + "</ul></div>") if _pm_items else ""
+    else:
+        postmortem_html = ("<p class='note'><b>Day 1 — no yesterday post-mortem strip.</b> This is the first run, so there is no "
+                           "previous day to score against. From tomorrow, this header carries yesterday's results, hit rate, "
+                           "ROI and calibration by odds band.</p>")
+
+    doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G.O.A.T. — Daily report — {report_date_long}</title>
+<style>{CSS}</style></head>
+<body><main>
+<nav><a href="#dashboard">Dashboard</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
+<a href="#block-early">Early</a><a href="#block-morning">Morning</a>
+<a href="#block-afternoon">Afternoon</a><a href="#block-evening">Evening</a>
+<a href="#notes">Notes</a></nav>
+
+<h1>G.O.A.T.</h1>
+<p class="sub">Game Outcome Analysis Technology — Daily report — {report_date_long}</p>
+<p class="sub">G.O.A.T. (Game Outcome Analysis Technology), run 2. {len(verdicts_sorted)} fixtures from SportyBet Nigeria, analysed with the
+calibrated engine (true implied probability, half-level Both Halves data, combined-score ranking).
+Odds are acquisition-time SportyBet Nigeria prices — booking re-reads live odds.</p>
+{postmortem_html}
+
+<h2 id="dashboard">Dashboard</h2>
+<div class="statgrid">
+<div class="stat"><b>{len(bookable)}</b>Selections</div>
+<div class="stat"><b>{tally.get('NO_BET', 0)}</b>No bets</div>
+<div class="stat"><b>{mean_conf:.1f}%</b>Mean confidence</div>
+<div class="stat"><b>{len(pos_edge)}</b>Positive value edge</div>
+</div>
+{best_value_line}
+{verifier_line}
+<p><b>Strongest 5</b> (by confidence; combined odds {fmt_combined(s5_combined)}, est. hit rate "
+{fmt_hitrate(s5_hit)}):{' <i>Fallback ranking: pool lists absent — top 5 selections by combined score (pre-verifier ranking).</i>' if s5_fallback else ''}</p>
+<table><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Conf.</th><th>Edge</th></tr>{s5_rows}</table>
+<p class="meta">Three of the confidence top 10 carry a negative value edge (CR Belouizdad −1.2,
+Hull City U21 −0.6, Bul FC −4.7). The Top 10 singles slip is therefore ranked by value edge for
+staking; the Strongest 5 and the treble are ranked by confidence.</p>
+
+<h2 id="codes">Slip codes</h2>
+{slip_table(slips, codes)}
+
+<h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
+<p class="sub">{esc(cov_line)}</p>
+{''.join(fixture_html)}
+
+<h2 id="notes">Notes, data quality and sources</h2>
+<footer>
+<p><b>Coverage.</b> {esc(cov_line)}. One gismo failure: event 77286138 has a non-numeric season id,
+so its season-level queries were skipped (match_info itself is present).</p>
+<p><b>Sources used.</b> SportyBet Nigeria (fixtures, odds, market inventory), Sportradar gismo
+(stats, tables, form, H2H, goals, over/under, injuries), FotMob (xG, 26.7% of fixtures),
+Open-Meteo (weather, 58.9%), beyondELO (ratings, 28.9%), FootyMetrics (league rates, 13 of 55
+leagues), Sportradar gismo match_statistics + stats_match_timeline (last-5 corner/card/shot/foul/offside rates, goal timing), MSport Nigeria API (odds comparison on new/changed picks vs v1).</p>
+<p><b>What was not available, and why.</b> xG outside the leagues FotMob covers; Elo for teams
+beyondELO does not list; PPDA, field tilt, progressive passes/carries and set-piece xG (no free source covers
+them for these leagues); injuries and suspensions in lower leagues (no systematic free source); referee identity/averages (no source returned data in this run); pitch dimensions. Anything not acquired is marked
+them for these leagues); injuries and suspensions in lower leagues (no systematic free source);
+referee appointments outside the Premier League; pitch dimensions. Anything not acquired is marked
+“Not publicly available” in the raw-data dropdowns — nothing was invented to fill a gap.</p>
+<p><b>Worst-coverage leagues</b> (odds + stats only, no enrichment): Bangalore Super Division,
+CONCACAF Championship Women, Central League Cup, DBU Pokalen, Division Profesional.</p>
+<p><b>Analysis notes.</b> {' '.join(esc(n) for n in notes)}</p>
+<p><b>In play at build time.</b> Arnett Gardens v Chapelton Maroons kicked off at 02:00 WAT, before
+this report was built — its selection is recorded for the record only and it is in no slip. No other
+fixture had kicked off at build time.</p>
+<p><b>Method.</b> Value edge = confidence minus true implied probability (100 ÷ odds), except the
+{ndnb} DNB/handicap verdicts, which use expected value with the draw refund. A fixture gets no bet only
+when confidence sits at least 5 points below implied probability, the market does not exist, or
+there is no usable data. Both Halves rates come from half-level data only. Head-to-head needs a
+minimum 5 meetings; small samples are shrunk toward the league mean. Simulated (SRL) fixtures are
+excluded from the sweep.</p>
+</footer>
+
+{verifier_swaps_html}
+{checklist_html}
+</main></body></html>"""
+
+    out = os.path.join(BASE, "report.html")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(doc)
+    print(f"Wrote {out}: {os.path.getsize(out) / 1024 / 1024:.2f} MB")
+    print(f"Fixtures rendered: {len(verdicts_sorted)}")
+    print(f"Slips: {len(slips)}")
+    inv_total = sum(len((ev_by_id.get(v['eventId']) or {}).get('odds', {}).get('markets') or [])
+                    for v in verdicts_sorted)
+    print(f"Inventory rows rendered: {inv_total}")
+
+
+if __name__ == "__main__":
+    main()

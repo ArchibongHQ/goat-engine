@@ -1,0 +1,104 @@
+{
+ "fixtureId": "id1000001772221444",
+ "bookmakerOdds": {
+  "18bet": {
+   "bookmakerIsActive": true,
+   "markets": {
+    "999": {
+     "outcomes": {
+      "999": {
+       "players": {
+        "0": {
+         "price": 9.99,
+         "active": true,
+         "changedAt": "2026-12-01T18:00:00.000Z"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "pinnacle": {
+   "bookmakerIsActive": true,
+   "suspended": false,
+   "markets": {
+    "101": {
+     "bookmakerMarketId": "line/29/1980/1640912243/3823969926/0/moneyline",
+     "marketActive": true,
+     "outcomes": {
+      "103": {
+       "players": {
+        "0": {
+         "active": true,
+         "betslip": null,
+         "bookmakerOutcomeId": "away",
+         "bookmakerChangedAt": "2026-12-01T19:16:19.873Z",
+         "changedAt": "2026-12-01T19:16:20.304Z",
+         "limit": 25000.0,
+         "playerName": null,
+         "price": 3.04,
+         "priceAmerican": "204",
+         "priceFractional": "51/25",
+         "mainLine": true,
+         "exchangeMeta": null
+        }
+       }
+      },
+      "102": {
+       "players": {
+        "0": {
+         "active": true,
+         "betslip": null,
+         "bookmakerOutcomeId": "draw",
+         "bookmakerChangedAt": "2026-12-01T19:16:19.873Z",
+         "changedAt": "2026-12-01T19:16:20.304Z",
+         "limit": 25000.0,
+         "playerName": null,
+         "price": 3.55,
+         "priceAmerican": "255",
+         "priceFractional": "51/20",
+         "mainLine": true,
+         "exchangeMeta": null
+        }
+       }
+      },
+      "101": {
+       "players": {
+        "0": {
+         "active": true,
+         "betslip": null,
+         "bookmakerOutcomeId": "home",
+         "bookmakerChangedAt": "2026-12-01T19:16:19.873Z",
+         "changedAt": "2026-12-01T19:16:20.304Z",
+         "limit": 25000.0,
+         "playerName": null,
+         "price": 2.42,
+         "priceAmerican": "142",
+         "priceFractional": "71/50",
+         "mainLine": true,
+         "exchangeMeta": null
+        }
+       }
+      }
+     }
+    },
+    "1010": {
+     "bookmakerMarketId": "x",
+     "marketActive": true,
+     "outcomes": {
+      "1": {
+       "players": {
+        "0": {
+         "price": 1.5,
+         "active": true,
+         "changedAt": "2026-12-01T18:00:00.000Z"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

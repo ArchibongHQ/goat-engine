@@ -1,0 +1,11 @@
+{
+ "id": "EXP-005",
+ "change": "Shrink halfway toward the market price (alpha=0.5)",
+ "why": "The market beat G.O.A.T. on Brier on 2 Dec; meeting the market halfway may borrow its calibration.",
+ "expected": "Log-loss falls modestly.",
+ "transform": "shrink_to_fair",
+ "params": {
+  "alpha": 0.5
+ },
+ "mechanism": "Blending the model's probability 50/50 with the market's implied probability imports the market's better calibration on this day while keeping half the model's edge."
+}

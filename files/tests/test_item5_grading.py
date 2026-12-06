@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Tests for item 5b grading.py (ORACLE import item 5).
+
+Run: python3 -m unittest discover -s tests -v   (from builds/item5/)
+or:  python3 tests/test_item5_grading.py
+
+Covers: quarter-line half-win/half-loss (-0.75, +0.25, -1.25) via
+ORACLE's verbatim grade_asian_handicap / grade_asian_total, whole-line
+pushes, half lines cannot push, invalid line refused, the TS-bug case
+(Over 2.25 at exactly 2 goals is a HALF-LOSS, not a push -- and Under
+2.25 at exactly 2 is a half-win), DC de-vig x2 trap, DNB/DC EV
+arithmetic (rule 25), grade_goat_pick dispatch across the 16 canonical
+families, and the profit_units conversion.
+
+ORACLE letters (verbatim, do not rename): W win, V half-win, P push,
+U half-loss, L loss.
+"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import grading
+import oracle_grading as og
+
+# grade_asian_handicap(goals_for, goals_against, line) -> word
+# grade_asian_total(total_goals, line, side) -> word
+LETTER = og.RESULT_LETTER
+
+
+def ah_line(line, hg, ag, side="home"):
+    """ORACLE letter for an AH line, from the home side's perspective."""
+    if side == "home":
+        word = og.grade_asian_handicap(hg, ag, line)
+    else:
+        word = og.grade_asian_handicap(ag, hg, line)
+    return LETTER[word]
+
+
+def total_line(line, total, side):
+    return LETTER[og.grade_asian_total(total, line, side)]
+
+
+class TestQuarterLines(unittest.TestCase):
+    def test_ah_minus_075_half_win(self):
+        # Home -0.75, home wins 1-0: -1.0 line pushes, -0.5 line wins -> V.
+        self.assertEqual(ah_line(-0.75, 1, 0), "V")
+
+    def test_ah_minus_075_full_win(self):
+        self.assertEqual(ah_line(-0.75, 2, 0), "W")
+
+    def test_ah_minus_075_full_loss(self):
+        # 0-0 draw: both split lines lose -> L.
+        self.assertEqual(ah_line(-0.75, 0, 0), "L")
+
+    def test_ah_plus_025_half_win(self):
+        # Away +0.25, away draws 1-1: +0.5 line wins, 0.0 line pushes -> V.
+        self.assertEqual(ah_line(0.25, 1, 1, side="away"), "V")
+
+    def test_ah_plus_025_full_loss(self):
+        # Away +0.25, away loses 0-1: both split lines lose -> L.
+        self.assertEqual(ah_line(0.25, 1, 0, side="away"), "L")
+
+    def test_ah_plus_025_full_win(self):
+        # Away +0.25, away wins 1-0: both split lines win -> W.
+        self.assertEqual(ah_line(0.25, 0, 1, side="away"), "W")
+
+    def test_ah_minus_125_half_loss(self):
+        # Home -1.25, home wins 1-0: -1.0 pushes, -1.5 loses -> U.
+        self.assertEqual(ah_line(-1.25, 1, 0), "U")
+
+    def test_ah_minus_125_full_win(self):
+        self.assertEqual(ah_line(-1.25, 2, 0), "W")
+
+    def test_total_275_half_win(self):
+        # Over 2.75, 3 goals: 2.5 wins, 3.0 pushes -> V.
+        self.assertEqual(total_line(2.75, 3, "over"), "V")
+
+    def test_total_275_half_loss(self):
+        # Under 2.75, 3 goals: 2.5 loses, 3.0 pushes -> U.
+        self.assertEqual(total_line(2.75, 3, "under"), "U")
+
+    def test_total_225_both_sides(self):
+        # Over 2.25, 3 goals: both split lines win -> W.
+        self.assertEqual(total_line(2.25, 3, "over"), "W")
+        # Over 2.25, 2 goals: 2.0 pushes, 2.5 loses -> U.
+        self.assertEqual(total_line(2.25, 2, "over"), "U")
+        # Under 2.25, 2 goals: 2.0 pushes, 2.5 wins -> V.
+        self.assertEqual(total_line(2.25, 2, "under"), "V")
+
+    def test_team_total_quarter(self):
+        self.assertEqual(total_line(1.25, 1, "over"), "U")
+        self.assertEqual(total_line(1.25, 2, "over"), "W")
+
+
+class TestTsBugCase(unittest.TestCase):
+    def test_over_225_at_exactly_2_is_half_loss_not_push(self):
+        """The TS calibrationFeed.settlePick bug: it graded Over 2.25 at
+        exactly 2 goals as a PUSH. It is a half-loss (U): the 2.0 split
+        pushes and the 2.5 split loses. ORACLE's grade_asian_total gets
+        this right; this test fails if the TS logic is ever used."""
+        self.assertEqual(total_line(2.25, 2, "over"), "U")
+        self.assertNotEqual(total_line(2.25, 2, "over"), "P")
+
+    def test_under_225_at_exactly_2_is_half_win_not_push(self):
+        self.assertEqual(total_line(2.25, 2, "under"), "V")
+        self.assertNotEqual(total_line(2.25, 2, "under"), "P")
+
+
+class TestWholeAndHalfLines(unittest.TestCase):
+    def test_whole_line_push_ah(self):
+        self.assertEqual(ah_line(-1.0, 1, 0), "P")
+        self.assertEqual(ah_line(2.0, 2, 0, side="away"), "P")
+
+    def test_whole_line_push_total(self):
+        self.assertEqual(total_line(2.0, 2, "over"), "P")
+        self.assertEqual(total_line(3.0, 3, "under"), "P")
+
+    def test_half_line_cannot_push(self):
+        for line in (-2.5, -1.5, -0.5, 0.5, 1.5, 2.5):
+            for hg in range(0, 4):
+                for ag in range(0, 4):
+                    self.assertNotEqual(ah_line(line, hg, ag), "P", f"AH {line} {hg}-{ag} pushed")
+                    self.assertNotEqual(total_line(line, hg + ag, "over"), "P",
+                                        f"total {line} {hg}-{ag} pushed")
+
+    def test_quarter_line_never_full_push(self):
+        for line in (-1.75, -0.75, -0.25, 0.25, 1.25, 2.75):
+            for hg in range(0, 4):
+                for ag in range(0, 4):
+                    self.assertNotEqual(ah_line(line, hg, ag), "P", f"AH {line} {hg}-{ag} pushed")
+
+
+class TestInvalidLinesRefused(unittest.TestCase):
+    def test_non_quarter_refused(self):
+        for bad in (0.1, 0.3, 1.1, 2.2, -0.6):
+            self.assertFalse(og.is_settleable_line(bad), f"line {bad} accepted")
+            with self.assertRaises(ValueError, msg=f"line {bad}"):
+                grading.parse_line(bad)
+
+    def test_non_numeric_refused(self):
+        for bad in ("1.5x", None, float("nan"), float("inf")):
+            with self.assertRaises(ValueError, msg=f"line {bad!r}"):
+                grading.parse_line(bad)
+
+    def test_grade_goat_pick_refuses_invalid_line(self):
+        # AH pick with a non-quarter line -> not_gradeable, never guessed.
+        pick = {"market_family": "asian_handicap", "market": "Asian Handicap",
+                "specifier": "hcp=-0.6", "outcome": "Home (-0.6)", "odds": 1.90}
+        result = {"home_score": 1, "away_score": 0, "source": "gismo:match_info"}
+        grade = grading.grade_goat_pick(pick, result)
+        self.assertEqual(grade["outcome"], "not_gradeable")
+        self.assertIn("refusing to guess", grade["reason"])
+
+
+class TestGradeGoatPickDispatch(unittest.TestCase):
+    def setUp(self):
+        self.res_21 = {"home_score": 2, "away_score": 1, "ht_home": 1, "ht_away": 0,
+                       "source": "gismo:match_info"}
+        self.res_11 = {"home_score": 1, "away_score": 1, "ht_home": 0, "ht_away": 0,
+                       "source": "gismo:match_info"}
+
+    def _pick(self, fam, market, outcome, spec="", odds=1.80):
+        return {"market_family": fam, "market": market, "outcome": outcome,
+                "specifier": spec, "odds": odds}
+
+    def test_1x2_dnb_dc_btts(self):
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("1x2", "1X2", "Home"), self.res_21)["outcome"], "W")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("1x2", "1X2", "Draw"), self.res_21)["outcome"], "L")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("draw_no_bet", "Draw No Bet", "Home"), self.res_11)["outcome"], "P")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("double_chance", "Double Chance", "Home or Draw"), self.res_21)["outcome"], "W")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("double_chance", "Double Chance", "Home or Away"), self.res_11)["outcome"], "L")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("btts", "Both Teams To Score", "Yes"), self.res_21)["outcome"], "W")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("btts", "Both Teams To Score", "No"), self.res_21)["outcome"], "L")
+
+    def test_totals_and_ah_and_team_totals(self):
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("totals", "Over/Under", "Over 2.5", "total=2.5"), self.res_21)["outcome"], "W")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("asian_handicap", "Asian Handicap", "Home (-0.75)", "hcp=-0.75", 1.90),
+            self.res_21)["outcome"], "V")  # 2-1: -1.0 pushes (1-goal win), -0.5 wins -> half-win
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("team_totals", "Home O/U", "Over 1.5", "total=1.5"), self.res_21)["outcome"], "W")
+        self.assertEqual(grading.grade_goat_pick(
+            self._pick("team_totals", "Away O/U", "Under 1.5", "total=1.5"), self.res_21)["outcome"], "W")
+
+    def test_win_either_half_uses_oracle_definition(self):
+        # Home wins H1 1-0, loses H2 0-1 -> W (outscored in a half).
+        # The legacy "led at HT or FT" rule would also say W here, so use
+        # the discriminating case: home LOSES H1 0-1, WINS H2 1-0, draws
+        # the match 1-1 -> W under ORACLE (won a half), L under legacy.
+        res = {"home_score": 1, "away_score": 1, "ht_home": 0, "ht_away": 1,
+               "source": "gismo:match_info"}
+        pick = {"market_family": "halves", "market": "Home Win Either Half",
+                "outcome": "Home", "specifier": "", "odds": 1.50}
+        self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"], "W")
+
+    def test_to_qualify_not_gradeable(self):
+        pick = self._pick("to_qualify", "To Qualify", "Home")
+        grade = grading.grade_goat_pick(pick, self.res_21)
+        self.assertEqual(grade["outcome"], "not_gradeable")
+        self.assertIn("tie outcome", grade["reason"])
+
+    def test_no_result(self):
+        pick = self._pick("1x2", "1X2", "Home")
+        grade = grading.grade_goat_pick(pick, None)
+        self.assertEqual(grade["outcome"], "no_result")
+
+    def test_corners_without_counts_not_gradeable(self):
+        # match_details counts absent -> not_gradeable, never zero-filled.
+        pick = self._pick("corners", "Total Corners", "Over 3.5", "total=3.5")
+        grade = grading.grade_goat_pick(pick, self.res_21)
+        self.assertEqual(grade["outcome"], "not_gradeable")
+
+    def test_corners_with_counts_grade(self):
+        res = dict(self.res_21, counts={"corners": {"home": 4, "away": 0}})
+        pick = self._pick("corners", "Total Corners", "Over 3.5", "total=3.5")
+        self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"], "W")
+
+
+class TestDevigTrapAndEv(unittest.TestCase):
+    def test_dc_devig_x2_trap(self):
+        """ORACLE-measured trap: de-vigging the DC ladder a second time.
+
+        Coventry v Ipswich 1X2 2.44/3.59/3.03. Correct: de-vig the 1X2
+        ONCE, then fair 12 = 1 / (1 - P(draw)). Buggy: take the book's DC
+        12 odds (1.32) and divide its implied probability by the 1X2
+        booksum AGAIN -- that removes the margin twice and understates
+        the fair odds (1.344 vs the correct 1.376). Our function must
+        return the correct value, not the double-de-vigged one.
+        """
+        p_home, p_draw, p_away = grading.devig_1x2(2.44, 3.59, 3.03)
+        self.assertAlmostEqual(p_home + p_draw + p_away, 1.0, places=9)
+        fair = grading.dc_fair_odds_from_1x2(p_home, p_draw, p_away)
+        self.assertAlmostEqual(fair["12"], 1.376, delta=0.005)
+        self.assertAlmostEqual(fair["1X"], 1.0 / (p_home + p_draw), places=9)
+        self.assertAlmostEqual(fair["X2"], 1.0 / (p_draw + p_away), places=9)
+        booksum = 1 / 2.44 + 1 / 3.59 + 1 / 3.03
+        buggy_p12 = (1 / 1.32) / booksum
+        buggy_fair_12 = 1.0 / buggy_p12
+        self.assertAlmostEqual(buggy_fair_12, 1.344, delta=0.005)
+        self.assertNotAlmostEqual(fair["12"], buggy_fair_12, delta=0.01)
+
+    def test_dnb_fair_and_ev(self):
+        """Rule 25 worked example: Vizela v Braga, P(win) 39%, P(draw) 25%."""
+        fair = grading.dnb_fair_odds(0.39, 0.25)
+        self.assertAlmostEqual(fair, 1.92, delta=0.01)
+        edge = grading.ev_edge(0.39, 2.05, fair)
+        self.assertAlmostEqual(edge, 5.0, delta=0.2)
+        # The not-lose method would claim +19.6 -- the EV method must not.
+        self.assertLess(edge, 10.0)
+
+    def test_ev_edge_rejects_bad_inputs(self):
+        with self.assertRaises(ValueError):
+            grading.ev_edge(1.2, 2.0, 1.9)
+        with self.assertRaises(ValueError):
+            grading.dnb_fair_odds(0.6, 0.5)  # sums > 1
+
+    def test_profit_units(self):
+        self.assertAlmostEqual(grading.profit_units(1.0, 1.69), 0.69)
+        self.assertAlmostEqual(grading.profit_units(0.5, 1.69), 0.345)
+        self.assertAlmostEqual(grading.profit_units(0.0, 1.69), 0.0)
+        self.assertAlmostEqual(grading.profit_units(-0.5, 1.69), -0.5)
+        self.assertAlmostEqual(grading.profit_units(-1.0, 1.69), -1.0)
+        with self.assertRaises(ValueError):
+            grading.profit_units(1.0, 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

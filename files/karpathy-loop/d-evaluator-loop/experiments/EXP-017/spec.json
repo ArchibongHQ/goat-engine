@@ -1,0 +1,11 @@
+{
+ "id": "EXP-017",
+ "change": "Temperature T=1.1 on the model probability (mild soften)",
+ "why": "Fine-grained point between 1.0 and 1.2 to locate the optimum if EXP-001 keeps.",
+ "expected": "Small log-loss fall.",
+ "transform": "temperature",
+ "params": {
+  "T": 1.1
+ },
+ "mechanism": "As EXP-001 with a milder dose; a small pull toward 0.5 trims the worst overconfidence without giving up much on the wins."
+}

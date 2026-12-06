@@ -1,0 +1,193 @@
+"""Tests for emit_withheld.py + the WITHHELD-policy generator changes
+(Peter's decision, 1 Dec 2026 ~18:03 WAT: the page IS sent on a failed
+gate, states a fix is underway, and a machine-readable event is written
+for the watcher)."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import emit_withheld  # noqa: E402
+from withheld_page import (  # noqa: E402
+    build_withheld_html, gate_failure_items)
+
+
+def _checklist(items):
+    return {"run_dir": "2026-12-02", "version": "2",
+            "summary": {"PASS": 1, "FAIL": 1, "WARN": 0, "N/A": 0,
+                        "PENDING": 1},
+            "items": items}
+
+
+def _item(iid, status, blocking=True, evidence="some evidence"):
+    return {"id": iid, "stage": "B", "title": "Title " + iid,
+            "rule": "Plan §6", "blocking": blocking, "status": status,
+            "evidence": evidence}
+
+
+class TestGateFailureItems(unittest.TestCase):
+    def test_blocking_fail_and_pending_included(self):
+        items = [_item("a", "FAIL"), _item("b", "PENDING"),
+                 _item("c", "FAIL", blocking=False), _item("d", "PASS"),
+                 _item("rep-deliver", "PENDING")]
+        got = [it["id"] for it in gate_failure_items(items)]
+        # rep-deliver is PENDING by design at checklist time and exempt
+        # from the --final PENDING check, so it never withholds.
+        self.assertEqual(got, ["a", "b"])
+
+    def test_empty_when_nothing_blocking_failed(self):
+        items = [_item("a", "FAIL", blocking=False), _item("b", "PASS")]
+        self.assertEqual(gate_failure_items(items), [])
+
+
+class TestWithheldPageFixNote(unittest.TestCase):
+    def test_fix_note_rendered_when_failing(self):
+        page = build_withheld_html(
+            run_date="2026-12-02", run_dir_name="2026-12-02",
+            artifact="report.html", failing=[_item("an-dnb", "FAIL")])
+        self.assertIn("A fix is underway", page)
+        # L3 (build review, 1 Dec 2026): the old "20 minutes after the
+        # delivery time" was wrong -- the morning watcher runs 06:25
+        # (25 min after 06:00) and the evening watcher 22:45 (45 min
+        # after the 22:00 early pass).
+        self.assertIn("next watcher window runs at 06:25", page)
+        self.assertIn("an-dnb", page)
+        self.assertIn("Delivery policy", page)
+        self.assertIn("1 Dec 2026", page)
+
+    def test_custom_fix_note_used(self):
+        page = build_withheld_html(
+            run_date="2026-12-02", run_dir_name="2026-12-02",
+            artifact="report.html", failing=[_item("an-dnb", "FAIL")],
+            fix_note="Custom ETA: fixed board by 07:00 WAT.")
+        self.assertIn("Custom ETA: fixed board by 07:00 WAT.", page)
+
+    def test_no_fix_note_when_nothing_withheld(self):
+        page = build_withheld_html(
+            run_date="2026-12-02", run_dir_name="2026-12-02",
+            artifact="report.html", failing=[])
+        self.assertNotIn("A fix is underway", page)
+        self.assertIn("Nothing withheld", page)
+
+
+class TestEmitWithheld(unittest.TestCase):
+    def _run_dir(self, items):
+        d = tempfile.mkdtemp(prefix="emit_withheld_")
+        with open(os.path.join(d, "checklist.json"), "w") as f:
+            json.dump(_checklist(items), f)
+        return d
+
+    def test_no_gate_failure_exits_2_and_writes_nothing(self):
+        d = self._run_dir([_item("a", "PASS"), _item("b", "WARN")])
+        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 2)
+        self.assertFalse(os.path.exists(
+            os.path.join(d, "withheld_2026-12-02.json")))
+        self.assertFalse(os.path.exists(os.path.join(d, "withheld.html")))
+
+    def test_gate_failure_writes_event_and_page(self):
+        d = self._run_dir([_item("an-dnb", "FAIL"),
+                           _item("slip-validate", "PENDING"),
+                           _item("an-previews", "FAIL", blocking=False)])
+        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
+        ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
+        self.assertEqual(ev["status"], "withheld")
+        self.assertEqual(ev["run_date"], "2026-12-02")
+        self.assertEqual([c["id"] for c in ev["failing_checks"]],
+                         ["an-dnb", "slip-validate"])
+        self.assertFalse(ev["fixed"])
+        self.assertEqual(ev["fix_attempts"], [])
+        page = open(os.path.join(d, "withheld.html")).read()
+        self.assertIn("an-dnb", page)
+        self.assertIn("slip-validate", page)
+        self.assertNotIn("an-previews", page)
+        self.assertIn("A fix is underway", page)
+
+    def test_reemit_preserves_fix_attempts(self):
+        d = self._run_dir([_item("an-dnb", "FAIL")])
+        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
+        self.assertEqual(emit_withheld.main(
+            [d, "--run-date", "2026-12-02", "--record-attempt",
+             "fixed the DNB fields"]), 0)
+        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
+        ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
+        self.assertEqual(len(ev["fix_attempts"]), 1)
+        self.assertIn("fixed the DNB fields", ev["fix_attempts"][0]["note"])
+
+    def test_resolve_marks_fixed(self):
+        d = self._run_dir([_item("an-dnb", "FAIL")])
+        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
+        self.assertEqual(emit_withheld.main(
+            [d, "--run-date", "2026-12-02", "--resolve",
+             "--superseded-by", "corrected board 06:40"]), 0)
+        ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
+        self.assertEqual(ev["status"], "fixed")
+        self.assertTrue(ev["fixed"])
+        self.assertEqual(ev["superseded_by"], "corrected board 06:40")
+        self.assertIsNotNone(ev["fixed_at_utc"])
+
+    def test_resolve_without_event_exits_1(self):
+        d = self._run_dir([_item("a", "PASS")])
+        self.assertEqual(emit_withheld.main(
+            [d, "--run-date", "2026-12-02", "--resolve"]), 1)
+
+    def test_missing_checklist_exits_1(self):
+        d = tempfile.mkdtemp(prefix="emit_withheld_no_checklist_")
+        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 1)
+
+    def test_corrupt_checklist_exits_1(self):
+        d = tempfile.mkdtemp(prefix="emit_withheld_corrupt_")
+        with open(os.path.join(d, "checklist.json"), "w") as f:
+            f.write("{not json")
+        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 1)
+
+
+class TestWithheldCodeFree(unittest.TestCase):
+    """Correction C2 (1 Dec 2026): the WITHHELD page must be provably
+    code-free — ORACLE's retired page leaked 12 unchecked booking codes
+    on 2026-11-22. Every dynamic field is stripped of code-like tokens
+    and the finished page is asserted code-free before it is returned."""
+
+    def test_code_in_evidence_is_stripped(self):
+        item = _item("an-dnb", "FAIL",
+                     evidence="FCSB DNB was recorded against code QV2EF0")
+        page = build_withheld_html(
+            run_date="2026-12-02", run_dir_name="2026-12-02",
+            artifact="report.html", failing=[item])
+        self.assertNotIn("QV2EF0", page)
+        self.assertIn("[code removed]", page)
+        self.assertIn("FCSB DNB was recorded against code", page)
+
+    def test_code_in_title_and_fix_note_is_stripped(self):
+        item = _item("an-dnb", "FAIL", evidence="ok")
+        item["title"] = "Slip HQS04D failed the gate"
+        page = build_withheld_html(
+            run_date="2026-12-02", run_dir_name="2026-12-02",
+            artifact="report.html", failing=[item],
+            fix_note="Re-booked under HQS04D after the fix.")
+        self.assertNotIn("HQS04D", page)
+        self.assertIn("[code removed]", page)
+
+    def test_normal_page_passes_the_assert(self):
+        item = _item("an-dnb", "FAIL")
+        page = build_withheld_html(
+            run_date="2026-12-02", run_dir_name="2026-12-02",
+            artifact="report.html", failing=[item])
+        self.assertIn("Board withheld", page)
+        # The page's own fixed prose carries no MIXED 6-char token
+        # ("ORACLE" is letters-only, timestamp microseconds digits-only),
+        # so the internal assert never fires on a clean page.
+        from withheld_page import assert_code_free
+        assert_code_free(page)
+
+    def test_assert_code_free_raises_on_a_code(self):
+        from withheld_page import assert_code_free
+        with self.assertRaises(ValueError):
+            assert_code_free("slip code QV2EF0 is on this page")
+
+
+if __name__ == "__main__":
+    unittest.main()

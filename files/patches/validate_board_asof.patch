@@ -1,0 +1,71 @@
+--- a/validate_board.py
++++ b/validate_board.py
+@@ -96,6 +96,11 @@
+ NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void"}
+ WAT = ZoneInfo("Africa/Lagos")
+ 
++# E7 golden-master determinism: an explicit reference time for the R21
++# kicked_off / buffer cross-check. None = wall clock (live behaviour).
++# Set only by --as-of; never set by any other code path.
++_REFERENCE_NOW = None
++
+ 
+ def is_under(x):
+     """Under-direction for a verdict dict (market + outcome + market_family).
+@@ -279,10 +284,10 @@
+     args = sys.argv[1:]
+     # Positional form: verdicts.json [slips.json] [events.json]; flag form:
+     # verdicts.json [--slips f] [--events f]. Flags win over positionals.
+     # B1: optional [--story-verdicts story_verdicts.json] [--benchmark f].
+-    pos, slips_path, events_path = [], None, None
++    pos, slips_path, events_path, as_of = [], None, None, None
+     story_path = benchmark_path = None  # B1: always initialised (a plain
+     # v3 board run must never hit an uninitialised-variable NameError).
+     i = 0
+     while i < len(args):
+         if args[i] == "--slips" and i + 1 < len(args):
+@@ -288,6 +293,9 @@
+         elif args[i] == "--events" and i + 1 < len(args):
+             events_path = args[i + 1]
+             i += 2
++        elif args[i] == "--as-of" and i + 1 < len(args):
++            as_of = args[i + 1]
++            i += 2
+         elif args[i].startswith("--"):
+             print(f"validate_board: unknown option {args[i]}")
+             return 2
+@@ -301,6 +309,16 @@
+         slips_path = pos[1]
+     if events_path is None and len(pos) > 2:
+         events_path = pos[2]
++    if as_of is not None:
++        global _REFERENCE_NOW
++        try:
++            parsed = datetime.fromisoformat(as_of)
++        except ValueError:
++            print(f"validate_board: --as-of {as_of!r} is not an ISO timestamp")
++            return 2
++        if parsed.tzinfo is None:
++            parsed = parsed.replace(tzinfo=WAT)
++        _REFERENCE_NOW = parsed
+ 
+     fails, warns = [], []
+ 
+@@ -502,6 +520,8 @@
+                     fail(f"R26 slip {name}: validator error on leg {leg!r} "
+                          f"({type(e).__name__}: {e})")
+ 
++    if _REFERENCE_NOW is not None:
++        print(f"validate_board: reference time {_REFERENCE_NOW.isoformat()} (--as-of)")
+     print(f"validate_board: {len(vs)} verdicts checked, {len(fails)} FAIL, {len(warns)} WARN")
+     for w in warns:
+         print("  WARN " + w)
+@@ -609,7 +629,7 @@
+             return
+         if kickoff.tzinfo is None:
+             kickoff = kickoff.replace(tzinfo=WAT)
+-        now = datetime.now(timezone.utc).astimezone(WAT)
++        now = _REFERENCE_NOW if _REFERENCE_NOW is not None else datetime.now(timezone.utc).astimezone(WAT)
+         if code == "kicked_off" and kickoff > now:
+             fail(f"R21 {tag}: no-bet reason is 'kicked_off' but the kickoff ({kw}) is in the future")
+         elif code == "buffer" and abs((kickoff - now).total_seconds()) > 3600:

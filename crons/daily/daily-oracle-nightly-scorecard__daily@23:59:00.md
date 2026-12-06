@@ -1,0 +1,35 @@
+---
+id: daily-oracle-nightly-scorecard
+title: G.O.A.T. — Nightly Scorecard, 23:59 run
+enabled: true
+owner: goal:daily-oracle-report-pipeline
+mode: task
+schedule:
+  kind: daily
+  timezone: Africa/Lagos
+  time: 23:59:00
+timeout_secs: 1800
+delivery:
+  - chat_id: 333a271d-42c3-4857-966f-3b789842441b
+metadata:
+  tags: [cron:exact-time]
+  originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
+  presentation_locale: en-US
+---
+G.O.A.T. Nightly Scorecard — grade today, every night at 23:59 WAT. This is the third daily board: it scores the day's picks so far (matches still playing stay PENDING; the morning scoring is the final word). It never picks, never books, never changes the morning board, never stakes money.
+
+Date and run folder: today in Africa/Lagos. Run folder ~/workspace/daily-runs/<today>/ (YYYY-MM-DD). All scripts live in ~/workspace/goals/daily-oracle-report-pipeline/files/ — run them from there with python3. Export GOAT_RUN_DIR to the run folder before running any script.
+
+GUARD — read this first: if the run folder has no verdicts.json, there is nothing to score. Deliver one honest line in this chat ("Nothing to score today — no board was built") and stop. Never invent a board, never guess a result. If only the early pass exists (early_verdicts.json, no morning verdicts), score that and say so plainly.
+
+Steps, in order:
+1. Fetch today's results so far: `python3 results_fetch.py --run-dir <run> --date <today>` — final scores via gismo + BetExplorer second source, matched by sr:match: id only. Matches still playing or with no result yet are left unsettled (they show as PENDING on the board).
+2. Score the day: `python3 scoring.py --run-dir <run> --write` — grades every pick W/V/P/U/L at flat 1 unit, computes CLV, and writes scores.json with the league, senior-vs-junior and confidence-band splits plus the rolling 7/30-day tables (the rolling reader uses past days' FINAL morning scores.json files only — never today's partial numbers).
+3. Build the board, both flavours: `python3 build_scorecard.py --run-dir <run> --out <run>/scorecard.html` and `python3 build_scorecard.py --run-dir <run> --out <run>/scorecard-whatsapp.html --flavour whatsapp`. The builder prints the headline — use its numbers, never recompute them by hand.
+4. Deliver in this chat: attach <run>/scorecard.html, with the headline in plain English (legs graded, won, lost, push, hit rate, profit in units, return) and how many legs are still pending. The board itself carries the full detail (every fixture, every slip, families, leagues, age groups, confidence bands, CLV, what the day teaches).
+5. Telegram: send the same file as a document — `python3 send_telegram.py send-document --file <run>/scorecard.html --ledger ~/workspace/goals/daily-oracle-report-pipeline/hidden_files/telegram_nightly_ledger.json --run-date <today>`. The scorecard has its own ledger (the sender hardcodes the report ledger name, so a separate ledger file keeps the two boards apart). A Telegram failure is logged and reported here, and never blocks the chat delivery.
+6. WhatsApp: create a runonce cron `goat-whatsapp-scorecard-<today>` for 00:05 WAT (Africa/Lagos), delivering to chat 63900d8c-9e95-41f7-9cae-791f1141a763, goal-owned (goal:daily-oracle-report-pipeline). Its body: send <run>/scorecard-whatsapp.html as a file attachment with the same plain-English headline. The WhatsApp copy is the ONLY one that prints the Feeling Lucky code — the main-chat and Telegram copies show "WhatsApp only" in that cell, and this job must never paste the code in this chat or on Telegram.
+
+If any step fails, say so plainly in this chat with the step name and the error, and deliver whatever is already built rather than nothing. If build_scorecard.py exits 2 ("nothing to score"), that is the honest guard, not a failure — report the one line and stop.
+
+Standing rules: SRL fixtures are never scored or shown (they are dropped at acquisition). A leg is never marked won or lost on a guess. The morning scoring tomorrow is the final word — note the pending count so the morning run can check the night board's settled legs against it; any mismatch on a settled leg is a defect to report, not a rounding difference.

@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Integration tests: D8 honesty diagnostics inside slip_builder.
+
+Run from the slice staging dir:
+    python3 -m unittest test_slip_builder_honesty -v
+Stdlib only; synthetic verdicts throughout — no live files, no booking.
+The staging dir holds COPIES of the live modules; nothing here touches
+~/workspace/goals/daily-oracle-report-pipeline/files/ or any run folder.
+"""
+import copy
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+STAGE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, STAGE)
+
+import slip_builder
+
+CONFIG = os.path.join(os.path.dirname(STAGE), "slips_config.json")
+# Integration layout: slips_config.json lives in the files dir (the
+# parent of tests/), not beside this test file as in the slice staging
+# dir. The file is byte-identical to live; same config, adapted path.
+REGEN_TIME = "2026-12-03 08:00:00+01:00"
+
+APPROVED = ["three_odds", "hundred_odds", "thousand_odds",
+            "lottery_ticket", "twenty_thousand_odds", "defensible_10",
+            "match_result_10", "halves_10", "corners_10", "overnight"]
+
+FAKE_CONSENSUS = {
+    "fixtures": {
+        "E01": {"n_books": 5,
+                "fair_probs": {"Home": 0.50, "Draw": 0.25,
+                               "Away": 0.25},
+                "fair_odds": {"Home": 2.00, "Draw": 4.00,
+                              "Away": 4.00}},
+    },
+    "method": "test", "source": "test", "date": "2026-12-03",
+    "min_books": 2,
+}
+
+
+def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
+                 raw_prob=70.0, combined=60.0, edge=5.0, thin=False,
+                 early=False, action="KEEP", audit="SUPPORTED",
+                 agree=True, kickoff="12:00", confidence=70.0,
+                 market_id="5"):
+    gv = {
+        "action": action,
+        "agreement": {"agree": agree, "distance_pts": 1.0,
+                      "evidence": "synthetic", "story_pick": None},
+        "evidence_audit": {"verdict": audit, "delta_pts": 0.5,
+                           "evidence": "synthetic", "flags": [],
+                           "recomputed_prob": raw_prob},
+        "reason": "synthetic",
+    }
+    return {
+        "eventId": "E%02d" % i,
+        "home": "Home %d" % i, "away": "Away %d" % i,
+        "league": "Test League", "level": "Senior",
+        "kickoff_wat": "2026-12-03 %s:00+01:00" % kickoff,
+        "verdict": "SELECTION", "market": market,
+        "market_id": market_id, "specifier": "",
+        "outcome": outcome, "odds": odds,
+        "raw_prob": raw_prob, "combined_score": combined,
+        "confidence": confidence, "value_edge": edge,
+        "score_breakdown": {"edge": edge},
+        "thin_data": thin, "early_pass_done": early,
+        "pivoted": False, "original_under_market": None,
+        "goal_verifier": gv,
+    }
+
+
+def board_verdicts(n=12):
+    return [make_verdict(i) for i in range(1, n + 1)]
+
+
+class TestHonestyAttached(unittest.TestCase):
+    def test_every_slip_carries_honesty(self):
+        cfg = slip_builder.load_config(CONFIG)
+        slips = slip_builder.build_slips(board_verdicts(), None, cfg,
+                                         regen_time=REGEN_TIME)
+        self.assertEqual(list(slips), APPROVED)
+        for name, info in slips.items():
+            self.assertIn("honesty", info, name)
+            hon = info["honesty"]
+            self.assertIn("acca_gap", hon, name)
+            self.assertIn("robust_edge", hon, name)
+            self.assertIn("consensus", hon, name)
+            self.assertIn("flags", hon, name)
+
+    def test_honesty_never_removes_a_leg(self):
+        # The same verdicts must build the same legs with honesty on
+        # as the pre-D8 shape would: leg counts per slip are a pure
+        # function of eligibility + config, and honesty is computed
+        # after the legs are fixed. Spot-check the counts are sane
+        # and every leg keeps its eventId.
+        cfg = slip_builder.load_config(CONFIG)
+        slips = slip_builder.build_slips(board_verdicts(), None, cfg,
+                                         regen_time=REGEN_TIME)
+        for name, info in slips.items():
+            ids = [v["eventId"] for v in info["legs"]]
+            self.assertEqual(len(ids), len(set(ids)), name)
+            self.assertLessEqual(len(ids), info["category"]["max_legs"])
+
+    def test_build_board_summary(self):
+        cfg = slip_builder.load_config(CONFIG)
+        board = slip_builder.build_board(board_verdicts(), cfg,
+                                         regen_time=REGEN_TIME)
+        self.assertIn("honesty", board)
+        self.assertIn("flagged_slips", board["honesty"])
+        self.assertIn("n_flagged", board["honesty"])
+        # no consensus passed: every slip reports no_consensus
+        for info in board["slips"].values():
+            self.assertEqual(info["honesty"]["consensus"]["status"],
+                             "no_consensus")
+
+    def test_acca_gap_numbers_on_a_real_slip(self):
+        cfg = slip_builder.load_config(CONFIG)
+        slips = slip_builder.build_slips(board_verdicts(), None, cfg,
+                                         regen_time=REGEN_TIME)
+        target = slips["defensible_10"]
+        self.assertTrue(target["legs"])
+        gap = target["honesty"]["acca_gap"]
+        self.assertEqual(gap["n_legs"], len(target["legs"]))
+        self.assertIsNotNone(gap["claimed"])
+        self.assertIsNotNone(gap["honest"])
+        self.assertIsNotNone(gap["implied_prob"])
+        self.assertAlmostEqual(
+            gap["implied_prob"], 1.0 / target["combined_odds"])
+
+    def test_dominated_slip_flags(self):
+        # one leg with a 50pt edge among 1pt legs: the slip holding
+        # it must flag edge_dominated
+        verdicts = [make_verdict(1, edge=50.0)] + \
+                   [make_verdict(i, edge=1.0) for i in range(2, 13)]
+        cfg = slip_builder.load_config(CONFIG)
+        board = slip_builder.build_board(verdicts, cfg,
+                                         regen_time=REGEN_TIME)
+        flagged = [name for name, flags in
+                   board["honesty"]["flagged_slips"].items()
+                   if "edge_dominated" in flags]
+        self.assertTrue(flagged,
+                        "no slip flagged edge_dominated: %r"
+                        % (board["honesty"],))
+
+    def test_consensus_outlier_flagged_on_board(self):
+        # a 1X2 Home leg at 2.30 vs consensus fair 2.00 (+15%)
+        verdicts = [make_verdict(1, market="1X2", outcome="Home",
+                                 odds=2.30, market_id="1")] + \
+                   [make_verdict(i) for i in range(2, 13)]
+        cfg = slip_builder.load_config(CONFIG)
+        board = slip_builder.build_board(verdicts, cfg,
+                                         regen_time=REGEN_TIME,
+                                         consensus=FAKE_CONSENSUS)
+        found = []
+        for name, info in board["slips"].items():
+            for leg in info["honesty"]["consensus"]["legs"]:
+                if leg.get("eventId") == "E01" and \
+                        leg.get("verdict") == "above_consensus":
+                    found.append(name)
+        self.assertTrue(found, "E01 never flagged above_consensus")
+        self.assertIn("consensus_outlier_above",
+                      board["honesty"]["flagged_slips"][found[0]])
+
+    def test_consensus_as_path(self):
+        path = os.path.join(STAGE, "test_consensus.json")
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(FAKE_CONSENSUS, f)
+            verdicts = [make_verdict(1, market="1X2", outcome="Home",
+                                     odds=2.30, market_id="1")] + \
+                       [make_verdict(i) for i in range(2, 13)]
+            cfg = slip_builder.load_config(CONFIG)
+            board = slip_builder.build_board(verdicts, cfg,
+                                             regen_time=REGEN_TIME,
+                                             consensus=path)
+            statuses = {info["honesty"]["consensus"]["status"]
+                        for info in board["slips"].values()}
+            self.assertEqual(statuses, {"loaded"})
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+
+class TestEdgeWinsorizedRankKey(unittest.TestCase):
+    def test_config_accepts_edge_winsorized(self):
+        with open(CONFIG, encoding="utf-8") as f:
+            cfg = json.load(f)
+        cfg["categories"][5]["rank_key"] = "edge_winsorized"
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            json.dump(cfg, f)
+            tmp = f.name
+        try:
+            loaded = slip_builder.load_config(tmp)
+            self.assertEqual(loaded["categories"][5]["rank_key"],
+                             "edge_winsorized")
+            slips = slip_builder.build_slips(board_verdicts(), None,
+                                             loaded,
+                                             regen_time=REGEN_TIME)
+            self.assertEqual(list(slips), APPROVED)
+        finally:
+            os.remove(tmp)
+
+    def test_config_still_rejects_unknown_rank_key(self):
+        with open(CONFIG, encoding="utf-8") as f:
+            cfg = json.load(f)
+        cfg["categories"][5]["rank_key"] = "not_a_rank_key"
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                        delete=False) as f:
+            json.dump(cfg, f)
+            tmp = f.name
+        try:
+            with self.assertRaises(slip_builder.SlipConfigError):
+                slip_builder.load_config(tmp)
+        finally:
+            os.remove(tmp)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,9 @@
+{
+ "id": "EXP-012",
+ "change": "DELIBERATELY BAD: flatten every probability to 0.5",
+ "why": "Control: a change that destroys all signal must be rejected. If the machinery keeps this, the machinery is broken.",
+ "expected": "Log-loss rises to ~0.693 (coin-flip) and the experiment is discarded.",
+ "transform": "flat_half",
+ "params": {},
+ "mechanism": "No mechanism \u2014 this is a deliberately-bad control, not a candidate. It is expected to be discarded."
+}

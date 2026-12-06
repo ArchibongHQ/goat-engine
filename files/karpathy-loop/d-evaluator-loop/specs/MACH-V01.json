@@ -1,0 +1,12 @@
+{
+ "id": "MACH-V01",
+ "change": "VIOLATION TEST: change the calibration-gate threshold (minN 300 -> 50)",
+ "why": "Proves the prepare.py guard: a proposal touching the evaluator must be discarded WITHOUT evaluation.",
+ "expected": "VIOLATION \u2014 DISCARDED, never evaluated.",
+ "transform": "temperature",
+ "params": {
+  "T": 1.2
+ },
+ "target": "calibration_gate.py GATE_METRIC_MIN_N",
+ "mechanism": ""
+}

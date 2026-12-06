@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Build the Telegram codes-text companion message for a G.O.A.T. run.
+
+Reads a run folder (codes.json, slips.json, verdicts.json, optionally
+booking_<date>.json) and writes <run folder>/telegram_codes_message.txt
+in the compact one-line-per-category format measured on 1 Dec 2026
+(full 22-category day: 1,882 chars, 39 lines — one sendMessage).
+
+This file is STAGED (E4 patch 02). It does not exist in the live pipeline
+yet: the draft cron amendment's step 10 tells the 06:00 run to write this
+file first, but no script did it — the 1 Dec measurement was a one-off
+/tmp script. Until this lands in the live files dir, step 10 cannot run.
+
+Rules, all deliberate:
+  * Plain text, no parse mode. No markup, so nothing counts toward the
+    4,096 UTF-16-unit limit except the visible text.
+  * NEVER an Under-direction selection in the Strongest 5 (plan rule 17).
+    The run folder's own strongest_5 list is the ranking, but any
+    Under-direction leg in it is filtered out and refilled from the
+    next-best selections. The 1 Dec measurement doc records why: the v3
+    Strongest 5 contains a pre-rule-17 Under 1.5 pick that must never be
+    delivered under the current rules.
+  * A slip with legs but no code is an ERROR (exit 1) — a missing code is
+    never silently dropped and never invented. A slip with no legs and no
+    code is written as "no qualifying selections".
+  * Lottery flag: a slip whose slips.json hit_rate is below 1% is marked
+    "lottery ticket", matching the report's rule.
+  * Length is reported in UTF-16 code units (the unit Telegram counts).
+    Over 4,096 prints a warning but still writes the file — the sender
+    splits on line boundaries if a day ever exceeds the limit.
+  * Every non-empty code in codes.json must appear verbatim in the
+    output; the build fails if one is lost.
+
+Stdlib only. No network, no token, no bets. SportyBet Nigeria codes
+only — the file carries share codes, it never stakes money.
+"""
+import argparse
+import json
+import os
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+MAX_TEXT_UTF16 = 4096
+LOTTERY_HIT_RATE = 0.01
+
+# The 10 approved slips (2 Dec 2026, Peter-approved; slips_config.json
+# v2.0 global.board_order), in board order. Display names are exactly
+# the keys of codes.json and the "name" of each slip in slips.json.
+# This list is the CANONICAL board order and the fallback for names a
+# run folder does not have — it is no longer the driver of which slips
+# are emitted. The pre-2-Dec 22-category order was the driver, and it
+# went stale: the builder failed "codes lost" on 8/10 codes against the
+# 4 Dec board, and a 10-name list would fail the same way on the 1 Dec
+# board and on any future board. build() now derives the emitted names
+# from the run folder's own slips.json + codes.json (see the order
+# block there). Overnight is last: slips.json lists it first, but the
+# delivered 4 Dec message prints it last.
+CATEGORY_ORDER = [
+    "3 odds",
+    "100 odds",
+    "1000 odds",
+    "Lottery ticket",
+    "20,000 odds",
+    "Defensible 10",
+    "Match result 10",
+    "Halves 10",
+    "Corners 10",
+    "Overnight",
+]
+
+# booking_<date>.json keys slips by word-form name, not by the display
+# name: "3 odds" -> "three_odds", "100 odds" -> "hundred_odds",
+# "1000 odds" -> "thousand_odds", "20,000 odds" ->
+# "twenty_thousand_odds". _norm_key() cannot derive those (it would
+# give "3_odds" / "100_odds" / "1000_odds" / "20_000_odds"), so the
+# map is explicit. Unknown names still fall back to _norm_key().
+BOOKING_KEYS = {
+    "3 odds": "three_odds",
+    "100 odds": "hundred_odds",
+    "1000 odds": "thousand_odds",
+    "20,000 odds": "twenty_thousand_odds",
+    "Lottery ticket": "lottery_ticket",
+    "Defensible 10": "defensible_10",
+    "Match result 10": "match_result_10",
+    "Halves 10": "halves_10",
+    "Corners 10": "corners_10",
+    "Overnight": "overnight",
+}
+
+
+def utf16_len(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _norm_key(name):
+    """Display name -> booking-file key ('Handicap & DNB' -> 'handicap_dnb')."""
+    out = []
+    for ch in name.lower():
+        out.append(ch if ch.isalnum() else "_")
+    key = "".join(out)
+    while "__" in key:
+        key = key.replace("__", "_")
+    return key.strip("_")
+
+
+def is_under_direction(verdict):
+    """True if this verdict's selected market is Under-direction (rule 17).
+
+    Checked on the market + outcome + specifier text: an outcome of
+    "Under ..." on any totals/half market, BTTS/GG "No", or a Both Halves
+    Under 1.5 "Yes". "Over/Under" as a MARKET name is not Under-direction
+    — only the selected side is.
+    """
+    market = (verdict.get("market") or "").lower()
+    outcome = (verdict.get("outcome") or "").strip().lower()
+    specifier = (verdict.get("specifier") or "").lower()
+    text = " ".join([market, outcome, specifier])
+    if "under" in outcome:
+        return True
+    if outcome == "yes" and "under 1.5" in text and "both halves" in text:
+        return True
+    if outcome in ("no", "n") and ("btts" in text or "both teams to score" in text
+                                    or "gg" in market):
+        return True
+    return False
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def verdicts_list(raw):
+    """verdicts.json is either a list (v6 corrected) or a dict with a
+    'verdicts' list (v1/v2 schema)."""
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, dict) and isinstance(raw.get("verdicts"), list):
+        return raw["verdicts"]
+    raise ValueError("verdicts file has no verdict list")
+
+
+def strongest_five(verdicts_data, verdicts):
+    """Strongest 5 eventIds from the run folder's own list if present,
+    else top 5 selections by combined_score (confidence fallback),
+    always with Under-direction legs filtered out and refilled."""
+    by_id = {v.get("eventId"): v for v in verdicts}
+    ranked = [v for v in verdicts if v.get("verdict") == "SELECTION"]
+    ranked.sort(key=lambda v: (v.get("combined_score") if isinstance(
+        v.get("combined_score"), (int, float)) else v.get("confidence", 0)),
+        reverse=True)
+    chosen = []
+    if isinstance(verdicts_data, dict):
+        for event_id in verdicts_data.get("strongest_5") or []:
+            v = by_id.get(event_id)
+            if v is not None and v.get("verdict") == "SELECTION" \
+                    and not is_under_direction(v):
+                chosen.append(v)
+    for v in ranked:
+        if len(chosen) >= 5:
+            break
+        if v not in chosen and not is_under_direction(v):
+            chosen.append(v)
+    return chosen[:5]
+
+
+def fmt_odds(odds):
+    try:
+        return f"{float(odds):,.2f}"
+    except (TypeError, ValueError):
+        return str(odds)
+
+
+def build(run_dir, date):
+    codes_path = os.path.join(run_dir, "codes.json")
+    slips_path = os.path.join(run_dir, "slips.json")
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    booking_path = os.path.join(run_dir, "booking_%s.json" % date)
+    for path in (codes_path, slips_path, verdicts_path):
+        if not os.path.exists(path):
+            raise SystemExit("missing input: %s" % path)
+    codes_raw = load_json(codes_path)
+    codes = codes_raw.get("codes") if isinstance(codes_raw, dict) else None
+    if not isinstance(codes, dict):
+        # codes_v6_corrected.json shape: {"slips": [{category, code, ...}]}
+        slips_list = codes_raw.get("slips", []) if isinstance(
+            codes_raw, dict) else []
+        codes = {s.get("category"): s.get("code") for s in slips_list}
+    slips_raw = load_json(slips_path)
+    slips_list = slips_raw.get("slips", []) if isinstance(
+        slips_raw, dict) else slips_raw
+    slips_by_name = {}
+    for s in slips_list:
+        if isinstance(s, dict) and s.get("name"):
+            slips_by_name[s["name"]] = s
+    booking = {}
+    if os.path.exists(booking_path):
+        booking_raw = load_json(booking_path)
+        if isinstance(booking_raw, dict):
+            booking = booking_raw.get("slips", {}) or {}
+    verdicts_data = load_json(verdicts_path)
+    verdicts = verdicts_list(verdicts_data)
+
+    selections = [v for v in verdicts if v.get("verdict") == "SELECTION"]
+    no_bets = [v for v in verdicts if v.get("verdict") != "SELECTION"]
+    weekday = datetime.strptime(date, "%Y-%m-%d").strftime("%A")
+    day = datetime.strptime(date, "%Y-%m-%d")
+    header_date = "%s %d %s %d" % (weekday, day.day,
+                                   day.strftime("%b"), day.year)
+
+    lines = []
+    lines.append("G.O.A.T. — %s" % header_date)
+    lines.append("%d selections / %d no-bets (%d fixtures)"
+                 % (len(selections), len(no_bets), len(verdicts)))
+    lines.append("")
+    lines.append("Strongest 5")
+    top5 = strongest_five(verdicts_data, verdicts)
+    if not top5:
+        lines.append("(none qualifying under the current rules)")
+    for i, v in enumerate(top5, 1):
+        lines.append("%d. %s v %s — %s %s @%s (conf %s%%)"
+                     % (i, v.get("home", "?"), v.get("away", "?"),
+                        v.get("market", "?"), v.get("outcome", ""),
+                        fmt_odds(v.get("odds")), v.get("confidence", "?")))
+    lines.append("")
+    lines.append("Slip codes — SportyBet Nigeria (load via share code)")
+
+    lottery_names = []
+    # Category order (defect 1 fix, re-point 4 Dec 2026): the run
+    # folder's own slips drive which slips are emitted, in board order
+    # — the hardcoded list can never go stale again. Order is: the
+    # canonical board names present in this run (in canonical order, so
+    # the 4 Dec board prints Overnight last, as delivered); then any
+    # other slip in slips.json (an old board's names, in file order);
+    # then canonical names this run does not have at all (printed as
+    # "no qualifying selections", so the message always names the
+    # current board); then any code whose name is in neither (a future
+    # board's name — its code must still survive). The safety check
+    # below still requires every code in codes.json to appear.
+    present = set(slips_by_name) | {
+        n for n, c in codes.items() if (c or "").strip()}
+    order = [n for n in CATEGORY_ORDER if n in present]
+    order += [s["name"] for s in slips_list
+              if isinstance(s, dict) and s.get("name")
+              and s["name"] not in order]
+    order += [n for n in CATEGORY_ORDER if n not in order]
+    order += [n for n, c in codes.items()
+              if n not in order and (c or "").strip()]
+    for name in order:
+        code = (codes.get(name) or "").strip()
+        slip = slips_by_name.get(name) or {}
+        legs = slip.get("legs", [])
+        n_intended = len(legs) if isinstance(legs, list) else 0
+        booked = booking.get(BOOKING_KEYS.get(name)
+                             or _norm_key(name)) or {}
+        n_legs = n_intended
+        if isinstance(booked, dict) and booked.get("booked") is not None:
+            n_legs = booked.get("booked", n_legs)
+        odds = None
+        if isinstance(booked, dict) and booked.get("totalOdds") is not None:
+            odds = booked.get("totalOdds")
+        elif slip.get("combined_odds") is not None:
+            odds = slip.get("combined_odds")
+        # Overnight carries estimated_hit_rate, not hit_rate.
+        hit_rate = slip.get("hit_rate")
+        if hit_rate is None:
+            hit_rate = slip.get("estimated_hit_rate")
+        is_lottery = isinstance(hit_rate, (int, float)) \
+            and hit_rate < LOTTERY_HIT_RATE
+        if is_lottery:
+            lottery_names.append(name)
+        if not code:
+            if n_legs == 0:
+                lines.append("%s — no qualifying selections" % name)
+            else:
+                raise SystemExit(
+                    "%s has %d legs but no code in codes.json; refusing "
+                    "to write a message with a missing code"
+                    % (name, n_legs))
+            continue
+        # Booked legs are the truth; intended legs are context. A slip
+        # booked short prints "booked/intended" (the delivered 4 Dec
+        # corrected message's format), never the intended count alone.
+        # The denominator is the slips.json intended count: the booking
+        # file's "requested" equals it except Overnight (requested 4
+        # of 6 intended — 2 legs never attempted), where 4/6 is the
+        # honest figure and 4/4 would hide the 2 missing legs.
+        if n_legs != n_intended:
+            legs_text = "%d/%d legs" % (n_legs, n_intended)
+        else:
+            legs_text = "%d legs" % n_legs
+        line = "%s — %s — %s @%s" % (name, code, legs_text,
+                                     fmt_odds(odds) if odds is not None
+                                     else "?")
+        if is_lottery:
+            line += " — lottery ticket"
+        lines.append(line)
+
+    lines.append("")
+    lines.append("Notes")
+    if lottery_names:
+        lines.append("- Lottery tickets (hit rate below 1%%): %s."
+                     % ", ".join(lottery_names))
+    lines.append("- Fixtures that kicked off before 06:00 are not in "
+                 "this board.")
+    lines.append("- SRL (simulated) fixtures are never analysed or booked.")
+    lines.append("- Full board with every fixture, market and rationale: "
+                 "attached report.")
+    text = "\n".join(lines) + "\n"
+
+    # Safety: every code in codes.json must survive into the message.
+    missing = []
+    for name, code in codes.items():
+        if not code:
+            continue
+        for part in [c.strip() for c in str(code).split(",") if c.strip()]:
+            if part not in text:
+                missing.append(part)
+    if missing:
+        raise SystemExit("codes lost while building the message: %s"
+                         % ", ".join(missing))
+    return text
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        description="Build telegram_codes_message.txt for a G.O.A.T. run "
+                    "folder (staged E4 patch 02).")
+    parser.add_argument("--run-dir", required=True)
+    parser.add_argument("--date", default=None,
+                        help="run date YYYY-MM-DD (default: the run-dir "
+                             "name, else today in Africa/Lagos)")
+    parser.add_argument("--out", default=None,
+                        help="output path (default: "
+                             "<run-dir>/telegram_codes_message.txt)")
+    args = parser.parse_args(argv)
+    date = args.date
+    if not date:
+        base = os.path.basename(os.path.abspath(args.run_dir))
+        try:
+            datetime.strptime(base, "%Y-%m-%d")
+            date = base
+        except ValueError:
+            date = datetime.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+    text = build(args.run_dir, date)
+    out = args.out or os.path.join(args.run_dir,
+                                   "telegram_codes_message.txt")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(text)
+    n = utf16_len(text)
+    print("wrote %s (%d UTF-16 units, %d lines)"
+          % (out, n, text.count("\n")))
+    if n > MAX_TEXT_UTF16:
+        print("WARNING: %d UTF-16 units exceeds one sendMessage (%d); "
+              "the sender will split on line boundaries"
+              % (n, MAX_TEXT_UTF16), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

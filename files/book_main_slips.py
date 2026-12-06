@@ -1,0 +1,1073 @@
+#!/usr/bin/env python3
+"""Book the 4 Dec 2026 main-run slips on SportyBet Nigeria via E3.
+
+NE14 (staged): builds the APPROVED 10-slip structure (slips_config.json
+v2.0 next to this script) via the NE14 slip_builder. The booking driver
+gains --journal / --out-dir / --regen-time so a regeneration run writes
+its OWN journal and outputs under a regen folder, never the morning
+run's journal/files; and the never_rebook (Overnight) slip is SKIPPED
+when its pool is empty (early fixtures kicked off) instead of aborting
+the run — the delivered Overnight code stands.
+
+Usage:
+    python3 book_main_slips.py --dry-run   # verify slips.json match + merge plan; writes nothing
+    python3 book_main_slips.py --book      # re-read live odds, bind, create codes
+
+Reads slips.json (verified board — membership is authoritative),
+verdicts.json (merged board, leg details) + early_codes.json (early
+pass already booked). The rebuild via slip_builder is only a
+leg-detail resolver: it is forced into slips.json's build context and
+must reproduce slips.json leg-for-leg, or the run aborts before any
+E3 call (see main()). Slip categories are NOT defined here: they come
+from slips_config.json (see slip_builder.py) and are built by
+slip_builder. This file owns only binding, E3 booking, journaling and
+codes output.
+--config selects the slips config (default: slips_config.json next to this
+script, else the live-files location). --run-dir selects the run folder.
+Rules (approved plan):
+- Codes only, no login, no stake.
+- Book at whatever live odds for the chosen market (Peter's standing rule).
+  Skip a leg only if its market is no longer offered or its kickoff is
+  inside 10 minutes.
+- Exact bind on bookAs (market name + specifier + outcome desc).
+  Specifier matching is normalised (NE12): exact equality wins; a
+  "total=3.5" bookAs otherwise matches a per-line entry whose
+  specifier is null but whose line is 3.5 (parsed from the outcome
+  desc or the entry desc). A line never matches a different line.
+  No looser fallback beyond that. Live odds re-read per event (E2,
+  curl, cached within the run).
+- E3 share-code POST is NOT idempotent: retried ONLY on curl exit 6/7
+  (DNS/connect failure), max 3 attempts. A timeout, unparseable response or
+  any other failure is an ambiguity error and is NEVER retried.
+- Journal: each slip's code is journaled to booking_2026-12-04_journal.json
+  IMMEDIATELY after its E3 success (atomic write). On start, any slip that
+  already has a journaled code is skipped unless --force. A corrupt booking
+  journal ABORTS the run — it is never treated as empty.
+- E2 binds are paced (PACE = 2.0s between event fetches) and 19411-aware:
+  a bizCode 19411 body is a rate-limit rejection, not a dead fixture —
+  the cached body is evicted and the fetch retried after a 120s
+  escalating backoff, max 5 retries (F-198, 4 Dec 2026). Retrying a BIND
+  is safe (no code was minted). The E3 retry rule (curl 6/7 only) is
+  unchanged. F-206 (6 Dec 2026): get_json itself retries a 19411 body
+  (10/20/40/80s ladder, max 5 attempts) before returning it, so a
+  transient rate-limit is absorbed at the transport layer and only a
+  sustained one reaches bind_live's 120s loop.
+ - The early-pass slip is already booked at 22:00 — never re-booked.
+Outputs: booking_2026-12-04.json (per-leg record, MERGED with the
+existing early-pass Overnight entry) and codes.json (display-name ->
+code map for the report + delivery, existing Overnight entry and
+"slips" array preserved) in the run folder.
+"""
+# CANONICAL (rescued 4 Dec 2026, F-198): this is the live copy of the
+# booker. It did not exist in the live files dir before 4 Dec — the
+# operative copy lived only in the run folders (GitHub migration §3
+# rescue gap). Source: ~/workspace/daily-runs/2026-12-04/book_main_slips.py
+# (md5 eb2680736944cb2d9f8ebdbbbd5aa714) + the F-198 pacing fix below.
+# STAGING RULE: the run agent copies this file into the day's run folder
+# and re-pins RUN / JOURNAL / SLIPS_JSON_MD5 for that day (the pin is
+# fail-safe: a stale md5 refuses to book rather than booking the wrong
+# board). Never copy the booker forward from a run folder — sync from here.
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+from datetime import datetime, timezone
+
+# INTEGRATION (sys.path poisoning fix): the pipeline files dir in the
+# integrated tree is the PARENT of run-folder/, not the live dir. The
+# live-dir insert used to come first, so any later `import
+# story_selector` resolved to the LIVE (shadow-mode) module instead of
+# the integrated one. Tree root first; the live dir stays as a
+# fallback for modules not yet in the tree. LANDING NOTE: when this
+# script lands in the run folder its parent dir holds no pipeline
+# modules, so the fallback live-dir line is what finds slip_builder
+# there -- keep both lines at landing.
+sys.path.insert(0, os.path.expanduser("~/workspace/goals/daily-oracle-report-pipeline/files"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slip_builder
+
+RUN = "/home/hatch/workspace/daily-runs/2026-12-04"  # default; see --run-dir
+UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
+E2 = "https://www.sportybet.com/api/ng/factsCenter/event"
+E3 = "https://www.sportybet.com/api/ng/orders/share"
+KICKOFF_BUFFER_MIN = 10
+# F-198 (4 Dec 2026): SportyBet rate-limits the E2 event endpoint with
+# bizCode 19411 after ~30-40 rapid requests. The 4 Dec morning run paced
+# binds at 0.15s and dropped 116 legs on it (morning board booked 45 of
+# 163 intended; all 116 unmatched legs failed at BIND with
+# fetch_failed:bizCode_19411 — see evidence_book_main_slips_pacing_
+# 2026-12-04.md; 118 not booked at delivery = 116 dropped + 2 Overnight
+# legs never attempted, correctly excluded). The paced re-book (2s +
+# 120s escalating backoff, max 5 retries) recovered every flare (16/16)
+# and lost 0 legs to 19411; final tally 147 of 163 booked (11 lost to
+# kickoff, 3 to a dead market, 2 Overnight excluded). PACE and the bind
+# retry in bind_live are the fix; the E3 retry rule (curl 6/7 only) is
+# unchanged.
+PACE = 2.0
+BIND_19411_MAX_RETRIES = 5
+BIND_19411_BASE_BACKOFF_S = 120
+JOURNAL = os.path.join(RUN, "booking_2026-12-04_journal.json")
+MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
+
+# 4 Dec 2026: the slip SOURCE is the verified slips.json — membership is
+# authoritative. Its md5 is pinned; booking from any other slips file is
+# refused outright.
+SLIPS_JSON_MD5 = "56f6e3a99a301cda9938dde97202fed5"
+
+# Display names come from the slips config (slip_builder.display_map);
+# no category names are hardcoded in this file.
+def atomic_write_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2)
+    os.replace(tmp, path)
+
+
+def get_json(url, timeout=25):
+    """GET via curl, up to 5 attempts with growing backoff. Idempotent.
+    A bizCode 19411 response (SportyBet rate limit, F-206) is retried
+    with backoff like a transport error — it is transient, not a dead
+    market. After 5 attempts the last 19411 response is returned as-is
+    so the caller can report fetch_failed:bizCode_19411."""
+    last = None
+    last_resp = None
+    for attempt in range(5):
+        try:
+            out = subprocess.run(["curl", "-s", "-m", str(timeout), "-A", UA_STR, url],
+                                 capture_output=True, timeout=timeout + 10)
+            if out.returncode != 0 or not out.stdout:
+                raise RuntimeError(f"curl rc={out.returncode}: {out.stderr[:200]!r}")
+            resp = json.loads(out.stdout.decode("utf-8"))
+        except Exception as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+            continue
+        if isinstance(resp, dict) and resp.get("bizCode") == 19411:
+            last_resp = resp
+            # Back off before retrying a rate-limit (F-206 ladder, shortened
+            # for the time-sensitive booker: 10/20/40/80s).
+            if attempt < 4:
+                time.sleep([10, 20, 40, 80][attempt])
+            continue
+        return resp
+    if last_resp is not None:
+        return last_resp
+    raise last
+
+
+def post_json(url, payload, timeout=60):
+    """E3 POST. Retried ONLY on curl exit 6/7 (never reached the server),
+    max 3 attempts. Any other failure raises an ambiguity error WITHOUT
+    retrying: a failed slip can be re-run, a duplicate live code cannot be
+    un-booked."""
+    body = json.dumps(payload)
+    last = None
+    for attempt in range(3):
+        try:
+            out = subprocess.run(["curl", "-s", "-m", str(timeout), "-X", "POST",
+                                  "-H", "Content-Type: application/json",
+                                  "-H", "Origin: https://www.sportybet.com",
+                                  "-H", "Referer: https://www.sportybet.com/ng/",
+                                  "-H", "User-Agent: " + UA_STR,
+                                  "-d", body, url],
+                                 capture_output=True, timeout=timeout + 10)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("E3 POST ambiguous: timed out — the share-code "
+                               "request may have reached the server; NOT retried")
+        if out.returncode in (6, 7):
+            last = RuntimeError(f"E3 POST never reached the server "
+                                f"(curl rc={out.returncode}); retrying")
+            time.sleep(3 * (attempt + 1))
+            continue
+        if out.returncode != 0 or not out.stdout:
+            raise RuntimeError(f"E3 POST ambiguous: curl rc={out.returncode} — the "
+                               "share-code request may have reached the server; NOT retried")
+        try:
+            return 200, json.loads(out.stdout.decode("utf-8"))
+        except Exception:
+            raise RuntimeError("E3 POST ambiguous: unparseable response — the "
+                               "share-code request may have reached the server; NOT retried")
+    raise last
+
+
+def load_verdicts():
+    v = json.load(open(f"{RUN}/verdicts.json"))
+    return v["verdicts"], v
+
+
+def load_slips():
+    """The VERIFIED slips.json: membership is authoritative.
+
+    Morning legs are bare eventIds; the builder resolves the leg dicts
+    (see main(): the rebuild is forced into slips.json's build context
+    and must reproduce it leg-for-leg). The file's md5 is pinned:
+    booking from any other slips file is refused.
+    """
+    path = f"{RUN}/slips.json"
+    with open(path, "rb") as f:
+        raw = f.read()
+    if hashlib.md5(raw).hexdigest() != SLIPS_JSON_MD5:
+        raise SystemExit(
+            f"FATAL: slips.json md5 mismatch — refusing to book from an "
+            f"unverified slips file (expected {SLIPS_JSON_MD5})")
+    return json.loads(raw.decode("utf-8"))
+
+
+def verify_against_slips(cats, slips_doc, display, never_rebook):
+    """Assert the rebuilt morning slips reproduce slips.json leg-for-leg.
+
+    slips.json is the verified board; the rebuild is only a leg-detail
+    resolver. Any mismatch aborts the run before any E3 call (the
+    caller exits 1 on ok=False). Overnight is excluded: slips.json
+    preserves the 6-leg early-pass entry while the rebuild's pool is
+    the 4 booked legs — the 2 unbooked legs are never re-booked and the
+    standing code comes from early_codes.json, not from the rebuild.
+    Returns (ok, report_lines).
+    """
+    lines, ok = [], True
+    by_name = {s["name"]: s for s in slips_doc.get("slips") or []}
+    seen_display = set()
+    for internal, legs in cats.items():
+        if internal in never_rebook:
+            continue
+        disp = display.get(internal, internal)
+        seen_display.add(disp)
+        want = by_name.get(disp)
+        if want is None:
+            if not legs:
+                # Empty category: the rebuild agrees there is no slip
+                # (build_report drops empty categories from slips.json).
+                lines.append(f"  {internal} ({disp}): MATCH 0 legs (no slip)")
+                continue
+            lines.append(f"  {internal} ({disp}): NO entry in slips.json")
+            ok = False
+            continue
+        want_legs = want["legs"] or []
+        want_ids = (want_legs if isinstance(want_legs[0], str)
+                    else [l["eventId"] for l in want_legs]) if want_legs else []
+        got_ids = [x["eventId"] for x in legs]
+        if got_ids == want_ids:
+            lines.append(f"  {internal} ({disp}): MATCH {len(got_ids)} legs")
+        else:
+            ok = False
+            lines.append(f"  {internal} ({disp}): MISMATCH "
+                         f"rebuilt={len(got_ids)} slips.json={len(want_ids)}")
+            lines.append(f"    only in rebuild: "
+                         f"{[e for e in got_ids if e not in want_ids]}")
+            lines.append(f"    only in slips.json: "
+                         f"{[e for e in want_ids if e not in got_ids]}")
+    for disp in by_name:
+        if disp not in seen_display and disp not in (
+                display.get(n, n) for n in never_rebook):
+            lines.append(f"  slips.json slip {disp!r} has no rebuilt "
+                         f"counterpart")
+            ok = False
+    return ok, lines
+
+
+def _load_existing_json(primary_path, fallback_path=None):
+    """Load an existing JSON file for merging, or None if absent.
+
+    A corrupt existing file aborts the run (exit 2): overwriting it
+    would destroy already-booked codes.
+    """
+    path = primary_path
+    if (not os.path.exists(path) and fallback_path
+            and fallback_path != primary_path
+            and os.path.exists(fallback_path)):
+        path = fallback_path
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"FATAL: existing file corrupt ({path}): {e} — refusing "
+              f"to overwrite it")
+        raise SystemExit(2)
+
+
+def merge_booking_log(log, date, out_dir, run_dir, never_rebook):
+    """Merge this run's slips into the existing booking file (if any).
+
+    The existing file's slips are kept verbatim; new slips are added.
+    A never_rebook slip keeps its existing entry verbatim (the
+    early-pass record: code, booked legs, odds) and is never replaced
+    by the thin standing-code entry the loop builds. Top-level keys
+    from the existing file are preserved (except date/booked_at_utc);
+    when merging, "run" becomes "<existing>+main" so the merged file
+    says what it covers.
+    """
+    booking_path = os.path.join(out_dir, f"booking_{date}.json")
+    existing = _load_existing_json(
+        booking_path, os.path.join(run_dir, f"booking_{date}.json"))
+    merged = {"date": date,
+              "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+              "slips": {}}
+    if existing:
+        for k, v in existing.items():
+            if k not in ("date", "booked_at_utc", "slips"):
+                merged[k] = v
+        merged["slips"].update(existing.get("slips") or {})
+        if "run" in existing:
+            merged["run"] = f"{existing['run']}+main"
+    for name, entry in log["slips"].items():
+        if name in never_rebook and name in merged["slips"]:
+            continue  # keep the existing (early-pass) record verbatim
+        merged["slips"][name] = entry
+    return merged, booking_path, bool(existing)
+
+
+def merge_codes_doc(log, order, display, early_by_cat, singles_label,
+                    top10, date, out_dir, run_dir, never_rebook):
+    """Merge this run's codes into the existing codes.json (if any).
+
+    The existing "codes" map and "slips" array are preserved: the
+    Overnight entry (ZU18G8) is never dropped or rewritten, and the
+    "slips" array keeps its existing entries verbatim. Morning slips
+    add their codes; a slip with no code never overwrites an existing
+    code with "". Early-pass extras (Strongest early / Early singles)
+    are added only when early_codes.json actually has them.
+    """
+    codes_path = os.path.join(out_dir, "codes.json")
+    existing = _load_existing_json(
+        codes_path, os.path.join(run_dir, "codes.json"))
+    merged_codes = dict((existing or {}).get("codes") or {})
+    for name in order:
+        code = (log["slips"].get(name) or {}).get("code") or ""
+        if code:
+            merged_codes[display[name]] = code
+        elif display[name] not in merged_codes:
+            merged_codes[display[name]] = ""
+    if singles_label:
+        singles = [(log["slips"].get(f"{singles_label}_{i:02d}", {})
+                    .get("code") or "")
+                   for i in range(1, len(top10) + 1)]
+        joined = ", ".join(c for c in singles if c)
+        if joined or display[singles_label] not in merged_codes:
+            merged_codes[display[singles_label]] = joined
+    if early_by_cat.get("strongest_early"):
+        merged_codes["Strongest early"] = early_by_cat["strongest_early"]
+    for i in range(1, 7):
+        if early_by_cat.get(f"single_{i}"):
+            merged_codes[f"Early single {i}"] = early_by_cat[f"single_{i}"]
+    slips_arr = list((existing or {}).get("slips") or [])
+    by_cat = {s.get("category"): idx for idx, s in enumerate(slips_arr)
+              if isinstance(s, dict)}
+    for name in order:
+        s = log["slips"].get(name) or {}
+        if not s.get("code"):
+            continue
+        if name in never_rebook and display[name] in by_cat:
+            continue  # existing never_rebook entry stands verbatim
+        entry = {"category": display[name], "code": s["code"],
+                 "status": "booked", "loadUrl": s.get("loadUrl"),
+                 "legs": s.get("booked"),
+                 "combined_odds": s.get("totalOdds")}
+        if display[name] in by_cat:
+            slips_arr[by_cat[display[name]]] = entry
+        else:
+            by_cat[display[name]] = len(slips_arr)
+            slips_arr.append(entry)
+    doc = {"date": date,
+           "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+           "codes": merged_codes, "slips": slips_arr}
+    return doc, codes_path, bool(existing)
+
+
+def _load_early_codes():
+    """Early-pass codes (early_codes.json), or no early codes.
+
+    m4 (review, 2 Dec 2026): a missing file used to crash the booker
+    with FileNotFoundError before booking anything, even when no
+    never_rebook slip has legs. A missing file now means "no early
+    codes": a never_rebook slip with an empty pool is still SKIPPED
+    (delivered code unknown), and the existing FATAL still fires when
+    a never_rebook slip WITH legs needs its standing code (e is None
+    there). A corrupt file still raises — absence and corruption are
+    different failures.
+    """
+    path = f"{RUN}/early_codes.json"
+    if not os.path.exists(path):
+        print(f"note: {path} absent — treating as no early codes")
+        return {"slips": []}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def kickoff_dt(x):
+    return datetime.fromisoformat(x["kickoff_wat"].replace("Z", "+00:00"))
+
+
+def _leg_key(x):
+    """The booking identity of one slip leg: the fixture plus the market
+    being booked. NE25: a fixture can now carry TWO different markets
+    across slips — its selected pick (lottery/defensible/...) and its
+    evaluated totals Over 1.5 line (three_odds) — so eventId alone no
+    longer identifies a leg. Keying by eventId would bind the first
+    occurrence and book that market on every slip holding the fixture.
+    The triple (market_id, specifier, outcome) is the same identity the
+    validator's R26 checks; bookAs carries all three fields."""
+    return (x["eventId"], str(x.get("market_id") or ""),
+            str(x.get("specifier") or ""), str(x.get("outcome") or ""))
+
+
+def categories(vs, full, cfg, regen_time=None, events=None,
+               enrichment=None, stakes_parsed_path=None, stakes_as_of=None,
+               team_mapping=None):
+    """Build every configured slip from verdicts + merge board lists.
+
+    Delegates entirely to slip_builder (slips_config.json is the only
+    source of slip definitions). Returns (cats, top10, bookable) in the
+    original shape: cats maps internal name -> legs, top10 is the
+    ranked top-10 list booked as separate 1-leg codes (empty under the
+    10-slip structure — Top 10 singles is a pool, not separate codes),
+    bookable is the deduplicated union of all slip legs (the legs the
+    binder must bind; NE14 replaces the old global bookable rule, which
+    no longer exists — slip-eligibility is the Q1+Q2 contract inside
+    slip_builder). NE25: bookable is deduplicated by leg identity
+    (eventId + market triple), not by eventId alone, so a fixture in
+    three_odds (Over 1.5 line) and in another slip (selected pick)
+    binds twice — once per market — instead of booking the first
+    market on both slips. ``events`` (3 Dec 2026) is the events
+    inventory for the three_odds calibrated pool — passed through
+    to slip_builder; None means three_odds builds empty. ``enrichment``
+    / ``stakes_parsed_path`` + ``stakes_as_of`` (+ ``team_mapping``)
+    are the Tier 1 calibrated-pool inputs (4 Dec 2026, C2/C5): without
+    them Tier 1 rates at league means with stakes fail-open — the
+    degraded behaviour, recorded in the slip notes.
+    """
+    built = slip_builder.build_slips(vs, full, cfg, regen_time=regen_time,
+                                     events=events, enrichment=enrichment,
+                                     stakes_parsed_path=stakes_parsed_path,
+                                     stakes_as_of=stakes_as_of,
+                                     team_mapping=team_mapping)
+    cats = {name: info["legs"] for name, info in built.items()}
+    singles = slip_builder.singles_categories(cfg)
+    top10 = []
+    for name in singles:
+        top10 = cats.pop(name)
+    seen, bookable = set(), []
+    for legs in cats.values():
+        for x in legs:
+            if _leg_key(x) not in seen:
+                seen.add(_leg_key(x))
+                bookable.append(x)
+    for x in top10:
+        if _leg_key(x) not in seen:
+            seen.add(_leg_key(x))
+            bookable.append(x)
+    return cats, top10, bookable
+
+
+# ---------------------------------------------------------------------------
+# Specifier normalisation for the booking bind (NE12, 2 Dec 2026).
+# Local copy of the verifier's specifier_matches() (goat_verifier_
+# rederive.py) — this script is standalone and must not import the
+# verifier. Same rules: exact string equality wins first (the live
+# SportyBet API carries the specifier verbatim — the 2 Dec booking
+# bound total=/hcp= legs that way); otherwise both sides reduce to
+# (kind, line) and the lines must be EQUAL — a line never matches a
+# different line. A line-free bookAs (""/None) matches by market+
+# outcome as before; a lined bookAs against an entry whose line
+# cannot be parsed fails closed (BOOK_AS_NOT_OFFERED) rather than
+# guessing. The per-line fallback matters for any inventory shape
+# that strips the specifier key (as the events.json capture does).
+# ---------------------------------------------------------------------------
+
+_BIND_SPEC_KV_RE = re.compile(r"^(total|line|hcp)\s*=\s*(-?\d+(?:\.\d+)?)$")
+_BIND_SPEC_BARE_RE = re.compile(r"^(-?\d+(?:\.\d+)?)$")
+_BIND_OVER_UNDER_RE = re.compile(r"^(Over|Under)\s+(-?\d+(?:\.\d+)?)$")
+_BIND_HCP_PAREN_RE = re.compile(r"^(Home|Away)\s*\(\s*([+-]?\d+(?:\.\d+)?)\s*\)$")
+_BIND_HCP_BARE_RE = re.compile(r"^(Home|Away)\s+([+-]\d+(?:\.\d+)?)$")
+_BIND_ASIAN_HCP_DESC_RE = re.compile(r"Asian Handicap\s+([+-]?\d+(?:\.\d+)?)")
+_BIND_TOTAL_DESC_RE = re.compile(r"(?:Over|Under)\s+(-?\d+(?:\.\d+)?)")
+
+
+def _bind_parse_specifier_line(specifier):
+    """(kind, line) for a bookAs specifier, or (None, None)."""
+    if specifier is None:
+        return None, None
+    text = str(specifier).strip()
+    if not text:
+        return None, None
+    m = _BIND_SPEC_KV_RE.match(text)
+    if m:
+        return ("total" if m.group(1) in ("total", "line") else "hcp",
+                float(m.group(2)))
+    m = _BIND_SPEC_BARE_RE.match(text)
+    if m:
+        return "total", float(m.group(1))
+    return None, None
+
+
+def _bind_entry_line(market, outcome_desc=None):
+    """(kind, line) for one live inventory entry, or (None, None).
+
+    The entry's own specifier field first; then the entry's OWN
+    outcome descs (a per-line entry's outcomes all carry the same
+    line — the line is read off the entry, never off the desired
+    outcome string, so a 2.5 entry cannot pose as a 3.5 entry); then
+    the entry's desc/name ("Asian Handicap -2", "Both Halves Under
+    1.5"). The desired outcome desc, when offered by this entry,
+    pins the line directly."""
+    market = market or {}
+    spec = market.get("specifier")
+    if spec is not None and str(spec).strip() != "":
+        kind, line = _bind_parse_specifier_line(spec)
+        if kind is not None:
+            return kind, line
+        return None, None
+    outcomes = market.get("outcomes") or []
+    descs = [o.get("desc") for o in outcomes
+             if isinstance(o, dict) and isinstance(o.get("desc"), str)]
+
+    def _from_desc(text):
+        text = str(text).strip()
+        m = _BIND_OVER_UNDER_RE.match(text)
+        if m:
+            return "total", float(m.group(2))
+        m = _BIND_HCP_PAREN_RE.match(text)
+        if m:
+            value = float(m.group(2))
+            return "hcp", value if m.group(1) == "Home" else -value
+        m = _BIND_HCP_BARE_RE.match(text)
+        if m:
+            value = float(m.group(2))
+            return "hcp", value if m.group(1) == "Home" else -value
+        return None, None
+
+    if outcome_desc is not None and outcome_desc in descs:
+        kind, line = _from_desc(outcome_desc)
+        if kind is not None:
+            return kind, line
+    if descs:
+        parsed = {_from_desc(d) for d in descs}
+        parsed.discard((None, None))
+        if len(parsed) == 1:
+            return parsed.pop()
+        if parsed:
+            return None, None
+    for text in (market.get("desc"), market.get("name")):
+        if not text:
+            continue
+        m = _BIND_ASIAN_HCP_DESC_RE.search(str(text))
+        if m:
+            return "hcp", float(m.group(1))
+        m = _BIND_TOTAL_DESC_RE.search(str(text))
+        if m:
+            return "total", float(m.group(1))
+    return None, None
+
+
+def _bind_specifier_matches(want, market, outcome_desc=None):
+    """True when a bookAs specifier identifies this live entry."""
+    market = market or {}
+    entry_spec = market.get("specifier")
+    if entry_spec is not None and str(entry_spec).strip() != "":
+        if str(entry_spec) == str(want):
+            return True
+    want_kind, want_line = _bind_parse_specifier_line(want)
+    if want_kind is None:
+        if want is None or str(want).strip() == "":
+            return True  # line-free: market+outcome decides
+        return False
+    entry_kind, entry_line = _bind_entry_line(market, outcome_desc)
+    if entry_kind is None:
+        return False
+    return entry_kind == want_kind and abs(entry_line - want_line) < 1e-9
+
+
+def bind_live(x, event_cache):
+    """Re-read the live event, bind the pick exactly, return selection or reason.
+
+    19411-aware (F-198): a bizCode 19411 body is a rate-limit rejection,
+    not a dead fixture. Evict the cached 19411 body, back off 120s
+    escalating (120/240/360/480/600), and re-fetch, max 5 retries.
+    Retrying a BIND is safe — no code was minted. Any other non-10000
+    bizCode returns immediately with fetch_failed (no retry). The E3
+    retry rule (curl 6/7 only) is untouched.
+    """
+    eid = x["eventId"]
+    d = None
+    for attempt in range(BIND_19411_MAX_RETRIES + 1):
+        if eid not in event_cache:
+            url = E2 + "?eventId=" + urllib.parse.quote(eid) + "&productId=3"
+            event_cache[eid] = get_json(url)
+            time.sleep(PACE)
+        d = event_cache[eid]
+        if d.get("bizCode") == 19411 and attempt < BIND_19411_MAX_RETRIES:
+            del event_cache[eid]
+            time.sleep(BIND_19411_BASE_BACKOFF_S * (attempt + 1))
+            continue
+        break
+    if d.get("bizCode") != 10000 or not d.get("data"):
+        return None, f"fetch_failed:bizCode_{d.get('bizCode')}"
+    data = d["data"]
+    est = data.get("estimateStartTime")
+    if est:
+        ms = est if est > 1e12 else est * 1000
+        kickoff = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+        now = datetime.now(timezone.utc)
+        if (kickoff - now).total_seconds() < KICKOFF_BUFFER_MIN * 60:
+            return None, "kickoff_too_close"
+    if str(data.get("matchStatus", "")).lower() not in ("not start", "not started", ""):
+        if data.get("matchStatus") not in (None, "Not start"):
+            return None, f"already_started:{data.get('matchStatus')}"
+    book_as = x.get("bookAs") or {}
+    want_name = book_as.get("market_name") or x.get("market")
+    want_spec = book_as.get("specifier")
+    if want_spec is None:
+        want_spec = x.get("specifier") or ""
+    want_out = book_as.get("selection_desc") or x.get("outcome")
+    for m in data.get("markets") or []:
+        if str(m.get("name")) != str(want_name):
+            continue
+        if not _bind_specifier_matches(want_spec, m, want_out):
+            continue
+        for o in m.get("outcomes") or []:
+            if str(o.get("desc")) == str(want_out):
+                return {
+                    "eventId": eid,
+                    "gameId": str(data.get("gameId")),
+                    "marketId": str(m.get("id")),
+                    "specifier": str(m.get("specifier") or ""),
+                    "outcomeId": str(o.get("id")),
+                    "odds": float(o.get("odds")),
+                    "_match": f"{x['home']} v {x['away']}",
+                    "_market": str(m.get("name")),
+                    "_outcome": str(o.get("desc")),
+                    "_analysed_odds": x["odds"],
+                }, None
+    return None, "BOOK_AS_NOT_OFFERED"
+
+
+def create_code(selections):
+    body = {"selections": [{k: v for k, v in s.items() if not k.startswith("_")}
+                           for s in selections]}
+    status, resp = post_json(E3, body)
+    if resp.get("bizCode") != 10000 or not (resp.get("data") or {}).get("shareCode"):
+        return None, resp
+    data = resp["data"]
+    return {
+        "code": data["shareCode"],
+        "loadUrl": data.get("shareURL") or
+        f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
+        "ticket_legs": len((data.get("ticket") or {}).get("selections") or []),
+    }, resp
+
+
+def load_journal(journal_path=None):
+    journal_path = journal_path or JOURNAL
+    if not os.path.exists(journal_path):
+        return {"slips": {}}
+    try:
+        with open(journal_path, encoding="utf-8") as f:
+            j = json.load(f)
+        if not isinstance(j, dict) or not isinstance(j.get("slips"), dict):
+            raise ValueError("journal has wrong shape")
+        return j
+    except Exception as e:
+        print(f"FATAL: booking journal corrupt ({journal_path}): {e}")
+        print("Aborting — the journal may already hold live codes; "
+              "re-booking would mint duplicates. Re-run with --force only "
+              "to deliberately re-book every slip.")
+        raise SystemExit(2)
+
+
+def main():
+    global RUN, JOURNAL, MAX_LEGS_PER_SLIP
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--book", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="re-book slips that already have a journaled code")
+    ap.add_argument("--config", default=None,
+                    help="slips config path (default: slips_config.json next "
+                    "to this script, else the live-files location)")
+    ap.add_argument("--run-dir", default=RUN,
+                    help="run folder holding verdicts.json / booking journal")
+    # NE14: the regen run writes its OWN journal and outputs under a
+    # regen folder, never the morning run's journal/files. --journal is
+    # the full journal path; --out-dir is where booking_<date>.json
+    # and codes.json go (default: the run folder, as before).
+    ap.add_argument("--journal", default=None,
+                    help="booking journal path (default: "
+                    "booking_<date>_journal.json in the run folder)")
+    ap.add_argument("--out-dir", default=None,
+                    help="output dir for booking_<date>.json and "
+                    "codes.json (default: the run folder)")
+    ap.add_argument("--regen-time", default=None,
+                    help="WAT ISO time; fixtures kicking off at or before "
+                    "it are excluded from every slip")
+    args = ap.parse_args()
+    RUN = args.run_dir
+    # The run date comes from the run folder name, never a hardcoded
+    # value (merge_main.py does the same). All outputs/journal/log
+    # dates derive from it.
+    DATE = os.path.basename(os.path.normpath(RUN))
+    OUT_DIR = args.out_dir or RUN
+    os.makedirs(OUT_DIR, exist_ok=True)
+    JOURNAL = args.journal or os.path.join(
+        RUN, f"booking_{DATE}_journal.json")
+    cfg_path = args.config
+    if cfg_path is None:
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "slips_config.json")
+        live = os.path.expanduser(
+            "~/workspace/goals/daily-oracle-report-pipeline/files/slips_config.json")
+        cfg_path = here if os.path.exists(here) else live
+    cfg = slip_builder.load_config(cfg_path)
+    _, MAX_LEGS_PER_SLIP = slip_builder.global_caps(cfg)
+    display = slip_builder.display_map(cfg)
+    never_rebook = set(slip_builder.never_rebook_categories(cfg))
+    print(f"slips config: {cfg_path} "
+          f"({len(cfg['categories'])} categories, "
+          f"ceiling {cfg['global']['max_legs_per_slip']} legs, "
+          f"site cap {MAX_LEGS_PER_SLIP} legs)")
+    print(f"run date: {DATE} (from run folder); journal: {JOURNAL}")
+    # Slip source is the VERIFIED slips.json (md5-pinned). A bare
+    # rebuild drifts from it (4 Dec: 1000 odds 35 vs 38 legs, 20,000
+    # odds 10 vs 11) because best_value_5 ranks by edge_winsorized
+    # only when slip_honesty.py is importable — it lives in the live
+    # files dir, not the run folder, so the regen driver's run-folder
+    # build of slips.json used the plain-edge fallback. The rebuild
+    # below is only a leg-detail resolver: force the same fallback
+    # context slips.json was built in, then ASSERT the rebuild
+    # reproduces slips.json leg-for-leg (verify_against_slips). Any
+    # mismatch aborts before any E3 call. If slips.json is ever
+    # rebuilt with slip_honesty importable, this override will make
+    # the assert fail loudly instead of booking the wrong legs — that
+    # is the guard working, not a bug: update the pinned context then.
+    slip_builder._HONESTY_AVAILABLE = False
+    slip_builder.RANKERS["edge_winsorized"] = slip_builder._rank_edge
+    slips_doc = load_slips()
+    print(f"slips.json: verified md5 {SLIPS_JSON_MD5[:12]}… "
+          f"({len(slips_doc.get('slips') or [])} slips)")
+    vs, full = load_verdicts()
+    # 3 Dec 2026: the three_odds calibrated pool needs the events
+    # inventory (FT Over 1.5 live odds, strict market id-18 lookup).
+    # Missing or corrupt events.json is not fatal here — three_odds
+    # builds empty with the reason recorded, and the other slips build
+    # as usual.
+    events = None
+    _events_path = os.path.join(RUN, "events.json")
+    if os.path.exists(_events_path):
+        try:
+            with open(_events_path, encoding="utf-8") as f:
+                events = json.load(f)
+        except (json.JSONDecodeError, OSError, ValueError):
+            events = None
+    # Tier 1 calibrated-pool inputs (4 Dec 2026, C2/C5): enrichment for
+    # the Dixon-Coles attack/defence ratings, football-data parsed rows
+    # (+ run date as-of, + team mapping) for the stakes labels. Every
+    # input is fail-open — a missing or corrupt file means that input is
+    # None and Tier 1 degrades with a note instead of crashing the run.
+    # The stakes path is only passed when parsed.json exists; label_board
+    # with a missing path would raise instead of failing open.
+    enrichment = None
+    _enr_path = os.path.join(RUN, "enrichment_v2.json")
+    if os.path.exists(_enr_path):
+        try:
+            with open(_enr_path, encoding="utf-8") as f:
+                enrichment = json.load(f)
+        except (json.JSONDecodeError, OSError, ValueError):
+            enrichment = None
+    stakes_parsed_path = None
+    stakes_as_of = None
+    team_mapping = None
+    _parsed_path = os.path.join(RUN, "football_data", "parsed.json")
+    if os.path.exists(_parsed_path):
+        stakes_parsed_path = _parsed_path
+        stakes_as_of = DATE
+        _tm_path = os.path.join(RUN, "football_data", "team_mapping.json")
+        if os.path.exists(_tm_path):
+            try:
+                with open(_tm_path, encoding="utf-8") as f:
+                    team_mapping = json.load(f)
+            except (json.JSONDecodeError, OSError, ValueError):
+                team_mapping = None
+    cats, top10, bookable = categories(vs, full, cfg,
+                                       regen_time=args.regen_time,
+                                       events=events,
+                                       enrichment=enrichment,
+                                       stakes_parsed_path=stakes_parsed_path,
+                                       stakes_as_of=stakes_as_of,
+                                       team_mapping=team_mapping)
+    print("bookable legs:", len(bookable))
+    for name, legs in cats.items():
+        print(f"  {name}: {len(legs)} legs")
+    _singles = slip_builder.singles_categories(cfg)
+    if _singles:
+        print(f"  {display[_singles[0]]}: "
+              f"{len(top10)} separate 1-leg codes")
+    # slips.json is authoritative: the rebuild must reproduce it.
+    # This check runs in BOTH --dry-run and --book, before any E3 call.
+    print("slips.json verification (rebuild vs verified board):")
+    slips_ok, slips_lines = verify_against_slips(
+        cats, slips_doc, display, never_rebook)
+    for line in slips_lines:
+        print(line)
+    if not slips_ok:
+        print("FATAL: rebuild does not reproduce slips.json — refusing "
+              "to book from a drifted board")
+        return 1
+    # never_rebook resolution (Overnight): the early-pass code must be
+    # found by its real category, never guessed.
+    early = _load_early_codes()
+    early_by_cat = {s.get("category"): s for s in early.get("slips") or []}
+    early_codes = {s.get("category"): s.get("code")
+                   for s in early.get("slips") or []}
+    for name in sorted(never_rebook):
+        e = (early_by_cat.get(display.get(name))
+             or early_by_cat.get(name)
+             or early_by_cat.get("all_early"))
+        print(f"never_rebook {name}: standing code "
+              f"{(e or {}).get('code') or 'MISSING — would FATAL'} "
+              f"(early_codes category "
+              f"{(e or {}).get('category') or 'none'}) — not re-booked")
+    if args.dry_run or not args.book:
+        # Read-only merge plan: what --book WOULD write. Nothing is
+        # written here (no E3, no journal, no booking/codes files).
+        print(f"outputs (date {DATE}):")
+        print(f"  booking file: {os.path.join(OUT_DIR, f'booking_{DATE}.json')}")
+        print(f"  codes file: {os.path.join(OUT_DIR, 'codes.json')}")
+        print(f"  journal: {JOURNAL}")
+        _existing_booking = _load_existing_json(
+            os.path.join(OUT_DIR, f"booking_{DATE}.json"),
+            os.path.join(RUN, f"booking_{DATE}.json"))
+        if _existing_booking:
+            _kept = sorted((_existing_booking.get("slips") or {}).keys())
+            print(f"  merge: existing booking file found — keeping "
+                  f"{_kept} verbatim, adding "
+                  f"{sorted(set(cats) - set(_kept))}")
+            _ov = (_existing_booking.get("slips") or {}).get("overnight") or {}
+            print(f"  Overnight preserved: code {_ov.get('code')}, "
+                  f"booked {_ov.get('booked')} @ {_ov.get('totalOdds')}")
+        else:
+            print("  merge: no existing booking file — writing a fresh one")
+        _existing_codes = _load_existing_json(
+            os.path.join(OUT_DIR, "codes.json"),
+            os.path.join(RUN, "codes.json"))
+        if _existing_codes:
+            print(f"  codes.json: existing file found — keeping "
+                  f"{sorted((_existing_codes.get('codes') or {}).keys())} "
+                  f"and its \"slips\" array "
+                  f"({len(_existing_codes.get('slips') or [])} entries), "
+                  f"adding the 9 morning codes")
+        else:
+            print("  codes.json: no existing file — writing a fresh one")
+        print("dry-run OK: 9 morning slips match slips.json leg-for-leg; "
+              "Overnight preserved (never_rebook); no FATAL; nothing written")
+        return 0
+
+    journal = load_journal()
+    event_cache = {}
+    log = {"date": DATE,
+           "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+           "slips": {}}
+    bound = {}
+    for x in bookable:
+        sel, reason = bind_live(x, event_cache)
+        bound[_leg_key(x)] = (sel, reason, x)
+    skipped = {key: r for key, (s, r, x) in bound.items() if s is None}
+    print(f"bound: {len(bound) - len(skipped)}/{len(bound)}; skipped: {len(skipped)}")
+    for key, r in skipped.items():
+        print("  skipped:", bound[key][2]["home"], "v",
+              bound[key][2]["away"], "-", r)
+
+    try:
+        import shadow as _shadow
+        _shadow_ok = True
+    except Exception as e:
+        print(f"WARNING: shadow guard unavailable ({e}) — proceeding without it")
+        _shadow = None
+        _shadow_ok = False
+
+    def journal_code(name, code_info, n_legs, total):
+        journal["slips"][name] = {
+            "code": code_info["code"], "loadUrl": code_info["loadUrl"],
+            "booked": n_legs, "totalOdds": total,
+            "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        atomic_write_json(JOURNAL, journal)
+
+    def book_slip(name, legs):
+        if len(legs) > MAX_LEGS_PER_SLIP:
+            nparts = (len(legs) + MAX_LEGS_PER_SLIP - 1) // MAX_LEGS_PER_SLIP
+            for pi in range(nparts):
+                chunk = legs[pi * MAX_LEGS_PER_SLIP:(pi + 1) * MAX_LEGS_PER_SLIP]
+                _book_one(f"{name}_part{pi + 1}", chunk)
+            return
+        _book_one(name, legs)
+
+    def _book_one(name, legs):
+        if name in journal["slips"] and not args.force:
+            j = journal["slips"][name]
+            log["slips"][name] = {"code": j["code"], "loadUrl": j["loadUrl"],
+                                  "requested": len(legs), "booked": j["booked"],
+                                  "totalOdds": j["totalOdds"], "booked_legs": [],
+                                  "unmatched": [],
+                                  "error": "skipped: already journaled"}
+            print(f"{name}: SKIPPED (already journaled {j['code']})")
+            return
+        sels, unmatched = [], []
+        for x in legs:
+            # NE25: resolve by leg identity (eventId + market triple),
+            # not eventId alone — a fixture in three_odds (Over 1.5
+            # line) and another slip (selected pick) has two bindings.
+            sel, reason, _ = bound[_leg_key(x)]
+            if sel is None:
+                unmatched.append({"eventId": x["eventId"],
+                                  "match": f"{x['home']} v {x['away']}",
+                                  "reason": reason})
+            else:
+                sels.append(sel)
+        if not sels:
+            log["slips"][name] = {"code": None, "requested": len(legs),
+                                  "booked": 0, "totalOdds": None,
+                                  "unmatched": unmatched,
+                                  "error": "no picks could be mapped"}
+            print(f"{name}: NO CODE (0/{len(legs)} bound)")
+            return
+        if _shadow_ok:
+            try:
+                _by_id = {v["eventId"]: v for v in vs}
+                _shadow.assert_no_shadow_in_slips(
+                    {"slips": [{"name": name, "legs": legs}]}, _by_id)
+            except _shadow.ShadowLegInSlipError as _e:
+                log["slips"][name] = {"code": None, "requested": len(legs),
+                                      "booked": 0, "totalOdds": None,
+                                      "unmatched": unmatched,
+                                      "error": f"SHADOW_GUARD: {_e}"}
+                print(f"{name}: REFUSED — shadow leg in slip ({_e})")
+                return
+        try:
+            code_info, resp = create_code(sels)
+        except Exception as e:
+            log["slips"][name] = {"code": None, "requested": len(legs),
+                                  "booked": len(sels), "totalOdds": None,
+                                  "unmatched": unmatched,
+                                  "error": f"{type(e).__name__}: {e}"}
+            print(f"{name}: E3 FAILED ({type(e).__name__})")
+            return
+        if code_info is None:
+            log["slips"][name] = {"code": None, "requested": len(legs),
+                                  "booked": len(sels), "totalOdds": None,
+                                  "unmatched": unmatched,
+                                  "error": str(resp)[:300]}
+            print(f"{name}: E3 FAILED bizCode={resp.get('bizCode')}")
+            return
+        total = 1.0
+        for s in sels:
+            total *= s["odds"]
+        total = round(total, 2)
+        journal_code(name, code_info, len(sels), total)
+        log["slips"][name] = {
+            "code": code_info["code"], "loadUrl": code_info["loadUrl"],
+            "requested": len(legs), "booked": len(sels),
+            "ticket_legs": code_info["ticket_legs"],
+            "totalOdds": total,
+            "booked_legs": [{"eventId": s["eventId"], "match": s["_match"],
+                             "bound_market": s["_market"],
+                             "bound_outcome": s["_outcome"],
+                             "bound_odds": s["odds"],
+                             "analysed_odds": s["_analysed_odds"]}
+                            for s in sels],
+            "unmatched": unmatched, "error": None}
+        print(f"{name}: {code_info['code']} {len(sels)}/{len(legs)} legs "
+              f"total {total} (ticket {code_info['ticket_legs']})")
+
+    # Booking order is the config order; singles categories are
+    # deferred to the end (as in the original script) and booked one leg
+    # at a time. never_rebook categories are logged from
+    # early_codes.json and never re-booked.
+    order = [c["name"] for c in cfg["categories"]
+             if c["name"] not in slip_builder.singles_categories(cfg)]
+    for name in order:
+        if name in never_rebook:
+            # 4 Dec 2026 fix (Conflict A): early_codes.json records the
+            # category as its DISPLAY name ("Overnight"), not
+            # "all_early" — the old lookup always returned None and
+            # the run FATAL-aborted whenever the pool was non-empty
+            # (it is: 4 legs — the builder has no kickoff filter).
+            # Look up by display name, then internal name, then the
+            # legacy "all_early" key.
+            e = (early_by_cat.get(display.get(name))
+                 or early_by_cat.get(name)
+                 or early_by_cat.get("all_early"))
+            # NE14: when the Overnight pool is empty (today: the 6 early
+            # fixtures have kicked off), the slip is SKIPPED, not booked
+            # and not re-coded — the delivered Overnight code stands.
+            # The standing code is recorded in the log so the regen
+            # report still shows it; the journal gains no new entry.
+            # This must not abort the run.
+            if not cats[name]:
+                log["slips"][name] = {
+                    "code": (e or {}).get("code"),
+                    "loadUrl": (e or {}).get("loadUrl") or
+                    (f"https://www.sportybet.com/ng/?shareCode="
+                     f"{e['code']}" if e and e.get("code") else None),
+                    "requested": 0, "booked": 0, "totalOdds": None,
+                    "booked_legs": [], "unmatched": [],
+                    "error": "skipped: pool empty — early fixtures kicked "
+                             "off; delivered Overnight code stands, "
+                             "not re-booked"}
+                print(f"{name}: SKIPPED (pool empty — early fixtures "
+                      f"kicked off; delivered code "
+                      f"{(e or {}).get('code') or 'unknown'} stands)")
+                continue
+            if not e or not e.get("code"):
+                raise SystemExit(
+                    "FATAL: a slip is marked never_rebook but "
+                    "early_codes.json has no booked code for category "
+                    f"{display.get(name) or name!r} (tried display name, "
+                    "internal name, 'all_early') — refusing to guess "
+                    "a code")
+            log["slips"][name] = {"code": e["code"],
+                                  "loadUrl": e.get("loadUrl") or
+                                  f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                                  "requested": e.get("legs") or len(cats[name]),
+                                  "booked": e.get("legs") or len(cats[name]),
+                                  "totalOdds": e.get("combined_odds"),
+                                  "booked_legs": [], "unmatched": [],
+                                  "error": "already booked by early pass — not re-booked"}
+            print(f"{name}: {e['code']} (early pass, not re-booked)")
+            continue
+        book_slip(name, cats[name])
+        time.sleep(0.5)
+    singles_name = slip_builder.singles_categories(cfg)
+    singles_label = singles_name[0] if singles_name else None
+    for i, x in enumerate(top10, 1):
+        book_slip(f"{singles_label}_{i:02d}", [x])
+        time.sleep(0.5)
+
+    # 4 Dec 2026 fix (Conflict B): MERGE with the existing booking
+    # file instead of writing a fresh one — the delivered Overnight
+    # entry (code ZU18G8, 4 booked @1.89, with its booked legs) stays
+    # verbatim and the 9 morning slips are added. Likewise codes.json
+    # preserves the existing Overnight entry and "slips" array.
+    merged_log, booking_path, had_booking = merge_booking_log(
+        log, DATE, OUT_DIR, RUN, never_rebook)
+    atomic_write_json(booking_path, merged_log)
+    # codes.json in display-name map form (what build_report.py reads).
+    codes, codes_path, had_codes = merge_codes_doc(
+        log, order, display, early_codes, singles_label, top10,
+        DATE, OUT_DIR, RUN, never_rebook)
+    atomic_write_json(codes_path, codes)
+    print(f"wrote {os.path.basename(booking_path)} "
+          f"({'merged with existing Overnight entry' if had_booking else 'fresh'}) "
+          f"and codes.json "
+          f"({'merged with existing file' if had_codes else 'fresh'}): "
+          f"{sorted(merged_log['slips'])}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

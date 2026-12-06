@@ -1,0 +1,13 @@
+{
+ "id": "EXP-008",
+ "change": "Band shift: subtract 0.05 from p for odds < 1.30 picks",
+ "why": "97 of 125 picks on 2 Dec sit under 1.30 and their hit rate (79.5%) trails their implied probability; the <1.30 band looks overpriced in probability terms.",
+ "expected": "Log-loss falls.",
+ "transform": "band_shift",
+ "params": {
+  "odds_lo": 0.0,
+  "odds_hi": 1.3,
+  "delta": -0.05
+ },
+ "mechanism": "Lowering the claimed probability on the shortest-odds band reduces the log-loss penalty when those near-certain picks lose, which they did 15 times on 2 Dec."
+}

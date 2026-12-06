@@ -1,0 +1,1702 @@
+{
+ "analysis_score": "39/39",
+ "binding_score": "37/37",
+ "pass": true,
+ "binding_pass": true,
+ "misses": [],
+ "results": [
+  {
+   "n": 1,
+   "fixture": "Africain v Young Africans SC",
+   "pick": "Asian Handicap -1.5 | Away (+1.5)",
+   "quoted_odds": 1.28,
+   "sportybet_odds": 1.27,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "asian_handicap",
+    "away",
+    1.5
+   ],
+   "engine_odds": 1.27,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "asian_handicap",
+    "away",
+    1.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "season stats (CAF 0.0% artefacts - thin, not evidence)",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "league_position",
+     "sources": "pack lists both 3rd; web Africain 3rd, Yanga 4th",
+     "resolution": "flagged; does not change pick"
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "fixture": "Man Utd v Coventry City",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.74,
+   "sportybet_odds": 1.72,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "engine_odds": 1.72,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "price_drift: quoted 1.74 vs SportyBet 1.72",
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "league_position",
+     "sources": "pack Coventry 14th; web 15th",
+     "resolution": "flagged"
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "fixture": "Brentford v Man City",
+   "pick": "Away or Over 2.5 | Yes",
+   "quoted_odds": 1.25,
+   "sportybet_odds": 1.25,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "engine_odds": 1.25,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "fixture": "Aston Villa v Crystal Palace",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.99,
+   "sportybet_odds": 2.0,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.63,
+   "engine_rule": "rule5",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 5: modal score [2, 1] sits exactly on Over 3 and P(>=4 goals) is only 37.1%; the lower line turns the push into a win"
+   ],
+   "reason": "Rule 5: modal score [2, 1] sits exactly on Over 3 and P(>=4 goals) is only 37.1%; the lower line turns the push into a win",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "fixture": "Villarreal v Real Sociedad",
+   "pick": "Home Team to Win Either Half | Yes",
+   "quoted_odds": 1.48,
+   "sportybet_odds": 1.48,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "engine_odds": 1.48,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 6,
+   "fixture": "Barcelona v Celta",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.57,
+   "sportybet_odds": 1.57,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "engine_odds": 1.57,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 7,
+   "fixture": "Augsburg v Cologne",
+   "pick": "Draw or GG | Yes",
+   "quoted_odds": 1.36,
+   "sportybet_odds": 1.35,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "btts",
+    "yes",
+    null
+   ],
+   "engine_odds": 1.44,
+   "engine_rule": "rule2",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "btts",
+    "yes",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 2: draw_or_gg is not whitelisted; closest whitelisted market is ('btts', 'yes', None) at 1.44"
+   ],
+   "reason": "Rule 2: draw_or_gg is not whitelisted; closest whitelisted market is ('btts', 'yes', None) at 1.44",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "goals",
+     "sources": "two previews 3-2 vs one model Under 2.5 + BTTS No",
+     "resolution": "disagreement recorded; BTTS substitute still pays more than Draw-or-GG"
+    },
+    {
+     "field": "injuries",
+     "sources": "pack injury list only partly matches web list",
+     "resolution": "flagged"
+    }
+   ]
+  },
+  {
+   "n": 8,
+   "fixture": "Freiburg v Hoffenheim",
+   "pick": "Home Team to Win Either Half | Yes",
+   "quoted_odds": 1.4,
+   "sportybet_odds": 1.4,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "engine_odds": 1.4,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 9,
+   "fixture": "Eintracht Frankfurt v Werder Bremen",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.67,
+   "sportybet_odds": 1.65,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "engine_odds": 1.65,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "price_drift: quoted 1.67 vs SportyBet 1.65",
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 10,
+   "fixture": "Bayer Leverkusen v Borussia M\u00b4gladbach",
+   "pick": "Bayer Leverkusen Over/Under | Over 1.5",
+   "quoted_odds": 1.29,
+   "sportybet_odds": 1.28,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "team_totals",
+    "home",
+    1.5
+   ],
+   "engine_odds": 1.28,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "team_totals",
+    "home",
+    1.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 11,
+   "fixture": "RB Leipzig v Mainz",
+   "pick": "Home Team to Win Either Half | Yes",
+   "quoted_odds": 1.26,
+   "sportybet_odds": 1.27,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "engine_odds": 1.27,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form",
+     "sources": "pack LWWWL vs Tipstop all-competitions D,D,W,W,L",
+     "resolution": "web league form used; H2H note kept (Mainz won last two at Leipzig, both 1-2)"
+    }
+   ]
+  },
+  {
+   "n": 12,
+   "fixture": "Monaco v Angers",
+   "pick": "Asian Handicap -1 | Home (-1.0)",
+   "quoted_odds": 1.38,
+   "sportybet_odds": 1.38,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "team_totals",
+    "home",
+    1.5
+   ],
+   "engine_odds": 1.36,
+   "engine_rule": "rule3",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "team_totals",
+    "home",
+    1.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 3: team Over 1.5 at 1.36 wins on strictly more scorelines than AH -1.0 at 1.38 (2-1/3-2 win it outright; the handicap only pushes there) and the side is expected to score 2.6"
+   ],
+   "reason": "Rule 3: team Over 1.5 at 1.36 wins on strictly more scorelines than AH -1.0 at 1.38 (2-1/3-2 win it outright; the handicap only pushes there) and the side is expected to score 2.6",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 13,
+   "fixture": "Santa Clara Azores v Porto",
+   "pick": "Asian Handicap 1 | Away (-1.0)",
+   "quoted_odds": 1.8,
+   "sportybet_odds": 1.8,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "asian_handicap",
+    "away",
+    -1.0
+   ],
+   "engine_odds": 1.8,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "asian_handicap",
+    "away",
+    -1.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 5 (AH): modal [0, 1] sits exactly on the -1.0 line \u2014 the leg pushes rather than loses",
+    "Rule 6: model 55.9% vs 55.6% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "h2h",
+     "sources": "TipIQ Porto won 15 of 18 vs two sites no earlier meeting on record",
+     "resolution": "reported, not resolved; does not change pick"
+    }
+   ]
+  },
+  {
+   "n": 14,
+   "fixture": "Alkmaar v PSV Eindhoven",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.59,
+   "sportybet_odds": 1.59,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "engine_odds": 1.59,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 5: modal total 3 sits on Over 3 but P(>=4 goals) is 51.5% (>= 50%), so the push is priced in \u2014 line stands",
+    "Rule 1: price 1.59 is fair for Over 3 (fair ~1.62)",
+    "Rule 6: model 61.8% vs 62.9% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "h2h",
+     "sources": "Goalystats AZ won 3 of last 5 vs OptimaGoal PSV unbeaten in 7 straight meetings",
+     "resolution": "reported, not resolved; does not change pick"
+    },
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 15,
+   "fixture": "Fortuna Sittard v PEC Zwolle",
+   "pick": "Asian Handicap -1 | Away (+1.0)",
+   "quoted_odds": 1.3,
+   "sportybet_odds": 1.3,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "asian_handicap",
+    "away",
+    1.0
+   ],
+   "engine_odds": 1.3,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "asian_handicap",
+    "away",
+    1.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news (confirmed injury list)"
+   ],
+   "conflicts": [
+    {
+     "field": "form_points",
+     "sources": "pack Fortuna 24 pts from 15 vs web 23 from 14",
+     "resolution": "flagged; does not change pick"
+    }
+   ]
+  },
+  {
+   "n": 16,
+   "fixture": "Istanbul BB v Fenerbahce Istanbul",
+   "pick": "Over/Under | Over 2.5",
+   "quoted_odds": 1.5,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.5,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 67.5% vs 66.7% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news (web verification of pack injury list: Asensio, Ake, Oosterwolde)"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 17,
+   "fixture": "Norwich v Wrexham AFC",
+   "pick": "Home Team or Over 2.5 | Yes",
+   "quoted_odds": 1.32,
+   "sportybet_odds": 1.32,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "result_totals",
+    "home_or_over25",
+    null
+   ],
+   "engine_odds": 1.32,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "result_totals",
+    "home_or_over25",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 77.7% vs 75.8% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 18,
+   "fixture": "Portsmouth FC v West Bromwich Albion",
+   "pick": "Away Team to Win Either Half | Yes",
+   "quoted_odds": 1.64,
+   "sportybet_odds": 1.64,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "halves",
+    "away_win_either_half",
+    null
+   ],
+   "engine_odds": 1.64,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "halves",
+    "away_win_either_half",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "goals",
+     "sources": "7 of 10 models lean 1-1 draw (dissenting note)",
+     "resolution": "kept in; form/fitness favour away side leading at some point"
+    }
+   ]
+  },
+  {
+   "n": 19,
+   "fixture": "Hannover 96 v Hertha",
+   "pick": "Away or Over 2.5 | Yes",
+   "quoted_odds": 1.29,
+   "sportybet_odds": 1.29,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "engine_odds": 1.29,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "form",
+     "sources": "one source Hertha unbeaten in 13 vs another last-five including a Hertha loss",
+     "resolution": "sources disagree with each other; recorded"
+    }
+   ]
+  },
+  {
+   "n": 20,
+   "fixture": "Fortuna D v SV Wehen Wiesbaden",
+   "pick": "Away Team to Win Either Half | Yes",
+   "quoted_odds": 1.84,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "btts",
+    "yes",
+    null
+   ],
+   "engine_odds": 1.585,
+   "engine_rule": "rule4",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "btts",
+    "yes",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 4: models favour home (43% vs 32%) but the pick backs away_win_either_half; modal score [1, 1] fits BTTS Yes"
+   ],
+   "reason": "Rule 4: models favour home (43% vs 32%) but the pick backs away_win_either_half; modal score [1, 1] fits BTTS Yes",
+   "missing": [
+    "SportyBet odds (pick and substitute)",
+    "exact Away Win Either Half web price"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 21,
+   "fixture": "SK Rapid v LASK Linz",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.7,
+   "sportybet_odds": 1.82,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.53,
+   "engine_rule": "rule5",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "price_drift: quoted 1.7 vs SportyBet 1.82",
+    "Rule 5: modal score [2, 1] sits exactly on Over 3 and P(>=4 goals) is only 42.4%; the lower line turns the push into a win"
+   ],
+   "reason": "Rule 5: modal score [2, 1] sits exactly on Over 3 and P(>=4 goals) is only 42.4%; the lower line turns the push into a win",
+   "missing": [],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 22,
+   "fixture": "Royal Charleroi SC v St. Truidense VV",
+   "pick": "Over/Under | Over 2",
+   "quoted_odds": 1.27,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.63,
+   "engine_rule": "rule1",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 5: modal total 2 sits on Over 2 but P(>=3 goals) is 52.0% (>= 50%), so the push is priced in \u2014 line stands",
+    "Rule 1: 1.27 pays too little for Over 2 (fair ~1.53); the next line up pays 1.63"
+   ],
+   "reason": "Rule 1: 1.27 pays too little for Over 2 (fair ~1.53); the next line up pays 1.63",
+   "missing": [
+    "SportyBet odds",
+    "team news",
+    "cup stats (Charleroi 0% Over 1.5/2.5, St. Truiden 100% - tiny-sample artefacts)"
+   ],
+   "conflicts": [
+    {
+     "field": "goals",
+     "sources": "one model expects 2.8 goals vs another 1.5-1.3 tipping Under 3.5",
+     "resolution": "models split; recorded"
+    }
+   ]
+  },
+  {
+   "n": 23,
+   "fixture": "SV Zulte Waregem v Cercle Brugge",
+   "pick": "Over/Under | Over 2",
+   "quoted_odds": 1.39,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    2.0
+   ],
+   "engine_odds": 1.39,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 5: modal total 2 sits on Over 2 but P(>=3 goals) is 64.5% (>= 50%), so the push is priced in \u2014 line stands",
+    "Rule 1: price 1.39 is fair for Over 2 (fair ~1.34)",
+    "Rule 6: model 74.5% vs 71.9% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 24,
+   "fixture": "K Beerschot VA v Genk",
+   "pick": "Double Chance | Home or Away",
+   "quoted_odds": 1.27,
+   "sportybet_odds": 1.26,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "double_chance",
+    "home_or_away",
+    null
+   ],
+   "engine_odds": 1.26,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "double_chance",
+    "home_or_away",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 75.0% vs 79.4% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form",
+     "sources": "Genk exact form order differs between sources",
+     "resolution": "treated as poor recent form, no single string trusted"
+    },
+    {
+     "field": "win_pct",
+     "sources": "Forepitch Genk 74% to win vs Smoance Beerschot 67% (opposite outliers)",
+     "resolution": "both recorded as outliers; DC shape fits the disagreement"
+    }
+   ]
+  },
+  {
+   "n": 25,
+   "fixture": "NK Rudes Zagreb v NK Istra 1961",
+   "pick": "Away or Over 2.5 | Yes",
+   "quoted_odds": 1.35,
+   "sportybet_odds": 1.36,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "engine_odds": 1.36,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": false,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news (partially - Forepitch lists 4 Rudes + 5 Istra out/doubtful, names not shown)"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 26,
+   "fixture": "AGF Aarhus v Randers FC",
+   "pick": "Home Team to Win Either Half | Yes",
+   "quoted_odds": 1.27,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "engine_odds": 1.27,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "halves",
+    "home_win_either_half",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "h2h",
+     "sources": "Randers won 4 of last 5 meetings vs AGF form (unbeaten in 5, 11 scored, 2 conceded)",
+     "resolution": "form right now with home side; H2H noted"
+    }
+   ]
+  },
+  {
+   "n": 27,
+   "fixture": "Al Shabab Kuwait v Kuwait SC",
+   "pick": "Over/Under | Over 2.5",
+   "quoted_odds": 1.32,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.32,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 75.5% vs 75.8% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "model_outlier",
+     "sources": "AccuratePredict claims Al Shabab 49% to win, Under 2.5 at 69%",
+     "resolution": "discarded as unreliable - contradicts every other source and its own page text"
+    }
+   ]
+  },
+  {
+   "n": 28,
+   "fixture": "Carrick Rangers v Ballymena United",
+   "pick": "Over/Under | Over 2",
+   "quoted_odds": 1.27,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.57,
+   "engine_rule": "rule6",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 70.3% vs 78.7% implied by 1.27 \u2014 no value; best-value whitelisted market is ['totals', 'over', 2.5] (model 59.5% vs 63.7% implied at 1.57)"
+   ],
+   "reason": "Rule 6: model 70.3% vs 78.7% implied by 1.27 \u2014 no value; best-value whitelisted market is ['totals', 'over', 2.5] (model 59.5% vs 63.7% implied at 1.57)",
+   "missing": [
+    "SportyBet odds",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    }
+   ]
+  },
+  {
+   "n": 29,
+   "fixture": "Aalesunds FK v Bodoe/Glimt",
+   "pick": "Corners - Over/Under | Over 9.5",
+   "quoted_odds": 1.37,
+   "sportybet_odds": 1.37,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "corners",
+    "over",
+    9.5
+   ],
+   "engine_odds": 1.37,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "corners",
+    "over",
+    9.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 92.6% vs 73.0% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news verification (pack lists Bodo missing Evjen and Mikkelsen - web did not confirm or deny)"
+   ],
+   "conflicts": []
+  },
+  {
+   "n": 30,
+   "fixture": "Vaalerenga IF v Rosenborg BK",
+   "pick": "Corners - Over/Under | Over 9.5",
+   "quoted_odds": 1.33,
+   "sportybet_odds": 1.33,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "corners",
+    "over",
+    9.5
+   ],
+   "engine_odds": 1.33,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "corners",
+    "over",
+    9.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 71.5% vs 75.2% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news"
+   ],
+   "conflicts": []
+  },
+  {
+   "n": 31,
+   "fixture": "Lusail SC v Al Rayyan SC",
+   "pick": "Both Halves Under 1.5 | No",
+   "quoted_odds": 1.28,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "both_halves",
+    "under15_no",
+    null
+   ],
+   "engine_odds": 1.28,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "both_halves",
+    "under15_no",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 76.0% vs 78.1% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "h2h",
+     "sources": "one source Lusail won all three past meetings vs another Al Rayyan won last 1-0 on 20 Aug 2026",
+     "resolution": "reported; goals case survives both versions"
+    }
+   ]
+  },
+  {
+   "n": 32,
+   "fixture": "Celtic v St. Johnstone FC",
+   "pick": "Over/Under | Over 2.5",
+   "quoted_odds": 1.35,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.35,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 73.0% vs 74.1% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds"
+   ],
+   "conflicts": [
+    {
+     "field": "injuries",
+     "sources": "one source lists no absences reported for both sides vs named injury lists (LiveScore et al)",
+     "resolution": "named lists trusted"
+    }
+   ]
+  },
+  {
+   "n": 33,
+   "fixture": "Dundee FC v Falkirk FC",
+   "pick": "Asian Handicap -1 | Away (+1.0)",
+   "quoted_odds": 1.27,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "asian_handicap",
+    "away",
+    1.0
+   ],
+   "engine_odds": 1.27,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "asian_handicap",
+    "away",
+    1.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 79.0% vs 78.7% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds"
+   ],
+   "conflicts": [
+    {
+     "field": "form",
+     "sources": "pack Dundee WLDWW vs web unanimous: Dundee lost last five league games",
+     "resolution": "web trusted; pack form line must not be used"
+    },
+    {
+     "field": "goals",
+     "sources": "Oddschecker predicts Dundee 2-1; market moved toward Dundee 2.80 to 2.40",
+     "resolution": "dissenting note kept; +1.0 cushion refunds a 1-goal Dundee win"
+    }
+   ]
+  },
+  {
+   "n": 34,
+   "fixture": "St Mirren FC v Heart of Midlothian FC",
+   "pick": "Away or Over 2.5 | Yes",
+   "quoted_odds": 1.25,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "engine_odds": 1.25,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 79.8% vs 80.0% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds"
+   ],
+   "conflicts": [
+    {
+     "field": "form_last5",
+     "resolution": "web form outranks packet form; packet form strings demoted, kept for audit only"
+    },
+    {
+     "field": "injuries",
+     "sources": "one source lists no absences reported vs named injury lists (WMRtips et al)",
+     "resolution": "named lists trusted"
+    }
+   ]
+  },
+  {
+   "n": 35,
+   "fixture": "Mamelodi Sundowns v Polokwane City",
+   "pick": "1X2 | Home",
+   "quoted_odds": 1.31,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "1x2",
+    "home",
+    null
+   ],
+   "engine_odds": 1.31,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "1x2",
+    "home",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 76.0% vs 76.3% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "venue",
+     "sources": "Lucas Moripe Stadium vs Loftus Versfeld",
+     "resolution": "disputed; does not affect pick"
+    }
+   ]
+  },
+  {
+   "n": 36,
+   "fixture": "FC Thun v FC Luzern",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.47,
+   "sportybet_odds": 1.45,
+   "price_status": "sportybet_verified",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "engine_odds": 1.45,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    3.0
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "price_drift: quoted 1.47 vs SportyBet 1.45",
+    "Rule 6: no independent model probability for this market \u2014 cannot judge value, pick stands",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "goals",
+     "sources": "one model (Oddsmith) expects only 3.4 goals, tips Under 3.5",
+     "resolution": "minority view kept in"
+    },
+    {
+     "field": "venue",
+     "sources": "some sites list Swissporarena (Luzern ground); game is at Thun",
+     "resolution": "Thun ground confirmed"
+    }
+   ]
+  },
+  {
+   "n": 37,
+   "fixture": "Pontardawe Town FC v Trethomas Bluebirds",
+   "pick": "Over/Under | Over 2.5",
+   "quoted_odds": 1.37,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "engine_odds": 1.37,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "totals",
+    "over",
+    2.5
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": false,
+   "rule_trace": [
+    "Rule 6: model 71.5% vs 73.0% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "price_outlier",
+     "sources": "InBet lists Over 2.5 at 1.88 vs 1.36-1.37 everywhere else",
+     "resolution": "looks stale, not a real disagreement"
+    }
+   ]
+  },
+  {
+   "n": 38,
+   "fixture": "Barry Town United FC v Colwyn Bay",
+   "pick": "Away or Over 2.5 | Yes",
+   "quoted_odds": 1.4,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "KEEP",
+   "engine_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "engine_odds": 1.4,
+   "engine_rule": "rule0",
+   "ground_truth_verdict": "KEEP",
+   "ground_truth_market": [
+    "result_totals",
+    "away_or_over25",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "KEEP",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 77.1% vs 71.4% implied \u2014 fair",
+    "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction"
+   ],
+   "reason": "Rule 0: no modify rule fired \u2014 whitelisted, price fair against the verified/web-checked price, story supports the direction",
+   "missing": [
+    "SportyBet odds",
+    "last-five form detail",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "form",
+     "sources": "no source lists either side last five in detail",
+     "resolution": "pack form lines could not be verified or contradicted - recorded as not found"
+    }
+   ]
+  },
+  {
+   "n": 39,
+   "fixture": "The New Saints FC v Pen-y-Bont FC",
+   "pick": "Over/Under | Over 3",
+   "quoted_odds": 1.85,
+   "sportybet_odds": null,
+   "price_status": "web_checked",
+   "engine_verdict": "MODIFY",
+   "engine_market": [
+    "btts",
+    "yes",
+    null
+   ],
+   "engine_odds": 1.91,
+   "engine_rule": "rule6",
+   "ground_truth_verdict": "MODIFY",
+   "ground_truth_market": [
+    "btts",
+    "yes",
+    null
+   ],
+   "verdict_match": true,
+   "market_match": true,
+   "derived_verdict": "MODIFY",
+   "derived_agrees": true,
+   "pass": true,
+   "binding": true,
+   "rule_trace": [
+    "Rule 6: model 45.8% vs 54.1% implied by 1.85 \u2014 no value; best-value whitelisted market is ['btts', 'yes', None] (model 57.0% vs 52.4% implied at 1.91)"
+   ],
+   "reason": "Rule 6: model 45.8% vs 54.1% implied by 1.85 \u2014 no value; best-value whitelisted market is ['btts', 'yes', None] (model 57.0% vs 52.4% implied at 1.91)",
+   "missing": [
+    "SportyBet odds",
+    "team news"
+   ],
+   "conflicts": [
+    {
+     "field": "model_outlier",
+     "sources": "thefootballpredictions predicts a draw as main pick vs every other source (TNS win 65-72%)",
+     "resolution": "treated as outlier"
+    }
+   ]
+  }
+ ]
+}

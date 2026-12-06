@@ -1,0 +1,114 @@
+{
+ "evaluator_version": "evaluator-v1.0.2-2026-12-03",
+ "pinned": "2026-12-03 WAT by AH fix landing (parent session 784-1796297567-e0156914) \u2014 re-pin after adversarial-review docstring fix",
+ "db_path": "~/workspace/scratch/karpathy-loop-phase1-2026-12-03/goat_history.db",
+ "db_status": "SEEDED by Slice C (schema v1, 2026-12-03T08:38:15Z) \u2014 evaluator reads ONLY the DB from the dry-run re-run onward",
+ "components": {
+  "oracle_panel.py": {
+   "sha256": "1abaeced5a6817131b2b293cb7e606cd5fc89491c919899487d6f32fc3a79e30",
+   "bytes": 22409
+  },
+  "panel.py": {
+   "sha256": "c6d181230ca5fd84b6ad74e921806bff25c0ec494489c911e0a2e1b4ad0435e9",
+   "bytes": 21664
+  },
+  "calibration_gate.py": {
+   "sha256": "26074b228e6bf6e40b3409f518b798f0ca796a4c2c185a32ebeff022e09f99c3",
+   "bytes": 18697
+  },
+  "calibration_diagnostics.py": {
+   "sha256": "6e258dccd41fd95465ef5ffeb9701169791b59c61590ef6480861a3f5e9d38bb",
+   "bytes": 24732
+  },
+  "clv.py": {
+   "sha256": "14fc3023bd4c983d5e8749c9d769caf4a56c4ab6517164b31ff8c9a9dc73054e",
+   "bytes": 30028
+  },
+  "closing_odds.py": {
+   "sha256": "002b51388de9b3358fcbd4fe34cb9f6a32a840f5ec6bcdde6e242f2de71d8132",
+   "bytes": 18954
+  },
+  "backtest_harness.py": {
+   "sha256": "de3332f77beda24503330c17e119da31959ec1bf417e91b96553e9fbc2efab4e",
+   "bytes": 15823
+  },
+  "scoring.py": {
+   "sha256": "ea064a91ad9c91910961e02066be14ea1f63ca7bea6cbc7b52e39968fe248cf8",
+   "bytes": 33573
+  },
+  "goat_scoring.py": {
+   "sha256": "cf51bb2e3a00e1f9f0dc2b441050a4c0e627fce4883796b43dfb31431d897e9c",
+   "bytes": 25894
+  },
+  "goal_verifier.py": {
+   "sha256": "535bd3bec9aa30f1d131cbb02bc81afb6cab95415cfb5c4c586ecda8a532a41a",
+   "bytes": 95278
+  },
+  "learning_health_check.py": {
+   "sha256": "1cf269ef76450aa2e898c1e041e1889576f4f3e7b890f21540aa1d87702444f0",
+   "bytes": 16301
+  },
+  "goal_verifier_evidence.py": {
+   "sha256": "11dda8c83e83c8cb9f02ca37d07ecebc7ebee315e37b01e656685494428cb372",
+   "bytes": 122968
+  },
+  "context_completeness.py": {
+   "sha256": "6a5fe70e4c0ed2c3178d067da93e4897286d162146fdcdfb106dbe403c3a1b5d",
+   "bytes": 7903
+  }
+ },
+ "golden_master": "E7 harness + frozen golden master (1 Dec corrected board, 124 verdicts, status KNOWN_FAILING) \u2014 pointer only, see plan \u00a78.6 golden_master table",
+ "test_suite": "Ran 2518 tests in 833.141s (single serialised run by Slice D, 3 Dec 2026, log full_suite_run1.log): FAILED (errors=1, skipped=3), exit 1. The 1 error is test_ne13_family_scores setUpModule (golden_check: instrumented analyse_batch4 changed verdict output \u2014 instrumentation not neutral). Pre-existing: Slice D touched no live file (verified by mtime scan) and never imported analyse_batch4.py; flagged for the coordinator/owner, not re-run (suite runs once only).",
+ "gate": {
+  "min_n_decisive": 300,
+  "bootstrap_resamples": 1000,
+  "bootstrap_seed": 7,
+  "primary_metric": "log_loss",
+  "secondary_metric": "brier"
+ },
+ "db_sha256": "7b6f15028ee4ce871aeed53bd93c5f850dfba3b3d96743d1ce1fe3ee25dbb0f6",
+ "db_bytes": 171077632,
+ "db_reconciliation": "DB baseline reproduces the snapshot baseline exactly on the held-out decisive set (n=96, log-loss 0.595985 / 0.598242). Pick counts differ only in non-decisive rows: DB 259 picks (134 + 125 from pick_grades/scores.json) vs snapshot 253 (129 + 124 from outcomes.jsonl is_pick rows).",
+ "retrospective_halves_fork": "DB carries grade_retrospective for the 26 not_gradeable 2 Dec halves picks (23 W / 3 L, verified=1). Pinned baseline uses DELIVERED grades only (n=96); retrospective-inclusive sensitivity (n=122, log-loss 0.549988 vs market 0.553508) is reported separately and is NOT the baseline until a human rules on the held-out-set definition.",
+ "db_note": "Slice C kept loading while Slice D worked: the hash moved (b9407fe8 -> 7b6f1502) as 3 Dec fixtures/verdicts (unscored), calibration_daily (2 rows), gate_decisions, golden_master (v5, KNOWN_FAILING) and external_matches (318,554 rows) landed. pick_grades is unchanged (1-2 Dec only), so the scored-picks baseline is unaffected \u2014 re-verified identical from the current DB. The DB calibration_daily row for 2 Dec independently confirms the pinned baseline (logloss 0.595985/0.598242, brier 0.199919/0.196696, CLV mean log 0.018, n=28, coverage 0.224).",
+ "repin_2026-12-03": {
+  "from_version": "evaluator-v1.0.0-2026-12-03",
+  "to_version": "evaluator-v1.0.1-2026-12-03",
+  "reason": "Fix 2 (AH audit push-accounting): goal_verifier_evidence.py recompute_ah now returns p_cover instead of the outright (p_cover - 0.5*p_push). Verifier component inside the frozen evaluator surface (run_experiment.py guard matches 'goal_verifier'); Peter approved landing all three AH fixes 3 Dec 2026 ~12:26 WAT.",
+  "changed_component": {
+   "file": "goal_verifier_evidence.py",
+   "previously": "UNLISTED in v1.0.0 pin (only the driver goal_verifier.py was hashed)",
+   "sha256": "b1212703b2129ab6f49f94c0c6a462cb8566b6a10c18937b2a058bed79396239",
+   "bytes": 86676
+  },
+  "also_changed_outside_this_landing": {
+   "file": "closing_odds.py",
+   "old_sha256": "e4a7b6312fafafdd7b9b8265be4fad7983e4d216502c0ca0e16c2c8251f004e8",
+   "old_bytes": 17754,
+   "new_sha256": "002b51388de9b3358fcbd4fe34cb9f6a32a840f5ec6bcdde6e242f2de71d8132",
+   "new_bytes": 18954,
+   "what": "bizCode gate added to fetch_event: rejects bizCode != 10000 (e.g. 19411 rate-limit) payloads instead of returning them as event data.",
+   "when": "2026-12-03 15:08 UTC / 16:08 WAT (file mtime), during this landing's suite re-run",
+   "by": "another hand \u2014 NOT this landing (this landing never touched closing_odds.py); no pre-change copy exists to diff against",
+   "baseline_impact": "none: evaluator.py imports only stdlib + sqlite3 and reads the DB read-only; CLV is baseline-only (evaluator.py:148); pick_grades still 259 rows / 226 graded"
+  },
+  "unchanged": "The other 10 v1.0.0 components re-hashed and identical; no scoring arithmetic, gate parameter, or DB baseline change. pick_grades still 259 rows / 226 graded (verified read-only); pinned baseline log-loss 0.595985 / n=96 stands.",
+  "full_suite_after_landing": "Ran 2552 tests, OK (exit 0)",
+  "suite_log": "/home/hatch/workspace/scratch/ah-fix-landing-2026-12-03/full_suite2.log"
+ },
+ "repin_2026-12-03_v2": {
+  "from_version": "evaluator-v1.0.1-2026-12-03",
+  "to_version": "evaluator-v1.0.2-2026-12-03",
+  "reason": "Adversarial review (Gstack /review): the v1.0.1 pin's goal_verifier_evidence.py docstring overclaimed that the Fix 2 comparator 'only ever reduces deltas ... and cannot flip a currently-SUPPORTED leg'. True only when the claimed raw is the engine's p_cover; a claimed value below the outright (impossible from the engine, possible only from inconsistent input) would see its delta grow. Docstring corrected to the conditional claim. Docstring-only change.",
+  "changed_component": {
+   "file": "goal_verifier_evidence.py",
+   "old_sha256": "b1212703b2129ab6f49f94c0c6a462cb8566b6a10c18937b2a058bed79396239",
+   "old_bytes": 86676,
+   "sha256": "7fcb3ac3f9934aba254a399e2fec1a8318ff99b0bcac9a4dc7ceb2297e8a6d55",
+   "bytes": 86902
+  },
+  "unchanged": "The other 11 v1.0.1 components re-hashed and identical; no behavior, scoring arithmetic, gate parameter, or DB baseline change. pick_grades still 259 rows / 226 graded; pinned baseline log-loss 0.595985 / n=96 stands.",
+  "full_suite_after_landing": "Ran 2552 tests, OK (exit 0)",
+  "suite_log": "/home/hatch/workspace/scratch/ah-fix-landing-2026-12-03/full_suite3.log"
+ }
+}

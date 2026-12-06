@@ -1,0 +1,11 @@
+{
+ "id": "EXP-004",
+ "change": "Temperature T=0.8 on the model probability (sharpen)",
+ "why": "Opposite direction: if the model is actually underconfident, sharpening helps. Included so the sweep tests both sides.",
+ "expected": "Log-loss rises \u2014 the model is over-, not under-, confident.",
+ "transform": "temperature",
+ "params": {
+  "T": 0.8
+ },
+ "mechanism": "Sharpening pushes probabilities toward 0/1, which only helps if the model's confident picks are usually right; on 2 Dec they are not confident enough of being right, so losses get punished harder."
+}

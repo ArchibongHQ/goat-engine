@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Pull Pinnacle history closes (OddsPapi, quota-free) for a run folder's settled fixtures.
+
+ORACLE import item 5a, priority-2 sharp path (build review H3, 1 Dec 2026):
+the history pull is the PRIMARY sharp close, but no driver existed to
+produce the sharp_closing.json that scoring.py --sharp-history consumes.
+This is that driver.
+
+Inputs (run folder): verdicts.json (scope: only fixtures with a 1X2
+SELECTION pick get a pull -- the sharp close is only used for 1X2 picks),
+results.json (settled status: a fixture is pulled only when it has a
+final score), events are joined by eventId (sr:match: id only, never by
+team name for scores; team names are used ONLY for the OddsPapi fixture
+discovery match, as the sharp tier requires).
+
+Steps:
+  1. Discover OddsPapi fixtureIds for the date window (3-day from/to --
+     single-day ranges return almost nothing) via the vaulted helper
+     (fetch_via_helper; the key is never a value here) -- UNLESS the
+     run folder already has <run-dir>/oddspapi_fixture_ids.json from
+     the pre-match capture (capture_fixture_ids.py), in which case the
+     captured fixtureId per eventId is used and no discovery call is
+     made at all.
+  2. For each in-scope settled fixture, match by fuzzy team names +
+     kickoff date (parse_oddspapi_fixtures) when no capture map is
+     present. No match means Pinnacle probably does not cover that
+     league (expected for minor leagues) -- recorded as unmatched,
+     never invented.
+  3. Pull /v4/historical-odds?bookmakers=pinnacle per matched fixture
+     (quota-free, 1 call/5s pacing) and take the last market-101 (1X2)
+     price with createdAt STRICTLY before SportyBet's kickoff
+     (fetch_sharp_history). Only settled fixtures are pulled. Every
+     history pull is guarded by a CallCounter (quota-free history is
+     REFUSED once the monthly quota is used up, OddsPapi FAQ) and
+     recorded on it (kind "history", quota_cost 0); the fallback
+     discovery call is recorded too (kind "discovery", cost 1).
+  4. Write sharp_closing.json {eventId: sharp_close} (the flat mapping
+     scoring.py --sharp-history reads) and sharp_closing_stats.json.
+
+The sharp tier is an ENHANCEMENT: SportyBet's own close is the default
+and scoring degrades to it whenever a close is missing. A discovery or
+pull failure is therefore loud in the log but never fails the morning --
+this script exits 0 with empty closes and the stats explaining why,
+unless its own inputs are unreadable (exit 2).
+
+Usage:
+    python3 sharp_history_pull.py --run-dir ~/workspace/daily-runs/2026-12-02
+    python3 sharp_history_pull.py --run-dir <dir> --verdicts verdicts.json \
+        --results results.json --out sharp_closing.json --limit 5 --dry-run
+"""
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sharp_closing as sharp
+import oracle_clv as oclv
+from call_counter import CallCounter
+from closing_odds import family_for_pick
+
+
+def load_scope(verdicts, results):
+    """Return the in-scope fixtures: 1X2 SELECTION verdicts with a final
+    score in results. Each item: {eventId, home, away, kickoff_utc}.
+    `verdicts` is a list of verdict dicts; `results` is the results.json
+    doc (rows under "results" with event_id + home_goals)."""
+    settled = {}
+    rows = results.get("results") if isinstance(results, dict) else results
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        if r.get("home_goals") is None or r.get("away_goals") is None:
+            continue
+        settled[r.get("event_id") or r.get("eventId")] = r
+    scope = []
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        # Real verdicts carry market "1X2" and NO market_family key, so
+        # gating on market_family alone leaves the scope empty (E2
+        # F-E2-3). family_for_pick normalises both spellings to "1x2".
+        if (family_for_pick(v) or "").lower() != "1x2":
+            continue
+        if (v.get("verdict") or "") != "SELECTION":
+            continue
+        eid = v.get("eventId")
+        if eid not in settled:
+            continue
+        ko = oclv.parse_utc(v.get("kickoff_wat"))
+        if ko is None:
+            continue
+        scope.append({"eventId": eid, "home": v.get("home"),
+                      "away": v.get("away"), "kickoff_utc": ko})
+    return scope
+
+
+def load_capture_map(run_dir):
+    """{eventId: fixtureId} from <run-dir>/oddspapi_fixture_ids.json.
+
+    Written pre-match by capture_fixture_ids.py (one /v4/fixtures call
+    per run). Absent/unreadable file -> {} (the caller falls back to
+    discovery). Entries with fixtureId None (capture found no match)
+    are dropped: re-discovering them would re-spend a quota call to
+    re-learn the same answer.
+    """
+    if not run_dir:
+        return {}
+    path = os.path.join(run_dir, "oddspapi_fixture_ids.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    mapping = doc.get("mapping") if isinstance(doc, dict) else None
+    out = {}
+    for eid, rec in (mapping or {}).items():
+        if isinstance(rec, dict) and rec.get("fixtureId"):
+            out[eid] = rec["fixtureId"]
+    return out
+
+
+def _recordable_event_id(event_id):
+    """event_id for the call log, or None when it is not a well-formed
+    sr:match:<digits> id (the counter refuses anything else; a bad id
+    must not break the pull -- the call is still counted)."""
+    if (isinstance(event_id, str) and event_id.startswith("sr:match:")
+            and event_id[len("sr:match:"):].isdigit()):
+        return event_id
+    return None
+
+
+def _recordable_fixture_id(fixture_id):
+    """fixture_id for the call log, or None when it is not a well-formed
+    id<digits> id (same reasoning as _recordable_event_id)."""
+    if (isinstance(fixture_id, str) and fixture_id.startswith("id")
+            and fixture_id[2:].isdigit()):
+        return fixture_id
+    return None
+
+
+def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
+                       sleep=None, run_dir=None, counter=None):
+    """Pull the sharp history close for each fixture in `scope`.
+
+    `fetch` (default fetch_via_helper) resolves the discovery URL;
+    `open_stream` (default open_stream_via_helper) resolves the history
+    URLs. `sleep` (default time.sleep) paces history calls at 1 per
+    HISTORY_RATE_LIMIT_SECONDS. `run_dir` locates the pre-match capture
+    map (<run-dir>/oddspapi_fixture_ids.json); when it exists, the
+    captured fixtureId per eventId is used and NO discovery call is
+    made. `counter` is an optional CallCounter: every history pull is
+    guarded by it -- check_before_quota_call raises QuotaExceededError
+    / QuotaBaselineUnknownError when the quota is used up or the
+    baseline is unknown, and the raise propagates, never
+    caught-and-continued -- and recorded on it (kind "history",
+    quota_cost 0). The fallback discovery call is recorded the same
+    way (kind "discovery", cost 1, via sharp.record_discovery_call).
+    Returns (closes, stats): closes is {eventId: sharp_close}; stats
+    counts discovered/matched/pulled/unmatched/no_close plus with_close
+    and pct_1x2_with_close (share of in-scope 1X2 fixtures with a
+    close) plus the failure reason when discovery fails.
+    """
+    config = sharp.production_sharp_config()
+    if not config:
+        return {}, {"discovery": "failed",
+                    "reason": "sharp tier inert (helper missing)",
+                    "scoped": len(scope), "discovered": 0, "matched": 0,
+                    "pulled": 0, "unmatched": 0, "no_close": 0,
+                    "with_close": 0, "pct_1x2_with_close": None}
+    fetch = fetch or sharp.fetch_via_helper
+    open_stream = open_stream or sharp.open_stream_via_helper
+    sleep = sleep if sleep is not None else time.sleep
+    stats = {"discovery": "ok", "reason": "", "scoped": len(scope),
+             "discovered": 0, "matched": 0, "pulled": 0, "unmatched": 0,
+             "no_close": 0, "with_close": 0, "pct_1x2_with_close": None}
+    capture_map = load_capture_map(run_dir)
+    doc = None
+    if capture_map:
+        stats["discovery"] = "capture_map"
+        stats["discovered"] = len(capture_map)
+    else:
+        day = datetime.fromisoformat(date_iso).date()
+        from_d = (day - timedelta(days=1)).isoformat()
+        to_d = (day + timedelta(days=1)).isoformat()
+        doc = fetch(sharp.oddspapi_fixtures_url(from_d, to_d))
+        sharp.record_discovery_call(counter, doc is not None)
+        if doc is None:
+            stats["discovery"] = "failed"
+            stats["reason"] = "fixture discovery returned nothing"
+            return {}, stats
+        items = doc if isinstance(doc, list) else (
+            doc.get("fixtures") or doc.get("data") or [])
+        stats["discovered"] = len(items) if isinstance(items, list) else 0
+    closes = {}
+    first = True
+    for fx in scope:
+        if capture_map:
+            fid = capture_map.get(fx["eventId"])
+        else:
+            fid = sharp.parse_oddspapi_fixtures(doc, fx["home"], fx["away"],
+                                                fx["kickoff_utc"])
+        if fid is None:
+            stats["unmatched"] += 1
+            continue
+        stats["matched"] += 1
+        if not first:
+            sleep(sharp.HISTORY_RATE_LIMIT_SECONDS)
+        first = False
+        if counter is not None:
+            # Quota guard: history is quota-free but REFUSED once the
+            # monthly quota is used up (OddsPapi FAQ). The raise
+            # propagates -- a refused pull is never caught-and-continued.
+            counter.check_before_quota_call(
+                "oddspapi", "/v4/historical-odds", quota_cost=0)
+        close = sharp.fetch_sharp_history(config, fid, fx["kickoff_utc"],
+                                          open_stream=open_stream)
+        if counter is not None:
+            counter.record(
+                "oddspapi", "/v4/historical-odds", kind="history",
+                quota_cost=0,
+                event_id=_recordable_event_id(fx["eventId"]),
+                fixture_id=_recordable_fixture_id(fid),
+                status="ok" if close is not None else "failed")
+        if close is None:
+            stats["no_close"] += 1
+            continue
+        closes[fx["eventId"]] = close
+        stats["pulled"] += 1
+    stats["with_close"] = len(closes)
+    stats["pct_1x2_with_close"] = (
+        round(len(closes) / len(scope), 4) if scope else None)
+    return closes, stats
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(
+        description="Pull Pinnacle history closes for a run folder's "
+                    "settled 1X2 fixtures (OddsPapi, quota-free).")
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--date", default=None,
+                    help="board date YYYY-MM-DD (default: run-dir name)")
+    ap.add_argument("--verdicts", default=None)
+    ap.add_argument("--results", default=None)
+    ap.add_argument("--out", default=None,
+                    help="sharp_closing.json path (default <run-dir>/sharp_closing.json)")
+    ap.add_argument("--limit", type=int, default=None,
+                    help="pull at most N fixtures (smoke tests)")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="list the scope without calling anything")
+    args = ap.parse_args(argv)
+    date_iso = args.date or os.path.basename(
+        os.path.normpath(args.run_dir))
+    verdicts_p = args.verdicts or os.path.join(args.run_dir, "verdicts.json")
+    results_p = args.results or os.path.join(args.run_dir, "results.json")
+    out_p = args.out or os.path.join(args.run_dir, "sharp_closing.json")
+    try:
+        with open(verdicts_p) as f:
+            verdicts = json.load(f)
+        with open(results_p) as f:
+            results = json.load(f)
+    except (OSError, ValueError) as exc:
+        print("sharp_history_pull: cannot read inputs: %s: %s"
+              % (type(exc).__name__, exc), file=sys.stderr)
+        return 2
+    if isinstance(verdicts, dict):
+        verdicts = verdicts.get("verdicts") or []
+    scope = load_scope(verdicts, results)
+    if args.limit is not None:
+        scope = scope[:args.limit]
+    print("sharp_history_pull: %d in-scope settled 1X2 fixtures for %s"
+          % (len(scope), date_iso))
+    if args.dry_run or not scope:
+        return 0
+    counter = CallCounter(date_iso, run_dir=args.run_dir)
+    closes, stats = pull_sharp_history(scope, date_iso,
+                                       run_dir=args.run_dir,
+                                       counter=counter)
+    print("sharp_history_pull: discovery=%s discovered=%d matched=%d "
+          "pulled=%d unmatched=%d no_close=%d with_close=%d "
+          "pct_1x2_with_close=%s %s"
+          % (stats["discovery"], stats["discovered"], stats["matched"],
+             stats["pulled"], stats["unmatched"], stats["no_close"],
+             stats["with_close"], stats["pct_1x2_with_close"],
+             stats["reason"]))
+    with open(out_p, "w") as f:
+        json.dump(closes, f, indent=1)
+    stats_p = os.path.join(os.path.dirname(out_p),
+                           "sharp_closing_stats.json")
+    with open(stats_p, "w") as f:
+        json.dump({"date": date_iso, "stats": stats}, f, indent=1)
+    print("sharp_history_pull: wrote %s (%d closes) and %s"
+          % (out_p, len(closes), stats_p))
+    try:
+        counter.write_call_log()
+    except Exception as exc:
+        # Counting must never fail the pull: the closes are written.
+        print("sharp_history_pull: could not write call log (%s: %s)"
+              % (type(exc).__name__, exc), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

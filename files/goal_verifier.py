@@ -1,0 +1,1965 @@
+#!/usr/bin/env python3
+"""goal_verifier.py — Goal Verifier (NE5): the merged verifier (C1),
+renamed and live on ALL legs.
+
+Canonical entry module for the Goal Verifier. It re-exports the merged
+verifier (goat_verifier.py — filename kept so existing imports keep
+working) and adds the Goal Verifier driver: every verdict on the board
+is reviewed, not just the Top 10 / Top 40 slice, and every verdict gains
+a verdict["goal_verifier"] block with the two jobs Peter approved
+(2 Dec 2026 ~07:39 WAT):
+
+  1. Second-engine agreement — the story selector's pick for the fixture
+     (goal_verifier_story.get_story_pick) vs the engine pick: same
+     market, or a different market, and the calibrated-edge distance.
+  2. Evidence audit — audit_pick(verdict, enrichment) from
+     goal_verifier_evidence (NE4's real module, landed by the
+     integration): the pick recomputed from its own cited data.
+  3. Kaunitz S6 (INTEGRATION): a consensus-outlier finding from
+     evaluate_s6 (goat_verifier_p8) on MISMATCH legs is a third
+     clause-(A) trigger (GOAL_S6), live mode only.
+  4. D3 independence (Phase 1, approved 3 Dec 2026): the verifier's
+     independent check (verifier_independence.py — pi-style ratings
+     model + second feed + its own calibration map; disagreement
+     thresholds <3pp noise / >=5pp genuine / >10pp from the de-vigged
+     close outlier). Labels and audit flags ONLY: a hold escalates
+     KEEP to KEEP_LABELLED, never fires a swap, never removes a leg.
+     The independence audit rides on verdict["goal_verifier"]
+     ["independence"] and on swap/label records' evidence.
+
+Swap rule — "strongly disagrees", EXACT (do not reinterpret):
+  SWAP iff (A) the evidence audit rates the pick NOT_SUPPORTED (delta
+  >= 10 pts against, or missing/empty source, or an edge-sign-flipping
+  arithmetic error) OR the story engine picks a different market whose
+  calibrated win probability exceeds the engine pick's by > 2 pts OR
+  the Kaunitz S6 screen finds a consensus-outlier target (live mode
+  only); AND (B) the swap target passes deterministic checks (not
+  Under-direction, specifier present, rule-25 EV >= 0 where
+  applicable); AND (C) the swap target's calibrated win probability
+  ĉ exceeds the original pick's ĉ by > 2 pts. There is NO price/EV
+  condition on the target — the swap is pure win probability, whatever
+  the odds (NE32, Peter's decision 2 Dec 2026 ~17:58 WAT: no
+  odds-derived criterion may decide a selection).
+  If (A) holds but no target clears (B)+(C): KEEP_LABELLED with a
+  VERIFIER_FLAG (difference-log label record). Otherwise KEEP.
+  A leg is NEVER removed. After a SWAP the target pick is itself
+  evidence-audited (audit_swap_target on a target pseudo-verdict) and
+  the result is stored as goal_verifier.swap_target_audit — slip
+  eligibility is judged on the FINAL pick, so final_audit() returns
+  the swap-target audit on SWAP legs and the evidence audit otherwise.
+
+  C1 MISMATCH is NOT a swap trigger (coordinator rule, 2 Dec 2026):
+  the C1 gate's MISMATCH verdict is unstable across runs (23 of 40 legs
+  flipped verdict between the 2 Dec pass-2 report and a full-scope
+  re-verification; D10 110, D6 99, D7 91, D4 77, D5 53) — a leg swaps
+  ONLY on the two-question rule above. A C1 MISMATCH with a passing
+  evidence audit and no story alternative is KEEP_LABELLED at most,
+  never a swap; under the brief's rule it is KEEP (the audit is the
+  evidence authority, and with a 97.3% full-scope mismatch rate,
+  labelling every C1 mismatch would flood the log with an unstable
+  signal). The legs list still records the C1 verdict verbatim.
+
+Swap-record semantics (standardised with NE10): on a SWAP the
+verdict's own market/outcome/odds/specifier fields (and market_id) are
+the FINAL post-swap selection — what is booked and shown as the
+selection — and verdict["goal_verifier"]["swap"] holds the ORIGINAL
+pick {market, outcome, odds, specifier} plus the reason. The verdict
+fields are rewritten by _apply_repairs (merged verifier) when it builds
+the swapped board; the goal_verifier block records the original pick
+so the swap is reversible from the board alone.
+
+"Calibrated win probability" ĉ (NE32, the swap decision's quantity):
+the model probability minus the interim band-discount gap applied
+ONCE, minus 4 pts for corner picks, minus 5 pts for thin data
+(goat_scoring.confidence_from_raw — the single place the discounts
+are subtracted). For the selected market ĉ is the verdict's recorded
+confidence, thin-corrected (confidence − 5 when thin_data — the
+recorded confidence is the engine's claimed ĉ; recomputing from
+raw_prob would be wrong for DNB, whose raw_prob is the not-lose
+probability). For a swap target ĉ is recomputed from the candidate's
+re-derived probability and margin-removed implied probability. The
+swap rule compares ĉ, not edges: a target swaps iff its ĉ exceeds the
+selected market's ĉ by > 2 pts (ε). "Calibrated edge"
+((calibrated_probability * odds − 1) * 100) is retained as a DISPLAY
+field on the board and in the agreement evidence — it no longer
+decides any swap (NE32, Peter's decision 2 Dec 2026 ~17:58 WAT:
+no odds-derived criterion may decide a selection). This is a stated
+definition, not a fitted quantity.
+
+Difference-log extension (§7.1, additive — the existing schema check
+still passes): every swap/label record's evidence block gains a
+"goal_verifier" key carrying the two-question evidence
+{"agreement": {...}, "evidence_audit": {...}} (the same dicts stored on
+the verdict). No required field changes; the old schema still validates.
+
+Exit ladder (unchanged from the merged verifier): 0 = PASS /
+PASS_WITH_SWAPS / PASS_LABELLED (board may book); 1 = WITHHELD (do not
+book); 2 = usage / unreadable inputs (also WITHHELD). --blocking stays
+OFF by default (report-only) until Peter approves blocking.
+
+Cannot-derive cap (NE5 decision, documented): the merged verifier
+withholds when rederive_leg's UNVERIFIABLE share exceeds the params cap.
+The Goal Verifier counts only legs it could NOT JUDGE AT ALL — no
+re-derived probability AND the evidence audit UNVERIFIABLE. A leg the
+audit judges NOT_SUPPORTED (missing/empty source) IS judged: the cap is
+for verifier blindness, not board weakness, and withholding a board
+because 30 legs are unsupported would contradict the NE5 rule, whose
+designed response to an unsupported pick is KEEP_LABELLED. On the
+2 Dec board 30 legs lack goals data (no halves, no xG) — all 30 are
+audit-judged NOT_SUPPORTED, so the cap basis is 0 after the Goal Bounds
+"+" parse fix (3 legs); the summary still reports the raw
+cannot_derive_probability count (30) for transparency.
+
+Usage:
+  python3 goal_verifier.py --date 2026-12-02 --run-dir DIR \\
+      --verdicts verdicts.json --slips slips.json \\
+      --events events.json --enrichment enrichment_v2.json \\
+      [--story-verdicts story_verdicts.json] [--football-data DIR] \\
+      [--blocking] [--verifier-params verifier_params.json] \\
+      [--validator PATH] [--pool-weights pool_weights.json] \\
+      [--consensus consensus.json] [--out-dir DIR]
+      [--fixed-timestamp ISO] [--timeout SEC]
+  python3 goal_verifier.py --date 2026-12-02 --run-dir DIR --stage p3 \\
+      --booking booking.json --codes codes.json \\
+      --verified-slips swapped_slips.json [--verifier-params ...]
+
+Stdlib only (plus the C1 sibling modules, stdlib-only themselves).
+Read-only on inputs: the driver never writes to the run folder except
+for its own artifacts in --out-dir (default: the run folder itself),
+and never modifies the verdicts/slips files it was given — EXCEPT with
+--promote (B1), which after a PASSING run only backs up verdicts.json /
+slips.json and copies the swapped board over them (see
+promote_swapped_board). Without --promote the swapped board stays in
+its side files and no downstream consumer ever sees it.
+"""
+
+import copy
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+# The merged verifier, re-exported: goal_verifier.py is the canonical
+# entry module; goat_verifier.py keeps its filename so every existing
+# import (tests, verifier_agent, the fix loop) keeps working.
+import goat_verifier as _merged  # noqa: E402
+from goat_verifier import (  # noqa: E402
+    _apply_repairs,
+    _emit_withheld,
+    _revert_swaps,
+    _s6_verdict_block,
+    _unbindable_legs,
+    _withheld_result,
+    atomic_write_json,
+    board_hash,
+    event_list,
+    load_json_strict,
+    load_params,
+    run_p1,
+    run_p3,
+    slip_legs_by_name,
+    verdict_list,
+)
+from goat_verifier_market_model import ev_at_p, p_mm_for_market  # noqa: E402
+from goat_verifier_poolweight import load_pool_weights  # noqa: E402
+from goat_verifier_rederive import (  # noqa: E402
+    devig_1x2,
+    find_1x2,
+    infer_family,
+    is_under_direction,
+    league_corner_mean,
+    league_half_means,
+    rederive_leg,
+)
+from goat_verifier_swap import (  # noqa: E402
+    _delta_block,
+    _original_block,
+    evaluate_candidates,
+    make_swap_record,
+    validate_log,
+    write_swap_log_atomic,
+)
+from goal_verifier_evidence import audit_pick  # noqa: E402
+import goat_scoring as gs  # noqa: E402  (NE32: ĉ via confidence_from_raw)
+from goal_verifier_story import (  # noqa: E402
+    canonical_key,
+    get_story_pick,
+    picks_agree,
+)
+
+# D3 (Phase 1, approved 3 Dec 2026): verifier independence. Guarded
+# import — verifier_independence.py is stdlib-only and dependency-free,
+# so this cannot fail in the integrated tree; if it is ever absent the
+# independence check degrades to "not_available" and the swap rule
+# (NE32) runs exactly as before.
+try:
+    from verifier_independence import independence_audit as _independence_audit
+    from verifier_independence import LABEL_GENUINE as _IND_LABEL_GENUINE
+    from verifier_independence import LABEL_OUTLIER as _IND_LABEL_OUTLIER
+except Exception:  # noqa: BLE001 — independence is labels-only, never blocking
+    _independence_audit = None
+    _IND_LABEL_GENUINE = "GENUINE_DISAGREEMENT"
+    _IND_LABEL_OUTLIER = "OUTLIER"
+
+__all__ = [name for name in dir(_merged) if not name.startswith("_")]
+__all__ += ["VERIFIER_NAME", "VERIFIER_VERSION", "GOAL_VERIFIER_VERSION",
+            "calibrated_edge", "engine_calibrated_edge", "build_agreement",
+            "chat_for_selected", "chat_for_candidate",
+            "target_passes_checks", "decide_goal_action",
+            "build_swap_target_pseudo_verdict", "audit_swap_target",
+            "final_audit", "promote_swapped_board", "run_goal_verifier",
+            "main", "build_independence_audit"]
+
+WAT = ZoneInfo("Africa/Lagos")
+VERIFIER_NAME = "Goal Verifier"
+VERIFIER_VERSION = "goal-verifier 1.0.0"
+GOAL_VERIFIER_VERSION = VERIFIER_VERSION  # alias: the version string the
+# verdict file carries. goat_verifier.VERIFIER_VERSION ("goat-verifier
+# 1.1.0") is intentionally NOT changed — test_p8.py pins it.
+
+# Swap-rule constants.
+# NE32 (2 Dec 2026, Peter: drop the price check — pure win
+# probability): SWAP_MIN_CAL_EDGE_GAIN_PTS = 5.0 (clauses (A-story)
+# and (C)) is REMOVED. The swap rule is now a calibrated-win-
+# probability comparison: SWAP_MIN_CHAT_GAIN_PTS = 2.0 (ε).
+SWAP_MIN_CHAT_GAIN_PTS = 2.0  # clauses (A-story) and (C): ĉ-gain > ε
+# NE31 (2 Dec 2026, Peter: remove ALL odds bounds + the 65% bar):
+# SWAP_MIN_ODDS = 1.25 (clause (B), the F-191 floor) and
+# SWAP_MIN_RAW_PROB = 0.65 (clause (B), rule-19 floor) are REMOVED
+# ENTIRELY. Clause (B) is now: not Under-direction, specifier present,
+# rule-25 EV >= 0 where applicable. No odds floor, no probability bar.
+SWAP_TRIGGER_AUDIT = "GOAL_AUDIT"
+SWAP_TRIGGER_STORY = "GOAL_STORY"
+SWAP_TRIGGER_BOTH = "GOAL_BOTH"
+SWAP_TRIGGER_S6 = "GOAL_S6"  # INTEGRATION: Kaunitz S6 consensus-outlier finding
+LABEL_VERIFIER_FLAG = "VERIFIER_FLAG"
+
+# Families whose specifier carries a line and must be non-empty (clause B).
+_LINE_FAMILIES = ("totals", "asian_totals", "team_totals", "asian_handicap",
+                  "corners", "halves", "cards_shots_fouls_offsides",
+                  "goal_bounds")
+
+
+def _now_iso(fixed=None):
+    if fixed:
+        return fixed
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _now_wat(fixed=None):
+    """D7 clock (NE21, 2 Dec 2026): when --fixed-timestamp was passed
+    explicitly, D7 evaluates live-bindability against that frozen
+    instant instead of the wall clock, so a run is reproducible at
+    any time of day. When no fixed timestamp was passed this is
+    exactly datetime.now(WAT) — production behaviour unchanged.
+    An unparseable fixed value falls back to the wall clock (the
+    timestamp string itself is still recorded verbatim in the
+    verdict file, as before)."""
+    if fixed:
+        try:
+            parsed = datetime.fromisoformat(str(fixed).replace("Z", "+00:00"))
+        except ValueError:
+            return datetime.now(WAT)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=WAT)
+        return parsed.astimezone(WAT)
+    return datetime.now(WAT)
+
+
+def _today_wat():
+    return datetime.now(WAT).strftime("%Y-%m-%d")
+
+
+def _num(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Calibrated edge
+# ---------------------------------------------------------------------------
+
+def calibrated_edge(probability, odds):
+    """Edge in points at a calibrated probability: (p * odds - 1) * 100."""
+    if probability is None or odds is None:
+        return None
+    return (probability * odds - 1.0) * 100
+
+
+def engine_calibrated_edge(verdict):
+    """The engine pick's calibrated edge: confidence is the
+    band-discounted calibrated probability, so (confidence/100 * odds
+    - 1) * 100. None when confidence or odds are missing.
+    NE32: retained as a DISPLAY/diagnostic quantity — it no longer
+    decides any swap (the swap rule compares ĉ, not edges)."""
+    confidence = _num((verdict or {}).get("confidence"))
+    odds = _num((verdict or {}).get("odds"))
+    if confidence is None or odds is None:
+        return None
+    return calibrated_edge(confidence / 100.0, odds)
+
+
+# ---------------------------------------------------------------------------
+# Calibrated win probability ĉ (NE32) — the swap decision's quantity
+# ---------------------------------------------------------------------------
+
+def chat_for_selected(verdict):
+    """The selected market's calibrated win probability ĉ (NE32).
+
+    The verdict's recorded confidence IS the engine's claimed ĉ — it
+    is what the board prints and the evidence audit checks. The
+    thin −5 is applied here because the 2 Dec board's recorded
+    confidence predates NE28 F4 and omits it on thin legs (on the
+    regen board 46 of 47 legs whose recorded confidence diverges from
+    confidence_from_raw differ by exactly +5.0, all thin). Recomputing
+    from raw_prob would be wrong for DNB: verdict raw_prob is the
+    not-lose probability (Liverpool DNB sr:match:72221448: raw 69.5,
+    confidence 76.0, push-adjusted win prob 85.3 — a recompute gives
+    57.5). None when confidence is missing."""
+    confidence = _num((verdict or {}).get("confidence"))
+    if confidence is None:
+        return None
+    if (verdict or {}).get("thin_data"):
+        return round(confidence - 5.0, 1)
+    return round(confidence, 1)
+
+
+def chat_for_candidate(candidate, verdict, event=None):
+    """A swap target's calibrated win probability ĉ (NE32), or None
+    when it cannot be computed from the record (fail closed).
+
+    ĉ = confidence_from_raw(probability×100, implied_pct, corner,
+    thin=verdict thin_data): band gap once, −4 corners, −5 thin.
+    implied_pct is the candidate's margin-removed implied_prob when
+    present (evaluate_candidates targets always carry it); else one
+    derivation attempt from the live inventory (the story candidate
+    is stamped with it by _story_pick_as_candidate, so this path is
+    a fallback only). A candidate with no probability or no implied
+    probability has no ĉ and can never clear clause (C)."""
+    prob = _num((candidate or {}).get("probability"))
+    if prob is None:
+        return None
+    implied = _num((candidate or {}).get("implied_prob"))
+    if implied is None and event is not None:
+        try:
+            from goat_verifier_rederive import _bind_by_name
+            family = ((candidate or {}).get("family") or infer_family(
+                (candidate or {}).get("market") or "",
+                (candidate or {}).get("outcome") or ""))
+            bound = _bind_by_name(event, family, (candidate or {}).get("market"),
+                                  (candidate or {}).get("outcome"),
+                                  (candidate or {}).get("specifier"))
+            if bound is not None:
+                frac = gs.margin_removed_implied_for_market(
+                    bound, (candidate or {}).get("outcome"))
+                if frac is not None:
+                    implied = frac * 100.0
+        except Exception:  # noqa: BLE001 — fail closed, no ĉ
+            implied = None
+    if implied is None:
+        return None
+    family = ((candidate or {}).get("family") or infer_family(
+        (candidate or {}).get("market") or "",
+        (candidate or {}).get("outcome") or ""))
+    corner = family == "corners"
+    thin = bool((verdict or {}).get("thin_data"))
+    return round(gs.confidence_from_raw(prob * 100.0, implied,
+                                        corner=corner, thin=thin), 1)
+
+
+def _story_pick_chat(story_pick, verdict, event=None):
+    """The story pick's ĉ (NE32), or None when it cannot be computed.
+
+    The story pick carries final_p (its probability) and, in tests /
+    adapter-supplied records, its own implied_prob. Otherwise the
+    implied probability is derived from the live inventory via the
+    bound candidate form (_story_pick_as_candidate stamps it). A
+    story pick with no probability or no implied probability has no
+    computable ĉ — (A-story) cannot fire (fail closed)."""
+    if story_pick is None:
+        return None
+    final_p = _num(story_pick.get("final_p"))
+    if final_p is None:
+        return None
+    implied = _num(story_pick.get("implied_prob"))
+    if implied is None:
+        cand = _story_pick_as_candidate(story_pick, event)
+        if cand is not None:
+            implied = _num(cand.get("implied_prob"))
+    if implied is None:
+        return None
+    family = infer_family(story_pick.get("market") or "",
+                          story_pick.get("outcome") or "")
+    return round(gs.confidence_from_raw(
+        final_p * 100.0, implied, corner=(family == "corners"),
+        thin=bool((verdict or {}).get("thin_data"))), 1)
+
+
+# ---------------------------------------------------------------------------
+# Agreement half (job 1)
+# ---------------------------------------------------------------------------
+
+def build_agreement(verdict, story_pick):
+    """The agreement dict for one verdict.
+
+    story_pick: the normalized story pick from get_story_pick (or None).
+    agree is True only when the story engine picks the SAME market
+    (canonical keys equal). distance_pts is the calibrated-edge distance
+    (story edge minus engine edge, points) — a DIAGNOSTIC only since
+    NE32: the swap rule compares ĉ, not edges (see chat_for_selected /
+    chat_for_candidate and decide_goal_action).
+    """
+    engine_edge = engine_calibrated_edge(verdict)
+    if story_pick is None:
+        return {
+            "story_pick": None,
+            "agree": False,
+            "distance_pts": None,
+            "evidence": "story selector made no pick for this fixture "
+                        "(no-bet / no story data) — no second engine to "
+                        "agree or disagree with",
+        }
+    story_block = {"market": story_pick["market"],
+                   "outcome": story_pick["outcome"],
+                   "odds": story_pick["odds"],
+                   "specifier": story_pick["specifier"]}
+    agree, unmapped = picks_agree(verdict, story_pick)
+    story_edge = story_pick.get("edge_pts")
+    distance = None
+    if story_edge is not None and engine_edge is not None:
+        distance = round(story_edge - engine_edge, 1)
+    bits = []
+    bits.append("story pick %s %s @%s (edge %s pts)" % (
+        story_pick["market"], story_pick["outcome"], story_pick["odds"],
+        ("%+.1f" % story_edge) if story_edge is not None else "n/a"))
+    bits.append("engine edge %s pts" % (
+        "%+.1f" % engine_edge) if engine_edge is not None else "n/a")
+    if distance is not None:
+        bits.append("edge distance %+.1f pts" % distance)
+    bits.append("same market" if agree else "different market")
+    if unmapped:
+        bits.append("unmapped story market — compared on raw spellings")
+    return {"story_pick": story_block,
+            "agree": bool(agree),
+            "distance_pts": distance,
+            "evidence": "; ".join(bits)}
+
+
+# ---------------------------------------------------------------------------
+# Clause (B): deterministic checks on a swap target
+# ---------------------------------------------------------------------------
+
+def _rule25_ev(target, event):
+    """The rule-25 EV edge (points) for a DNB/DC target, from the live
+    1X2 — the same quantity P1's R25 recomputes from the verdict's
+    p_win/p_draw. Returns None when the target is not DNB/DC or the EV
+    cannot be computed (no event / no 1X2 / unknown outcome)."""
+    family = target.get("family") or infer_family(
+        target.get("market") or "", target.get("outcome") or "")
+    if family not in ("draw_no_bet", "double_chance"):
+        return None
+    if event is None:
+        return None
+    probs = devig_1x2(find_1x2(event) or {})
+    if probs is None:
+        return None
+    odds = _num(target.get("odds"))
+    if odds is None:
+        return None
+    outcome = str(target.get("outcome") or "")
+    p_draw = probs["Draw"]
+    if family == "draw_no_bet":
+        # Only the standard "Draw No Bet" market refunds on the draw.
+        # "Home No Bet" / "Away No Bet" refund on the NAMED team
+        # instead (outcomes {Draw, Away} / {Home, Draw}) — the standard
+        # DNB EV formula does not apply to them, and neither does P1's
+        # R25 (which applies the standard formula with the verdict's
+        # p_win). Their EV is unverifiable here, so they fail closed.
+        # (The story engine names the same market "DNB" — that IS the
+        # standard market and stays verifiable.)
+        market = str(target.get("market") or "")
+        if market != "DNB" and "Draw No Bet" not in market:
+            return None
+        side = "Home" if outcome in ("Home", "1") else "Away"
+        p_win = probs[side]
+        fair = (1.0 - p_draw) / p_win
+        return p_win * (odds - fair) * 100
+    if outcome in ("Home or Away", "12", "1 or 2"):
+        p_event = 1.0 - p_draw
+    elif outcome in ("Home or Draw", "1X", "1 or X"):
+        p_event = probs["Home"] + p_draw
+    elif outcome in ("Draw or Away", "X2", "X or 2"):
+        p_event = p_draw + probs["Away"]
+    else:
+        return None
+    if not (0.0 < p_event < 1.0):
+        return None
+    return p_event * (odds - 1.0 / p_event) * 100
+
+
+def _rule25_ev_ok(target, event):
+    """Rule-25 EV >= 0 for a DNB/DC target, from the live 1X2.
+
+    Returns (ok, reason). Fails closed: without the event or the 1X2
+    the EV cannot be verified, so the target does not clear (B)."""
+    family = target.get("family") or infer_family(
+        target.get("market") or "", target.get("outcome") or "")
+    if family not in ("draw_no_bet", "double_chance"):
+        return True, "rule 25 does not apply (not DNB/DC)"
+    ev = _rule25_ev(target, event)
+    if ev is None:
+        return False, "rule-25 EV unverifiable (no live event/1X2 or unknown outcome %r)" % str(target.get("outcome") or "")
+    if ev >= 0:
+        return True, "rule-25 EV %+.1f pts >= 0" % ev
+    return False, "rule-25 EV %+.1f pts < 0" % ev
+
+
+# NE31: _pivot_valid() is deleted with the clause-(B) 65% bar it
+# served (it was used only by the removed (B5) check below).
+
+
+def _specifier_present(target):
+    """Clause (B) specifier check: the specifier field exists; line
+    families additionally need a non-empty, parseable line."""
+    if target.get("specifier") is None:
+        return False, "specifier missing"
+    spec = str(target.get("specifier") or "")
+    family = target.get("family") or infer_family(
+        target.get("market") or "", target.get("outcome") or "")
+    if family in _LINE_FAMILIES:
+        if not spec:
+            return False, "specifier missing (line market needs one)"
+        from goat_verifier_rederive import parse_line
+        if parse_line(spec) is None and parse_line(target.get("outcome") or "") is None:
+            return False, "specifier %r carries no parseable line" % spec
+    return True, "specifier present"
+
+
+def target_passes_checks(target, event, verdict=None):
+    """Clause (B) on one swap target. Returns (ok, [reasons]).
+
+    (B1) not Under-direction; (B2) specifier present; (B3) rule-25 EV
+    >= 0 where applicable. NE31: the old (B2) odds floor (1.25) and
+    the old (B5) raw_prob >= 65% / pivot-valid check are removed
+    entirely; the checks are renumbered. A target with no price at
+    all is still malformed and fails the check below.
+    """
+    reasons = []
+    family = target.get("family") or infer_family(
+        target.get("market") or "", target.get("outcome") or "")
+    market = target.get("market") or ""
+    outcome = target.get("outcome") or ""
+    if is_under_direction(family, market, outcome):
+        reasons.append("Under-direction target (rule 17)")
+    # A DNB/DC target on a HALF market cannot be R25-verified: P1's
+    # R25 recomputes the EV edge from the verdict's match-level
+    # p_win/p_draw, so a half-based edge always misses its ±1.5pt
+    # tolerance and the swap is reverted. Such a target does not clear
+    # (B) — the leg keeps its original pick (labelled) instead.
+    if family in ("draw_no_bet", "double_chance") and (
+            "1st Half" in market or "2nd Half" in market
+            or market.startswith("H1 ") or market.startswith("H2 ")):
+        reasons.append("half DNB/DC target is not R25-verifiable "
+                       "(P1 uses the match 1X2)")
+    # NE31: the F-191 odds floor is gone. Only a missing price fails.
+    odds = _num(target.get("odds"))
+    if odds is None:
+        reasons.append("odds missing (no price on the target)")
+    ok_spec, why_spec = _specifier_present(target)
+    if not ok_spec:
+        reasons.append(why_spec)
+    ok_ev, why_ev = _rule25_ev_ok(target, event)
+    if not ok_ev:
+        reasons.append(why_ev)
+    return (not reasons), reasons
+
+
+def _swap_write_edge(target, event):
+    """The edge written to raw_edge/value_edge for a swapped verdict.
+
+    For DNB/DC targets the board's convention (enforced by P1's R25,
+    ±1.5 pts) is the rule-25 EV edge from the live 1X2 — NOT the
+    candidate's calibrated-points edge, which differs from the EV edge
+    (no draw-refund term; re-derived vs live probabilities) and fails
+    R25, reverting the swap. For every other family the candidate's
+    calibrated edge is written unchanged. Returns None when the edge
+    cannot be determined (the caller then keeps the candidate's edge).
+    The decision (clause C) uses ĉ, not the edge — the written board
+    edge is a display field (NE32); only the written edge changes."""
+    family = target.get("family") or infer_family(
+        target.get("market") or "", target.get("outcome") or "")
+    if family not in ("draw_no_bet", "double_chance"):
+        return _num(target.get("edge"))
+    ev = _rule25_ev(target, event)
+    if ev is None:
+        return _num(target.get("edge"))
+    return round(ev, 1)
+
+
+# ---------------------------------------------------------------------------
+# The swap decision (pure function — unit-testable without files)
+# ---------------------------------------------------------------------------
+
+def _same_target(a, b):
+    """True when two candidate dicts name the same market line."""
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    return (str(a.get("market_id") or "") == str(b.get("market_id") or "")
+            and str(a.get("specifier") or "") == str(b.get("specifier") or "")
+            and str(a.get("outcome") or "") == str(b.get("outcome") or ""))
+
+
+def build_swap_target_pseudo_verdict(verdict, target):
+    """A verdict-shaped dict for the SWAP target, for the target re-audit.
+
+    INTEGRATION (coordinator follow-up 2 Dec 2026): slip eligibility is
+    judged on the FINAL pick, so a swapped leg needs an evidence audit
+    of the TARGET, not only of the engine pick it replaces. The
+    pseudo-verdict inherits everything fixture-level from the engine
+    verdict (rationale lambdas, evaluated_families reasons,
+    score_breakdown, p_win/p_draw, home/away, eventId) and takes the
+    target's market/outcome/odds/specifier, its re-derived probability
+    as raw_prob (target["probability"] is a fraction), its confidence,
+    and its margin-removed implied probability when the candidate
+    carries one (else raw 100/odds — the audit flags a non-margin-
+    removed implied informationally, it does not fail on it). The
+    pivot fields are cleared: the target is not a pivot record.
+    """
+    pseudo = dict(verdict or {})
+    prob = _num((target or {}).get("probability"))
+    # NE32: the pseudo-verdict's confidence is the target's ĉ (carried
+    # on the target by decide_goal_action as "chat") — the claim the
+    # swap decision used. The candidate's raw confidence lacks the
+    # thin −5, so using it would make the audit flag
+    # THIN_DISCOUNT_INCONSISTENT (WEAKLY-forcing) on every thin-fixture
+    # target and the M1 gate would block every thin-fixture swap. A
+    # target built without a ĉ (direct callers, old records) falls back
+    # to the candidate's confidence, as before.
+    target_chat = _num((target or {}).get("chat"))
+    # NE28 (F1): the score_breakdown is NOT inherited — it describes
+    # the ORIGINAL market's score (its edge/confidence components),
+    # not the target's. Auditing the target against the original's
+    # breakdown fires SCORE_CONF_MISMATCH / SCORE_EDGE_MISMATCH on
+    # every genuine swap, capping the target audit at
+    # WEAKLY_SUPPORTED — which would make the F1 gate (SUPPORTED
+    # required to ship) a de-facto swap ban. The target has no board
+    # score breakdown; the audit judges it on its probability, its
+    # confidence formula, and its edges, which the candidate carries.
+    pseudo["score_breakdown"] = {}
+    pseudo.update({
+        "market": target.get("market"),
+        "outcome": target.get("outcome"),
+        "odds": target.get("odds"),
+        "specifier": target.get("specifier") or "",
+        "market_id": target.get("market_id") or verdict.get("market_id"),
+        "market_family": (target.get("family")
+                          or infer_family(target.get("market") or "",
+                                          target.get("outcome") or "")),
+        "raw_prob": (round(prob * 100, 1) if prob is not None else None),
+        "confidence": (target_chat if target_chat is not None
+                       else target.get("confidence")),
+        "raw_edge": target.get("edge"),
+        "value_edge": target.get("edge"),
+        "implied_prob": (target.get("implied_prob")
+                         if target.get("implied_prob") is not None
+                         else (round(100.0 / float(target["odds"]), 1)
+                              if _num(target.get("odds")) else None)),
+        "pivoted": False,
+        "original_under_market": None,
+        "goal_verifier_pseudo_target": True,
+    })
+    return pseudo
+
+
+def _swap_target_gate_blocks(swap_target_audit):
+    """NE28 (F1): the M1 gate predicate. A swap ships only when its
+    target audit returns SUPPORTED. Anything else — NOT_SUPPORTED,
+    WEAKLY_SUPPORTED, UNVERIFIABLE, or a missing/non-dict audit —
+    blocks the swap: the leg reverts to KEEP_LABELLED with its
+    original pick, flagged. A swap target whose probability was never
+    verified must never ship as a SELECTION (the 2 Dec GG/NG 2+ swaps
+    shipped on a fabricated 94.8% because UNVERIFIABLE targets were
+    allowed through).
+    """
+    if not isinstance(swap_target_audit, dict):
+        return True
+    return swap_target_audit.get("verdict") != "SUPPORTED"
+
+
+def audit_swap_target(verdict, target, enrichment):
+    """Evidence-audit the SWAP target (NE4's real audit_pick).
+
+    Returns the audit dict for the target pick. Never raises: on any
+    failure it returns an UNVERIFIABLE audit naming the error, so a
+    target that cannot be audited ships as unaudited, never as
+    silently supported — and never crashes the driver.
+    """
+    try:
+        pseudo = build_swap_target_pseudo_verdict(verdict, target)
+        return audit_pick(pseudo, enrichment)
+    except Exception as exc:  # noqa: BLE001 — fail-closed audit
+        return {"recomputed_prob": None, "delta_pts": None,
+                "verdict": "UNVERIFIABLE",
+                "flags": ["TARGET_AUDIT_ERROR"],
+                "evidence": ("swap-target audit could not run (%s: %s)"
+                             % (type(exc).__name__, exc))}
+
+
+def final_audit(verdict):
+    """The audit that judges the FINAL (board) pick of one verdict.
+
+    SWAP legs: the swap-target audit (goal_verifier.swap_target_audit)
+    — the engine pick's audit judges a pick that no longer ships.
+    KEEP / KEEP_LABELLED / no-bet legs: the evidence audit. Slip
+    builders judge supported-only eligibility on this function, never
+    on evidence_audit alone.
+    """
+    gv = (verdict or {}).get("goal_verifier") or {}
+    if gv.get("action") == "SWAP" and isinstance(
+            gv.get("swap_target_audit"), dict):
+        return gv["swap_target_audit"]
+    return gv.get("evidence_audit")
+
+
+def build_independence_audit(verdict):
+    """D3: the verifier's INDEPENDENT check for one verdict (labels
+    only — never a removal, never a swap trigger).
+
+    Reads verdict["verifier_independence"] — the payload produced
+    upstream by whoever computes the verifier's independent
+    probabilities (pi-style ratings model + second feed; see
+    verifier_independence.independence_audit for the payload schema).
+    When the payload is absent the check is "not_available": the
+    independence audit is a label the pipeline has not (yet)
+    supplied, not evidence against the pick. Never raises.
+    """
+    payload = (verdict or {}).get("verifier_independence")
+    if _independence_audit is None:
+        return {"version": None, "status": "not_available",
+                "label": None, "sweep": None, "as_of": None,
+                "calibration_band": None, "second_feed": None,
+                "hold": False, "flags": ["INDEPENDENCE_MODULE_MISSING"],
+                "evidence": "verifier_independence module unavailable — "
+                            "independent check did not run"}
+    try:
+        return _independence_audit(payload)
+    except Exception as exc:  # noqa: BLE001 — labels-only, fail soft
+        return {"version": None, "status": "not_available",
+                "label": None, "sweep": None, "as_of": None,
+                "calibration_band": None, "second_feed": None,
+                "hold": False, "flags": ["INDEPENDENCE_AUDIT_ERROR"],
+                "evidence": ("independence audit could not run (%s: %s) — "
+                             "flagged, not crashed"
+                             % (type(exc).__name__, exc))}
+
+
+def _independence_suffix(independence):
+    """Short reason suffix recording a D3 independence hold, or "".
+
+    Labels only: the suffix names the flag; it never changes which
+    action was chosen (the caller decides that)."""
+    if not isinstance(independence, dict) or not independence.get("hold"):
+        return ""
+    ind = independence.get("label") or {}
+    bits = []
+    if ind.get("label"):
+        bits.append("independence %s" % ind["label"])
+    if ind.get("delta_pp") is not None:
+        bits.append("Δp %s pp" % ind["delta_pp"])
+    if independence.get("sweep", {}).get("better_market_missed"):
+        bits.append("better market missed (see independence sweep)")
+    if independence.get("as_of", {}).get("status") == "LEAK":
+        bits.append("as-of leak")
+    return "; " + (", ".join(bits) if bits else "independence hold")
+
+
+def decide_goal_action(verdict, audit, story_pick, candidates,
+                       event=None, ctx=None, params=None, s6_evaluation=None,
+                       independence=None):
+    """The Goal Verifier swap decision for one pick.
+
+    verdict: the engine verdict. audit: the evidence-audit dict from
+    audit_pick (or None when the audit could not run). story_pick: the
+    normalized story pick (or None). candidates: eligible swap targets
+    (evaluate_candidates output with require_improvement=False, plus the
+    story pick as a candidate when it binds) — each with market,
+    market_id, specifier, outcome, odds, probability (fraction),
+    edge, confidence, combined_score, family, implied_prob.
+
+    NE32: the swap decision is pure win probability. Clause (C) is
+    ĉ(target) − ĉ(selected) > 2 pts (ε); there is no EV/price
+    condition. Clause (A-story) is the same ĉ comparison applied to
+    the story pick. The returned target carries its ĉ ("chat") and
+    ĉ-gain ("chat_gain") so the target audit claims the ĉ the
+    decision used and the swap record can report d_chat.
+
+    Returns (action, target_or_None, trigger, reason):
+      action "SWAP"         — target clears (B)+(C) under a fired (A).
+      action "KEEP_LABELLED" — (A) fired but no target clears (B)+(C).
+      action "KEEP"          — (A) did not fire.
+    trigger: GOAL_AUDIT / GOAL_STORY / GOAL_BOTH / "NONE".
+    A leg is NEVER removed: this function only ever returns one of the
+    three actions above.
+
+    D3 independence (labels only): `independence` is the dict from
+    build_independence_audit (verifier_independence.independence_audit).
+    It NEVER fires clause (A) and NEVER causes a swap — the NE32 pure-ĉ
+    swap rule above is untouched. It only escalates: when the
+    independence label is GENUINE_DISAGREEMENT or OUTLIER (or the
+    sweep/as-of checks hold) and the action would otherwise be KEEP,
+    the action becomes KEEP_LABELLED with the flag named in the reason.
+    The leg keeps its original pick, flagged for review. When a swap
+    already fires on the NE32 rule, the swap stands and the
+    independence label is recorded in the reason only.
+    """
+    engine_chat = chat_for_selected(verdict)
+    audit_fail = bool(audit) and audit.get("verdict") == "NOT_SUPPORTED"
+    story_disagrees = False
+    story_chat = None
+    if story_pick is not None:
+        agree, _unmapped = picks_agree(verdict, story_pick)
+        if not agree:
+            # NE32: (A-story) is a ĉ comparison, not an edge comparison.
+            # The old rule fired on (story_edge − engine_edge) >= 5 —
+            # an odds-derived criterion deciding whether a swap is even
+            # considered, which contradicts Peter's order (2 Dec 2026
+            # ~17:58 WAT: no odds-derived criterion may decide a
+            # selection; swap iff the target's ĉ exceeds the selected
+            # market's ĉ by > ε). The story pick's ĉ is computed the
+            # same way as any target's ĉ; an uncomputable story ĉ
+            # cannot fire (A-story) — fail closed.
+            story_chat = _story_pick_chat(story_pick, verdict, event)
+            if (story_chat is not None and engine_chat is not None
+                    and story_chat - engine_chat > SWAP_MIN_CHAT_GAIN_PTS):
+                story_disagrees = True
+    # INTEGRATION (S6, Peter's order 2 Dec 2026 ~07:39 WAT — Kaunitz live
+    # as a verifier swap trigger): a "found" S6 evaluation in live mode
+    # is an (A)-trigger input exactly like GOAL_STORY/GOAL_AUDIT. In
+    # shadow mode an S6 finding is recorded only, never a trigger (the
+    # merged verifier's try_s6_swap shadow semantics). The S6 target
+    # still has to clear (B) and (C) like any other candidate — the
+    # trigger only fires clause (A).
+    s6_target = None
+    s6_disagrees = False
+    if isinstance(s6_evaluation, dict):
+        if s6_evaluation.get("status") == "found":
+            s6_target = s6_evaluation.get("target")
+            s6_disagrees = (s6_target is not None
+                            and s6_evaluation.get("mode") == "live")
+    clause_a = audit_fail or story_disagrees or s6_disagrees
+    if audit_fail and story_disagrees:
+        trigger = SWAP_TRIGGER_BOTH
+    elif audit_fail:
+        trigger = SWAP_TRIGGER_AUDIT
+    elif story_disagrees:
+        trigger = SWAP_TRIGGER_STORY
+    elif s6_disagrees:
+        trigger = SWAP_TRIGGER_S6
+    else:
+        trigger = "NONE"
+    if not clause_a:
+        # D3: an independence hold escalates KEEP to KEEP_LABELLED
+        # (flagged for review, leg kept). It does not fire clause (A)
+        # and cannot cause a swap — labels only.
+        if isinstance(independence, dict) and independence.get("hold"):
+            ind = independence.get("label") or {}
+            return ("KEEP_LABELLED", None, trigger,
+                    "no strong disagreement: audit %s, story %s; "
+                    "independence %s (Δp %s) — ships labelled "
+                    "VERIFIER_FLAG for review (leg kept)"
+                    % ((audit or {}).get("verdict", "not run"),
+                       ("agrees" if story_pick is not None and
+                        picks_agree(verdict, story_pick)[0]
+                        else ("no pick" if story_pick is None
+                              else "disagrees")),
+                       ind.get("label"),
+                       ("%s pp" % ind.get("delta_pp"))
+                       if ind.get("delta_pp") is not None else "n/a"))
+        return ("KEEP", None, trigger,
+                "no strong disagreement: audit %s, story %s"
+                % ((audit or {}).get("verdict", "not run"),
+                   ("agrees" if story_pick is not None and
+                    picks_agree(verdict, story_pick)[0]
+                    else ("no pick" if story_pick is None else "disagrees"))))
+    # (A) fired: rank the targets that clear (B) and (C).
+    # NE32: clause (C) is pure win probability — ĉ(target) exceeds
+    # ĉ(selected) by > ε (2 pts). There is NO EV/price condition on
+    # the target, whatever the odds.
+    passing = []
+    for cand in candidates or []:
+        # A target identical to the engine pick is not a swap (the old
+        # enumerator's _same_as_original misses it when the verdict's
+        # market_id does not match the inventory id — e.g. "Away O/U").
+        if picks_agree(verdict, cand)[0]:
+            continue
+        ok_b, reasons_b = target_passes_checks(cand, event, verdict)
+        if not ok_b:
+            continue
+        cand_chat = chat_for_candidate(cand, verdict, event)
+        if engine_chat is None or cand_chat is None:
+            continue  # (C) unevaluable — fail closed, no swap on this target
+        gain = cand_chat - engine_chat
+        if gain <= SWAP_MIN_CHAT_GAIN_PTS:
+            continue
+        passing.append((gain, cand_chat, cand))
+    if passing:
+        # Best first: largest ĉ-gain; tie-breaks mirror
+        # the swap engine's (same family, lower odds, market key).
+        orig_family = infer_family(verdict.get("market") or "",
+                                   verdict.get("outcome") or "")
+        passing.sort(key=lambda item: (
+            -item[0],
+            0 if (item[2].get("family") or infer_family(
+                item[2].get("market") or "", item[2].get("outcome") or "")) == orig_family else 1,
+            _num(item[2].get("odds")) or 0.0,
+            "%s|%s|%s" % (item[2].get("market_id") or "",
+                          item[2].get("specifier") or "",
+                          item[2].get("outcome") or "")))
+        _gain, _chat, target = passing[0]
+        # INTEGRATION: when the winning target is the S6 target, the
+        # trigger names the finding that supplied it (GOAL_S6), even
+        # when the audit/story also fired — the reason still records
+        # the other firings via the audit/story evidence on the record.
+        if s6_target is not None and _same_target(target, s6_target):
+            trigger = SWAP_TRIGGER_S6
+        # NE32: the winning target carries its ĉ and its ĉ-gain so the
+        # target audit claims the ĉ the decision used and the swap
+        # record's delta can report d_chat. Stamped on the candidate
+        # itself (the caller builds candidates fresh per leg, and the
+        # identity contract — the returned target IS the candidate —
+        # is pinned by the tests).
+        target["chat"] = _chat
+        target["chat_gain"] = round(_gain, 1)
+        return ("SWAP", target, trigger,
+                "%s: swap to %s %s @%s (ĉ %.1f%% vs engine ĉ %.1f%%, "
+                "gain %+.1f pts)%s"
+                % (trigger, target.get("market"), target.get("outcome"),
+                   target.get("odds"), _chat,
+                   engine_chat if engine_chat is not None else 0.0, _gain,
+                   _independence_suffix(independence)))
+    return ("KEEP_LABELLED", None, trigger,
+            "%s: strong disagreement but no swap target clears the "
+            "deterministic checks and the ĉ-gain > 2 pts — "
+            "ships labelled VERIFIER_FLAG%s"
+            % (trigger, _independence_suffix(independence)))
+
+
+def cap_unjudged_legs(results):
+    """Legs the Goal Verifier could not judge at all: no re-derived
+    probability AND the evidence audit UNVERIFIABLE. A leg the audit
+    judges NOT_SUPPORTED (missing/empty source) IS judged — the cap is
+    for verifier blindness, not board weakness (see the module
+    docstring). No-bet legs are never counted (nothing to judge)."""
+    out = []
+    for r in results or []:
+        if not isinstance(r, dict):
+            continue
+        block = r.get("goal_verifier") or {}
+        audit = block.get("evidence_audit") or {}
+        if r.get("rederived_prob") is None and audit.get("verdict") == "UNVERIFIABLE":
+            out.append(r.get("eventId"))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Difference-log records (swap / label) for Goal Verifier actions
+# ---------------------------------------------------------------------------
+
+def _goal_base(verdict, p2, date, run_id, seq, timestamp, params):
+    """The §7.1 base record shared by swap and label records."""
+    original = _original_block(verdict, {}, p2)
+    evidence = {
+        "p_mm_original": p2.get("p_mm"),
+        "p_mm_swapped": None,
+        "ev_mm_original": p2.get("ev_mm"),
+        "ev_mm_swapped": None,
+        "web_fact_confirmed": p2.get("web_fact_confirmed", False),
+        "sources_checked": _num(verdict.get("sources_checked")) or 0,
+    }
+    return {
+        "swap_id": "GV-%s-%03d" % (date.replace("-", ""), seq),
+        "date": date, "run_id": run_id,
+        "event_id": verdict.get("eventId"),
+        "fixture": p2.get("fixture"),
+        "league": verdict.get("league"),
+        "slips_affected": [p2.get("slip")] if p2.get("slip") else [],
+        "original": original,
+        "evidence": evidence,
+        "verifier_version": VERIFIER_VERSION,
+        "params_version": (params or {}).get("version", "?"),
+        "timestamp": timestamp,
+    }
+
+
+def _goal_evidence_extension(agreement, audit, independence=None):
+    """The §7.1 evidence extension (NE5): the two-question evidence,
+    stored verbatim on every Goal Verifier swap/label record so the
+    difference log holds the reason a swap happened, not just its delta.
+    Additive: the existing schema check ignores extra evidence keys.
+    D3: the independence audit rides along when present (labels only).
+    """
+    out = {"agreement": agreement, "evidence_audit": audit}
+    if independence is not None:
+        out["independence"] = independence
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Driver
+# ---------------------------------------------------------------------------
+
+def parse_args(argv):
+    args = {"stage": "p1p2", "blocking": False, "promote": False,
+            "validator": os.path.join(HERE, "validate_board.py"),
+            "football_data": None, "pool_weights": None,
+            "booking": None, "codes": None, "verified_slips": None,
+            "out_dir": None, "fixed_timestamp": None, "timeout": None,
+            "verifier_params": os.path.join(HERE, "verifier_params.json"),
+            "consensus": None, "story_verdicts": None,
+            "date": None, "run_dir": None, "verdicts": None,
+            "slips": None, "events": None, "enrichment": None}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--blocking",):
+            args["blocking"] = True
+            i += 1
+        elif arg in ("--promote",):
+            args["promote"] = True
+            i += 1
+        elif arg in ("--report-only",):
+            args["blocking"] = False
+            i += 1
+        elif arg.startswith("--") and i + 1 < len(argv):
+            args[arg[2:].replace("-", "_")] = argv[i + 1]
+            i += 2
+        elif arg.startswith("--"):
+            print("goal_verifier: unknown option %s" % arg)
+            return None
+        else:
+            print("goal_verifier: unexpected positional %s" % arg)
+            return None
+    if args["stage"] not in ("p1p2", "p3"):
+        print("goal_verifier: --stage must be p1p2 or p3")
+        return None
+    return args
+
+
+def _goal_withheld(args, params, date, run_id, codes, reason, timestamp,
+                   extra=None):
+    """A WITHHELD verdict dict in Goal Verifier branding (the merged
+    verifier's _withheld_result, re-stamped: same shape, Goal Verifier
+    name + version)."""
+    result = _withheld_result(args, params, date, run_id, codes, reason,
+                              timestamp, extra=extra)
+    result["verifier_name"] = VERIFIER_NAME
+    result["verifier_version"] = VERIFIER_VERSION
+    return result
+
+
+def _story_pick_as_candidate(story_pick, event):
+    """The story pick as a swap-target candidate, or None.
+
+    The pick must bind to the live inventory (market_id) — an
+    unbindable story pick cannot be booked, so it is not offered as a
+    target. Its probability is the story engine's final_p."""
+    if story_pick is None or event is None:
+        return None
+    from goat_verifier_rederive import _bind_by_name
+    family = infer_family(story_pick.get("market") or "",
+                          story_pick.get("outcome") or "")
+    bound = _bind_by_name(event, family, story_pick.get("market"),
+                          story_pick.get("outcome"),
+                          story_pick.get("specifier"))
+    if bound is None:
+        return None
+    final_p = story_pick.get("final_p")
+    if final_p is None:
+        return None
+    # NE32: stamp the margin-removed implied probability of the story
+    # market (from the bound live entry) so the story candidate's ĉ
+    # can be computed the same way as any target's ĉ. A story pick
+    # that already carries implied_prob keeps it. When the implied
+    # probability cannot be derived the key is left absent — the
+    # candidate's ĉ is then unevaluable (fail closed).
+    implied_pct = None
+    supplied = _num(story_pick.get("implied_prob"))
+    if supplied is not None:
+        implied_pct = supplied
+    else:
+        frac = gs.margin_removed_implied_for_market(
+            bound, story_pick.get("outcome"))
+        if frac is not None:
+            implied_pct = round(frac * 100.0, 1)
+    cand = {
+        "market": story_pick["market"],
+        "market_id": str(bound.get("id")),
+        "specifier": story_pick.get("specifier") or "",
+        "outcome": story_pick["outcome"],
+        "odds": story_pick["odds"],
+        "probability": round(final_p, 4),
+        "p_mm": None,
+        "ev_mm": None,
+        "edge": story_pick.get("edge_pts"),
+        "confidence": round(final_p * 100, 1),
+        "combined_score": story_pick.get("combined_score"),
+        "family": family,
+        "evidence_kind": "story",
+        "score_gain": None,
+        "pmm_gain_pp": None,
+    }
+    if implied_pct is not None:
+        cand["implied_prob"] = implied_pct
+    return cand
+
+
+PASS_VERDICTS = ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED")
+
+
+def promote_swapped_board(run_dir, date):
+    """Promote the swapped board into verdicts.json / slips.json (B1).
+
+    The Goal Verifier's swapped board lives in side files
+    (swapped_verdicts_<date>.json / swapped_slips_<date>.json) that no
+    downstream consumer reads — the report and both bookers read
+    verdicts.json / slips.json. Promotion is the explicit, fail-closed
+    step that makes the verifier's swaps and goal_verifier blocks reach
+    the delivered board: back up the current verdicts.json / slips.json,
+    then write the swapped board into them — verdicts.json keeps its
+    ENVELOPE shape (see the shape rule below), slips.json takes the
+    swapped slips envelope.
+
+    Fail-closed: the verifier result file (verifier_result_<date>.json)
+    must exist and say a PASS-family verdict with exit_code 0 — a
+    WITHHELD run never promotes — and both swapped files must exist.
+    Any refusal raises RuntimeError and copies NOTHING (a half-promoted
+    board — verdicts without slips or vice versa — is worse than none).
+    Backups are verdicts.json.pre-verifier-<date>.bak /
+    slips.json.pre-verifier-<date>.bak in the same directory; an
+    existing backup is kept (it is the true pre-verifier original — a
+    second promotion must not overwrite it with an already-promoted
+    board). The promoted verdicts.json keeps the ENVELOPE shape the
+    consumers expect: the old file's scalar meta keys are kept,
+    "verdicts" is replaced by the swapped list, and the stale
+    board-list keys are dropped (the swapped file is a bare list — a
+    verbatim copy breaks write_pool_lists / build_report / the booker,
+    which all read verdicts.json as an envelope). The promoted
+    slips.json is the swapped slips envelope verbatim. Writes are
+    atomic (both files staged first, then replaced). Returns
+    {"verdicts": path, "slips": path, "backed_up": [names]}. The CLI
+    exposes this as --promote (after a passing run only); the regen
+    driver and the daily wiring call it the same way.
+    """
+    result_path = os.path.join(run_dir, "verifier_result_%s.json" % date)
+    try:
+        with open(result_path, encoding="utf-8") as fh:
+            result = json.load(fh)
+    except Exception as exc:
+        raise RuntimeError(
+            "promotion refused: verifier result %s unreadable (%s)"
+            % (result_path, exc))
+    if not isinstance(result, dict):
+        raise RuntimeError(
+            "promotion refused: verifier result %s is not an object"
+            % result_path)
+    verdict_word = result.get("verdict")
+    exit_code = result.get("exit_code")
+    if verdict_word not in PASS_VERDICTS or exit_code != 0:
+        raise RuntimeError(
+            "promotion refused: verifier result is %s (exit %s), not a "
+            "PASS-family pass — WITHHELD boards never promote"
+            % (verdict_word, exit_code))
+    swapped_verdicts_path = os.path.join(
+        run_dir, "swapped_verdicts_%s.json" % date)
+    swapped_slips_path = os.path.join(
+        run_dir, "swapped_slips_%s.json" % date)
+    for path in (swapped_verdicts_path, swapped_slips_path):
+        if not os.path.exists(path):
+            raise RuntimeError(
+                "promotion refused: swapped board file missing: %s" % path)
+
+    # Shape rule (found by the NE15 end-to-end smoke test, 2 Dec 2026):
+    # the swapped files do NOT have the shape of the files they replace.
+    # swapped_verdicts_<date>.json is a BARE LIST of verdicts, while
+    # verdicts.json is an envelope dict (meta keys + "verdicts" + the
+    # merge's board-list keys) — a verbatim copy breaks every consumer
+    # that reads verdicts.json as an envelope (write_pool_lists,
+    # build_report, book_main_slips all index ["verdicts"]). So the
+    # promoted verdicts.json keeps the envelope: the old file's scalar
+    # meta keys (date / run / generated_at_utc) are kept, "verdicts" is
+    # replaced by the swapped list, and the stale board-list keys are
+    # DROPPED — they describe the pre-verifier board under retired
+    # categories (value_acca_10, top_best_20, forty_best, ...), and
+    # nothing in the new pipeline reads them except strongest_5 via the
+    # dashboard key, which write_pool_lists rewrites afterwards.
+    # swapped_slips_<date>.json IS an envelope dict already
+    # ({date, generated_at, note, slips}), so it copies verbatim; a
+    # bare-list swapped slips file is wrapped in the same envelope.
+    with open(swapped_verdicts_path, encoding="utf-8") as fh:
+        swapped_verdicts = json.load(fh)
+    if isinstance(swapped_verdicts, dict):
+        swapped_verdicts = swapped_verdicts.get("verdicts")
+    if not isinstance(swapped_verdicts, list):
+        raise RuntimeError(
+            "promotion refused: %s does not hold a verdicts list"
+            % swapped_verdicts_path)
+    with open(swapped_slips_path, encoding="utf-8") as fh:
+        swapped_slips = json.load(fh)
+    if isinstance(swapped_slips, list):
+        swapped_slips = {"date": date, "generated_at": date,
+                         "note": "Leg lists for booking (promoted swapped "
+                                 "board).",
+                         "slips": swapped_slips}
+    if not isinstance(swapped_slips, dict) \
+            or not isinstance(swapped_slips.get("slips"), list):
+        raise RuntimeError(
+            "promotion refused: %s does not hold a slips envelope"
+            % swapped_slips_path)
+
+    def _promoted_verdicts_envelope():
+        target = os.path.join(run_dir, "verdicts.json")
+        envelope = {"date": date, "verdicts": swapped_verdicts}
+        try:
+            with open(target, encoding="utf-8") as fh:
+                current = json.load(fh)
+        except Exception:
+            return envelope
+        if isinstance(current, dict):
+            for key, value in current.items():
+                if key == "verdicts":
+                    continue
+                if isinstance(value, (str, int, float, bool)) \
+                        or value is None:
+                    envelope[key] = value
+                # Any other (list/dict) top-level key is board data from
+                # the pre-verifier merge — dropped, not carried forward.
+        return envelope
+
+    def _stage_json(obj):
+        tmp = os.path.join(run_dir, ".promote-%s.tmp"
+                           % os.urandom(4).hex())
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, indent=2)
+        return tmp
+
+    # Stage BOTH promoted files first, then replace both: a failure
+    # staging either file leaves verdicts.json / slips.json untouched
+    # (a half-promoted board — verdicts without slips or vice versa —
+    # is worse than none).
+    staged = {}
+    try:
+        staged["verdicts.json"] = _stage_json(_promoted_verdicts_envelope())
+        staged["slips.json"] = _stage_json(swapped_slips)
+    except Exception as exc:
+        for tmp in staged.values():
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise RuntimeError(
+            "promotion refused: could not stage swapped board (%s)" % exc)
+    backed_up = []
+    for name in ("verdicts.json", "slips.json"):
+        target = os.path.join(run_dir, name)
+        backup = os.path.join(
+            run_dir, "%s.pre-verifier-%s.bak" % (name, date))
+        if os.path.exists(target) and not os.path.exists(backup):
+            with open(target, "rb") as fh_in, open(backup, "wb") as fh_out:
+                while True:
+                    chunk = fh_in.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    fh_out.write(chunk)
+            backed_up.append(name)
+    # Backups for both files are written before either replace, so a
+    # failure can never leave one file promoted and the other not.
+    promoted = {}
+    for name in ("verdicts.json", "slips.json"):
+        target = os.path.join(run_dir, name)
+        os.replace(staged[name], target)
+        promoted[name] = target
+    print("goal_verifier: promoted swapped board over verdicts.json / "
+          "slips.json (backed up: %s)"
+          % (", ".join(backed_up) if backed_up else "none — no prior files"))
+    return {"verdicts": promoted["verdicts.json"],
+            "slips": promoted["slips.json"],
+            "backed_up": backed_up}
+
+
+def run_goal_verifier(args, params, timestamp):
+    """P1+P2 for the Goal Verifier: every verdict on the board."""
+    date = args["date"] or _today_wat()
+    run_id = "%sT%s" % (date, "04:15")
+    out_dir = args["out_dir"] or args["run_dir"] or "."
+    os.makedirs(out_dir, exist_ok=True)
+    started = time.time()
+    timeout = int(args["timeout"] or params.get("timeout_seconds") or 600)
+
+    def timed_out():
+        return (time.time() - started) > timeout
+
+    # --- load inputs ---
+    try:
+        verdicts = verdict_list(load_json_strict(args["verdicts"], "verdicts"))
+        slips_raw = load_json_strict(args["slips"], "slips")
+        events = event_list(load_json_strict(args["events"], "events"))
+        enrichment = load_json_strict(args["enrichment"], "enrichment")
+    except Exception as exc:
+        result = _goal_withheld(
+            args, params, date, run_id, ["MISSING_INPUTS"],
+            "inputs unreadable: %s: %s" % (type(exc).__name__, exc), timestamp)
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — MISSING_INPUTS")
+        return 2
+    if not isinstance(enrichment, dict):
+        result = _goal_withheld(
+            args, params, date, run_id, ["MISSING_INPUTS"],
+            "enrichment file is not an eventId-keyed object", timestamp)
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — MISSING_INPUTS")
+        return 2
+    if not verdicts:
+        result = _goal_withheld(
+            args, params, date, run_id, ["EMPTY_BOARD"],
+            "verdicts file contains zero verdicts — an empty board is not a pass",
+            timestamp)
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — EMPTY_BOARD")
+        return 2
+    story_doc = None
+    if args.get("story_verdicts"):
+        try:
+            story_doc = load_json_strict(args["story_verdicts"], "story verdicts")
+            print("goal_verifier: story verdicts loaded (%d fixtures)"
+                  % len(story_doc.get("verdicts") or []))
+        except Exception as exc:
+            print("goal_verifier: story verdicts %s unreadable (%s) — "
+                  "agreement half degrades to no-story-pick"
+                  % (args["story_verdicts"], exc))
+            story_doc = None
+    else:
+        print("goal_verifier: --story-verdicts not given — agreement half "
+              "degrades to no-story-pick")
+
+    slips_by_name = slip_legs_by_name(slips_raw)
+    verdicts_by_id = {}
+    for item in verdicts:
+        if isinstance(item, dict) and item.get("eventId"):
+            verdicts_by_id[item["eventId"]] = item
+    events_by_id = {e.get("eventId"): e for e in events
+                    if isinstance(e, dict) and e.get("eventId")}
+    digest = board_hash(verdicts, slips_raw)
+
+    # --- hard-failure pre-checks (same as the merged verifier) ---
+    srl = [x.get("eventId") for x in verdicts
+           if isinstance(x, dict) and _merged.is_srl_verdict(x)]
+    if srl:
+        result = _goal_withheld(
+            args, params, date, run_id, ["SRL_IN_UNIVERSE"],
+            "SRL fixture(s) in the analysis universe: %s" % srl[:5], timestamp)
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — SRL_IN_UNIVERSE")
+        return 1
+    seen_ids = set()
+    dupes = set()
+    for item in verdicts:
+        if not isinstance(item, dict):
+            continue
+        eid = item.get("eventId")
+        if not eid:
+            result = _goal_withheld(
+                args, params, date, run_id, ["IDENTITY_FAILURE"],
+                "a verdict has no eventId", timestamp)
+            _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+            print("RESULT: WITHHELD — IDENTITY_FAILURE")
+            return 1
+        if eid in seen_ids:
+            dupes.add(eid)
+        seen_ids.add(eid)
+    if dupes:
+        result = _goal_withheld(
+            args, params, date, run_id, ["IDENTITY_FAILURE"],
+            "duplicate eventId(s) in the verdicts: %s" % sorted(dupes)[:5], timestamp)
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — IDENTITY_FAILURE")
+        return 1
+    # Duplicate scan within one slip (D9b — hard failure).
+    for name, legs in slips_by_name.items():
+        seen_in_slip = set()
+        for leg in legs:
+            eid = _merged.leg_event_id(leg)
+            if eid in seen_in_slip:
+                result = _goal_withheld(
+                    args, params, date, run_id, ["IDENTITY_FAILURE"],
+                    "duplicate eventId %s inside slip %r (one pick per fixture)"
+                    % (eid, name), timestamp)
+                _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+                print("RESULT: WITHHELD — IDENTITY_FAILURE")
+                return 1
+            seen_in_slip.add(eid)
+
+    # --- P1: rule validation (validate_board.py, as a subprocess) ---
+    p1_exit, p1_findings = run_p1(
+        args["validator"], args["verdicts"], args["slips"], args["events"])
+    print("goal_verifier: P1 (validate_board.py) exit %s, %d findings"
+          % (p1_exit, len(p1_findings)))
+    if timed_out():
+        result = _goal_withheld(
+            args, params, date, run_id, ["VERIFIER_TIMEOUT"],
+            "verifier exceeded its %ds budget before P2" % timeout, timestamp)
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — VERIFIER_TIMEOUT")
+        return 1
+
+    # --- S6 (P8 Kaunitz): consensus input, optional by design ---
+    pool_weights = load_pool_weights(args["pool_weights"]) if args.get("pool_weights") else None
+    if args.get("pool_weights") and pool_weights is None:
+        print("goal_verifier: pool_weights file %s absent/unreadable — "
+              "pool-weight status will be unknown (P1)" % args["pool_weights"])
+    fair_source = _merged.resolve_fair_price_source(params)
+    consensus = None
+    s6_status = "consensus_not_provided"
+    if args.get("consensus"):
+        from goat_verifier_p8 import _s6_params, load_consensus
+        consensus, s6_status = load_consensus(
+            args["consensus"], expected_date=date,
+            min_books_floor=_s6_params(params)["min_books"])
+        if consensus is None:
+            print("goal_verifier: consensus file %s unusable — S6 disabled (%s)"
+                  % (args["consensus"], s6_status))
+        else:
+            print("goal_verifier: consensus loaded (%d fixtures, %d skipped) — S6 active"
+                  % (len(consensus.get("fixtures") or {}),
+                     len(consensus.get("skipped") or [])))
+    ctx = {
+        "league_means": league_half_means(enrichment),
+        "corner_mean": league_corner_mean(enrichment),
+        "events_by_id": events_by_id,
+        "consensus": consensus,
+    }
+    # Slip membership for D10/D11 context (first slip containing the leg).
+    slip_of = {}
+    slip_rank_of = {}
+    for name, legs in slips_by_name.items():
+        for pos, leg in enumerate(legs):
+            eid = _merged.leg_event_id(leg)
+            if eid and eid not in slip_of:
+                slip_of[eid] = name
+                slip_rank_of[eid] = pos + 1
+    # NE21: D7's clock is the frozen --fixed-timestamp when one was
+    # passed explicitly, else the wall clock (unchanged).
+    now_wat = _now_wat(args.get("fixed_timestamp"))
+    results = []
+    swap_records = []
+    seq = 0
+    cannot_derive_probability = []
+    top10_names = {"Top 10 singles", "top_10"}
+    try:
+        for verdict in verdicts:
+            if not isinstance(verdict, dict):
+                continue
+            event_id = verdict.get("eventId")
+            event = events_by_id.get(event_id)
+            record = enrichment.get(event_id)
+            slip_name = slip_of.get(event_id)
+            slip_rank = slip_rank_of.get(event_id)
+            leg = {}
+            if slip_name:
+                for cand_leg in slips_by_name[slip_name]:
+                    if _merged.leg_event_id(cand_leg) == event_id:
+                        leg = cand_leg if isinstance(cand_leg, dict) else {}
+                        break
+            if verdict.get("verdict") != "SELECTION":
+                # No-bet: nothing to audit or agree on; the block records
+                # that, and the leg is never removed.
+                block = {"agreement": None, "evidence_audit": None,
+                         "action": "KEEP", "swap": None,
+                         "reason": "no selection (no-bet) — nothing to verify"}
+                verdict["goal_verifier"] = block
+                results.append({"eventId": event_id,
+                                "fixture": "%s v %s" % (verdict.get("home"), verdict.get("away")),
+                                "market": verdict.get("market"),
+                                "outcome": verdict.get("outcome"),
+                                "verdict": "NO_BET",
+                                "reason": "no selection (no-bet)",
+                                "slip": slip_name,
+                                "goal_verifier": block})
+                continue
+            # P2 re-derivation (second-engine re-derivation; the legs
+            # list carries its verdict verbatim for checklist parity).
+            try:
+                p2 = rederive_leg(
+                    verdict, leg, event, record, ctx, params,
+                    now_wat=now_wat, slip_name=slip_name, slip_rank=slip_rank)
+            except Exception as exc:
+                p2 = {"eventId": event_id, "slip": slip_name,
+                      "fixture": "%s v %s" % (verdict.get("home"), verdict.get("away")),
+                      "market": verdict.get("market"),
+                      "outcome": verdict.get("outcome"),
+                      "verdict": "UNVERIFIABLE",
+                      "reason": "re-derivation error: %s: %s — flagged, not crashed"
+                                % (type(exc).__name__, exc),
+                      "checks": {}}
+            p2["slip"] = slip_name
+            # Job 2: evidence audit.
+            # INTEGRATION: NE4's real audit_pick(verdict, enrichment) —
+            # the NE5 stub accepted event/ctx/params kwargs; the real
+            # module does not. The enrichment record is the audit's
+            # only input besides the verdict.
+            audit = audit_pick(verdict, record)
+            # Job 1: second-engine agreement.
+            fixture_data = ({"story_verdicts": story_doc}
+                            if story_doc is not None else {})
+            story_pick = get_story_pick(event_id, fixture_data)
+            agreement = build_agreement(verdict, story_pick)
+            # Swap targets: the merged verifier's eligibility enumerator
+            # WITHOUT its old improvement filter (the Goal Verifier's
+            # clause (C) is the improvement bar now — NE32: a ĉ
+            # comparison, not an edge gain), plus the story
+            # pick itself as a candidate when it binds.
+            try:
+                candidates = evaluate_candidates(
+                    verdict, leg, event, record, ctx, params, p2,
+                    require_improvement=False)
+            except Exception as exc:
+                print("goal_verifier: candidate enumeration error on %s "
+                      "(%s: %s) — no swap targets for this leg"
+                      % (event_id, type(exc).__name__, exc))
+                candidates = []
+            story_cand = _story_pick_as_candidate(story_pick, event)
+            if story_cand is not None and not picks_agree(verdict, story_pick):
+                if not any(c.get("market_id") == story_cand["market_id"]
+                           and str(c.get("specifier") or "") == str(story_cand["specifier"] or "")
+                           and str(c.get("outcome") or "") == str(story_cand["outcome"] or "")
+                           for c in candidates):
+                    candidates.append(story_cand)
+            # --- S6 (P8 Kaunitz) as an (A)-trigger input (INTEGRATION).
+            # Wiring choice: direct evaluate_s6 calls in this driver
+            # (not via verify_board.py — the Goal Verifier does not run
+            # the merged verifier's decide_swap path at all). Gated
+            # exactly as the merged verifier gates it: only MISMATCH
+            # legs are evaluated (S1–S5 leave AGREE legs alone), and
+            # only when a consensus file loaded — no consensus means
+            # S6 stays disabled-safe and the fact is logged at load
+            # time above. The evaluation is attached to the leg as
+            # s6_evaluation, the same key the merged verifier uses, so
+            # the verdict file's s6 block counts it. A "found"
+            # evaluation contributes its target to the candidate pool;
+            # decide_goal_action fires clause (A) on it in live mode
+            # only (shadow mode: recorded, never a trigger).
+            s6_evaluation = None
+            if consensus is not None and p2.get("verdict") == "MISMATCH":
+                try:
+                    from goat_verifier_p8 import evaluate_s6 as _evaluate_s6
+                    s6_evaluation = _evaluate_s6(
+                        verdict, leg, event, record, ctx, params, p2)
+                    p2["s6_evaluation"] = s6_evaluation
+                except Exception as exc:
+                    p2["s6_error"] = "%s: %s" % (type(exc).__name__, exc)
+            if (isinstance(s6_evaluation, dict)
+                    and s6_evaluation.get("status") == "found"):
+                s6_target = s6_evaluation.get("target")
+                if (s6_target is not None
+                        and not picks_agree(verdict, s6_target)
+                        and not any(_same_target(c, s6_target)
+                                    for c in candidates)):
+                    candidates.append(s6_target)
+            # D3: independence audit (labels only) from the verdict's
+            # verifier_independence payload, when supplied upstream.
+            # Absent payload -> "not_available", never a crash, never
+            # a swap trigger (see decide_goal_action).
+            independence = build_independence_audit(verdict)
+            action, target, trigger, reason = decide_goal_action(
+                verdict, audit, story_pick, candidates, event=event, ctx=ctx,
+                s6_evaluation=s6_evaluation, independence=independence)
+            swap_block = None
+            swap_target_audit = None
+            if action == "SWAP":
+                # The edge written to the board: for DNB/DC targets the
+                # rule-25 EV edge (P1's R25 convention), not the
+                # candidate's calibrated-points edge — see
+                # _swap_write_edge. The decision (clause C) already used
+                # ĉ; only the written edge changes.
+                target = dict(target)
+                write_edge = _swap_write_edge(target, event)
+                if write_edge is not None:
+                    target["edge"] = write_edge
+                # INTEGRATION (coordinator follow-up 2 Dec 2026): the
+                # swapped leg's FINAL pick gets its own evidence audit
+                # — slip eligibility is judged on the final pick.
+                swap_target_audit = audit_swap_target(
+                    verdict, target, record)
+                # M1 (review, 2 Dec 2026; NE28/F1 extends it): the
+                # target audit GATES the swap — it does not merely
+                # record it. A target that audits anything other than
+                # SUPPORTED never ships as a SELECTION: NOT_SUPPORTED
+                # is positive evidence against the target, and
+                # UNVERIFIABLE (no basis) is absence of evidence —
+                # shipping it would replace the engine pick with a
+                # market whose probability was never verified (the
+                # 2 Dec GG/NG 2+ swaps: claimed 94.8% vs true ~19%).
+                # Revert to KEEP_LABELLED on the same label path as a
+                # failed clause (B)/(C) — the leg keeps its original
+                # pick, flagged; the original pick's own audit decides
+                # whether it can reach a slip (KEEP_LABELLED never
+                # can). The revert reason keeps the original trigger
+                # so the label still names what proposed the swap.
+                if _swap_target_gate_blocks(swap_target_audit):
+                    action = "KEEP_LABELLED"
+                    reason = (
+                        "GOAL_TARGET_AUDIT: swap target %s %s @%s audited "
+                        "%s (%s) — swap reverted, leg kept with flag"
+                        % (target.get("market"), target.get("outcome"),
+                           target.get("odds"),
+                           (swap_target_audit or {}).get("verdict"),
+                           ", ".join(str(f) for f in
+                                    (swap_target_audit.get("flags") or [])) or "no flags"))
+                    swap_block = None
+                else:
+                    seq += 1
+                    base = _goal_base(verdict, p2, date, run_id, seq, timestamp, params)
+                    _act, record_out = make_swap_record(
+                        base, target, trigger, reason, base["evidence"], verdict)
+                    record_out["evidence"]["goal_verifier"] = _goal_evidence_extension(
+                        agreement, audit, independence)
+                    swap_records.append(record_out)
+                    p2["swap_action"] = "swap"
+                    p2["swap_id"] = record_out.get("swap_id")
+                    # NE10 convention: the verdict's own fields carry the
+                    # FINAL post-swap selection (rewritten by _apply_repairs
+                    # when it builds the swapped board), and the
+                    # goal_verifier "swap" block holds the ORIGINAL pick
+                    # plus the reason — so the swap is reversible from the
+                    # board alone. The verdict still holds the original
+                    # pick at this point (_apply_repairs deep-copies first).
+                    swap_block = {"market": verdict.get("market"),
+                                  "outcome": verdict.get("outcome"),
+                                  "odds": verdict.get("odds"),
+                                  "specifier": verdict.get("specifier"),
+                                  "reason": reason}
+            if action == "KEEP_LABELLED":
+                seq += 1
+                base = _goal_base(verdict, p2, date, run_id, seq, timestamp, params)
+                label_rec = dict(base, kind="label", trigger=trigger,
+                                 reason=reason, label=LABEL_VERIFIER_FLAG)
+                label_rec["evidence"]["goal_verifier"] = _goal_evidence_extension(
+                    agreement, audit, independence)
+                swap_records.append(label_rec)
+                p2["swap_action"] = "label"
+                p2["swap_id"] = label_rec.get("swap_id")
+                p2["verifier_label"] = LABEL_VERIFIER_FLAG
+                verdict["verifier_label"] = LABEL_VERIFIER_FLAG
+                verdict["verifier_swap_id"] = label_rec.get("swap_id")
+            block = {"agreement": agreement, "evidence_audit": audit,
+                     "action": action, "swap": swap_block,
+                     "swap_target_audit": swap_target_audit,
+                     "reason": reason, "independence": independence,
+                     # m7 (review, 2 Dec 2026): the trigger is stored
+                     # explicitly — downstream readers (slip_builder)
+                     # must not have to re-parse it out of the reason
+                     # text. It is the trigger decide_goal_action
+                     # returned (GOAL_AUDIT / GOAL_STORY / GOAL_BOTH /
+                     # GOAL_S6 / "NONE"); on an M1 revert it still names
+                     # what proposed the swap.
+                     "trigger": trigger}
+            verdict["goal_verifier"] = block
+            p2["goal_verifier"] = block
+            results.append(p2)
+            if p2.get("rederived_prob") is None:
+                cannot_derive_probability.append(event_id)
+    except Exception as exc:
+        result = _goal_withheld(
+            args, params, date, run_id, ["VERIFIER_CRASH"],
+            "verifier crashed outside the per-leg guards: %s: %s"
+            % (type(exc).__name__, exc), timestamp,
+            extra={"board_hash": digest, "scope": "all"})
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — VERIFIER_CRASH")
+        return 1
+
+    # D12 slip arithmetic (slip-level, report-only here as in the merge).
+    d12_findings = []
+    for name in sorted(slips_by_name):
+        d12_findings.extend(_merged.check_slip_arithmetic(
+            name, slips_by_name[name], verdicts_by_id))
+
+    # --- coverage + cannot-derive cap (probability-based; see module docstring) ---
+    legs_reviewed = len(results)
+    legs_total = len(verdicts)
+    unreviewed = [x.get("eventId") for x in verdicts
+                  if isinstance(x, dict) and x.get("eventId") not in
+                  {r.get("eventId") for r in results}]
+    agree = [r for r in results if r["verdict"] == "AGREE"]
+    mismatch = [r for r in results if r["verdict"] == "MISMATCH"]
+    unverifiable = [r for r in results if r["verdict"] == "UNVERIFIABLE"]
+    disagree_share = (len(mismatch) / legs_total) if legs_total else None
+    # Cap basis (NE5 decision): only legs the Goal Verifier could not
+    # judge at all (no re-derived probability AND audit UNVERIFIABLE)
+    # count toward the withhold cap. Legs the audit judges
+    # NOT_SUPPORTED are judged — they are labelled, not withheld.
+    unjudged = cap_unjudged_legs(results)
+    cannot_share = (len(unjudged) / legs_total) if legs_total else 0.0
+    top10_cannot = [eid for eid in unjudged
+                    if slip_of.get(eid) in top10_names]
+
+    hard = []
+    if unreviewed or legs_reviewed != legs_total:
+        hard.append("VERIFIER_COVERAGE")
+    if cannot_share > params["cannot_derive_cap_share"] or top10_cannot:
+        hard.append("CANNOT_DERIVE_CAP")
+    if timed_out():
+        hard.append("VERIFIER_TIMEOUT")
+    if hard:
+        reason = ("coverage %d/%d reviewed; %d leg(s) the verifier could "
+                  "not judge at all (%.1f%%, cap %.0f%%), Top-10 unjudged: %s; "
+                  "%d leg(s) lack a re-derived probability but were judged "
+                  "by the evidence audit"
+                  % (legs_reviewed, legs_total, len(unjudged), cannot_share * 100,
+                     params["cannot_derive_cap_share"] * 100, top10_cannot[:5],
+                     len(cannot_derive_probability)))
+        result = _goal_withheld(
+            args, params, date, run_id, hard, reason, timestamp,
+            extra={"board_hash": digest, "scope": "all",
+                   "coverage": {"legs_total": legs_total,
+                                "legs_reviewed": legs_reviewed,
+                                "unreviewed": unreviewed},
+                   "cannot_derive_legs": cannot_derive_probability,
+                   "unjudged_legs": unjudged,
+                   "p1_findings": p1_findings})
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — %s" % ", ".join(hard))
+        return 1
+
+    # --- build the swapped board (in memory) and re-run P1 (bounded) ---
+    swapped_verdicts, swapped_slips = _apply_repairs(
+        verdicts, slips_raw, results, swap_records)
+    swapped_verdicts_path = os.path.join(out_dir, "swapped_verdicts_%s.json" % date)
+    swapped_slips_path = os.path.join(out_dir, "swapped_slips_%s.json" % date)
+    atomic_write_json(swapped_verdicts_path, swapped_verdicts)
+    atomic_write_json(swapped_slips_path, swapped_slips)
+    p1b_exit, p1b_findings = run_p1(
+        args["validator"], swapped_verdicts_path, swapped_slips_path, args["events"])
+    print("goal_verifier: P1 re-run over the swapped board: exit %s, %d findings"
+          % (p1b_exit, len(p1b_findings)))
+    reverted = []
+    if p1b_exit != 0:
+        swapped_ids = {r.get("event_id") for r in swap_records if r.get("kind") == "swap"}
+        failing_text = " ".join(f.get("text", "") for f in p1b_findings)
+        bad_swapped = [eid for eid in swapped_ids if eid in failing_text]
+        if bad_swapped:
+            swapped_verdicts, swapped_slips = _revert_swaps(
+                verdicts, slips_raw, swapped_verdicts, swapped_slips,
+                swap_records, bad_swapped)
+            reverted = bad_swapped
+            atomic_write_json(swapped_verdicts_path, swapped_verdicts)
+            atomic_write_json(swapped_slips_path, swapped_slips)
+            p1c_exit, p1c_findings = run_p1(
+                args["validator"], swapped_verdicts_path, swapped_slips_path,
+                args["events"])
+            unbindable = _unbindable_legs(bad_swapped, p1c_findings)
+            if unbindable and p1c_exit != 0:
+                result = _goal_withheld(
+                    args, params, date, run_id, ["SWAP_LOOP_NONTERMINATION"],
+                    "bounded loop ended with P1 still failing swapped leg(s) %s "
+                    "whose revert-to-original also fails P1 on bindability rules"
+                    % unbindable[:5], timestamp,
+                    extra={"board_hash": digest, "scope": "all"})
+                _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+                print("RESULT: WITHHELD — SWAP_LOOP_NONTERMINATION")
+                return 1
+            p1b_exit, p1b_findings = p1c_exit, p1c_findings
+
+    # --- no-removal invariant (asserted before anything ships) ---
+    out_ids = {x.get("eventId") for x in swapped_verdicts
+               if isinstance(x, dict) and x.get("eventId")}
+    in_ids = {x.get("eventId") for x in verdicts
+              if isinstance(x, dict) and x.get("eventId")}
+    if len(swapped_verdicts) != len(verdicts) or out_ids != in_ids:
+        result = _goal_withheld(
+            args, params, date, run_id, ["VERIFIER_CRASH"],
+            "no-removal invariant violated: input %d verdicts / %d eventIds, "
+            "output %d verdicts / %d eventIds"
+            % (len(verdicts), len(in_ids), len(swapped_verdicts), len(out_ids)),
+            timestamp, extra={"board_hash": digest, "scope": "all"})
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — VERIFIER_CRASH (no-removal invariant)")
+        return 1
+
+    # --- difference log (an unlogged swap blocks the run) ---
+    swaps_path = os.path.join(out_dir, "verifier_swaps_%s.json" % date)
+    try:
+        write_swap_log_atomic(swaps_path, swap_records)
+    except Exception as exc:
+        result = _goal_withheld(
+            args, params, date, run_id, ["VERIFIER_LOG_INVALID"],
+            "swap log unwritable or schema-invalid: %s" % exc, timestamp,
+            extra={"board_hash": digest, "scope": "all"})
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — VERIFIER_LOG_INVALID")
+        return 1
+    log_problems = validate_log(swap_records)
+    if log_problems:
+        result = _goal_withheld(
+            args, params, date, run_id, ["VERIFIER_LOG_INVALID"],
+            "swap log fails its own schema check: %s" % "; ".join(log_problems[:5]),
+            timestamp, extra={"board_hash": digest, "scope": "all"})
+        _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — VERIFIER_LOG_INVALID")
+        return 1
+
+    # --- verdict ---
+    n_swaps = sum(1 for r in swap_records if r.get("kind") == "swap")
+    n_corrections = sum(1 for r in swap_records if r.get("kind") == "correction")
+    n_labels = sum(1 for r in swap_records if r.get("kind") == "label")
+    n_keep = sum(1 for r in results
+                 if isinstance(r.get("goal_verifier"), dict)
+                 and r["goal_verifier"].get("action") == "KEEP")
+    engine_mismatch = bool(disagree_share is not None
+                           and disagree_share > params["disagreement_share"])
+    if engine_mismatch:
+        verdict_word = "PASS_LABELLED"
+        label = "ENGINE_MISMATCH"
+    elif n_swaps or n_corrections:
+        verdict_word = "PASS_WITH_SWAPS"
+        label = None
+    elif n_labels:
+        verdict_word = "PASS_LABELLED"
+        label = "METHOD_DISAGREEMENT"
+    else:
+        verdict_word = "PASS"
+        label = None
+    would_block = bool(engine_mismatch and args["blocking"])
+    result = {
+        "verdict": verdict_word,
+        "exit_code": 0,
+        "date": date,
+        "run_id": run_id,
+        "verifier_name": VERIFIER_NAME,
+        "verifier_version": VERIFIER_VERSION,
+        "params_version": params.get("version", "?"),
+        "params": params,
+        "board_hash": digest,
+        "scope": "all",
+        "scope_slips": sorted(slips_by_name),
+        "fair_price_source": fair_source,
+        "pool_weight": {
+            "status": ("unknown" if pool_weights is None else "loaded"),
+            "weights_file": args.get("pool_weights"),
+            "families": (list((pool_weights or {}).get("families") or {}) if pool_weights else []),
+        },
+        "s6": _s6_verdict_block(params, args, consensus, s6_status,
+                                results, swap_records),
+        "coverage": {"legs_total": legs_total, "legs_reviewed": legs_reviewed,
+                     "unreviewed": unreviewed},
+        "summary": {"agree": len(agree), "mismatch": len(mismatch),
+                    "unverifiable": len(unverifiable),
+                    "cannot_derive_probability": len(cannot_derive_probability),
+                    "unjudged_legs": len(unjudged),
+                    "swaps": n_swaps, "corrections": n_corrections,
+                    "labels": n_labels, "keep": n_keep,
+                    "disagreement_share": disagree_share,
+                    "cannot_derive_share": cannot_share},
+        "engine_mismatch": engine_mismatch,
+        "label": label,
+        "p1_findings": p1_findings,
+        "p1_swapped_findings": p1b_findings,
+        "d12_findings": d12_findings,
+        "reverted_swaps": reverted,
+        "legs": results,
+        "swap_log": swaps_path,
+        "swapped_verdicts": swapped_verdicts_path,
+        "swapped_slips": swapped_slips_path,
+        "hard_failures": [],
+        "blocking_mode": bool(args["blocking"]),
+        "would_block": would_block,
+        "timestamp": timestamp,
+    }
+    verdict_path = os.path.join(out_dir, "verifier_result_%s.json" % date)
+    try:
+        atomic_write_json(verdict_path, result)
+    except Exception as exc:
+        withheld = _goal_withheld(
+            args, params, date, run_id, ["VERIFIER_NO_VERDICT"],
+            "verdict file could not be written: %s" % exc, timestamp)
+        _emit_withheld(args, withheld, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — VERIFIER_NO_VERDICT")
+        return 1
+    try:
+        check = load_json_strict(verdict_path, "verdict")
+        assert check.get("verdict") == verdict_word
+    except Exception as exc:
+        withheld = _goal_withheld(
+            args, params, date, run_id, ["VERIFIER_NO_VERDICT"],
+            "verdict file missing or unreadable after the gate claimed success: %s" % exc,
+            timestamp)
+        _emit_withheld(args, withheld, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — VERIFIER_NO_VERDICT")
+        return 1
+    print("goal_verifier: %s — %d agree, %d mismatch, %d unverifiable, "
+          "%d swaps, %d corrections, %d labels, %d keep "
+          "(disagreement %.1f%%)"
+          % (verdict_word, len(agree), len(mismatch), len(unverifiable),
+             n_swaps, n_corrections, n_labels, n_keep,
+             (disagree_share or 0.0) * 100))
+    print("RESULT: %s" % verdict_word)
+    return 0
+
+
+def main(argv=None):
+    args = parse_args(list(sys.argv[1:] if argv is None else argv))
+    if args is None:
+        return 2
+    if args["stage"] == "p3":
+        try:
+            params = load_params(args["verifier_params"])
+        except ValueError as exc:
+            print("goal_verifier: %s" % exc)
+            return 2
+        return run_p3(args, params, _now_iso(args["fixed_timestamp"]))
+    if not args["date"] or not args["run_dir"] or not args["verdicts"] \
+            or not args["slips"] or not args["events"] or not args["enrichment"]:
+        print("usage: goal_verifier.py --date YYYY-MM-DD --run-dir DIR "
+              "--verdicts verdicts.json --slips slips.json "
+              "--events events.json --enrichment enrichment_v2.json "
+              "[--story-verdicts story_verdicts.json] [--blocking] "
+              "[--promote] "
+              "[--verifier-params verifier_params.json] [--validator PATH] "
+              "[--pool-weights pool_weights.json] [--consensus consensus.json] "
+              "[--football-data DIR] [--out-dir DIR] [--fixed-timestamp ISO] "
+              "[--timeout SEC]")
+        return 2
+    try:
+        params = load_params(args["verifier_params"])
+    except ValueError as exc:
+        print("goal_verifier: %s" % exc)
+        return 2
+    rc = run_goal_verifier(args, params, _now_iso(args["fixed_timestamp"]))
+    if not args.get("promote"):
+        return rc
+    # --promote (B1): promote the swapped board into verdicts.json /
+    # slips.json, after a PASSING run only. A WITHHELD run refuses with
+    # no copy (rc is already non-zero); a promotion failure exits 2.
+    if rc != 0:
+        print("goal_verifier: --promote refused: verifier did not pass "
+              "(exit %s) — verdicts.json / slips.json untouched" % rc)
+        return rc
+    try:
+        promote_swapped_board(args["run_dir"], args["date"])
+    except Exception as exc:
+        print("goal_verifier: --promote FAILED: %s — verdicts.json / "
+              "slips.json untouched" % exc)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

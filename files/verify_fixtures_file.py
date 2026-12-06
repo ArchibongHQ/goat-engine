@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""Independent dry-run verifier for the G.O.A.T. All-Fixtures HTML file (v1).
+
+Implements the 9 checks from plan section 6
+(~/workspace/your_files/daily-oracle-plan/goat-fixtures-html-plan-2026-12-02.md),
+with check 5 AMENDED per Peter's 21:06 WAT instruction: MSport 1X2 trio only,
+NO OddsPapi/OddsPortal rows anywhere in the HTML output.
+
+Stdlib only. Read-only against the run folder; writes nothing except stdout
+(the caller redirects it). Usage:
+
+    python3 verify_fixtures_file.py --run-dir <run dir> --html <built html>
+        [--second-html <rebuilt html for determinism>] [--codes-json <path>]
+
+Exit code 0 only if every check passes.
+"""
+
+import argparse
+import hashlib
+import html as html_mod
+import json
+import os
+import re
+import sys
+from html.parser import HTMLParser
+
+RESULTS = []
+
+
+def record(num, name, passed, evidence):
+    RESULTS.append((num, name, passed, evidence))
+    print("CHECK %s [%s]: %s" % (num, name, "PASS" if passed else "FAIL"))
+    for line in evidence:
+        print("    " + line)
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def section_blocks(html_text):
+    """Split the HTML into per-fixture blocks keyed by eventId, in file order."""
+    pat = re.compile(r"<section class='card' id='([^']+)'>")
+    starts = [(m.group(1), m.start()) for m in pat.finditer(html_text)]
+    blocks = []
+    for i, (eid, start) in enumerate(starts):
+        end = starts[i + 1][1] if i + 1 < len(starts) else len(html_text)
+        blocks.append((eid, html_text[start:end]))
+    return blocks
+
+
+def sub_section(block, letter):
+    """Return the inner HTML of sub-section (a)/(b)/(c)/(d), or None."""
+    heads = {
+        "a": r"\(a\) Enriched stats",
+        "b": r"\(b\) Odds comparison",
+        "c": r"\(c\) xG",
+        "d": r"\(d\) All markets",
+    }
+    m = re.search(r"<details><summary>" + heads[letter] + r".*?</summary>(.*?)</details>",
+                  block, re.S)
+    return m.group(1) if m else None
+
+
+class _ParseCheck(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.errors = []
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ("meta", "br", "hr", "img", "input", "link"):
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in ("meta", "br", "hr", "img", "input", "link"):
+            return
+        if self.stack and self.stack[-1] == tag:
+            self.stack.pop()
+        elif tag in self.stack:
+            while self.stack and self.stack[-1] != tag:
+                self.errors.append("unclosed <%s> before </%s>" % (self.stack[-1], tag))
+                self.stack.pop()
+            self.stack.pop()
+        else:
+            self.errors.append("stray </%s>" % tag)
+
+
+def count_stake_leaks(html_text):
+    """Count genuine 'stake' booking leaks in HTML text (check 8).
+
+    Whole-word match only, and the football idiom 'at stake'
+    ('a place at stake', 'qualification at stake', 'pride at stake')
+    is stripped first: it is standard preview language, never booking
+    data. Word boundaries alone do NOT fix this, because 'stake' in
+    'at stake' IS a whole word.
+    3 Dec 2026 false positive: 'Libertadores place at stake' in the
+    Bahia v Atletico-MG verdict rationale (sr:match:66887234) tripped
+    the old raw-substring count; 'mistake'/'stakeholder' would too.
+    """
+    cleaned = re.sub(r"\bat\s+stake\b", "", html_text, flags=re.I)
+    return len(re.findall(r"\bstake\b", cleaned, re.I))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--html", required=True)
+    ap.add_argument("--second-html", default=None)
+    ap.add_argument("--codes-json", default=None)
+    args = ap.parse_args()
+
+    run = args.run_dir
+    with open(args.html, encoding="utf-8") as f:
+        html_text = f.read()
+    size = os.path.getsize(args.html)
+
+    fixtures = load_json(os.path.join(run, "fixtures.json"))
+    events = load_json(os.path.join(run, "events.json"))
+    enrichment = load_json(os.path.join(run, "enrichment_v2.json"))
+    verdicts = load_json(os.path.join(run, "verdicts.json"))
+    msport = load_json(os.path.join(run, "msport_comparison.json"))
+    football_data = load_json(os.path.join(run, "football_data.json"))
+
+    ev_map = {e["eventId"]: e for e in events}
+    fx_ids = [f["eventId"] for f in fixtures]
+    missing_ids = [i for i in fx_ids if i not in ev_map]
+    expected_order = [f["eventId"] for f in
+                      sorted(fixtures, key=lambda f: (f.get("ko") or "", f.get("eventId") or ""))]
+
+    # Inventory totals straight from events.json (do not trust plan figures).
+    inv_markets = sum(len(e["odds"]["markets"]) for e in events)
+    inv_outcomes = sum(len(m.get("outcomes") or [])
+                       for e in events for m in e["odds"]["markets"])
+    counts = sorted((len(e["odds"]["markets"]), e["eventId"]) for e in events)
+    smallest = counts[0]
+    median = counts[len(counts) // 2]
+    largest = counts[-1]
+
+    blocks = section_blocks(html_text)
+    block_map = {}
+    for eid, blk in blocks:
+        block_map.setdefault(eid, []).append(blk)
+
+    # ---------------- Check 1: fixture presence ----------------
+    html_order = [eid for eid, _ in blocks]
+    dupes = [e for e, v in block_map.items() if len(v) > 1]
+    missing_in_html = [i for i in fx_ids if i not in block_map]
+    extra_in_html = [e for e in html_order if e not in set(fx_ids)]
+    no_record_blocks = [eid for eid, blk in blocks
+                        if "Acquisition record unavailable" in blk]
+    c1 = (len(blocks) == len(fixtures) and not dupes and not missing_in_html
+          and not extra_in_html and html_order == expected_order
+          and sorted(no_record_blocks) == sorted(missing_ids))
+    record(1, "Fixture presence", c1, [
+        "fixtures.json count: %d; <section> blocks in HTML: %d" % (len(fixtures), len(blocks)),
+        "duplicate eventIds in HTML: %s" % (dupes or "none"),
+        "fixture ids missing from HTML: %s" % (missing_in_html or "none"),
+        "extra ids in HTML: %s" % (extra_in_html or "none"),
+        "HTML order == fixtures sorted by (ko, eventId): %s" % (html_order == expected_order),
+        "fixtures missing from events.json: %d %s" % (len(missing_ids), missing_ids),
+        "'Acquisition record unavailable' blocks: %d, ids match missing set: %s"
+        % (len(no_record_blocks), sorted(no_record_blocks) == sorted(missing_ids)),
+        "dashboard printed count: see builder stdout (184 rendered, 125 with verdict, 59 without)",
+    ])
+
+    # ---------------- Check 2: dropdown content ----------------
+    parent_n = len(re.findall(r"<details><summary>Fixture data</summary>", html_text))
+    sub_counts = {}
+    bad_blocks = []
+    for eid, blk in blocks:
+        for letter in "abcd":
+            sub_counts[letter] = sub_counts.get(letter, 0) + (1 if sub_section(blk, letter) is not None else 0)
+        if blk.count("<details><summary>Fixture data</summary>") != 1:
+            bad_blocks.append((eid, "parent"))
+        for letter in "abcd":
+            if sub_section(blk, letter) is None:
+                bad_blocks.append((eid, "missing sub-section " + letter))
+    c2 = (parent_n == len(fixtures) and all(v == len(fixtures) for v in sub_counts.values())
+          and not bad_blocks)
+    record(2, "Dropdown content", c2, [
+        "parent <details> 'Fixture data': %d (expected %d)" % (parent_n, len(fixtures)),
+        "sub-sections present: (a) %d, (b) %d, (c) %d, (d) %d (each expected %d)"
+        % (sub_counts.get("a", 0), sub_counts.get("b", 0),
+           sub_counts.get("c", 0), sub_counts.get("d", 0), len(fixtures)),
+        "blocks with a missing/extra dropdown: %s" % (bad_blocks[:5] or "none"),
+    ])
+
+    # ---------------- Check 3: markets completeness ----------------
+    mismatches = []
+    rendered_markets = 0
+    rendered_outcomes = 0
+    spot = {}
+    for eid, blk in blocks:
+        d = sub_section(blk, "d")
+        if eid not in ev_map:
+            ok = d is not None and "Acquisition record unavailable" in d
+            if not ok:
+                mismatches.append((eid, "no-event fixture without unavailable note"))
+            spot[eid] = (0, 0, 0, 0)
+            continue
+        exp_m = len(ev_map[eid]["odds"]["markets"])
+        exp_o = sum(len(m.get("outcomes") or []) for m in ev_map[eid]["odds"]["markets"])
+        m_summary = re.search(r"\(d\) All markets &amp; odds \((\d+) markets\)", blk)
+        sum_n = int(m_summary.group(1)) if m_summary else None
+        # Market rows: every <tr ...> in (d) except the <tr><th> group headers.
+        tr_total = len(re.findall(r"<tr", d)) if d else 0
+        th_rows = len(re.findall(r"<tr><th>", d)) if d else 0
+        row_m = tr_total - th_rows
+        # Outcomes: " @ " occurrences ONLY inside the outcomes cells
+        # (<td class='num'>). The (d) intro paragraph itself contains one
+        # " @ " ("every outcome @ odds"), which must NOT be counted.
+        cells = re.findall(r"<td class='num'>(.*?)</td>", d, re.S) if d else []
+        row_o = sum(len(re.findall(r" @ ", c)) for c in cells)
+        rendered_markets += row_m
+        rendered_outcomes += row_o
+        spot[eid] = (exp_m, exp_o, row_m, row_o)
+        if sum_n != exp_m or row_m != exp_m or row_o != exp_o:
+            mismatches.append((eid, "summary=%s rows=%d outcomes=%d expected %d/%d"
+                               % (sum_n, row_m, row_o, exp_m, exp_o)))
+    c3 = not mismatches
+    ev = {}
+    for label, (exp_m, eid) in (("smallest", smallest), ("median", median), ("largest", largest)):
+        ev[label] = (eid, ev_map[eid]["home"] + " v " + ev_map[eid]["away"],
+                     spot[eid][0], spot[eid][1], spot[eid][2], spot[eid][3])
+    record(3, "Markets completeness", c3, [
+        "events.json inventory totals: %d markets / %d outcomes" % (inv_markets, inv_outcomes),
+        "rendered totals (row count / ' @ ' count): %d markets / %d outcomes"
+        % (rendered_markets, rendered_outcomes),
+        "per-fixture mismatches: %d %s" % (len(mismatches), mismatches[:5]),
+        "spot-check smallest: %s (%s) — expected %d markets / %d outcomes, rendered %d / %d"
+        % (ev["smallest"][0], ev["smallest"][1], ev["smallest"][2], ev["smallest"][3],
+           ev["smallest"][4], ev["smallest"][5]),
+        "spot-check median: %s (%s) — expected %d markets / %d outcomes, rendered %d / %d"
+        % (ev["median"][0], ev["median"][1], ev["median"][2], ev["median"][3],
+           ev["median"][4], ev["median"][5]),
+        "spot-check largest: %s (%s) — expected %d markets / %d outcomes, rendered %d / %d"
+        % (ev["largest"][0], ev["largest"][1], ev["largest"][2], ev["largest"][3],
+           ev["largest"][4], ev["largest"][5]),
+    ])
+
+    # ---------------- Check 4: enrichment presence ----------------
+    empty_td = len(re.findall(r"<td>\s*</td>", html_text))
+    empty_td_stats = 0
+    npa_total = len(re.findall(r"Not publicly available", html_text))
+    stats_tables = 0
+    enrich_spot_ok = []
+    enrich_spot_bad = []
+    for eid, blk in blocks:
+        a = sub_section(blk, "a")
+        if a is None:
+            enrich_spot_bad.append((eid, "no (a) section"))
+            continue
+        stats_tables += 1
+        empty_td_stats += len(re.findall(r"<td>\s*</td>", a))
+        # Spot-check one rendered enrichment value per spot-check fixture:
+        # corners "for X / against Y" line from non_goal_rates.
+        if eid in (smallest[1], median[1], largest[1]) and eid in enrichment:
+            ngr = (enrichment[eid].get("non_goal_rates") or {}).get("home") or {}
+            corners = (ngr.get("corners") or {})
+            fa, aa = corners.get("for_avg"), corners.get("against_avg")
+            if fa is not None and aa is not None:
+                expect = "for %.1f / against %.1f" % (fa, aa)
+                if expect in a and "Corners — Home (last 5)" in a:
+                    enrich_spot_ok.append((eid, expect))
+                else:
+                    enrich_spot_bad.append((eid, "corners line %r not in (a)" % expect))
+            else:
+                # No corners data in enrichment: the row must render
+                # "Not publicly available", never blank.
+                mrow = re.search(r"<tr><td>Corners — Home \(last 5\)</td><td>(.*?)</td></tr>", a)
+                if mrow and mrow.group(1) == "Not publicly available":
+                    enrich_spot_ok.append((eid, "corners correctly 'Not publicly available'"))
+                else:
+                    enrich_spot_bad.append((eid, "corners row missing/not-NPA: %s"
+                                            % (mrow.group(1) if mrow else "row absent")))
+    # Count fixtures whose (a) section carries at least one enrichment-sourced
+    # metric label (corners/shots/halves rows exist only from enrichment_v2).
+    enrich_labelled = sum(1 for _, blk in blocks
+                          if sub_section(blk, "a") and "Corners — Home (last 5)" in sub_section(blk, "a"))
+    c4 = (empty_td == 0 and empty_td_stats == 0 and stats_tables == len(fixtures)
+          and not enrich_spot_bad)
+    record(4, "Enrichment presence", c4, [
+        "empty <td></td> in whole file: %d; inside (a) stats sections: %d" % (empty_td, empty_td_stats),
+        "'Not publicly available' occurrences: %d" % npa_total,
+        "fixtures with an (a) stats table: %d / %d" % (stats_tables, len(fixtures)),
+        "fixtures whose (a) section renders enrichment corners rows: %d" % enrich_labelled,
+        "enrichment value spot-checks passed: %s" % (enrich_spot_ok or "none"),
+        "enrichment spot-check failures: %s" % (enrich_spot_bad or "none"),
+        "enrichment_v2.json entries: %d (events: %d)" % (len(enrichment), len(events)),
+    ])
+
+    # ---------------- Check 5: odds comparison honesty (AMENDED) ----------------
+    od_papi = len(re.findall(r"oddspapi", html_text, re.I))
+    od_portal = len(re.findall(r"oddsportal", html_text, re.I))
+    priced_rows = 0
+    noprice_rows = 0
+    noentry_rows = 0
+    bad_msport = []
+    trio_spot = None
+    for eid, blk in blocks:
+        b = sub_section(blk, "b")
+        if b is None:
+            bad_msport.append((eid, "no (b) section"))
+            continue
+        entry = msport.get(eid)
+        trio = (entry or {}).get("msport_1x2") if isinstance(entry, dict) else None
+        if trio and trio.get("Home"):
+            priced_rows += 1
+            if "MSport 1X2:" not in b:
+                bad_msport.append((eid, "priced but no 'MSport 1X2:' row"))
+            if eid == largest[1]:  # Chelsea v Crystal Palace trio check
+                trio_spot = ("MSport 1X2: Home @ %s · Draw @ %s · Away @ %s"
+                             % (trio["Home"], trio["Draw"], trio["Away"]))
+                if trio_spot not in html_mod.unescape(b):
+                    bad_msport.append((eid, "trio %r not rendered" % trio_spot))
+        elif entry is not None:
+            noprice_rows += 1
+            if "MSport: no price" not in b:
+                bad_msport.append((eid, "unpriced but no 'MSport: no price' row"))
+        else:
+            noentry_rows += 1
+            if "no comparison entry" not in b:
+                bad_msport.append((eid, "missing entry but no 'no comparison entry' row"))
+    exp_priced = sum(1 for v in msport.values()
+                     if isinstance(v, dict) and (v.get("msport_1x2") or {}).get("Home"))
+    c5 = (od_papi == 0 and od_portal == 0 and priced_rows == exp_priced
+          and not bad_msport)
+    record(5, "Odds comparison honesty (AMENDED: MSport only)", c5, [
+        "'oddspapi' mentions in HTML (case-insensitive): %d" % od_papi,
+        "'oddsportal' mentions in HTML (case-insensitive): %d" % od_portal,
+        "MSport priced rows rendered: %d (msport_comparison.json priced: %d)"
+        % (priced_rows, exp_priced),
+        "MSport 'no price' rows rendered: %d (expected %d)"
+        % (noprice_rows, len(msport) - exp_priced),
+        "MSport 'no comparison entry' rows: %d" % noentry_rows,
+        "MSport trio spot-check (Chelsea v Crystal Palace, %s): %s"
+        % (largest[1], trio_spot),
+        "MSport row problems: %s" % (bad_msport[:5] or "none"),
+    ])
+
+    # ---------------- Check 6: size ----------------
+    mb = size / (1024 * 1024)
+    c6 = size <= 50 * 1024 * 1024 and size <= 100 * 1024 * 1024
+    record(6, "Size check", c6, [
+        "file size: %d bytes = %.2f MB" % (size, mb),
+        "Telegram cap 50 MB: %s; WhatsApp API cap 100 MB: %s"
+        % ("within" if size <= 50 * 1024 * 1024 else "EXCEEDED",
+           "within" if size <= 100 * 1024 * 1024 else "EXCEEDED"),
+        "warn threshold 25 MB: %s" % ("WARNING — over 25 MB" if mb > 25 else "under 25 MB, no warning"),
+    ])
+
+    # ---------------- Check 7: HTML validity ----------------
+    n_script = len(re.findall(r"<script", html_text, re.I))
+    n_href = len(re.findall(r"href\s*=", html_text, re.I))
+    n_src = len(re.findall(r"src\s*=", html_text, re.I))
+    n_http = len(re.findall(r"https?://", html_text, re.I))
+    n_http_word = len(re.findall(r"http", html_text, re.I))
+    d_open = len(re.findall(r"<details", html_text))
+    d_close = len(re.findall(r"</details>", html_text))
+    s_open = len(re.findall(r"<summary>", html_text))
+    s_close = len(re.findall(r"</summary>", html_text))
+    parser = _ParseCheck()
+    try:
+        parser.feed(html_text)
+        parser.close()
+        parse_errs = parser.errors + (["unclosed at EOF: %s" % parser.stack] if parser.stack else [])
+    except Exception as exc:  # noqa: BLE001
+        parse_errs = ["parser exception: %r" % exc]
+    c7 = (n_script == 0 and n_href == 0 and n_src == 0 and n_http == 0
+          and d_open == d_close and s_open == s_close and not parse_errs)
+    record(7, "HTML validity", c7, [
+        "<script occurrences: %d; href= : %d; src= : %d; http(s):// : %d; bare 'http' : %d"
+        % (n_script, n_href, n_src, n_http, n_http_word),
+        "<details> open/close: %d / %d; <summary> open/close: %d / %d"
+        % (d_open, d_close, s_open, s_close),
+        "html.parser errors: %s" % (parse_errs[:5] or "none"),
+    ])
+
+    # ---------------- Check 8: no booking data ----------------
+    codes = set()
+    codes_path = args.codes_json or os.path.join(run, "codes.json")
+    if os.path.exists(codes_path):
+        cj = load_json(codes_path)
+        for v in (cj.get("codes") or {}).values():
+            for part in str(v).split(","):
+                part = part.strip()
+                if part:
+                    codes.add(part)
+    found_codes = [c for c in sorted(codes) if c in html_text]
+    words = {}
+    for w in ("booking journal", "slip code"):
+        words[w] = len(re.findall(re.escape(w), html_text, re.I))
+    # "stake": whole-word only, with the "at stake" idiom excluded
+    # (see count_stake_leaks) — the old raw-substring count tripped on
+    # the idiom "Libertadores place at stake" on 3 Dec 2026.
+    words["stake"] = count_stake_leaks(html_text)
+    # Context only (not part of the check): generic booking/slip mentions.
+    ctx_booking = len(re.findall(r"booking", html_text, re.I))
+    ctx_slip = len(re.findall(r"slip", html_text, re.I))
+    c8 = (not found_codes and all(v == 0 for v in words.values()))
+    record(8, "No booking data", c8, [
+        "codes checked from %s: %d unique codes" % (codes_path, len(codes)),
+        "codes found in HTML: %s" % (found_codes or "none"),
+        "'stake' occurrences: %d; 'booking journal': %d; 'slip code': %d"
+        % (words["stake"], words["booking journal"], words["slip code"]),
+        "context only — generic 'booking': %d, generic 'slip': %d"
+        % (ctx_booking, ctx_slip),
+    ])
+
+    # ---------------- Check 9: determinism ----------------
+    h1 = hashlib.sha256(html_text.encode("utf-8")).hexdigest()
+    ev9 = ["sha256 run 1: %s" % h1]
+    c9 = None
+    if args.second_html:
+        with open(args.second_html, encoding="utf-8") as f:
+            html2 = f.read()
+        h2 = hashlib.sha256(html2.encode("utf-8")).hexdigest()
+        ev9.append("sha256 run 2: %s" % h2)
+        ev9.append("byte-identical: %s (sizes %d / %d)"
+                   % (html_text == html2, len(html_text), len(html2)))
+        c9 = html_text == html2
+    else:
+        ev9.append("no second file supplied — re-run the builder and compare")
+        c9 = False
+    record(9, "Determinism", c9, ev9)
+
+    # ---------------- Extra recorded counts ----------------
+    xg_covered_blocks = sum(1 for _, blk in blocks
+                            if sub_section(blk, "c") and "xG for" in sub_section(blk, "c"))
+    fd_cov = (football_data.get("coverage") or {}).get("covered")
+    with_verdict = 0
+    # verdicts.json on 2 Dec is {"verdicts": [{... "eventId": ...}, ...], ...}.
+    if isinstance(verdicts, dict) and isinstance(verdicts.get("verdicts"), list):
+        v_ids = {v.get("eventId") for v in verdicts["verdicts"] if isinstance(v, dict)}
+        with_verdict = sum(1 for f in fixtures if f["eventId"] in v_ids)
+    elif isinstance(verdicts, list):
+        with_verdict = sum(1 for f in fixtures
+                           if any(v.get("eventId") == f["eventId"] for v in verdicts))
+    elif isinstance(verdicts, dict):
+        with_verdict = sum(1 for f in fixtures if f["eventId"] in verdicts)
+    print("EXTRA COUNTS:")
+    print("    markets rendered total: %d (events.json: %d)" % (rendered_markets, inv_markets))
+    print("    outcomes rendered total: %d (events.json: %d)" % (rendered_outcomes, inv_outcomes))
+    print("    MSport priced: %d / %d entries in msport_comparison.json" % (priced_rows, len(msport)))
+    print("    xG covered blocks in HTML: %d (football_data.json coverage.covered: %s)"
+          % (xg_covered_blocks, fd_cov))
+    print("    fixtures with verdict: %d; without verdict: %d"
+          % (with_verdict, len(fixtures) - with_verdict))
+
+    failed = [r for r in RESULTS if not r[2]]
+    print("SUMMARY: %d/%d checks passed" % (len(RESULTS) - len(failed), len(RESULTS)))
+    if failed:
+        print("FAILED: %s" % ", ".join("check %s (%s)" % (n, name) for n, name, _, _ in failed))
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,790 @@
+"""GOAT Neural Engine - deterministic pricing core (builder NE7).
+
+Standalone module: standard library only, no live-pipeline imports, so the
+merge/validator and the Goal Verifier can both import it by name.
+
+Built for the 3 Dec 2026 run from the 2 Dec board adjudication
+(~/workspace/daily-runs/2026-12-02/adjudication/adjudication_report.md).
+It fixes, deterministically:
+
+  * defect 1  - AH Away +2.0 derivation: Skellam from the goal lambdas
+                (skellam_prob / ah_cover_prob). The Dec 2 batch agents
+                overstated three AH Away +2.0 picks by 27-32pts.
+  * defect 4* - halves lambdas: min-n + shrinkage to the season prior,
+                quarantine below n=3 (halves_rate_shrunk).
+                (* halves is defect 5 in the report's systematic list and
+                item 4 in its "What must change" list; the build task
+                numbers it (4).)
+  * defect 13 - AH +1.5 edge field: raw_prob - implied_prob. No function
+                is needed for this (plain subtraction); the correction and
+                the three batch-5 golden cases are proven in
+                test_goat_pricing.py and documented in NOTES.md.
+  * defect 14 - DC score totals: the batch-3 agent double-counted Edge
+                (the EV-based edge component AND a probability-edge term
+                0.3 x 5 x max(0, raw-implied) both entered the total). The
+                correction is the single weighted sum of the listed
+                breakdown; proven in test_goat_pricing.py, NOTES.md.
+  * defect 15 - negative-EV labelling helper (negative_ev_label).
+
+Conventions (read before calling)
+-------------------------------
+* All probabilities are fractions in [0, 1], NOT percents. The board
+  stores percents (raw_prob 89.9 means 0.899); multiply by 100 at the
+  boundary. The two EV functions are the exception: they return EV in
+  percentage POINTS, because the board's raw_edge field is in points
+  (e.g. -2.1 means -2.1pts, matching rule 25 as machine-asserted by
+  validate_board.py).
+* ``p_win`` is ALWAYS the selected side's win probability: home-win for
+  a Home DNB / DC 1X, away-win for an Away DNB / DC X2. ``p_draw`` is
+  P(draw). This matches validate_board.py's R25 checks and the recorded
+  Dec 2 verdicts (verified against the board in the tests).
+* ``margin_removed_implied(odds, overround)`` returns the fair implied
+  probability as a fraction: (1 / odds) / overround. It is the single-leg
+  form of the early pass's de-vig (the early pass normalises the whole
+  1X2 book; for one leg the divisor is that market's overround).
+* ``ah_cover_prob`` push convention (mandated by the build task): a
+  whole-line push is counted at 0.5 inside ``p_cover``; the full push
+  probability is returned separately as ``p_push``. The OUTRIGHT cover
+  probability (the number the adjudication quotes, push = refund, not a
+  win) is therefore ``p_cover - 0.5 * p_push``. Do not compare ``p_cover``
+  directly with the adjudication's ~61/65/51% figures; compare the
+  outright cover. See NOTES.md and the golden tests.
+* ``line`` in ``ah_cover_prob`` is the goals added to the chosen side
+  (positive = head-start). Quarter lines split the stake evenly over the
+  two adjacent half/whole lines (grading.py convention).
+"""
+
+import math
+import os
+
+__all__ = [
+    "poisson_over",
+    "poisson_under",
+    # Slice C P2 (D4): NB corners pricing hooks (new functions only;
+    # no existing function is modified).
+    "nb_pmf",
+    "nb_over",
+    "nb_under",
+    "skellam_prob",
+    "ah_cover_prob",
+    "halves_rate_shrunk",
+    "dnb_ev",
+    "dc_ev",
+    "margin_removed_implied",
+    "negative_ev_label",
+    # D2 (Phase 1, 3 Dec 2026): live power de-vig, OO-EPC shadow trial,
+    # daily margin measurement. See the D2 section at the end of the file.
+    "LIVE_DEVIG_METHOD",
+    "SHADOW_DEVIG_METHOD",
+    "LEGACY_DEVIG_METHOD",
+    "power_devig",
+    "power_devig_1x2",
+    "devig_live",
+    "oo_epc_shadow",
+    "measure_margins",
+    "devig_trial_record",
+]
+
+
+# ------------------------------------------------------------------ helpers
+
+def _check_lambda(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("%s must be a number, got %r" % (name, value))
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("%s must be finite and >= 0, got %r" % (name, value))
+    return float(value)
+
+
+def _check_prob(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("%s must be a number, got %r" % (name, value))
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise ValueError("%s must be in [0, 1], got %r" % (name, value))
+    return float(value)
+
+
+def _poisson_pmf_list(lam):
+    """Poisson pmf values [P(X=0), ..., P(X=K)] with K grown until the
+    remaining tail is below 1e-13. Iterative recurrence, no factorial
+    overflow for large lam."""
+    if lam == 0.0:
+        return [1.0]
+    pmf = [math.exp(-lam)]
+    k = 0
+    # Grow until the last term is negligible and the mass is complete.
+    while True:
+        k += 1
+        pmf.append(pmf[-1] * lam / k)
+        if k > lam + 40 and pmf[-1] < 1e-15:
+            break
+        if k > 500:  # pragma: no cover - unreachable for sane lambdas
+            break
+    return pmf
+
+
+# ------------------------------------------------------------------ Poisson
+
+def poisson_over(lam, line):
+    """P(X > line) for X ~ Poisson(lam).
+
+    ``line`` is normally a half line (0.5, 1.5, 2.5, ...): Over 2.5 is
+    P(X >= 3). For an integer line the push mass P(X == line) is
+    excluded (it is neither over nor under); use ah-style handling if
+    a push value is needed.
+    """
+    lam = _check_lambda(lam, "lam")
+    if isinstance(line, bool) or not isinstance(line, (int, float)):
+        raise ValueError("line must be a number, got %r" % (line,))
+    if not math.isfinite(line):
+        raise ValueError("line must be finite, got %r" % (line,))
+    pmf = _poisson_pmf_list(lam)
+    # P(X > line) = sum_{k > line} pmf[k]; k integer so k >= floor(line)+1.
+    first = math.floor(line) + 1
+    if first <= 0:
+        return 1.0
+    if first >= len(pmf):
+        return 0.0
+    return sum(pmf[first:])
+
+
+def poisson_under(lam, line):
+    """P(X < line) for X ~ Poisson(lam).
+
+    Under 2.5 is P(X <= 2). For half lines poisson_over + poisson_under
+    = 1. For an integer line the push mass P(X == line) is excluded.
+    """
+    lam = _check_lambda(lam, "lam")
+    if isinstance(line, bool) or not isinstance(line, (int, float)):
+        raise ValueError("line must be a number, got %r" % (line,))
+    if not math.isfinite(line):
+        raise ValueError("line must be finite, got %r" % (line,))
+    pmf = _poisson_pmf_list(lam)
+    # P(X < line) = sum_{k < line} pmf[k]; k integer so k <= ceil(line)-1.
+    last = math.ceil(line) - 1
+    if last < 0:
+        return 0.0
+    if last >= len(pmf):
+        return 1.0
+    return sum(pmf[:last + 1])
+
+
+def nb_pmf(k, mu, var_ratio):
+    """P(X = k) for X ~ NegativeBinomial(mean mu, var = mu * var_ratio).
+
+    Gamma-mixed Poisson: size r = mu / (var_ratio - 1), computed by
+    recurrence (no factorial overflow). var_ratio == 1 collapses to
+    Poisson. This is the P2/Yip et al. 2021 corners law; the same maths
+    lives in story_selector.nb_pmf -- this copy exists so the verifier
+    can re-price a corners leg without importing the selector.
+    """
+    if isinstance(k, bool) or not isinstance(k, int):
+        raise ValueError("k must be an int, got %r" % (k,))
+    if k < 0:
+        raise ValueError("k must be >= 0, got %r" % (k,))
+    mu = _check_lambda(mu, "mu")
+    if isinstance(var_ratio, bool) or not isinstance(var_ratio, (int, float)):
+        raise ValueError("var_ratio must be a number, got %r" % (var_ratio,))
+    if not math.isfinite(var_ratio) or var_ratio < 1.0:
+        raise ValueError("var_ratio must be >= 1, got %r" % (var_ratio,))
+    if mu == 0.0:
+        return 1.0 if k == 0 else 0.0
+    if var_ratio == 1.0:
+        return _poisson_pmf_list(mu)[k] if k < len(_poisson_pmf_list(mu)) else 0.0
+    r = mu / (var_ratio - 1.0)
+    p0 = (r / (r + mu)) ** r
+    if k == 0:
+        return p0
+    pk = p0
+    for i in range(k):
+        pk *= (i + r) / (i + 1) * mu / (r + mu)
+    return pk
+
+
+def nb_over(mu, var_ratio, line):
+    """P(X > line) for X ~ NB(mu, var_ratio). Half lines only in
+    practice (Over 9.5 etc.); an integer line excludes the push mass,
+    like poisson_over."""
+    mu = _check_lambda(mu, "mu")
+    if isinstance(line, bool) or not isinstance(line, (int, float)):
+        raise ValueError("line must be a number, got %r" % (line,))
+    if not math.isfinite(line):
+        raise ValueError("line must be finite, got %r" % (line,))
+    first = math.floor(line) + 1
+    if first <= 0:
+        return 1.0
+    # Sum the NB tail to k = 200 (corners totals above that are ~0).
+    return sum(nb_pmf(k, mu, var_ratio) for k in range(first, 201))
+
+
+def nb_under(mu, var_ratio, line):
+    """P(X < line) for X ~ NB(mu, var_ratio)."""
+    mu = _check_lambda(mu, "mu")
+    if isinstance(line, bool) or not isinstance(line, (int, float)):
+        raise ValueError("line must be a number, got %r" % (line,))
+    if not math.isfinite(line):
+        raise ValueError("line must be finite, got %r" % (line,))
+    last = math.ceil(line) - 1
+    if last < 0:
+        return 0.0
+    return sum(nb_pmf(k, mu, var_ratio) for k in range(0, last + 1))
+
+
+# ------------------------------------------------------------------ Skellam
+
+def skellam_prob(lam_h, lam_a, margin):
+    """P(home goals - away goals > margin) for independent Poissons.
+
+    D = H - A with H ~ Poisson(lam_h), A ~ Poisson(lam_a). The goal
+    difference is Skellam-distributed; this sums the exact joint pmf
+    over the (h, a) grid. ``margin`` may be any real: for integer D,
+    P(D > 1.5) == P(D >= 2) == P(D > 1).
+    """
+    lam_h = _check_lambda(lam_h, "lam_h")
+    lam_a = _check_lambda(lam_a, "lam_a")
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)):
+        raise ValueError("margin must be a number, got %r" % (margin,))
+    if not math.isfinite(margin):
+        raise ValueError("margin must be finite, got %r" % (margin,))
+    pmf_h = _poisson_pmf_list(lam_h)
+    pmf_a = _poisson_pmf_list(lam_a)
+    total = 0.0
+    for h, ph in enumerate(pmf_h):
+        for a, pa in enumerate(pmf_a):
+            if h - a > margin:
+                total += ph * pa
+    return total
+
+
+# ------------------------------------------------------- Asian handicap
+
+def _ah_single_line(lam_h, lam_a, line, side):
+    """(p_cover, p_push) for one whole or half line.
+
+    M is the chosen side's goal margin (home: D = H - A; away: -D).
+    Cover iff M + line > 0; push iff M + line == 0 (only possible on a
+    whole line). Push is counted at 0.5 inside p_cover; p_push is the
+    full push probability.
+    """
+    pmf_h = _poisson_pmf_list(lam_h)
+    pmf_a = _poisson_pmf_list(lam_a)
+    p_win = 0.0
+    p_push = 0.0
+    for h, ph in enumerate(pmf_h):
+        for a, pa in enumerate(pmf_a):
+            d = h - a
+            m = d if side == "home" else -d
+            if m + line > 0:
+                p_win += ph * pa
+            elif m + line == 0:
+                p_push += ph * pa
+    return p_win + 0.5 * p_push, p_push
+
+
+def ah_cover_prob(lam_h, lam_a, line, side):
+    """(p_cover, p_push) for an Asian handicap line.
+
+    ``line`` is the goals added to the chosen side (positive = head-start,
+    e.g. Away +2.0 is line=2.0, side="away"). ``side`` is "home" or
+    "away" ("h"/"a" accepted, case-insensitive).
+
+    * Half lines (x.5): no push is possible; p_push = 0.0 and p_cover is
+      the outright cover probability.
+    * Whole lines (x.0): a push (exact-margin result) refunds the stake.
+      p_push is the full push probability and p_cover counts the push at
+      0.5, so the outright cover probability is p_cover - 0.5 * p_push.
+    * Quarter lines (x.25 / x.75): the stake splits evenly over the two
+      adjacent lines (x.0/x.5 or x.5/(x+1).0, grading.py convention);
+      p_cover and p_push are the stake-weighted averages of the legs.
+
+    The Dec 2 adjudication quotes outright cover (push excluded): e.g.
+    Antalyaspor Away +2.0, lam 2.05/0.96: p_cover = 0.709, p_push = 0.191,
+    outright = 0.709 - 0.5*0.191 = 0.613 (~61%).
+    """
+    lam_h = _check_lambda(lam_h, "lam_h")
+    lam_a = _check_lambda(lam_a, "lam_a")
+    if isinstance(line, bool) or not isinstance(line, (int, float)):
+        raise ValueError("line must be a number, got %r" % (line,))
+    if not math.isfinite(line):
+        raise ValueError("line must be finite, got %r" % (line,))
+    if not isinstance(side, str):
+        raise ValueError("side must be 'home' or 'away', got %r" % (side,))
+    s = side.strip().lower()
+    if s in ("home", "h"):
+        s = "home"
+    elif s in ("away", "a"):
+        s = "away"
+    else:
+        raise ValueError("side must be 'home' or 'away', got %r" % (side,))
+
+    frac = abs(line) % 1.0
+    if abs(frac - 0.5) < 1e-9 or abs(frac) < 1e-9:
+        return _ah_single_line(lam_h, lam_a, line, s)
+    if abs(frac - 0.25) < 1e-9 or abs(frac - 0.75) < 1e-9:
+        # Quarter line: split over the two adjacent lines. The split is
+        # symmetric in |line|: e.g. +1.25 -> +1.0/+1.5, +1.75 -> +1.5/+2.0;
+        # sign is preserved by working from the signed line.
+        base = math.floor(line) if line >= 0 else math.ceil(line)
+        if abs(frac - 0.25) < 1e-9:
+            # x.25: legs are x.0 and x.5 (towards +inf from the whole line)
+            if line >= 0:
+                leg1, leg2 = float(base), base + 0.5
+            else:
+                leg1, leg2 = float(base), base - 0.5
+        else:
+            # x.75: legs are x.5 and (x+1).0
+            if line >= 0:
+                leg1, leg2 = base + 0.5, float(base + 1)
+            else:
+                leg1, leg2 = base - 0.5, float(base - 1)
+        c1, p1 = _ah_single_line(lam_h, lam_a, leg1, s)
+        c2, p2 = _ah_single_line(lam_h, lam_a, leg2, s)
+        return (c1 + c2) / 2.0, (p1 + p2) / 2.0
+    raise ValueError("line must be a whole, half or quarter line, got %r" % (line,))
+
+
+# ------------------------------------------------------------------ halves
+
+def halves_rate_shrunk(observed_rate, n, season_rate, k=6):
+    """Shrink a half-level rate to its season prior.
+
+    Returns (shrunk_rate, quarantined). Shrinkage is the standard
+    pseudo-count form: (n * observed + k * season) / (n + k), default
+    k=6. The min-n discipline matches cards/shots/fouls (min-n = 5):
+    a raw half rate is NEVER used at face value -- it is always shrunk
+    toward the season prior, and below n=3 it is quarantined outright:
+    the season rate is returned with quarantined=True, i.e. the
+    observed freak rate (Frankfurt 1H for 5.0 on n=2, Ouchy 1H for 4.0
+    on n=1) contributes nothing. n in [3, 5) is shrunk, not quarantined
+    (the k=6 prior already dominates: at n=3 the prior has 2/3 weight).
+    """
+    if isinstance(observed_rate, bool) or not isinstance(observed_rate, (int, float)):
+        raise ValueError("observed_rate must be a number, got %r" % (observed_rate,))
+    if isinstance(season_rate, bool) or not isinstance(season_rate, (int, float)):
+        raise ValueError("season_rate must be a number, got %r" % (season_rate,))
+    if isinstance(n, bool) or not isinstance(n, (int, float)):
+        raise ValueError("n must be a number, got %r" % (n,))
+    if isinstance(k, bool) or not isinstance(k, (int, float)):
+        raise ValueError("k must be a number, got %r" % (k,))
+    if not (math.isfinite(observed_rate) and math.isfinite(season_rate)):
+        raise ValueError("rates must be finite")
+    if observed_rate < 0 or season_rate < 0:
+        raise ValueError("rates must be >= 0")
+    if n < 0 or k <= 0:
+        raise ValueError("need n >= 0 and k > 0, got n=%r k=%r" % (n, k))
+    if n < 3:
+        return float(season_rate), True
+    return (n * observed_rate + k * season_rate) / (n + k), False
+
+
+# ------------------------------------------------------------------ rule 25
+
+def dnb_ev(p_win, p_draw, odds):
+    """Draw-no-bet EV in percentage points (rule 25).
+
+    p_win is the selected side's win probability, p_draw is P(draw).
+    A draw refunds the stake, so EV = p_win * odds + p_draw * 1 - 1.
+    Equivalently p_win * (odds - fair) with fair = (1 - p_draw) / p_win
+    -- the form validate_board.py machine-asserts. Returns points, e.g.
+    -1.8 means the recorded raw_edge is -1.8.
+    """
+    p_win = _check_prob(p_win, "p_win")
+    p_draw = _check_prob(p_draw, "p_draw")
+    if isinstance(odds, bool) or not isinstance(odds, (int, float)):
+        raise ValueError("odds must be a number, got %r" % (odds,))
+    if not math.isfinite(odds) or odds <= 1.0:
+        raise ValueError("odds must be > 1.0, got %r" % (odds,))
+    if p_win <= 0:
+        raise ValueError("p_win must be > 0 for DNB (need a win probability)")
+    if p_win + p_draw > 1.0:
+        raise ValueError("p_win + p_draw must be <= 1, got %r" % (p_win + p_draw,))
+    return (p_win * odds + p_draw - 1.0) * 100.0
+
+
+def dc_ev(p_win, p_draw, odds, leg):
+    """Double Chance EV in percentage points (rule 25).
+
+    p_win is the selected side's win probability (home for 1X, away for
+    X2), p_draw is P(draw). Cover probability by leg:
+      "1X": p_win + p_draw          (home or draw)
+      "12": 1 - p_draw              (home or away)
+      "X2": p_win + p_draw          (draw or away; p_win = away-win prob)
+    EV = p_cover * odds - 1, in points. This matches validate_board.py's
+    R25 DC check (fair = 1 / p_cover, EV = p_cover * (odds - fair)).
+    """
+    p_win = _check_prob(p_win, "p_win")
+    p_draw = _check_prob(p_draw, "p_draw")
+    if isinstance(odds, bool) or not isinstance(odds, (int, float)):
+        raise ValueError("odds must be a number, got %r" % (odds,))
+    if not math.isfinite(odds) or odds <= 1.0:
+        raise ValueError("odds must be > 1.0, got %r" % (odds,))
+    if p_win <= 0:
+        raise ValueError("p_win must be > 0 for DC (need a win probability)")
+    if p_win + p_draw > 1.0:
+        raise ValueError("p_win + p_draw must be <= 1, got %r" % (p_win + p_draw,))
+    if not isinstance(leg, str):
+        raise ValueError('leg must be one of "1X", "12", "X2", got %r' % (leg,))
+    leg = leg.strip().upper()
+    if leg in ("1X", "X2"):
+        p_cover = p_win + p_draw
+    elif leg == "12":
+        p_cover = 1.0 - p_draw
+    else:
+        raise ValueError('leg must be one of "1X", "12", "X2", got %r' % (leg,))
+    if not 0.0 < p_cover < 1.0:
+        raise ValueError("DC cover probability %r is not in (0, 1) -- "
+                         "the selection is being treated as certain" % (p_cover,))
+    return (p_cover * odds - 1.0) * 100.0
+
+
+# ------------------------------------------------------- margin removal
+
+def margin_removed_implied(odds, overround):
+    """Fair implied probability (fraction) for one leg.
+
+    LEGACY / INTERIM (D2, 3 Dec 2026): proportional de-vig, kept for
+    back-compat with existing callers. The LIVE de-vig is now the power
+    method (``power_devig`` / ``devig_live`` below) — proportional
+    understates favourites under favourite–longshot bias (calibration
+    research report §2c; NE30 §1.1/§2). Do not use this for any NEW fair
+    price; use ``devig_live``. Retained, not removed: existing boards
+    and validators quote it, and the OO-EPC shadow trial needs it as
+    the legacy comparison arm.
+
+    fair = (1 / odds) / overround, the single-leg form of the early
+    pass's de-vig (model_core.margin_remove_1x2 normalises the whole
+    1X2 book; overround there is sum(1/odds), i.e. 1 + margin).
+    Returns a fraction in (0, 1); multiply by 100 for the board's
+    implied_prob percent field. E.g. Frankfurt 1H Over 0.5 @1.24 with
+    overround 1.05 -> 0.768, i.e. 76.8%, exactly the recorded
+    implied_prob on the Dec 2 board.
+    """
+    if isinstance(odds, bool) or not isinstance(odds, (int, float)):
+        raise ValueError("odds must be a number, got %r" % (odds,))
+    if isinstance(overround, bool) or not isinstance(overround, (int, float)):
+        raise ValueError("overround must be a number, got %r" % (overround,))
+    if not math.isfinite(odds) or odds <= 1.0:
+        raise ValueError("odds must be > 1.0, got %r" % (odds,))
+    if not math.isfinite(overround) or overround <= 0:
+        raise ValueError("overround must be > 0, got %r" % (overround,))
+    return (1.0 / odds) / overround
+
+
+# ------------------------------------------------------- negative EV label
+
+def negative_ev_label(ev):
+    """Negative-EV labelling helper (defect 15).
+
+    Input ``ev`` is an EV in percentage points, as returned by dnb_ev /
+    dc_ev and as recorded in the board's raw_edge field. Returns exactly
+    {"negative_ev": bool, "ev_value": float} -- these field names are the
+    contract with the NE6 slip builder. Zero EV is not negative.
+    """
+    if isinstance(ev, bool) or not isinstance(ev, (int, float)):
+        raise ValueError("ev must be a number, got %r" % (ev,))
+    if not math.isfinite(ev):
+        raise ValueError("ev must be finite, got %r" % (ev,))
+    return {"negative_ev": bool(ev < 0), "ev_value": float(ev)}
+
+
+# ── D2 de-vig fix (Phase 1, 3 Dec 2026, Peter-approved) ─────────────
+# LIVE de-vig: the POWER method. SHADOW trial: OO-EPC (Goto et al. 2026,
+# arXiv:2604.17194), running alongside, NEVER deciding. SportyBet margin
+# is MEASURED daily per market/league (``measure_margins``) — never
+# hard-coded: no margin constant exists anywhere in this module.
+#
+# Evidence (calibration research report §2c; NE30 §1.1/§2): proportional
+# de-vig assumes margin is spread evenly, which understates favourites
+# under favourite–longshot bias; power (and Shin) load more margin onto
+# longshots. A secondary test on 122,130 matches found power/additive
+# closest to unbiased and proportional far off. NE30 §1.1 names the live
+# method "power/Shin de-vig (NE29)"; D2 settles it as power live, OO-EPC
+# shadow. The beta fitter and the Shin comparison are NE29 remainder
+# (gated, NOT built here).
+#
+# NO SECOND IMPLEMENTATION: the power solver, the OO-EPC solver and Shin
+# all live in ladder.py (E5, staged; ``devig_power`` / ``devig_oo_epc`` /
+# ``devig_shin``). Everything below DELEGATES to ladder — this module
+# adds only the live/shadow policy, the margin measurement and the trial
+# record. If ladder.py is absent, the live de-vig FAILS LOUDLY (a clear
+# RuntimeError) instead of silently falling back to proportional and
+# calling it "power".
+#
+# RESOLVED (D2, 3 Dec 2026, Peter-approved; P-A3): ladder.b1_method_for()
+# now returns "power" as the default — power is live, OO-EPC is shadow.
+# The 1 Dec P3 default (OO-EPC replaces proportional) is superseded for
+# the LIVE path. This module does not call b1_method_for(); it pins the
+# policy constants below and delegates the solving to ladder.
+
+LIVE_DEVIG_METHOD = "power"
+SHADOW_DEVIG_METHOD = "oo_epc"
+LEGACY_DEVIG_METHOD = "proportional"
+
+
+def _load_ladder():
+    """E5's ladder module (devig_power / devig_oo_epc / devig_shin).
+
+    Tries ``import ladder`` first (live dir, same directory as this
+    module), then the file beside this module. Returns None when it
+    cannot be loaded — the callers fail loudly, never silently.
+    """
+    try:
+        import ladder as _ladder
+        if hasattr(_ladder, "devig_power") and hasattr(_ladder, "devig_oo_epc"):
+            return _ladder
+    except Exception:
+        pass
+    try:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "ladder.py")
+        if not os.path.exists(path):
+            return None
+        spec = importlib.util.spec_from_file_location("goat_d2_ladder", path)
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        if hasattr(mod, "devig_power") and hasattr(mod, "devig_oo_epc"):
+            return mod
+    except Exception:
+        return None
+    return None
+
+
+def _check_odds_list(odds):
+    if isinstance(odds, (str, bytes)) or not hasattr(odds, "__iter__"):
+        raise ValueError("odds must be a list of book odds, got %r" % (odds,))
+    out = [float(o) for o in odds]
+    if len(out) < 2:
+        raise ValueError("de-vig needs at least 2 outcomes, got %r" % (odds,))
+    for o in out:
+        if not math.isfinite(o) or o <= 1.0:
+            raise ValueError("odds must be finite and > 1.0, got %r" % (odds,))
+    return out
+
+
+def power_devig(odds):
+    """LIVE de-vig (D2): power-method fair probabilities for one book.
+
+    p_i = (1/o_i)^e, e solved so sum(p_i) = 1 (ladder.devig_power).
+    e > 1 shrinks small probabilities proportionally more, i.e. loads
+    more margin onto longshots (favourite–longshot bias correction).
+    Returns a list of fractions summing to 1. Delegates to ladder.py —
+    this module contains no second power solver. Raises RuntimeError
+    if ladder.py is unavailable (fail loudly, never silently
+    proportional).
+    """
+    odds = _check_odds_list(odds)
+    ladder = _load_ladder()
+    if ladder is None:
+        raise RuntimeError(
+            "power_devig: ladder.py (E5, devig_power) is unavailable — "
+            "the live power de-vig cannot run. Refusing to fall back to "
+            "proportional and call it power.")
+    return [float(p) for p in ladder.devig_power(odds, k=1)]
+
+
+def power_devig_1x2(home_odds, draw_odds, away_odds):
+    """LIVE de-vig (D2) for a 1X2 book: (p_home, p_draw, p_away)."""
+    return tuple(power_devig([home_odds, draw_odds, away_odds]))
+
+
+def devig_live(odds):
+    """The live de-vig entry point (D2): power, with its audit record.
+
+    Returns {"method": "power", "probabilities": [...], "fair_odds":
+    [...], "booksum": float, "overround": float, "decides": True}.
+    ``overround`` is the MEASURED margin on this book
+    (sum(1/odds) - 1) — measured from the odds supplied, never a
+    hard-coded constant. Use this for every NEW fair price; the
+    proportional ``margin_removed_implied`` above is legacy only.
+    """
+    odds = _check_odds_list(odds)
+    probs = power_devig(odds)
+    booksum = sum(1.0 / o for o in odds)
+    return {
+        "method": LIVE_DEVIG_METHOD,
+        "probabilities": [round(p, 6) for p in probs],
+        "fair_odds": [round(1.0 / p, 4) if p > 0 else None for p in probs],
+        "booksum": round(booksum, 6),
+        "overround": round(booksum - 1.0, 6),
+        "decides": True,
+        "note": ("Live de-vig is the power method (D2, 3 Dec 2026). "
+                 "Overround is measured from these odds, not hard-coded."),
+    }
+
+
+def oo_epc_shadow(odds):
+    """OO-EPC SHADOW trial (D2): the shadow de-vig, never deciding.
+
+    Computes the OO-EPC fair probabilities (ladder.devig_oo_epc, Goto
+    et al. 2026) alongside the live power de-vig and returns BOTH, so
+    the trial record can compare them on scored fixtures. Returns
+    {"method": "oo_epc", "probabilities": [...], "used_fallback": bool,
+    "fallback_method": str|None, "live_method": "power",
+    "live_probabilities": [...], "max_abs_diff": float, "decides":
+    False}. ``decides`` is False BY CONSTRUCTION and is asserted in the
+    tests: nothing in the pipeline may read the shadow probabilities as
+    the fair price. The shadow becomes live ONLY if it wins the trial
+    (``devig_trial_record``: log-loss on 1X2 at n >= 300) AND Peter
+    approves — the switch is a human decision, never automatic.
+    """
+    odds = _check_odds_list(odds)
+    ladder = _load_ladder()
+    if ladder is None:
+        raise RuntimeError(
+            "oo_epc_shadow: ladder.py (E5, devig_oo_epc) is unavailable — "
+            "the shadow trial cannot run.")
+    probs, used_fallback = ladder.devig_oo_epc(odds, k=1)
+    probs = [float(p) for p in probs]
+    live = power_devig(odds)
+    return {
+        "method": SHADOW_DEVIG_METHOD,
+        "probabilities": [round(p, 6) for p in probs],
+        "used_fallback": bool(used_fallback),
+        "fallback_method": LEGACY_DEVIG_METHOD if used_fallback else None,
+        "fallback_note": ("OO-EPC constraint failed; E5 fell back to "
+                          "proportional internally (Goto et al. prescribe "
+                          "this fallback).") if used_fallback else None,
+        "live_method": LIVE_DEVIG_METHOD,
+        "live_probabilities": [round(p, 6) for p in live],
+        "max_abs_diff": round(max(abs(a - b) for a, b in zip(probs, live)), 6),
+        "decides": False,
+        "note": ("SHADOW ONLY — these probabilities must never be used as "
+                 "the fair price. The live de-vig is power (D2)."),
+    }
+
+
+def measure_margins(rows):
+    """Daily SportyBet margin measurement, per (league, market family).
+
+    ``rows``: dicts with "league", "family" (market family, e.g. "1x2")
+    and "odds" (list of book odds for one book). Returns
+    {"by_league_family": {(league, family): {"n", "mean_overround",
+    "median_overround", "min_overround", "max_overround"}},
+    "overall": {...}, "measured_on": <n books>}. Overround per book is
+    sum(1/odds) - 1, MEASURED from the day's odds — there is no margin
+    constant anywhere in this module to hard-code. Rows with fewer than
+    2 valid odds are skipped and counted. This is the D2 daily margin
+    record: run it on each day's acquisition and keep the output with
+    the run, so a margin drift (or a league whose margin jumps) is
+    visible instead of assumed.
+    """
+    from statistics import median
+
+    groups = {}
+    skipped = 0
+    for row in rows or []:
+        try:
+            odds = _check_odds_list((row or {}).get("odds"))
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        overround = sum(1.0 / o for o in odds) - 1.0
+        key = (str((row or {}).get("league") or "unknown"),
+               str((row or {}).get("family") or "unknown"))
+        groups.setdefault(key, []).append(overround)
+    by_key = {}
+    all_vals = []
+    for key in sorted(groups):
+        vals = sorted(groups[key])
+        all_vals.extend(vals)
+        by_key["%s|%s" % key] = {
+            "league": key[0], "family": key[1], "n": len(vals),
+            "mean_overround": round(sum(vals) / len(vals), 6),
+            "median_overround": round(median(vals), 6),
+            "min_overround": round(vals[0], 6),
+            "max_overround": round(vals[-1], 6),
+        }
+    overall = None
+    if all_vals:
+        vals = sorted(all_vals)
+        overall = {"n": len(vals),
+                   "mean_overround": round(sum(vals) / len(vals), 6),
+                   "median_overround": round(median(vals), 6),
+                   "min_overround": round(vals[0], 6),
+                   "max_overround": round(vals[-1], 6)}
+    return {"by_league_family": by_key, "overall": overall,
+            "measured_on": len(all_vals), "rows_skipped": skipped,
+            "note": ("Overrounds measured from the supplied odds (D2). "
+                     "No margin is hard-coded anywhere.")}
+
+
+def _logloss_1x2(probs, outcome_index):
+    p = max(min(float(probs[outcome_index]), 1.0 - 1e-12), 1e-12)
+    return -math.log(p)
+
+
+def devig_trial_record(scored_rows, min_n=300):
+    """Shadow-trial evidence (D2): live power vs shadow OO-EPC vs legacy.
+
+    ``scored_rows``: dicts with "odds" ([home, draw, away] book odds)
+    and "outcome" (0/1/2 index, or "home"/"draw"/"away"). For each row
+    the three de-vigs are computed and their mean log-loss against the
+    outcome recorded. Returns {"n", "min_n", "status", "methods":
+    {"power": {"mean_logloss"}, "oo_epc": {...}, "proportional": {...}},
+    "winner": str|None, "verdict": str}. Status is "insufficient_data"
+    below min_n (the expected state until ~30 scored days exist) — the
+    trial then records, it does not judge. At n >= min_n the winner is
+    the lowest mean log-loss; but the winner DOES NOT switch the live
+    method: a switch needs the winner to be OO-EPC AND Peter's approval
+    (P3's test: OO-EPC must win on 1X2 before it becomes the default
+    anywhere else). The record states that explicitly.
+    """
+    idx_of = {"home": 0, "draw": 1, "away": 2}
+    totals = {"power": 0.0, "oo_epc": 0.0, "proportional": 0.0}
+    n = 0
+    skipped = 0
+    for row in scored_rows or []:
+        try:
+            odds = _check_odds_list((row or {}).get("odds"))
+            if len(odds) != 3:
+                skipped += 1
+                continue
+            o = (row or {}).get("outcome")
+            oi = idx_of[o] if isinstance(o, str) else int(o)
+            if oi not in (0, 1, 2):
+                skipped += 1
+                continue
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        ladder = _load_ladder()
+        if ladder is None:
+            raise RuntimeError(
+                "devig_trial_record: ladder.py is unavailable.")
+        totals["power"] += _logloss_1x2(ladder.devig_power(odds, k=1), oi)
+        oo, _fb = ladder.devig_oo_epc(odds, k=1)
+        totals["oo_epc"] += _logloss_1x2(oo, oi)
+        totals["proportional"] += _logloss_1x2(
+            ladder.devig_proportional(odds, k=1), oi)
+        n += 1
+    methods = {m: (round(t / n, 6) if n else None)
+               for m, t in totals.items()}
+    result = {"n": n, "min_n": min_n, "rows_skipped": skipped,
+              "methods": methods, "winner": None, "status": "ok",
+              "live_method": LIVE_DEVIG_METHOD,
+              "shadow_method": SHADOW_DEVIG_METHOD,
+              "switch_rule": ("The shadow (OO-EPC) becomes live ONLY if it "
+                              "wins this trial at n >= min_n AND Peter "
+                              "approves. This record never switches the "
+                              "live method by itself.")}
+    if n < min_n:
+        result["status"] = "insufficient_data"
+        result["verdict"] = (
+            "Trial recorded, not judged: n=%d < min_n=%d. The live de-vig "
+            "stays power; the shadow keeps running." % (n, min_n))
+        return result
+    winner = min(methods, key=lambda m: methods[m])
+    result["winner"] = winner
+    if winner == SHADOW_DEVIG_METHOD:
+        result["verdict"] = (
+            "OO-EPC wins the trial on 1X2 log-loss at n=%d — a switch to "
+            "OO-EPC as the live de-vig is now a DECISION FOR PETER, not "
+            "an automatic change. Live stays power until he approves." % n)
+    else:
+        result["verdict"] = (
+            "%s wins the trial on 1X2 log-loss at n=%d — live stays "
+            "%s; the shadow keeps running." % (winner, n, LIVE_DEVIG_METHOD))
+    return result

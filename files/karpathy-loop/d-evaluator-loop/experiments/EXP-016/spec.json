@@ -1,0 +1,12 @@
+{
+ "id": "EXP-016",
+ "change": "Jitter: deterministic seeded noise \u00b10.02 on p (noise control)",
+ "why": "Smaller noise dose; same control purpose as EXP-015.",
+ "expected": "Log-loss moves by a hair; discarded as noise.",
+ "transform": "jitter",
+ "params": {
+  "amp": 0.02,
+  "seed": 7
+ },
+ "mechanism": "No mechanism \u2014 noise control, expected to be discarded."
+}

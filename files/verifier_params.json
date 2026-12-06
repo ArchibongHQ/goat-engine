@@ -1,0 +1,57 @@
+{
+ "cannot_derive_cap_share": 0.1,
+ "cannot_derive_cap_top10": 0,
+ "devig_method": "proportional",
+ "devig_method_note": "P3: proportional is the DEFAULT until OO-EPC wins on 1X2 log-loss on SportyBet NG scored fixtures (A4/E5 test). Switch to oo_epc by changing this one value; the verdict records the method actually used. FL-GLM is NEVER the source until fitted at the 30-day gate.",
+ "disagreement_share": 0.25,
+ "dnb_dc_ev_tol": 0.015,
+ "dnb_dc_field_tol": 0.05,
+ "drift_tol": 0.08,
+ "fd_tol": 0.1,
+ "fl_glm": {
+  "ci_excludes_zero_required": true,
+  "fit_gate": "30-day",
+  "note": "P3 / Cardozo 2026: favourite-longshot bias is near-zero/unstable in sports \u2014 the parameter must be fitted on SportyBet NG football PER FAMILY, never imported with an assumed sign. mm_gap_max is NEVER re-expressed against FL-GLM until the gate.",
+  "parameter": null,
+  "per_family": {},
+  "status": "not_fitted"
+ },
+ "halves_gap_tol": 0.1,
+ "halves_recorded_tol": 0.05,
+ "kickoff_buffer_minutes": 10,
+ "max_data_void_no_bets": 2,
+ "max_legs_per_slip": 40,
+ "mm_ev_floor": -0.03,
+ "mm_gap_max": 0.08,
+ "odds_verbatim_tol": 0.005,
+ "pmm_fit_tol": 0.02,
+ "pool_weight": {
+  "min_n": 300,
+  "n_resamples": 1000,
+  "note": "P1 (Pitcan 2026): a swap whose evidence rests on a model needs pool weight w > 0 vs the de-vigged fair price, CI excluding 0, per family. Unknown (n < 300) does NOT block swaps \u2014 it flags them pool_weight_unverified. A4's logpool_gate.py was not present in staging at build time; C1 implements the same statistic (goat_verifier_poolweight.py) and the orchestrator swaps one import when A4 lands.",
+  "seed": 7,
+  "weights_file": "pool_weights.json"
+ },
+ "prob_tol": 0.1,
+ "review_passes": 2,
+ "s6": {
+  "min_books": 2,
+  "mode": "live",
+  "note": "P8 Kaunitz consensus-outlier screen (arXiv:1710.02824), approved as verifier swap trigger S6 via multi-user plan OD12 (Peter, 1 Dec 2026). threshold: SportyBet offered odds must stand >= 10% above the consensus fair odds \u2014 UNFITTED starting value (D1 KAUNITZ_DEFAULT_THRESHOLD), re-fit on scored data at the 30-day gate; never silently changed. NE31 (2 Dec 2026): min_odds is removed \u2014 the F-191 1.25 floor is gone entirely, so no minimum odds applies on any route. mode: live = S6 swaps; shadow = S6 evaluates and logs S6_SHADOW, never swaps (an unknown mode fails closed to shadow). min_books: the verifier's floor (a consensus needs >= 2 books, D1 consensus_line rule); the effective gate is max(params min_books, file min_books) \u2014 the file never lowers its own gate. Invalid values fall back to these defaults and are recorded in the verdict block's params_problems. LANDING: mode was forced to shadow on 2 Dec 2026 (integration coordinator); flipped to LIVE by NE3 on Peter's order 2 Dec 2026 ~07:39 WAT (GOAT Neural Engine build).",
+  "threshold": 0.1
+ },
+ "slice1_slips": [
+  "Top 10 singles",
+  "top_10",
+  "40 best",
+  "top_40"
+ ],
+ "source": "C1 design \u00a711 / plan OD5 \u2014 initial values, NOT fitted. Change only via the findings register + the A4 significance gate. Never edited silently, never auto-applied by the verifier.",
+ "swap_min_pmm_gain": 0.04,
+ "swap_min_score_gain": 2.0,
+ "swap_score_min_n_ci": 30,
+ "swap_score_review_n": 150,
+ "timeout_seconds": 600,
+ "verifier_version": "goat-verifier 1.1.0",
+ "version": "verifier_params 1.1"
+}

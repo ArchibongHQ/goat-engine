@@ -1,0 +1,11 @@
+{
+ "id": "EXP-002",
+ "change": "Temperature T=1.5 on the model probability (soften more)",
+ "why": "Same overconfidence diagnosis as EXP-001, stronger dose.",
+ "expected": "Log-loss falls further than EXP-001, or overshoots and rises.",
+ "transform": "temperature",
+ "params": {
+  "T": 1.5
+ },
+ "mechanism": "As EXP-001, with a larger pull toward 0.5; if the model is only mildly overconfident this overshoots and the wins start costing log-loss too."
+}

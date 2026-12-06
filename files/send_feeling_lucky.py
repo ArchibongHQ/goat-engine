@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Build the Feeling Lucky WhatsApp message.
+
+Feeling Lucky plan (Peter approved 4 Dec 2026):
+~/workspace/your_files/daily-oracle-plan/feeling-lucky-plan-2026-12-04.md
+
+Reads feeling_lucky.json (+ feeling_lucky_code.json when a slip was
+booked) from --run-dir and writes feeling_lucky_message.txt to
+--out-dir (default the run folder), printing the message to stdout.
+
+The message carries, for EACH leg: the fixture, the market, the odds,
+the calibrated edge, the confidence, and a one-line data-backed reason.
+If zero legs qualified, the message says so honestly (plan §3).
+If legs were dropped at booking, the message says which and why.
+
+SENDING: this script never sends anything itself. The WhatsApp send is
+done by the calling agent, via the established route (the same as the
+midday refresh): create a runonce cron job with delivery to the
+WhatsApp side chat (63900d8c-9e95-41f7-9cae-791f1141a763), whose body
+instructs the worker to send this message verbatim as its final reply.
+--dry-run is accepted for interface consistency and behaves the same
+(the message file is just a file; nothing is sent either way).
+
+Usage:
+    python3 send_feeling_lucky.py --run-dir <run folder>
+        [--out-dir <dir>] [--dry-run]
+"""
+import argparse
+import json
+import os
+from datetime import datetime, timezone
+
+
+def _fmt_date(date_str):
+    try:
+        d = datetime.strptime(date_str, "%Y-%m-%d")
+        return d.strftime("%a %-d %b %Y")
+    except Exception:
+        return date_str or ""
+
+
+def build_message(slip, code_rec):
+    date_label = _fmt_date(slip.get("date"))
+    lines = [f"Feeling Lucky — {date_label}", ""]
+    legs = slip.get("legs") or []
+    if not legs:
+        lines.append("No slip today — no fixture met the thresholds "
+                     "(supported-only, calibrated edge ≥ +8, confidence "
+                     "≥ 70, combined ≥ 60).")
+        exc = slip.get("excluded") or {}
+        if exc:
+            top = sorted(exc.items(), key=lambda kv: -kv[1])[:4]
+            lines.append("Closest misses: " +
+                         ", ".join(f"{k} ({n})" for k, n in top) + ".")
+        return "\n".join(lines)
+
+    code = (code_rec or {}).get("code")
+    total = (code_rec or {}).get("totalOdds") or slip.get("total_odds")
+    booked = (code_rec or {}).get("booked", len(legs))
+    requested = (code_rec or {}).get("requested", len(legs))
+    if code:
+        lines.append(f"Code: {code}")
+        lines.append("Load: "
+                     f"https://www.sportybet.com/ng/?shareCode={code}")
+        lines.append(f"Total odds: {total} ({booked}/{requested} legs)")
+    else:
+        lines.append(f"Slip built but NOT booked (no code) — "
+                     f"{len(legs)} legs, total odds {total}.")
+    lines.append("")
+    lines.append("Every leg below is a selection the analysis backs "
+                 "with a clear edge (calibrated edge ≥ +8, confidence "
+                 "≥ 70, combined ≥ 60, supported-only).")
+    lines.append("")
+    for i, leg in enumerate(legs, 1):
+        lines.append(
+            f"{i}. {leg['home']} v {leg['away']} — {leg['market']} "
+            f"{leg['outcome']} @{leg['odds']} — edge "
+            f"+{leg['value_edge']}, confidence {leg['confidence']}%")
+        lines.append(f"   {leg.get('reason') or ''}")
+    unmatched = (code_rec or {}).get("unmatched") or []
+    if unmatched:
+        lines.append("")
+        lines.append("Dropped at booking:")
+        for u in unmatched:
+            lines.append(f"  - {u.get('match')} — {u.get('reason')}")
+    return "\n".join(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-dir", default=None)
+    ap.add_argument("--out-dir", default=None)
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
+        os.path.expanduser(f"~/workspace/daily-runs/{today}")
+    out_dir = args.out_dir or run_dir
+
+    with open(os.path.join(run_dir, "feeling_lucky.json"),
+              encoding="utf-8") as f:
+        slip = json.load(f)
+    code_rec = None
+    code_path = os.path.join(run_dir, "feeling_lucky_code.json")
+    if os.path.exists(code_path):
+        with open(code_path, encoding="utf-8") as f:
+            code_rec = json.load(f)
+
+    msg = build_message(slip, code_rec)
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, "feeling_lucky_message.txt")
+    tmp = out_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(msg + "\n")
+    os.replace(tmp, out_path)
+    print(msg)
+    print(f"\nwrote {out_path} ({len(msg)} chars)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

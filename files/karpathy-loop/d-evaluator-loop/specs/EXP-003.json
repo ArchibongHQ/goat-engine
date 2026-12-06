@@ -1,0 +1,11 @@
+{
+ "id": "EXP-003",
+ "change": "Temperature T=2.0 on the model probability (soften hard)",
+ "why": "Upper end of the softening sweep; tests where the optimum sits.",
+ "expected": "Log-loss likely rises again \u2014 too much softening throws away real signal.",
+ "transform": "temperature",
+ "params": {
+  "T": 2.0
+ },
+ "mechanism": "As EXP-001; at T=2.0 the probabilities are so compressed that the model's ranking information is mostly gone, so the wins no longer offset the losses."
+}

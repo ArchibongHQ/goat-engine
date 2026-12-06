@@ -1,0 +1,1447 @@
+"""run_checklist.py — execute the G.O.A.T. run checklist (plan §16).
+
+Usage:
+  python3 run_checklist.py <run_dir> [--verdicts f] [--slips f] [--booking f]
+      [--codes f] [--report f] [--delivered "evidence"] [--final]
+
+Reads the checklist template (run_checklist.json, same directory as this
+script), verifies each item from the run folder's files, runs
+validate_board.py for the machine-asserted rules, and writes:
+  <run_dir>/checklist.json   — per-item status + evidence + board fingerprint
+  <run_dir>/checklist.html   — the HTML fragment build_report.py appends
+Exit 0 when no blocking item FAILs; exit 1 otherwise (a FAIL on a blocking
+item stops the run — no booking, no delivery of that part).
+With --final, a blocking item left PENDING also stops the run (the
+pre-delivery gate: nothing may ship with an unchecked blocking item) —
+except rep-deliver, which is PENDING by design at checklist time (the
+checklist runs after booking, before delivery) and closes when the
+checklist is re-run with --delivered at delivery time. A blocking FAIL
+anywhere, and any other blocking PENDING, still stops a --final run.
+In --final mode a missing --verifier FAILs an-verifier (M2, 2 Dec 2026):
+null verifier_exit / verifier_result in checklist.json is a wiring
+failure, never a pass — so a cron edit that drops the --verifier flag
+cannot silently produce a "passing" checklist.
+Statuses: PASS, FAIL, WARN, PENDING, N/A.
+
+Fail-closed design (every hole the 1 Dec review found, closed):
+  - A corrupt input file is a FAIL on the items that depend on it, never a
+    silent N/A and never an empty default (B17). load() returns its default
+    only on FileNotFoundError and raises ValueError on a parse error; a
+    corrupt template is a clear error and exit 2.
+  - The validator runs whenever verdicts exist, with or without a slips
+    file, and its stderr is captured into the evidence. val_status() returns
+    FAIL (never PASS) when the validator errored or produced no RESULT line
+    (B3). A checklist that says PASS when the validator never ran is the
+    hole that let the v6 board through unvalidated.
+  - is_srl is case-insensitive (A1). acq-count reconciles the sweep total
+    and the missing-inventory check independently — a missing inventory is a
+    FAIL even when the count reconciles (A2). acq-identity actually checks
+    the level label on every verdict instead of claiming it in the evidence
+    (A3). acq-enrich requires the coverage keys (no default-to-1) and
+    spot-checks the claimed shares against events.json statscoverage (A4).
+  - an-checklist compares each verdict's evaluated_families against the
+    families the event's inventory actually offers (B14). an-halves-data
+    covers Win Either Half selections too and asserts a >=5-meeting H2H
+    sample (B15). an-previews enforces the full 10-source treatment (>=10
+    previews) for the top 20, the near-gate fixtures (|raw_edge| <= 3) and
+    the thin-data fixtures — the template used to say >=5 with no decision
+    behind it (B16).
+  - slip-build checks the category names against the approved 10 (with the
+    known 1 Dec re-run names allowlisted), FAILs on banned category names,
+    verifies the legs are ranked by combined score (corrected_score when the
+    slip was ranked by it), and combines the cap/dup evidence with the R19
+    evidence instead of overwriting it (B19, C16).
+  - A booking file without a 'slips' dict fails every book item (the flat
+    booking_v5.json shape passed vacuously before) (C2). book-verify FAILs
+    when a slip has an error, no code, or no totalOdds; when the ticket
+    legs differ from the booked legs; when the shortfall is unaccounted for;
+    when a booked slip has no codes.json entry; and when a code in
+    codes.json has no matching booking slip or is a superseded code (C1,
+    C3, C10, C12). It compares each booked leg's (marketId, specifier,
+    outcome) triple against the slip leg, allowing only the documented
+    outcome-prefix fallback (C9). The drop-reason allowlist matches the
+    binder's real vocabulary (C11).
+  - rep-build counts the fixture cards and the Selection/No-bet badges in
+    report.html and compares them with the verdicts tally (D4).
+  - checklist.json and checklist.html are written atomically (temp file +
+    os.replace) so a crash cannot leave a half-written file (D2), and
+    checklist.json records a fingerprint (file hashes + counts) of the
+    verdicts/slips files it verified, so build_report.py can refuse a stale
+    checklist (D3). The HTML fragment escapes every field (D1).
+
+Fail-closed fixes from the focused review (1 Dec 2026, findings 1/2/5/6/8):
+  - --final exempts rep-deliver from the PENDING check (finding 1): it is
+    PENDING by design at checklist time, so the gate as wired exited 1 on
+    a clean board. Any other blocking PENDING still stops a --final run.
+  - A wrong-shaped board FAILs its item instead of crashing the gate
+    (finding 2): a non-dict evaluated_families FAILs an-checklist, and
+    combined_score / raw_edge / previews_found go through a numeric guard
+    before any sort or comparison, so a None/str value cannot kill the run.
+  - A verdicts file that is present but yields no verdicts (wrong shape or
+    empty) FAILs the analysis items and slip-validate instead of going
+    N/A with exit 0 (finding 5). A missing file still goes N/A.
+  - The C9 triple check is skipped only for pre-fix booking files (dated
+    1 Dec 2026 or earlier, which predate bound-marketId recording); a later
+    booking file whose legs record no bound ids FAILs book-verify (finding 6).
+  - an-rule21 FAILs on a no-bet without a structured no_bet_reason_code
+    (finding 8, plan §6 rule 21 — the code is required from the 2 Dec run);
+    the checklist checks it directly, so the item cannot pass on a
+    validator WARN.
+"""
+import hashlib
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone, date, timedelta
+
+# ORACLE import item 2: the run manifest (machine-readable contract of
+# the run, written beside checklist.json). Same dir; stdlib only.
+from run_manifest import build_manifest, write_manifest_atomic, CostCapExceededError
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TEMPLATE = os.path.join(HERE, "run_checklist.json")
+VALIDATOR = os.path.join(HERE, "validate_board.py")
+VERIFY_FIXTURES = os.path.join(HERE, "verify_fixtures_file.py")
+CANONICAL = {"1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
+             "totals", "asian_totals", "team_totals", "btts", "both_halves", "halves",
+             "result_and_totals", "goal_bounds", "to_qualify", "corners",
+             "cards_shots_fouls_offsides"}
+BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
+         "PENDING": "#57606a", "N/A": "#57606a"}
+# The approved 10 slip categories (plan §14, 2 Dec 2026 slip structure
+# as approved by Peter ~08:47 WAT; display names from slips_config.json).
+APPROVED_CATEGORIES = {
+    "3 odds", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",
+    "Defensible 10", "Match result 10", "Halves 10", "Corners 10",
+    "Overnight",
+}
+# Re-run slips from 1 Dec, which are not daily categories but are legitimate.
+RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
+# Display name -> normalized (config) name for the approved 10 slips.
+# slips_config.json is the source of truth (categories[].display /
+# categories[].name); this map mirrors it so the book items can resolve
+# DISPLAY names (slips.json slip names, codes.json "codes" dict) against
+# NORMALIZED names (booking file "slips" keys). NE23, 2 Dec 2026: the
+# regen final gate failed slip-merge + book-verify on this keying mismatch
+# alone — the slips were in the booking file under their normalized names.
+SLIP_DISPLAY_TO_NORMALIZED = {
+    "3 odds": "three_odds",
+    "100 odds": "hundred_odds",
+    "1000 odds": "thousand_odds",
+    "Lottery ticket": "lottery_ticket",
+    "20,000 odds": "twenty_thousand_odds",
+    "Defensible 10": "defensible_10",
+    "Match result 10": "match_result_10",
+    "Halves 10": "halves_10",
+    "Corners 10": "corners_10",
+    "Overnight": "overnight",
+}
+SLIP_NORMALIZED_TO_DISPLAY = {v: k for k, v in SLIP_DISPLAY_TO_NORMALIZED.items()}
+
+
+def slip_canonical(name):
+    """A slip name resolved to its normalized (config) key, so DISPLAY and
+    NORMALIZED spellings of the same slip compare equal. Unknown names
+    pass through unchanged (1 Dec re-run categories, test fixtures)."""
+    if isinstance(name, str) and name in SLIP_DISPLAY_TO_NORMALIZED:
+        return SLIP_DISPLAY_TO_NORMALIZED[name]
+    return name
+
+
+def slip_legs_for(slip_legs, name):
+    """The legs of one slip from a {name: legs} mapping, accepting either
+    the DISPLAY or the NORMALIZED spelling of the name."""
+    if name in slip_legs:
+        return slip_legs[name]
+    if isinstance(name, str):
+        if name in SLIP_NORMALIZED_TO_DISPLAY:
+            return slip_legs.get(SLIP_NORMALIZED_TO_DISPLAY[name], [])
+        if name in SLIP_DISPLAY_TO_NORMALIZED:
+            return slip_legs.get(SLIP_DISPLAY_TO_NORMALIZED[name], [])
+    return []
+
+
+def load(path, default=None):
+    """Read a JSON file. Returns the default ONLY when the file is absent;
+    a corrupt file raises ValueError (a corrupt file must never be treated
+    as an absent file — that is how a truncated verdicts file passed as
+    'no verdicts' and the analysis items went N/A)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except (json.JSONDecodeError, OSError, ValueError) as e:
+        raise ValueError(f"corrupt or unreadable JSON in {path}: {e}")
+
+
+def safe_load(path, default=None):
+    """load() that returns (value, error) instead of raising."""
+    try:
+        return load(path, default), None
+    except ValueError as e:
+        return default, str(e)
+
+
+def is_srl(e):
+    league = (e.get("league") or "").lower()
+    home = (e.get("home") or "").lower()
+    away = (e.get("away") or "").lower()
+    return "srl" in league or home.endswith("srl") or away.endswith("srl")
+
+
+def market_families(name):
+    """Canonical families (plan §6 rule 23) a live market name belongs to.
+    A name can belong to several families (combos). Names outside the 16
+    canonical families (Correct Score, Odd/Even, Next Goal, player props,
+    ...) return an empty set — the analysis is not required to price them."""
+    n = (name or "")
+    if n.startswith("H2H") or n.startswith("Player"):
+        return set()  # player props, outside the 16 canonical families
+    fams = set()
+    if "Corner" in n:
+        fams.add("corners")
+    nl = n.lower()
+    if any(k in nl for k in ("card", "booking", "sending off", "shot", "foul", "offside")):
+        fams.add("cards_shots_fouls_offsides")
+    if "Goal Bounds" in n:
+        fams.add("goal_bounds")
+    if "To Qualify" in n:
+        fams.add("to_qualify")
+    if "Both Halves" in n or "To Score In Both Halves" in n:
+        fams.add("both_halves")
+    if "Win Either Half" in n or "Win Both Halves" in n:
+        fams.add("halves")
+    if "Double Chance" in n or re.search(r"\bDC\b", n):
+        fams.add("double_chance")
+    if "Draw No Bet" in n or "No Bet" in n:
+        fams.add("draw_no_bet")
+    if "Handicap" in n:
+        if "3Way" in n or "3 Way" in n:
+            fams.add("handicap_3way")
+        else:
+            fams.add("asian_handicap")
+    if "1X2" in n:
+        fams.add("1x2")
+    if "GG/NG" in n or "BTTS" in n or "Both Teams Score" in n or "Both Teams To Score" in n:
+        fams.add("btts")
+    # Totals families. 'Total Corners' is corners, not totals.
+    if "Corner" not in n and not any(k in nl for k in ("card", "booking", "sending off", "shot", "foul", "offside")):
+        if ("Over/Under" in n or "O/U" in n or "Total" in n or "Multigoal" in n
+                or "Goal Range" in n or "Exact Goals" in n or "Or Over" in n or "Or Under" in n):
+            fams.add("totals")
+        if "Asian Total" in n:
+            fams.add("asian_totals")
+        if "Team Total" in n or "Home O/U" in n or "Away O/U" in n:
+            fams.add("team_totals")
+    if (("1X2" in n or "Halftime/Fulltime" in n or "HT/FT" in n) and "Total" in n) \
+            or ("Result" in n and "Total" in n):
+        fams.add("result_and_totals")
+    return fams
+
+
+def _num(v, default=0):
+    """A numeric field, or the default. A None/str value in a numeric field
+    must never crash a sort or a comparison (finding 2b: two selections
+    with combined_score=None killed the run with a TypeError and no
+    checklist file). Booleans are not numbers here."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+
+
+def drop_reason_allowed(reason):
+    """The binder's real drop vocabulary (C11). 'market_gone' is NOT in it —
+    the binder never emits it. 'kickoff_unknown' is the C15 fail-closed
+    reason for a missing kickoff time."""
+    if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED"):
+        return True
+    if isinstance(reason, str) and (reason.startswith("fetch_failed:")
+                                    or reason.startswith("already_started:")
+                                    or reason.startswith("bind_error:")):
+        return True
+    return False
+
+
+def leg_event_id(leg):
+    return leg if isinstance(leg, str) else (leg or {}).get("eventId")
+
+
+def slip_legs_by_name(sdata):
+    """Slip legs by category name, for every slips-file shape: the daily
+    {date, slips: [{name, legs}]}, the re-run {name: {legs}}, and a bare
+    list [{name, legs}]. Legs may be leg dicts or bare eventId strings."""
+    out = {}
+    if isinstance(sdata, dict) and isinstance(sdata.get("slips"), list):
+        for s in sdata["slips"]:
+            if isinstance(s, dict) and isinstance(s.get("legs"), list):
+                out[s.get("name") or "?"] = s["legs"]
+    elif isinstance(sdata, dict):
+        for name, s in sdata.items():
+            if isinstance(s, dict) and isinstance(s.get("legs"), list):
+                out[name] = s["legs"]
+            elif isinstance(s, list) and all(
+                    isinstance(item, dict) or (isinstance(item, str)
+                                               and item.startswith("sr:match:"))
+                    for item in s):
+                out[name] = s
+    elif isinstance(sdata, list):
+        for s in sdata:
+            if isinstance(s, dict) and isinstance(s.get("legs"), list):
+                out[s.get("name") or "?"] = s["legs"]
+    return out
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def atomic_write_json(path, obj):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".checklist-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_text(path, text):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".checklist-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        print("usage: run_checklist.py <run_dir> [--verdicts f] [--slips f] [--booking f] "
+              "[--codes f] [--report f] [--delivered evidence] [--final] "
+              "[--verifier f] [--verifier-blocking]")
+        print("  --verifier f: Goal Verifier verdict file (verifier_result_<date>.json); "
+              "stage-B items consume it and slip-validate requires it")
+        print("  --verifier-blocking: WITHHELD / an-verifier FAIL blocks --final "
+              "(default OFF: report-only, OD9/OD10)")
+        return 2
+    run = os.path.abspath(args[0])
+    opt = {"verdicts": "verdicts.json", "slips": "slips.json", "booking": None,
+           "codes": "codes.json", "report": "report.html", "delivered": None,
+           "verifier": None}
+    final = False
+    verifier_blocking = False
+    i = 1
+    while i < len(args):
+        if args[i] == "--final":
+            final = True
+            i += 1
+        elif args[i] == "--verifier-blocking":
+            verifier_blocking = True
+            i += 1
+        elif args[i].startswith("--") and i + 1 < len(args):
+            opt[args[i][2:]] = args[i + 1]
+            i += 2
+        else:
+            i += 1
+
+    def p(name):
+        return os.path.join(run, name) if name else None
+
+    try:
+        tpl = load(TEMPLATE)
+    except ValueError as e:
+        print(f"run_checklist: template is corrupt, cannot verify anything: {e}")
+        return 2
+    if not tpl or not isinstance(tpl.get("items"), list):
+        print("run_checklist: template has no items")
+        return 2
+    items = {}
+    for it in tpl["items"]:
+        if isinstance(it, dict) and it.get("id"):
+            items[it["id"]] = dict(it, status="PENDING", evidence="")
+
+    def set_(iid, status, evidence):
+        if iid in items:
+            items[iid]["status"] = status
+            items[iid]["evidence"] = evidence
+
+    # --- load every input, recording corruption instead of treating it as absence ---
+    vdata, v_err = safe_load(p(opt["verdicts"]))
+    vs = vdata if isinstance(vdata, list) else (vdata.get("verdicts", []) if isinstance(vdata, dict) else [])
+    # Finding 5: a verdicts file that EXISTS but yields no verdicts (wrong
+    # shape, e.g. {"foo": 1}, or an empty list) is a FAIL, not an N/A — a
+    # missing file is the only case that goes N/A. Track existence
+    # separately from the parsed content (a file containing JSON null
+    # parses to None, which must not be mistaken for "absent").
+    verdicts_path = p(opt["verdicts"])
+    verdicts_exists = bool(verdicts_path and os.path.exists(verdicts_path))
+    sdata, s_err = safe_load(p(opt["slips"]))
+    events, ev_err = safe_load(os.path.join(run, "events.json"), [])
+    if not isinstance(events, list):
+        events, ev_err = [], "events.json is not a list"
+    fixtures, fx_err = safe_load(os.path.join(run, "fixtures.json"), {})
+    coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
+    booking, bk_err = (safe_load(p(opt["booking"])) if opt["booking"] else (None, None))
+    codes, cd_err = safe_load(p(opt["codes"]), {})
+    if not isinstance(codes, dict):
+        codes, cd_err = {}, "codes.json is not an object"
+
+    # --- validator (rules 13/17/21/22/25/26) ---
+    # Runs whenever verdicts exist, with or without a slips file, and with
+    # the events file when it is present (the R21 packet cross-check).
+    val_lines, val_exit, val_stderr = [], None, ""
+    val_complete = False
+    if vs:
+        try:
+            cmd = [sys.executable, VALIDATOR, p(opt["verdicts"])]
+            if sdata:
+                cmd += ["--slips", p(opt["slips"])]
+            if events:
+                cmd += ["--events", os.path.join(run, "events.json")]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            val_lines = r.stdout.splitlines()
+            val_stderr = r.stderr
+            val_exit = r.returncode
+            val_complete = any(ln.startswith("RESULT:") for ln in val_lines)
+        except Exception as e:
+            val_lines = [f"validator error: {e}"]
+            val_exit = 2
+            val_complete = False
+    by_rule = {}
+    for ln in val_lines:
+        m = re.match(r"\s*(FAIL|WARN) (R\d+)", ln)
+        if m:
+            by_rule.setdefault(m.group(2), []).append(ln.strip())
+
+    # --- merged verifier (C1): stage-B items + slip-validate consume the
+    # verdict file. The verifier is the consumer of record for P2
+    # re-derivation; this checklist only asserts the gate ran, reviewed
+    # 100% of slip legs, and left a complete, schema-valid swap log.
+    # Default is REPORT-ONLY (OD9/OD10): --verifier-blocking opts in to
+    # a WITHHELD / an-verifier FAIL stopping --final.
+    VERIFIER_PASS_RESULTS = ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED")
+    verifier, ver_err = (safe_load(p(opt["verifier"])) if opt["verifier"] else (None, None))
+    verifier_exit = None
+    verifier_problems = []
+    verifier_note = ""
+    # M2: set in the no-verifier branch below when --final turns the
+    # missing verifier into a blocking FAIL; the OD9/OD10 override must
+    # not clear it.
+    verifier_missing_final = False
+    if opt["verifier"]:
+        if ver_err:
+            verifier_problems.append(f"verifier file is corrupt, cannot verify: {ver_err}")
+        elif not isinstance(verifier, dict):
+            verifier_problems.append("verifier file is not an object")
+        else:
+            # NE5 (Goal Verifier): a verifier file with neither "verdict"
+            # nor "exit_code" is a SCHEMA mismatch, not an absent result.
+            # The 2 Dec run recorded verifier_exit/verifier_result null
+            # because the only verifier artifact was verify_board_report.json
+            # ("result": METHOD_DISAGREEMENT, no exit_code/verdict) and no
+            # --verifier was passed at all. Fail loudly here instead of
+            # recording nulls: the pipeline must pass the Goal Verifier's
+            # verifier_result_<date>.json.
+            if "verdict" not in verifier and "exit_code" not in verifier:
+                verifier_problems.append(
+                    "verifier file has no 'verdict'/'exit_code' — expected the Goal "
+                    "Verifier's verifier_result_<date>.json, not verify_board_report.json "
+                    "(pass 2's report uses 'result', not 'verdict')")
+            verifier_exit = verifier.get("exit_code")
+            # The verdict file's top-level outcome key is "verdict"
+            # (PASS / PASS_WITH_SWAPS / PASS_LABELLED / WITHHELD).
+            vresult = verifier.get("verdict")
+            if vresult not in VERIFIER_PASS_RESULTS:
+                verifier_problems.append(f"verifier result is {vresult!r} (not a PASS family result)")
+                # A WITHHELD file legitimately has no legs and no swap
+                # log: it withholds before reviewing. Nothing further
+                # to check — the result itself is the problem.
+                vlegs = None
+            else:
+                vlegs = verifier.get("legs")
+            if vlegs is None:
+                pass  # WITHHELD: no legs to check (see above)
+            elif not isinstance(vlegs, list):
+                verifier_problems.append("verifier file has no 'legs' list")
+            else:
+                # 100% of slip legs reviewed: every leg in every slip
+                # category appears exactly once in the verdict legs.
+                wanted_legs = []
+                if sdata:
+                    for _name, _legs in slip_legs_by_name(sdata).items():
+                        wanted_legs.extend(leg_event_id(x) for x in _legs)
+                seen_legs = [x.get("eventId") for x in vlegs
+                             if isinstance(x, dict)]
+                missing = sorted(set(wanted_legs) - set(seen_legs))
+                extra = sorted(set(seen_legs) - set(wanted_legs))
+                if missing:
+                    verifier_problems.append(
+                        f"{len(missing)} slip leg(s) not reviewed by the verifier: {missing[:5]}")
+                if extra:
+                    # NE5 (Goal Verifier, all-legs scope): the verifier
+                    # reviews EVERY board verdict, and only a subset sit
+                    # in a slip (147 of 184 on 2 Dec) — extras that ARE
+                    # board verdicts are the scope working, not an error.
+                    # Extras in NEITHER any slip NOR the verdicts are
+                    # still a problem (a foreign leg).
+                    verdict_ids = {x.get("eventId") for x in vs
+                                   if isinstance(x, dict)}
+                    foreign = sorted(set(extra) - verdict_ids)
+                    if foreign:
+                        verifier_problems.append(
+                            f"{len(foreign)} verifier leg(s) in neither any slip "
+                            f"nor the verdicts: {foreign[:5]}")
+                vswap = [x for x in vlegs if isinstance(x, dict)
+                         and x.get("verdict") in ("MISMATCH", "SWAPPED")]
+                # NE5: the swap count lives in summary.swaps (the merged
+                # verifier never emitted a top-level "swaps" list, so the
+                # old read always printed 0).
+                n_swaps = (verifier.get("summary") or {}).get("swaps")
+                if not isinstance(n_swaps, int):
+                    n_swaps = len(verifier.get("swaps") or [])
+                verifier_note = (f"Goal Verifier {vresult}: {len(vlegs)} legs re-derived, "
+                                 f"{len(vswap)} mismatch/swapped, "
+                                 f"{n_swaps} swap(s)")
+            # Swap log: complete and schema-valid (§7.1). The verdict
+            # file carries the log path; the log is {"records": [...]}.
+            slog = verifier.get("swap_log")
+            if isinstance(slog, str) and slog:
+                ldata, l_err = safe_load(slog if os.path.isabs(slog)
+                                         else os.path.join(run, os.path.basename(slog)))
+                if l_err:
+                    verifier_problems.append(f"swap log unreadable: {l_err}")
+                else:
+                    recs = ldata.get("records") if isinstance(ldata, dict) else None
+                    if not isinstance(recs, list):
+                        verifier_problems.append("swap log has no 'records' list")
+                    else:
+                        for rec in recs:
+                            if not isinstance(rec, dict):
+                                verifier_problems.append("swap log record is not an object")
+                                break
+                            kind = rec.get("kind")
+                            need = {"swap": ("swap_id", "date", "event_id", "trigger",
+                                             "original", "swapped", "delta", "evidence",
+                                             "verifier_version", "timestamp"),
+                                    "correction": ("swap_id", "date", "event_id", "trigger",
+                                                   "original", "corrected", "delta", "evidence",
+                                                   "verifier_version", "timestamp"),
+                                    "label": ("swap_id", "date", "event_id", "trigger",
+                                              "original", "label", "evidence",
+                                              "verifier_version", "timestamp")}.get(kind)
+                            if need is None:
+                                verifier_problems.append(
+                                    f"swap log record kind {kind!r} is not swap/correction/label")
+                                break
+                            miss = [f for f in need if f not in rec or rec[f] is None]
+                            if miss:
+                                verifier_problems.append(
+                                    f"swap log record {rec.get('swap_id')}: missing {miss}")
+                                break
+            elif verifier.get("swaps"):
+                verifier_problems.append("verifier made swaps but records no swap_log path")
+
+    def val_status(rule):
+        if not val_complete:
+            detail = "; stderr: " + val_stderr[:200] if val_stderr else ""
+            return ("FAIL", "validate_board.py did not complete (no RESULT line)" + detail)
+        if rule in by_rule:
+            return ("FAIL" if any(l.startswith("FAIL") for l in by_rule[rule]) else "WARN",
+                    "; ".join(by_rule[rule])[:400])
+        return ("PASS", "validate_board.py: no findings")
+
+    # --- A. Acquisition & identity ---
+    if ev_err:
+        for iid in ("acq-srl", "acq-count", "acq-identity", "acq-enrich"):
+            set_(iid, "FAIL", f"events.json is corrupt, cannot verify: {ev_err}")
+    elif events:
+        srl_ev = [e for e in events if is_srl(e)]
+        srl_v = [x for x in vs if is_srl({"league": x.get("league") or "",
+                                          "home": x.get("home") or "", "away": x.get("away") or ""})]
+        if srl_v:
+            set_("acq-srl", "FAIL", f"{len(srl_v)} SRL fixtures in the verdicts (analysis universe)")
+        elif srl_ev:
+            set_("acq-srl", "PASS", f"0 SRL in the {len(vs)} verdicts; {len(srl_ev)} SRL record(s) remain in the raw "
+                 f"events.json (acquired before the guard) — excluded from analysis, in no slip")
+        else:
+            set_("acq-srl", "PASS", f"0 SRL in {len(events)} events")
+        total = fixtures.get("totalNum") if isinstance(fixtures, dict) else None
+        missing = [e for e in events if not (e.get("odds") or {}).get("markets")]
+        count_ok = total is None or total == len(events)
+        if missing:
+            set_("acq-count", "FAIL",
+                 f"{len(missing)} events without a market inventory"
+                 + (f"; sweep totalNum {total} != events.json {len(events)}" if not count_ok else
+                    f"; sweep {total or len(events)} = events.json {len(events)}"))
+        elif not count_ok:
+            set_("acq-count", "WARN", f"sweep totalNum {total} != events.json {len(events)}")
+        else:
+            set_("acq-count", "PASS", f"sweep {total or len(events)} = events.json {len(events)}; odds+inventory on all")
+        ids = [e.get("eventId") for e in events]
+        no_level = [x for x in vs if not (x.get("level") or "").strip()]
+        if len(ids) != len(set(ids)):
+            set_("acq-identity", "FAIL", f"{len(ids)} events, {len(set(ids))} unique eventIds")
+        elif no_level:
+            set_("acq-identity", "FAIL", f"{len(no_level)} verdicts without a level label")
+        else:
+            set_("acq-identity", "PASS",
+                 f"{len(ids)} events, {len(set(ids))} unique eventIds; level labelled on all {len(vs)} verdicts")
+        if cov_err:
+            set_("acq-enrich", "FAIL", f"coverage.json is corrupt, cannot verify: {cov_err}")
+        elif coverage:
+            required = ("odds_present_share", "stats_present_share", "xg_share",
+                        "weather_share", "elo_share")
+            missing_keys = [k for k in required if k not in coverage]
+            bad_shapes = [k for k in required
+                          if k in coverage and (not isinstance(coverage[k], (int, float))
+                                                or isinstance(coverage[k], bool)
+                                                or not (0 <= coverage[k] <= 1))]
+            if missing_keys or bad_shapes:
+                set_("acq-enrich", "WARN",
+                     f"coverage.json missing/invalid keys: {missing_keys + bad_shapes}")
+            else:
+                n = len(events)
+                mismatches = []
+                for key, cov_key in (("xg_present", "xg_share"), ("weather_present", "weather_share"),
+                                     ("elo_present", "elo_share"), ("odds_present", "odds_present_share")):
+                    actual = (sum(1 for e in events if (e.get("statscoverage") or {}).get(key)) / n) if n else 0
+                    if abs(actual - coverage[cov_key]) > 0.02:
+                        mismatches.append(f"{cov_key} claimed {coverage[cov_key]:.3f} vs actual {actual:.3f}")
+                if mismatches:
+                    set_("acq-enrich", "WARN", "coverage share mismatch: " + "; ".join(mismatches))
+                else:
+                    set_("acq-enrich", "PASS",
+                         f"odds {coverage['odds_present_share'] * 100:.0f}% · stats {coverage['stats_present_share'] * 100:.0f}% · "
+                         f"xG {coverage['xg_share'] * 100:.1f}% · weather {coverage['weather_share'] * 100:.1f}% · "
+                         f"Elo {coverage['elo_share'] * 100:.1f}% · {coverage.get('leagues_total', '?')} leagues "
+                         f"(spot-checked against events.json statscoverage)")
+        else:
+            set_("acq-enrich", "WARN", "coverage.json missing")
+    else:
+        for iid in ("acq-srl", "acq-count", "acq-identity", "acq-enrich"):
+            set_(iid, "N/A", "events.json not in this run folder (re-run reusing an earlier acquisition)")
+
+    # --- A5. Football-data six uses (E1 proof; non-blocking on first runs) ---
+    # Reads football_data_proof.json written by verify_football_data_uses.py
+    # (Stage 5 emits it). A missing proof file is WARN, not FAIL: Stage 5
+    # itself never fails the run, and the proof must not become a back-door
+    # blocker on the first live runs. Revisit blocking after the 2 Dec run.
+    _proof, _proof_err = safe_load(os.path.join(run, "football_data_proof.json"))
+    if isinstance(_proof, dict) and isinstance(_proof.get("uses"), dict):
+        _uses = _proof["uses"]
+        _failed = [f"use{n}" for n in range(1, 7)
+                   if (_uses.get(f"use{n}") or {}).get("status") == "FAIL"]
+        _gated = [f"use{n}" for n in range(1, 7)
+                  if (_uses.get(f"use{n}") or {}).get("status") == "TIME_GATED"]
+        if _failed:
+            set_("acq-fd-proof", "FAIL",
+                 "football-data uses failed: " + ", ".join(_failed) +
+                 f" (proof run_date {_proof.get('run_date')})")
+        elif _gated:
+            set_("acq-fd-proof", "PASS",
+                 "uses 1-4, 5a, 6 proved live; " + ", ".join(_gated) +
+                 " time-gated with a named go-live date (see proof)")
+        else:
+            set_("acq-fd-proof", "PASS",
+                 "all six football-data uses proved live "
+                 f"(proof run_date {_proof.get('run_date')})")
+    elif _proof_err:
+        set_("acq-fd-proof", "FAIL",
+             f"football_data_proof.json corrupt, cannot verify: {_proof_err}")
+    else:
+        set_("acq-fd-proof", "WARN",
+             "football_data_proof.json missing — Stage 5 proof did not run")
+
+    # --- B. Analysis correctness ---
+    if v_err:
+        for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves", "an-halves-data",
+                    "an-rule21", "an-score", "an-previews"):
+            set_(iid, "FAIL", f"verdicts file is corrupt, cannot verify: {v_err}")
+    elif vs:
+        bad_fam, no_fam, missing_cov, bad_shape = [], [], [], []
+        ev_by_id = {e.get("eventId"): e for e in events}
+        for x in vs:
+            ef = x.get("evaluated_families") or {}
+            if not ef:
+                no_fam.append(x.get("eventId"))
+            elif not isinstance(ef, dict):
+                # Finding 2a: the 1 Dec batches recorded evaluated_families
+                # as a LIST of dicts, not the dict-of-16-keys shape. set()
+                # on a list of dicts raises TypeError and kills the run
+                # with no checklist file — a wrong shape must FAIL the
+                # item, never crash the gate.
+                bad_shape.append(x.get("eventId"))
+            else:
+                extra = set(ef) - CANONICAL
+                if extra:
+                    bad_fam.append((x.get("eventId"), sorted(extra)))
+                e = ev_by_id.get(x.get("eventId")) or {}
+                offered = set()
+                for m in (e.get("odds") or {}).get("markets") or []:
+                    offered |= market_families(m.get("name"))
+                gap = offered - set(ef)
+                if gap:
+                    missing_cov.append((x.get("eventId"), sorted(gap)))
+        if bad_shape:
+            set_("an-checklist", "FAIL",
+                 f"evaluated_families is not a dict of canonical keys on {len(bad_shape)} "
+                 f"verdict(s): {bad_shape[:3]} (list-form families from the batch must be "
+                 f"converted to the dict shape)")
+        elif bad_fam:
+            set_("an-checklist", "FAIL", f"non-canonical family keys: {bad_fam[:3]}")
+        elif missing_cov:
+            set_("an-checklist", "FAIL",
+                 f"families offered but never priced: {missing_cov[:3]}")
+        elif no_fam:
+            set_("an-checklist", "WARN", f"{len(no_fam)} verdicts without evaluated_families")
+        else:
+            set_("an-checklist", "PASS",
+                 f"evaluated_families on all {len(vs)} verdicts; canonical keys only; "
+                 f"every offered family priced")
+        for iid, rule in (("an-no-under", "R17"), ("an-dnb", "R25"), ("an-halves", "R13"),
+                          ("an-score", "R22")):
+            st, ev = val_status(rule)
+            set_(iid, st, ev)
+        # R21 (finding 8): a no-bet without a structured no_bet_reason_code
+        # is a FAIL (plan §6 rule 21 — the code is required from the 2 Dec
+        # run). The validator enforces the same; the checklist checks it
+        # directly so the item cannot pass on a validator WARN.
+        st21, ev21 = val_status("R21")
+        missing_code = [x.get("eventId") for x in vs
+                        if x.get("verdict") == "NO_BET"
+                        and not (x.get("no_bet_reason_code") or "").strip()]
+        if missing_code:
+            if "no_bet_reason_code" not in ev21:
+                ev21 = (ev21 + "; " if ev21 and ev21 != "validate_board.py: no findings" else "") + \
+                    f"no-bet(s) without a structured no_bet_reason_code: {missing_code[:3]}"
+            st21 = "FAIL"
+        set_("an-rule21", st21, ev21)
+        # Half-level data: Both Halves AND Win Either Half selections, plus
+        # the H2H sample for Win Either Half.
+        ev_by_id = {e.get("eventId"): e for e in events}
+
+        def h2h_meetings(e):
+            total = 0
+            for rec in ((e.get("stats") or {}).get("h2h") or []):
+                if isinstance(rec, dict):
+                    ms = (rec.get("data") or {}).get("matches")
+                    if isinstance(ms, list):
+                        total += len(ms)
+                elif isinstance(rec, list):
+                    total += len(rec)
+            return total
+
+        bh = [x for x in vs if x.get("verdict") == "SELECTION" and x.get("market_family") == "both_halves"]
+        wh = [x for x in vs if x.get("verdict") == "SELECTION" and "Win Either Half" in (x.get("market") or "")]
+        no_half = []
+        for x in bh + wh:
+            e = ev_by_id.get(x.get("eventId")) or {}
+            st = e.get("stats") or {}
+            if not (st.get("stats_season_goals") or st.get("stats_season_fixtures")):
+                no_half.append(x.get("eventId"))
+        thin_h2h = [x.get("eventId") for x in wh
+                    if h2h_meetings(ev_by_id.get(x.get("eventId")) or {}) < 5]
+        if no_half or thin_h2h:
+            set_("an-halves-data", "WARN",
+                 f"{len(bh)} Both Halves + {len(wh)} Win Either Half selections; "
+                 f"{len(no_half)} without half-level data in the packet; "
+                 f"{len(thin_h2h)} Win Either Half with <5 H2H meetings")
+        else:
+            set_("an-halves-data", "PASS",
+                 f"{len(bh)} Both Halves + {len(wh)} Win Either Half selections; "
+                 f"half-level data present; H2H >=5 meetings on every Win Either Half")
+        # Rule 16 previews: the full 10-source treatment for the top 20, the
+        # near-gate fixtures (|raw_edge| <= 3) and the thin-data fixtures.
+        # Numeric fields go through _num (finding 2b): a combined_score,
+        # raw_edge or previews_found recorded as None/str must not crash
+        # the sort or the comparisons.
+        missing_prev = [x for x in vs if x.get("previews_found") is None]
+        top = sorted([x for x in vs if x.get("verdict") == "SELECTION"],
+                     key=lambda x: _num(x.get("combined_score")), reverse=True)[:20]
+        top_thin = [x for x in top if _num(x.get("previews_found")) < 10]
+        near_gate = [x for x in vs if x.get("verdict") == "SELECTION"
+                     and abs(_num(x.get("raw_edge"))) <= 3]
+        near_thin = [x for x in near_gate if _num(x.get("previews_found")) < 10]
+        uncertain = [x for x in vs if x.get("verdict") == "SELECTION" and x.get("thin_data")]
+        unc_thin = [x for x in uncertain if _num(x.get("previews_found")) < 10]
+        if len(missing_prev) > len(vs) * 0.05:
+            set_("an-previews", "WARN", f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count")
+        elif top_thin or near_thin or unc_thin:
+            set_("an-previews", "WARN",
+                 f"{len(top_thin)} of the top 20, {len(near_thin)} of {len(near_gate)} near-gate "
+                 f"(|edge| <= 3) and {len(unc_thin)} of {len(uncertain)} thin-data selections "
+                 f"have <10 previews recorded")
+        else:
+            set_("an-previews", "PASS",
+                 f"preview count recorded on {len(vs) - len(missing_prev)}/{len(vs)} verdicts; "
+                 f"top 20, near-gate and thin-data selections all >=10")
+    else:
+        if verdicts_exists:
+            # Finding 5: the verdicts file is present but yields no verdicts
+            # (wrong shape, e.g. {"foo": 1}, or an empty list). The board
+            # cannot be verified, so the analysis items FAIL — they must
+            # not go N/A with a passing exit.
+            for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves", "an-halves-data",
+                        "an-rule21", "an-score", "an-previews"):
+                set_(iid, "FAIL",
+                     "verdicts file is present but yields no verdicts (wrong shape or empty) — "
+                     "the board cannot be verified")
+        else:
+            for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves", "an-halves-data",
+                        "an-rule21", "an-score", "an-previews"):
+                set_(iid, "N/A", "no verdicts file in this run folder")
+
+    # --- B. Analysis correctness, verifier consumer (C1) ---
+    # Stage-B items keep their P1-derived statuses (validate_board.py);
+    # the verifier's P2 re-derivation is appended as evidence so a
+    # reader can see both gates agreed. an-verifier is the new blocking
+    # item: gate ran, verdict file produced, 100% of slip legs reviewed,
+    # swap log complete and schema-valid. With --verifier-blocking off
+    # (default, OD9/OD10) it reports but never stops the run.
+    if opt["verifier"]:
+        if verifier_problems:
+            set_("an-verifier", "FAIL", "; ".join(verifier_problems)[:400])
+        elif verifier is None:
+            set_("an-verifier", "FAIL", "verifier file not found: %s" % opt["verifier"])
+        else:
+            set_("an-verifier", "PASS",
+                 (verifier_note or "verifier ran") + "; swap log schema-valid")
+        if verifier_note:
+            for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves",
+                        "an-halves-data", "an-rule21", "an-score", "an-previews"):
+                if iid in items and items[iid]["evidence"]:
+                    items[iid]["evidence"] += "; " + verifier_note
+    else:
+        # M2 (review, 2 Dec 2026): a missing --verifier is a wiring
+        # failure, never a pass. In --final mode it FAILs an-verifier
+        # (and stays blocking — see the OD9/OD10 override below, which
+        # must not clear it); without --final it stays N/A, report-only
+        # as before. Null verifier_exit / verifier_result in
+        # checklist.json mean the gate never ran.
+        if final:
+            set_("an-verifier", "FAIL",
+                 "verifier not wired for this run (no --verifier) — "
+                 "null verifier fields are a wiring failure, never a pass")
+            verifier_missing_final = True
+        else:
+            set_("an-verifier", "N/A", "verifier not wired for this run (no --verifier)")
+
+    # --- C. Slips & booking ---
+    slip_legs = slip_legs_by_name(sdata) if sdata else {}
+    if s_err:
+        set_("slip-build", "FAIL", f"slips file is corrupt, cannot verify: {s_err}")
+    elif slip_legs:
+        fail_problems, warn_problems = [], []
+        over = [(n, len(l)) for n, l in slip_legs.items() if len(l) > 40]
+        if over:
+            fail_problems.append(f"slips over the 40-leg cap: {over}")
+        dup = [(n, len(l) - len({leg_event_id(x) for x in l})) for n, l in slip_legs.items()
+               if len({leg_event_id(x) for x in l}) != len(l)]
+        if dup:
+            fail_problems.append(f"duplicate eventIds in a slip: {dup}")
+        banned = [n for n in slip_legs
+                  if "agree" in n.lower() or "modify" in n.lower()
+                  or "all selections" in n.lower() or "ladder" in n.lower()]
+        if banned:
+            fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
+        unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in RERUN_CATEGORIES]
+        if unknown:
+            fail_problems.append(f"category names not in the approved 10: {unknown}")
+        for n, legs in slip_legs.items():
+            key = None
+            if legs and all(isinstance(x, dict) for x in legs):
+                if all(x.get("corrected_score") is not None for x in legs):
+                    key = "corrected_score"
+                elif all(x.get("combined_score") is not None for x in legs):
+                    key = "combined_score"
+            if key:
+                scores = [x[key] for x in legs]
+                if all(isinstance(s, (int, float)) and not isinstance(s, bool) for s in scores):
+                    if scores != sorted(scores, reverse=True):
+                        fail_problems.append(f"slip {n} is not ranked by {key} descending")
+                else:
+                    # Finding 2, same class as the an-previews sort: a
+                    # non-numeric score must not crash the ranking check.
+                    warn_problems.append(f"slip {n}: non-numeric {key} values, ranking cannot be verified")
+            elif legs and all(isinstance(x, dict) for x in legs):
+                warn_problems.append(f"slip {n}: cannot verify ranking (legs lack {key or 'combined_score'})")
+        st19, ev19 = val_status("R19")
+        if fail_problems:
+            ev = "; ".join(fail_problems)
+            if st19 != "PASS":
+                ev += f"; R19: {ev19}"
+            set_("slip-build", "FAIL", ev)
+        elif st19 != "PASS":
+            set_("slip-build", st19, ev19)
+        elif warn_problems:
+            set_("slip-build", "WARN", "; ".join(warn_problems))
+        else:
+            set_("slip-build", "PASS",
+                 f"{len(slip_legs)} slip(s), max {max(len(l) for l in slip_legs.values())} legs, "
+                 f"one leg per match, ranked by combined score; categories match the approved list")
+    else:
+        set_("slip-build", "N/A", "no slips file in this run folder")
+
+    booking_schema_ok = isinstance(booking, dict) and isinstance(booking.get("slips"), dict)
+    if bk_err:
+        for iid in ("slip-merge", "book-live", "book-buffer", "book-verify"):
+            set_(iid, "FAIL", f"booking file is corrupt, cannot verify: {bk_err}")
+    elif booking and not booking_schema_ok:
+        for iid in ("slip-merge", "book-live", "book-buffer", "book-verify"):
+            set_(iid, "FAIL", "booking file has no 'slips' dict (flat/legacy schema, e.g. booking_v5.json) — "
+                 "the book items cannot be verified against it")
+    elif s_err:
+        set_("slip-merge", "FAIL", f"slips file is corrupt, cannot verify the merge: {s_err}")
+    elif booking and slip_legs:
+        bslips = booking.get("slips", {})
+        mismatch = []
+        notes = []
+        for name, legs in slip_legs.items():
+            want = {leg_event_id(x) for x in legs}
+            if not want:
+                # No selection qualified in this category: nothing to book.
+                notes.append(f"{name}: 0 legs (no selection qualified)")
+                continue
+            # The booking file keys slips by NORMALIZED name while slips.json
+            # uses DISPLAY names (NE23): resolve both spellings.
+            b = bslips.get(name) or bslips.get(slip_canonical(name))
+            if not b:
+                mismatch.append(f"{name}: not in booking file")
+                continue
+            got = {x.get("eventId") for x in b.get("booked_legs", [])}
+            dropped = {u.get("eventId") for u in b.get("unmatched", [])}
+            if not got <= want:
+                # Booking from a stale or foreign slips file: legs that were
+                # never on this board's slips.
+                mismatch.append(f"{name}: booking has legs not in the slips file: "
+                                f"{sorted(got - want)[:3]}")
+            elif want - got != dropped:
+                # Shortfall with no recorded reason (or a reason for a leg
+                # that was in fact booked) — the merge cannot be verified.
+                mismatch.append(f"{name}: shortfall not accounted: slip legs "
+                                f"{sorted(want - got)[:3]} vs unmatched "
+                                f"{sorted(dropped)[:3]}")
+            elif dropped:
+                notes.append(f"{name}: {len(dropped)} leg(s) dropped with reason "
+                             f"({len(got)}/{len(want)} booked)")
+        set_("slip-merge", "PASS" if not mismatch else "FAIL",
+             ("; ".join(mismatch) if mismatch
+              else "booking legs are the slips legs minus accounted drops"
+                   + (("; " + "; ".join(notes)) if notes else "")))
+    else:
+        set_("slip-merge", "PENDING", "no booking file yet — check after booking")
+
+    if vs:
+        # C1: slip-validate is a consumer of the verdict file as well as
+        # of validate_board.py — both gates must be clean.
+        if val_exit == 0 and val_complete and not verifier_problems and opt["verifier"]:
+            set_("slip-validate", "PASS",
+                 f"validate_board.py exit 0; " + (verifier_note or "verifier ran")
+                 + "; " + (val_lines[-1] if val_lines else "no output"))
+        elif val_exit == 0 and val_complete and not opt["verifier"]:
+            set_("slip-validate", "PASS",
+                 f"validate_board.py exit 0; verifier not wired (pre-C1 run); "
+                 + (val_lines[-1] if val_lines else "no output"))
+        elif val_exit is not None:
+            problems = []
+            if val_exit != 0 or not val_complete:
+                problems.append(f"validate_board.py exit {val_exit}; "
+                                + (val_lines[-1] if val_lines else "not run")
+                                + (f"; stderr: {val_stderr[:200]}" if val_stderr else ""))
+            problems.extend(verifier_problems)
+            set_("slip-validate", "FAIL", "; ".join(problems)[:400])
+        else:
+            set_("slip-validate", "FAIL", "validate_board.py did not run")
+    elif verdicts_exists:
+        # Finding 5: present but no verdicts — the board cannot be validated.
+        set_("slip-validate", "FAIL",
+             "verdicts file is present but yields no verdicts (wrong shape or empty) — "
+             "the board cannot be validated")
+    else:
+        set_("slip-validate", "N/A", "no verdicts file in this run folder")
+
+    if bk_err:
+        pass  # book items already set to FAIL above
+    elif booking and not booking_schema_ok:
+        pass  # book items already set to FAIL above (flat/legacy schema)
+    elif booking:
+        unmatched = []
+        fallbacks = []
+        for name, b in (booking.get("slips", {}) or {}).items():
+            unmatched += [(name, u) for u in b.get("unmatched", [])]
+            fallbacks += [(name, f) for f in b.get("fallbacks", [])]
+        bad_reasons = [u for _, u in unmatched if not drop_reason_allowed(u.get("reason"))]
+        set_("book-live", "PASS" if not unmatched else ("FAIL" if bad_reasons else "WARN"),
+             f"{len(unmatched)} legs dropped ({len(fallbacks)} market-id fallbacks used)"
+             if unmatched else f"0 legs dropped; {len(fallbacks)} market-id fallbacks used")
+        set_("book-buffer", "PASS" if not bad_reasons else "FAIL",
+             "all drops have an allowed reason (kickoff_too_close / kickoff_unknown / "
+             "fetch_failed:* / already_started:* / bind_error:* / BOOK_AS_NOT_OFFERED)"
+             if not bad_reasons and unmatched
+             else ("no drops" if not unmatched else f"unexplained drop reasons: {bad_reasons[:3]}"))
+        # totals + codes + triple comparison
+        problems = []
+        triple_skipped = False
+        # Finding 6: bound marketId/specifier were only recorded from the
+        # fix round (1 Dec 2026). A booking file dated 1 Dec 2026 or
+        # earlier predates them, so the C9 triple check is skipped for it
+        # with a note. A later file whose legs record no bound ids FAILs
+        # book-verify — the booked legs cannot be verified against the
+        # slip legs, and a silent skip would let an unverified booking
+        # pass. A file with no date cannot be proven pre-fix: fail closed.
+        booking_date = booking.get("date") if isinstance(booking, dict) else None
+        prefixed = isinstance(booking_date, str) and booking_date <= "2026-12-01"
+        if s_err:
+            problems.append(f"slips file is corrupt, the booked legs cannot be verified against it: {s_err}")
+        if cd_err:
+            problems.append(f"codes.json is corrupt, cannot verify: {cd_err}")
+        codes_list = codes.get("slips", []) if isinstance(codes, dict) else []
+        # Key the codes map by canonical (normalized) slip name so both
+        # codes.json shapes resolve against the booking file's normalized
+        # keys: the "slips" list (morning shape, one entry per slip) and
+        # the display-keyed "codes" dict (regen shape, no "slips" list).
+        # Entries in the "codes" dict that map to no known slip are other
+        # deliveries' codes carried in the same file (early-pass codes);
+        # they are not orphans of this board and are skipped here. An
+        # empty-string code means "no code for this slip" and is skipped
+        # too, so it cannot read as a codes.json/booking mismatch (""
+        # vs None) for a slip that genuinely has no code.
+        code_by_cat = {}
+        for c in codes_list:
+            if isinstance(c, dict) and c.get("category") is not None:
+                code_by_cat.setdefault(slip_canonical(c.get("category")), c)
+        codes_dict = codes.get("codes", {}) if isinstance(codes, dict) else {}
+        if isinstance(codes_dict, dict):
+            for disp, code in codes_dict.items():
+                canon = slip_canonical(disp)
+                if canon in SLIP_NORMALIZED_TO_DISPLAY and code:
+                    code_by_cat.setdefault(canon, {"category": canon, "code": code})
+        booking_names = set(booking.get("slips", {}).keys())
+        booking_names_canon = {slip_canonical(n) for n in booking_names}
+        for c in codes_list:
+            if isinstance(c, dict) and slip_canonical(c.get("category")) not in booking_names_canon:
+                problems.append(f"codes.json has {c.get('category')} with no matching booking slip (orphan code)")
+        superseded = set()
+        sup = booking.get("supersedes") or ""
+        if isinstance(sup, str):
+            superseded = set(re.findall(r"\b[A-Z0-9]{6}\b", sup))
+        delivered_codes = {c.get("code") for c in code_by_cat.values()
+                           if isinstance(c, dict) and c.get("code")}
+        bad_sup = delivered_codes & superseded
+        if bad_sup:
+            problems.append(f"superseded code(s) delivered: {sorted(bad_sup)}")
+        for name, b in (booking.get("slips", {}) or {}).items():
+            if b.get("error"):
+                problems.append(f"{name}: booking error recorded: {b.get('error')}")
+            if not b.get("code"):
+                problems.append(f"{name}: no booking code (code is None)")
+            if b.get("totalOdds") is None and b.get("booked"):
+                problems.append(f"{name}: totalOdds is None for a booked slip")
+            try:
+                prod = 1.0
+                for l in b.get("booked_legs", []):
+                    prod *= float(l.get("bound_odds", 1))
+                if b.get("totalOdds") is not None and abs(round(prod, 2) - float(b["totalOdds"])) > 0.02:
+                    problems.append(f"{name}: recomputed {round(prod, 2)} != recorded {b['totalOdds']}")
+            except (TypeError, ValueError):
+                problems.append(f"{name}: cannot recompute the total (bad bound_odds)")
+            if b.get("ticket_legs") is not None and b.get("ticket_legs") != b.get("booked"):
+                problems.append(f"{name}: ticket legs {b.get('ticket_legs')} != booked {b.get('booked')}")
+            requested = b.get("requested") or 0
+            booked = b.get("booked") or 0
+            unmatched_n = len(b.get("unmatched", []))
+            if requested - booked != unmatched_n:
+                problems.append(f"{name}: unaccounted shortfall: requested {requested} - booked {booked} "
+                                f"= {requested - booked} but {unmatched_n} unmatched legs recorded")
+            c = code_by_cat.get(name)
+            if c and c.get("code") != b.get("code"):
+                problems.append(f"{name}: codes.json {c.get('code')} != booking {b.get('code')}")
+            if name not in code_by_cat:
+                problems.append(f"{name}: booked slip has no codes.json entry")
+            evs = {l.get("eventId") for l in b.get("booked_legs", [])}
+            if len(evs) != len(b.get("booked_legs", [])):
+                problems.append(f"{name}: duplicate events in booked legs")
+            slip_by_id = {leg_event_id(l): l for l in slip_legs_for(slip_legs, name)}
+            missing_ids = []
+            for bl in b.get("booked_legs", []):
+                if bl.get("bound_market_id") is None and bl.get("bound_specifier") is None:
+                    if prefixed:
+                        triple_skipped = True
+                        continue
+                    missing_ids.append(bl.get("eventId"))
+                    continue
+                sl_leg = slip_by_id.get(bl.get("eventId"))
+                if not sl_leg or isinstance(sl_leg, str):
+                    continue
+                if (str(bl.get("bound_market_id")) != str(sl_leg.get("market_id"))
+                        or str(bl.get("bound_specifier") or "") != str(sl_leg.get("specifier") or "")):
+                    problems.append(f"{name}: booked leg {bl.get('eventId')} marketId/specifier "
+                                    f"differs from the slip leg")
+                bo, so = str(bl.get("bound_outcome") or ""), str(sl_leg.get("outcome") or "")
+                if bo != so and not (bo.startswith(so + " ") or bo.startswith(so + " (")):
+                    problems.append(f"{name}: booked leg {bl.get('eventId')} outcome {bo!r} "
+                                    f"!= slip outcome {so!r}")
+            if missing_ids:
+                problems.append(f"{name}: {len(missing_ids)} booked leg(s) record no bound "
+                                f"marketId/specifier (e.g. {missing_ids[:3]}) — the C9 triple "
+                                f"check cannot be performed; post-fix booking files must "
+                                f"record bound ids")
+        coded = sum(1 for b in booking.get("slips", {}).values() if b.get("code"))
+        total_slips = len(booking.get("slips", {}))
+        if problems:
+            set_("book-verify", "FAIL", "; ".join(problems))
+        else:
+            note = (f"coded {coded}/{total_slips}; totals recompute; requested = booked; codes match; "
+                    f"no superseded code delivered")
+            if triple_skipped:
+                note += "; triple check skipped: booking file predates bound-marketId recording"
+            set_("book-verify", "PASS", note)
+    else:
+        for iid in ("book-live", "book-buffer", "book-verify"):
+            set_(iid, "PENDING", "no booking file yet — check after booking")
+
+    # --- D. Report & delivery ---
+    rep = p(opt["report"])
+    if rep and os.path.exists(rep):
+        html_text = open(rep, encoding="utf-8", errors="ignore").read()
+        n_cards = html_text.count("<section class='card'") or html_text.count("class='card'")
+        n_sel_badges = html_text.count("class='badge pick'")
+        n_nobet_badges = html_text.count("class='badge nobet'")
+        n_sel = sum(1 for x in vs if x.get("verdict") == "SELECTION")
+        n_nobet = sum(1 for x in vs if x.get("verdict") == "NO_BET")
+        rep_problems = []
+        if vs and n_cards != len(vs):
+            rep_problems.append(f"report lists {n_cards} fixture cards but the board has {len(vs)} verdicts")
+        if vs and n_sel_badges != n_sel:
+            rep_problems.append(f"report shows {n_sel_badges} Selection badges but the board has {n_sel} selections")
+        if vs and n_nobet_badges != n_nobet:
+            rep_problems.append(f"report shows {n_nobet_badges} No-bet badges but the board has {n_nobet} no-bets")
+        if rep_problems:
+            set_("rep-build", "FAIL", "; ".join(rep_problems))
+        else:
+            set_("rep-build", "PASS", f"report.html present ({os.path.getsize(rep) / 1024 / 1024:.1f} MB); "
+                 f"{n_cards} fixture cards = {len(vs)} verdicts; Selection/No-bet badges match the tally")
+    else:
+        set_("rep-build", "N/A", "no report.html for this run (re-run / booking-only board); the checklist section ships in the next full report")
+    # --- D. Report & delivery, step 9B: the all-fixtures file ---
+    # (fixtures plan §6; pipeline step 9B, Peter 2 Dec 2026). The file
+    # must never block the board, so this item is NON-blocking in the
+    # template: a missing file or a failing verifier check FAILs the
+    # item — visible in the checklist summary, and the fixtures file is
+    # sent as WITHHELD naming the failing check — but the failure never
+    # stops the run (a FAIL on a non-blocking item exits 0 in --final
+    # mode too, exactly like a WARN on blocking book-live, which
+    # legitimately WARNs on dropped legs).
+    # verify_fixtures_file.py check 9 (determinism) passes only when a
+    # second build is supplied via --second-html; the checklist runs the
+    # verifier once on the delivered file, so it requires checks 1-8 to
+    # pass and records check 9 as proven by step 9B's own two-build
+    # verify (the 2 Dec dry run: 9/9). Passing --second-html the
+    # delivered file itself would make check 9 vacuous, so it is never
+    # done here.
+    fx_date = os.path.basename(run.rstrip("/"))
+    fx_expected = "all_fixtures_%s.html" % fx_date
+    fx_candidates = sorted(f for f in os.listdir(run)
+                           if f.startswith("all_fixtures_") and f.endswith(".html")) \
+        if os.path.isdir(run) else []
+    if fx_expected in fx_candidates:
+        fx_name = fx_expected
+    elif len(fx_candidates) == 1:
+        fx_name = fx_candidates[0]
+    else:
+        fx_name = None
+    if fx_name is None:
+        if fx_candidates:
+            set_("rep-fixtures", "FAIL",
+                 "several all-fixtures files in the run folder and none is "
+                 f"{fx_expected}: {fx_candidates[:3]}")
+        else:
+            set_("rep-fixtures", "FAIL",
+                 f"{fx_expected} missing from the run folder — fixtures file "
+                 "WITHHELD (step 9B failure rule: board unaffected)")
+    else:
+        fx_path = os.path.join(run, fx_name)
+        fx_lines, fx_exit, fx_stderr = [], None, ""
+        try:
+            r = subprocess.run([sys.executable, VERIFY_FIXTURES, "--run-dir", run,
+                                "--html", fx_path],
+                               capture_output=True, text=True, timeout=300)
+            fx_lines = r.stdout.splitlines()
+            fx_stderr = r.stderr
+            fx_exit = r.returncode
+        except Exception as e:
+            fx_lines = [f"verifier error: {e}"]
+            fx_exit = 2
+        fx_checks = {}
+        for ln in fx_lines:
+            m = re.match(r"CHECK (\d+) \[.*\]: (PASS|FAIL)", ln)
+            if m:
+                fx_checks[int(m.group(1))] = m.group(2)
+        if not fx_checks:
+            detail = "; stderr: " + fx_stderr[:200] if fx_stderr else ""
+            set_("rep-fixtures", "FAIL",
+                 "verify_fixtures_file.py did not complete (no CHECK lines)" + detail)
+        else:
+            fx_failed = sorted(n for n, s in fx_checks.items() if s == "FAIL")
+            fx_18_failed = [n for n in fx_failed if n != 9]
+            if fx_18_failed:
+                failed_line = next((ln for ln in fx_lines if ln.startswith("FAILED:")), "")
+                ev = (f"{fx_name}: verify_fixtures_file.py checks "
+                      f"{fx_18_failed} FAILED"
+                      + (f"; {failed_line}" if failed_line else ""))
+                set_("rep-fixtures", "FAIL", ev[:400])
+            else:
+                # Checks 1-8 pass. Check 9 fails in a single run only
+                # for want of a second build ("no second file supplied")
+                # — determinism itself was proven by step 9B's two-build
+                # verify; a check-9 PASS here is recorded as the full 9/9.
+                set_("rep-fixtures", "PASS",
+                     f"{fx_name} ({os.path.getsize(fx_path) / 1024 / 1024:.1f} MB): "
+                     "verify_fixtures_file.py checks 1-8 PASS"
+                     + ("; SUMMARY 9/9" if 9 not in fx_failed
+                        else "; SUMMARY 8/9 — check 9 (determinism) proven by "
+                             "step 9B's two-build verify"))
+    # results / calibration: yesterday's run folder
+    run_date = os.path.basename(run.rstrip("/"))
+    try:
+        y, m, d = map(int, run_date.split("-"))
+        yday = (date(y, m, d) - timedelta(days=1)).isoformat()
+        yres = os.path.join(os.path.dirname(run.rstrip("/")), yday, "results.json")
+        set_("rep-calib", "PASS" if os.path.exists(yres) else "N/A",
+             f"results.json for {yday} present" if os.path.exists(yres)
+             else f"no results.json for {yday} yet (day 1, or results not fetched)")
+    except Exception:
+        set_("rep-calib", "N/A", "run folder name is not a date")
+    set_("rep-deliver", "PASS" if opt["delivered"] else "PENDING",
+         opt["delivered"] or "confirmed on delivery")
+
+    # --- B1 story items (st-story-rules / st-shadow / st-promotion /
+    # st-story-line) — rebased at landing: the staged diff did not match
+    # the live template schema, and it passed slips=None (no `slips`
+    # variable exists in main()); the live slips dict is `slip_legs`.
+    # All four are N/A (not FAIL) when the B1 files are absent, so a
+    # v3-only run is unaffected; all four are non-blocking (shadow is
+    # advisory on the 2 Dec run).
+    sv_path = os.path.join(run, "story_verdicts.json")
+    sb_path = os.path.join(run, "story_benchmark.json")
+    sv = load(sv_path, None) if os.path.exists(sv_path) else None
+    if sv is None:
+        for iid in ("st-story-rules", "st-shadow", "st-promotion",
+                    "st-story-line"):
+            set_(iid, "N/A", "no story_verdicts.json for this run (B1 not run)")
+    else:
+        s_vs = sv.get("verdicts") or []
+        # st-story-rules: story rules (V-S1..V-C1) via the validator.
+        try:
+            from story_validator import check_story_rules
+            s_fails, s_warns = check_story_rules(
+                s_vs, slips=slip_legs,
+                benchmark=(load(sb_path, None)
+                           if os.path.exists(sb_path) else None))
+            if s_fails:
+                set_("st-story-rules", "FAIL", "; ".join(s_fails[:5]))
+            elif s_warns:
+                set_("st-story-rules", "WARN", "; ".join(s_warns[:5]))
+            else:
+                set_("st-story-rules", "PASS",
+                     f"{len(s_vs)} story verdicts, V-S1..V-C1 green")
+        except Exception as e:
+            set_("st-story-rules", "FAIL",
+                 f"story validator error ({type(e).__name__}: {e})")
+        # st-shadow: story picks recorded, never booked by the story
+        # engine. INTEGRATION (NE2 live, Peter 2 Dec 2026 ~07:39 WAT):
+        # mode "live" is the approved live second-engine mode and
+        # passes here; any other mode still fails.
+        shadow_bad = []
+        if sv.get("mode") not in ("shadow", "live"):
+            shadow_bad.append(f"story_verdicts mode is {sv.get('mode')!r}, not 'shadow'/'live'")
+        if os.path.exists(sb_path):
+            bench = load(sb_path, {}) or {}
+            if bench.get("code"):
+                shadow_bad.append("benchmark carries a booking code")
+        if shadow_bad:
+            set_("st-shadow", "FAIL", "; ".join(shadow_bad))
+        else:
+            set_("st-shadow", "PASS",
+                 f"{len(s_vs)} story verdicts, mode={sv.get('mode')}, benchmark code-free")
+        # st-promotion: promotion gate state (score_shadow output, if present).
+        score_path = os.path.join(run, "story_shadow_scores.json")
+        if os.path.exists(score_path):
+            sc = load(score_path, {}) or {}
+            killed = [k for k, r in (sc.get("per_story") or {}).items()
+                      if isinstance(r, dict) and r.get("kill_switch")]
+            if killed:
+                set_("st-promotion", "FAIL",
+                     f"kill-switch tripped for: {', '.join(killed)}")
+            else:
+                set_("st-promotion", "PASS",
+                     "promotion gate state recorded, no kill-switch")
+        else:
+            set_("st-promotion", "N/A",
+                 "no story_shadow_scores.json yet (first scored morning: 3 Dec 2026)")
+        # st-story-line: story line on every fixture card in report.html.
+        # Denominator is the RENDERED board (verdicts.json, len(vs)), not
+        # all story verdicts (B13 fix, 2 Dec 2026): kicked-off fixtures
+        # have story verdicts but no card, so the old len(s_vs)
+        # denominator could never match. The renderer emits an explicit
+        # "Story: no bet" line for story no-bet fixtures, so the count
+        # is exact iff every rendered fixture has a story verdict.
+        rep = os.path.join(run, "report.html")
+        if os.path.exists(rep):
+            with open(rep, encoding="utf-8") as f:
+                html_text = f.read()
+            n_lines = html_text.count("class='story-line'")
+            if n_lines != len(vs):
+                set_("st-story-line", "FAIL",
+                     f"report has {n_lines} story lines but the board has {len(vs)} verdicts")
+            else:
+                set_("st-story-line", "PASS",
+                     f"{n_lines} story lines = {len(vs)} verdicts")
+        else:
+            set_("st-story-line", "N/A", "no report.html for this run")
+
+    # Manifest (ORACLE import item 2): the machine-readable contract of
+    # this run, written beside checklist.json, never instead of it.
+    # Placed BEFORE out_items is built (not after the atomic writes, as
+    # first drafted) so a cap-breach FAIL on rep-calib is counted in the
+    # summary and lands in checklist.json. A manifest failure must never
+    # break the checklist itself: only a cap breach FAILs, anything else
+    # WARNs. (rep-calib is blocking from the 2 Dec run, so a cap FAIL
+    # stops a --final run.)
+    # The cost feed is the per-run cost.json the OddsPapi counting feed
+    # maintains (contract: builds/holistic/A2/
+    # oddspapi_counting_feed_contract.md — E2's job to write, A2's job
+    # to read). Absent feed: cost=None and the manifest honestly
+    # reports not_available, exactly as before. A present-but-unreadable
+    # cost.json WARNs (never FAILs, never invents a zero).
+    cost_path = p("cost.json")
+    cost = None
+    if cost_path and os.path.exists(cost_path):
+        try:
+            with open(cost_path, encoding="utf-8") as f:
+                cost = json.load(f)
+        except Exception as e:
+            set_("rep-calib", "WARN",
+                 f"cost.json unreadable ({e}); cost block not_available")
+    try:
+        manifest = build_manifest(
+            run, vdata, sdata, booking,
+            cost=cost,
+            calibration="interim-backtest-v1",
+            on_cap_breach="record")
+        write_manifest_atomic(os.path.join(run, "manifest.json"), manifest)
+        if manifest["cost"]["oddspapi"]["status"] == "over_cap":
+            set_("rep-calib", "FAIL",
+                 "OddsPapi cap: "
+                 f"{manifest['cost']['oddspapi']['projected_month_total']} "
+                 f"projected > {manifest['cost']['oddspapi']['monthly_cap']} "
+                 "cap; manifest.json records the breach")
+    except CostCapExceededError as e:
+        # Unreachable with on_cap_breach="record"; kept as a belt under
+        # the braces so a future caller change cannot silently pass a
+        # breach.
+        set_("rep-calib", "FAIL", f"OddsPapi cap: {e}")
+    except Exception as e:
+        set_("rep-calib", "WARN", f"manifest not written: {e}")
+
+    # OD9/OD10: report-only by default. The template marks an-verifier
+    # blocking, but until --verifier-blocking is passed it must not stop
+    # --final (and a WITHHELD result is recorded, not enforced). M2 is
+    # the exception: a missing --verifier in --final mode stays a
+    # blocking FAIL — the wiring failure must stop the run.
+    if "an-verifier" in items and not verifier_blocking \
+            and not verifier_missing_final:
+        items["an-verifier"]["blocking"] = False
+
+    out_items = []
+    for it in tpl["items"]:
+        if it["id"] not in items:
+            continue
+        cur = items[it["id"]]
+        # blocking comes from the runtime item (the --verifier-blocking
+        # override mutates it), falling back to the template.
+        out_items.append({"id": it["id"], "stage": it["stage"], "title": it["title"],
+                          "rule": it["rule"], "blocking": cur.get("blocking", it["blocking"]),
+                          "status": cur["status"], "evidence": cur["evidence"]})
+    n_pass = sum(1 for x in out_items if x["status"] == "PASS")
+    n_fail = sum(1 for x in out_items if x["status"] == "FAIL")
+    n_warn = sum(1 for x in out_items if x["status"] == "WARN")
+    n_na = sum(1 for x in out_items if x["status"] == "N/A")
+    n_pend = sum(1 for x in out_items if x["status"] == "PENDING")
+    fp = {}
+    for key, path in (("verdicts", p(opt["verdicts"])), ("slips", p(opt["slips"]))):
+        if path and os.path.exists(path):
+            try:
+                fp[key] = {"file": os.path.basename(path), "sha256": file_sha256(path)}
+            except OSError:
+                pass
+    fp["verdicts_count"] = len(vs)
+    fp["slips_count"] = len(slip_legs)
+    result = {"run_dir": run, "version": tpl.get("version"),
+              "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+              "validator_exit": val_exit,
+              "verifier_exit": verifier_exit,
+              "verifier_result": (verifier.get("verdict") if isinstance(verifier, dict) else None),
+              "verifier_blocking": verifier_blocking,
+              "summary": {"PASS": n_pass, "FAIL": n_fail, "WARN": n_warn, "N/A": n_na, "PENDING": n_pend},
+              "board_fingerprint": fp,
+              "badge_colours": BADGE,
+              "items": out_items}
+    atomic_write_json(os.path.join(run, "checklist.json"), result)
+    # HTML fragment (every field escaped — evidence can contain team names,
+    # market names and quotes that must never become markup).
+    rows = "".join(
+        f"<tr><td>{i}</td><td><b>{html.escape(str(x.get('title', '')), quote=True)}</b>"
+        f"<br><span class='meta'>{html.escape(str(x.get('rule', '')), quote=True)}</span></td>"
+        f"<td><span class='badge' style='background:{BADGE.get(x.get('status'), '#57606a')};color:#fff'>"
+        f"{html.escape(str(x.get('status', '?')), quote=True)}</span></td>"
+        f"<td>{html.escape(str(x.get('evidence') or '—'), quote=True)}</td></tr>"
+        for i, x in enumerate(out_items, 1))
+    frag = (f"<h2 id=\"checklist\">Run checklist</h2>\n"
+            f"<p class=\"sub\">The run's todo list, checked off as the work was done — {n_pass} pass, {n_fail} fail, "
+            f"{n_warn} warn, {n_na} not applicable, {n_pend} pending. A fail on a blocking item stops the run. "
+            f"Generated {result['generated_at_utc'][:19]}Z.</p>\n"
+            f"<table><tr><th>#</th><th>Check</th><th>Status</th><th>Evidence</th></tr>{rows}</table>\n")
+    atomic_write_text(os.path.join(run, "checklist.html"), frag)
+    print(f"checklist: {n_pass} PASS, {n_fail} FAIL, {n_warn} WARN, {n_na} N/A, {n_pend} PENDING "
+          f"(validator exit {val_exit})")
+    for x in out_items:
+        if x["status"] in ("FAIL", "WARN"):
+            print(f"  {x['status']} {x['id']}: {x['evidence'][:160]}")
+    print("wrote checklist.json and checklist.html in " + run)
+    if final:
+        # Finding 1: rep-deliver is PENDING by design at checklist time
+        # (the checklist runs after booking, before delivery), so it is
+        # exempt from the --final PENDING check — otherwise the gate as
+        # wired exits 1 on a clean board. A blocking FAIL anywhere, and
+        # any other blocking PENDING, still stops the run.
+        blocked_bad = any(
+            x["blocking"] and (x["status"] == "FAIL"
+                               or (x["status"] == "PENDING" and x["id"] != "rep-deliver"))
+            for x in out_items)
+    else:
+        blocked_bad = any(x["status"] == "FAIL" and x["blocking"] for x in out_items)
+    return 1 if blocked_bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

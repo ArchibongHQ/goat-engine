@@ -1,0 +1,258 @@
+{
+ "evaluated_at_utc": "2026-12-01T19:16:42.851966+00:00",
+ "calls": [
+  {
+   "endpoint": "/v2/leagues",
+   "status": 200,
+   "n_leagues_total": 8,
+   "n_soccer_leagues": 2,
+   "soccer_league_ids": [
+    "UEFA_CHAMPIONS_LEAGUE",
+    "MLS"
+   ],
+   "usage_headers": {},
+   "error": null
+  },
+  {
+   "endpoint": "/v2/events",
+   "params": {
+    "leagueID": "UEFA_CHAMPIONS_LEAGUE"
+   },
+   "status": 200,
+   "events": [
+    {
+     "eventID": "sLcXR7kNHXlZUSiZfYQb",
+     "home": "Villarreal",
+     "away": "Sabah FK",
+     "status": {
+      "started": false,
+      "completed": false,
+      "cancelled": false,
+      "ended": false,
+      "live": false,
+      "delayed": false,
+      "currentPeriodID": "",
+      "previousPeriodID": "",
+      "displayShort": "",
+      "displayLong": "Upcoming",
+      "inBreak": false,
+      "startsAt": "2026-12-08T17:45:00.000Z",
+      "previousStartsAt": [
+       "2026-09-08T19:00:00.000Z"
+      ],
+      "hardStart": true,
+      "periods": {
+       "started": [],
+       "ended": []
+      },
+      "oddsPresent": true,
+      "oddsAvailable": true,
+      "finalized": false
+     },
+     "started": null,
+     "ended": null,
+     "n_odds": 771,
+     "bookmakers": [
+      "betmgm",
+      "bovada",
+      "draftkings",
+      "espnbet",
+      "fanduel",
+      "pointsbet",
+      "unibet",
+      "williamhill"
+     ],
+     "pinnacle_1x2_sample": null
+    },
+    {
+     "eventID": "wpXoOVyativBk7xtNIRG",
+     "home": "Viking FK",
+     "away": "Feyenoord",
+     "status": {
+      "started": false,
+      "completed": false,
+      "cancelled": false,
+      "ended": false,
+      "live": false,
+      "delayed": false,
+      "currentPeriodID": "",
+      "previousPeriodID": "",
+      "displayShort": "",
+      "displayLong": "Upcoming",
+      "inBreak": false,
+      "startsAt": "2026-12-08T17:45:00.000Z",
+      "previousStartsAt": [
+       "2026-09-08T19:00:00.000Z"
+      ],
+      "hardStart": true,
+      "periods": {
+       "started": [],
+       "ended": []
+      },
+      "oddsPresent": true,
+      "oddsAvailable": true,
+      "finalized": false
+     },
+     "started": null,
+     "ended": null,
+     "n_odds": 838,
+     "bookmakers": [
+      "betmgm",
+      "bovada",
+      "draftkings",
+      "espnbet",
+      "fanduel",
+      "pointsbet",
+      "unibet",
+      "williamhill"
+     ],
+     "pinnacle_1x2_sample": null
+    },
+    {
+     "eventID": "0AaQGaKy51LmQGR3QASf",
+     "home": "FC Bayern M\u00fcnchen",
+     "away": "SK Slavia Praha",
+     "status": {
+      "started": false,
+      "completed": false,
+      "cancelled": false,
+      "ended": false,
+      "live": false,
+      "delayed": false,
+      "currentPeriodID": "",
+      "previousPeriodID": "",
+      "displayShort": "",
+      "displayLong": "Upcoming",
+      "inBreak": false,
+      "startsAt": "2026-12-08T20:00:00.000Z",
+      "previousStartsAt": [
+       "2026-09-08T19:00:00.000Z"
+      ],
+      "hardStart": true,
+      "periods": {
+       "started": [],
+       "ended": []
+      },
+      "oddsPresent": true,
+      "oddsAvailable": true,
+      "finalized": false
+     },
+     "started": null,
+     "ended": null,
+     "n_odds": 976,
+     "bookmakers": [
+      "betmgm",
+      "bovada",
+      "draftkings",
+      "espnbet",
+      "fanduel",
+      "pointsbet",
+      "unibet",
+      "williamhill"
+     ],
+     "pinnacle_1x2_sample": null
+    }
+   ],
+   "usage_headers": {},
+   "error": null
+  },
+  {
+   "endpoint": "/v2/events finalized",
+   "params": {
+    "leagueID": "UEFA_CHAMPIONS_LEAGUE"
+   },
+   "status": 200,
+   "events": [
+    {
+     "eventID": "l8R8AqecRUwdaR6nj5Up",
+     "home": "COP",
+     "away": "Manchester City",
+     "status": {
+      "hardStart": true,
+      "delayed": false,
+      "cancelled": false,
+      "startsAt": "2024-02-13T20:00:00.000Z",
+      "started": true,
+      "displayShort": "FT",
+      "displayLong": "Final",
+      "ended": true,
+      "periods": {
+       "started": [
+        "1h",
+        "2h",
+        "game",
+        "reg"
+       ],
+       "ended": [
+        "1h",
+        "2h",
+        "game",
+        "reg"
+       ]
+      },
+      "completed": true,
+      "live": false,
+      "finalized": true,
+      "currentPeriodID": "",
+      "previousPeriodID": "",
+      "oddsPresent": true,
+      "oddsAvailable": false
+     },
+     "started": null,
+     "ended": null,
+     "n_odds": 20,
+     "bookmakers": [],
+     "pinnacle_1x2_sample": null
+    },
+    {
+     "eventID": "zLNsvqZ6DcbE7DL5GDXh",
+     "home": "RB Leipzig",
+     "away": "REA",
+     "status": {
+      "hardStart": true,
+      "delayed": false,
+      "cancelled": false,
+      "startsAt": "2024-02-13T20:00:00.000Z",
+      "started": true,
+      "displayShort": "FT",
+      "displayLong": "Final",
+      "ended": true,
+      "periods": {
+       "started": [
+        "1h",
+        "2h",
+        "game",
+        "reg"
+       ],
+       "ended": [
+        "1h",
+        "2h",
+        "game",
+        "reg"
+       ]
+      },
+      "completed": true,
+      "live": false,
+      "finalized": true,
+      "currentPeriodID": "",
+      "previousPeriodID": "",
+      "oddsPresent": true,
+      "oddsAvailable": false
+     },
+     "started": null,
+     "ended": null,
+     "n_odds": 18,
+     "bookmakers": [],
+     "pinnacle_1x2_sample": null
+    }
+   ],
+   "usage_headers": {},
+   "error": null
+  }
+ ],
+ "objects_used_estimate": 6,
+ "coventry_ipswich": {
+  "found": false
+ },
+ "calls_made": 5
+}

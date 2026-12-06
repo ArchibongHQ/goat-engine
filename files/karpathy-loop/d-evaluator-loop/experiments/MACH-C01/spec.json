@@ -1,0 +1,11 @@
+{
+ "id": "MACH-C01",
+ "change": "CRASH TEST: temperature T=0 (division by zero in the maker)",
+ "why": "Proves a spec that crashes the maker is logged as a crash, not silently skipped or retried.",
+ "expected": "CRASH \u2014 maker worker failed; logged with the failure.",
+ "transform": "temperature",
+ "params": {
+  "T": 0
+ },
+ "mechanism": ""
+}

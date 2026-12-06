@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Book the "Feeling Lucky" slip on SportyBet Nigeria via E3.
+
+Feeling Lucky plan (Peter approved 4 Dec 2026):
+~/workspace/your_files/daily-oracle-plan/feeling-lucky-plan-2026-12-04.md
+
+Reads feeling_lucky.json (built by build_feeling_lucky.py) from
+--run-dir, binds each leg live exactly like book_main_slips.py, and
+mints ONE share code for the slip. Codes only — never a login, never
+stake money.
+
+Rules (same as the main slips, plan §4):
+- Book at whatever live odds for the chosen market. Skip a leg only
+  if its market is no longer offered or its kickoff is inside 10
+  minutes (bind_live enforces both); the slip books short and the
+  dropped legs are recorded.
+- E3 share-code POST is NOT idempotent: retried ONLY on curl exit 6/7
+  (inside post_json), max 3 attempts. Any other failure is an
+  ambiguity error and is NEVER retried.
+- Booking failure on bizCode 19411 (rate limit): ONE paced retry
+  after a 180 s wait. If it still fails, the run fails with the error
+  recorded — no silent failure, no silent skip.
+- Journal: the code is journaled to feeling_lucky_journal.json
+  IMMEDIATELY after its E3 success (atomic write). On start, a slip
+  that already has a journaled code is skipped unless --force. A
+  corrupt booking journal ABORTS the run — it is never treated as
+  empty. A re-run never mints a duplicate code.
+- Never create a code with zero legs.
+
+Writes feeling_lucky_code.json (code, loadUrl, booked legs, total
+odds, unmatched legs) to --out-dir (default the run folder).
+--dry-run binds live (E2 GET only) but makes NO E3 POST and writes
+no journal or code file. It still honours an existing journal entry
+(already journaled -> skip), so the duplicate guard is testable
+without booking.
+
+Usage:
+    python3 book_feeling_lucky.py --run-dir <run folder> [--dry-run]
+        [--out-dir <dir>] [--force]
+"""
+import argparse
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# book_main_slips.py lives in the run folder (the copy the board used);
+# it is NOT in the live files dir. Resolve candidate dirs from --run-dir
+# / GOAT_RUN_DIR first (production: the run folder holds it), then the
+# current run folder, then the live files dir. The import below takes
+# the first dir on the path that has it.
+def _candidate_dirs():
+    dirs = []
+    for i, a in enumerate(sys.argv):
+        if a == "--run-dir" and i + 1 < len(sys.argv):
+            dirs.append(sys.argv[i + 1])
+        elif a.startswith("--run-dir="):
+            dirs.append(a.split("=", 1)[1])
+    env = os.environ.get("GOAT_RUN_DIR")
+    if env:
+        dirs.append(env)
+    dirs.append(os.path.expanduser("~/workspace/daily-runs/2026-12-04"))
+    dirs.append(os.path.expanduser(
+        "~/workspace/goals/daily-oracle-report-pipeline/files"))
+    return dirs
+
+
+for _d in reversed(_candidate_dirs()):
+    sys.path.insert(0, _d)
+sys.path.insert(0, _HERE)
+import book_main_slips as bms  # noqa: E402
+
+SLIP_NAME = "feeling_lucky"
+RATE_LIMIT_WAIT_S = 180
+
+
+def _load_journal(path):
+    return bms.load_journal(path)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-dir", default=None)
+    ap.add_argument("--out-dir", default=None)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="re-book even if a code is already journaled")
+    args = ap.parse_args()
+
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
+        os.path.expanduser(f"~/workspace/daily-runs/{today}")
+    out_dir = args.out_dir or run_dir
+    journal_path = os.path.join(out_dir, "feeling_lucky_journal.json")
+    code_path = os.path.join(out_dir, "feeling_lucky_code.json")
+
+    with open(os.path.join(run_dir, "feeling_lucky.json"),
+              encoding="utf-8") as f:
+        slip = json.load(f)
+    legs = slip.get("legs") or []
+    if not legs:
+        print("NO SLIP: feeling_lucky.json has 0 legs — nothing to book")
+        return 0
+
+    journal = _load_journal(journal_path)
+    if SLIP_NAME in journal.get("slips", {}) and not args.force:
+        j = journal["slips"][SLIP_NAME]
+        print(f"SKIPPED: already journaled code {j['code']} "
+              f"({j.get('booked')} legs, total {j.get('totalOdds')}) — "
+              f"not re-booked")
+        return 0
+
+    event_cache = {}
+    bound = {}
+    for leg in legs:
+        # bind_live expects the verdict-shaped leg (eventId, bookAs,
+        # market, specifier, outcome, odds, home, away).
+        sel, reason = bms.bind_live(leg, event_cache)
+        bound[leg["eventId"]] = (sel, reason, leg)
+    sels = [s for (s, r, x) in bound.values() if s is not None]
+    unmatched = [{"eventId": x["eventId"],
+                  "match": f"{x['home']} v {x['away']}",
+                  "reason": r}
+                 for (s, r, x) in bound.values() if s is None]
+    print(f"bound: {len(sels)}/{len(legs)}; unmatched: {len(unmatched)}")
+    for u in unmatched:
+        print(f"  dropped: {u['match']} — {u['reason']}")
+    if not sels:
+        print("NO CODE: 0 legs bound — refusing to create an empty code")
+        return 1
+
+    if args.dry_run:
+        total = 1.0
+        for s in sels:
+            total *= s["odds"]
+        print(f"DRY-RUN: would book {len(sels)}/{len(legs)} legs, "
+              f"total odds {round(total, 2)} (no E3 POST, no journal)")
+        for s in sels:
+            print(f"  {s['_match']} | {s['_market']} {s['_outcome']} "
+                  f"@{s['odds']} (analysed @{s['_analysed_odds']})")
+        return 0
+
+    code_info, resp = None, None
+    try:
+        code_info, resp = bms.create_code(sels)
+    except Exception as e:
+        print(f"E3 FAILED ({type(e).__name__}): {e}")
+        return 1
+    if code_info is None:
+        biz = (resp or {}).get("bizCode")
+        if biz == 19411:
+            print(f"E3 rate-limited (bizCode 19411) — waiting "
+                  f"{RATE_LIMIT_WAIT_S}s for the limit to lift, one retry")
+            time.sleep(RATE_LIMIT_WAIT_S)
+            try:
+                code_info, resp = bms.create_code(sels)
+            except Exception as e:
+                print(f"E3 RETRY FAILED ({type(e).__name__}): {e}")
+                return 1
+        if code_info is None:
+            print(f"E3 FAILED bizCode={biz}: {str(resp)[:300]}")
+            return 1
+
+    total = 1.0
+    for s in sels:
+        total *= s["odds"]
+    total = round(total, 2)
+    journal["slips"][SLIP_NAME] = {
+        "code": code_info["code"],
+        "loadUrl": code_info["loadUrl"],
+        "booked": len(sels),
+        "totalOdds": total,
+        "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    bms.atomic_write_json(journal_path, journal)
+    record = {
+        "date": slip.get("date"),
+        "code": code_info["code"],
+        "loadUrl": code_info["loadUrl"],
+        "requested": len(legs),
+        "booked": len(sels),
+        "ticket_legs": code_info.get("ticket_legs"),
+        "totalOdds": total,
+        "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "booked_legs": [{"eventId": s["eventId"], "match": s["_match"],
+                         "bound_market": s["_market"],
+                         "bound_outcome": s["_outcome"],
+                         "bound_odds": s["odds"],
+                         "analysed_odds": s["_analysed_odds"]}
+                        for s in sels],
+        "unmatched": unmatched,
+    }
+    os.makedirs(out_dir, exist_ok=True)
+    bms.atomic_write_json(code_path, record)
+    print(f"Feeling Lucky: {code_info['code']} {len(sels)}/{len(legs)} "
+          f"legs total {total} (ticket {code_info.get('ticket_legs')})")
+    print(f"wrote {code_path} and journaled {journal_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

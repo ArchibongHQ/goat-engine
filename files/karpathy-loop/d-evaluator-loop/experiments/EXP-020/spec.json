@@ -1,0 +1,13 @@
+{
+ "id": "EXP-020",
+ "change": "Band shift: add 0.05 to p for 1.50\u20132.00 band picks",
+ "why": "The 1.50\u20132.00 band went 4W/4L; tests whether raising its claimed probability helps.",
+ "expected": "Log-loss roughly unchanged (only 8 picks in the band).",
+ "transform": "band_shift",
+ "params": {
+  "odds_lo": 1.5,
+  "odds_hi": 2.0,
+  "delta": 0.05
+ },
+ "mechanism": "Raising the claimed probability on an exactly .500 band only helps if the wins were the confident ones; with 8 picks this is near-noise by construction."
+}

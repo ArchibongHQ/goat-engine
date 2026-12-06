@@ -1,0 +1,117 @@
+--- scoring.py
++++ scoring.py
+@@ -497,6 +497,71 @@
+     return existing
+ 
+ 
++# ---------------------------------------------------------------------------
++# NE9 (GOAT Neural Engine): verifier comparison step for the 06:30 review.
++# ---------------------------------------------------------------------------
++def add_verifier_comparison(run_dir, date_iso, verdicts, results_by_id,
++                            run_log_path=None):
++    """Build the verifier-comparison section for a scores dict.
++
++    Called from main() after the scores dict is built. Compares hit
++    rates at level stakes — engine selections vs verifier-swapped legs
++    vs verifier-kept legs — via verifier_comparison.compare().
++
++    run_log_path: neural_run_log_<date>.json (default
++        <run_dir>/neural_run_log_<date>.json). When the log is absent
++        (a day the verifier did not run) the section is
++        {"status": "not_available", ...} and the review continues.
++        Any comparison failure is recorded as {"status": "error", ...}
++        — this function never raises, so a broken comparison cannot
++        break the 06:30 review. The comparison itself is advisory
++        only and never auto-applies anything.
++
++    Returns the section dict (the full verifier_comparison report with
++    a "status": "ok" key added, or a not_available/error section).
++    """
++    default_path = os.path.join(
++        run_dir, "neural_run_log_%s.json" % date_iso)
++    path = run_log_path or default_path
++    if not os.path.exists(path):
++        return {
++            "status": "not_available",
++            "reason": ("no neural run log at %s — the verifier did not "
++                       "run (or the log was not written) for %s; the "
++                       "comparison needs per-leg verifier actions"
++                       % (path, date_iso)),
++            "run_log": path,
++        }
++    try:
++        import verifier_comparison as vc_mod
++        from neural_run_log import load_run_log
++    except ImportError as e:
++        return {
++            "status": "not_available",
++            "reason": ("verifier_comparison / neural_run_log module not "
++                       "importable beside scoring.py: %s" % e),
++            "run_log": path,
++        }
++    try:
++        run_log = load_run_log(path)
++        scored, problems = vc_mod.build_scored_legs(
++            run_log, verdicts, results_by_id)
++        report = vc_mod.compare(
++            scored, date_iso,
++            inputs={"run_log": path,
++                    "n_scored_legs": len(scored),
++                    "join_problems": problems})
++        report["status"] = "ok"
++        return report
++    except Exception as e:  # never break the review on a comparison failure
++        return {
++            "status": "error",
++            "reason": "verifier comparison failed: %s: %s"
++                      % (type(e).__name__, e),
++            "run_log": path,
++        }
++
++
+ def main(argv=None):
+     ap = argparse.ArgumentParser(description="Score a board against results.json (dry-run by default).")
+     ap.add_argument("--run-dir", default="/home/hatch/workspace/daily-runs/2026-12-01")
+@@ -516,6 +581,9 @@
+                     help="sharp_closing.json from the OddsPapi history pull after "
+                          "settlement ({eventId: sharp_close}); priority 2 sharp path")
+     ap.add_argument("--out", default=None, help="scores.json path (default <run-dir>/scores.json)")
++    ap.add_argument("--run-log", default=None,
++                    help="neural run log path (default "
++                         "<run-dir>/neural_run_log_<date>.json); NE9")
+     ap.add_argument("--write", action="store_true",
+                     help="actually write scores.json / outcome_rows.json / ledger.json (default is dry-run)")
+     args = ap.parse_args(argv)
+@@ -598,6 +666,17 @@
+         "picks": rows,
+         "slip_legs": slips_out,
+     }
++    # --- NE9 (GOAT Neural Engine): verifier comparison step. ---
++    # Insertion point: after the scores dict is built, before the
++    # outcome rows / ledger are written, so the comparison section is
++    # present in scores.json in both dry-run (in-memory) and --write
++    # runs. The 06:30 review reads scores["verifier_comparison"].
++    # Never crashes the review: a missing run log (e.g. a day the
++    # verifier did not run) yields a not_available section, and any
++    # comparison error is recorded in the section, not raised.
++    scores["verifier_comparison"] = add_verifier_comparison(
++        args.run_dir, date_iso, verdicts, results_by_id,
++        run_log_path=args.run_log)
+     outcome_rows = build_outcome_rows(verdicts, results_by_id)
+     ledger_rows = to_ledger_rows(date_iso, rows, slips_out)
+ 
+@@ -612,6 +691,14 @@
+           f"Brier {summary['calibration'].get('brier_oracle')} vs market "
+           f"{summary['calibration'].get('brier_market')} "
+           f"(skill {summary['calibration'].get('brier_skill')})")
++    vc = scores.get("verifier_comparison") or {}
++    if vc.get("status") == "ok":
++        print("verifier comparison: "
++              + vc["comparison"]["recommendation"])
++    else:
++        print("verifier comparison: %s (%s)"
++              % (vc.get("status", "not_available"),
++                 vc.get("reason", "no run log found")))
+     if not args.write:
+         print("DRY RUN -- nothing written (pass --write to write scores.json, "
+               "outcome_rows.json, ledger.json)")

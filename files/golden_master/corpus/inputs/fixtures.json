@@ -1,0 +1,1466 @@
+[
+ {
+  "ko": "2026-12-01 02:00:00+01:00",
+  "league": "Premier League",
+  "home": "Arnett Gardens FC",
+  "away": "Chapelton Maroons FC",
+  "eventId": "sr:match:74695564",
+  "markets": 190
+ },
+ {
+  "ko": "2026-12-01 08:00:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "Thailand",
+  "away": "Malawi",
+  "eventId": "sr:match:76915640",
+  "markets": 89
+ },
+ {
+  "ko": "2026-12-01 09:30:00+01:00",
+  "league": "V-League 2",
+  "home": "Huda Hue",
+  "away": "PVF Cong An Nhan Dan FC",
+  "eventId": "sr:match:74672880",
+  "markets": 81
+ },
+ {
+  "ko": "2026-12-01 09:30:00+01:00",
+  "league": "Federation Cup",
+  "home": "Bangladesh Police FC",
+  "away": "Mohammedan SC Dhaka",
+  "eventId": "sr:match:111111114467013",
+  "markets": 60
+ },
+ {
+  "ko": "2026-12-01 09:30:00+01:00",
+  "league": "Federation Cup",
+  "home": "Pwd SC",
+  "away": "Dhaka Wanderers Club",
+  "eventId": "sr:match:111111114467015",
+  "markets": 64
+ },
+ {
+  "ko": "2026-12-01 10:30:00+01:00",
+  "league": "Coppa Italia Primavera",
+  "home": "US Lecce",
+  "away": "Cagliari Calcio",
+  "eventId": "sr:match:76215758",
+  "markets": 1
+ },
+ {
+  "ko": "2026-12-01 11:00:00+01:00",
+  "league": "AFC Champions League Elite",
+  "home": "FC Pohang Steelers",
+  "away": "Shanghai Port FC",
+  "eventId": "sr:match:73836156",
+  "markets": 262
+ },
+ {
+  "ko": "2026-12-01 11:00:00+01:00",
+  "league": "AFC Champions League Elite",
+  "home": "Kashiwa Reysol",
+  "away": "Cong An Ha Noi FC",
+  "eventId": "sr:match:73836154",
+  "markets": 274
+ },
+ {
+  "ko": "2026-12-01 11:00:00+01:00",
+  "league": "AFC Champions League Elite",
+  "home": "Vissel Kobe",
+  "away": "Newcastle United Jets",
+  "eventId": "sr:match:73836152",
+  "markets": 227
+ },
+ {
+  "ko": "2026-12-01 11:00:00+01:00",
+  "league": "Turkiye Kupasi",
+  "home": "Bursa Nilufer Futbol AS",
+  "away": "Caykur Rizespor",
+  "eventId": "sr:match:76446678",
+  "markets": 2
+ },
+ {
+  "ko": "2026-12-01 11:00:00+01:00",
+  "league": "Premier League SRL",
+  "home": "Coventry City Srl",
+  "away": "Ipswich Town Srl",
+  "eventId": "sr:match:77286138",
+  "markets": 171
+ },
+ {
+  "ko": "2026-12-01 11:00:00+01:00",
+  "league": "Coppa Italia Primavera",
+  "home": "SS Lazio",
+  "away": "US Cremonese",
+  "eventId": "sr:match:77364322",
+  "markets": 1
+ },
+ {
+  "ko": "2026-12-01 11:00:00+01:00",
+  "league": "Azerbaijan Cup",
+  "home": "FK Karvan Yevlakh",
+  "away": "Zira FK",
+  "eventId": "sr:match:76420388",
+  "markets": 96
+ },
+ {
+  "ko": "2026-12-01 11:30:00+01:00",
+  "league": "Turkiye Kupasi",
+  "home": "Manisa Futbol Kulubu",
+  "away": "Sebat Genclik Spor",
+  "eventId": "sr:match:76446698",
+  "markets": 231
+ },
+ {
+  "ko": "2026-12-01 11:30:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "Myanmar",
+  "away": "Hong Kong",
+  "eventId": "sr:match:76916376",
+  "markets": 9
+ },
+ {
+  "ko": "2026-12-01 11:30:00+01:00",
+  "league": "IFL",
+  "home": "Real Kashmir",
+  "away": "Samaleswari SC",
+  "eventId": "sr:match:75834504",
+  "markets": 190
+ },
+ {
+  "ko": "2026-12-01 11:30:00+01:00",
+  "league": "Bangalore Super Division",
+  "home": "Megt & Centre",
+  "away": "Bangalore Dream United",
+  "eventId": "sr:match:111111114643677",
+  "markets": 22
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "U19 European Championship, Women, Qualification",
+  "home": "France",
+  "away": "Croatia",
+  "eventId": "sr:match:73469174",
+  "markets": 13
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "Puchar Polski",
+  "home": "Avia Swidnik",
+  "away": "Gornik Zabrze",
+  "eventId": "sr:match:76224302",
+  "markets": 201
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "1. MFL",
+  "home": "FK Skopje",
+  "away": "KF Shkendija Haracine",
+  "eventId": "sr:match:72045850",
+  "markets": 84
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "V-League 2",
+  "home": "Hung Yen FC",
+  "away": "DH van Hien",
+  "eventId": "sr:match:74672886",
+  "markets": 81
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "V-League 2",
+  "home": "Thai Nguyen FC",
+  "away": "Xuan Thien Phu Tho FC",
+  "eventId": "sr:match:74672884",
+  "markets": 82
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "U23 Liga Next Gen",
+  "home": "Academico Viseu",
+  "away": "Santa Clara",
+  "eventId": "sr:match:72962392",
+  "markets": 60
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "U23 Liga Next Gen",
+  "home": "Gil Vicente FC",
+  "away": "Torreense",
+  "eventId": "sr:match:72962390",
+  "markets": 62
+ },
+ {
+  "ko": "2026-12-01 12:00:00+01:00",
+  "league": "U23 Liga Next Gen",
+  "home": "Maritimo Madeira",
+  "away": "SC Farense",
+  "eventId": "sr:match:72962384",
+  "markets": 63
+ },
+ {
+  "ko": "2026-12-01 12:30:00+01:00",
+  "league": "Azadegan League",
+  "home": "Mes Rafsanjan FC",
+  "away": "FC Fard Alborz",
+  "eventId": "sr:match:76638394",
+  "markets": 38
+ },
+ {
+  "ko": "2026-12-01 12:35:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "China",
+  "away": "Albania",
+  "eventId": "sr:match:76915644",
+  "markets": 9
+ },
+ {
+  "ko": "2026-12-01 13:00:00+01:00",
+  "league": "Turkiye Kupasi",
+  "home": "Balikesirspor",
+  "away": "Istanbulspor AS",
+  "eventId": "sr:match:76446708",
+  "markets": 228
+ },
+ {
+  "ko": "2026-12-01 13:00:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "Serbia",
+  "away": "Hungary",
+  "eventId": "sr:match:76914420",
+  "markets": 9
+ },
+ {
+  "ko": "2026-12-01 13:00:00+01:00",
+  "league": "U21 Professional Development League",
+  "home": "Sheffield Wednesday U21",
+  "away": "Barnsley U21",
+  "eventId": "sr:match:73601852",
+  "markets": 184
+ },
+ {
+  "ko": "2026-12-01 13:00:00+01:00",
+  "league": "1. MFL",
+  "home": "FC Bregalnica 2008 AD",
+  "away": "FK Sileks Kratovo",
+  "eventId": "sr:match:72045856",
+  "markets": 81
+ },
+ {
+  "ko": "2026-12-01 13:00:00+01:00",
+  "league": "Azerbaijan Cup",
+  "home": "Sabah Masazir",
+  "away": "Imisli FK",
+  "eventId": "sr:match:76420378",
+  "markets": 92
+ },
+ {
+  "ko": "2026-12-01 13:00:00+01:00",
+  "league": "League Cup",
+  "home": "Adhyaksa Farmel FC",
+  "away": "Rans Nusantara",
+  "eventId": "sr:match:76076118",
+  "markets": 11
+ },
+ {
+  "ko": "2026-12-01 13:00:00+01:00",
+  "league": "League Cup",
+  "home": "Persijap Jepara",
+  "away": "Madura United",
+  "eventId": "sr:match:76076104",
+  "markets": 77
+ },
+ {
+  "ko": "2026-12-01 13:15:00+01:00",
+  "league": "AFC Champions League Elite",
+  "home": "Beijing Guoan",
+  "away": "Ratchaburi FC",
+  "eventId": "sr:match:73836170",
+  "markets": 231
+ },
+ {
+  "ko": "2026-12-01 13:15:00+01:00",
+  "league": "AFC Champions League Elite",
+  "home": "Buriram United",
+  "away": "Kyoto Sanga FC",
+  "eventId": "sr:match:73836176",
+  "markets": 227
+ },
+ {
+  "ko": "2026-12-01 13:15:00+01:00",
+  "league": "AFC Champions League Elite",
+  "home": "Johor Darul Tazim FC",
+  "away": "Daejeon Citizen FC",
+  "eventId": "sr:match:73836164",
+  "markets": 231
+ },
+ {
+  "ko": "2026-12-01 13:20:00+01:00",
+  "league": "Division 1",
+  "home": "Al Bukiryah",
+  "away": "AL Ula",
+  "eventId": "sr:match:73206618",
+  "markets": 100
+ },
+ {
+  "ko": "2026-12-01 13:20:00+01:00",
+  "league": "Division 1",
+  "home": "Al-Tai",
+  "away": "AL Jabalain FC",
+  "eventId": "sr:match:73206620",
+  "markets": 100
+ },
+ {
+  "ko": "2026-12-01 13:25:00+01:00",
+  "league": "Division 1",
+  "home": "AL Jandal",
+  "away": "Jeddah Club",
+  "eventId": "sr:match:73206614",
+  "markets": 99
+ },
+ {
+  "ko": "2026-12-01 13:30:00+01:00",
+  "league": "Turkiye Kupasi",
+  "home": "Gaziantep FK",
+  "away": "Aliaga Futbol",
+  "eventId": "sr:match:76446720",
+  "markets": 226
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "U19 European Championship, Women, Qualification",
+  "home": "Iceland",
+  "away": "Belgium",
+  "eventId": "sr:match:73469172",
+  "markets": 18
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "U19 European Championship, Women, Qualification",
+  "home": "Netherlands",
+  "away": "Slovenia",
+  "eventId": "sr:match:73469162",
+  "markets": 13
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "IFL",
+  "home": "Chanmari FC",
+  "away": "Mohammedan SC",
+  "eventId": "sr:match:75834506",
+  "markets": 191
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Coppa Italia Primavera",
+  "home": "AC Monza",
+  "away": "Virtus Entella",
+  "eventId": "sr:match:76215762",
+  "markets": 1
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "U21 Professional Development League",
+  "home": "Charlton Athletic U21",
+  "away": "Queens Park Rangers U21",
+  "eventId": "sr:match:73601854",
+  "markets": 183
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "U21 Professional Development League",
+  "home": "Coventry City U21",
+  "away": "Bristol City U21",
+  "eventId": "sr:match:73601856",
+  "markets": 186
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "U21 Professional Development League",
+  "home": "Huddersfield Town (R)",
+  "away": "Fleetwood Town U21",
+  "eventId": "sr:match:73601858",
+  "markets": 187
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "U21 Professional Development League",
+  "home": "Hull City U21",
+  "away": "Sheffield United U21",
+  "eventId": "sr:match:73601860",
+  "markets": 184
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Ligue 1",
+  "home": "Olympique Akbou",
+  "away": "CR Temouchent",
+  "eventId": "sr:match:75049130",
+  "markets": 196
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Premier League",
+  "home": "Bul FC",
+  "away": "Kigezi Homeboyz FC",
+  "eventId": "sr:match:73961768",
+  "markets": 91
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Premier League",
+  "home": "Kitara FC",
+  "away": "Maroons FC",
+  "eventId": "sr:match:73961772",
+  "markets": 92
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Premier League",
+  "home": "Lugazi Municipal FC",
+  "away": "URA FC",
+  "eventId": "sr:match:73961770",
+  "markets": 91
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Ligue 2",
+  "home": "RC Arbaa",
+  "away": "MC Saida",
+  "eventId": "sr:match:76948596",
+  "markets": 52
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Azadegan League",
+  "home": "Naft Gachsaran",
+  "away": "Naft Masjed Soleyman FC",
+  "eventId": "sr:match:76638400",
+  "markets": 11
+ },
+ {
+  "ko": "2026-12-01 14:00:00+01:00",
+  "league": "Central League Cup",
+  "home": "Wigan Athletic Reserves",
+  "away": "Wrexham Reserves",
+  "eventId": "sr:match:111111114628983",
+  "markets": 24
+ },
+ {
+  "ko": "2026-12-01 14:30:00+01:00",
+  "league": "Knockout Cup",
+  "home": "Gomora United",
+  "away": "North West University FC",
+  "eventId": "sr:match:111111114714240",
+  "markets": 64
+ },
+ {
+  "ko": "2026-12-01 14:30:00+01:00",
+  "league": "Knockout Cup",
+  "home": "Midlands Wanderers",
+  "away": "Lerumo Lions",
+  "eventId": "sr:match:111111114714243",
+  "markets": 66
+ },
+ {
+  "ko": "2026-12-01 14:30:00+01:00",
+  "league": "Knockout Cup",
+  "home": "Orbit College FC",
+  "away": "Cape Town City F.C.",
+  "eventId": "sr:match:111111114714244",
+  "markets": 64
+ },
+ {
+  "ko": "2026-12-01 15:00:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification",
+  "home": "Papua New Guinea",
+  "away": "Chinese Taipei",
+  "eventId": "sr:match:76708012",
+  "markets": 53
+ },
+ {
+  "ko": "2026-12-01 15:15:00+01:00",
+  "league": "2. Division",
+  "home": "AL Shamal Future",
+  "away": "Umm-Salal SC",
+  "eventId": "sr:match:74289550",
+  "markets": 68
+ },
+ {
+  "ko": "2026-12-01 15:20:00+01:00",
+  "league": "Premier League",
+  "home": "AL Tadhamon",
+  "away": "Al Arabi",
+  "eventId": "sr:match:75953960",
+  "markets": 190
+ },
+ {
+  "ko": "2026-12-01 15:30:00+01:00",
+  "league": "Division 1",
+  "home": "AL Adalh FC",
+  "away": "Al-Raed Club",
+  "eventId": "sr:match:73206622",
+  "markets": 100
+ },
+ {
+  "ko": "2026-12-01 15:30:00+01:00",
+  "league": "Coppa Italia Primavera",
+  "home": "Genoa CFC",
+  "away": "Empoli FC U20",
+  "eventId": "sr:match:77364324",
+  "markets": 1
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "Turkiye Kupasi",
+  "home": "Isparta 32 Spor",
+  "away": "Alanyaspor",
+  "eventId": "sr:match:76446694",
+  "markets": 225
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "Korea Republic",
+  "away": "Belgium",
+  "eventId": "sr:match:76916308",
+  "markets": 9
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "Romania Cup",
+  "home": "CS Concordia Chiajna",
+  "away": "CFR Cluj",
+  "eventId": "sr:match:73932790",
+  "markets": 93
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "Romania Cup",
+  "home": "FC Petrolul Ploiesti",
+  "away": "ACS Sepsi OSK Sfantu Gheorghe",
+  "eventId": "sr:match:73932794",
+  "markets": 93
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "Erovnuli Liga",
+  "home": "FC Iberia 1999",
+  "away": "FC Dinamo Batumi",
+  "eventId": "sr:match:75674344",
+  "markets": 100
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "Premier League",
+  "home": "JS Talangai",
+  "away": "Diables Noirs",
+  "eventId": "sr:match:76998392",
+  "markets": 10
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "Azerbaijan Cup",
+  "home": "Turan Tovuz",
+  "away": "FK Kapaz",
+  "eventId": "sr:match:76420390",
+  "markets": 99
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "U23 Liga Next Gen",
+  "home": "FC Vizela",
+  "away": "Sporting Braga",
+  "eventId": "sr:match:72962388",
+  "markets": 59
+ },
+ {
+  "ko": "2026-12-01 16:00:00+01:00",
+  "league": "U23 Liga Next Gen",
+  "home": "Leixoes SC",
+  "away": "Moreirense FC",
+  "eventId": "sr:match:72962394",
+  "markets": 60
+ },
+ {
+  "ko": "2026-12-01 17:00:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Slovenia",
+  "away": "Netherlands",
+  "eventId": "sr:match:75811928",
+  "markets": 194
+ },
+ {
+  "ko": "2026-12-01 17:00:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "Ivory Coast",
+  "away": "Senegal",
+  "eventId": "sr:match:77158768",
+  "markets": 9
+ },
+ {
+  "ko": "2026-12-01 17:00:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "Northern Ireland",
+  "away": "Greece",
+  "eventId": "sr:match:76915648",
+  "markets": 9
+ },
+ {
+  "ko": "2026-12-01 17:00:00+01:00",
+  "league": "First Division",
+  "home": "Bouri",
+  "away": "Isa Town",
+  "eventId": "sr:match:76938342",
+  "markets": 30
+ },
+ {
+  "ko": "2026-12-01 17:00:00+01:00",
+  "league": "First Division",
+  "home": "Busaiteen",
+  "away": "AL Budaiya",
+  "eventId": "sr:match:76938338",
+  "markets": 31
+ },
+ {
+  "ko": "2026-12-01 17:00:00+01:00",
+  "league": "Ligue 1",
+  "home": "Ben Aknoun",
+  "away": "MC Oran",
+  "eventId": "sr:match:75049126",
+  "markets": 195
+ },
+ {
+  "ko": "2026-12-01 17:00:00+01:00",
+  "league": "Ligue 1",
+  "home": "JS Saoura",
+  "away": "JS Kabylie",
+  "eventId": "sr:match:75049128",
+  "markets": 195
+ },
+ {
+  "ko": "2026-12-01 17:30:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Finland",
+  "away": "Italy",
+  "eventId": "sr:match:75646766",
+  "markets": 195
+ },
+ {
+  "ko": "2026-12-01 17:30:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification",
+  "home": "Uzbekistan",
+  "away": "Ghana",
+  "eventId": "sr:match:76708014",
+  "markets": 78
+ },
+ {
+  "ko": "2026-12-01 17:30:00+01:00",
+  "league": "First Division",
+  "home": "Qalali Club",
+  "away": "Al Ittihad",
+  "eventId": "sr:match:76938340",
+  "markets": 14
+ },
+ {
+  "ko": "2026-12-01 17:30:00+01:00",
+  "league": "2. Division",
+  "home": "Al-Khor SC",
+  "away": "Muaither SC",
+  "eventId": "sr:match:74289556",
+  "markets": 67
+ },
+ {
+  "ko": "2026-12-01 17:35:00+01:00",
+  "league": "Premier League",
+  "home": "Kuwait SC",
+  "away": "Al-Salmiya SC",
+  "eventId": "sr:match:75953958",
+  "markets": 190
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "DFB Pokal",
+  "home": "Holstein Kiel",
+  "away": "Cologne",
+  "eventId": "sr:match:76314458",
+  "markets": 396
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "DFB Pokal",
+  "home": "Stuttgart",
+  "away": "Dynamo Dresden",
+  "eventId": "sr:match:76314468",
+  "markets": 385
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Poland",
+  "away": "Ireland",
+  "eventId": "sr:match:75811926",
+  "markets": 194
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Portugal",
+  "away": "Iceland",
+  "eventId": "sr:match:75679618",
+  "markets": 195
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Ukraine",
+  "away": "England",
+  "eventId": "sr:match:75811922",
+  "markets": 147
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "Romania Cup",
+  "home": "AFC Progresul 1944 Spartac",
+  "away": "FC Universitatea Cluj",
+  "eventId": "sr:match:73932792",
+  "markets": 28
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "U21 Professional Development League",
+  "home": "Cardiff City U21",
+  "away": "Colchester United U21",
+  "eventId": "sr:match:73601864",
+  "markets": 186
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "1st Division",
+  "home": "AEK Larnaca",
+  "away": "AEL Limassol",
+  "eventId": "sr:match:73160510",
+  "markets": 221
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "Premijer Liga",
+  "home": "FK Radnik Bijeljina",
+  "away": "NK Celik Zenica",
+  "eventId": "sr:match:76161582",
+  "markets": 197
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "Premier League",
+  "home": "Updf FC",
+  "away": "Vipers SC",
+  "eventId": "sr:match:73961774",
+  "markets": 91
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "U23 Liga Next Gen",
+  "home": "FC Penafiel",
+  "away": "Estoril Praia",
+  "eventId": "sr:match:72962386",
+  "markets": 59
+ },
+ {
+  "ko": "2026-12-01 18:00:00+01:00",
+  "league": "Wiener Stadtliga",
+  "home": "Gerasd. Stammersd.",
+  "away": "SC Red Star Penzing",
+  "eventId": "sr:match:77284882",
+  "markets": 70
+ },
+ {
+  "ko": "2026-12-01 18:30:00+01:00",
+  "league": "Turkiye Kupasi",
+  "home": "Karabuk Idmanyurdu Spor",
+  "away": "Konyaspor",
+  "eventId": "sr:match:76446728",
+  "markets": 228
+ },
+ {
+  "ko": "2026-12-01 18:30:00+01:00",
+  "league": "Premier League",
+  "home": "Ironi Tiberias",
+  "away": "Hapoel Ramat Gan Givatayim FC",
+  "eventId": "sr:match:72225450",
+  "markets": 242
+ },
+ {
+  "ko": "2026-12-01 18:45:00+01:00",
+  "league": "KNVB beker",
+  "home": "RKC Waalwijk",
+  "away": "SC Cambuur",
+  "eventId": "sr:match:76341584",
+  "markets": 233
+ },
+ {
+  "ko": "2026-12-01 18:45:00+01:00",
+  "league": "Premier League",
+  "home": "Hapoel Jerusalem FC",
+  "away": "Hapoel Haifa FC",
+  "eventId": "sr:match:72225452",
+  "markets": 242
+ },
+ {
+  "ko": "2026-12-01 18:45:00+01:00",
+  "league": "Premier League",
+  "home": "Maccabi Petah Tikva FC",
+  "away": "Hapoel Petah Tikva FC",
+  "eventId": "sr:match:72225446",
+  "markets": 243
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "Antequera CF",
+  "away": "Levante",
+  "eventId": "sr:match:77107434",
+  "markets": 264
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "Reus FC Reddis",
+  "away": "Racing Santander",
+  "eventId": "sr:match:77107402",
+  "markets": 261
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Switzerland",
+  "away": "Austria",
+  "eventId": "sr:match:75646770",
+  "markets": 193
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "U19 European Championship, Women, Qualification",
+  "home": "Germany",
+  "away": "Norway",
+  "eventId": "sr:match:73469160",
+  "markets": 18
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "Schweizer Cup",
+  "home": "SC Bruhl St Gallen",
+  "away": "FC Aarau",
+  "eventId": "sr:match:75763086",
+  "markets": 200
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "Romania Cup",
+  "home": "CSM Corona Brasov",
+  "away": "CS Gloria Bistrita",
+  "eventId": "sr:match:73932812",
+  "markets": 91
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "Romania Cup",
+  "home": "FC Bihor Oradea",
+  "away": "ACS Champions FC Arges",
+  "eventId": "sr:match:73932808",
+  "markets": 92
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "Romania Cup",
+  "home": "Fotbal Club FCSB",
+  "away": "AFK Csikszereda Miercurea Ciuc",
+  "eventId": "sr:match:73932810",
+  "markets": 92
+ },
+ {
+  "ko": "2026-12-01 19:00:00+01:00",
+  "league": "Premier League",
+  "home": "Hapoel Ironi Kiryat Shmona FC",
+  "away": "Maccabi Tel Aviv FC",
+  "eventId": "sr:match:72225448",
+  "markets": 246
+ },
+ {
+  "ko": "2026-12-01 19:30:00+01:00",
+  "league": "Copa del Rey",
+  "home": "SD Huesca",
+  "away": "Girona",
+  "eventId": "sr:match:77107408",
+  "markets": 261
+ },
+ {
+  "ko": "2026-12-01 19:30:00+01:00",
+  "league": "Int. Friendly Games W",
+  "home": "Morocco",
+  "away": "Venezuela",
+  "eventId": "sr:match:76915646",
+  "markets": 9
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "Albacete Balompie",
+  "away": "Las Palmas",
+  "eventId": "sr:match:77107440",
+  "markets": 260
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "SD Ponferradina",
+  "away": "FC Andorra",
+  "eventId": "sr:match:77107414",
+  "markets": 259
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "CAF Confederations Cup",
+  "home": "CR Belouizdad",
+  "away": "AS Douanes Nouakchott",
+  "eventId": "sr:match:77225118",
+  "markets": 61
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "KNVB beker",
+  "home": "Almere City FC",
+  "away": "VVSB Noordwijkerhout",
+  "eventId": "sr:match:76341578",
+  "markets": 158
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "KNVB beker",
+  "home": "Amsterdamsche FC",
+  "away": "Vpv Purmersteijn",
+  "eventId": "sr:match:76341594",
+  "markets": 235
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "KNVB beker",
+  "home": "NAC Breda",
+  "away": "SC Genemuiden",
+  "eventId": "sr:match:76341582",
+  "markets": 231
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "KNVB beker",
+  "home": "Willem II Tilburg",
+  "away": "Excelsior Rotterdam",
+  "eventId": "sr:match:76341592",
+  "markets": 242
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "DBU Pokalen",
+  "home": "Nykoebing FC",
+  "away": "Broendby IF",
+  "eventId": "sr:match:76455596",
+  "markets": 197
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification",
+  "home": "South Africa",
+  "away": "Ecuador",
+  "eventId": "sr:match:76708016",
+  "markets": 77
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "League One",
+  "home": "Leyton Orient London",
+  "away": "Peterborough United",
+  "eventId": "sr:match:72341442",
+  "markets": 305
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "Premier League Cup",
+  "home": "Wycombe Wanderers Development Team",
+  "away": "Derby County U21",
+  "eventId": "sr:match:74041836",
+  "markets": 72
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "Division Profesional",
+  "home": "Cdt Real Oruro",
+  "away": "Academia del Balompie Boliviano",
+  "eventId": "sr:match:75449122",
+  "markets": 186
+ },
+ {
+  "ko": "2026-12-01 20:00:00+01:00",
+  "league": "U21 Premier League International Cup",
+  "home": "Manchester City U21",
+  "away": "GNK Dinamo Zagreb U21",
+  "eventId": "sr:match:73734952",
+  "markets": 95
+ },
+ {
+  "ko": "2026-12-01 20:15:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Wales",
+  "away": "Norway",
+  "eventId": "sr:match:75646768",
+  "markets": 197
+ },
+ {
+  "ko": "2026-12-01 20:25:00+01:00",
+  "league": "FIFA World Cup, Women, Qualification, UEFA",
+  "home": "Scotland",
+  "away": "Sweden",
+  "eventId": "sr:match:75811924",
+  "markets": 197
+ },
+ {
+  "ko": "2026-12-01 20:30:00+01:00",
+  "league": "Schweizer Cup",
+  "home": "Lausanne-Sport",
+  "away": "Grasshopper Club Zurich",
+  "eventId": "sr:match:75763084",
+  "markets": 199
+ },
+ {
+  "ko": "2026-12-01 20:30:00+01:00",
+  "league": "Premijer Liga",
+  "home": "FK Zeljeznicar Sarajevo",
+  "away": "FK Sloga Doboj",
+  "eventId": "sr:match:76161576",
+  "markets": 195
+ },
+ {
+  "ko": "2026-12-01 20:30:00+01:00",
+  "league": "Cymru Championship, North",
+  "home": "Bangor 1876 FC",
+  "away": "Ruthin Town",
+  "eventId": "sr:match:76488338",
+  "markets": 157
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "DFB Pokal",
+  "home": "Bayern Munich",
+  "away": "Hertha",
+  "eventId": "sr:match:76314464",
+  "markets": 416
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "DFB Pokal",
+  "home": "Borussia M\u00b4gladbach",
+  "away": "Darmstadt",
+  "eventId": "sr:match:76314462",
+  "markets": 390
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Championship",
+  "home": "Dunfermline Athletic FC",
+  "away": "Arbroath FC",
+  "eventId": "sr:match:76488398",
+  "markets": 246
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Championship",
+  "home": "Greenock Morton FC",
+  "away": "Ayr United FC",
+  "eventId": "sr:match:76573888",
+  "markets": 246
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Barnsley FC",
+  "away": "Wycombe Wanderers",
+  "eventId": "sr:match:72341430",
+  "markets": 299
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Blackpool FC",
+  "away": "Luton",
+  "eventId": "sr:match:72341432",
+  "markets": 305
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Bradford City FC",
+  "away": "Milton Keynes Dons",
+  "eventId": "sr:match:72341434",
+  "markets": 299
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Burton Albion",
+  "away": "Wigan Athletic",
+  "eventId": "sr:match:72341436",
+  "markets": 300
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Cambridge United",
+  "away": "Leicester",
+  "eventId": "sr:match:72341438",
+  "markets": 297
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Huddersfield",
+  "away": "Stevenage FC",
+  "eventId": "sr:match:72341440",
+  "markets": 304
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Mansfield Town",
+  "away": "Stockport County FC",
+  "eventId": "sr:match:72341444",
+  "markets": 296
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Notts County",
+  "away": "AFC Wimbledon",
+  "eventId": "sr:match:72341446",
+  "markets": 299
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Oxford United",
+  "away": "Sheffield Wednesday",
+  "eventId": "sr:match:72341448",
+  "markets": 299
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League One",
+  "home": "Plymouth Argyle",
+  "away": "Bromley FC",
+  "eventId": "sr:match:72341450",
+  "markets": 306
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Accrington Stanley",
+  "away": "Crewe Alexandra",
+  "eventId": "sr:match:72342430",
+  "markets": 248
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Barnet FC",
+  "away": "Rotherham United",
+  "eventId": "sr:match:72342432",
+  "markets": 250
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Cheltenham Town",
+  "away": "Rochdale AFC",
+  "eventId": "sr:match:72342434",
+  "markets": 247
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Chesterfield FC",
+  "away": "Exeter City",
+  "eventId": "sr:match:72342436",
+  "markets": 249
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Crawley Town",
+  "away": "Port Vale",
+  "eventId": "sr:match:72342438",
+  "markets": 246
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Gillingham FC",
+  "away": "Swindon Town",
+  "eventId": "sr:match:72342440",
+  "markets": 248
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Grimsby Town",
+  "away": "Colchester United",
+  "eventId": "sr:match:72342442",
+  "markets": 250
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Newport County",
+  "away": "Walsall FC",
+  "eventId": "sr:match:72342444",
+  "markets": 246
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Northampton Town",
+  "away": "Fleetwood Town",
+  "eventId": "sr:match:72342446",
+  "markets": 247
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "Oldham Athletic",
+  "away": "Bristol Rovers",
+  "eventId": "sr:match:72342448",
+  "markets": 247
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "League Two",
+  "home": "York City FC",
+  "away": "Shrewsbury Town",
+  "eventId": "sr:match:72342452",
+  "markets": 251
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "National League North",
+  "home": "Harborough Town FC",
+  "away": "Radcliffe FC",
+  "eventId": "sr:match:76161494",
+  "markets": 190
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "National League North",
+  "home": "Marine FC",
+  "away": "Bedford Town Football Club",
+  "eventId": "sr:match:75879172",
+  "markets": 190
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "National League North",
+  "home": "Southport FC",
+  "away": "Macclesfield FC",
+  "eventId": "sr:match:76227296",
+  "markets": 190
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Northern Premier League Premier",
+  "home": "Warrington Town",
+  "away": "Bury FC",
+  "eventId": "sr:match:75603418",
+  "markets": 41
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Southern League Premier Central",
+  "home": "Alvechurch",
+  "away": "Hitchin Town",
+  "eventId": "sr:match:77006592",
+  "markets": 39
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Southern League Premier Central",
+  "home": "Bishop\u00c2\u00b4s Stortford",
+  "away": "Stourbridge FC",
+  "eventId": "sr:match:76806996",
+  "markets": 38
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Southern League Premier South",
+  "home": "Berkhamsted FC",
+  "away": "Basingstoke Town FC",
+  "eventId": "sr:match:77006778",
+  "markets": 41
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Premiership",
+  "home": "Ballymena United",
+  "away": "Larne FC",
+  "eventId": "sr:match:77011010",
+  "markets": 192
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Isthmian League, Pr. Div",
+  "home": "Chatham Town",
+  "away": "St Albans City",
+  "eventId": "sr:match:75997134",
+  "markets": 30
+ },
+ {
+  "ko": "2026-12-01 20:45:00+01:00",
+  "league": "Isthmian League, Pr. Div",
+  "home": "Cheshunt FC",
+  "away": "Dartford FC",
+  "eventId": "sr:match:76678090",
+  "markets": 33
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "Premier League",
+  "home": "Coventry City",
+  "away": "Ipswich Town",
+  "eventId": "sr:match:72221444",
+  "markets": 1307
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "Coppa Italia",
+  "home": "Inter",
+  "away": "Genoa",
+  "eventId": "sr:match:74748304",
+  "markets": 439
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "CD Extremadura",
+  "away": "Betis",
+  "eventId": "sr:match:77107432",
+  "markets": 263
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "CD Numancia",
+  "away": "Athletic Bilbao",
+  "eventId": "sr:match:77107396",
+  "markets": 260
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "CE Europa",
+  "away": "Rayo Vallecano",
+  "eventId": "sr:match:77107406",
+  "markets": 263
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "FC Cartagena",
+  "away": "Elche CF",
+  "eventId": "sr:match:77107428",
+  "markets": 261
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "Copa del Rey",
+  "home": "RS Gimnastica de Torrelavega",
+  "away": "Alaves",
+  "eventId": "sr:match:77107394",
+  "markets": 260
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "KNVB beker",
+  "home": "Go Ahead Eagles",
+  "away": "TOP Oss",
+  "eventId": "sr:match:76341580",
+  "markets": 237
+ },
+ {
+  "ko": "2026-12-01 21:00:00+01:00",
+  "league": "League One",
+  "home": "Reading FC",
+  "away": "Doncaster Rovers",
+  "eventId": "sr:match:72341452",
+  "markets": 306
+ },
+ {
+  "ko": "2026-12-01 21:15:00+01:00",
+  "league": "Campionato Sammarinese",
+  "home": "SC Faetano",
+  "away": "SS Folgore Falciano Calcio",
+  "eventId": "sr:match:76224066",
+  "markets": 5
+ },
+ {
+  "ko": "2026-12-01 21:15:00+01:00",
+  "league": "Campionato Sammarinese",
+  "home": "SS Murata",
+  "away": "FC Fiorentino",
+  "eventId": "sr:match:76224068",
+  "markets": 10
+ },
+ {
+  "ko": "2026-12-01 21:15:00+01:00",
+  "league": "Campionato Sammarinese",
+  "home": "SS San Giovanni",
+  "away": "AC Juvenes/Dogana",
+  "eventId": "sr:match:76224070",
+  "markets": 10
+ },
+ {
+  "ko": "2026-12-01 23:00:00+01:00",
+  "league": "CONCACAF Championship, Women",
+  "home": "Canada",
+  "away": "Mexico",
+  "eventId": "sr:match:77285892",
+  "markets": 207
+ },
+ {
+  "ko": "2026-12-01 23:00:00+01:00",
+  "league": "CONCACAF Caribbean Cup",
+  "home": "Club Sando",
+  "away": "Violette AC",
+  "eventId": "sr:match:76244858",
+  "markets": 11
+ },
+ {
+  "ko": "2026-12-02 00:20:00+01:00",
+  "league": "Liga DIMAYOR",
+  "home": "CA Bucaramanga",
+  "away": "Deportivo Cali",
+  "eventId": "sr:match:76990444",
+  "markets": 232
+ },
+ {
+  "ko": "2026-12-02 00:30:00+01:00",
+  "league": "Copa Venezuela",
+  "home": "Deportivo Tachira",
+  "away": "Anzoategui FC",
+  "eventId": "sr:match:77233898",
+  "markets": 1
+ },
+ {
+  "ko": "2026-12-02 00:30:00+01:00",
+  "league": "Division Profesional",
+  "home": "Real Potosi",
+  "away": "FC Universitario de Vinto",
+  "eventId": "sr:match:75449126",
+  "markets": 190
+ }
+]

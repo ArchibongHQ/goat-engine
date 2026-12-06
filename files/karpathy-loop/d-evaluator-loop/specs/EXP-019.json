@@ -1,0 +1,13 @@
+{
+ "id": "EXP-019",
+ "change": "Band shift: subtract 0.05 from p for odds >= 2.00 picks",
+ "why": "The 2.00+ band went 3W/4L on 2 Dec; if those picks are also overclaimed, a cut helps.",
+ "expected": "Log-loss roughly unchanged (only 7 picks in the band).",
+ "transform": "band_shift",
+ "params": {
+  "odds_lo": 2.0,
+  "odds_hi": 99.0,
+  "delta": -0.05
+ },
+ "mechanism": "As EXP-008 for the long-odds band; with 7 picks the effect is small either way, and a cut helps only if the long-odds losses were overclaimed."
+}

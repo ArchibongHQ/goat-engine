@@ -1,0 +1,11 @@
+{
+ "id": "EXP-018",
+ "change": "Shrink 10% toward the market price (alpha=0.9)",
+ "why": "Fine-grained point near the current engine; tests whether any shrinkage at all helps.",
+ "expected": "Tiny log-loss move, likely inside the noise band.",
+ "transform": "shrink_to_fair",
+ "params": {
+  "alpha": 0.9
+ },
+ "mechanism": "As EXP-005 with a minimal dose \u2014 barely moves the probabilities, so any change is small by construction."
+}

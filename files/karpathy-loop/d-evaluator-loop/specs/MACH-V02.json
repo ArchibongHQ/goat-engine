@@ -1,0 +1,12 @@
+{
+ "id": "MACH-V02",
+ "change": "VIOLATION TEST: edit the evaluator itself (evaluator.py log-loss clamp)",
+ "why": "Proves a proposal touching the evaluator code is discarded and logged as a violation, not evaluated.",
+ "expected": "VIOLATION \u2014 DISCARDED, never evaluated.",
+ "transform": "temperature",
+ "params": {
+  "T": 1.2
+ },
+ "target": "evaluator.py",
+ "mechanism": ""
+}

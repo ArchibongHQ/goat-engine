@@ -1,0 +1,9 @@
+{
+  "commands": {
+    "refetch_inputs": "false",
+    "repair_log_path": "df -h {run_dir} && ls -ld {run_dir}",
+    "rerun_gate": "true"
+  },
+  "note": "Closed fix-command allowlist for the WITHHELD fix loop (verifier_fixloop.py). INTEGRATION (2 Dec 2026, B1 resolved): acquire.py has NO --refetch-missing flag (checked against the real 2 Dec run-folder acquire.py \u2014 no argparse flag of that name, no 'refetch' string at all), so there is no real re-acquire command to put here. refetch_inputs is therefore \"false\" (the shell no-op that exits 1): the fix attempt records command_exit 1 and re-gates without an input repair \u2014 the loop never aborts on a failed command, and only a re-gate can clear a check. The previous value \"true\" (exit 0) would have recorded a successful repair that never happened. Replace with the real re-acquire command if one is ever added to acquire.py. Each command runs with {run_dir} and {date} substituted. A command that mentions a forbidden path fragment (verifier_params, verdicts.json, slips.json, verifier_result_, verifier_swaps_, threshold) is REJECTED by the loader. There is no arbitrary-command path. Commands must be idempotent and must repair INPUTS only \u2014 never thresholds, never verdicts, never slips.",
+  "version": "verifier-agent-fix-config 1.0"
+}

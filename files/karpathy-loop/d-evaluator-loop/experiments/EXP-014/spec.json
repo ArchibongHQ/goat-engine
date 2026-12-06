@@ -1,0 +1,9 @@
+{
+ "id": "EXP-014",
+ "change": "DELIBERATELY BAD: push every probability 0.2 away from 0.5 (overconfident)",
+ "why": "Control: worse calibration must be rejected.",
+ "expected": "Log-loss rises; discarded.",
+ "transform": "overconfident",
+ "params": {},
+ "mechanism": "No mechanism \u2014 deliberately-bad control, expected to be discarded."
+}

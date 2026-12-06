@@ -1,0 +1,862 @@
+"""validate_board.py — regression tests for a G.O.A.T. board (plan §6 rules 11/13/17/19/21/22/24/25/26).
+
+Usage:
+  python3 validate_board.py verdicts.json [--slips slips.json] [--events events.json]
+
+The slips and events files are optional: with verdicts only, the verdict-level
+checks run and the slip checks are skipped. The events file enables the R21
+packet cross-check (no-markets / kicked-off / buffer / SRL reasons verified
+against the event's inventory and kickoff time).
+
+Severity:
+  FAIL (blocking, exit 1) — any failure on a verdict that appears in the slips
+  file, plus the structural checks (R11 identity, R17 no-Under on any
+  selection, R21 no-bet reasons, and the R22 recompute mismatch). A board
+  with a FAIL must NOT be booked.
+  WARN (non-blocking, exit 0) — a DNB/DC/halves field or edge failure on a
+  verdict that is NOT in any slip. It cannot corrupt a booking, but it must
+  be fixed before that verdict is ever used in a slip.
+  R22's missing-breakdown and out-of-range-component findings are NOT
+  structural: they route through report() (FAIL in-slip, WARN out-of-slip),
+  like the other per-verdict checks — only the recompute mismatch
+  (combined_score != recomputed by more than 0.5) is always a FAIL.
+
+Fail-closed design (every hole the 1 Dec review found, closed):
+  - Every slip category in the slips file is gated, not just top_10/top_40
+    (B1). The slips file may be {name: {legs}} (re-run), {date, slips:
+    [{name, legs}]} (daily), or a bare list [{name, legs}]. Legs may be leg
+    dicts or bare eventId strings. A malformed slips entry is a FAIL, not a
+    silent skip.
+  - A verdict or leg that raises while being checked is a FAIL, never a
+    crash and never a silent pass (B2). Corrupt input files print
+    "RESULT: FAIL" and exit 1.
+  - A verdict with no eventId, a duplicate eventId, a verdict field that is
+    neither SELECTION nor NO_BET, or an empty verdicts file is a FAIL (B2/B13).
+  - R19 compares the leg against the verdict's raw_prob, and FAILs when
+    the verdict records none (the leg's copy cannot be verified against
+    anything); a pivoted leg must name the original Under market and that
+    market must verify as Under-direction (B10). A Tier 1
+    calibrated-pool leg is the exception: its raw_prob IS its
+    Dixon-Coles p_model, verified against the leg's own p_model_pct
+    (self-consistency, tolerance 0.01), never against the verdict or
+    a best_line.
+  - R21 requires a structured no_bet_reason_code from a fixed enum. A
+    missing code FAILs (from the 2 Dec run; the 1 Dec board predates
+    codes); an invalid code FAILs (B11).
+  - R22 emits a finding when a SELECTION has no score_breakdown, and
+    range-checks every component and the total in [0, 100] before comparing
+    (B6).
+  - R24 FAILs when the specifier key is absent (None); an empty string is a
+    valid specifier for a line-free market. Non-slip verdict-level R24
+    failures are WARNs (B9).
+  - R26 compares each slip leg's (market_id, specifier, outcome) triple
+    against its verdict (B12). A Tier 1 calibrated-pool leg's triple is
+    verified against the fixed Tier 1 triple (market 18 / total=1.5 /
+    Over 1.5) instead, with no best_line requirement.
+  - R25 checks DNB and Double Chance by the EV method. DNB: fair =
+    (1 - P(draw)) / P(win), EV = P(win) x (book - fair). DC 12: P = 1 -
+    P(draw); DC 1X / X2: P = P(side win) + P(draw); fair = 1 / P, EV =
+    P x (book - fair). The old not-lose edge is NOT accepted. Probabilities
+    are bounds-checked before any division (B7/B8). A DC edge that implies
+    certainty (P = 1) is invalid — the FCSB v Csikszereda DC leg in the
+    delivered 1 Dec Top 40 recorded +4.8, which implies P(1X) = 1.00.
+  - R13 is one-sided: it FAILs only when the half-win rates imply a match
+    win MORE than 10 pts above the 1X2 win probability (a claimed rate that
+    is too low is conservative, not wrong). The 1X2 parse is side-aware:
+    it returns the selected side's win probability, and returns None when
+    the side's number is not in the text (B5).
+  - R17 detects Under direction from the market family and the outcome, not
+    from a name allowlist: totals-family markets (match, half, team, corner)
+    with an Under outcome, Both Halves Over with a No outcome, BTTS/GG No,
+    and low Goal Bounds ranges. A Goal Bounds range is Under-direction only
+    when its upper bound is <= 2 ("0-3" is NOT Under-direction: 3 goals is
+    above the average match total, so the range covers the modal outcome).
+    (B4)
+
+Checks:
+  R11  every verdict keyed by a unique sr:match eventId.
+  R17  no Under-direction selection anywhere.
+  R25  every DNB/DC verdict carries structured p_win / p_draw, and its
+       recorded EV edge matches the EV edge within +/-1.5 pts. NE6: the EV
+       edge is read from ev_value (raw_edge now follows the single
+       confidence/raw definition for every verdict); pre-NE6 boards that
+       never recorded ev_value fall back to raw_edge.
+  R13  every Win Either Half verdict carries p_win_h1 / p_win_h2, and the
+       match-win rate implied by those half-win rates is within 10 pts of
+       the verdict's own 1X2 win probability (p_win_match, or parsed from
+       evaluated_families['1x2']). Half-win rates from goals-scored alone
+       fail this — the Bradford v6 error (claimed H1 34%/H2 55% implied a
+       ~41% match win against the 1X2's 28.7%).
+  R21  a no-bet is allowed only for kicked-off / kickoff inside the buffer /
+       no markets offered / SRL / data void (max 2 per board).
+  R22  combined_score recomputes from score_breakdown within +/-0.5.
+  R19  a slip leg's raw_prob matches its verdict / totals best_line
+       (data integrity), and a pivoted leg records its original Under
+       market. NE31: no 65% bar — a sub-65% selection is not an error.
+  R24  every slip leg carries market_id + specifier + outcome (bookAs fields).
+  R26  every slip leg's eventId is a selection in the verdicts, and its
+       bookAs triple matches the verdict.
+
+Exit 0 = PASS (board may be booked). Exit 1 = FAIL (do not book).
+"""
+import json, re, sys
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
+NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void"}
+WAT = ZoneInfo("Africa/Lagos")
+
+# NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds
+# have no Sportradar record and must be dropped at acquisition; a verdict
+# carrying one that reaches this validator is a structural FAIL.
+PHANTOM_RE = re.compile(r"^sr:match:11111111")
+
+
+def _is_phantom(event_id):
+    return bool(event_id) and bool(PHANTOM_RE.match(str(event_id)))
+
+
+def is_under(x):
+    """Under-direction for a verdict dict (market + outcome + market_family).
+
+    Detected from the market family and the outcome, not from a name
+    allowlist: any totals-family market with an Under outcome is Under
+    direction, whatever the market is called (the 1 Dec hole: '2nd Half -
+    Total' Under 2.5 and '2nd Half - Away Team Total' Under 1.5 passed
+    because their names contain neither 'Over/Under' nor 'O/U').
+    """
+    m, o = (x.get("market") or ""), str(x.get("outcome") or "")
+    # FIX-FIRST (review F10): normalise — a non-canonical family value
+    # silently disabled family checks downstream.
+    fam = (x.get("market_family") or "").strip().lower()
+    if "Both Halves Under" in m and o == "Yes":
+        return True
+    if "Both Halves Over" in m and o == "No":
+        return True
+    # BTTS/GG direction is a family semantic, not an exact name: any
+    # market whose name carries a BTTS marker ("GG/NG", "BTTS", "Both
+    # Teams") with the No side of the outcome is Under-direction. The No
+    # side is "No" alone, or the trailing leg of a combo ("Over 2.5 &
+    # No", "Home & no"). The 1st/2nd Half GG/NG mixed outcomes "Yes/No"
+    # / "No/Yes" are deliberately NOT flagged: one half is NG, so the
+    # selection is a judgment call, not a pure No.
+    if any(marker in m for marker in ("GG/NG", "BTTS", "Both Teams")):
+        oc = o.replace(" ", "").lower()
+        if oc == "no" or oc.endswith("&no"):
+            return True
+    if fam in ("totals", "asian_totals", "team_totals") and o.startswith("Under"):
+        return True
+    if ("Total" in m or "Over/Under" in m or "O/U" in m) and "Under" in o:
+        return True
+    if "Goal Bounds" in m and o.replace(" ", "") in LOW_GOAL_BOUNDS:
+        return True
+    # "To Score In Both Halves No": the team fails to score in at least one
+    # half — a low-goals (Under-direction) outcome.
+    if "To Score In Both Halves" in m and o == "No":
+        return True
+    if "Result" in m and "Total Goals" in m and "Under" in o:
+        return True
+    return False
+
+
+def is_under_text(s):
+    """Under-direction for a recorded original-Under-market string, e.g.
+    'Over/Under Under 3.5 @1.48', 'Both Halves Under 1.5 Yes @1.78',
+    'GG/NG No @1.46', 'Home Team Total Corners Under 4.5 @2.2'.
+    Used by the R19 pivot check (the original market is stored as one
+    string, not as a market/outcome pair). The market name itself can
+    contain 'Under' ('Over/Under'), so it is masked out before looking
+    for an Under outcome."""
+    t = str(s or "")
+    t = t.replace("Over/Under", "OU").replace("Over / Under", "OU")
+    # Strip the odds suffix once ("... @1.78" -> "...") so the endswith
+    # checks below see the outcome, not the price. (The Both Halves
+    # branches used to test t itself, so "... No @1.78" never matched.)
+    core = re.sub(r"\s*@\s*\d.*$", "", t).rstrip()
+    if "Both Halves Under" in t and core.endswith("Yes"):
+        return True
+    if "Both Halves Over" in t and core.endswith("No"):
+        return True
+    # BTTS/GG originals are a family semantic, not an exact name: any
+    # string naming a BTTS marker ("GG/NG", "BTTS", "Both Teams") whose
+    # outcome component is the No side is Under-direction. The outcome
+    # is the final word of the string once the odds suffix is stripped
+    # ("1X2 & GG/NG Home & No @1.90" -> "No"; "Over 2.5 & No" -> "No").
+    # The 1st/2nd Half GG/NG mixed outcomes "Yes/No" / "No/Yes" are
+    # deliberately NOT flagged: one half is NG, so the original is a
+    # judgment call, not a pure No (same call as is_under()).
+    m = re.search(r"\bNo\s*$", core, re.IGNORECASE)
+    if m and not core[:m.start()].rstrip().endswith("/"):
+        if any(marker in core[:m.start()] for marker in ("GG/NG", "BTTS", "Both Teams")):
+            return True
+    # Goal Bounds low ranges, incl. team variants ("Goal Bounds - Away
+    # 0-2", "Goal Bounds - Home 0-1"): the trailing range is the outcome.
+    # Goals-happen ranges ("1-3", "2-3+") are deliberately NOT matched.
+    if "Goal Bounds" in core:
+        rng = core.rsplit(None, 1)[-1].replace(" ", "")
+        if rng in LOW_GOAL_BOUNDS:
+            return True
+    # "To Score In Both Halves No": the team fails to score in at least one
+    # half — a low-goals (Under-direction) outcome.
+    if "To Score In Both Halves" in core and core.endswith("No"):
+        return True
+    if "Under " in t:
+        return True
+    return False
+
+
+def parse_1x2_win(x):
+    """Margin-removed 1X2 win probability for the SELECTED side, in percent.
+
+    p_win_match is already the selected side's win probability. The text
+    fallback is side-aware: for a Home market it returns the Home number,
+    for an Away market the Away number, and None when the side's number is
+    not in the text (a missing number is 'cannot cross-check', not a guess).
+    """
+    if x.get("p_win_match") is not None:
+        return float(x["p_win_match"]) * 100
+    ef = x.get("evaluated_families")
+    if not isinstance(ef, dict):
+        # List-form evaluated_families (the shape the 1 Dec batches
+        # produced) has no '1x2' key to parse — cannot cross-check.
+        return None
+    txt = ef.get("1x2") or ""
+    if not isinstance(txt, str):
+        return None
+    market = x.get("market") or ""
+    side_word = "Away" if "Away" in market else "Home"
+    m = re.search(r"\bH\s*(\d+(?:\.\d+)?)\s*/\s*D\s*(\d+(?:\.\d+)?)\s*/\s*A\s*(\d+(?:\.\d+)?)", txt)
+    if m:
+        return float(m.group(1) if side_word == "Home" else m.group(3))
+    i = txt.find(side_word)
+    if i >= 0:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*%", txt[i + len(side_word):])
+        if m:
+            return float(m.group(1))
+    return None
+
+
+def implied_match_win_from_halves(p1, p2):
+    """Lower-bound match-win rate from per-half win rates: win both halves,
+    or win one and draw the other. Draw prob per half ~0.25 (a mid value;
+    strong favourites draw fewer halves, underdogs more). The win-one /
+    lose-one-by-margin cases only add to this, so a claimed rate whose
+    implied match-win EXCEEDS the 1X2 win by >10 pts is certainly wrong."""
+    d = 0.25
+    return (p1 * p2 + p1 * d + d * p2) * 100
+
+
+def slip_categories(sl):
+    """Every slip category in a slips file, as (name, legs) pairs.
+
+    Handles the daily shape {date, slips: [{name, legs}]}, the re-run shape
+    {name: {legs}}, and a bare list [{name, legs}]. Legs may be leg dicts or
+    bare eventId strings. A malformed entry yields legs=None so the caller
+    can FAIL it (a malformed slips file must never silently drop a category).
+    """
+    cats = []
+    if isinstance(sl, dict):
+        if isinstance(sl.get("slips"), list):
+            for s in sl["slips"]:
+                if isinstance(s, dict) and isinstance(s.get("legs"), list):
+                    cats.append((s.get("name") or "?", s["legs"]))
+                else:
+                    cats.append((f"<malformed:{str(s)[:60]}>", None))
+        else:
+            for name, s in sl.items():
+                if isinstance(s, dict) and isinstance(s.get("legs"), list):
+                    cats.append((name, s["legs"]))
+                elif isinstance(s, list):
+                    # A bare legs list under a category name — but only when
+                    # every item is a leg dict or an sr:match eventId. A list
+                    # of free-text notes (e.g. corrections_applied) is run
+                    # metadata, not a slip.
+                    leg_like = [item for item in s
+                                if isinstance(item, dict)
+                                or (isinstance(item, str) and item.startswith("sr:match:"))]
+                    if len(leg_like) == len(s):
+                        cats.append((name, s))
+                    elif leg_like:
+                        # A MIXED list (leg-like items plus other strings)
+                        # is a corrupted legs list, not metadata — yield a
+                        # malformed entry so the caller FAILs it instead of
+                        # silently dropping the category.
+                        cats.append((f"<malformed:{name}>", None))
+                    # else: no leg-like items at all — a list of free-text
+                    # notes (e.g. corrections_applied) is run metadata, skip.
+                elif isinstance(s, dict):
+                    cats.append((f"<malformed:{name}>", None))
+                # Any other value (a string, number, null) is run metadata
+                # (date, version, ranking, corrections_applied, ...) — skip.
+    elif isinstance(sl, list):
+        for s in sl:
+            if isinstance(s, dict) and isinstance(s.get("legs"), list):
+                cats.append((s.get("name") or "?", s["legs"]))
+            else:
+                cats.append((f"<malformed:{str(s)[:60]}>", None))
+    return cats
+
+
+def leg_event_id(leg):
+    return leg if isinstance(leg, str) else (leg or {}).get("eventId")
+
+
+def _num(v):
+    """A value as a float, or None when it is not a number."""
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def main():
+    args = sys.argv[1:]
+    # Positional form: verdicts.json [slips.json] [events.json]; flag form:
+    # verdicts.json [--slips f] [--events f]. Flags win over positionals.
+    # B1: optional [--story-verdicts story_verdicts.json] [--benchmark f].
+    pos, slips_path, events_path = [], None, None
+    story_path = benchmark_path = None  # B1: always initialised (a plain
+    # v3 board run must never hit an uninitialised-variable NameError).
+    i = 0
+    while i < len(args):
+        if args[i] == "--slips" and i + 1 < len(args):
+            slips_path = args[i + 1]
+            i += 2
+        elif args[i] == "--events" and i + 1 < len(args):
+            events_path = args[i + 1]
+            i += 2
+        elif args[i] == "--story-verdicts" and i + 1 < len(args):
+            story_path = args[i + 1]
+            i += 2
+        elif args[i] == "--benchmark" and i + 1 < len(args):
+            benchmark_path = args[i + 1]
+            i += 2
+        elif args[i].startswith("--"):
+            print(f"validate_board: unknown option {args[i]}")
+            return 2
+        else:
+            pos.append(args[i])
+            i += 1
+    if not pos:
+        print("usage: validate_board.py verdicts.json [--slips slips.json] [--events events.json]")
+        return 2
+    if slips_path is None and len(pos) > 1:
+        slips_path = pos[1]
+    if events_path is None and len(pos) > 2:
+        events_path = pos[2]
+
+    fails, warns = [], []
+
+    def fail(msg):
+        fails.append(msg)
+
+    try:
+        with open(pos[0], encoding="utf-8") as f:
+            v = json.load(f)
+    except Exception as e:
+        print(f"validate_board: cannot read verdicts file {pos[0]}: {e}")
+        print("RESULT: FAIL — do not book")
+        return 1
+    if isinstance(v, list):
+        vs = v
+    elif isinstance(v, dict) and isinstance(v.get("verdicts"), list):
+        vs = v["verdicts"]
+    else:
+        print("validate_board: verdicts file is not a list and has no 'verdicts' list")
+        print("RESULT: FAIL — do not book")
+        return 1
+    if not vs:
+        print("validate_board: no verdicts in the file")
+        print("RESULT: FAIL — do not book")
+        return 1
+
+    sl = None
+    if slips_path:
+        try:
+            with open(slips_path, encoding="utf-8") as f:
+                sl = json.load(f)
+        except Exception as e:
+            print(f"validate_board: cannot read slips file {slips_path}: {e}")
+            print("RESULT: FAIL — do not book")
+            return 1
+
+    ev_by_id = {}
+    if events_path:
+        try:
+            with open(events_path, encoding="utf-8") as f:
+                ev = json.load(f)
+            ev_list = ev if isinstance(ev, list) else ev.get("events", [])
+            ev_by_id = {e.get("eventId"): e for e in ev_list
+                        if isinstance(e, dict) and e.get("eventId")}
+        except Exception as e:
+            print(f"validate_board: cannot read events file {events_path}: {e} "
+                  "(R21 packet cross-check disabled)")
+
+    # R11 identity: every verdict keyed by a unique sr:match eventId.
+    byid = {}
+    for x in vs:
+        if not isinstance(x, dict):
+            fail("R11: a verdict is not an object")
+            continue
+        eid = x.get("eventId")
+        if not eid:
+            fail(f"R11: verdict without an eventId: {x.get('home')} v {x.get('away')}")
+        elif eid in byid:
+            fail(f"R11: duplicate eventId {eid} in the verdicts file")
+        else:
+            byid[eid] = x
+
+    slip_ids = set()
+    if sl is not None:
+        for name, legs in slip_categories(sl):
+            if legs is None:
+                fail(f"R26: malformed slip entry {name!r} in the slips file")
+                continue
+            for leg in legs:
+                eid = leg_event_id(leg)
+                if eid:
+                    slip_ids.add(eid)
+
+    data_voids = []
+
+    def report(msg, in_slip):
+        (fails if in_slip else warns).append(msg)
+
+    for x in vs:
+        if not isinstance(x, dict):
+            continue
+        tag = f"{x.get('home')} v {x.get('away')} ({x.get('eventId')})"
+        in_slip = x.get("eventId") in slip_ids
+        # NE6 fix 8 backstop: a phantom 11111111 verdict is a structural
+        # FAIL — it must have been dropped at acquisition.
+        if _is_phantom(x.get("eventId")):
+            fail(f"R11 {tag}: phantom 11111111 eventId (no Sportradar "
+                 f"record) — drop at acquisition, do not book")
+            continue
+        try:
+            verdict = x.get("verdict")
+            if verdict not in ("SELECTION", "NO_BET"):
+                fail(f"R21 {tag}: verdict field is {verdict!r}, not SELECTION or NO_BET")
+                continue
+            if verdict == "NO_BET":
+                code = x.get("no_bet_reason_code")
+                reason = (x.get("no_bet_reason") or "").lower()
+                if code is not None:
+                    if code not in NO_BET_CODES:
+                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not in {sorted(NO_BET_CODES)}")
+                    else:
+                        if code == "data_void":
+                            data_voids.append(tag)
+                        _r21_cross_check(code, x, ev_by_id, tag, fail)
+                else:
+                    # No structured code. From the 2 Dec run this is a
+                    # FAIL (plan §6 rule 21): a free-text reason is not
+                    # machine-checkable, so the no-bet cannot be verified
+                    # against the packet. The 1 Dec board predates codes
+                    # and is the last board the WARN migration path covered.
+                    if "data void" in reason:
+                        data_voids.append(tag)
+                    if not any(k in reason for k in ("kick", "started", "no market", "srl", "buffer", "data void")):
+                        fail(f"R21 {tag}: no-bet with no structured code and a reason "
+                             f"outside the allowed set: {x.get('no_bet_reason')!r}")
+                    else:
+                        fail(f"R21 {tag}: no structured no_bet_reason_code (rule 21 requires one)")
+                continue
+
+            # --- SELECTION checks ---
+            if is_under(x):
+                fail(f"R17 {tag}: Under-direction selection {x.get('market')} {x.get('outcome')} @{x.get('odds')}")
+
+            bd = x.get("score_breakdown") or {}
+            if not bd:
+                report(f"R22 {tag}: SELECTION has a combined_score but no score_breakdown (cannot verify)", in_slip)
+            else:
+                bad = [k for k, vv in bd.items()
+                       if not isinstance(vv, (int, float)) or isinstance(vv, bool) or not (0 <= vv <= 100)]
+                cs = _num(x.get("combined_score"))
+                if bad:
+                    report(f"R22 {tag}: score_breakdown components out of range [0,100]: {bad}", in_slip)
+                elif cs is None:
+                    report(f"R22 {tag}: SELECTION has a score_breakdown but no combined_score", in_slip)
+                elif cs < 0 or cs > 100:
+                    report(f"R22 {tag}: combined_score {cs} outside [0,100]", in_slip)
+                else:
+                    # F-212 (5 Dec 2026): D-c/C1 weights — 0.40 Edge / 0.20
+                    # Confidence (landed, Peter-approved); the old 0.30/0.30
+                    # Rule 22 weights are superseded.
+                    recomputed = (0.40 * bd.get("edge", 0) + 0.20 * bd.get("confidence", 0)
+                                  + 0.15 * bd.get("data", 0) + 0.15 * bd.get("lowvar", 0)
+                                  + 0.10 * bd.get("news", 0))
+                    if abs(recomputed - cs) > 0.5:
+                        fail(f"R22 {tag}: combined_score {cs} != recomputed {recomputed:.2f}")
+
+            # FIX-FIRST (review F10): normalise the family comparison.
+            market, fam = (x.get("market") or "",
+                           (x.get("market_family") or "").strip().lower())
+            # Fix 4 (5 Dec 2026): the market-name fallback is only for
+            # verdicts with no market_family (early-pass legs). A verdict
+            # with an explicit family is classified by that family alone:
+            # the 2H Double Chance family is non-EV (its rule-25 EV edge
+            # is undefined — no full-match p_win/p_draw for a half), so
+            # it must NOT be fed to the full-match DC EV check below.
+            is_dnb = fam == "draw_no_bet" or (not fam and "draw no bet" in market.lower())
+            is_dc = fam == "double_chance" or (not fam and "double chance" in market.lower())
+            if is_dnb:
+                _check_dnb(x, tag, in_slip, report)
+            if is_dc:
+                _check_dc(x, tag, in_slip, report)
+
+            if "Win Either Half" in market:
+                p1, p2 = _num(x.get("p_win_h1")), _num(x.get("p_win_h2"))
+                if p1 is None or p2 is None:
+                    report(f"R13 {tag}: Win Either Half verdict lacks structured p_win_h1/p_win_h2", in_slip)
+                elif not (0 <= p1 <= 1) or not (0 <= p2 <= 1):
+                    # A half-win rate outside [0, 1] is a percent recorded
+                    # as a probability (or a typo) — the implied match-win
+                    # from it is meaningless, so the cross-check cannot run.
+                    report(f"R13 {tag}: Win Either Half half-win rates out of range "
+                           f"(p_win_h1={p1}, p_win_h2={p2}; need 0 <= p <= 1)", in_slip)
+                else:
+                    pm = _num(x.get("p_win_match"))
+                    if pm is not None and not (0 <= pm <= 1):
+                        # Same hole as the half-win rates: p_win_match=28.7
+                        # (a percent) would make the 1X2 win 2870%, so the
+                        # gap could never exceed 10 pts and the check could
+                        # never fail. A value outside [0, 1] is a finding,
+                        # same as the R25 probability bounds.
+                        report(f"R13 {tag}: p_win_match {pm} out of range [0, 1] — "
+                               f"a percent recorded as a probability (cannot cross-check)", in_slip)
+                    else:
+                        implied = implied_match_win_from_halves(p1, p2)
+                        w1x2 = parse_1x2_win(x)
+                        if w1x2 is None:
+                            report(f"R13 {tag}: half-win rates H1 {p1:.0%}/H2 {p2:.0%} recorded but the "
+                                   f"1X2 win probability cannot be parsed (cannot cross-check)", in_slip)
+                        elif implied - w1x2 > 10:
+                            report(f"R13 {tag}: half-win rates H1 {p1:.0%}/H2 {p2:.0%} imply a ~{implied:.0f}% "
+                                   f"match win vs the 1X2's {w1x2:.0f}% (gap {implied - w1x2:.0f} pts) — re-derive", in_slip)
+
+            if (not x.get("market_id") or x.get("outcome") is None
+                    or x.get("specifier") is None):
+                report(f"R24 {tag}: missing bookAs fields "
+                       f"(market_id={x.get('market_id')!r}, specifier={x.get('specifier')!r}, "
+                       f"outcome={x.get('outcome')!r}) — a missing specifier key is a failure; "
+                       f"an empty string is valid for a line-free market", in_slip)
+        except Exception as e:
+            # A verdict that raises while being checked is a FAIL, never a
+            # crash and never a silent pass.
+            fail(f"R26 {tag}: validator error on this verdict ({type(e).__name__}: {e})")
+
+    if len(data_voids) > 2:
+        fail(f"R21: {len(data_voids)} data-void no-bets in one board (max 2) — "
+             f"a data void is a rare disclosed exception, not a routine no-bet: {data_voids}")
+
+    # --- B1 story rules (V-S1..V-C1, story_validator.py) ----------------
+    # Runs only when story verdicts are present: either the verdicts file
+    # itself carries "story" fields (merged board), or --story-verdicts
+    # points at story_verdicts.json. A v3 board with neither is untouched.
+    story_vs = [v for v in vs if isinstance(v, dict) and "story" in v]
+    story_doc = None
+    if not story_vs and story_path:
+        try:
+            with open(story_path, encoding="utf-8") as f:
+                story_doc = json.load(f)
+            if isinstance(story_doc, dict) and isinstance(story_doc.get("verdicts"), list):
+                story_vs = story_doc["verdicts"]
+        except Exception as e:
+            fail(f"V-S0: cannot read story verdicts {story_path}: {e}")
+    if story_vs:
+        try:
+            from story_validator import check_story_rules
+        except ImportError:
+            check_story_rules = None
+        if check_story_rules is None:
+            fail("V-S0: story_validator.py not importable (B1 not integrated)")
+        else:
+            bench = None
+            if benchmark_path:
+                try:
+                    with open(benchmark_path, encoding="utf-8") as f:
+                        bench = json.load(f)
+                except Exception as e:
+                    fail(f"V-B1: cannot read benchmark {benchmark_path}: {e}")
+            s_fails, s_warns = check_story_rules(
+                story_vs, slips=sl, benchmark=bench)
+            fails.extend(s_fails)
+            warns.extend(s_warns)
+
+    if sl is not None:
+        for name, legs in slip_categories(sl):
+            if legs is None:
+                continue
+            for leg in legs:
+                try:
+                    _check_slip_leg(name, leg, byid, fail)
+                except Exception as e:
+                    fail(f"R26 slip {name}: validator error on leg {leg!r} "
+                         f"({type(e).__name__}: {e})")
+
+    print(f"validate_board: {len(vs)} verdicts checked, {len(fails)} FAIL, {len(warns)} WARN")
+    for w in warns:
+        print("  WARN " + w)
+    for f in fails:
+        print("  FAIL " + f)
+    print("RESULT: " + ("PASS — board may be booked" if not fails else "FAIL — do not book"))
+    return 1 if fails else 0
+
+
+def _check_dnb(x, tag, in_slip, report):
+    """R25 DNB by the EV method. Probabilities are bounds-checked before any
+    division (p_win = 0 used to crash with ZeroDivisionError)."""
+    pw, pd = _num(x.get("p_win")), _num(x.get("p_draw"))
+    odds = _num(x.get("odds"))
+    if pw is None or pd is None:
+        report(f"R25 {tag}: DNB verdict lacks structured p_win/p_draw (cannot verify edge)", in_slip)
+        return
+    if not (0 < pw <= 1) or not (0 <= pd < 1) or pw + pd > 1:
+        report(f"R25 {tag}: DNB probabilities out of range (p_win={pw}, p_draw={pd}; "
+               f"need 0 < p_win <= 1, 0 <= p_draw < 1, p_win + p_draw <= 1)", in_slip)
+        return
+    if odds is None:
+        report(f"R25 {tag}: DNB verdict has no numeric odds (cannot verify edge)", in_slip)
+        return
+    fair = (1 - pd) / pw
+    ev = pw * (odds - fair) * 100
+    # NE6: the rule-25 EV edge lives in ev_value (raw_edge now follows the
+    # single confidence/raw definition for every verdict); fall back to
+    # raw_edge for pre-NE6 boards that never recorded ev_value.
+    field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
+    recorded = _num(x.get(field))
+    if recorded is None or abs(ev - recorded) > 1.5:
+        report(f"R25 {tag}: DNB {field} {x.get(field)} != EV edge {ev:+.1f} "
+               f"(P(win) {pw:.0%}, P(draw) {pd:.0%}, fair {fair:.2f} vs book {odds})", in_slip)
+
+
+def _check_dc(x, tag, in_slip, report):
+    """R25 Double Chance by the EV method, mirroring the DNB check.
+
+    DC 12 ('Home or Away'): P = 1 - P(draw). DC 1X ('Home or Draw'):
+    P = P(home) + P(draw). DC X2 ('Draw or Away'): P = P(away) + P(draw).
+    p_win is the selected side's win probability (home for 1X, away for
+    X2). fair = 1 / P, EV = P x (book - fair). A DC probability of 1.00 is
+    invalid — it treats the selection as certain.
+    """
+    outcome = str(x.get("outcome") or "")
+    if outcome in ("Home or Away", "12", "1 or 2"):
+        kind = "12"
+    elif outcome in ("Home or Draw", "1X", "1 or X"):
+        kind = "1X"
+    elif outcome in ("Draw or Away", "X2", "X or 2"):
+        kind = "X2"
+    else:
+        report(f"R25 {tag}: Double Chance outcome {outcome!r} is not 1X / 12 / X2 (cannot verify edge)", in_slip)
+        return
+    pw, pd = _num(x.get("p_win")), _num(x.get("p_draw"))
+    odds = _num(x.get("odds"))
+    if pw is None or pd is None:
+        report(f"R25 {tag}: Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)", in_slip)
+        return
+    if not (0 < pw <= 1) or not (0 <= pd < 1) or pw + pd > 1:
+        report(f"R25 {tag}: Double Chance probabilities out of range (p_win={pw}, p_draw={pd}; "
+               f"need 0 < p_win <= 1, 0 <= p_draw < 1, p_win + p_draw <= 1)", in_slip)
+        return
+    if odds is None:
+        report(f"R25 {tag}: Double Chance verdict has no numeric odds (cannot verify edge)", in_slip)
+        return
+    p = (1 - pd) if kind == "12" else (pw + pd)
+    if not (0 < p < 1):
+        report(f"R25 {tag}: Double Chance {kind} probability {p:.3f} is not in (0, 1) — "
+               f"the selection is being treated as certain", in_slip)
+        return
+    fair = 1 / p
+    ev = p * (odds - fair) * 100
+    # NE6: see _check_dnb — the rule-25 EV edge lives in ev_value, with a
+    # raw_edge fallback for pre-NE6 boards.
+    field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
+    recorded = _num(x.get(field))
+    if recorded is None or abs(ev - recorded) > 1.5:
+        report(f"R25 {tag}: Double Chance {kind} {field} {x.get(field)} != EV edge {ev:+.1f} "
+               f"(P {p:.0%}, fair {fair:.2f} vs book {odds})", in_slip)
+
+
+def _r21_cross_check(code, x, ev_by_id, tag, fail):
+    """Verify a structured no-bet reason against the event's packet.
+
+    Only runs when the events file was supplied. A reason that contradicts
+    the packet is a FAIL. 'data_void' has no packet check (the max-2-per-
+    board count is the check).
+    """
+    e = ev_by_id.get(x.get("eventId"))
+    if not e:
+        return
+    if code == "no_markets":
+        markets = (e.get("odds") or {}).get("markets") or []
+        if markets or (e.get("marketCount_listing") or 0) > 0:
+            fail(f"R21 {tag}: no-bet reason is 'no_markets' but the event offers "
+                 f"{len(markets) or e.get('marketCount_listing')} markets")
+    elif code == "srl":
+        league = (e.get("league") or "").lower()
+        home, away = (e.get("home") or "").lower(), (e.get("away") or "").lower()
+        if "srl" not in league and not home.endswith("srl") and not away.endswith("srl"):
+            fail(f"R21 {tag}: no-bet reason is 'srl' but the event is not an SRL fixture "
+                 f"({e.get('league')})")
+    elif code in ("kicked_off", "buffer"):
+        kw = e.get("kickoff_wat") or x.get("kickoff_wat")
+        if not kw:
+            return
+        try:
+            kickoff = datetime.fromisoformat(str(kw))
+        except ValueError:
+            return
+        if kickoff.tzinfo is None:
+            kickoff = kickoff.replace(tzinfo=WAT)
+        now = datetime.now(timezone.utc).astimezone(WAT)
+        if code == "kicked_off" and kickoff > now:
+            fail(f"R21 {tag}: no-bet reason is 'kicked_off' but the kickoff ({kw}) is in the future")
+        elif code == "buffer" and abs((kickoff - now).total_seconds()) > 3600:
+            fail(f"R21 {tag}: no-bet reason is 'buffer' but the kickoff ({kw}) is more than "
+                 f"an hour from now")
+
+
+def _check_slip_leg(name, leg, byid, fail):
+    """R19 / R24 / R26 for one slip leg (a leg dict or a bare eventId string)."""
+    eid = leg_event_id(leg)
+    if not eid:
+        fail(f"R26 slip {name}: leg with no eventId: {leg!r}")
+        return
+    # Tier 1 calibrated-pool legs (sourced_from="tier1_calibrated_pool")
+    # are synthetic legs: they book Over 1.5 on the independent
+    # Dixon-Coles model, not the verdict's selection — so a Tier 1 leg
+    # is exempt from the "leg is not a selection" failure and is
+    # checked only as a well-formed Tier 1 leg (own R26/R19 branch
+    # below). The verdict must still exist (an unknown eventId fails).
+    is_tier1_leg = (isinstance(leg, dict)
+                    and leg.get("sourced_from") == "tier1_calibrated_pool")
+    x = byid.get(eid)
+    if x is None:
+        fail(f"R26 slip {name}: leg {eid} is not a selection")
+        return
+    if x.get("verdict") != "SELECTION" and not is_tier1_leg:
+        fail(f"R26 slip {name}: leg {eid} is not a selection")
+        return
+    # NE25: a best-line-sourced leg is NOT the verdict's selection — its
+    # market triple is checked against the verdict's recorded totals
+    # best_line, not against the selection. A leg claiming the marker
+    # without a recorded best_line fails (fail-closed). (The Over 2.5
+    # edge-pool leg retired with the W pool: "over25_edge_pool" no
+    # longer matches any leg and is not in the tuple below.)
+    is_best_line_leg = (isinstance(leg, dict)
+                        and leg.get("sourced_from") == "totals_best_line")
+    best_line = None
+    if is_best_line_leg:
+        bl = ((x.get("evaluated_families") or {}).get("totals")
+              or {}).get("best_line")
+        if isinstance(bl, dict):
+            best_line = bl
+    if isinstance(leg, dict):
+        if is_tier1_leg:
+            # R26 for a Tier 1 leg: the triple is fixed — Over/Under
+            # market 18, total=1.5, Over 1.5 — verified against the
+            # leg's own recorded fields, never against the verdict's
+            # selection and never against a totals best_line (whole
+            # days record no totals best_line at all).
+            if (str(leg.get("market_id")) != "18"
+                    or str(leg.get("specifier") or "") != "total=1.5"
+                    or str(leg.get("outcome")) != "Over 1.5"):
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} Tier 1 triple "
+                     f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
+                     f"outcome={leg.get('outcome')!r}) is not the Tier 1 triple "
+                     f"(market_id='18', specifier='total=1.5', outcome='Over 1.5')")
+        elif is_best_line_leg:
+            if best_line is None:
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"claims {leg.get('sourced_from')} sourcing but the verdict "
+                     f"records no totals best_line")
+            else:
+                if (str(leg.get("market_id")) != str(best_line.get("market_id"))
+                        or str(leg.get("specifier") or "") != str(best_line.get("specifier") or "")
+                        or str(leg.get("outcome")) != str(best_line.get("outcome"))):
+                    fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} best-line triple "
+                         f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
+                         f"outcome={leg.get('outcome')!r}) differs from the recorded totals best_line "
+                         f"(market_id={best_line.get('market_id')!r}, specifier={best_line.get('specifier')!r}, "
+                         f"outcome={best_line.get('outcome')!r})")
+                if str(leg.get("market") or "") != str(best_line.get("market") or ""):
+                    fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} market "
+                         f"{leg.get('market')!r} differs from the recorded totals best_line market "
+                         f"{best_line.get('market')!r}")
+        elif (str(leg.get("market_id")) != str(x.get("market_id"))
+                or str(leg.get("specifier") or "") != str(x.get("specifier") or "")
+                or str(leg.get("outcome")) != str(x.get("outcome"))):
+            fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} bookAs triple "
+                 f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
+                 f"outcome={leg.get('outcome')!r}) differs from the verdict "
+                 f"(market_id={x.get('market_id')!r}, specifier={x.get('specifier')!r}, "
+                 f"outcome={x.get('outcome')!r})")
+        if not leg.get("market_id") or leg.get("outcome") is None or leg.get("specifier") is None:
+            fail(f"R24 slip {name}: leg {x.get('home')} v {x.get('away')} lacks bookAs fields "
+                 f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
+                 f"outcome={leg.get('outcome')!r}) — a missing specifier key is a failure; "
+                 f"an empty string is valid for a line-free market")
+    pivoted = (leg.get("pivoted") if isinstance(leg, dict) else None) or x.get("pivoted")
+    raw_leg = _num(leg.get("raw_prob")) if isinstance(leg, dict) else None
+    raw_verdict = _num(x.get("raw_prob"))
+    if is_tier1_leg:
+        # R19 for a Tier 1 leg: the leg's raw_prob IS its Dixon-Coles
+        # p_model — a self-consistency check against the leg's own
+        # p_model_pct, within tolerance 0.01. It is never compared to
+        # the verdict's selection raw_prob or a totals best_line
+        # raw_prob (the two differ by design: 88.0 vs 80.6 on the
+        # 4 Dec board).
+        p_model = _num(leg.get("p_model_pct")) if isinstance(leg, dict) else None
+        if p_model is None:
+            fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} has no p_model_pct "
+                 f"recorded — the leg's raw_prob cannot be verified")
+        elif raw_leg is None:
+            fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} has no raw_prob "
+                 f"recorded — the leg's copy cannot be verified against p_model_pct")
+        elif abs(raw_leg - p_model) > 0.01:
+            fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} raw_prob {raw_leg} "
+                 f"!= p_model_pct {p_model}")
+    elif is_best_line_leg:
+        # NE25: the reference raw_prob is the recorded totals best
+        # line's, not the verdict's selection raw_prob. (When no
+        # best_line is recorded, R26 above already failed the leg.)
+        if best_line is not None:
+            raw_line = _num(best_line.get("raw_prob"))
+            if raw_line is None:
+                fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} has no raw_prob "
+                     f"recorded on the totals best_line — the leg's copy cannot be verified")
+            else:
+                if raw_leg is not None and abs(raw_leg - raw_line) > 0.01:
+                    fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} raw_prob {raw_leg} "
+                         f"!= totals best_line raw_prob {raw_line}")
+                # NE31: the raw_line < 65 fail is gone with the 65% bar.
+    elif raw_verdict is None:
+        # The verdict's raw_prob is the reference value: a leg's copy
+        # cannot be verified against anything when the verdict is silent,
+        # so it is never trusted (a leg claiming 80 with no verdict value
+        # used to pass).
+        fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} has no raw_prob "
+             f"recorded on the verdict — the leg's copy cannot be verified")
+    else:
+        if raw_leg is not None and abs(raw_leg - raw_verdict) > 0.01:
+            fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} raw_prob {raw_leg} "
+                 f"!= verdict raw_prob {raw_verdict}")
+        # NE31: the raw_verdict < 65 fail is gone with the 65% bar.
+    if pivoted:
+        orig = (leg.get("original_under_market") if isinstance(leg, dict) else None) \
+            or x.get("original_under_market")
+        if not orig:
+            fail(f"R19 slip {name}: pivoted leg {x.get('home')} v {x.get('away')} "
+                 f"records no original Under market")
+        elif not is_under_text(str(orig)):
+            fail(f"R19 slip {name}: pivoted leg {x.get('home')} v {x.get('away')} "
+                 f"original market {orig!r} is not Under-direction")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

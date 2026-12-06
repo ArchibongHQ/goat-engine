@@ -1,0 +1,744 @@
+#!/usr/bin/env python3
+"""Regenerate the day's G.O.A.T. board after a slips-config replacement.
+
+NE14 (staged): the regen uses the APPROVED 10-slip structure
+(slips_config.json v2.0 next to this script) via the NE14 slip_builder,
+and writes its OWN booking journal + outputs under a regen folder
+(--regen-dir, default <run-dir>/regen_v2) — never the morning run's
+journal (booking_2026-12-02_journal.json) or its booking/codes files.
+After the Goal Verifier step passes, the four 20,000-odds pool lists
+are written into the regen verdicts file so the report dashboard's
+Strongest 5 table resolves. The Overnight slip is skipped when its
+pool is empty (book_main_slips.py logs it; the delivered code stands).
+
+NE15 (landing merge): the pipeline steps are rewired to the integrated
+step-6 order (PIPELINE_WIRING.md §1): acquire -> enrich -> analyse
+(merge of the analysed batches via merge_main.py — the batch drivers
+are NOT run here; NE11's REGENERATION_PLAN.md §4 defines analyse as
+the merge step, the batches being produced by the batch agents) ->
+story (story_selector.py run_board --live) -> consensus
+(build_consensus.py, disabled-safe: a build failure never blocks) ->
+slip-build (rebuild slips.json from the new builder on the regen
+verdicts, M4 — the verifier must not consume the morning's 22-category
+slips.json) -> Goal Verifier (goal_verifier.py --promote, B1) -> build
+report -> book -> place codes + re-render report + verify codes (NE27:
+the booker writes codes.json to the regen folder, but build_report.py
+reads the run root — the driver archives the morning board's codes.json,
+places the regen codes at the run root, re-renders the report, and fails
+loudly when a booked code is not shown in the rendered table) ->
+checklist (run_checklist.py --verifier
+verifier_result_<date>.json, the FINAL gate after book; a checklist
+failure aborts the regen as undelivered).
+
+Pipeline (same order as the daily run): acquire -> enrich -> analyse ->
+story -> consensus -> slip-build -> Goal Verifier (--promote) -> build
+report -> book -> place codes + re-render report + verify codes (NE27) ->
+checklist.
+Only fixtures with kickoff STRICTLY AFTER the regeneration time (WAT)
+are re-acquired, re-analysed and re-booked; fixtures already kicked off
+are excluded, never re-analysed or re-booked.
+
+Safety rules (all fail-closed):
+- Dry-run is the default: --book must be passed explicitly to mint codes.
+- The Goal Verifier step must complete (exit 0 + a verifier report file);
+  if it did not, the driver refuses to build the report or book.
+- The booking journal is loaded before any booking; a corrupt journal
+  aborts the run (never treated as empty — it may hold live codes).
+- On start, journaled slips are skipped unless --force.
+- E3 share-code POSTs are retried ONLY on curl exit 6/7, max 3 attempts
+  (enforced inside book_main_slips.py, unchanged here).
+- The live test suite must be green before the run starts (pre-flight),
+  unless --skip-suite-check is passed explicitly.
+
+Usage (staged; run from the run folder or pass --run-dir):
+    python3 regenerate_board.py --run-dir ~/workspace/daily-runs/2026-12-02 \
+        --config slips_config.json --regen-time "2026-12-02 07:40:00+01:00"
+    python3 regenerate_board.py --run-dir ... --config ... --book   # live booking
+
+Each pipeline step is a command template in STEPS; {run_dir}, {config},
+{manifest}, {date} are substituted. NOTE on the kickoff filter: the
+SportyBet listing sweep is day-wide by API design (it cannot take a
+filtered event list), so the exclusion is enforced downstream of the
+sweep — at the post-merge gate (verdicts at/before regen time are dropped
+from the board and from every board list), at the verifier/report inputs,
+and at booking bind (live kickoff check). The manifest records exactly
+which fixtures the regeneration may touch; nothing excluded ever reaches
+the verifier, the report or a booking. A future acquire --events-file
+flag would enforce the filter upstream; that is out of NE11 scope. The verifier command is configurable
+(--verifier-cmd); the default runs the Goal Verifier (goal_verifier.py,
+PIPELINE_WIRING.md §1c) against the merged verdicts + built slips, with
+--consensus and --story-verdicts. The driver checks for the verifier
+result file (--verifier-report, default verifier_result_<date>.json in
+the run folder) after the step and refuses to continue without it. The
+checklist step is the final gate after book: it runs run_checklist.py
+with --verifier verifier_result_<date>.json (and --final in --book mode
+only — in dry-run there is no booking file yet, so the book items are
+PENDING by design and --final would abort the preview); a checklist
+failure aborts the regen as undelivered.
+"""
+import argparse
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+# B5 (review, 2 Dec 2026): the driver must import from the run-folder
+# layout, where its own dir (run-folder/) holds NO slip_builder.py —
+# the integrated driver inserted only its own dir on sys.path and could
+# not even be imported (ModuleNotFoundError). Mirror book_main_slips.py:
+# own dir first, then the tree root (parent of run-folder/, which holds
+# the staged pipeline modules), then the live files dir as fallback.
+# LANDING NOTE: when this script lands in the run folder its parent dir
+# holds no pipeline modules, so the fallback live-dir line is what finds
+# slip_builder there — keep all three lines at landing.
+sys.path.insert(0, os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/files"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slip_builder
+
+LIVE_FILES = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/files")
+DEFAULT_RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
+
+# Pipeline steps, in order. {run_dir} {config} {manifest} {date} are
+# substituted. Steps run with cwd=run_dir (the scripts carry hardcoded
+# run-folder paths, as in the daily run). The analyse step is the batch
+# merge entry point for this staged driver: the analysis batches are
+# produced by the batch agents and merged by merge_main.py; the driver
+# invokes the merge, which is the step that turns analysed verdicts into
+# the board. (The acquire/enrich/analyse batch scripts themselves are
+# invoked exactly as the daily cron invokes them.)
+STEPS = [
+    ("acquire", ["python3", "acquire.py"]),
+    ("enrich", ["python3", "enrich_v2.py"]),
+    ("analyse", ["python3", "merge_main.py"]),  # merge analysed batches
+    ("story", None),      # story engine run_board --live
+    ("consensus", None),  # build_consensus.py (disabled-safe, never a block)
+    ("verify", None),     # Goal Verifier — command from --verifier-cmd
+    ("report", ["python3", "build_report.py"]),
+    ("book", None),       # book_main_slips.py --book / --dry-run
+    ("checklist", None),  # run_checklist.py --verifier (final gate)
+]
+
+
+class RegenError(RuntimeError):
+    pass
+
+
+def wat_now():
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Africa/Lagos"))
+
+
+def parse_regen_time(value):
+    if value is None:
+        return wat_now()
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        from zoneinfo import ZoneInfo
+        dt = dt.replace(tzinfo=ZoneInfo("Africa/Lagos"))
+    return dt
+
+
+def load_universe(run_dir):
+    """The day's fixture universe: events.json if present, else verdicts."""
+    events_path = os.path.join(run_dir, "events.json")
+    if os.path.exists(events_path):
+        with open(events_path, encoding="utf-8") as f:
+            data = json.load(f)
+        events = data.get("events") or data if isinstance(data, dict) else data
+        return list(events)
+    with open(os.path.join(run_dir, "verdicts.json"),
+              encoding="utf-8") as f:
+        verdicts = json.load(f)["verdicts"]
+    return verdicts
+
+
+def build_manifest(run_dir, regen_time, out_dir=None):
+    """Split the universe by kickoff vs regen time; write regen_manifest.json.
+
+    Included: kickoff strictly after regen_time. Excluded: at or before.
+    The manifest is the single record of what the regeneration may touch.
+    NE14: the manifest lives under the regen folder (out_dir), never the
+    morning run folder.
+    """
+    universe = load_universe(run_dir)
+    included, excluded = slip_builder.split_by_kickoff(universe, regen_time)
+    manifest = {
+        "regen_time_wat": regen_time.isoformat(),
+        "date": regen_time.strftime("%Y-%m-%d"),
+        "included_event_ids": [e["eventId"] for e in included],
+        "excluded_event_ids": [e["eventId"] for e in excluded],
+        "included": len(included),
+        "excluded": len(excluded),
+        "total": len(universe),
+    }
+    path = os.path.join(out_dir or run_dir, "regen_manifest.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    os.replace(tmp, path)
+    return manifest, path
+
+
+def load_journal_strict(journal_path):
+    """Load the booking journal at an explicit path; corrupt aborts.
+
+    NE14: the path is the regen journal (<regen-dir>/
+    booking_<date>_regen_journal.json), never the morning run's journal.
+    Returns the journal dict, or None when no journal file exists yet.
+    Raises RegenError on any corruption.
+    """
+    path = journal_path
+    if not os.path.exists(path):
+        return None, path
+    try:
+        with open(path, encoding="utf-8") as f:
+            journal = json.load(f)
+        if not isinstance(journal, dict) or not isinstance(
+                journal.get("slips"), dict):
+            raise ValueError("journal has wrong shape")
+        return journal, path
+    except Exception as e:
+        raise RegenError(
+            f"booking journal corrupt ({path}): {e} — aborting. The journal "
+            "may already hold live codes; re-booking would mint duplicates. "
+            "Fix or deliberately re-book with --force only.")
+
+
+def place_regen_codes(run_dir, regen_dir, date):
+    """Archive the run-root codes.json and place the regen codes where
+    build_report.py reads them (NE27, 2 Dec 2026).
+
+    build_report.py reads BASE/codes.json — BASE is the script's own
+    directory, i.e. the run folder. The booker writes codes.json to the
+    regen folder (--out-dir), so without this step the builder reads the
+    MORNING board's codes.json and looks the regen slip names up in it:
+    a shared name (e.g. "Defensible 10") leaks the morning code into the
+    regen report, and regen-only names find nothing (placeholder codes).
+    This function (book mode only):
+      1. archives the existing run-root codes.json to
+         codes_morning_<date>.json (codes_morning_<date>_2.json, ... when
+         that name is taken) — never silently overwritten, never lost;
+      2. copies the regen codes.json to the run root (atomic write),
+         keeping the regen-folder copy untouched as the source.
+    Idempotent: when the run-root codes.json already has the same content
+    as the regen codes, nothing is archived or copied.
+    Returns (archive_path or None, root_codes_path).
+    Raises RegenError when the regen codes file is missing/unreadable.
+    """
+    regen_codes = os.path.join(regen_dir, "codes.json")
+    if not os.path.exists(regen_codes):
+        raise RegenError(f"regen codes missing: {regen_codes} — booking "
+                         "did not write codes.json; refusing to place "
+                         "codes for the report re-render")
+    try:
+        with open(regen_codes, encoding="utf-8") as f:
+            regen_data = json.load(f)
+    except Exception as e:
+        raise RegenError(f"regen codes unreadable ({regen_codes}): {e}")
+    root_codes = os.path.join(run_dir, "codes.json")
+    archive = None
+    if os.path.exists(root_codes):
+        with open(root_codes, encoding="utf-8") as f:
+            root_data = json.load(f)
+        if root_data == regen_data:
+            print("[regen] codes already placed at run root — nothing to do")
+            return None, root_codes
+        archive = os.path.join(run_dir, f"codes_morning_{date}.json")
+        n = 2
+        while os.path.exists(archive):
+            archive = os.path.join(run_dir,
+                                   f"codes_morning_{date}_{n}.json")
+            n += 1
+        os.replace(root_codes, archive)
+        print(f"[regen] archived previous run-root codes.json -> {archive}")
+    tmp = root_codes + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(regen_data, f, indent=2)
+    os.replace(tmp, root_codes)
+    print(f"[regen] placed regen codes at run root: {root_codes}")
+    return archive, root_codes
+
+
+def verify_report_codes(run_dir, codes_path, report_path, cfg):
+    """Fail-closed check that the rendered report shows every booked code
+    (NE27, 2 Dec 2026).
+
+    For every slip of the current board with a non-empty code in
+    codes.json, the code must appear in that slip's own row of the
+    slip-codes table, and the 'not yet booked' placeholder must not
+    appear in that row. The stale 'updated before the 06:00 delivery'
+    wording must appear nowhere in the report. Slips with no code (e.g.
+    3 odds on 2 Dec: its only leg's market was not offered) are
+    expected to show the placeholder and are not flagged.
+    Only the current board's slips are checked: early-pass extras in
+    codes.json ("Strongest early", "Early single N") are not report
+    rows and are listed in the codes message, not the table.
+    Returns (ok, problems): problems is a list of human-readable strings.
+    """
+    STALE_WORDING = "updated before the 06:00 delivery"
+    NOT_BOOKED = "Code not yet booked"
+    try:
+        with open(codes_path, encoding="utf-8") as f:
+            codes_raw = json.load(f)
+    except Exception as e:
+        return False, [f"codes file unreadable ({codes_path}): {e}"]
+    codes = codes_raw.get("codes") if isinstance(codes_raw, dict) else None
+    if not isinstance(codes, dict):
+        return False, [f"codes file has no 'codes' map ({codes_path})"]
+    if not os.path.exists(report_path):
+        return False, [f"report missing: {report_path}"]
+    with open(report_path, encoding="utf-8", errors="ignore") as f:
+        html_text = f.read()
+    problems = []
+    if STALE_WORDING in html_text:
+        problems.append("report still contains the stale placeholder "
+                        f"wording {STALE_WORDING!r}")
+    # Row lookup: the slip table's rows start with "<td>{n}. {display}"
+    # (the display name is the text up to the next "<").
+    rows = {}
+    for m in re.finditer(r"<tr>(.*?)</tr>", html_text, re.S):
+        body = m.group(1)
+        dm = re.search(r"<td>\s*\d+\.\s*([^<]*)", body)
+        if dm:
+            rows[html.unescape(dm.group(1)).strip()] = body
+    display_names = [c.get("display") for c in cfg["categories"]]
+    booked = [(d, codes.get(d) or "") for d in display_names]
+    if not any(code for _, code in booked):
+        problems.append("codes.json books no slip of this board — refusing "
+                        "to deliver a codeless report as the board")
+    for display, code in booked:
+        if not code:
+            continue
+        row = rows.get(display)
+        if row is None:
+            problems.append(f"slip {display!r} has code {code} but no row "
+                            "in the report's slip table")
+            continue
+        if code not in row:
+            problems.append(f"slip {display!r} code {code} is not shown in "
+                            "its report row")
+        if NOT_BOOKED in row:
+            problems.append(f"slip {display!r} has code {code} but its "
+                            "report row still says it is not booked")
+    return (not problems), problems
+
+
+def run_step(name, cmd, run_dir, env_extra=None):
+    print(f"[regen] step {name}: {' '.join(cmd)}")
+    env = dict(os.environ)
+    env.update(env_extra or {})
+    out = subprocess.run(cmd, cwd=run_dir, env=env,
+                         capture_output=True, text=True)
+    if out.stdout:
+        print(out.stdout, end="")
+    if out.stderr:
+        print(out.stderr, end="", file=sys.stderr)
+    if out.returncode != 0:
+        raise RegenError(f"step {name} failed (exit {out.returncode})")
+    return out
+
+
+PASS_WORDS = ("PASS", "PASSED", "OK")
+
+
+def verifier_completed(run_dir, report_name, min_mtime=None):
+    """Fail-closed verifier check: a FRESH report file that says PASS.
+
+    Freshness is enforced by mtime: the report must have been written
+    during the verify step that just ran (min_mtime is the step's start
+    time). A stale report from an earlier run — even a PASS — never
+    counts: the 2 Dec board's own verify_board_report.json says
+    METHOD_DISAGREEMENT, so a content-only check would be meaningless
+    without freshness. A missing file, an unreadable file, a stale file,
+    or any verdict other than an explicit pass refuses the run.
+    """
+    path = os.path.join(run_dir, report_name)
+    if not os.path.exists(path):
+        return False, f"verifier report missing: {path}"
+    if min_mtime is not None:
+        mtime = os.path.getmtime(path)
+        if mtime <= min_mtime:
+            return False, (f"verifier report {path} is stale (mtime "
+                           f"{mtime} <= step start {min_mtime}) — the "
+                           "verifier did not write a fresh report")
+    try:
+        with open(path, encoding="utf-8") as f:
+            report = json.load(f)
+    except Exception as e:
+        return False, f"verifier report unreadable ({path}): {e}"
+    if report.get("pass") is True or report.get("exit_code") == 0:
+        return True, f"verifier PASS ({path})"
+    verdict = (report.get("verdict") or report.get("result") or
+               report.get("status") or "")
+    if isinstance(verdict, str) and verdict.upper() in PASS_WORDS:
+        return True, f"verifier PASS ({path})"
+    return False, (f"verifier report {path} does not say PASS "
+                   f"(verdict={verdict!r})")
+
+
+def write_pool_lists(run_dir, cfg, regen_time):
+    """Write the four 20,000-odds pool lists into the regen verdicts file.
+
+    The report dashboard's Strongest 5 table reads the board key
+    (config global.dashboard.strongest_table_board_key) from the
+    verdicts data. Best-effort: when the verdicts carry no
+    goal_verifier blocks yet (the verifier has not produced its final
+    verdicts), nothing is written and the report's NE14 fail-safe
+    applies. Returns the pool lists, or None when skipped.
+    """
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    with open(verdicts_path, encoding="utf-8") as f:
+        data = json.load(f)
+    verdicts = data.get("verdicts") or []
+    if not any(isinstance(v.get("goal_verifier"), dict) for v in verdicts):
+        print("[regen] pool lists skipped: verdicts carry no "
+              "goal_verifier blocks yet")
+        return None
+    eligible, _ = slip_builder.eligible_legs(verdicts, cfg,
+                                             regen_time=regen_time)
+    pools = slip_builder.pool_lists(eligible, cfg)
+    data.update(pools)
+    tmp = verdicts_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, verdicts_path)
+    print("[regen] pool lists written into verdicts: " +
+          ", ".join(f"{k}={len(v)}" for k, v in pools.items()))
+    return pools
+
+
+def build_slips_file(run_dir, env_extra=None):
+    """Rebuild slips.json from the new builder, on the regen verdicts (M4).
+
+    The regen must not verify against the morning's 22-category
+    slips.json: the verifier reads slips.json, and the morning file
+    holds the retired structure (and fixtures that have since kicked
+    off). So after the post-merge gate and BEFORE verify, slips.json is
+    rebuilt from the new builder on the regen verdicts — one slips.json,
+    built once, used by verify, report, book, and checklist alike.
+    It runs build_report.py --slips-only with cwd=run_dir (the same
+    code path the daily cron uses), which writes slips.json next to
+    verdicts.json. NOTE the ordering consequence: at this point the
+    verdicts carry no goal_verifier blocks yet, so the builder's
+    eligibility fails closed (no_goal_verifier -> ineligible) and this
+    slips.json is structurally correct but EMPTY. That is still the
+    fix — verify tolerates empty slips (only empty verdicts WITHHOLD)
+    and no longer consumes stale morning slips. The report step then
+    rebuilds slips.json from the PROMOTED board (with blocks), and that
+    is the file book and checklist consume. book_main_slips.py never
+    reads slips.json at all — it rebuilds slips from verdicts via
+    slip_builder — so the booker is consistent with this rebuild
+    approach by construction.
+    """
+    run_step("slips (rebuild slips.json from the new builder)",
+             ["python3", "build_report.py", "--slips-only"],
+             run_dir, env_extra)
+
+
+def default_verifier_cmd(run_dir, verdicts, slips, date):
+    """Goal Verifier driver (PIPELINE_WIRING.md §1c): goal_verifier.py
+    with --consensus and --story-verdicts, writing
+    verifier_result_<date>.json into the run folder (--out-dir), and
+    --promote (B1): after a PASSING run only, the swapped board is
+    copied over verdicts.json / slips.json (backed up first), so the
+    report and book steps see the swaps and the goal_verifier blocks.
+    A --verifier-cmd override must include --promote itself if the
+    caller wants promotion."""
+    return ["python3", os.path.join(LIVE_FILES, "goal_verifier.py"),
+            "--date", date, "--run-dir", run_dir,
+            "--verdicts", verdicts, "--slips", slips,
+            "--events", os.path.join(run_dir, "events.json"),
+            "--enrichment", os.path.join(run_dir, "enrichment_v2.json"),
+            "--story-verdicts",
+            os.path.join(run_dir, "story_verdicts.json"),
+            "--consensus",
+            os.path.join(run_dir, "consensus_%s.json" % date),
+            "--out-dir", run_dir, "--promote"]
+
+
+def main(argv=None):
+    try:
+        return _main(argv)
+    except RegenError as e:
+        print(f"[regen] ABORTED: {e}", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def _main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--run-dir", default=DEFAULT_RUN)
+    ap.add_argument("--config", default=None,
+                    help="slips config path (default: slips_config.json next "
+                    "to this script, else the live-files location)")
+    ap.add_argument("--regen-time", default=None,
+                    help="WAT ISO time; fixtures kicking off at or before it "
+                    "are excluded (default: now)")
+    # NE14: the regen folder holds the regen manifest, the regen booking
+    # journal and the regen booking/codes outputs — never the morning
+    # run's journal or files.
+    ap.add_argument("--regen-dir", default=None,
+                    help="regen folder (default: <run-dir>/regen_v2)")
+    ap.add_argument("--book", action="store_true",
+                    help="actually book (default is dry-run: no codes minted)")
+    ap.add_argument("--force", action="store_true",
+                    help="re-book slips that already have a journaled code")
+    ap.add_argument("--skip-suite-check", action="store_true",
+                    help="skip the live-suite-green pre-flight check")
+    ap.add_argument("--verifier-cmd", default=None,
+                    help="verifier command template; {run_dir} {verdicts} "
+                    "{slips} {date} are substituted")
+    ap.add_argument("--verifier-report", default=None,
+                    help="verifier report file expected in the run folder "
+                    "(default: verifier_result_<date>.json, the Goal "
+                    "Verifier's result file)")
+    args = ap.parse_args(argv)
+
+    run_dir = args.run_dir
+    regen_time = parse_regen_time(args.regen_time)
+    date = regen_time.strftime("%Y-%m-%d")
+    # NE15: the Goal Verifier writes verifier_result_<date>.json; that is
+    # the report the fail-closed check reads. --verifier-report overrides
+    # it (e.g. a caller still running the merged C1 verifier).
+    verifier_report = args.verifier_report or f"verifier_result_{date}.json"
+    regen_dir = args.regen_dir or os.path.join(run_dir, "regen_v2")
+    os.makedirs(regen_dir, exist_ok=True)
+    regen_journal = os.path.join(
+        regen_dir, f"booking_{date}_regen_journal.json")
+
+    cfg_path = args.config
+    if cfg_path is None:
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "slips_config.json")
+        live = os.path.join(LIVE_FILES, "slips_config.json")
+        cfg_path = here if os.path.exists(here) else live
+    cfg = slip_builder.load_config(cfg_path)
+    print(f"[regen] slips config: {cfg_path} "
+          f"({len(cfg['categories'])} categories)")
+    print(f"[regen] regen time (WAT): {regen_time.isoformat()}")
+    print(f"[regen] mode: {'BOOKING' if args.book else 'DRY-RUN (no booking)'}")
+
+    # ---- pre-flight ------------------------------------------------------
+    if not args.skip_suite_check:
+        print("[regen] pre-flight: live test suite must be green")
+        suite = subprocess.run(
+            ["python3", "tests/run_tests.py"], cwd=LIVE_FILES,
+            capture_output=True, text=True)
+        if suite.returncode != 0:
+            print(suite.stdout[-3000:], file=sys.stderr)
+            print(suite.stderr[-3000:], file=sys.stderr)
+            raise RegenError("pre-flight FAILED: live test suite is not "
+                             "green — refusing to regenerate")
+        print("[regen] pre-flight: suite green")
+    journal, journal_path = load_journal_strict(regen_journal)
+    print(f"[regen] pre-flight: regen journal {journal_path} "
+          f"({'present, ' + str(len(journal['slips'])) + ' slips' if journal else 'absent (fresh run)'})")
+    if journal and not args.force:
+        print("[regen] pre-flight: journaled slips will be skipped "
+              "(use --force to re-book)")
+
+    # ---- kickoff filter --------------------------------------------------
+    manifest, manifest_path = build_manifest(run_dir, regen_time,
+                                             out_dir=regen_dir)
+    print(f"[regen] kickoff filter: {manifest['included']} included / "
+          f"{manifest['excluded']} excluded (of {manifest['total']}) — "
+          f"manifest {manifest_path}")
+    if manifest["included"] == 0:
+        raise RegenError("kickoff filter left zero fixtures — nothing to "
+                         "regenerate; refusing to build an empty board")
+
+    env_extra = {"GOAT_REGEN_MANIFEST": manifest_path,
+                 "GOAT_REGEN_TIME_WAT": regen_time.isoformat()}
+
+    # ---- pipeline ---------------------------------------------------------
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    slips_path = os.path.join(run_dir, "slips.json")
+    for name, cmd in STEPS:
+        if name == "story":
+            # PIPELINE_WIRING.md §1a: the story engine in live mode is the
+            # second engine; it writes story_picks_<date>.json and
+            # story_verdicts.json into the run folder. A story failure
+            # aborts the regen — a board without its second engine is not
+            # regenerated silently (the verifier itself tolerates a
+            # missing story_verdicts.json, but the driver does not).
+            # B10 (regen, 2 Dec 2026): the pipeline never produces a
+            # standalone last5.json (last-5 lives inside the gismo packet
+            # / enrichment_v2.json), and story_selector.py crashes on a
+            # missing --last5 file. Pass --last5 only when the file
+            # exists; otherwise omit it (the story engine falls back to
+            # football-data / FotMob / gismo-form sources, as the morning
+            # shadow run and the NE2 live run did).
+            story_cmd = ["python3",
+                         os.path.join(LIVE_FILES, "story_selector.py"),
+                         "events.json",
+                         "--football-data", "football_data.json"]
+            if os.path.exists(os.path.join(run_dir, "last5.json")):
+                story_cmd += ["--last5", "last5.json"]
+            story_cmd += ["--enrichment", "enrichment_v2.json",
+                          "--out", run_dir, "--date", date, "--live"]
+            run_step("story (story engine --live)", story_cmd, run_dir,
+                     env_extra)
+            continue
+        if name == "consensus":
+            # PIPELINE_WIRING.md §1b: build_consensus.py is disabled-safe
+            # — if it cannot build, S6 stays disabled and the fact is
+            # logged; it never blocks the regen. A non-zero exit is
+            # therefore caught here instead of aborting.
+            consensus_cmd = ["python3",
+                             os.path.join(LIVE_FILES, "build_consensus.py"),
+                             "--run-dir", run_dir, "--date", date]
+            try:
+                run_step("consensus", consensus_cmd, run_dir, env_extra)
+            except RegenError as e:
+                print(f"[regen] consensus could not build ({e}) — S6 "
+                      f"stays disabled-safe; continuing without it")
+            continue
+        if name == "verify":
+            if args.verifier_cmd:
+                vcmd = [t.format(run_dir=run_dir, verdicts=verdicts_path,
+                                 slips=slips_path, date=date)
+                        for t in args.verifier_cmd.split()]
+            else:
+                vcmd = default_verifier_cmd(run_dir, verdicts_path,
+                                            slips_path, date)
+            _step_start = time.time()
+            run_step("verify (Goal Verifier)", vcmd, run_dir, env_extra)
+            ok, msg = verifier_completed(run_dir, verifier_report,
+                                         min_mtime=_step_start)
+            if not ok:
+                raise RegenError(f"Goal Verifier did not complete: {msg} — "
+                                 "refusing to build the report or book")
+            print(f"[regen] {msg}")
+            # B1: the verify command promotes the swapped board (the
+            # --promote flag in default_verifier_cmd), so verdicts.json
+            # / slips.json now carry the swaps and the goal_verifier
+            # blocks. NE14: pool lists for the report dashboard
+            # (best-effort — skipped when the verdicts carry no
+            # goal_verifier blocks).
+            write_pool_lists(run_dir, cfg, regen_time)
+            continue
+        if name == "checklist":
+            # FINAL gate, after book (PIPELINE_WIRING.md §1g): the
+            # checklist reads the Goal Verifier result and the regen
+            # booking/codes outputs. --final only in --book mode: in
+            # dry-run there is no booking file yet, so the book items
+            # are PENDING by design and --final would abort the preview.
+            # A checklist failure (run_step raises on non-zero exit)
+            # aborts the regen as undelivered.
+            checklist_cmd = ["python3",
+                             os.path.join(LIVE_FILES, "run_checklist.py"),
+                             run_dir,
+                             "--verdicts", "verdicts.json",
+                             "--slips", "slips.json",
+                             "--booking",
+                             os.path.join(regen_dir,
+                                          f"booking_{date}.json"),
+                             "--codes",
+                             os.path.join(regen_dir, "codes.json"),
+                             "--verifier", verifier_report]
+            if args.book:
+                checklist_cmd.append("--final")
+            run_step("checklist (final gate)", checklist_cmd, run_dir,
+                     env_extra)
+            continue
+        if name == "book":
+            book_cmd = ["python3",
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     "book_main_slips.py"),
+                        "--config", cfg_path, "--run-dir", run_dir,
+                        "--journal", regen_journal,
+                        "--out-dir", regen_dir,
+                        "--regen-time", regen_time.isoformat()]
+            book_cmd.append("--book" if args.book else "--dry-run")
+            if args.force:
+                book_cmd.append("--force")
+            run_step("book", book_cmd, run_dir, env_extra)
+            if args.book:
+                # NE27 (2 Dec 2026): the booker writes codes.json to the
+                # regen folder, but build_report.py reads BASE/codes.json
+                # (the run root). Place the regen codes at the run root
+                # (archiving the morning board's codes first), re-render
+                # the report with the codes, and verify the rendered table
+                # shows every booked code — a missing code aborts the
+                # regen as undelivered instead of shipping a placeholder
+                # report (the 2 Dec incident: the report was built 67 s
+                # before codes.json existed and never re-rendered).
+                place_regen_codes(run_dir, regen_dir, date)
+                run_step("report (re-render with codes)",
+                         ["python3", "build_report.py"], run_dir, env_extra)
+                ok, problems = verify_report_codes(
+                    run_dir, os.path.join(regen_dir, "codes.json"),
+                    os.path.join(run_dir, "report.html"), cfg)
+                if not ok:
+                    raise RegenError(
+                        "report-codes verification failed: " +
+                        "; ".join(problems) +
+                        " — refusing to deliver a report whose codes "
+                        "are not shown")
+                print("[regen] report-codes verification passed: every "
+                      "booked code is shown in the report")
+            else:
+                print("[regen] dry-run: no codes minted — report re-render "
+                      "skipped (placeholder codes are expected in a "
+                      "dry-run preview)")
+            continue
+        if name == "report":
+            # Runs the run folder's build_report.py (cwd=run_dir). Landing
+            # precondition: that copy must be the merged NE15 one (the
+            # coordinator's landing step copies the staged build_report.py
+            # + slips_config.json into the run folder / live files first);
+            # the merged copy resolves slips_config.json next to itself.
+            run_step("report", ["python3", "build_report.py"], run_dir,
+                     env_extra)
+            continue
+        run_step(name, cmd, run_dir, env_extra)
+        if name == "analyse":
+            # Post-merge gate: drop any verdict whose kickoff is at or
+            # before the regen time (a fixture that kicked off while the
+            # run was in flight). The board must never carry it into the
+            # verifier, the report or booking.
+            data = json.load(open(verdicts_path, encoding="utf-8"))
+            kept, dropped = slip_builder.split_by_kickoff(
+                data["verdicts"], regen_time)
+            if dropped:
+                print(f"[regen] post-merge gate: dropping "
+                      f"{len(dropped)} verdict(s) kicked off at/before "
+                      f"regen time: {[v['eventId'] for v in dropped]}")
+                data["verdicts"] = kept
+                # Board lists in the merge output reference eventIds; drop
+                # any that point at dropped fixtures.
+                dropped_ids = {v["eventId"] for v in dropped}
+                # Board-list keys come from the config, not a hardcoded
+                # list: every board_list category names its board_key.
+                board_keys = [c.get("board_key") for c in cfg["categories"]
+                            if c.get("board_key")]
+                for key in board_keys:
+                    if key in data:
+                        data[key] = [e for e in data[key]
+                                     if e not in dropped_ids]
+                tmp = verdicts_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2)
+                os.replace(tmp, verdicts_path)
+            # M4 (review, 2 Dec 2026): rebuild slips.json from the new
+            # builder on the regen verdicts, BEFORE verify — see
+            # build_slips_file. Runs whether or not the gate dropped
+            # anything: the morning's slips.json is stale either way.
+            build_slips_file(run_dir, env_extra)
+
+    print(f"[regen] done: {manifest['included']} fixtures regenerated, "
+          f"{manifest['excluded']} excluded as already kicked off; "
+          f"mode {'BOOKING' if args.book else 'DRY-RUN'}; regen folder "
+          f"{regen_dir} (journal {regen_journal})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

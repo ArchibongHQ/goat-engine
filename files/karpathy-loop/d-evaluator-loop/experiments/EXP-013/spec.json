@@ -1,0 +1,9 @@
+{
+ "id": "EXP-013",
+ "change": "DELIBERATELY BAD: invert every probability (p' = 1 - p)",
+ "why": "Control: anti-signal must be rejected.",
+ "expected": "Log-loss rises sharply; discarded.",
+ "transform": "invert",
+ "params": {},
+ "mechanism": "No mechanism \u2014 deliberately-bad control, expected to be discarded."
+}

@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# run_verifier_agent.sh — cron wrapper: cron step -> goat_verify (Jarvis CLI)
+# -> verifier agent -> deterministic gate. NE8, 2 Dec 2026.
+# Staged (not wired into any live cron by this build).
+#
+# Usage:
+#   run_verifier_agent.sh --date 2026-12-02 --run-dir DIR \
+#       --verifier-dir DIR [--agent-dir DIR] [--stage p1p2|p3] [--dry-run]
+#
+# Fail-closed rule: on any non-zero CLI exit with no verdict file in the
+# run dir, the wrapper writes a withheld event itself (AGENT_CRASH) and
+# propagates the non-zero exit. It NEVER fabricates a PASS.
+set -u
+DATE=""
+RUN_DIR=""
+VERIFIER_DIR="/home/hatch/workspace/goals/daily-oracle-report-pipeline/files"
+AGENT_DIR="$(cd "$(dirname "$0")" && pwd)"
+STAGE="p1p2"
+DRY_RUN=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --date) DATE="$2"; shift 2 ;;
+    --run-dir) RUN_DIR="$2"; shift 2 ;;
+    --verifier-dir) VERIFIER_DIR="$2"; shift 2 ;;
+    --agent-dir) AGENT_DIR="$2"; shift 2 ;;
+    --stage) STAGE="$2"; shift 2 ;;
+    --dry-run) DRY_RUN="--dry-run"; shift 1 ;;
+    *) echo "run_verifier_agent.sh: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+
+if [ -z "$DATE" ] || [ -z "$RUN_DIR" ]; then
+  echo "run_verifier_agent.sh: --date and --run-dir are required" >&2
+  exit 2
+fi
+
+# NE8: the wrapper now calls the Jarvis CLI (goat_verify), which owns the
+# JSONL audit log, the guardrail re-check, the checklist recording, the
+# correction note, and the run record. The CLI invokes the agent, which
+# invokes the deterministic gate. No step in this chain decides a market.
+python3 "$AGENT_DIR/goat_verify" --date "$DATE" --run-dir "$RUN_DIR" \
+  --stage "$STAGE" --verifier-dir "$VERIFIER_DIR" --agent-dir "$AGENT_DIR" \
+  --verifier-params "$VERIFIER_DIR/verifier_params.json" \
+  --agent-timeout 900 --gate-timeout 600 \
+  --max-fix-attempts 3 --deadline 06:00 $DRY_RUN
+CLI_EXIT=$?
+
+if [ "$CLI_EXIT" -ne 0 ] && [ ! -f "$RUN_DIR/verifier_result_${DATE}.json" ]; then
+  # The CLI died before anything was written: write the withheld event
+  # ourselves (stdlib only, same shape as C1's writer) so the run is
+  # WITHHELD, never silent, never a pass.
+  RUN_DIR="$RUN_DIR" DATE="$DATE" python3 - <<'EOF'
+import json, os
+run_dir = os.environ["RUN_DIR"]
+date = os.environ["DATE"]
+event = {"date": date, "run_id": date + "T04:15", "event_type": "WITHHELD",
+         "failing_checks": ["AGENT_CRASH"],
+         "verdict_file": "", "timestamp_utc": "",
+         "fixed": False, "fix_attempts": []}
+from datetime import datetime, timezone
+event["timestamp_utc"] = datetime.now(timezone.utc).isoformat()
+path = os.path.join(run_dir, "withheld_%s.json" % date)
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as h:
+    json.dump(event, h, indent=1, sort_keys=True)
+os.replace(tmp, path)
+print("run_verifier_agent.sh: CLI died with no verdict file — "
+      "wrote WITHHELD event %s" % path)
+EOF
+fi
+
+exit "$CLI_EXIT"

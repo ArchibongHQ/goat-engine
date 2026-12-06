@@ -1,0 +1,11 @@
+{
+ "id": "EXP-001",
+ "change": "Temperature T=1.2 on the model probability (soften)",
+ "why": "2 Dec picks are overconfident on short odds (p_raw 0.82\u20130.93 on goal_bounds, hit rate only 70.8%); softening should cut the log-loss penalty on the 28 losses.",
+ "expected": "Log-loss falls; Brier falls too.",
+ "transform": "temperature",
+ "params": {
+  "T": 1.2
+ },
+ "mechanism": "Softening pulls extreme probabilities toward 0.5, so a confident pick that loses costs less log-loss than before, while a confident pick that wins still scores well \u2014 the classic fix for an overconfident forecaster."
+}

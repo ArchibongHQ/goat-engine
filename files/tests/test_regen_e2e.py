@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""End-to-end smoke test for the merged regen driver + merged
+build_report.py from the run-folder layout (GO condition, review
+2 Dec 2026).
+
+Seeds a scratch run dir from the integration proof run (morning board:
+184 verdicts, 0 goal_verifier blocks) + the merged build_report.py /
+slips_config.json / slip_builder.py (the B6 layout), then drives the
+merged regenerate_board.py in dry-run with acquire / enrich / analyse /
+story / consensus faked (story + consensus are pre-seeded, as NE14's
+tests do) and slips / verify / report / book / checklist executed for
+real. Confirms: the driver imports from the run-folder layout, the
+verify step runs goal_verifier.py with --promote, the promoted
+verdicts.json carries goal_verifier blocks, the report renders GV
+blocks, and the checklist step records verifier_exit / verifier_result.
+
+The checklist step is EXPECTED to fail on this board: the 2 Dec board
+carries pre-existing blocking FAILs (R11 phantoms in slip-validate,
+st-story-rules V-L1 line steps — see PIPELINE_WIRING.md §5), so the
+driver aborts as undelivered with SystemExit(2) at the checklist step,
+after every prior step completed. The test asserts the abort happens
+AT the checklist step and then asserts the artifacts the completed
+steps produced.
+
+The verify step runs the real Goal Verifier over the 178 still-to-play
+fixtures (6 kicked off before the 08:47 regen time), so this test takes
+a few minutes.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROOF = "/home/hatch/workspace/scratch/neural-engine/integration/proof-run"
+BOARD_PROOF = "/home/hatch/workspace/scratch/neural-engine/integration/board-proof"
+SCRATCH = os.environ.get(
+    "NE15_SCRATCH",
+    "/home/hatch/workspace/scratch/neural-engine/ne15-landing-merge/test-tmp")
+os.makedirs(SCRATCH, exist_ok=True)
+sys.path.insert(0, STAGE)
+sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+
+import regenerate_board as rb  # noqa: E402
+
+REGEN_TIME = "2026-12-02 08:47:00+01:00"
+REAL_STEPS = ("slips", "verify", "report", "book", "checklist")
+
+
+class TestRegenEndToEnd(unittest.TestCase):
+    def test_dry_run_promotes_verifies_reports_and_records(self):
+        run_dir = tempfile.mkdtemp(prefix="ne15-e2e-", dir=SCRATCH)
+        for name in ("verdicts.json", "events.json", "enrichment_v2.json",
+                     "story_verdicts.json", "consensus_2026-12-02.json",
+                     "msport_comparison.json", "slips.json"):
+            shutil.copy(os.path.join(PROOF, name),
+                        os.path.join(run_dir, name))
+        # B6 layout: the merged report + config + the builder it imports.
+        # NE31: slip_builder imports goal_verifier_story (NE25), which
+        # imports goat_verifier_rederive, which imports
+        # goat_verifier_market_model — all three must be staged with it
+        # or the staged build_report.py dies on ModuleNotFoundError.
+        # Tier 1 (C2/C5, 4 Dec 2026): slip_builder imports
+        # tier1_ratings / tier1_stakes beside itself and loads
+        # league_base_rates.json from the same dir — all three must be
+        # staged with it or _TIER1_RATINGS is None and three_odds
+        # builds empty (the slip is then absent from slips.json).
+        for name in ("build_report.py", "slips_config.json",
+                     "slip_builder.py", "goal_verifier_story.py",
+                     "goat_verifier_rederive.py",
+                     "goat_verifier_market_model.py",
+                     "tier1_ratings.py", "tier1_stakes.py",
+                     "league_base_rates.json"):
+            shutil.copy(os.path.join(STAGE, name),
+                        os.path.join(run_dir, name))
+        calls = []
+        real_run_step = rb.run_step
+
+        def fake_run_step(name, cmd, run_dir_arg, env_extra=None):
+            calls.append((name, list(cmd)))
+            if any(name.startswith(p) for p in REAL_STEPS):
+                return real_run_step(name, cmd, run_dir_arg, env_extra)
+            return mock.Mock()
+
+        regen_dir = os.path.join(run_dir, "regen_v2")
+        argv = ["--run-dir", run_dir, "--config",
+                os.path.join(run_dir, "slips_config.json"),
+                "--regen-time", REGEN_TIME, "--skip-suite-check",
+                "--regen-dir", regen_dir]
+        old_live_files = rb.LIVE_FILES
+        rb.LIVE_FILES = STAGE  # staged modules for verify/checklist
+        try:
+            with mock.patch.object(rb, "run_step",
+                                   side_effect=fake_run_step):
+                with self.assertRaises(SystemExit) as caught:
+                    rb.main(argv)
+        finally:
+            rb.LIVE_FILES = old_live_files
+        # The abort is at the checklist step (pre-existing board FAILs),
+        # after every prior step completed.
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(
+            [n for n, _ in calls],
+            ["acquire", "enrich", "analyse",
+             "slips (rebuild slips.json from the new builder)",
+             "story (story engine --live)", "consensus",
+             "verify (Goal Verifier)", "report", "book",
+             "checklist (final gate)"])
+        # The verify step ran goal_verifier.py WITH --promote.
+        verify_cmd = [cmd for name, cmd in calls
+                      if name.startswith("verify")][0]
+        self.assertIn("goal_verifier.py", " ".join(verify_cmd))
+        self.assertIn("--promote", verify_cmd)
+        # The promoted verdicts.json carries goal_verifier blocks on all
+        # 178 still-to-play fixtures (6 kicked off before regen time),
+        # with the post-NE32 numbers: 1 swap / 35 KEEP_LABELLED.
+        # (D2 re-pin, 3 Dec 2026, Peter-approved Option A: 39 -> 36.
+        # The 3 legs that lose their VERIFIER_FLAG label are the 2 Dec
+        # batch-5 defect-13 AH legs — sr:match:72221446, sr:match:72221450,
+        # sr:match:76626808 — whose recorded edges are the buggy batch-5
+        # values; under the D2 fix AH raw_edge IS the rule-25 EV, so the
+        # EDGE_SIGN_FLIP check no longer applies to AH and the legs move
+        # NOT_SUPPORTED -> WEAKLY_SUPPORTED, still mismatch-flagged.)
+        # (Fix 2 re-pin, 3 Dec 2026, AH landing, Peter-approved: 36 -> 35.
+        # Zed FC v Wadi Degla, sr:match:73658434, AH Home +1.0 — the only
+        # whole-line AH leg on this board — audits WEAKLY_SUPPORTED instead
+        # of NOT_SUPPORTED once recompute_ah returns p_cover (delta 10.9 ->
+        # 0.1), so clause (A) no longer fires and the leg is KEEP, not
+        # KEEP_LABELLED.)
+        # NE32 replaced the edge-gain swap rule with pure win
+        # probability (ĉ-gain > 2pts), so the 9 NE31 swaps are all
+        # gone — each was a long-odds BTTS target whose ĉ is far below
+        # the selected market's ĉ — and the single swap is the leg P1
+        # reverted under NE31, sr:match:76942650 (Over 3.5 @1.26 →
+        # 1X2 Home @1.02, ĉ-gain +16.4). Labels rise 21 → 39 because
+        # the ĉ-based (A-story) fires more often. (NE28 had 0 swaps /
+        # 30 labels; NE31 had 9 swaps / 21 labels.)
+        with open(os.path.join(run_dir, "verdicts.json"),
+                  encoding="utf-8") as fh:
+            promoted = json.load(fh)
+        self.assertIsInstance(promoted, dict)
+        verdicts = promoted["verdicts"]
+        self.assertEqual(len(verdicts), 178)
+        gv_blocks = [v for v in verdicts
+                     if isinstance(v.get("goal_verifier"), dict)]
+        self.assertEqual(len(gv_blocks), 178)
+        actions = {v["goal_verifier"].get("action") for v in gv_blocks}
+        self.assertEqual(
+            sum(1 for v in gv_blocks
+                if v["goal_verifier"].get("action") == "SWAP"), 1)
+        self.assertEqual(
+            sum(1 for v in gv_blocks
+                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 35)
+        # The M1 leg is KEEP_LABELLED under NE32 (it swapped under
+        # NE31): no target's ĉ beats the engine pick's ĉ (76.0%) by
+        # > 2pts, so no swap is proposed; trigger GOAL_AUDIT.
+        leg_72221448 = [v for v in gv_blocks
+                        if v["eventId"] == "sr:match:72221448"]
+        self.assertEqual(len(leg_72221448), 1)
+        self.assertEqual(leg_72221448[0]["goal_verifier"]["action"],
+                         "KEEP_LABELLED")
+        # Promotion backed the pre-verifier board up first.
+        self.assertTrue(os.path.exists(os.path.join(
+            run_dir, "verdicts.json.pre-verifier-2026-12-02.bak")))
+        self.assertTrue(os.path.exists(os.path.join(
+            run_dir, "slips.json.pre-verifier-2026-12-02.bak")))
+        # The pool lists were written into the promoted verdicts.
+        for key in ("strongest_5", "top_3", "best_value_5",
+                    "top_10_singles"):
+            self.assertIn(key, promoted)
+        # The report renders a GV block per fixture from the promoted
+        # verdicts (no fallback label: the pool lists resolved).
+        with open(os.path.join(run_dir, "report.html"),
+                  encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertEqual(html.count("class='verifier'"), 178)
+        self.assertEqual(html.count("Fallback ranking"), 0)
+        # The report step rebuilt slips.json from the promoted board.
+        # C2/C5 (4 Dec 2026): '3 odds' sources from the Tier 1
+        # calibrated pool — fixtures rated by tier1_ratings, gated by
+        # the §2.1/§2.2 support test, booked as FT Over 1.5 from
+        # events.json. (The W pool it replaced ranked Over 2.5 edges
+        # from the totals reason; gate run 3 Dec: 6 legs @3.43.) The
+        # pool is fine on this board (28 fixtures pass the gates), so
+        # the slip builds here too. 'Match result 10' is BACK (NE31):
+        # F7's removal restores the board's 10 SUPPORTED match-result
+        # legs (raw_edge < +3), so the slip builds with 10 legs.
+        with open(os.path.join(run_dir, "slips.json"),
+                  encoding="utf-8") as fh:
+            slips = json.load(fh)["slips"]
+        self.assertEqual(
+            sorted(s["name"] for s in slips),
+            sorted(["100 odds", "1000 odds", "Lottery ticket",
+                    "20,000 odds", "Defensible 10", "3 odds",
+                    "Halves 10", "Corners 10", "Match result 10"]))
+        # The checklist step ran and recorded the verifier outcome
+        # (even though it then failed the run on pre-existing FAILs).
+        with open(os.path.join(run_dir, "checklist.json"),
+                  encoding="utf-8") as fh:
+            checklist = json.load(fh)
+        self.assertEqual(checklist.get("verifier_exit"), 0)
+        self.assertEqual(checklist.get("verifier_result"), "PASS_LABELLED")
+
+
+class TestStrongestFiveFallbackLabel(unittest.TestCase):
+    """m5 (review, 2 Dec 2026): the ported Strongest-5 fail-safe must
+    also guard a missing dashboard key / absent pool lists (integrated
+    build_report.py:1128 raised KeyError/TypeError there), not just the
+    empty-list case. Render with the config stripped of the dashboard
+    key and the verdicts stripped of the pool keys: no crash, and the
+    fallback label appears exactly once."""
+
+    def test_missing_dash_key_renders_with_fallback_label(self):
+        run_dir = tempfile.mkdtemp(prefix="ne15-m5-", dir=SCRATCH)
+        for name in ("verdicts.json", "events.json",
+                     "msport_comparison.json", "story_verdicts.json"):
+            shutil.copy(os.path.join(BOARD_PROOF, name),
+                        os.path.join(run_dir, name))
+        # NE31: slip_builder imports goal_verifier_story (NE25) ->
+        # goat_verifier_rederive -> goat_verifier_market_model; stage
+        # the whole import closure or the staged build_report.py dies
+        # on ModuleNotFoundError (same as the e2e test above).
+        for name in ("build_report.py", "slip_builder.py",
+                     "goal_verifier_story.py", "goat_verifier_rederive.py",
+                     "goat_verifier_market_model.py"):
+            shutil.copy(os.path.join(STAGE, name),
+                        os.path.join(run_dir, name))
+        with open(os.path.join(STAGE, "slips_config.json"),
+                  encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        cfg.get("global", {}).pop("dashboard", None)
+        with open(os.path.join(run_dir, "slips_config.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+        with open(os.path.join(run_dir, "verdicts.json"),
+                  encoding="utf-8") as fh:
+            data = json.load(fh)
+        for key in ("strongest_5", "top_3", "best_value_5",
+                    "top_10_singles", "top_3_treble", "three_odds_slip",
+                    "value_acca_10", "defensible_10", "top_best_20",
+                    "forty_best"):
+            data.pop(key, None)
+        with open(os.path.join(run_dir, "verdicts.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump(data, fh)
+        proc = subprocess.run(
+            [sys.executable, "build_report.py"], cwd=run_dir,
+            capture_output=True, text=True, timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        with open(os.path.join(run_dir, "report.html"),
+                  encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertEqual(html.count("Fallback ranking"), 1)
+
+
+if __name__ == "__main__":
+    os.makedirs(SCRATCH, exist_ok=True)
+    unittest.main(verbosity=2)

@@ -1,0 +1,22 @@
+{
+  "id": "RT-02",
+  "family": "band_temperature",
+  "condition": "T3_hypothesis_refuted",
+  "evidence": {
+    "distinct_attempts": 2,
+    "n_current": 183,
+    "largest_n_delta": -0.002009,
+    "largest_n_id": "P2-001",
+    "hypothesis_id": "H7-P03",
+    "reason": "Banded softening refuted as stated in Window 1: overconfidence is spread across odds bands, not concentrated under 1.30; do not re-run without a new diagnosis.",
+    "refutation_evidence": "P2-001 delta -0.002009 and P2-003 delta -0.005458 on n=96 \u2014 the band variants barely move log-loss, while the global soften moved it -0.024608 on the same snapshot; the band is not where the miscalibration lives."
+  },
+  "parent_experiment_ids": [
+    "P2-001",
+    "P2-003"
+  ],
+  "n_current": 183,
+  "gate_met": false,
+  "method_blocked": true,
+  "gate_condition": "gate_met_or_method_blocked"
+}

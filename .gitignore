@@ -1,0 +1,75 @@
+# G.O.A.T. — .gitignore
+# Code + durable artifacts ONLY. Daily run data never goes in git.
+
+# --- secrets: never commit ---
+.env
+*.env
+!.env.example
+*.pem
+*.key
+id_rsa*
+credentials*.json
+*secret*
+kaggle.json
+
+# --- live state & delivery records (VM-only) ---
+hidden_files/
+delivery_ledger.json
+calibration_tracker.json
+telegram*.json
+*.lock
+booking_*journal*.json
+codes*.json
+booking_*.json
+*.db
+*.sqlite*
+*.sqlite3
+
+# --- run archives & data (grows ~1.5 GB/day) ---
+/daily-runs/
+**/raw/
+**/events.json
+**/enrichment_v2.json
+**/verdicts*.json
+**/report.html
+**/checklist.html
+**/closing_odds/
+
+# --- build scratch & staging trees ---
+**/builds/
+**/neural-engine/
+**/integrated/
+**/live-backup-*/
+
+# --- generated test scratch & bytecode ---
+**/tests/tmp/
+**/tmp/
+__pycache__/
+*.pyc
+*.pyo
+*.orig
+*.bak*
+
+# --- duplicate / stale / unrelated trees inside files/ ---
+# files/daily-oracle-plan/ is a byte-identical duplicate of docs/plans/.
+files/daily-oracle-plan/
+# files/run-folder/ holds stale third copies of the regen-driver scripts;
+# the canonical copies now live at files/ root (see docs/rescue-notes-2026-12-06.md).
+files/run-folder/
+# Unrelated setup-guide PDF + screenshots; not part of the daily pipeline.
+files/oracle-archive-windows-setup-guide/
+
+# --- agent-platform working files ---
+agent_notes/
+briefs/
+references/
+GOAL.md
+.suite.lock
+.gbrain-owner-*.json
+*.muse-github-snapshot-sync.json
+
+# --- golden-master corpus is pinned by the suite manifest: never ignored ---
+# (these names also match the data patterns above; the negations win.)
+!files/golden_master/corpus/inputs/events.json
+!files/golden_master/corpus/inputs/enrichment_v2.json
+!files/golden_master/corpus/inputs/verdicts_v6_corrected.json

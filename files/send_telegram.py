@@ -1,0 +1,599 @@
+#!/usr/bin/env python3
+"""Send G.O.A.T. board deliveries through the dedicated Telegram bot.
+
+Reads the bot token from the project .env (TELEGRAM_BOT_TOKEN) via
+goat_env.py — the single source of truth for all G.O.A.T. credentials
+(1 Dec 2026, Peter's direction: store all in env, call from there).
+The token is never in this file, never in an argument, never printed
+and never in a log. The one exception is --token, which exists for the
+dry-run transport check with a FAKE token and must never carry a real one.
+
+Commands:
+    send_telegram.py verify
+    send_telegram.py get-chat-id
+    send_telegram.py send-text --chat-id <id> --file <text file>
+    send_telegram.py send-document --chat-id <id> --file <path> [--caption <text>]
+
+The chat id comes from --chat-id, from hidden_files/telegram.json,
+or from TELEGRAM_CHAT_ID in the .env — in that order. It is never invented.
+
+Transport is curl, the same style as the SportyBet scripts (E2/E3),
+because urllib truncates responses on this egress path and curl handles
+the multipart upload for sendDocument. Text is sent with NO parse mode,
+so no markup escaping can fail a send. A 429 waits the returned
+retry_after and retries once. A 403 fails clearly (bot blocked, or
+Start never pressed) and is never retried silently.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import goat_env
+
+# ORACLE import item 1: the delivery ledger (dedupe + 2xx != delivery).
+# Lives beside this file in the goal files dir; stdlib only.
+import delivery_ledger as dl
+
+API_TEMPLATE = "https://api.telegram.org/bot{}/"
+CHAT_FILE = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/hidden_files/telegram.json"
+)
+MAX_TEXT = 4096          # Bot API: sendMessage text is 1-4096 characters
+MAX_CAPTION = 1024       # Bot API: captions are 1024 characters
+MAX_DOCUMENT = 50 * 1024 * 1024   # Bot API: sendDocument up to 50 MB
+PACE_SECONDS = 1.1       # Bot API: about 1 message per second per chat
+MAX_RETRY_WAIT = 120     # never sleep longer than this on a 429
+
+
+class TelegramError(RuntimeError):
+    """A failed Bot API call, with a message safe to show the operator."""
+
+    def __init__(self, message, *, http_code=None, error_code=None, kind=None):
+        super().__init__(message)
+        self.http_code = http_code
+        self.error_code = error_code
+        self.kind = kind  # "terminal" | "rate_limited" | "api_error" | "transport" | "unparseable"
+
+
+def build_url(method, token_override=None):
+    """The method URL with the credential in the path, as /bot{}/ requires.
+
+    The token comes from the project .env (TELEGRAM_BOT_TOKEN) via
+    goat_env — never from an argument (except the --token FAKE-token
+    dry-run override), never printed, never logged. The URL is never
+    printed or logged anywhere in this script.
+    """
+    token = token_override or goat_env.require("TELEGRAM_BOT_TOKEN")
+    return ("https://api.telegram.org/bot"
+            + urllib.parse.quote(token, safe="") + "/" + method)
+
+
+def curl_call(args, timeout):
+    """Run curl the way the SportyBet scripts do. Returns (rc, stdout)."""
+    try:
+        out = subprocess.run(
+            ["curl", "-s", "-m", str(timeout)] + args,
+            capture_output=True, timeout=timeout + 10)
+    except subprocess.TimeoutExpired:
+        raise TelegramError(
+            "curl timed out after %ss; the request may or may not have "
+            "reached Telegram, so check the chat history on Peter's "
+            "device before retrying a send (getUpdates returns only "
+            "inbound updates and cannot confirm an outbound send)"
+            % timeout, kind="transport")
+    return out.returncode, out.stdout
+
+
+def curl_json(args, timeout):
+    """Run curl with args (URL last), body to a temp file, HTTP code from -w.
+
+    Returns (http_code, parsed_json). Raises TelegramError on a curl
+    failure or an unparseable body. The URL is never included in an
+    error message.
+    """
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix="send_telegram_", suffix=".json")
+        os.close(fd)
+        rc, stdout = curl_call(
+            args + ["-o", tmp, "-w", "%{http_code}"], timeout)
+        if rc != 0:
+            raise TelegramError(
+                "curl failed (rc=%d) calling the Bot API; check the network "
+                "and retry" % rc, kind="transport")
+        try:
+            http_code = int(stdout.decode("utf-8", errors="replace").strip())
+        except ValueError:
+            raise TelegramError("curl returned no HTTP code",
+                                kind="unparseable")
+        with open(tmp, "rb") as f:
+            raw = f.read()
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise TelegramError(
+                "Telegram returned HTTP %d with a body that is not JSON"
+                % http_code, http_code=http_code, kind="unparseable")
+        return http_code, payload
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def call_api(url, curl_args, timeout):
+    """One Bot API call with the 429/403/401 rules. Returns result.
+
+    A 429 waits the returned retry_after (capped) and retries once. A 403
+    fails at once with a clear message. A 401 fails at once: the token is
+    bad. Any other non-ok reply fails with Telegram's own description.
+    The URL is passed to curl but never printed or logged.
+    """
+    args = curl_args + [url]
+    wait = None
+    for attempt in range(2):
+        if wait is not None:
+            time.sleep(wait)
+        http_code, payload = curl_json(args, timeout)
+        if payload.get("ok"):
+            return payload.get("result")
+        error_code = payload.get("error_code", http_code)
+        description = payload.get("description", "no description")
+        if error_code == 429 and attempt == 0:
+            retry_after = payload.get("parameters", {}).get("retry_after")
+            if retry_after is None:
+                retry_after = 5
+            wait = min(int(retry_after), MAX_RETRY_WAIT)
+            print("rate limited (429), waiting %ss and retrying once"
+                  % wait, file=sys.stderr)
+            continue
+        if error_code == 401:
+            raise TelegramError(
+                "Telegram rejected the token (401 Unauthorized): %s. "
+                "The bot token is invalid or revoked; update "
+                "TELEGRAM_BOT_TOKEN in the project .env and run verify "
+                "again." % description,
+                http_code=error_code, error_code=error_code, kind="terminal")
+        if error_code == 403:
+            raise TelegramError(
+                "Telegram refused (403 Forbidden): %s. The bot was blocked "
+                "by the user, or the user never pressed Start on the bot. "
+                "Ask Peter to press Start, run get-chat-id, and try again. "
+                "This is not retried." % description,
+                http_code=error_code, error_code=error_code, kind="terminal")
+        raise TelegramError(
+            "Telegram returned HTTP %s: %s" % (error_code, description),
+            http_code=error_code, error_code=error_code, kind="api_error")
+    raise TelegramError("rate limited (429) twice; retry the send later",
+                        kind="rate_limited")
+
+
+def api_get(method, token_override=None, timeout=30, query=None):
+    url = build_url(method, token_override)
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    return call_api(url, ["-X", "GET"], timeout)
+
+
+def api_post_json(method, payload, token_override=None, timeout=60):
+    url = build_url(method, token_override)
+    return call_api(url, ["-X", "POST", "-H", "Content-Type: application/json",
+                          "-d", json.dumps(payload)], timeout)
+
+
+def api_post_multipart(method, fields, token_override=None, timeout=180):
+    """Multipart POST for sendDocument. fields is a list of curl -F args.
+
+    Text fields use --form-string so a value starting with @ is sent
+    literally instead of being read as a file by curl.
+    """
+    url = build_url(method, token_override)
+    return call_api(url, ["-X", "POST"] + fields, timeout)
+
+
+def utf16_len(text):
+    """Length in UTF-16 code units, the unit the Bot API counts."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def hard_split(line, limit):
+    """Split one over-long line into pieces of at most limit UTF-16 units,
+    never splitting a surrogate pair."""
+    pieces, current, current_len = [], "", 0
+    for char in line:
+        char_len = 2 if ord(char) > 0xFFFF else 1
+        if current and current_len + char_len > limit:
+            pieces.append(current)
+            current, current_len = "", 0
+        current += char
+        current_len += char_len
+    if current:
+        pieces.append(current)
+    return pieces
+
+
+def split_text(text, limit=MAX_TEXT):
+    """Split text into messages of at most limit characters, on line
+    boundaries where possible. A single line longer than the limit is
+    hard-split. No chunk is empty and none exceeds the limit."""
+    chunks, current, current_len = [], "", 0
+    for line in text.splitlines():
+        line_len = utf16_len(line)
+        if line_len > limit:
+            if current:
+                chunks.append(current)
+                current, current_len = "", 0
+            chunks.extend(hard_split(line, limit))
+            continue
+        join_len = 1 if current else 0
+        if current and current_len + join_len + line_len > limit:
+            chunks.append(current)
+            current, current_len = line, line_len
+        else:
+            current = current + ("\n" if current else "") + line
+            current_len += join_len + line_len
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def load_chat_id(flag):
+    """Chat id from --chat-id, else the file get-chat-id wrote, else
+    TELEGRAM_CHAT_ID from the .env. Never invented: without any of
+    those, the command fails with instructions."""
+    if flag:
+        if not flag.lstrip("-").isdigit():
+            raise TelegramError(
+                "--chat-id must be a number (the id get-chat-id printed)")
+        return int(flag)
+    if os.path.exists(CHAT_FILE):
+        try:
+            with open(CHAT_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+        except (ValueError, OSError) as exc:
+            raise TelegramError(
+                "saved chat file %s is unreadable: %s; run get-chat-id "
+                "again" % (CHAT_FILE, exc))
+        chat_id = data.get("chat_id")
+        if isinstance(chat_id, int):
+            return chat_id
+    env_chat = goat_env.get("TELEGRAM_CHAT_ID")
+    if env_chat and env_chat.lstrip("-").isdigit():
+        return int(env_chat)
+    raise TelegramError(
+        "no chat id known. Pass --chat-id, or run get-chat-id after Peter "
+        "presses Start on the bot.")
+
+
+def save_chat_id(chat_id, username, first_name):
+    """Record a real, discovered chat id atomically. Called only by
+    get-chat-id, only with a chat id Telegram itself returned."""
+    os.makedirs(os.path.dirname(CHAT_FILE), exist_ok=True)
+    data = {"chat_id": chat_id, "username": username,
+            "first_name": first_name,
+            "saved_at_utc": datetime.now(timezone.utc).isoformat(),
+            "source": "getUpdates, most recent private message"}
+    tmp = CHAT_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, CHAT_FILE)
+
+
+def cmd_verify(args):
+    result = api_get("getMe", token_override=args.token)
+    username = result.get("username", "?")
+    print("Bot verified: @%s (id %s, name %s)"
+          % (username, result.get("id"), result.get("first_name", "")))
+    return 0
+
+
+def cmd_get_chat_id(args):
+    result = api_get("getUpdates", token_override=args.token,
+                     query={"limit": 100})
+    private = []
+    for update in result or []:
+        message = update.get("message") or {}
+        chat = message.get("chat") or {}
+        if chat.get("type") == "private":
+            private.append((update, message, chat))
+    if not private:
+        raise TelegramError(
+            "no private message found in getUpdates. Peter must press "
+            "Start on the bot first, then run get-chat-id again.")
+    update, message, chat = private[-1]
+    chat_id = chat.get("id")
+    sender = message.get("from") or {}
+    username = sender.get("username") or chat.get("username") or ""
+    first_name = sender.get("first_name") or chat.get("first_name") or ""
+    text = (message.get("text") or "")[:80]
+    distinct = sorted({c.get("id") for _, _, c in private})
+    if len(distinct) > 1:
+        print("warning: %d different private chats messaged the bot "
+              "(%s); using the most recent one, confirm it is Peter's"
+              % (len(distinct), ", ".join(str(x) for x in distinct)),
+              file=sys.stderr)
+    print("chat_id: %s" % chat_id)
+    print("from: %s (@%s)" % (first_name, username))
+    if text:
+        print("last message: %s" % text)
+    save_chat_id(chat_id, username, first_name)
+    print("saved to %s" % CHAT_FILE)
+    return 0
+
+
+def today_wat():
+    """Today's date YYYY-MM-DD in Africa/Lagos (the run date)."""
+    from zoneinfo import ZoneInfo
+    from datetime import datetime as _dt
+    return _dt.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+
+
+def _result_message_id(result):
+    """The message_id of a Bot API result, or None.
+
+    call_api returns payload.get("result"), which is None when the body
+    says ok:true but carries no result object. A missing id must flow
+    into the ledger as AMBIGUOUS, never crash the sender (a crash here
+    would leave an INTENDED entry with no outcome and no explanation).
+
+    A message_id of 0 is NOT a usable id either (E4, Bot API 10.5,
+    Message: 0 is returned for ephemeral messages and for messages the
+    server scheduled instead of sending immediately — "unusable until it
+    is actually sent"), so 0 maps to None here, exactly like a missing id.
+    """
+    if isinstance(result, dict):
+        mid = result.get("message_id")
+        return mid if mid not in (None, 0) else None
+    return None
+
+
+def cmd_send_text(args):
+    chat_id = load_chat_id(args.chat_id)
+    run_date = args.run_date or today_wat()
+    # Correction C6 (1 Dec 2026): ORACLE_ALLOW_PICKS_TEXT is doc-only in
+    # ORACLE (daily_run.md:59) — no code enforces it. G.O.A.T. enforces
+    # its own flag: picks-as-text (the codes-text companion) is REFUSED
+    # unless GOAT_ALLOW_PICKS_TEXT=on (env) or --allow-picks-text is
+    # passed. The HTML report is the canonical delivery; the codes-text
+    # message is an allowed companion only when explicitly enabled. The
+    # approved Telegram delivery step passes the flag (see the cron
+    # amendment draft); nothing else may send picks as text. Checked
+    # FIRST, before any file read or ledger write, so a refused send
+    # leaves no trace.
+    if not (args.allow_picks_text
+            or os.environ.get("GOAT_ALLOW_PICKS_TEXT") == "on"):
+        raise TelegramError(
+            "picks-as-text refused: GOAT_ALLOW_PICKS_TEXT is not 'on' and "
+            "--allow-picks-text was not passed. The HTML report is the "
+            "canonical delivery; the codes-text companion may only be sent "
+            "when explicitly enabled (correction C6, 1 Dec 2026).")
+    # Local validation BEFORE the ledger intent: a missing/empty file or an
+    # unsplittable text means nothing was sent, so no INTENDED entry may
+    # be left behind to block a fixed re-run. The intent is recorded
+    # immediately before the send loop below (crash-mid-send stays
+    # ambiguous, as the ledger requires).
+    try:
+        with open(args.file, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as exc:
+        raise TelegramError("cannot read %s: %s" % (args.file, exc))
+    if not text.strip():
+        raise TelegramError("nothing to send: %s is empty" % args.file)
+    # Path A (4 Dec 2026, board v2 test send): an inline keyboard file
+    # (JSON) attached as reply_markup on the FIRST chunk only. Read +
+    # validated BEFORE the ledger intent, like the text file above, so
+    # a bad markup file fails before any INTENDED entry exists.
+    reply_markup = None
+    if getattr(args, "reply_markup_file", None):
+        try:
+            with open(args.reply_markup_file, encoding="utf-8") as f:
+                reply_markup = json.load(f)
+        except OSError as exc:
+            raise TelegramError("cannot read reply markup %s: %s"
+                                % (args.reply_markup_file, exc))
+        except json.JSONDecodeError as exc:
+            raise TelegramError("reply markup %s is not valid JSON: %s"
+                                % (args.reply_markup_file, exc))
+        if not isinstance(reply_markup, dict) \
+                or not isinstance(reply_markup.get("inline_keyboard"), list):
+            raise TelegramError(
+                "reply markup %s is not an inline keyboard object "
+                "(need {\"inline_keyboard\": [[...]]})"
+                % args.reply_markup_file)
+    try:
+        chunks = dl.split_text_safe(text)   # raises FittingError if a code would be split
+    except dl.FittingError as exc:
+        raise TelegramError("codes text cannot be split safely: %s" % exc)
+    key = dl.make_key(run_date, dl.ARTIFACT_CODES_TEXT, chat_id)
+    # Pre-send dedupe check; a corrupt ledger raises CorruptLedgerError
+    # here and aborts BEFORE any send (load inside record_intent).
+    allowed, reason, existing = dl.check_before_send(
+        dl.load_ledger(args.ledger), run_date, dl.ARTIFACT_CODES_TEXT, chat_id)
+    if not allowed:
+        # Ledger override (4 Dec 2026, board v2 test send): only a SENT
+        # entry can be overridden, only with an explicit authorisation
+        # note, and the override is recorded in the ledger (the prior
+        # delivery stays in the attempts history as SUPERSEDED). An
+        # unresolved attempt (INTENDED / AMBIGUOUS / FAILED_TERMINAL) is
+        # never overridden — it must be resolved first.
+        if getattr(args, "ledger_override", None) \
+                and existing == dl.SENT:
+            prior = dl.record_override(
+                args.ledger, run_date, dl.ARTIFACT_CODES_TEXT, chat_id,
+                args.ledger_override)
+            print("ledger override: prior SENT message_id %s superseded "
+                  "(%s)" % (prior, args.ledger_override))
+        else:
+            raise TelegramError("delivery ledger refuses send: %s" % reason)
+    dl.record_intent(args.ledger, run_date, dl.ARTIFACT_CODES_TEXT, chat_id,
+                     note=getattr(args, "ledger_override", None))
+    message_ids = []
+    try:
+        for i, chunk in enumerate(chunks):
+            payload = {"chat_id": chat_id, "text": chunk}
+            if reply_markup is not None and i == 0:
+                # The keyboard rides the first chunk only: a split text
+                # is one message in parts, and a keyboard on every part
+                # would show the same buttons several times.
+                payload["reply_markup"] = reply_markup
+            result = api_post_json(
+                "sendMessage", payload, token_override=args.token)
+            # May be None: the ledger then records AMBIGUOUS, not SENT
+            # (and a multi-chunk send with ANY chunk missing its id is
+            # AMBIGUOUS — see delivery_ledger.record_result).
+            message_ids.append(_result_message_id(result))
+            print("sent message %d/%d (message_id %s)" % (i + 1, len(chunks), _result_message_id(result)))
+            if i + 1 < len(chunks):
+                time.sleep(PACE_SECONDS)
+    except TelegramError as exc:
+        dl.record_result(args.ledger, key, ok=False, http_code=exc.http_code,
+                         error_code=exc.error_code, kind=exc.kind, error=str(exc))
+        raise
+    # The full id list goes to the ledger even when a chunk lacks one:
+    # record_result keeps the ids the API DID return (chunk 1's id is
+    # needed for the read-back resolve) and classifies AMBIGUOUS when
+    # any chunk is missing its id. The exit code agrees with the ledger
+    # (E4 patch 01 / ruling 8: AMBIGUOUS exits 1, never 0).
+    status = dl.record_result(args.ledger, key, ok=True, message_id=message_ids)
+    if status == dl.AMBIGUOUS:
+        print("ERROR: Telegram answered ok but returned no usable "
+              "message_id; delivery is AMBIGUOUS, not SENT. Verify via "
+              "read-back before re-sending.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_send_document(args):
+    chat_id = load_chat_id(args.chat_id)
+    run_date = args.run_date or today_wat()
+    # Local validation BEFORE the ledger intent (see cmd_send_text):
+    # size and caption checks happen before any INTENDED entry exists.
+    try:
+        size = os.path.getsize(args.file)
+    except OSError as exc:
+        raise TelegramError("cannot read %s: %s" % (args.file, exc))
+    if size > MAX_DOCUMENT:
+        raise TelegramError(
+            "%s is %d bytes, over the 50 MB sendDocument limit"
+            % (args.file, size))
+    caption = args.caption or ""
+    try:
+        caption = dl.fit_caption(caption) if caption else ""
+    except dl.FittingError as exc:
+        raise TelegramError(
+            "caption cannot be fitted without dropping a code: %s" % exc)
+    key = dl.make_key(run_date, dl.ARTIFACT_REPORT, chat_id)
+    allowed, reason, existing = dl.check_before_send(
+        dl.load_ledger(args.ledger), run_date, dl.ARTIFACT_REPORT, chat_id)
+    if not allowed:
+        # Ledger override: same rule as send-text (SENT only, explicit
+        # authorisation note, recorded in the ledger).
+        if getattr(args, "ledger_override", None) \
+                and existing == dl.SENT:
+            prior = dl.record_override(
+                args.ledger, run_date, dl.ARTIFACT_REPORT, chat_id,
+                args.ledger_override)
+            print("ledger override: prior SENT message_id %s superseded "
+                  "(%s)" % (prior, args.ledger_override))
+        else:
+            raise TelegramError("delivery ledger refuses send: %s" % reason)
+    dl.record_intent(args.ledger, run_date, dl.ARTIFACT_REPORT, chat_id,
+                     note=getattr(args, "ledger_override", None))
+    fields = ["--form-string", "chat_id=%d" % chat_id,
+              "-F", "document=@%s" % args.file]
+    if caption:
+        fields += ["--form-string", "caption=%s" % caption]
+    try:
+        result = api_post_multipart("sendDocument", fields,
+                                    token_override=args.token)
+    except TelegramError as exc:
+        dl.record_result(args.ledger, key, ok=False, http_code=exc.http_code,
+                         error_code=exc.error_code, kind=exc.kind, error=str(exc))
+        raise
+    message_id = _result_message_id(result)
+    status = dl.record_result(args.ledger, key, ok=True,
+                              message_id=message_id)
+    print("sent document %s (%d bytes) as message_id %s"
+          % (os.path.basename(args.file), size, message_id))
+    if status == dl.AMBIGUOUS:
+        print("ERROR: Telegram answered ok but returned no usable "
+              "message_id; delivery is AMBIGUOUS, not SENT. Verify via "
+              "read-back before re-sending.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        description="Send G.O.A.T. board deliveries via the Telegram bot. "
+                    "The token comes from the project .env "
+                    "(TELEGRAM_BOT_TOKEN) unless --token is given.")
+    parser.add_argument(
+        "--token", default=None,
+        help="TEST ONLY: use this token instead of the .env credential, "
+             "for the dry-run transport check with a FAKE token. Never pass "
+             "a real token here; production runs read the project .env.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("verify", help="call getMe and print the bot username")
+    p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("get-chat-id",
+                       help="read the chat id from Peter's Start message")
+    p.set_defaults(func=cmd_get_chat_id)
+
+    p = sub.add_parser("send-text", help="send a text file as plain text")
+    p.add_argument("--chat-id", default=None)
+    p.add_argument("--file", required=True)
+    p.add_argument("--ledger", default=dl.DEFAULT_LEDGER_PATH)
+    p.add_argument("--run-date", default=None,
+                   help="run date YYYY-MM-DD (default: today in Africa/Lagos)")
+    p.add_argument("--allow-picks-text", action="store_true",
+                   help="enforced picks-as-text flag (correction C6, 1 Dec "
+                        "2026): the codes-text companion may only be sent "
+                        "when this flag is passed or GOAT_ALLOW_PICKS_TEXT=on")
+    p.add_argument("--reply-markup-file", default=None,
+                   help="attach an inline keyboard: path to a JSON file "
+                        "with {\"inline_keyboard\": [[...]]}; attached to "
+                        "the first chunk only (board v2, 4 Dec 2026)")
+    p.add_argument("--ledger-override", default=None, metavar="NOTE",
+                   help="authorised ledger override: re-send even though "
+                        "this run-date/artifact already shows SENT. The "
+                        "note must name the authorisation (who, when, "
+                        "why); it is recorded in the ledger and the prior "
+                        "delivery is kept as SUPERSEDED, never erased.")
+    p.set_defaults(func=cmd_send_text)
+
+    p = sub.add_parser("send-document", help="send a file as a document")
+    p.add_argument("--chat-id", default=None)
+    p.add_argument("--file", required=True)
+    p.add_argument("--caption", default=None)
+    p.add_argument("--ledger", default=dl.DEFAULT_LEDGER_PATH)
+    p.add_argument("--run-date", default=None,
+                   help="run date YYYY-MM-DD (default: today in Africa/Lagos)")
+    p.add_argument("--ledger-override", default=None, metavar="NOTE",
+                   help="authorised ledger override (see send-text): "
+                        "re-send an already-SENT report, recording the "
+                        "authorisation and keeping the prior delivery as "
+                        "SUPERSEDED.")
+    p.set_defaults(func=cmd_send_document)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except TelegramError as exc:
+        print("ERROR: %s" % exc, file=sys.stderr)
+        return 1
+    except goat_env.EnvError as exc:
+        print("ERROR: %s" % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,0 +1,12 @@
+{
+ "id": "EXP-015",
+ "change": "Jitter: deterministic seeded noise \u00b10.05 on p (noise control)",
+ "why": "Control: pure noise should not produce a keep. If it does, the gate is too loose.",
+ "expected": "Log-loss moves by a hair in either direction; discarded as noise.",
+ "transform": "jitter",
+ "params": {
+  "amp": 0.05,
+  "seed": 7
+ },
+ "mechanism": "No mechanism \u2014 noise control, expected to be discarded."
+}
