@@ -44,7 +44,10 @@ EXPECTED_LIVE_HITS = {
     "learning.py": [],
     "goat_verifier_rederive.py": [],
     "verify_board.py": [],
-    "analyse_batch4.py": [(388, "ppg"), (389, "league_position")],
+    "analyse_batch4.py": [(459, "ppg"), (460, "league_position")],  # net +71 vs the
+                        # pre-07:35 live file: the 6 Dec driver added code above these
+                        # lines (NE13/story-selector); the PREV splice removed 71 lines.
+                        # Same two reads, no new use, verified by grep + scan.
     "build_batch5.py": [(531, "ppg"),
                         (532, "league_position")],  # +8 from the 5 Dec 2026
                         # _PREV_MISSING insert above these lines (gate fix)

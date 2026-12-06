@@ -47,6 +47,35 @@ Early-pass verdicts (00:00-06:00 fixtures) live in early_verdicts.json,
 not verdicts.json: pass --extra-verdicts early_verdicts.json (repeatable)
 so they are snapshotted too.
 
+H3 (6 Dec 2026): T-30 checkpointing. The merged doc is ~90 MB by
+end of day (61 MB mid-day, 90.6 MB / 191,864 entries at 17:00 on
+6 Dec -- it grows through the day) and used to be written once at
+the end of the tick, so a hard kill during the ~240s fetch window
+lost the whole tick (0 entries landed); only the deadline-break path
+was safe. run() now checkpoints the merged doc to
+closing_prices.json.checkpoint -- same shape
+({"date":..., "source":..., "prices":...}), same atomic
+tmp+fsync+os.replace write -- after every 10 attempted events
+(CHECKPOINT_EVERY_N; a checkpoint costs 6-9s of dump depending on
+box load -- measured 5.7-6.7s on a 61.1 MB synthetic doc and 6.2-9.0s
+on the live 90.6 MB doc, 6 Dec -- so ~2 checkpoints, ~12-18s, per
+typical tick) and on a deadline break when entries were added since
+the last checkpoint. The N-boundary checkpoint is skipped when less
+than 15s of deadline remains (the deadline-break checkpoint is the
+backstop). The next tick absorbs the checkpoint into its base
+(merge_closing_prices per event, pre-kickoff guard and latest-wins
+enforced); the checkpoint file is NOT deleted at absorb -- it is
+superseded by the first new checkpoint write or deleted by main()
+after the final write, so a kill in between loses nothing. A tick
+that absorbs entries but captures 0 new ones still writes the final
+doc (absorbed entries count toward the write decision). A corrupt
+checkpoint is warned about and ignored (it is a recovery artifact,
+not the primary doc, which keeps its quarantine behaviour). Stale
+.tmp-* files from killed atomic writes are removed at tick start.
+After the final write main() deletes the checkpoint; on dry-run or
+an empty tick with nothing absorbed it stays for the next tick to
+absorb.
+
 Usage:
   python3 closing_snapshot_driver.py --run-dir <run folder>
       [--verdicts verdicts.json] [--extra-verdicts early_verdicts.json]
@@ -56,11 +85,14 @@ Usage:
 
 import argparse
 import fcntl
+import glob
 import json
 import os
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
+from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import closing_odds as co_mod
@@ -75,6 +107,18 @@ SNAPSHOT_WINDOW_LABEL = "T-25..35"
 # read-modify-write tick (M2, security review 2 Dec 2026 — the plain
 # open("w") write raced the T-20 sweep and the t30m driver).
 LOCKFILE_NAME = ".t30m.lock"
+# H3 (6 Dec 2026): checkpoint the merged doc after this many ATTEMPTED
+# events, and on deadline break when entries were added since the last
+# checkpoint. A checkpoint costs 6-9s of dump depending on box load
+# (measured 5.7-6.7s on a 61.1 MB synthetic doc and 6.2-9.0s on the
+# live 90.6 MB doc, 6 Dec); with ~20 due events/tick that is
+# ~2 checkpoints, ~12-18s -- acceptable inside the 300s cron window
+# against the 240s fetch budget (worst case ~240s fetch + checkpoints
+# + final write ~= 258-275s typical, up to ~300s on a 59-event tick;
+# the N-boundary checkpoint is skipped inside the last 15s of
+# deadline so the deadline-break checkpoint + final write are the
+# only writes past it).
+CHECKPOINT_EVERY_N = 10
 
 
 def due_picks(verdicts, now, window_min=DEFAULT_WINDOW_MIN,
@@ -83,6 +127,12 @@ def due_picks(verdicts, now, window_min=DEFAULT_WINDOW_MIN,
     due = []
     for v in verdicts:
         if v.get("verdict") != "SELECTION":
+            continue
+        if not v.get("eventId"):
+            # A malformed verdict with no eventId would burn the full
+            # retry ladder on a URL that can never succeed: skip it.
+            print(f"due_picks: skipping verdict with no eventId: "
+                  f"{str(v)[:120]!r}", file=sys.stderr)
             continue
         ko = oclv.parse_utc(v.get("kickoff_wat") or v.get("kickoff_utc"))
         if ko is None:
@@ -221,6 +271,94 @@ def _write_prices_doc(out_path, doc):
     os.replace(tmp_path, out_path)
 
 
+def _cleanup_stale_tmps(*base_paths):
+    """Delete abandoned .tmp-* files from killed atomic writes.
+
+    H3: only the two patterns belonging to this tick's docs -- the
+    final doc and its checkpoint -- are removed, nothing broader.
+    A temp file left by a hard kill during _write_prices_doc is dead
+    weight; the atomic write never resumes from one.
+    """
+    for base in base_paths:
+        for tmp in glob.glob(base + ".tmp-*"):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _write_checkpoint(checkpoint_path, date, prices):
+    """Atomic checkpoint write: same helper and shape as the final doc.
+
+    The checkpoint doc is EXACTLY the final doc's shape
+    ({"date":..., "source":..., "prices":...}) -- no format change, no
+    extra keys -- so the next tick can absorb it with the same merge.
+    Returns the seconds the write took (logged by the caller).
+    """
+    start = time.monotonic()
+    _write_prices_doc(checkpoint_path,
+                      {"date": date, "source": "sportybet:close",
+                       "prices": prices})
+    return time.monotonic() - start
+
+
+def _absorb_checkpoint(checkpoint_path, prices):
+    """Merge a checkpoint doc's entries into the base prices dict.
+
+    H3: a checkpoint left by a killed earlier tick holds entries that
+    never reached the final doc. Each event's entries merge via
+    merge_closing_prices, which enforces the pre-kickoff guard and
+    latest-wins. Returns (merged prices, n_absorbed) -- the count of
+    checkpoint entries merged, so the caller knows the tick has
+    something to persist even when it captures 0 new entries (F1,
+    review 6 Dec 2026: a zero-entry tick must not silently discard
+    them).
+
+    The checkpoint file is NOT deleted here (F1 fix shape (b)): it is
+    superseded by the first new checkpoint write (atomic replace of
+    the same path) or deleted by main() after the final write.
+    Deleting at absorb would lose the entries if this tick is
+    hard-killed before either -- the file is the only copy until
+    then. The one exception is a corrupt/unparseable checkpoint: it
+    holds no recoverable data, so it is deleted (with a warning)
+    instead of warning about it on every tick. A merge failure
+    mid-way returns the ORIGINAL prices untouched (merge works on a
+    copy) with 0 absorbed, so a half-merged state is never
+    returned.
+    """
+    if not os.path.exists(checkpoint_path):
+        return prices, 0
+    try:
+        with open(checkpoint_path) as f:
+            checkpoint = json.load(f)
+        if not isinstance(checkpoint, dict):
+            raise ValueError("checkpoint doc is not an object")
+        checkpoint_prices = checkpoint.get("prices") or {}
+        if not isinstance(checkpoint_prices, dict):
+            raise ValueError("checkpoint prices is not an object")
+        merged = prices
+        n_absorbed = 0
+        for event_id, entries in checkpoint_prices.items():
+            if not isinstance(entries, list):
+                raise ValueError("checkpoint entries for %r are not "
+                                 "a list" % (event_id,))
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    raise ValueError("checkpoint entry for %r is not "
+                                     "an object" % (event_id,))
+            merged = merge_closing_prices(merged, event_id, entries)
+            n_absorbed += len(entries)
+    except (OSError, ValueError, AttributeError, TypeError):
+        print("snapshot driver: WARNING checkpoint %s unparseable; "
+              "ignoring" % checkpoint_path, file=sys.stderr)
+        try:
+            os.remove(checkpoint_path)
+        except OSError:
+            pass
+        return prices, 0
+    return merged, n_absorbed
+
+
 def load_verdicts(run_dir, verdicts_path, extra_paths):
     # A missing main board (normal before ~05:00) is not an error: the
     # early pass's --extra-verdicts may still carry due fixtures.
@@ -244,15 +382,92 @@ def load_verdicts(run_dir, verdicts_path, extra_paths):
 
 
 def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
-        fetch=None):
-    """One snapshot tick. Returns (prices_doc, n_events, n_entries)."""
+        fetch=None, deadline=None, checkpoint_every=CHECKPOINT_EVERY_N,
+        breaker=None, out_path=None):
+    """One snapshot tick. Returns (prices_doc, n_events, n_entries,
+    n_absorbed).
+
+    n_events is the number of events actually attempted (the fetch
+    loop called snapshot_event for them), which may be less than the
+    number due when the deadline breaks the loop -- the log line must
+    not overstate coverage on a truncated tick. n_absorbed is the
+    number of entries absorbed from a previous tick's checkpoint (F1:
+    a tick that absorbs entries but captures 0 new ones still has
+    something to persist, so main() writes the final doc when
+    n_entries + n_absorbed > 0).
+
+    F1 (6 Dec 2026): due events are fetched most-urgent-first
+    (minutes-to-kickoff ascending) and the shared tick deadline
+    (time.monotonic() timestamp, None = no deadline) is bound into
+    the real fetch_event, so a sustained 19411 cannot eat the 300s
+    cron window. Injected fakes keep the plain fetch(event_id) call.
+    The final doc is still written once at the end of the tick by
+    main() (an atomic rewrite per event is unaffordable:
+    closing_prices.json is a ~90 MB document by end of day) -- the deadline bounds
+    the fetch loop, so the tick completes and the write happens. The
+    write itself is outside the deadline budget; its duration is
+    logged each tick so the reserve stays evidence-based (measured
+    4-9s on 6 Dec, against a 60s reserve).
+
+    H3 (6 Dec 2026): the merged doc is checkpointed to
+    <out_path>.checkpoint (same shape, same atomic write) after every
+    checkpoint_every ATTEMPTED events and on a deadline break, but
+    only when entries were added since the last checkpoint
+    (last_checkpoint_n tracks the entry count at the last checkpoint,
+    so a tick that captured nothing writes no redundant checkpoint).
+    The N-boundary checkpoint is skipped when less than 15s of
+    deadline remains (F4: a 6-9s checkpoint write fired at ~239s
+    would push the tick past the deadline; the deadline-break
+    checkpoint is the backstop). At tick start, stale .tmp-* files
+    from killed atomic writes are removed, and a checkpoint left by
+    a killed earlier tick is absorbed into the base (its file is NOT
+    deleted at absorb -- it is superseded by the first new
+    checkpoint or by main()'s final write, so a kill in between
+    loses nothing). checkpoint_every <= 0 disables the periodic
+    checkpoint (the deadline-break checkpoint still applies).
+    breaker is the shared per-tick C1 RateLimitBreaker; None creates
+    a fresh one per run() call. out_path overrides the default
+    <run-dir>/closing_prices.json (main() passes its --out so the
+    checkpoint sits next to the doc it protects).
+    """
     date = os.path.basename(os.path.normpath(run_dir))
+    if out_path is None:
+        out_path = os.path.join(run_dir, "closing_prices.json")
+    checkpoint_path = out_path + ".checkpoint"
+    # H3: a hard kill during an atomic write leaves an abandoned
+    # .tmp-* file behind; remove only the two patterns for this
+    # tick's docs, nothing broader.
+    _cleanup_stale_tmps(out_path, checkpoint_path)
     verdicts = load_verdicts(run_dir, verdicts_path, extra_paths)
     due = due_picks(verdicts, now, window_min, window_max)
     by_event = {}
     for v, ko, mins in due:
         by_event.setdefault(v.get("eventId"), []).append((v, ko, mins))
-    out_path = os.path.join(run_dir, "closing_prices.json")
+    # Most-urgent first: every pick for one event shares its kickoff,
+    # so picks[0][2] (minutes-to-ko) orders the event. eventId is the
+    # secondary key so equal-mins events order deterministically.
+    ordered = sorted(by_event.items(), key=lambda kv: (kv[1][0][2], kv[0]))
+    breaker_passed = breaker is not None
+    if breaker is None:
+        # C1: per-tick state -- a fresh breaker per run() call, so a
+        # new tick starts fresh.
+        breaker = co_mod.RateLimitBreaker()
+    if fetch is None:
+        # Bind the deadline AND the breaker into the real fetch.
+        fetch = partial(co_mod.fetch_event, deadline=deadline,
+                        breaker=breaker)
+    elif deadline is not None or breaker_passed:
+        # The deadline (and the breaker) are never bound into an
+        # explicitly passed fetch: say so loudly instead of letting
+        # it pass unnoticed. A fake fetch bypasses the breaker by
+        # design -- it never calls fetch_event.
+        if deadline is not None:
+            print("snapshot driver: deadline set but fetch was passed "
+                  "explicitly; the fetch runs unbounded", file=sys.stderr)
+        if breaker_passed:
+            print("snapshot driver: breaker passed but fetch was "
+                  "passed explicitly; the breaker is not consulted",
+                  file=sys.stderr)
     prices = {}
     if os.path.exists(out_path):
         try:
@@ -272,14 +487,57 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
             print("snapshot driver: WARNING existing %s unparseable; "
                   "quarantined to %s" % (out_path, quarantine))
             prices = {}
+    # H3: absorb a checkpoint left by a killed earlier tick before
+    # fetching anything new. The file is NOT deleted here -- it is
+    # superseded by the first new checkpoint write or by main()'s
+    # final write (F1 fix shape (b)).
+    prices, n_absorbed = _absorb_checkpoint(checkpoint_path, prices)
     n_entries = 0
-    for event_id, picks in by_event.items():
+    n_attempted = 0
+    last_checkpoint_n = 0
+
+    def _checkpoint_or_warn(what):
+        # F7: the checkpoint is best-effort recovery -- a failing
+        # write must not kill the tick. Log it and keep fetching;
+        # last_checkpoint_n does NOT advance, so the next boundary
+        # retries the write.
+        nonlocal last_checkpoint_n
+        try:
+            took = _write_checkpoint(checkpoint_path, date, prices)
+        except OSError as exc:
+            print(f"snapshot driver: WARNING checkpoint write failed "
+                  f"({exc!r}); continuing", file=sys.stderr)
+            return
+        last_checkpoint_n = n_entries
+        print(f"snapshot driver: checkpoint {what} "
+              f"({n_entries} entries, "
+              f"write took {took:.1f}s) -> {checkpoint_path}")
+
+    for event_id, picks in ordered:
+        if deadline is not None and time.monotonic() >= deadline:
+            # H3: deadline break -- checkpoint anything captured since
+            # the last checkpoint so the tick is not lost whole.
+            if n_entries > last_checkpoint_n:
+                _checkpoint_or_warn("on deadline break after %d events"
+                                    % n_attempted)
+            break
+        n_attempted += 1
         entries = snapshot_event(event_id, picks, now, fetch=fetch)
         if entries:
             prices = merge_closing_prices(prices, event_id, entries)
             n_entries += len(entries)
+        if (checkpoint_every and checkpoint_every > 0
+                and n_attempted % checkpoint_every == 0
+                and n_entries > last_checkpoint_n
+                # F4: skip the N-boundary checkpoint when the deadline
+                # is nearly hit -- a 6-9s write here would push the
+                # tick past it. The deadline-break checkpoint above
+                # is the backstop.
+                and (deadline is None
+                     or time.monotonic() < deadline - 15)):
+            _checkpoint_or_warn("after %d events" % n_attempted)
     doc = {"date": date, "source": "sportybet:close", "prices": prices}
-    return doc, len(by_event), n_entries
+    return doc, n_attempted, n_entries, n_absorbed
 
 
 def main(argv=None):
@@ -294,6 +552,10 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--out", default=None, help="closing_prices.json path (default <run-dir>/closing_prices.json)")
     args = ap.parse_args(argv)
+    # F1: the tick clock starts here; the fetch loop shares one deadline
+    # (start + 240s, closing_odds.TICK_DEADLINE_S) so a sustained 19411
+    # cannot eat the 300s cron window.
+    tick_start = time.monotonic()
 
     verdicts_path = args.verdicts or os.path.join(args.run_dir, "verdicts.json")
     out_path = args.out or os.path.join(args.run_dir, "closing_prices.json")
@@ -310,15 +572,48 @@ def main(argv=None):
     if lock_fd is None:
         print("snapshot driver: tick lock held, skipping")
         return 0
+    # C1: one breaker for the whole tick (a new tick starts fresh).
+    breaker = co_mod.RateLimitBreaker()
     try:
-        doc, n_events, n_entries = run(args.run_dir, verdicts_path, args.extra_verdicts,
-                                       now, args.window_min, args.window_max)
-        print(f"snapshot driver: {n_entries} entries for {n_events} events "
-              f"(window T-{args.window_min:.0f}..{args.window_max:.0f}m, now {now.isoformat()})")
-        if args.dry_run or not n_entries:
+        doc, n_events, n_entries, n_absorbed = run(
+            args.run_dir, verdicts_path, args.extra_verdicts,
+            now, args.window_min, args.window_max,
+            deadline=tick_start + co_mod.TICK_DEADLINE_S,
+            breaker=breaker, out_path=out_path)
+        summary = (f"snapshot driver: {n_entries} entries for {n_events} events "
+                   f"(window T-{args.window_min:.0f}..{args.window_max:.0f}m, now {now.isoformat()})")
+        if n_absorbed:
+            # F1: the tick persisted absorbed entries too -- say so,
+            # or a 0-entry tick that saved a checkpoint looks empty.
+            summary += f" [absorbed {n_absorbed}]"
+        if breaker.tripped:
+            # F5: `tripped` is a latch -- say whether the breaker is
+            # still blocking or the cooldown elapsed and fetching
+            # resumed, or a tick that recovered looks storm-hit.
+            state = "blocked" if breaker.is_blocked() else "resumed"
+            summary += f" [breaker tripped, {state}, skipped {breaker.skipped}]"
+        print(summary)
+        if args.dry_run or (not n_entries and not n_absorbed):
+            # H3: no final write -- the checkpoint (if any) stays in
+            # place so the next tick absorbs it. F1: a tick that
+            # absorbed entries but captured 0 new ones DOES write
+            # (n_absorbed > 0), so the absorbed entries are not lost
+            # with the checkpoint file.
             return 0
+        write_start = time.monotonic()
         _write_prices_doc(out_path, doc)
+        print(f"snapshot driver: write took "
+              f"{time.monotonic() - write_start:.1f}s "
+              f"(fetch budget was {co_mod.TICK_DEADLINE_S:.0f}s)")
         print(f"-> {out_path}")
+        # H3: the final doc now holds everything the checkpoint held;
+        # the checkpoint is stale -- delete it.
+        checkpoint_path = out_path + ".checkpoint"
+        if os.path.exists(checkpoint_path):
+            try:
+                os.remove(checkpoint_path)
+            except OSError:
+                pass
         return 0
     finally:
         try:

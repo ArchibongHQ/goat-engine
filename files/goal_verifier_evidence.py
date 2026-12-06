@@ -105,6 +105,24 @@ numbers force them (see evidence_audit_report.md for the full reasoning):
     now verifies the push-adjusted value and flags a raw that matches
     not-lose instead (DNB_RAW_IS_NOT_LOSE) or the bare win probability
     (DNB_RAW_IS_WIN_PROB); the rule-25 EV is the separate value test.
+  * Excluded Goals / 2nd Half Double Chance (6 Dec 2026, board-blocker
+    fix): the two markets the verifier could not judge at all (180
+    legs on the 6 Dec board). Excluded Goals N is 1 - Poisson_pmf
+    (variant lambda, N) — "N+" is P(X <= N-1); the variant lambda is
+    the match total, the team's lambda, or the half's total lambda
+    (stated half lambdas first, else the season half split). 2H Double
+    Chance is the DC union (1X / X2 / 12) of the second-half Skellam
+    from _half_win_prob_from_lambdas, with the stated 2H split
+    lambdas and the season split as fallbacks. Both spellings of each
+    family key are accepted (canonical excluded_number_of_goals /
+    halves per Peter's taxonomy ruling 6 Dec 2026; drifted
+    excluded_goals / halves_double_chance as carried by the board).
+    The `halves` key is shared with other halves markets, so the 2H
+    DC arm fires only on market name + outcome, never on the key
+    alone. The two drivers record different Edge/edge definitions
+    for 2H DC (see _v4_edge_candidates and _check_arithmetic); the
+    audit accepts each driver's own definition, as it already does
+    for DNB/DC/AH.
 """
 
 import math
@@ -371,6 +389,18 @@ _MARKET_TO_FAMILY = {
     "Away To Win Either Half": "either_half",
     "1st Half - Home O/U": "halves",
     "2nd Half - Away Team Total": "halves",
+    # 6 Dec 2026 (board-blocker fix): the two markets the verifier
+    # could not judge at all. Canonical keys per Peter's taxonomy
+    # ruling 6 Dec 2026 are excluded_number_of_goals and halves;
+    # the drifted driver spellings (excluded_goals,
+    # halves_double_chance) are accepted defensively too, so this
+    # board — which carries the drifted keys — still audits.
+    "Excluded Goals": "excluded_goals",
+    "Excluded Goals - Home": "excluded_number_of_goals",
+    "Excluded Goals - Away": "excluded_number_of_goals",
+    "Excluded Goals - 1st Half": "excluded_number_of_goals",
+    "Excluded Goals - 2nd Half": "excluded_number_of_goals",
+    "2nd Half - Double Chance": "halves_double_chance",
     "1X2 & Over/Under": "result_and_totals",
     "Double Chance & Total": "result_and_totals",
     "1X2 & GG/NG": "result_and_totals",
@@ -384,7 +414,17 @@ def normalise_family(verdict):
     if fam in ("1x2", "totals", "team_totals", "corners", "draw_no_bet",
                "double_chance", "asian_handicap", "goal_bounds",
                "both_halves", "halves", "btts", "result_and_totals",
-               "handicap_3way"):
+               "handicap_3way",
+               # 6 Dec 2026 (board-blocker fix): the two markets the
+               # verifier could not judge. Both spellings of each are
+               # accepted — the canonical keys (Peter's taxonomy
+               # ruling 6 Dec 2026: excluded_number_of_goals,
+               # halves) and the drifted driver keys
+               # (excluded_goals, halves_double_chance) the 6 Dec
+               # board actually carries. The arms are identical for
+               # both spellings; see _recompute.
+               "excluded_goals", "excluded_number_of_goals",
+               "halves_double_chance"):
         return fam
     # D5 fix (3 Dec 2026): the OR-markets ("Home/Away/Draw Team Or
     # Over/Under X.5", "Or GG", "Or Any Clean Sheet") and the & Over
@@ -843,6 +883,95 @@ def recompute_goal_bounds(verdict, lam_h, lam_a, lam_total):
     basis = ("goal bounds %s: %s, Poisson P(%d-%s)=%.1f%%"
              % (outcome, who, lo, ("%d+" % hi) if open_ended else str(hi),
                 value * 100))
+    return value * 100.0, basis, []
+
+
+_EXCLUDED_OUTCOME_RE = re.compile(r"^(\d+)\+?$")
+
+
+def _excluded_variant_lambda(verdict, lam_h, lam_a, lam_total):
+    """The Poisson lambda for an Excluded Goals variant.
+
+    Returns (lam, variant_label) or (None, reason). The variant is
+    read off the market name: plain "Excluded Goals" is the match
+    total; "- Home" / "- Away" is that team's full-match lambda;
+    "- 1st Half" / "- 2nd Half" is that half's total lambda — the
+    engine's stated half lambdas from the halves family reason
+    first (the same source recompute_halves uses), else the
+    full-match total split by the season half share
+    (SEASON_FIRST_HALF_SHARE). No new lambda source is built: every
+    number here is one the module already resolves or states.
+    """
+    market = (verdict.get("market") or "").strip()
+    if market == "Excluded Goals":
+        if lam_total is None:
+            return None, "no lambda_total in record"
+        return lam_total, "lambda_total %.2f" % lam_total
+    if market == "Excluded Goals - Home":
+        if lam_h is None:
+            return None, "no home lambda in record"
+        return lam_h, "home lambda %.2f" % lam_h
+    if market == "Excluded Goals - Away":
+        if lam_a is None:
+            return None, "no away lambda in record"
+        return lam_a, "away lambda %.2f" % lam_a
+    if market in ("Excluded Goals - 1st Half", "Excluded Goals - 2nd Half"):
+        half = "1" if "1st Half" in market else "2"
+        stated = _parse_stated_half_lambdas(verdict)
+        if stated is not None:
+            lam = stated[0] if half == "1" else stated[1]
+            return lam, "%sH total lambda %.2f (stated)" % (half, lam)
+        if lam_total is None:
+            return None, "no lambda_total in record"
+        share = (SEASON_FIRST_HALF_SHARE if half == "1"
+                 else 1.0 - SEASON_FIRST_HALF_SHARE)
+        return lam_total * share, ("%sH total lambda %.2f (lambda_total "
+                                   "%.2f x season %sH share %.3f)"
+                                   % (half, lam_total * share, lam_total,
+                                      half, share))
+    return None, "unrecognised Excluded Goals market %r" % market
+
+
+def recompute_excluded_goals(verdict, lam_h, lam_a, lam_total):
+    """Excluded Goals: the market wins when the goal count is NOT the
+    excluded number. From the module's existing total-goals Poisson
+    model, exactly as the engine prices it (see the family reason:
+    "P(total != k) = 1 - P(total = k)"):
+      * outcome "N" (exact): P(win) = 1 - Poisson_pmf(lambda, N).
+      * outcome "N+" (e.g. "3+", "5+"): the excluded set is N or
+        more, so P(win) = P(X <= N-1) — the Under side of the
+        N-0.5 line, via the module's own _over_under_value.
+    The lambda is the variant lambda (_excluded_variant_lambda).
+    Fires for both family keys (excluded_goals and
+    excluded_number_of_goals) and for every market spelling in
+    _MARKET_TO_FAMILY. Returns (prob_pct, basis, flags); NO_BASIS
+    when the variant lambda cannot be resolved or the outcome does
+    not parse — never a guess.
+    """
+    outcome = (verdict.get("outcome") or "").strip()
+    m = _EXCLUDED_OUTCOME_RE.match(outcome)
+    if not m:
+        return None, ("excluded goals: unparseable outcome %r"
+                      % outcome), ["NO_BASIS"]
+    n = int(m.group(1))
+    lam, who = _excluded_variant_lambda(verdict, lam_h, lam_a, lam_total)
+    if lam is None:
+        return None, "excluded goals: %s" % who, ["NO_BASIS"]
+    market = (verdict.get("market") or "").strip()
+    if outcome.endswith("+"):
+        # Excluded N+ wins when the count is at most N-1.
+        value, _ = _over_under_value(lam, n - 0.5, False)
+        basis = ("excluded goals %s %s: %s, Poisson P(X <= %d) = %.1f%%"
+                 % (market, outcome, who, n - 1, value * 100))
+    else:
+        # NOTE: _poisson_pmf is defined twice in this module; the
+        # live one (line ~1290) takes (k, lam). The earlier (lam, k)
+        # definition is shadowed and has no callers.
+        p_exact = _poisson_pmf(n, lam)
+        value = 1.0 - p_exact
+        basis = ("excluded goals %s %s: %s, Poisson P(X = %d) = %.1f%% -> "
+                 "P(win) = %.1f%%"
+                 % (market, outcome, who, n, p_exact * 100, value * 100))
     return value * 100.0, basis, []
 
 
@@ -1546,6 +1675,145 @@ def _half_outcome_prob(lam_obs, lam_season, n, line, is_over):
     return shrunk * 100.0, quarantined
 
 
+_DC_LEG = {"home or draw": "1X", "1x": "1X", "1 or x": "1X",
+           "draw or away": "X2", "x2": "X2", "x or 2": "X2",
+           "home or away": "12", "12": "12", "1 or 2": "12"}
+
+_STATED_2H_SPLIT_RE = re.compile(
+    r"2H lambdas H\s*(\d+\.?\d*)\s*/\s*A\s*(\d+\.?\d*)")
+
+
+def _is_2h_double_chance(verdict):
+    """True only for a 2nd Half Double Chance pick itself.
+
+    Identified by market name AND outcome, never by the family key
+    alone: the `halves` key is also the canonical key for 1H/2H
+    totals, half team totals, Win Either Half and Both Halves, so a
+    key-only test would hijack those markets. A 1st Half Double
+    Chance (not offered on this board) does not match either — the
+    arm below is second-half only.
+    """
+    market = (verdict.get("market") or "").strip().lower()
+    outcome = (verdict.get("outcome") or "").strip().lower()
+    return ("2nd half" in market and "double chance" in market
+            and outcome in _DC_LEG)
+
+
+def _parse_stated_2h_split(verdict):
+    """Parse '2H lambdas H x / A y' from the halves_double_chance
+    family reason. Returns (lam_h_2h, lam_a_2h) or None."""
+    fams = verdict.get("evaluated_families") or {}
+    reason = (fams.get("halves_double_chance") or {}).get("reason") or ""
+    m = _STATED_2H_SPLIT_RE.search(reason)
+    if not m:
+        return None
+    try:
+        return float(m.group(1)), float(m.group(2))
+    except ValueError:
+        return None
+
+
+def _dc_union_from_half_probs(p_home, p_draw, p_away, leg):
+    """Double Chance union (fraction) from half win/draw/away probs."""
+    if leg == "1X":
+        return p_home + p_draw
+    if leg == "X2":
+        return p_draw + p_away
+    return 1.0 - p_draw  # 12
+
+
+def recompute_halves_double_chance(verdict, enrichment, lam_h, lam_a):
+    """2nd Half Double Chance: the DC union from the second-half
+    Skellam distribution the module already has.
+
+    The outcome (1X / X2 / 12) is a union of second-half results,
+    so it follows from the second-half win/draw/away probabilities:
+    1X = P(home wins 2H) + P(draw 2H), X2 = P(draw 2H) + P(away wins
+    2H), 12 = 1 - P(draw 2H). The half probabilities come from the
+    module's existing second-half goal model, in the same ladder
+    order _recompute_both_halves uses (packet, then stated):
+      1. primary: _half_win_prob_from_lambdas (the goal-timing
+         halves rates shrunk to the season half-lambdas, quarantined
+         to the season rate for n < 3) — the same derivation Win
+         Either Half and the half 1X2 arm use;
+      2. the engine's stated 2H split lambdas from the
+         halves_double_chance family reason ("2H lambdas H x / A y"),
+         direct Skellam, no shrinkage (they are already the
+         engine's cited 2H rates);
+      3. the season split of the full-match lambdas (2H share
+         1 - SEASON_FIRST_HALF_SHARE), direct Skellam — last
+         resort only; it is the weakest basis and is named as such.
+    A > 5pt gap between the primary derivation and the stated-split
+    Skellam (when both exist) is flagged HALF_DC_STATED_GAP —
+    informational only, mirroring HALF_WIN_FIELDS_DISAGREE on Win
+    Either Half: the stated lambdas are the unshrunk version of the
+    same packet rates, so a gap is shrinkage by design, not an
+    error. Returns (prob_pct, basis, flags); NO_BASIS only when no
+    source at all is available.
+    """
+    outcome = (verdict.get("outcome") or "").strip().lower()
+    leg = _DC_LEG.get(outcome)
+    if leg is None:
+        return None, ("2H double chance: unparseable outcome %r"
+                      % verdict.get("outcome")), ["NO_BASIS"]
+    flags = []
+    block = _halves_block(enrichment)
+    res = _half_win_prob_from_lambdas(block, lam_h, lam_a, "2")
+    stated = _parse_stated_2h_split(verdict)
+    if res is not None:
+        p_home, p_away, n = res
+        p_draw = 1.0 - p_home - p_away
+        value = _dc_union_from_half_probs(p_home, p_draw, p_away, leg)
+        if n < 3:
+            flags.append("HALVES_QUARANTINED")
+        basis = ("2H double chance %s (%s): halves lambdas give P(home "
+                 "wins 2H) %.1f%% / P(draw 2H) %.1f%% / P(away wins 2H) "
+                 "%.1f%% (n=%d%s) -> %.1f%%"
+                 % (leg, verdict.get("outcome"), p_home * 100,
+                    p_draw * 100, p_away * 100, n,
+                    ", quarantined" if n < 3 else "", value * 100))
+        if stated is not None:
+            sk_home = _skellam_home_win(stated[0], stated[1])
+            sk_draw = _skellam_draw(stated[0], stated[1])
+            sk_away = 1.0 - sk_home - sk_draw
+            sk_value = _dc_union_from_half_probs(sk_home, sk_draw, sk_away,
+                                                 leg)
+            basis += ("; stated 2H lambdas H %.2f / A %.2f give %.1f%%"
+                      % (stated[0], stated[1], sk_value * 100))
+            if abs(sk_value - value) * 100.0 > DELTA_WEAK:
+                flags.append("HALF_DC_STATED_GAP")
+        return value * 100.0, basis, flags
+    if stated is not None:
+        sk_home = _skellam_home_win(stated[0], stated[1])
+        sk_draw = _skellam_draw(stated[0], stated[1])
+        sk_away = 1.0 - sk_home - sk_draw
+        value = _dc_union_from_half_probs(sk_home, sk_draw, sk_away, leg)
+        basis = ("2H double chance %s (%s): fallback, stated 2H lambdas "
+                 "H %.2f / A %.2f -> P(home wins 2H) %.1f%% / P(draw 2H) "
+                 "%.1f%% / P(away wins 2H) %.1f%% -> %.1f%%"
+                 % (leg, verdict.get("outcome"), stated[0], stated[1],
+                    sk_home * 100, sk_draw * 100, sk_away * 100,
+                    value * 100))
+        return value * 100.0, basis, []
+    if lam_h is not None and lam_a is not None:
+        share = 1.0 - SEASON_FIRST_HALF_SHARE
+        lh, la = lam_h * share, lam_a * share
+        sk_home = _skellam_home_win(lh, la)
+        sk_draw = _skellam_draw(lh, la)
+        sk_away = 1.0 - sk_home - sk_draw
+        value = _dc_union_from_half_probs(sk_home, sk_draw, sk_away, leg)
+        basis = ("2H double chance %s (%s): fallback, season-split 2H "
+                 "lambdas H %.2f / A %.2f (full-match %.2f/%.2f x 2H "
+                 "share %.3f) -> P(home wins 2H) %.1f%% / P(draw 2H) "
+                 "%.1f%% / P(away wins 2H) %.1f%% -> %.1f%%"
+                 % (leg, verdict.get("outcome"), lh, la, lam_h, lam_a,
+                    share, sk_home * 100, sk_draw * 100, sk_away * 100,
+                    value * 100))
+        return value * 100.0, basis, []
+    return None, ("2H double chance: no halves data, no stated 2H "
+                  "lambdas, no full-match lambdas to split"), ["NO_BASIS"]
+
+
 def recompute_halves(verdict, enrichment, lam_h, lam_a, lam_total):
     """1H/2H totals, half team totals, Win Either Half, Both Halves.
 
@@ -1555,6 +1823,14 @@ def recompute_halves(verdict, enrichment, lam_h, lam_a, lam_total):
     used outright, per the NE7 contract).
     """
     market = (verdict.get("market") or "")
+    # 6 Dec 2026 (board-blocker fix): a 2nd Half Double Chance pick
+    # keyed under the canonical `halves` family routes here, not to
+    # the halves-totals path below (it has no line to price). The
+    # test is market + outcome, never the key alone — see
+    # _is_2h_double_chance.
+    if _is_2h_double_chance(verdict):
+        return recompute_halves_double_chance(verdict, enrichment,
+                                              lam_h, lam_a)
     block = _halves_block(enrichment)
     flags = []
     is_either_half = "Either Half" in market
@@ -1969,6 +2245,24 @@ def _v4_edge_candidates(verdict, family, sb):
             ce = None
         if ce is not None:
             _add_both("calibrated[%s]" % clabel, ce)
+        if family == "halves_double_chance":
+            # 6 Dec 2026 (board-blocker fix): the
+            # halves_double_chance driver records the score Edge off
+            # the NON-EV calibrated edge (confidence - margin-removed
+            # implied), not the rule-25 DC EV edge that
+            # recorded_calibrated_edge returns for any market ending
+            # in "double chance" (that EV definition is what the
+            # `halves`-keyed 2H DC driver records — the two 6 Dec
+            # legs under it match the EV edge exactly). The
+            # definition-tolerant rule here is to accept any
+            # definition the batches could have recorded, so the
+            # non-EV calibrated edge is listed as a candidate for
+            # this family only. (Verified 6 Dec: 49/49 recorded
+            # Edges match it, 0/49 match the EV edge.)
+            imp_ci, _was_frac = _norm_implied(verdict.get("implied_prob"))
+            if imp_ci is not None:
+                _add_both("calibrated-conf-imp[%s]" % clabel,
+                          goat_scoring.calibrated_edge(conf, imp_ci))
         if family == "draw_no_bet" and odds is not None:
             p_win = _fnum(verdict.get("p_win"))
             p_draw = _fnum(verdict.get("p_draw"))
@@ -2071,6 +2365,24 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
                 cal_ev = None
             if cal_ev is not None:
                 candidates.append(("calibrated-rule25-ev", cal_ev))
+        if _is_2h_double_chance(verdict):
+            # 6 Dec 2026 (board-blocker fix): the `halves`-keyed 2H
+            # DC driver records value_edge as the CALIBRATED 2H DC
+            # EV edge (discounted 2H outcome probability x odds - 1),
+            # not conf-implied. recorded_calibrated_edge recomputes
+            # exactly that for a market ending in "double chance"
+            # (DC branch, discount rebuilt as band_gap + thin -5),
+            # so it is listed as an accepted definition — for 2H DC
+            # markets only. The raw (undiscounted) rule-25 EV is NOT
+            # listed here: _rule25_ev works off the FULL-match
+            # p_win/p_draw fields, which are the wrong basis for a
+            # second-half outcome.
+            try:
+                cal_2h = goat_scoring.recorded_calibrated_edge(verdict, family)
+            except (ValueError, TypeError):
+                cal_2h = None
+            if cal_2h is not None:
+                candidates.append(("calibrated-2h-dc-ev", cal_2h))
         if family == "asian_handicap" and odds is not None and conf is not None:
             # D2 fix: the builders record value_edge as the calibrated AH
             # EV edge — accept it (both readings of raw, mirroring the
@@ -2118,6 +2430,20 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
                         if val > 0 and pw > 0:
                             expected_list.append(
                                 (plabel, pw * (float(odds) - 1.0 / val) * 100))
+                if _is_2h_double_chance(verdict) and odds is not None:
+                    # 6 Dec 2026 (board-blocker fix): the `halves`-
+                    # keyed 2H DC driver records raw_edge as the raw
+                    # 2H DC EV edge (P(2H outcome) x odds - 1), not
+                    # raw - implied. Accept it — for 2H DC markets
+                    # only. (The halves_double_chance driver records
+                    # raw - implied, which the list above already
+                    # accepts.) The probability used is the claimed
+                    # raw, i.e. the driver's own basis, exactly as
+                    # the DNB/DC raw_edge check uses the recorded
+                    # fields.
+                    expected_list.append(
+                        ("2h-dc-ev",
+                         (raw / 100.0 * float(odds) - 1.0) * 100.0))
             if expected_list and all(abs(float(re_) - val) > ARITH_TOL
                                     for _, val in expected_list):
                 flags.append("RAW_EDGE_MISMATCH")
@@ -2488,6 +2814,18 @@ def _recompute(verdict, enrichment, family, lam_h, lam_a, lam_total):
         return recompute_btts(verdict, lam_h, lam_a)
     if family in ("halves", "either_half", "both_halves"):
         return recompute_halves(verdict, enrichment, lam_h, lam_a, lam_total)
+    if family == "halves_double_chance":
+        # 6 Dec 2026 (board-blocker fix): the drifted driver key for
+        # 2nd Half Double Chance. Same arm as the `halves`-keyed
+        # legs, which recompute_halves routes by market + outcome.
+        return recompute_halves_double_chance(verdict, enrichment,
+                                              lam_h, lam_a)
+    if family in ("excluded_goals", "excluded_number_of_goals"):
+        # 6 Dec 2026 (board-blocker fix): Excluded Goals, both
+        # spellings (canonical excluded_number_of_goals per Peter's
+        # taxonomy ruling 6 Dec 2026; drifted excluded_goals as
+        # carried by the 6 Dec board). Same arm for both keys.
+        return recompute_excluded_goals(verdict, lam_h, lam_a, lam_total)
     if family == "handicap_3way":
         return recompute_handicap_3way(verdict, lam_h, lam_a)
     if family == "result_and_totals":

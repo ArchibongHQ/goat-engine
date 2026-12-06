@@ -160,6 +160,15 @@ def load_params(path):
     if missing:
         raise ValueError("PARAMS_MISSING: thresholds file %s is missing keys: %s (no silent defaults)"
                          % (path, missing))
+    # D2 review (6 Dec 2026): devig_method is a value, not just a key —
+    # a typo here used to crash every leg's D5/D6 fit mid-run (the
+    # re-derive path raises on an unknown method). Fail loudly at load
+    # time instead, consistent with the no-silent-defaults rule.
+    method = params.get("devig_method")
+    if method is not None and method not in ("power", "proportional", "oo_epc"):
+        raise ValueError(
+            "PARAMS_MISSING: thresholds file %s has unknown devig_method %r "
+            "(must be power, proportional or oo_epc)" % (path, method))
     return params
 
 

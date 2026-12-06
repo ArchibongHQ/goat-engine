@@ -84,7 +84,10 @@ def _worked_transform(family: str) -> dict:
         "name": "drop_band_temperature",
         "params": {},
         "definition": "Remove the band_temperature family from future sweeps.",
-        "allow_listed": True,
+        # Review fix (6 Dec 2026): was True — a drop names no transform,
+        # so allow_listed must be False (see research_trigger.
+        # validate_candidate). Mirrors the canned H7-RT02 candidate.
+        "allow_listed": False,
     }
 
 

@@ -387,8 +387,8 @@ def _tier1_inputs(run_dir, as_of):
 _LEG_FIELDS = (
     "away", "combined_score", "confidence", "eventId", "home",
     "kickoff_wat", "league", "market", "market_family", "market_id",
-    "odds", "outcome", "pivoted", "raw_edge", "raw_prob", "specifier",
-    "thin_data",
+    "odds", "outcome", "p_model_pct", "pivoted", "raw_edge", "raw_prob",
+    "sourced_from", "specifier", "thin_data",
 )
 
 
@@ -1293,7 +1293,7 @@ def raw_rows(event, verdict, msport, enrich=None):
     # League table
     for side, uid in (("Home", home_uid), ("Away", away_uid)):
         row = _table_row(event, uid)
-        add(f"League table — {side} ({event['home'] if side == 'Home' else event['away']})",
+        add(f"League table — {side} ({(event.get('home') or verdict.get('home') or '—') if side == 'Home' else (event.get('away') or verdict.get('away') or '—')})",
             _fmt_table_row(row), "gismo: season tables", ts_stats, row is not None)
         add(f"Goals home/away split — {side}",
             _fmt_goals_split(row, side == "Home"), "gismo: season tables", ts_stats,
@@ -1779,6 +1779,24 @@ def main(argv=None):
 
     slips = build_slips(verdicts_sorted, verdicts_data, codes=codes,
                         events=events)
+    # Overnight code comes from the early pass's early_codes.json, never
+    # hardcoded: a stale literal here once named a superseded code
+    # (KWTDBC) instead of the real early-pass code. Fall back to the
+    # codes dict, and to a code-less note if neither has it.
+    overnight_code = None
+    early_codes = load("early_codes.json", None)
+    if isinstance(early_codes, dict):
+        for s in (early_codes.get("slips") or []):
+            if isinstance(s, dict) and s.get("category") == "Overnight":
+                overnight_code = s.get("code")
+                break
+    if not overnight_code and isinstance(codes, dict):
+        overnight_code = codes.get("Overnight") or codes.get("overnight")
+    overnight_note = (
+        f"Overnight legs are the 22:00 early-pass selections, already booked (code {overnight_code}) — never re-booked."
+        if overnight_code else
+        "Overnight legs are the 22:00 early-pass selections, already booked — never re-booked."
+    )
     with open(os.path.join(BASE, "slips.json"), "w", encoding="utf-8") as f:
         # NE27: standing-code rows (empty pool, already booked) are a
         # report concern only — the verifier and checklist consume
@@ -1786,7 +1804,7 @@ def main(argv=None):
         # entry with no code. Filter them out of the written file.
         json.dump({"date": "2026-12-02", "generated_at": "2026-12-02",
                    "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
-                           "Overnight legs are the 22:00 early-pass selections, already booked (code KWTDBC) — never re-booked.",
+                           + overnight_note,
                    "slips": [{k: s[k] for k in ("name", "note", "legs", "combined_odds", "hit_rate")}
                              for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:

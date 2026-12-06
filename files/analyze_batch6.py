@@ -63,11 +63,11 @@ def p_over(l, line):
     """(P(total>line), P(total==line)) — line may be whole (push) or x.5."""
     if abs(line - round(line)) < 1e-9:
         n = int(round(line))
-        win = sum(pois(l, k) for k in range(n+1, 13))
+        win = 1 - sum(pois(l, k) for k in range(n+1))
         push = pois(l, n)
         return win, push
     n = int(math.floor(line))
-    return sum(pois(l, k) for k in range(n+1, 13)), 0.0
+    return 1 - sum(pois(l, k) for k in range(n+1)), 0.0
 
 def grid(lh, la, N=9):
     return [[pois(lh, h)*pois(la, a) for a in range(N)] for h in range(N)]

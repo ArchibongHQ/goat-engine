@@ -24,6 +24,27 @@ import transforms  # noqa: E402
 from context_completeness import assert_heldout_decisive  # noqa: E402  (H5)
 
 
+def expected_heldout_decisive():
+    """Expected held-out decisive count from baseline.json (Decision 9).
+
+    The baseline is the source of truth; the count advances with it on
+    every re-pin, so the checker must read it, not hard-code it. Raises
+    (FileNotFoundError / KeyError / ValueError) when baseline.json is
+    missing or carries no held_out_n.decisive_win_loss — the checker
+    cannot verify the held-out set against an unreadable baseline, and
+    failing loudly is correct (the runner logs it as a CRASH, never as
+    a CONFIRM).
+    """
+    with open(os.path.join(STAGING, "baseline.json")) as f:
+        baseline = json.load(f)
+    n = baseline["held_out_n"]["decisive_win_loss"]
+    if not isinstance(n, int) or n <= 0:
+        raise ValueError(
+            f"baseline.json held_out_n.decisive_win_loss is {n!r} — "
+            f"not a usable expected count")
+    return n
+
+
 def main():
     exp_dir = sys.argv[1]
     with open(os.path.join(exp_dir, "spec.json")) as f:
@@ -34,10 +55,12 @@ def main():
     picks, src = evaluator.load_picks()
     _, held = evaluator.heldout_split(picks)
     # H5: the held-out subset must be fully scoreable and match the
-    # baseline (baseline.json held_out_n.decisive_win_loss = 183;
-    # 96 on 2 Dec (68 win / 28 loss) + 87 on 3 Dec (76 win / 11 loss),
-    # cumulative from 2 Dec 2026, v1.0.4). Advances with the baseline.
-    assert_heldout_decisive(held, 183)
+    # baseline. The expected count is read from baseline.json
+    # (held_out_n.decisive_win_loss) — it advances with the baseline on
+    # every re-pin (Decision 9), so it must never be hard-coded here.
+    # (v1.0.5: 926 = 96 on 2 Dec + 87 on 3 Dec + 199 on 4 Dec + 544 on
+    # 5 Dec, cumulative from 2 Dec 2026.)
+    assert_heldout_decisive(held, expected_heldout_decisive())
     before = evaluator.score_picks(held)
     prob_fn = lambda pk: transforms.apply_transform(pk, spec)  # noqa: E731
     after = evaluator.score_picks(held, prob_fn=prob_fn)

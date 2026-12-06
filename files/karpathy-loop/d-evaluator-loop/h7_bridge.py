@@ -62,6 +62,10 @@ FAMILY_MAP = {
     "shrink_to_fair": "shrink",
     "band_shift": "band_shift",
     "corner_shift": "corners",
+    # Decision 7 (Peter approved 6 Dec 2026): engine-weight proposals
+    # (a band discount or the corner discount) are calibration changes,
+    # so they report under the calibration family.
+    "engine_weight": "calibration",
 }
 
 LADDER_ACTIONS = ("patch_loaded", "patch_umbrella", "add_support", "new_class_level")

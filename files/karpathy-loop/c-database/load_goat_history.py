@@ -2,7 +2,8 @@
 """G.O.A.T. Karpathy Loop Phase 1 — historical database loader (Slice C).
 
 ONE idempotent script. Canonical paths only:
-  * run folders  ~/workspace/daily-runs/2026-12-01|02|03
+  * run folders  ~/workspace/daily-runs/ (scored days discovered, see
+    discover_run_days — 1-5 Dec 2026 as of 6 Dec; never hardcode a day)
   * external lakes ~/workspace/daily-runs/databases/
   * calibration tracker ~/workspace/goals/daily-oracle-report-pipeline/hidden_files/calibration_tracker.json
   * golden-master manifest ~/workspace/goals/daily-oracle-report-pipeline/files/golden_master/corpus/manifest.json
@@ -34,13 +35,15 @@ connector doc forbids it: the body returns the API key) and makes NO
 OddsPapi API call at all. No key is printed or logged anywhere.
 """
 import csv
+import fcntl
+import gzip
 import hashlib
 import json
 import os
 import re
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 HOME = os.path.expanduser("~")
 STAGING = os.path.join(HOME, "workspace/scratch/karpathy-loop-phase1-2026-12-03")
@@ -55,10 +58,300 @@ GM_CORPUS = os.path.join(GOAL, "files/golden_master/corpus")
 BACKFILL_RAW = os.path.join(STAGING, "backfill/raw")
 COST_LEDGER = os.path.join(RUNS, "cost_ledger.json")
 QUOTA_LEDGER = os.path.join(RUNS, "2026-12-01/builds/multiuser/D1/quota_ledger_2026-12.jsonl")
-RUN_DAYS = ["2026-12-01", "2026-12-02", "2026-12-03"]
+
+# Review fix (6 Dec 2026, maintainability): one module-level WAT constant —
+# the UTC+1 offset used to be constructed inline in three places.
+WAT = timezone(timedelta(hours=1))  # Africa/Lagos, UTC+1 year-round, no DST
+def discover_run_days(runs_dir=RUNS):
+    """Scored run days, derived from ~/workspace/daily-runs (6 Dec 2026, #1).
+
+    A day is loadable iff its run folder holds a complete scored board:
+    scores.json + results.json present AND verdicts available as
+    verdicts.json or verdicts.json.gz (the storage job gzips delivered
+    files in place — 3/4 Dec verdicts/events/enrichment now live as .gz
+    only). Only days strictly before today (WAT) are discovered, so a
+    board still being scored today is never picked up mid-run by the
+    6-hourly refresh. 6 Dec 2026 is excluded by both guards (no
+    scores.json yet — board blocked at verification, not scored).
+    Returns sorted YYYY-MM-DD strings.
+    """
+    wat = WAT
+    today = datetime.now(wat).strftime("%Y-%m-%d")
+    days = []
+    if not os.path.isdir(runs_dir):
+        return days
+    for name in sorted(os.listdir(runs_dir)):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", name):
+            continue
+        if name >= today:
+            continue
+        run = os.path.join(runs_dir, name)
+        if not os.path.isdir(run):
+            continue
+        if not (os.path.isfile(os.path.join(run, "scores.json"))
+                and os.path.isfile(os.path.join(run, "results.json"))):
+            continue
+        if not (os.path.isfile(os.path.join(run, "verdicts.json"))
+                or os.path.isfile(os.path.join(run, "verdicts.json.gz"))):
+            continue
+        days.append(name)
+    return days
+
+
+RUN_DAYS = discover_run_days()
 ODDSPAPI_CAP = 250
 
 SCHEMA_VERSION = 1
+
+# ---------------------------------------------------------------- livescore backfill (S3, 6 Dec 2026)
+# D1: backfilled livescore lands in enrichment_features, section='livescore'.
+# D17 (mandatory): the read lives INSIDE load_day_enrichment — a standalone
+# loader's rows would be deleted by that function's DELETE + re-insert on
+# the next 6-hourly refresh. D27: live rows take precedence — a packet row
+# is inserted ONLY where no livescore row exists for (fixture_id, run_date).
+# D28: packets carry schema_version; an unrecognised version is REFUSED.
+#
+# HOW ALL 364 DATES GET LOADED AND STAY LOADED, given RUN_DAYS is derived
+# by discover_run_days() from the run folders: main() does NOT extend RUN_DAYS. After the RUN_DAYS
+# loop it calls backfill_days(), which discovers every backfilled date from
+# the packet directory itself (data/packets/<YYYY-MM-DD>.json — packets are
+# kept permanently, D5), and runs load_day_enrichment ONLY for those dates
+# (never the full per-day load — old dates have no run folders, and the
+# full load would DELETE+re-derive empty slices). Every 6-hourly refresh
+# re-discovers the same packet list and re-derives the same rows, so the
+# backfilled dates stay loaded as long as their packets exist. For a date
+# that is BOTH in RUN_DAYS and has a packet (1-5 Dec 2026), the fold-in
+# inside load_day_enrichment handles it in the main loop (live
+# enrichment_v2.json livescore wins, packet fills gaps only — D27).
+BACKFILL_HOME = os.path.join(HOME, "workspace/scratch/livescore-backfill-2026-12-06/data")
+BACKFILL_PACKET_DIR = os.path.join(BACKFILL_HOME, "packets")
+BACKFILL_BANK_STAGE = os.path.join(BACKFILL_HOME, "bank-stage")
+LOADER_LOCK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loader.lock")
+LIVESCORE_SECTION = "livescore"
+# Packet schema_version values this loader recognises (D28). S2 re-checks
+# the live packet schema at build time; this is the load-time guard.
+LIVESCORE_SCHEMA_VERSIONS = {1}
+# Bare name keys are NEVER stored as-is (audit §10.5 quarantine): the
+# loader renames them to <key>_quarantined. S2's distiller already emits
+# player_name_quarantined; this is defence-in-depth for any packet that
+# was distilled before quarantine or by another writer.
+_LIVESCORE_NAME_KEYS = {
+    "name", "player_name", "manager_name", "scorer_name",
+    "referee_name", "full_name", "short_name",
+}
+
+
+def try_acquire_loader_lock(lock_path=LOADER_LOCK_PATH):
+    """Non-blocking flock on the absolute loader.lock path (D14).
+
+    Returns the open file object holding the lock, or None if the lock is
+    held (caller must DEFER — never force, never write). The caller closes
+    the file object to release. NOTE — same-process trap: the 6-hourly
+    refresh cron runs `flock -n loader.lock python3 load_goat_history.py`,
+    so main() already runs under that lock; a second flock on a new fd in
+    the SAME process conflicts with its own inherited lock on Linux and
+    would report "held" forever. So this helper is for STANDALONE
+    processes only (the backfill loader CLI in
+    livescore_backfill_loader.py). load_day_enrichment itself assumes its
+    caller holds the lock (main() under the cron flock, or the CLI which
+    acquired it here) and never re-acquires it in-process.
+    """
+    try:
+        fd = open(lock_path, "w")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (OSError, BlockingIOError):
+        fd.close()
+        return None
+    return fd
+
+
+def _quarantine_names(obj):
+    """Recursively rename bare name keys to <key>_quarantined.
+
+    Returns (new_obj, n_renamed). Keys already ending in _quarantined are
+    untouched; structural fields (ids, positions, minutes, numbers) pass
+    through unchanged. A quarantined name is never promoted back to a
+    plain key by this loader.
+    """
+    if isinstance(obj, dict):
+        out, n = {}, 0
+        for k, v in obj.items():
+            v2, m = _quarantine_names(v)
+            n += m
+            if k in _LIVESCORE_NAME_KEYS:
+                out[k + "_quarantined"] = v2
+                n += 1
+            else:
+                out[k] = v2
+        return out, n
+    if isinstance(obj, list):
+        out, n = [], 0
+        for v in obj:
+            v2, m = _quarantine_names(v)
+            out.append(v2)
+            n += m
+        return out, n
+    return obj, 0
+
+
+def _h2h_date_filter(h2h, day):
+    """Apply D2/D29 date-truth to one fixture's distilled h2h block.
+
+    The S2 distiller emits per-match kickoff_uts in
+    last_matches_between_teams / last_matches_between_teams_on_venue
+    (parse_h2h_versus in livescore_phaseb.py). Matches are kept only if
+    they kicked off BEFORE the backfilled date (WAT midnight). Totals
+    (versus_totals) are computed as-of the fetch, not as-of the date, so
+    they are stored ONLY with as_of + not_date_true: true and must never
+    be read as a historical value. If the payload has totals but no
+    per-match dates, the block is flagged h2h_dates_unverified.
+    Returns (new_h2h, flags_dict).
+    """
+    if not isinstance(h2h, dict):
+        return h2h, {}
+    wat = WAT
+    day_start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=wat)
+    cutoff_uts = int(day_start.timestamp())
+    out = dict(h2h)
+    flags = {}
+    lists_present = False
+    dates_present = False
+    for key in ("last_matches_between_teams", "last_matches_between_teams_on_venue"):
+        lst = h2h.get(key)
+        if isinstance(lst, list):
+            lists_present = True
+            kept = []
+            for m in lst:
+                uts = m.get("kickoff_uts") if isinstance(m, dict) else None
+                if isinstance(uts, (int, float)):
+                    dates_present = True
+                    if int(uts) < cutoff_uts:
+                        kept.append(m)
+                else:
+                    # No per-match date: keep the row but the block is
+                    # not date-verified (D29).
+                    kept.append(m)
+            out[key] = kept
+            if len(kept) != len(lst):
+                flags["h2h_filtered_to_before_date"] = True
+                flags["h2h_dropped_after_date"] = len(lst) - len(kept)
+    if isinstance(h2h.get("versus_totals"), dict) and h2h["versus_totals"]:
+        out["as_of"] = h2h.get("as_of") or day
+        out["not_date_true"] = True
+        flags["h2h_totals_not_date_true"] = True
+    if lists_present and not dates_present and out.get("versus_totals"):
+        out["h2h_dates_unverified"] = True
+        flags["h2h_dates_unverified"] = True
+    if out.get("versus_totals") and not lists_present:
+        # Totals with no match list at all: cannot be filtered, cannot
+        # be presented as date-true.
+        out["h2h_dates_unverified"] = True
+        flags["h2h_dates_unverified"] = True
+    return out, flags
+
+
+def distill_livescore_block(block, day):
+    """Prepare one packet fixture's livescore block for storage.
+
+    Applies the H2H date-truth filter (D2/D29) and the name quarantine
+    (audit §10.5). Returns (stored_block, flags). The stored block keeps
+    the packet's shape; loader annotations live under a single "_loader"
+    key so the distilled content is never mixed with loader metadata.
+    """
+    if not isinstance(block, dict):
+        return block, {}
+    work, n_quar = _quarantine_names(block)
+    flags = {}
+    if n_quar:
+        flags["quarantine_applied"] = True
+        flags["quarantine_renamed"] = n_quar
+    if isinstance(work.get("h2h"), dict):
+        h2h2, hflags = _h2h_date_filter(work["h2h"], day)
+        work = dict(work)
+        work["h2h"] = h2h2
+        flags.update(hflags)
+    return work, flags
+
+
+def backfill_days(packet_dir=BACKFILL_PACKET_DIR):
+    """Backfilled dates, discovered from the packet directory (D17).
+
+    A date is backfilled iff data/packets/<YYYY-MM-DD>.json exists and the
+    name parses as a real date. Packets are kept permanently (D5), so this
+    list is stable across refreshes — it is what keeps all 364 dates
+    loaded without touching the hardcoded RUN_DAYS list. Returns sorted
+    YYYY-MM-DD strings.
+    """
+    days = []
+    if not os.path.isdir(packet_dir):
+        return days
+    for fn in sorted(os.listdir(packet_dir)):
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})\.json$", fn)
+        if not m:
+            continue
+        try:
+            datetime.strptime(m.group(1), "%Y-%m-%d")
+        except ValueError:
+            continue
+        days.append(m.group(1))
+    return days
+
+
+def load_livescore_packet_rows(day, packet_dir=BACKFILL_PACKET_DIR):
+    """Read one backfill packet and distill its livescore rows.
+
+    Returns (rows, stats) where rows is a list of
+    (fixture_id, feature_json_str, source_file) ready for
+    enrichment_features, and stats records counts + any refusal.
+    D28: a packet whose schema_version is not in
+    LIVESCORE_SCHEMA_VERSIONS is REFUSED whole (rows=[], refused set) —
+    the caller records the refusal in ingest_log.
+    """
+    stats = {"packet_rows": 0, "refused_schema_version": None,
+             "packet_error": None,
+             "h2h_filtered": 0, "quarantine_applied": 0}
+    path = os.path.join(packet_dir, "%s.json" % day)
+    if not os.path.isfile(path):
+        return [], stats
+    try:
+        pkt = load_json(path)
+    except (OSError, ValueError) as exc:
+        # F5 (6 Dec 2026): a corrupt/unreadable packet must not raise out
+        # of the refresh loop — report it and load nothing for this date.
+        stats["packet_error"] = "unreadable packet: %s" % exc
+        return [], stats
+    if not isinstance(pkt, dict):
+        # F5: a packet that parses but is not an object has no
+        # schema_version to read — same treatment as corrupt.
+        stats["packet_error"] = "packet JSON is not an object"
+        return [], stats
+    ver = pkt.get("schema_version")
+    if ver not in LIVESCORE_SCHEMA_VERSIONS:
+        stats["refused_schema_version"] = ver
+        return [], stats
+    livescore = pkt.get("livescore") or {}
+    rows = []
+    for eid, block in livescore.items():
+        if not isinstance(block, dict):
+            continue
+        stored, flags = distill_livescore_block(block, day)
+        stored = dict(stored)
+        stored["_loader"] = {
+            "packet_date": day,
+            "schema_version": ver,
+            "source": "livescore_backfill",
+            "flags": flags,
+        }
+        rows.append((eid, jdump(stored), path))
+        stats["packet_rows"] += 1
+        if flags.get("h2h_filtered_to_before_date"):
+            stats["h2h_filtered"] += 1
+        if flags.get("quarantine_applied"):
+            stats["quarantine_applied"] += 1
+    return rows, stats
 
 
 def now_iso():
@@ -76,6 +369,95 @@ def sha256_file(path):
 def load_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _resolve_json_path(path):
+    """Return (actual_path, opener) for a JSON file that may be gzipped.
+
+    Prefers the plain file; falls back to path + '.gz' (the storage job
+    compresses delivered run-folder files in place, 6 Dec 2026 — 3/4 Dec
+    verdicts/events/enrichment now live as .gz only). Raises
+    FileNotFoundError if neither exists.
+    """
+    if os.path.isfile(path):
+        return path, open
+    gz = path + ".gz"
+    if os.path.isfile(gz):
+        return gz, gzip.open
+    raise FileNotFoundError(path)
+
+
+def iter_json_array(path):
+    """Yield the top-level elements of a JSON array file, one at a time.
+
+    The 5 Dec events.json is 1.23 GB pretty-printed: json.load would need
+    several GB of RAM on this 6 GB box. raw_decode over a sliding buffer
+    keeps one event in memory at a time. Accepts a plain or .gz path.
+    """
+    actual, opener = _resolve_json_path(path)
+    dec = json.JSONDecoder()
+    buf = ""
+    started = False
+    with opener(actual, "rt", encoding="utf-8") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if chunk:
+                buf += chunk
+            while True:
+                buf = buf.lstrip(" \t\r\n")
+                if not buf:
+                    break
+                if not started:
+                    if buf[0] == "[":
+                        started = True
+                        buf = buf[1:]
+                        continue
+                    raise ValueError("not a JSON array: %s" % actual)
+                if buf[0] == "]":
+                    return
+                if buf[0] == ",":
+                    buf = buf[1:]
+                    continue
+                try:
+                    obj, end = dec.raw_decode(buf)
+                except json.JSONDecodeError:
+                    break  # truncated value: read more input
+                yield obj
+                buf = buf[end:]
+            if not chunk:
+                if buf.strip():
+                    raise ValueError("truncated JSON array in %s" % actual)
+                return
+
+
+def scan_event_ids(path):
+    """eventIds present in a (possibly gzipped) events.json, chunked.
+
+    The 5 Dec file is 1.23 GB: the old whole-file f.read() scan would hold
+    it all in RAM. Chunked regex with a 512-char overlap (an "eventId"
+    match is < 100 chars, so no match can straddle the overlap unseen).
+    Returns a set of eventId strings.
+    """
+    actual, opener = _resolve_json_path(path)
+    pat = re.compile(r'"eventId"\s*:\s*"(sr:match:[^"]+)"')
+    found = set()
+    overlap = 512
+    tail = ""
+    with opener(actual, "rt", encoding="utf-8") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            data = tail + chunk
+            if len(data) > overlap:
+                for m in pat.finditer(data[:-overlap]):
+                    found.add(m.group(1))
+                tail = data[-overlap:]
+            else:
+                tail = data
+        for m in pat.finditer(tail):
+            found.add(m.group(1))
+    return found
 
 
 def jdump(obj):
@@ -284,14 +666,12 @@ def load_day_fixtures(cur, day):
         return 0
     fixtures = load_json(fx_path)
     in_events = set()
-    if os.path.isfile(ev_path):
-        # events.json is 90-186 MB: stream the eventIds only via a chunked
-        # scan instead of a full parse (the full parse happens in
-        # load_day_offered_odds, once, and is released afterwards).
-        with open(ev_path, encoding="utf-8") as f:
-            buf = f.read()
-        in_events = set(re.findall(r'"eventId"\s*:\s*"(sr:match:[^"]+)"', buf))
-        del buf
+    try:
+        # events.json is 90 MB-1.23 GB: stream the eventIds only via a
+        # chunked scan (never a whole-file read); 4 Dec lives as .gz only.
+        in_events = scan_event_ids(ev_path)
+    except FileNotFoundError:
+        pass
     cur.execute("DELETE FROM fixtures WHERE run_date=? AND source='sportybet_ng'", (day,))
     n = 0
     for fx in fixtures:
@@ -324,20 +704,37 @@ def load_day_offered_odds(cur, day):
     """Full SportyBet odds dump -> offered_odds (one row / outcome).
 
     Pointer discipline: the source events.json sha256 is stored per row;
-    the 90-186 MB blob itself is NOT copied into the DB.
+    the 90 MB-1.23 GB blob itself is NOT copied into the DB. The file is
+    streamed event-by-event (iter_json_array) and flushed in batches:
+    the 5 Dec file is 1.23 GB pretty-printed and json.load would need
+    several GB of RAM on this 6 GB box. 4 Dec lives as events.json.gz.
     """
     run = os.path.join(RUNS, day)
     ev_path = os.path.join(run, "events.json")
-    if not os.path.isfile(ev_path):
+    try:
+        ev_actual, _opener = _resolve_json_path(ev_path)
+    except FileNotFoundError:
         log_ingest(cur, "run_folder", day, "offered_odds", 0, 0,
                    {"missing": "events.json absent"}, ev_path)
         return 0
-    events = load_json(ev_path)
-    sha = sha256_file(ev_path)
+    sha = sha256_file(ev_actual)
     cur.execute("DELETE FROM offered_odds WHERE run_date=?", (day,))
     rows, dupes = [], 0
     seen = set()
-    for ev in events:
+    n_events = 0
+
+    def flush():
+        nonlocal rows
+        if rows:
+            cur.executemany(
+                "INSERT OR REPLACE INTO offered_odds (fixture_id, run_date, market_id,"
+                " market_name, market_group, specifier, outcome, odds_acquired,"
+                " market_status, acquired_at, source_file, source_sha256)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            rows = []
+
+    for ev in iter_json_array(ev_path):
+        n_events += 1
         eid = ev.get("eventId")
         odds = (ev.get("odds") or {})
         acquired_at = odds.get("retrieved_at")
@@ -352,16 +749,12 @@ def load_day_offered_odds(cur, day):
                 seen.add(key)
                 rows.append((eid, day, mid, name, mk.get("group"), "",
                              outcome, fnum(price), mk.get("status"),
-                             acquired_at, ev_path, sha))
-    cur.executemany(
-        "INSERT OR REPLACE INTO offered_odds (fixture_id, run_date, market_id,"
-        " market_name, market_group, specifier, outcome, odds_acquired,"
-        " market_status, acquired_at, source_file, source_sha256)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-    n_events = len(events)
-    del events, rows
+                             acquired_at, ev_actual, sha))
+        if len(rows) >= 20000:
+            flush()
+    flush()
     log_ingest(cur, "run_folder", day, "offered_odds", len(seen), dupes,
-               {"duplicate_market_outcome": dupes} if dupes else {}, ev_path,
+               {"duplicate_market_outcome": dupes} if dupes else {}, ev_actual,
                "events=%d, offered outcome rows stored=%d" % (n_events, len(seen)))
     return len(seen)
 
@@ -449,15 +842,22 @@ def load_day_verdicts(cur, day):
                    "board_version=v6_corrected; ONLY file with B1 fields on 1 Dec")
         total, unknown_total = total + n, unknown_total + u
     else:
-        main = load_json(os.path.join(run, "verdicts.json"))
-        status = "delivered_and_scored" if day == "2026-12-02" else "delivered_unscored"
+        # Main board: verdicts.json, or verdicts.json.gz (storage job
+        # gzips delivered files in place — 3/4 Dec have no plain file).
+        # The delivered board is the .gz, NOT the 6-row pre-verifier .bak.
+        vpath, vopener = _resolve_json_path(os.path.join(run, "verdicts.json"))
+        with vopener(vpath, "rt", encoding="utf-8") as f:
+            main = json.load(f)
+        # A day with scores.json is scored (3 Dec was unscored at first
+        # load and scored later; 4/5 Dec arrive scored).
+        status = "delivered_and_scored" if os.path.isfile(os.path.join(run, "scores.json")) else "delivered_unscored"
         n, u = _verdict_rows(cur, day, main["verdicts"], "main", status,
-                             os.path.join(run, "verdicts.json"),
+                             vpath,
                              str(main.get("run") or main.get("schema_version")))
         log_ingest(cur, "run_folder", day, "verdicts", n, 0,
                    {"unknown_market_family": u} if u else {},
-                   os.path.join(run, "verdicts.json"),
-                   "board_version=main (run field=%s; 2-3 Dec use `run`, not schema_version)"
+                   vpath,
+                   "board_version=main (run field=%s; 2-5 Dec use `run`, not schema_version)"
                    % (main.get("run") or main.get("schema_version")))
         total, unknown_total = total + n, unknown_total + u
         early_path = os.path.join(run, "early_verdicts.json")
@@ -823,15 +1223,74 @@ def load_day_closing(cur, day):
     return len(rows)
 
 
-def load_day_enrichment(cur, day):
-    """enrichment_v2.json -> one row per (fixture, section)."""
-    run = os.path.join(RUNS, day)
+def load_day_enrichment(cur, day, runs_dir=None, packet_dir=None):
+    """enrichment_v2.json -> one row per (fixture, section), PLUS livescore.
+
+    Fold-in (D17, mandatory): the livescore section is read HERE, inside
+    this function, because this function's DELETE + re-insert covers it —
+    a standalone loader's section='livescore' rows would be deleted on
+    the next 6-hourly refresh. Live livescore comes from
+    enrichment_v2.json's per-fixture "livescore" key (the 03:00 enrich
+    join already puts the live packet + prep blocks there); backfilled
+    livescore comes from data/packets/<day>.json. D27 precedence: a
+    packet row is inserted ONLY where no live livescore row exists for
+    that (fixture_id, run_date) — for 1-5 Dec 2026 the live rows already
+    exist, so the backfill adds gap rows only. D28: an unrecognised
+    packet schema_version is refused (recorded in ingest_log, live rows
+    still load). No schema change; one row per (fixture, run_date,
+    section) under the existing PK.
+
+    Deletion guard: if NEITHER source exists, return 0 WITHOUT deleting
+    (a missing file must never wipe loaded rows). If enrichment_v2.json
+    is missing for a RUN_DAYS date, also return 0 without deleting (the
+    packet-only path is for backfill-only dates, which never have a run
+    folder). The caller must hold loader.lock (see try_acquire_loader_lock).
+    runs_dir / packet_dir are parameters only so tests can point at temp
+    dirs; live behaviour uses the module defaults.
+    """
+    if runs_dir is None:
+        runs_dir = RUNS
+    packet_dir = BACKFILL_PACKET_DIR if packet_dir is None else packet_dir
+    run = os.path.join(runs_dir, day)
     ep = os.path.join(run, "enrichment_v2.json")
-    if not os.path.isfile(ep):
+    try:
+        ep_actual, ep_opener = _resolve_json_path(ep)
+        has_live = True
+    except FileNotFoundError:
+        ep_actual, ep_opener = ep, None
+        has_live = False
+    pkt_rows, pkt_stats = load_livescore_packet_rows(day, packet_dir)
+    has_packet = os.path.isfile(os.path.join(packet_dir, "%s.json" % day))
+    if pkt_stats.get("refused_schema_version") is not None and not has_live:
+        # F4 (6 Dec 2026): a refused-schema packet for a backfill-only
+        # date must NOT delete the previously-good v1 livescore rows —
+        # the old code deleted them, then inserted nothing. Return 0
+        # without deleting (mirrors the missing-source guard below). A
+        # RUN_DAYS date with live rows is NOT returned here: its DELETE
+        # is safe because the live rows are re-inserted right after.
         log_ingest(cur, "run_folder", day, "enrichment_features", 0, 0,
-                   {"missing": "enrichment_v2.json absent"}, ep)
+                   {"livescore_schema_refused": pkt_stats["refused_schema_version"]},
+                   os.path.join(packet_dir, "%s.json" % day),
+                   "refused packet schema; kept loaded rows (no delete performed)")
         return 0
-    d = load_json(ep)
+    if not has_live and not has_packet:
+        log_ingest(cur, "run_folder", day, "enrichment_features", 0, 0,
+                   {"missing": "enrichment_v2.json absent and no backfill packet"},
+                   ep)
+        return 0
+    if not has_live and day in RUN_DAYS:
+        # Live date whose enrichment file vanished mid-refresh: preserve
+        # the loaded rows rather than deleting them for a packet-only
+        # re-derive. The packet-only path is for backfill-only dates.
+        log_ingest(cur, "run_folder", day, "enrichment_features", 0, 0,
+                   {"missing": "enrichment_v2.json absent for RUN_DAYS date; kept loaded rows"},
+                   ep, "no delete performed")
+        return 0
+    if has_live:
+        with ep_opener(ep_actual, "rt", encoding="utf-8") as f:
+            d = json.load(f)
+    else:
+        d = {}
     cur.execute("DELETE FROM enrichment_features WHERE run_date=?", (day,))
     sections = ["non_goal_markets", "non_goal_rates", "goal_timing",
                 "goal_timing_halves", "distill_additions", "enrichment"]
@@ -841,13 +1300,43 @@ def load_day_enrichment(cur, day):
         for sec in sections:
             if sec in body:
                 rows.append((eid, day, sec, jdump(body.get(sec)), jdump(su),
-                             body.get("retrieved_at"), ep))
+                             body.get("retrieved_at"), ep_actual))
+    # Livescore section: live first (enrichment_v2.json "livescore" key),
+    # then packet rows only for fixtures with no live livescore row (D27).
+    live_livescore_ids = set()
+    for eid, body in d.items():
+        lv = body.get("livescore")
+        if lv:
+            rows.append((eid, day, LIVESCORE_SECTION, jdump(lv),
+                         jdump(body.get("sources_used")),
+                         body.get("retrieved_at"), ep_actual))
+            live_livescore_ids.add(eid)
+    n_live_ls = len(live_livescore_ids)
+    n_pkt_ls, n_pkt_skipped = 0, 0
+    for eid, feature_json, src in pkt_rows:
+        if eid in live_livescore_ids:
+            n_pkt_skipped += 1
+            continue
+        rows.append((eid, day, LIVESCORE_SECTION, feature_json, None, None, src))
+        n_pkt_ls += 1
     cur.executemany(
         "INSERT OR REPLACE INTO enrichment_features (fixture_id, run_date, section,"
         " feature_json, sources_used_json, retrieved_at, source_file)"
         " VALUES (?,?,?,?,?,?,?)", rows)
-    log_ingest(cur, "run_folder", day, "enrichment_features", len(rows), 0, {}, ep,
-               "fixtures=%d, sections/fixture=%d" % (len(d), len(sections)))
+    reasons = {}
+    if pkt_stats.get("refused_schema_version") is not None:
+        reasons["livescore_schema_refused"] = pkt_stats["refused_schema_version"]
+    if n_pkt_skipped:
+        reasons["livescore_packet_skipped_live_precedence"] = n_pkt_skipped
+    if pkt_stats.get("h2h_filtered"):
+        reasons["livescore_h2h_filtered"] = pkt_stats["h2h_filtered"]
+    if pkt_stats.get("quarantine_applied"):
+        reasons["livescore_quarantine_applied"] = pkt_stats["quarantine_applied"]
+    log_ingest(cur, "run_folder", day, "enrichment_features", len(rows), 0, reasons,
+               ep_actual if has_live else os.path.join(packet_dir, "%s.json" % day),
+               "fixtures=%d, sections/fixture=%d, livescore_live=%d, "
+               "livescore_backfill_added=%d, livescore_backfill_skipped_live=%d"
+               % (len(d), len(sections), n_live_ls, n_pkt_ls, n_pkt_skipped))
     return len(rows)
 
 
@@ -1359,8 +1848,7 @@ def load_backfill(cur):
     (eventId, date); e2 files dedupe against resultlist via the same upsert.
     Daily (gismo) rows are NEVER overwritten — see _backfill_upsert_result.
     Unknown files are inventoried (name/size/sha) and NOT guessed at."""
-    from datetime import timedelta
-    wat = timezone(timedelta(hours=1))  # WAT = UTC+1 year-round, no DST
+    wat = WAT  # UTC+1 year-round, no DST
     if not os.path.isdir(BACKFILL_RAW):
         log_ingest(cur, "backfill", None, "ingest_log", 0, 0,
                    {"backfill": "directory absent — Slice A has not landed data yet"},
@@ -1481,16 +1969,62 @@ def main():
     con.commit()
     print("DB: %s (fresh=%s)" % (DB_PATH, fresh))
     for day in RUN_DAYS:
-        print("== %s ==" % day)
-        print("  fixtures:", load_day_fixtures(cur, day))
-        print("  offered_odds:", load_day_offered_odds(cur, day))
-        print("  verdicts:", load_day_verdicts(cur, day))
-        print("  slips:", load_day_slips(cur, day))
-        print("  results:", load_day_results(cur, day))
-        print("  scores:", load_day_scores(cur, day))
-        print("  outcome_rows:", load_day_outcome_rows(cur, day))
-        print("  closing:", load_day_closing(cur, day))
-        print("  enrichment:", load_day_enrichment(cur, day))
+        # F5 (6 Dec 2026): one bad date must not kill the whole refresh —
+        # log the failure in ingest_log and continue with the next date.
+        # Roll back first so a half-written date never leaves the DB
+        # mid-delete.
+        try:
+            print("== %s ==" % day)
+            print("  fixtures:", load_day_fixtures(cur, day))
+            print("  offered_odds:", load_day_offered_odds(cur, day))
+            print("  verdicts:", load_day_verdicts(cur, day))
+            print("  slips:", load_day_slips(cur, day))
+            print("  results:", load_day_results(cur, day))
+            print("  scores:", load_day_scores(cur, day))
+            print("  outcome_rows:", load_day_outcome_rows(cur, day))
+            print("  closing:", load_day_closing(cur, day))
+            print("  enrichment:", load_day_enrichment(cur, day))
+        except Exception as exc:  # noqa: BLE001 — per-date guard, see above
+            con.rollback()
+            try:
+                log_ingest(cur, "run_folder", day, "load_day", 0, 0,
+                           {"refresh_error": str(exc)[:300]}, None,
+                           "refresh skipped this date (load error) — refresh continued")
+            except Exception:  # noqa: BLE001 — the log itself must not kill the refresh
+                pass
+            con.commit()
+            print("== %s == SKIPPED: %s" % (day, exc))
+            continue
+        con.commit()
+    print("== livescore backfill dates ==")
+    # RUN_DAYS mechanism (D17): backfilled dates are discovered from the
+    # packet directory, NOT added to RUN_DAYS. Only load_day_enrichment
+    # runs for them — old dates have no run folders, and the full per-day
+    # load would DELETE + re-derive empty slices. Packets are kept
+    # permanently (D5), so every refresh re-derives the same rows and the
+    # 364 dates stay loaded. Dates already in RUN_DAYS were loaded above
+    # (fold-in covers them there); skip them here to avoid a double load.
+    for day in backfill_days():
+        if day in RUN_DAYS:
+            continue
+        # F5 (6 Dec 2026): one corrupt packet must not kill the whole
+        # refresh — log the refusal in ingest_log and continue with the
+        # remaining dates (the external / calibration / quota / backfill
+        # sections below still run). Roll back first so a half-written
+        # date never leaves the DB mid-delete.
+        try:
+            print("  enrichment(livescore-only):", day, load_day_enrichment(cur, day))
+        except Exception as exc:  # noqa: BLE001 — per-date guard, see above
+            con.rollback()
+            try:
+                log_ingest(cur, "run_folder", day, "enrichment_features", 0, 0,
+                           {"backfill_refresh_error": str(exc)[:300]}, None,
+                           "backfill refresh skipped this date (corrupt packet or load error) — refresh continued")
+            except Exception:  # noqa: BLE001 — the log itself must not kill the refresh
+                pass
+            con.commit()
+            print("  enrichment(livescore-only):", day, "SKIPPED:", exc)
+            continue
         con.commit()
     print("== external ==")
     print("  football-data:", load_football_data(cur))

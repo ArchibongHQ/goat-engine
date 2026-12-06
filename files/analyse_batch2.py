@@ -603,7 +603,7 @@ def build_cands(eid, md):
         for lbl, pout, out in (("2H DC 1X", p_h2 + p_d2, "Home or Draw"), ("2H DC 12", 1 - p_d2, "Home or Away"),
                                ("2H DC X2", p_d2 + p_a2, "Draw or Away")):
             idx = {"2H DC 1X": 0, "2H DC 12": 1, "2H DC X2": 2}[lbl]
-            cands.append(dict(label=lbl, family="halves_double_chance", market="2nd Half - Double Chance", specifier="",
+            cands.append(dict(label=lbl, family="halves", market="2nd Half - Double Chance", specifier="",
                               outcome=out, raw=pout, odds=dc2_odds[idx], imp=dc2_tis[idx], edge=(pout - dc2_tis[idx]) * 100,
                               ev=False, conf_extra=0, in_set=True, not_lose=pout, market_name="2nd Half - Double Chance"))
     # Totals Over (incl whole lines with push value)
@@ -741,7 +741,7 @@ def build_cands(eid, md):
             ex_imp = {k: v / scale for k, v in zip(exact, inv)}
             for k in ("0", "1", "2", "3", "4"):
                 p = 1 - pois(lam, int(k))
-                cands.append(dict(label=f"Excluded Goals not {k}", family="excluded_goals", market="Excluded Goals",
+                cands.append(dict(label=f"Excluded Goals not {k}", family="excluded_number_of_goals", market="Excluded Goals",
                                   specifier="", outcome=k, raw=p, odds=ex[k], imp=ex_imp[k],
                                   edge=(p - ex_imp[k]) * 100, ev=False, conf_extra=0, in_set=True,
                                   not_lose=p, market_name="Excluded Goals"))
@@ -920,7 +920,10 @@ def p_win_for_pick(pick, md):
     if pick is None: return round(md["ph"], 3)
     fam = pick.get("family")
     out = (pick.get("outcome") or "")
-    if fam in ("double_chance", "halves_double_chance"):
+    # 2H Double Chance retired to family "halves" (6 Dec 2026
+    # taxonomy ruling), so the DC orientation branch now
+    # discriminates on the market name, not the family key.
+    if fam == "double_chance" or pick.get("market") == "2nd Half - Double Chance":
         if out.startswith("Draw or Away"): return round(md["pa"], 3)
         return round(md["ph"], 3)  # 1X and 12 (12 resolves to home)
     text = (out + " " + (pick.get("market") or "")).lower()
@@ -973,7 +976,7 @@ def score_cand(c, md):
 # ---------------- family evaluation text ----------------
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "asian_totals", "team_totals", "btts", "both_halves", "halves", "result_and_totals",
-            "goal_bounds", "excluded_goals", "halves_double_chance", "to_qualify", "corners", "cards_shots_fouls_offsides"]
+            "goal_bounds", "excluded_number_of_goals", "to_qualify", "corners", "cards_shots_fouls_offsides"]
 
 def build_families(eid, md, cands, pick):
     fams = {}
@@ -1053,12 +1056,9 @@ def build_families(eid, md, cands, pick):
     s = summ("goal_bounds")
     fams["goal_bounds"] = dict(selected=(pick and pick["family"] == "goal_bounds"),
         reason=("De-vigged over the exact-total partition (ranges overlap). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "goal_bounds" else " Not selected; low Goal Bounds ranges are Under-direction, banned by rule 17.")))
-    s = summ("excluded_goals")
-    fams["excluded_goals"] = dict(selected=(pick and pick["family"] == "excluded_goals"),
-        reason=("Exact-total exclusions priced from the match-total Poisson (P(total != k) = 1 - P(total = k)); margin-removed implied over the six-outcome /5 partition (the six 'not k' fair probs sum to 5). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_goals" else " Not selected; the '5+' outcome is total <= 4, i.e. Under-direction, banned by rule 17 and never priced.")))
-    s = summ("halves_double_chance")
-    fams["halves_double_chance"] = dict(selected=(pick and pick["family"] == "halves_double_chance"),
-        reason=(f"2H win/draw probs from the halves Poisson grid (2H lambdas H {md['h2f']:.2f} / A {md['a2f']:.2f}); overlap de-vig like full-match Double Chance. " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "halves_double_chance" else " Not selected.")))
+    s = summ("excluded_number_of_goals")
+    fams["excluded_number_of_goals"] = dict(selected=(pick and pick["family"] == "excluded_number_of_goals"),
+        reason=("Exact-total exclusions priced from the match-total Poisson (P(total != k) = 1 - P(total = k)); margin-removed implied over the six-outcome /5 partition (the six 'not k' fair probs sum to 5). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected; the '5+' outcome is total <= 4, i.e. Under-direction, banned by rule 17 and never priced.")))
     s = summ("to_qualify")
 
     sel = pick and pick["family"] == "to_qualify"

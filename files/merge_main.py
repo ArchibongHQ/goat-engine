@@ -39,11 +39,14 @@ from goat_merge import (MergeValidationError, enrichment_by_id,  # noqa: E402
 #   GOAT_RUN_DIR=/path/to/run python3 merge_main.py
 RUN = os.environ.get("GOAT_RUN_DIR",
                      "/home/hatch/workspace/daily-runs/2026-12-06")
-CANONICAL = ['1x2', 'double_chance', 'draw_no_bet', 'asian_handicap',
-             'handicap_3way', 'totals', 'asian_totals', 'team_totals', 'btts',
-             'both_halves', 'halves', 'result_and_totals', 'goal_bounds',
-             'excluded_goals', 'halves_double_chance',
-             'to_qualify', 'corners', 'cards_shots_fouls_offsides']
+# Family taxonomy: NO local list here (6 Dec 2026, taxonomy ruling).
+# The single source of truth is goat_merge.WHITELIST_FAMILIES;
+# the merge-time gate lives in goat_merge.normalise_board
+# (market_family whitelist + evaluated_families unknown-key
+# check), which runs over every verdict below. A second list
+# here drifted — it accepted the retired keys excluded_goals /
+# halves_double_chance and rejected the canonical
+# second_half_goals — so it is deleted, not synced.
 PERMITTED_NB_CODES = {'kicked_off', 'buffer', 'no_markets', 'srl', 'data_void'}
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
             "market", "specifier", "outcome", "odds", "confidence",
@@ -125,12 +128,15 @@ def main():
                     problems.append(f'{eid}: missing required field {k}')
         # NO_BET verdicts carry no selected market; a null family is the
         # expected shape (batches write market_family: null explicitly).
-        if v.get('verdict') != 'NO_BET' and v.get('market_family') not in CANONICAL:
-            problems.append(f"{eid}: non-canonical family {v.get('market_family')!r}")
+        # Family validity is gated by goat_merge.normalise_board
+        # below (the single whitelist), not by a local list here.
         if v.get('verdict') == 'SELECTION':
             bd = v.get('score_breakdown') or {}
             try:
-                recomputed = (0.30 * float(bd.get('edge', 0)) + 0.30 * float(bd.get('confidence', 0))
+                # F-212 (5 Dec 2026): C1 weights — 0.40 Edge / 0.20
+                # Confidence (Peter-approved); the old 0.30/0.30 Rule 22
+                # weights are superseded (cf. validate_board.py:490-494).
+                recomputed = (0.40 * float(bd.get('edge', 0)) + 0.20 * float(bd.get('confidence', 0))
                               + 0.15 * float(bd.get('data', 0)) + 0.15 * float(bd.get('lowvar', 0))
                               + 0.10 * float(bd.get('news', 0)))
             except Exception:

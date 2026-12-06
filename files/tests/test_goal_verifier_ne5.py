@@ -510,30 +510,29 @@ class TestTargetReaudit(unittest.TestCase):
 class TestSwapTargetAuditGate(unittest.TestCase):
     """M1 (review, 2 Dec 2026): the target re-audit GATES the swap.
 
-    sr:match:76512772 (Sporting CP v Uniao de Leiria) is the NE32
-    shape: the engine pick (Goal Bounds 3-5+ @1.38, ĉ 57.0) and the
-    story pick (1X2 Home @1.15, final_p 0.762, ĉ 64.2) fire
-    GOAL_STORY — the story pick's ĉ beats the engine's by +7.2pts,
-    though its edge is −26.2pts (under the old edge rule this
-    disagreement never fired (A-story) at all). The pool winner is
-    the story pick itself, 1X2 Home @1.15, which clears (B)+(C) —
-    then the M1 gate blocks it: the target audits WEAKLY_SUPPORTED
-    (recomputed 86.0% vs claimed raw 77.1%, delta 8.9pts,
-    MODEL_INCONSISTENT — inside the 5–10pt WEAKLY band). The leg
-    reverts to KEEP_LABELLED with the original pick kept and
-    flagged, and the WEAKLY_SUPPORTED audit stays on the block as
-    evidence. (The old M1 fixture, sr:match:72221448, no longer
-    exercises the gate under NE32 — no target clears (C) there —
-    so the test moved here. This fixture is also the frozen-clock
-    D7 leg: its evidence audit is UNVERIFIABLE, which the
-    full-board test pins separately.) The test drives the real
-    driver on a 1-fixture run dir built from the live board's own
-    records for this fixture (verdict / event / enrichment / NE2
-    live story verdict), so the trigger, the target and the audit
-    are the real ones, not a hand-shaped approximation.
+    sr:match:76942650 (Manila Digger v Mendiola) is the D2 power
+    shape: the engine pick (Over 3.5 @1.26, ĉ 61.0) audits
+    NOT_SUPPORTED (the model recomputes Over 3.5 at 53.7% vs the
+    claimed 72.5%, delta 18.8pts), so GOAL_AUDIT fires — and the
+    proposed target, 1X2 Home @1.02 (ĉ 77.4, gain +16.4, the most
+    likely winner), audits NOT_SUPPORTED too (recomputed 85.5% vs
+    the power market fair price ~97% for the 1.02 shot, delta
+    11.6pts). The M1 gate blocks any non-SUPPORTED target, so the
+    leg reverts to KEEP_LABELLED with the original pick kept and
+    flagged, and the NOT_SUPPORTED audit stays on the block as
+    evidence. (The old M1 fixture, sr:match:76512772, no longer
+    exercises the gate under the power de-vig — its 1X2 Home @1.15
+    target now audits SUPPORTED, delta 8.9 -> 1.9, so the swap
+    ships — so the test moved here. The old fixture,
+    sr:match:72221448, no longer exercises the gate under NE32.)
+    The test drives the real driver on a 1-fixture run dir built
+    from the live board's own records for this fixture (verdict /
+    event / enrichment / NE2 live story verdict), so the trigger,
+    the target and the audit are the real ones, not a hand-shaped
+    approximation.
     """
 
-    EVENT_ID = "sr:match:76512772"
+    EVENT_ID = "sr:match:76942650"
 
     def _one_fixture_run_dir(self):
         run_dir = tempfile.mkdtemp(prefix="ne5-m1-", dir=SCRATCH)
@@ -596,25 +595,23 @@ class TestSwapTargetAuditGate(unittest.TestCase):
         leg = result["legs"][0]
         block = leg.get("goal_verifier") or {}
         self.assertEqual(block.get("action"), "KEEP_LABELLED")
-        # NE32 (2 Dec 2026): the trigger is GOAL_STORY — the story
-        # pick (1X2 Home @1.15, ĉ 64.2) beats the engine pick
-        # (Goal Bounds 3-5+, ĉ 57.0) by +7.2pts on win probability,
-        # though its edge is −26.2pts. The evidence audit does not
-        # fire here (the leg is UNVERIFIABLE, D7 AGREE — the frozen
-        # clock), so the story alone fires clause (A).
-        self.assertEqual(block.get("trigger"), "GOAL_STORY")
-        # NE32 (2 Dec 2026): the target audit is WEAKLY_SUPPORTED —
-        # the pool winner is the story pick itself, 1X2 Home @1.15,
-        # which audits WEAKLY on its 8.9pt delta (recomputed 86.0%
-        # vs claimed raw 77.1%, MODEL_INCONSISTENT — inside the
-        # 5–10pt WEAKLY band). The M1 gate still blocks any
+        # D2 power (6 Dec 2026): the trigger is GOAL_AUDIT — the
+        # engine pick (Over 3.5 @1.26, ĉ 61.0) audits NOT_SUPPORTED
+        # (model 53.7% vs claimed 72.5%, delta 18.8pts), and the
+        # proposed target (1X2 Home @1.02, ĉ 77.4, gain +16.4) is
+        # the most likely winner, not the story pick itself.
+        self.assertEqual(block.get("trigger"), "GOAL_AUDIT")
+        # D2 power (6 Dec 2026): the target audit is NOT_SUPPORTED —
+        # the target, 1X2 Home @1.02, audits NOT_SUPPORTED on its
+        # 11.6pt delta (recomputed 85.5% vs the power market fair
+        # price ~97% for the 1.02 shot). The M1 gate blocks any
         # non-SUPPORTED target, so the leg reverts to KEEP_LABELLED;
         # the audit stays on the block.
         target_audit = block.get("swap_target_audit") or {}
-        self.assertEqual(target_audit.get("verdict"), "WEAKLY_SUPPORTED")
+        self.assertEqual(target_audit.get("verdict"), "NOT_SUPPORTED")
         self.assertIn("GOAL_TARGET_AUDIT", block.get("reason") or "")
         self.assertIn("swap reverted", block.get("reason") or "")
-        # The original pick ships, flagged — not the 1st Half target.
+        # The original pick ships, flagged — not the 1X2 target.
         with open(os.path.join(
                 out_dir, "swapped_verdicts_2026-12-02.json"),
                 encoding="utf-8") as fh:
@@ -1478,12 +1475,33 @@ class TestFullBoardDec2(unittest.TestCase):
         # sr:match:72478922 (1.1 -> 7.4), sr:match:76990444
         # Bucaramanga (0.0 -> 6.5), sr:match:77107418 (1.1 -> 6.4).
         # Every other summary number is unchanged.
+        # D2 power re-pin (6 Dec 2026, Peter-approved Option A):
+        # agree 2 -> 3, mismatch 179 -> 178, swaps 1 -> 2, labels
+        # 35 -> 34, keep 148 unchanged, audit tallies unchanged
+        # (99 SUPPORTED / 70 WEAKLY / 15 NOT_SUPPORTED). Four legs
+        # move. (1) sr:match:73160512 (1st Half Over 0.5) flips
+        # MISMATCH -> AGREE: D6 ev_mm was -3.2% vs the -3.0% floor
+        # at p_mm 76.2% (proportional); under power the p_mm rises
+        # and ev_mm clears the floor. (2) sr:match:76512772
+        # (Sporting CP, the M1 fixture) flips KEEP_LABELLED -> SWAP:
+        # its 1X2 Home @1.15 target now audits SUPPORTED (delta
+        # 8.9 -> 1.9 — the power fair price ~84.1% agrees with the
+        # model 86.0%), so the M1 gate lets the swap ship. (3)
+        # sr:match:76942650 (Manila Digger, the NE32 single swap)
+        # flips SWAP -> KEEP_LABELLED: its 1X2 Home @1.02 target
+        # now audits NOT_SUPPORTED (delta 3.9 -> 11.6 — the power
+        # fair price ~97% for the 1.02 shot disagrees with the
+        # model 85.5%), so the M1 gate blocks it. (4)
+        # sr:match:77398818 (2nd Half Total Over 1.5) flips
+        # KEEP_LABELLED -> SWAP: its target now audits SUPPORTED
+        # (recomputed 63.2 -> 81.1, delta 3.3) on the power p_mm
+        # fit. Every other summary number is unchanged.
         self.assertEqual(result["verdict"], "PASS_LABELLED")
-        self.assertEqual(result["summary"]["agree"], 2)
-        self.assertEqual(result["summary"]["mismatch"], 179)
+        self.assertEqual(result["summary"]["agree"], 3)
+        self.assertEqual(result["summary"]["mismatch"], 178)
         self.assertEqual(result["summary"]["unverifiable"], 3)
-        self.assertEqual(result["summary"]["swaps"], 1)
-        self.assertEqual(result["summary"]["labels"], 35)
+        self.assertEqual(result["summary"]["swaps"], 2)
+        self.assertEqual(result["summary"]["labels"], 34)
         self.assertEqual(result["summary"]["keep"], 148)
         self.assertEqual(result.get("reverted_swaps"), [])
         # NE21: the frozen-clock leg — Sporting CP v Uniao de Leiria,
@@ -1505,8 +1523,10 @@ class TestFullBoardDec2(unittest.TestCase):
         # is GOAL_AUDIT, not GOAL_BOTH — the story pick (Total Shots
         # Over 8.5) does not bind, so (A-story) cannot fire. The
         # 1-fixture M1 test still covers the gate itself (now on
-        # sr:match:76512772, where a target DOES clear (C) and audits
-        # WEAKLY_SUPPORTED, and reverts — see TestSwapTargetAuditGate).
+        # sr:match:76942650, where a target DOES clear (C) and audits
+        # NOT_SUPPORTED, and reverts — see TestSwapTargetAuditGate;
+        # D2 power, 6 Dec 2026: the old 76512772 fixture now swaps,
+        # its target auditing SUPPORTED, delta 8.9 -> 1.9).
         # On this fixture the one-fixture run also proposes no swap
         # (no target clears (C) there either — the pool differs by
         # slip membership, a pre-existing quirk, not an NE32 change).
@@ -1517,6 +1537,20 @@ class TestFullBoardDec2(unittest.TestCase):
         self.assertEqual(block_72221448.get("action"), "KEEP_LABELLED")
         self.assertEqual(block_72221448.get("trigger"), "GOAL_AUDIT")
         self.assertIsNone(block_72221448.get("swap_target_audit"))
+        # D2 power (6 Dec 2026): the old M1 fixture sr:match:76512772
+        # now SHIPS as a swap — its 1X2 Home @1.15 target audits
+        # SUPPORTED (delta 8.9 -> 1.9), so the M1 gate lets it through.
+        # Pin it by name so the old fixture's new outcome is not lost
+        # to the summary counts alone.
+        leg_76512772 = next(
+            leg for leg in result["legs"]
+            if leg["eventId"] == "sr:match:76512772")
+        block_76512772 = leg_76512772.get("goal_verifier") or {}
+        self.assertEqual(block_76512772.get("action"), "SWAP")
+        self.assertEqual(block_76512772.get("trigger"), "GOAL_STORY")
+        self.assertEqual(
+            (block_76512772.get("swap_target_audit") or {}).get("verdict"),
+            "SUPPORTED")
         # Gate invariant (NE28 F1): a SHIPPED swap's target audit is
         # SUPPORTED — UNVERIFIABLE, WEAKLY_SUPPORTED and NOT_SUPPORTED
         # targets never ship.
@@ -1557,12 +1591,15 @@ class TestFullBoardDec2(unittest.TestCase):
         self.assertEqual(audits, {"SUPPORTED": 99, "WEAKLY_SUPPORTED": 70,
                                   "NOT_SUPPORTED": 15})
         # S6 ran on every MISMATCH leg (leg-level s6_evaluation) and
-        # found no outlier on this board.
+        # found no outlier on this board. D2 power re-pin (6 Dec
+        # 2026): no_outlier 163 -> 162 — sr:match:73160512 is now
+        # AGREE (see the summary re-pin above), so S6 no longer
+        # evaluates it and it leaves the no_outlier bucket.
         s6 = collections.Counter(
             (leg.get("s6_evaluation") or {}).get("status")
             for leg in result["legs"])
         self.assertEqual(s6.get("found", 0), 0)
-        self.assertEqual(s6.get("no_outlier"), 163)
+        self.assertEqual(s6.get("no_outlier"), 162)
         self.assertEqual(s6.get("no_fixture"), 16)
         # Every verdict gains a goal_verifier block.
         with open(os.path.join(LIVE_RUN, "verdicts.json"), encoding="utf-8") as fh:
@@ -1638,9 +1675,17 @@ class TestFullBoardDec2(unittest.TestCase):
             audit = block.get("evidence_audit") or {}
             agreement = block.get("agreement") or {}
             audit_fired = audit.get("verdict") == "NOT_SUPPORTED"
-            distance = agreement.get("distance_pts")
-            story_fired = (distance is not None and distance >= 5.0
-                           and not agreement.get("agree"))
+            # D2 power re-pin (6 Dec 2026): the story arm is the
+            # GOAL_STORY rule, which fires on the ĉ (calibrated
+            # confidence) gain — the story pick's ĉ exceeds the
+            # engine pick's ĉ by > 2 pts — NOT on the edge distance.
+            # The edge distance is the wrong measure here: for a
+            # GOAL_STORY swap the story pick's edge is typically
+            # WORSE (e.g. sr:match:76512772: story edge -26.2 vs
+            # engine -21.3, distance -4.9), so an edge-distance
+            # >= 5.0 check never fires for it. The trigger field is
+            # the verifier's record of which rule fired.
+            story_fired = block.get("trigger") == "GOAL_STORY"
             s6_fired = ((leg.get("s6_evaluation") or {}).get("status")
                         == "found")
             self.assertTrue(audit_fired or story_fired or s6_fired,

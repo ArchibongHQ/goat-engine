@@ -1,8 +1,8 @@
 {
  "cannot_derive_cap_share": 0.1,
  "cannot_derive_cap_top10": 0,
- "devig_method": "proportional",
- "devig_method_note": "P3: proportional is the DEFAULT until OO-EPC wins on 1X2 log-loss on SportyBet NG scored fixtures (A4/E5 test). Switch to oo_epc by changing this one value; the verdict records the method actually used. FL-GLM is NEVER the source until fitted at the 30-day gate.",
+ "devig_method": "power",
+ "devig_method_note": "D2 (3 Dec 2026, Peter-approved): power is the LIVE de-vig — the same power de-vig the engine grading/CLV path uses. Proportional is LEGACY (kept as fallback). OO-EPC is shadow/opt-in until it wins on 1X2 log-loss on SportyBet NG scored fixtures (P3 test, A4/E5). Switch method by changing this one value; the verdict records the method actually used. FL-GLM is NEVER the source until fitted at the 30-day gate.",
  "disagreement_share": 0.25,
  "dnb_dc_ev_tol": 0.015,
  "dnb_dc_field_tol": 0.05,

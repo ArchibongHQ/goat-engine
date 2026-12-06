@@ -31,6 +31,36 @@ HOW IT RUNS (pipeline step, closing capture):
   - Missing is not zero: an outcome off the book (suspended / withdrawn)
     writes no row.
 
+  F1 (6 Dec 2026, Peter-approved): under sustained SportyBet rate
+  limiting the 5/10/20/40s retry ladder made a tick WORSE than the old
+  code (worst case 85s of sleeps per event; 59 due events ~5,015s vs
+  the 300s cron window), and the old write-at-end discarded a whole
+  tick when the cron killed it. Three fixes, all in this module: (1) a
+  shared tick deadline (tick start + 240s) -- fetch_event stops
+  retrying and capture_due stops fetching once it is hit; (2) due
+  events are fetched most-urgent-first (minutes-to-kickoff ascending),
+  so the fixtures about to kick off are captured before time runs out;
+  (3) each event's rows are appended to the jsonl as they are captured
+  (one flush per event), so a kill leaves the rows captured so far on
+  disk. The T-30 driver (closing_snapshot_driver.py) inherits the
+  deadline through fetch_event and sorts the same way; it keeps its
+  end-of-tick atomic write because closing_prices.json is a 61 MB
+  document and a full rewrite per event would cost more than the tick
+  itself -- the deadline bounds its fetch loop so the write happens.
+
+  C1 (6 Dec 2026, Peter-approved; trip-on-exhaustion decided 6 Dec
+  2026): a shared per-tick 19411 circuit breaker (RateLimitBreaker).
+  The F1 deadline caps a sustained storm at 240s but each doomed
+  event still burns its full ladder (~85s), so a tick attempts ~3
+  events and captures ~0. After a fetch whose retry ladder is
+  exhausted with 19411 as the final outcome, the breaker trips and
+  new fetch attempts are skipped for 120s (RATE_LIMIT_COOLDOWN_S --
+  longer than one ladder burn, short enough to resume mid-tick if the
+  storm clears). A transient 19411 that recovers mid-event does not
+  trip it. The ladder itself is unchanged for an event that IS
+  attempted; the breaker only decides WHETHER to attempt. Per-tick
+  state, never the booker.
+
   WHY FULL-BOOK (fix round 3, slice C): the 4 Dec capture wrote one row
     per due VERDICT -- the delivered pick's shape only (0 of 215 events
     in closing_odds/2026-12-04.jsonl carries more than one distinct
@@ -108,6 +138,7 @@ Usage:
 """
 
 import argparse
+import fcntl
 import json
 import math
 import os
@@ -116,6 +147,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle_clv as oclv
@@ -124,6 +156,55 @@ EVENT_URL = "https://www.sportybet.com/api/ng/factsCenter/event?eventId={eid}&pr
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 DEFAULT_WINDOW_MIN = 20.0
 DEFAULT_RUN_DIR = "/home/hatch/workspace/daily-runs/2026-12-01"
+# F1 (6 Dec 2026): a sweep tick runs under a 300s cron window. The fetch
+# loop must stop retrying once the tick is this old, leaving ~60s for
+# the write + exit. The deadline is a time.monotonic() timestamp, set
+# by main() at tick start and threaded into fetch_event / capture_due.
+TICK_DEADLINE_S = 240.0
+
+# C1 (6 Dec 2026): a shared per-tick 19411 circuit breaker. Under a
+# sustained rate-limit storm the F1 deadline caps the damage (a 240s
+# tick attempts ~3 events, all failing, captures ~0) but does not fix
+# the waste: each doomed event still burns its full 5/10/20/40s ladder
+# (~85s). After a fetch whose retry ladder is exhausted with 19411 as
+# the final outcome, new fetch attempts are skipped until the cooldown
+# passes, so one storm cannot burn the whole tick's budget on retries
+# (trip-on-exhaustion, Peter-decided 6 Dec 2026 -- a transient 19411
+# that recovers mid-event does not trip it). The cooldown (120s) is
+# longer than one full ladder burn (~85s), so a tripped breaker
+# actually skips at least one doomed event, and short enough that a
+# storm clearing mid-tick lets fetching resume within ~2 min. The
+# breaker is per-tick state (a fresh instance per capture_due /
+# driver run() call); a new tick starts fresh. It gates ONLY
+# closing_odds.fetch_event -- never the booker (book_slips_api.py has
+# its own get_json and never calls fetch_event) or any other caller.
+RATE_LIMIT_COOLDOWN_S = 120.0
+
+
+class RateLimitBreaker:
+    """Per-tick shared 19411 circuit breaker (C1).
+
+    trip() records rate_limited_until (now + cooldown). is_blocked()
+    is True until that time passes. skipped counts fetch_event calls
+    that returned early because the breaker was tripped (for the tick
+    summary). Not thread-safe -- a tick is single-threaded.
+    """
+
+    def __init__(self, cooldown_s=RATE_LIMIT_COOLDOWN_S):
+        self.cooldown_s = cooldown_s
+        self.rate_limited_until = None
+        self.skipped = 0
+
+    def is_blocked(self):
+        return (self.rate_limited_until is not None
+                and time.monotonic() < self.rate_limited_until)
+
+    def trip(self):
+        self.rate_limited_until = time.monotonic() + self.cooldown_s
+
+    @property
+    def tripped(self):
+        return self.rate_limited_until is not None
 
 
 def _num(v):
@@ -136,7 +217,7 @@ def _num(v):
     return f if math.isfinite(f) else None
 
 
-def fetch_event(event_id, timeout=25):
+def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
     """Live factsCenter event payload (data object) or None. curl, retries.
 
     SportyBet success is bizCode == 10000. Any other bizCode (e.g. 19411
@@ -147,34 +228,152 @@ def fetch_event(event_id, timeout=25):
     (the sweep retries next tick); a diagnostic goes to stderr so the
     sweep log shows WHY a capture was skipped. Mirrors the midday
     scraper's bizCode gate (midday_scrape.py curl_json / curl_to_file).
+
+    Headers are the full Chrome set (Origin + Referer, as in
+    book_slips_api.py get_json) and 19411 retries follow the 5/10/20/40s
+    ladder, max 5 attempts, plus a 10s pause when a 19411 survives all
+    attempts (the booker's post-19411-event pause). The thin UA+Accept
+    headers with a 2-attempt retry timed the T-20 sweep out 4
+    consecutive ticks on 6 Dec 2026.
+
+    deadline (F1, 6 Dec 2026): a time.monotonic() timestamp, or None for
+    no deadline (the old behaviour). Once the deadline is hit, no new
+    attempt starts and no retry sleep is taken -- the fetch returns None
+    at once so the sweep moves on (or ends) instead of burning the rest
+    of the tick. A sleep that would cross the deadline is skipped the
+    same way, and the curl itself is capped so it cannot run past the
+    deadline either (the per-attempt timeout shrinks as the deadline
+    approaches). The deadline bounds TOTAL tick time: the caller sets
+    it once (main() at tick start) and every fetch in the tick shares it.
+    With deadline=None the 5-attempt ladder is unbounded by any clock:
+    under sustained 19411 one event can take ~210s (5 curls at up to
+    25s each plus the 5/10/20/40s ladder and the 10s pause). Both
+    production callers bind a deadline; a future caller that does not
+    inherits that worst case.
+
+    breaker (C1, 6 Dec 2026; trip-on-exhaustion decided 6 Dec 2026):
+    a RateLimitBreaker shared across the tick's fetch_event calls, or
+    None for no breaker. When the breaker is tripped (a fetch earlier
+    in this tick ended in 19411 and the cooldown has not passed),
+    fetch_event returns None at once with 0 curl calls -- the event
+    is skipped, not attempted. Only a fetch whose retry ladder is
+    exhausted with 19411 as the final outcome trips the breaker; a
+    transient 19411 that recovers mid-event does not. The ladder
+    itself is unchanged for an event that IS attempted: the breaker
+    only decides WHETHER to attempt, never how the attempt retries.
     """
     from urllib.parse import quote
     url = EVENT_URL.format(eid=quote(event_id, safe=""))
-    for attempt in (1, 2):
+    if breaker is not None and breaker.is_blocked():
+        # C1: a 19411 storm is in progress -- skip this event
+        # entirely (0 curl calls) instead of burning its ladder.
+        print(f"fetch_event {event_id}: skipped by rate-limit breaker",
+              file=sys.stderr)
+        breaker.skipped += 1
+        return None
+
+    def _past_deadline():
+        return deadline is not None and time.monotonic() >= deadline
+
+    def _sleep_or_give_up(seconds):
+        """Sleep unless it would cross the deadline. False = stop now."""
+        if deadline is None:
+            time.sleep(seconds)
+            return True
+        if time.monotonic() + seconds > deadline:
+            return False
+        time.sleep(seconds)
+        return True
+
+    for attempt in range(5):
+        if _past_deadline():
+            return None
+        # Cap the curl so an attempt started just before the deadline
+        # cannot run far past it (max-time 25s would otherwise add up
+        # to ~25s past a 240s deadline; the tick still ends ~265s,
+        # inside the 300s window, but the cap keeps it tight).
+        eff_timeout = timeout
+        if deadline is not None:
+            eff_timeout = max(1, min(timeout, int(deadline - time.monotonic())))
         try:
             proc = subprocess.run(
-                ["curl", "-sS", "--max-time", str(timeout),
-                 "-H", f"User-Agent: {UA}", "-H", "Accept: application/json", url],
-                capture_output=True, text=True, timeout=timeout + 10)
+                ["curl", "-sS", "--max-time", str(eff_timeout),
+                 "-H", f"User-Agent: {UA}", "-H", "Accept: application/json",
+                 "-H", "Origin: https://www.sportybet.com",
+                 "-H", "Referer: https://www.sportybet.com/ng/", url],
+                capture_output=True, text=True, timeout=eff_timeout + 2)
         except (subprocess.TimeoutExpired, OSError):
+            # Transport failure: back off like the booker's get_json
+            # (2/4/6/8s) instead of re-firing immediately.
+            if attempt < 4:
+                if not _sleep_or_give_up(2 * (attempt + 1)):
+                    return None
             continue
+        if _past_deadline():
+            # A slow-but-successful fetch that ran past the deadline:
+            # drop it rather than spend more of the tick parsing it and
+            # writing rows for it -- the tick is out of time.
+            return None
         if proc.returncode != 0:
+            if attempt < 4:
+                if not _sleep_or_give_up(2 * (attempt + 1)):
+                    return None
             continue
         try:
             doc = json.loads(proc.stdout or "")
         except ValueError:
+            # Truncated/unparseable body (the known egress failure
+            # mode): retry with backoff like a transport error; a GET
+            # is safe to retry.
+            if attempt < 4:
+                if not _sleep_or_give_up(2 * (attempt + 1)):
+                    return None
+                continue
             return None
         if not isinstance(doc, dict):
+            # A body that parses but is not a dict (null / bare string
+            # from the egress path) is the same fault as a truncated
+            # body: retry with backoff, do not give up at once.
+            if attempt < 4:
+                if not _sleep_or_give_up(2 * (attempt + 1)):
+                    return None
+                continue
             return None
         # --- bizCode gate (mirrors midday_scrape.py) ---
         biz = doc.get("bizCode")
         if biz is not None and biz != 10000:
             print(f"fetch_event {event_id}: rejected bizCode={biz} "
                   f"msg={str(doc.get('message'))[:120]!r}", file=sys.stderr)
-            if biz == 19411 and attempt < 2:
-                # rate limit: back off before the one retry, don't hammer it
-                time.sleep(5)
-            continue
+            if biz == 19411:
+                # C1 trip-on-exhaustion (6 Dec 2026, Peter-decided):
+                # a transient 19411 does NOT trip the breaker -- only
+                # a fetch whose retry ladder is exhausted with 19411
+                # as the final outcome trips it, so the next event in
+                # this tick is skipped until the cooldown passes. A
+                # 19411 on an intermediate attempt that is followed
+                # by a successful retry leaves the breaker untripped
+                # and the tick continues.
+                if attempt < 4:
+                    # rate limit: back off along the 5/10/20/40s ladder
+                    # (book_slips_api.py get_json), don't hammer it
+                    if not _sleep_or_give_up([5, 10, 20, 40][attempt]):
+                        return None
+                else:
+                    # 19411 survived all 5 attempts: the fetch ENDS
+                    # in 19411 -- trip the shared breaker. Then pause
+                    # before the sweep moves to the next event
+                    # (booker's post-19411 10s pause). Skipped when
+                    # it would cross the deadline -- the next event
+                    # will not be fetched anyway once the deadline is
+                    # hit.
+                    if breaker is not None:
+                        breaker.trip()
+                    if not _sleep_or_give_up(10):
+                        return None
+                continue
+            # Any other bizCode is a deterministic error (bad/removed
+            # event): do not burn the remaining attempts on it.
+            return None
         data = doc.get("data")
         if not isinstance(data, dict):
             print(f"fetch_event {event_id}: no 'data' dict in payload "
@@ -245,6 +444,13 @@ def due_verdicts(verdicts, now, window_min=DEFAULT_WINDOW_MIN):
     due = []
     for v in verdicts:
         if v.get("verdict") != "SELECTION":
+            continue
+        if not v.get("eventId"):
+            # A malformed verdict with no eventId would burn the full
+            # retry ladder on a URL that can never succeed (fetching
+            # "None"): skip it and say so.
+            print(f"due_verdicts: skipping verdict with no eventId: "
+                  f"{str(v)[:120]!r}", file=sys.stderr)
             continue
         ko = oclv.parse_utc(v.get("kickoff_wat"))
         if ko is None:
@@ -614,8 +820,22 @@ def resolve_market_id(market_id, market_name, spec, picks):
     return market_id
 
 
-def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=fetch_event):
+def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
+                deadline=None, on_event_rows=None, breaker=None):
     """Capture closing rows for due verdicts. Returns list of row dicts.
+
+    fetch defaults to None, resolved to fetch_event at call time (not
+    bound at def time): mock.patch.object(closing_odds, "fetch_event")
+    then actually stubs the default fetch, instead of silently hitting
+    the real network.
+
+    breaker (C1, 6 Dec 2026): a RateLimitBreaker shared across the
+    tick's fetches, or None for a fresh one (capture_due is called
+    once per tick, so a fresh breaker per call is per-tick state).
+    It is bound into the real fetch_event via partial; an injected
+    fake fetch never sees it (a fake does not call fetch_event, so
+    there is nothing to gate). main() passes its own breaker in so
+    the tick summary can report how many events it skipped.
 
     FULL-BOOK capture (fix round 3 slice C): the due verdicts decide
     WHICH EVENTS are due, but every active outcome of every market on
@@ -629,13 +849,69 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=fetch_event)
     and market_family from family_for_market() (None for an unknown
     market -- published unusable, never guessed). The due pick's own
     row is identical to before (odds_taken = the verdict's odds).
+
+    F1 (6 Dec 2026):
+    - Due events are fetched MOST-URGENT FIRST (minutes-to-kickoff
+      ascending), so the fixtures closest to kickoff are captured
+      before the tick runs out of time. Previously the sweep walked
+      the verdicts file in order, so a slow tick could lose exactly
+      the fixtures about to kick off.
+    - deadline is a time.monotonic() timestamp (None = no deadline).
+      The real fetch_event gets it bound in (injected fakes keep the
+      plain fetch(event_id) call, so test doubles are unaffected);
+      the event loop also stops once the deadline is hit. The
+      deadline bounds TOTAL tick time, not one event.
+    - on_event_rows, when given, is called once per event with that
+      event's rows as they are built (main() uses it to append each
+      event's rows to the jsonl immediately, so a kill at the 300s
+      cron timeout leaves the rows captured so far on disk instead
+      of discarding the whole tick). The full row list is still
+      returned, so callers that do not pass a callback see no change.
     """
     rows = []
     by_event = {}
     for v, ko, mins in due_verdicts(verdicts, now, window_min):
         by_event.setdefault(v.get("eventId"), []).append((v, ko, mins))
-    for event_id, picks in by_event.items():
-        payload = fetch(event_id)
+    if fetch is None:
+        fetch = fetch_event
+    breaker_passed = breaker is not None
+    if breaker is None:
+        # Per-tick state: a fresh breaker per capture_due call. main()
+        # may pass its own in instead, so the tick summary can report
+        # how many events the breaker skipped.
+        breaker = RateLimitBreaker()
+    # Most-urgent first: every pick for one event shares its kickoff,
+    # so picks[0][2] (minutes-to-ko) orders the event. eventId is the
+    # secondary key so equal-mins events order deterministically
+    # (sorted() is stable, but file order alone is arbitrary).
+    ordered = sorted(by_event.items(), key=lambda kv: (kv[1][0][2], kv[0]))
+    effective_fetch = fetch
+    if fetch is fetch_event:
+        # Bind the deadline AND the breaker into the real fetch. A
+        # partial with deadline=None / a fresh breaker is a
+        # pass-through; binding unconditionally (rather than only when
+        # a deadline is set) keeps one code path. An injected fake
+        # never takes this branch, so a fake fetch is unaffected.
+        effective_fetch = partial(fetch_event, deadline=deadline, breaker=breaker)
+    elif deadline is not None or breaker_passed:
+        # The deadline (and the breaker) are silently dropped for a
+        # non-identical fetch (a wrapper / partial / delegating double
+        # runs the full ladder past it, with only the loop-break below
+        # as backstop). Say so loudly instead of letting it pass
+        # unnoticed. A fake fetch bypasses the breaker by design --
+        # it never calls fetch_event.
+        if deadline is not None:
+            print(f"capture_due: deadline set but fetch is not fetch_event "
+                  f"({type(fetch).__name__}); the fetch runs unbounded",
+                  file=sys.stderr)
+        if breaker_passed:
+            print(f"capture_due: breaker passed but fetch is not "
+                  f"fetch_event ({type(fetch).__name__}); the breaker "
+                  f"is not consulted", file=sys.stderr)
+    for event_id, picks in ordered:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        payload = effective_fetch(event_id)
         if payload is None:
             continue  # retried next tick
         prices = book_prices(payload)
@@ -648,6 +924,7 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=fetch_event)
         mins = picks[0][2]
         seen_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         ko_utc = ko.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        event_rows = []
         for market_id, market_name, spec, outcome, _book_odds in iter_book_outcomes(payload):
             pick = {"market": market_name, "market_id": market_id,
                     "market_family": family_for_market(market_name, market_id),
@@ -655,7 +932,7 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=fetch_event)
             odds, usable, why = closing_quote_for(pick, prices)
             if odds is None:
                 continue  # outcome off the book: no row (missing is not zero)
-            rows.append({
+            event_rows.append({
                 "eventId": event_id,
                 "market": market_name, "market_family": pick["market_family"],
                 "market_id": resolve_market_id(market_id, market_name, spec, picks),
@@ -670,7 +947,45 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=fetch_event)
                 "minutes_to_ko": round(mins, 1),
                 "source": "sportybet:close",
             })
+        if on_event_rows is not None:
+            try:
+                on_event_rows(event_rows)
+            except Exception as exc:  # noqa: BLE001 - a write failure
+                # must not kill the fetch loop: log it and fall through
+                # so the caller's safety net can complete the unwritten
+                # rows. Only the callback error is swallowed, never the
+                # fetch error (a failed fetch already returned None).
+                print(f"capture_due {event_id}: on_event_rows failed "
+                      f"({exc!r}); rows will be retried by the caller's "
+                      f"safety net", file=sys.stderr)
+        rows.extend(event_rows)
     return rows
+
+
+def _acquire_tick_lock(run_dir):
+    """Exclusive non-blocking flock on <run-dir>/.t20.lock.
+
+    Returns the fd on success, None when another tick holds it (the
+    caller exits 0 quietly). Mirrors closing_snapshot_driver.py's
+    .t30m.lock: two T-20 ticks must never append to the same jsonl
+    concurrently -- both hold a per-process `seen` snapshot from tick
+    start, so both would write the same rows (duplicates), and their
+    separate 8 KB Python buffers flush multi-row chunks through
+    O_APPEND with no atomicity guarantee for multi-KB appends, so
+    chunks can interleave mid-line and produce torn lines. The lock
+    is dedicated to the T-20 jsonl (it does NOT guard
+    closing_prices.json, which has its own .t30m.lock), so the two
+    jobs can still run concurrently -- they write different files.
+    """
+    os.makedirs(run_dir, exist_ok=True)
+    lock_path = os.path.join(run_dir, ".t20.lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
 
 
 def _existing_close_keys(out_path):
@@ -756,6 +1071,9 @@ def main(argv=None):
                          "would fall back to the football-data consensus only")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
+    # F1: the tick clock starts here; the fetch loop shares one deadline
+    # (start + 240s) so a sustained 19411 cannot eat the 300s window.
+    tick_start = time.monotonic()
 
     verdicts_path = args.verdicts or os.path.join(args.run_dir, "verdicts.json")
     date = os.path.basename(os.path.normpath(args.run_dir))
@@ -783,7 +1101,11 @@ def main(argv=None):
            else datetime.now(timezone.utc))
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
-    rows = capture_due(verdicts, now, window_min=args.window_min)
+    # F1: one deadline for the whole tick (start + 240s); ~60s of the
+    # 300s cron window is left for the write + exit.
+    deadline = tick_start + TICK_DEADLINE_S
+    # C1: one breaker for the whole tick (a new tick starts fresh).
+    breaker = RateLimitBreaker()
     out_dir = os.path.join(args.run_dir, "closing_odds")
     out_path = os.path.join(out_dir, f"{date}.jsonl")
     # Full-book capture repeats every outcome every tick: skip a row
@@ -792,24 +1114,170 @@ def main(argv=None):
     # tick. (Caveat, documented in the module docstring: a price that
     # moves away and back to an earlier value writes no new row, so
     # the close reads one tick stale. The T-30 snapshot is exact.)
+    # F1: incremental per-event writes. capture_due appends each event's
+    # rows as soon as they are captured (the on_event_rows callback), so
+    # a kill at the 300s cap leaves the rows captured so far on disk.
+    # Each row is one complete jsonl line (append-only, never rewrite
+    # the whole file per event). The dedupe set `seen` is seeded from
+    # the existing file and prevents re-appending a row captured on an
+    # earlier tick.
+    #
+    # Two ordering rules, both load-bearing:
+    #   * _write_row adds the key to `seen` ONLY AFTER the write()
+    #     succeeds. A failed open/write must not poison `seen`, or the
+    #     safety-net pass below would skip a row that never reached
+    #     disk and it would be silently lost.
+    #   * _flush_and_fsync() flushes the Python buffer to the OS and
+    #     fsyncs it, so the rows survive a host/VM crash, not just a
+    #     process kill. A flush failure un-marks the batch (the safety
+    #     net retries it); an fsync failure is only a warning, because
+    #     the rows are already in the OS buffer.
+    # The dedupe scan runs inside the tick window and grows through
+    # the day (measured 2.6-2.9s on the 89 MB / 197k-line jsonl, 6 Dec);
+    # log its duration so the budget it consumes stays visible.
+    scan_start = time.monotonic()
     if os.path.exists(out_path):
         seen = _existing_close_keys(out_path)
-        rows = [r for r in rows
-                if (r.get("eventId"), str(r.get("market_id") or ""),
-                    str(r.get("specifier") or ""),
-                    str(r.get("outcome") or "").strip(),
-                    r.get("odds_closing")) not in seen]
-    print(f"closing capture: {len(rows)} rows for {len({r['eventId'] for r in rows})} fixtures "
-          f"(window {args.window_min} min, now {now.isoformat()})")
-    for r in rows:
+        print(f"closing capture: dedupe scan took "
+              f"{time.monotonic() - scan_start:.1f}s ({len(seen)} keys)")
+    else:
+        seen = set()
+    written = {}  # dedupe key -> row, in first-write order (display)
+    counts = {"callback": 0, "safety_net": 0}  # rows written per path (H4)
+    fh = {"f": None}
+
+    def _row_key(r):
+        return (r.get("eventId"), str(r.get("market_id") or ""),
+                str(r.get("specifier") or ""),
+                str(r.get("outcome") or "").strip(),
+                r.get("odds_closing"))
+
+    def _write_row(r):
+        # Append one row if it is not already in the file (dedupe key
+        # = event + market + specifier + outcome + odds). Returns True
+        # when the row was actually written.
+        key = _row_key(r)
+        if key in seen:
+            return False
+        if fh["f"] is None:
+            os.makedirs(out_dir, exist_ok=True)
+            fh["f"] = open(out_path, "a")
+        fh["f"].write(json.dumps(r) + "\n")
+        seen.add(key)
+        written[key] = r
+        return True
+
+    def _flush_and_fsync():
+        # Flush failure propagates (the caller un-marks the batch and
+        # the safety net retries it). fsync failure is a warning only.
+        if fh["f"] is None:
+            return
+        fh["f"].flush()
+        try:
+            os.fsync(fh["f"].fileno())
+        except OSError as exc:
+            print(f"closing capture: fsync failed ({exc!r}); rows are "
+                  f"in the OS buffer", file=sys.stderr)
+
+    def _append_event_rows(event_rows):
+        # F1: append each event's rows as they are captured, one flush
+        # per event, so the rows reach the OS even if the tick is
+        # killed at the 300s timeout. The file is opened lazily on the
+        # first real write, so a tick with nothing new creates no
+        # file. One complete json.dumps line per row: readers skip an
+        # unparseable line, so a torn final line from a kill is
+        # tolerated, never fatal.
+        batch_keys = []
+        for r in event_rows:
+            if _write_row(r):
+                counts["callback"] += 1
+                batch_keys.append(_row_key(r))
+        try:
+            _flush_and_fsync()
+        except OSError:
+            # Flush failed: un-mark this batch so the safety net
+            # retries it instead of silently losing it.
+            for k in batch_keys:
+                seen.discard(k)
+            raise
+
+    # C3: hold the tick lock for the fetch + write critical section.
+    # A tick that overruns 300s (or a manual re-run) must not append
+    # to the jsonl while the previous tick is still writing it -- the
+    # two processes hold separate `seen` snapshots and their buffers
+    # would interleave mid-line. The lock is acquired here (after the
+    # read-only verdicts load and dedupe scan) and released in the
+    # finally below, so even a kill during capture_due releases it.
+    lock_fd = _acquire_tick_lock(args.run_dir)
+    if lock_fd is None:
+        print("closing capture: tick lock held, skipping")
+        return 0
+    try:
+        if args.dry_run:
+            rows = capture_due(verdicts, now, window_min=args.window_min,
+                               deadline=deadline, breaker=breaker)
+            display_rows = [r for r in rows if _row_key(r) not in seen]
+        else:
+            rows = capture_due(verdicts, now, window_min=args.window_min,
+                               deadline=deadline, breaker=breaker,
+                               on_event_rows=_append_event_rows)
+            # Safety net: the callback above is what makes the write
+            # incremental (kill-safe), but the returned rows are still
+            # the source of truth -- if capture_due never invoked the
+            # callback (e.g. a mocked/stubbed capture in a test, or a
+            # future caller), write any row it missed here. Rows the
+            # callback already wrote are in `seen`, so this pass is
+            # normally a no-op and never duplicates.
+            for r in rows:
+                if _write_row(r):
+                    counts["safety_net"] += 1
+            try:
+                _flush_and_fsync()
+            except OSError as exc:
+                print(f"closing capture: final flush failed ({exc!r})",
+                      file=sys.stderr)
+            display_rows = list(written.values())
+    finally:
+        if fh["f"] is not None:
+            try:
+                fh["f"].close()
+            except OSError as exc:
+                print(f"closing capture: close failed ({exc!r})",
+                      file=sys.stderr)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(lock_fd)
+    summary = (f"closing capture: {len(display_rows)} rows for "
+               f"{len({r['eventId'] for r in display_rows})} fixtures "
+               f"(window {args.window_min} min, now {now.isoformat()})")
+    if breaker.tripped:
+        # C1: say the breaker fired and how many events it skipped --
+        # a tick that captured 0 rows because of the breaker is a
+        # rate-limit story, not a no-due-fixtures story. F5: `tripped`
+        # is a latch -- say whether it is still blocking or the
+        # cooldown elapsed and fetching resumed.
+        state = "blocked" if breaker.is_blocked() else "resumed"
+        summary += (f" [breaker tripped, {state}, "
+                    f"skipped {breaker.skipped}]")
+    if not args.dry_run:
+        # H4: say which path wrote what. In production the callback
+        # writes everything and the safety net writes 0; a non-zero
+        # safety-net count means the incremental path was dead for
+        # those rows, which must be loud, not silent.
+        summary += (f" [callback {counts['callback']}, "
+                    f"safety net {counts['safety_net']}]")
+        if counts["safety_net"] > 0:
+            print(f"closing capture: WARNING safety net wrote "
+                  f"{counts['safety_net']} rows -- the incremental "
+                  f"callback did not fire for them", file=sys.stderr)
+    print(summary)
+    for r in display_rows:
         print(f"  {r['eventId']} {r['market_family']} {r['outcome']} close {r['odds_closing']} "
               f"taken {r['odds_taken']} usable={r['usable']} ({r['usable_why']})")
-    if args.dry_run or not rows:
+    if args.dry_run or not display_rows:
         return 0
-    os.makedirs(out_dir, exist_ok=True)
-    with open(out_path, "a") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
     print(f"-> appended to {out_path}")
     return 0
 

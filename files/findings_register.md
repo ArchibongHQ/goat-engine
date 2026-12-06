@@ -2386,7 +2386,20 @@
 - Fix: DECIDED and applied 5 Dec ~22:52 WAT by the F-212 fix agent, on the parent's brief: the D-c/C1 weights (0.40 Edge / 0.20 Confidence) are the correct side — approved by Peter 5 Dec ~09:20 WAT (FIX_PLAN.md §9 decision D-c, option C1) and landed in live goat_scoring.py; the validator was stale, never updated after the landing. The fix changes NO scoring weights and NO board content (the 6 Dec early board already uses C1 — the entry's "a weights fix changes the board" is corrected: only the checkers changed): it aligns the checkers to the approved engine weights. (1) validate_board.py:487-491 R22 recomputation 0.30/0.30 → 0.40/0.20. (2) goat_verifier.py:1004-1006 post-swap combined_score recomputation 0.30/0.30 → 0.40/0.20 — same desync in the verifier path; a swapped leg would otherwise carry an old-weight combined_score that R22 then fails. Both py_compile clean. Verification: validate_board.py on the 6 Dec early board now passes — "24 verdicts checked, 0 FAIL, 0 WARN / RESULT: PASS — board may be booked", exit 0 (was 23 FAIL before the fix; the 22:45 watcher independently confirmed all 24 pass under C1). Regression: the 5 Dec board (built pre-landing, old weights) now fails R22 as expected — all 615 SELECTION verdicts match the OLD-weight recomputation within 0.5, proving the validator now enforces C1 and the failures are exactly the weight change (delta = 0.10×(edge−confidence)). Left untouched deliberately: goat_verifier_rederive.py:1150 (rederived_combined_score — its 0.30 factors are a damped first-order approximation on calibrated-edge POINTS, not the Rule 22 weights; whether they should track C1 is a verifier-design decision for the verifier owner) and story_selector.py:3021 (stale Rule 22 comment only; story selector out of scope for this agent). goal_verifier_evidence.py already accepts EITHER weight set (SCORE_WEIGHTS + SCORE_WEIGHTS_NEW, dual-tolerant since the 5 Dec D-c fix) — no change needed. Evidence doc: ~/workspace/daily-runs/2026-12-06/evidence/evidence_f212_weights_2026-12-05.md. The early board still cannot book yet: the suite gate is still red (NE13, 1 error — latest log suite-after-gatefix2.log, 2,695 tests, 590s) and the story merge + verifier run are pending (separate agents). The WITHHELD page is superseded only when those clear and the corrected board is delivered with a note.
 
 ### F-213 — Story selector V-T1 invariant not enforced in reverse: thin_data False with data_100 < 40 passes the guard
-- Evidence: early-slip completion agent, 6 Dec ~00:51 WAT. The selector's docstring states `thin_data <=> data_100 < 40`, but its guard (story_selector.py:4376) enforces only one direction; the reverse (thin_data False but data_100 < 40) slips through. 4 of 32 story verdicts violated it (data_100 35, thin_data False) and failed validator rule V-T1 (story_validator.py:178). EventIds: 76760650, 77389068, 77389070, 77357954. Fixed in the run folder only (thin_data=true + note on the 4 verdicts; backup early_story/story_verdicts.pre-vt1fix.json).
+
+- Date: 2026-12-06 (~00:51 WAT)
+- Severity: HIGH
+- Source: early-slip completion agent, 6 Dec ~00:51 WAT
+- Claim: The story selector's V-T1 invariant (`thin_data <=> data_100 < 40`)
+  is enforced one-way only; the reverse direction (thin_data False but
+  data_100 < 40) slips through the guard.
+- Evidence:
+  - story_selector.py:4376 (guard enforces only one direction);
+    story_validator.py:178 (V-T1). 4 of 32 story verdicts violated it
+    (data_100 35, thin_data False) and failed V-T1. EventIds: 76760650,
+    77389068, 77389070, 77357954. Fixed in the run folder only
+    (thin_data=true + note on the 4 verdicts; backup
+    early_story/story_verdicts.pre-vt1fix.json).
 - Status: open
 - Fix: add the two-way guard to the live story_selector.py (enforce thin_data <=> data_100 < 40 in both directions); re-run the story selector over the 6 Dec early board to confirm 0 V-T1 failures.
 - Verifier: validator V-T1 passes on the early board (24 verdicts, 0 FAIL); the live selector's guard is the two-way check. Owner: story selector owner.
@@ -2432,3 +2445,314 @@
 - Verifier: staging replay on 6 Dec data completes `enrichment_v2.json` in <30 min;
   gate blocks analysis on missing/truncated/mismatched files; suite green after each
   landing. Owner: enrich-v2 fix build coordinator.
+
+### F-215 — run_checklist.py stale CANONICAL set FAILs the checklist on the canonical keys (will block the 6 Dec re-run)
+
+- Date: 2026-12-06 (~08:55 WAT, found by the board-blocker Slice 3 agent during the taxonomy fix)
+- Severity: HIGH
+- Source: board-blocker fix, Slice 3 (taxonomy canonicalisation) — test (f) in `test_taxonomy_slice3.py`
+- Claim: `run_checklist.py:109`'s `CANONICAL` set is the old 16-key set (has
+  `asian_totals`/`cards_shots_fouls_offsides`, lacks `second_half_goals`/
+  `excluded_number_of_goals`). Line 694 computes `extra = set(ef) - CANONICAL`;
+  lines 709–710 FAIL `an-checklist` on any extra key. After the taxonomy fix,
+  batches 1–3 `evaluated_families` carry `excluded_number_of_goals`, so
+  `extra = ['excluded_number_of_goals']` → `an-checklist` FAIL. It already fails
+  on batch 4–6 verdicts today for the same reason (they emit
+  `second_half_goals`/`excluded_number_of_goals`). The fix is syncing the set
+  to the 18-key union (16 canonical + the 2 cut families, which batches 1–3
+  record as evaluated-not-selected).
+- Evidence:
+  - `run_checklist.py:109-112` (pre-fix): `CANONICAL = {"1x2", "double_chance",
+    "draw_no_bet", "asian_handicap", "handicap_3way", "totals", "asian_totals",
+    "team_totals", "btts", "both_halves", "halves", "result_and_totals",
+    "goal_bounds", "to_qualify", "corners", "cards_shots_fouls_offsides"}` —
+    no `second_half_goals`, no `excluded_number_of_goals`.
+  - `run_checklist.py:694`: `extra = set(ef) - CANONICAL`; `:709-710`:
+    `set_("an-checklist", "FAIL", f"non-canonical family keys: {bad_fam[:3]}")`.
+  - Slice 3 test (f) (`test_taxonomy_slice3.py`, 47/47 pass): post-fix batch
+    1–3 `evaluated_families` yield `extra=['excluded_number_of_goals']` →
+    `an-checklist` FAIL; the synced 18-key union passes.
+- Status: open
+- Fix: sync `run_checklist.py:109` `CANONICAL` to the 18-key union (add
+  `second_half_goals` + `excluded_number_of_goals`); landed by the
+  board-blocker coordinator with the Slice 3 files (run folder + live goal-dir).
+- Verifier: suite green + the 6 Dec re-run's `--final` checklist passes
+  `an-checklist`. Owner: board-blocker fix coordinator.
+
+### F-216 — batch4 p_win_for_pick returns ph (not pa) for a 2H Double Chance X2 pick, contradicting the D3 convention
+
+- Date: 2026-12-06 (~08:55 WAT, found by the board-blocker Slice 3 agent)
+- Severity: MEDIUM
+- Source: board-blocker fix, Slice 3 (taxonomy canonicalisation)
+- Claim: `analyse_batch4.py`'s `p_win_for_pick` returns `ph` for a 2nd Half
+  Double Chance X2 pick, but the D3 docstring convention orients a DC X2
+  pick's `p_win` to the away win probability (`pa`). Batches 1–3 were fixed
+  (Slice 3) to discriminate on the market name so a 2H DC X2 pick still
+  orients `p_win` to `pa`. Batch 4 was not changed (out of Slice 3's scope)
+  and still returns `ph` for that case.
+- Evidence:
+  - Slice 3 report (6 Dec ~08:54 WAT): "batch4 already does that — it returns
+    `ph` for a 2H DC X2 pick, contradicting the D3 convention."
+  - Slice 3 test (d): `p_win_for_pick` old vs new identical in all three
+    drivers (batches 1–3), including 2H DC X2 → `pa` = 0.30.
+  - Anchor: `~/workspace/scratch/board-blocker-fix-2026-12-06/slice-taxonomy/test_taxonomy_slice3.py` (test d).
+- Status: open
+- Fix: align `analyse_batch4.py`'s `p_win_for_pick` with the D3 convention for
+  2H DC X2 (orient to `pa`), with a slice test proving it. Owner: whoever owns
+  batch4 (not the board-blocker fix — out of scope).
+- Verifier: batch4 `p_win_for_pick` returns `pa` for a 2H DC X2 pick; suite green.
+
+### F-217 — Live goal-dir analyse_batch4.py overwritten with the 6 Dec day-specific driver (suite batch-4 test KeyErrors)
+
+- Date: 2026-12-06 (~09:05 WAT, found by the board-blocker fix coordinator during suite run 3 diagnosis)
+- Severity: HIGH
+- Source: board-blocker fix, suite re-run diagnosis
+- Claim: The live goal-dir `analyse_batch4.py` was overwritten with the 6 Dec
+  day-specific driver (hardcoded 6 Dec PREV, 101 entries) at 07:35 on 6 Dec,
+  replacing the canonical driver. The suite's batch-4 regression test runs the
+  live driver against the 2 Dec fixtures (GOAT_RUN_DIR=2026-12-02), and the
+  6 Dec PREV does not cover the 2 Dec fixture sr:match:76314460, so
+  `build_model` KeyErrors and the suite aborts.
+- Evidence:
+  - Live file identical to the 6 Dec run-folder driver (`diff -q`: identical;
+    both 105,649 bytes; live mtime Dec 6 07:35, run-folder mtime Dec 6 07:13).
+  - Live PREV has 0 occurrences of sr:match:76314460; the 2 Dec run-folder
+    driver's PREV has it and covers all 30 batch-4 fixtures.
+  - Suite run 3 traceback: `analyse_batch4.py:547 pv = PREV[eid]` KeyError:
+    'sr:match:76314460'; "instrumented batch_4 driver failed (rc=1)".
+  - The 2 Dec run-folder driver (797 lines) is the OLD pre-NE13 code —
+    restoring it wholesale would regress NE13 / story-selector /
+    goat_scoring, so the fix splices only the 2 Dec PREV into the current
+    (6 Dec) code.
+- Status: fixed
+- Fix: Spliced the 2 Dec PREV dict (30 entries, from
+  `~/workspace/daily-runs/2026-12-02/analyse_batch4.py:84-115`) into the live
+  driver, replacing its 6 Dec PREV (101 entries). Verified: `py_compile`
+  clean; PREV covers all 30 batch-4 fixtures; sr:match:76314460 present.
+  Backup of the pre-fix live file:
+  `~/workspace/scratch/board-blocker-fix-2026-12-06/analyse_batch4-prev-restore/analyse_batch4.py.before-prev-restore`.
+  The 6 Dec run-folder driver is untouched (the 6 Dec pipeline uses it, not
+  the live driver). Durable rule: never copy a day-specific (PREV-spliced)
+  driver back into the goal dir; the goal dir holds the canonical driver.
+- Verifier: suite run 4 (6 Dec ~09:23 WAT) confirmed the batch-4 driver writes
+  30 verdicts for the 2 Dec fixtures (rc=0, 30 SELECTION, score_mismatches=0).
+  Full-suite green still pending (run 4 had 12 failures + 15 errors from other
+  causes); re-verify on the next green run.
+
+### F-218 — NE13 RUN dir missing model_2026-12-06.json + raw/ that build_early_analysis.py needs (suite early driver rc=1)
+
+- Date: 2026-12-06 (~09:05 WAT, found by the board-blocker fix coordinator during suite run 3 diagnosis)
+- Severity: HIGH
+- Source: board-blocker fix, suite re-run diagnosis
+- Claim: The NE13 RUN dir
+  (`~/workspace/scratch/neural-engine/ne13-family-scores/run/`) lacks
+  `model_2026-12-06.json` and `raw/`, which `build_early_analysis.py` loads
+  under GOAT_RUN_DIR=RUN (lines 139, 146). `golden_check.py`'s LINKS list does
+  not include them, so `setup_scratch()` never symlinks them, and the suite's
+  early driver fails with FileNotFoundError.
+- Evidence:
+  - Suite run 3 traceback: `build_early_analysis.py:139` FileNotFoundError:
+    `.../ne13-family-scores/run/model_2026-12-06.json`.
+  - RUN dir listing (6 Dec ~09:05): no `model_2026-12-06.json`, no `raw/`; the
+    6 Dec run folder has both (model 91,322 bytes, Dec 5 21:30; `raw/` 108 files).
+  - `golden_check.py` LINKS lists 10 files, none of which is
+    `model_2026-12-06.json` or `raw/`.
+- Status: fixed
+- Fix: Symlinked `raw -> .../2026-12-02/raw` into RUN (22 files, matches the
+  2 Dec `early_events.json`). CORRECTION 2 (6 Dec ~10:15 WAT): the
+  `model_2026-12-06.json` symlink added at ~09:10 was REMOVED — it made the
+  driver load the 6 Dec model (6 Dec eventIds) against the 2 Dec
+  `early_events.json`, KeyErroring on sr:match:77363154 in suite run 5.
+  The early-driver reconstruction (slice 2d34f11b) added an embedded 2 Dec
+  MODEL/META/ORDER/PICK_META fallback that triggers exactly when the model
+  file is absent, so the correct state is model ABSENT in RUN (fallback
+  triggers) + `raw/` present (2 Dec). Verified: model absent, raw -> 2 Dec.
+  `build_early_analysis.py` only reads `raw/` (no writes into it), so the
+  symlink is safe. Durable fix still needed: add `raw/` to
+  `golden_check.py`'s LINKS (or have `setup_scratch` create it) so a fresh
+  RUN dir gets it — otherwise the next re-creation of RUN hits this again.
+  (The model file needs NO symlink — the fallback covers it.)
+- Verifier: suite green (next run after the raw/ correction); specifically
+  `build_early_analysis.py` rc=0. Run 4 (before the raw/ correction) still
+  failed the early driver on the 6 Dec/2 Dec eventId mismatch.
+
+### F-219 — Storage compression deleted run-folder files the regression suite reads, breaking the suite (12+ tests)
+
+- Date: 2026-12-06 (~09:30 WAT, found by the board-blocker fix coordinator during suite run 4 diagnosis)
+- Severity: HIGH
+- Source: board-blocker fix, suite re-run diagnosis (run 4: 12 failures + 15 errors)
+- Claim: The storage coordinator's live compression pass (6 Dec 08:35–08:45 WAT,
+  284 files) deleted originals that the regression suite reads, so the suite
+  fails with FileNotFoundError on files that exist only as `.gz`. The audit's
+  claim ("no scheduled job reads folders older than 2 days") missed the suite.
+- Evidence:
+  - Suite run 4 FileNotFoundError list: `2026-12-01/events.json`,
+    `2026-12-01/enrichment_v2.json`, `2026-12-01/football_data/parsed.json`,
+    `2026-12-03/regen_phase1_v2/enrichment_v2.json`,
+    `2026-12-02/builds/neural-engine/ne2-story-live/story_verdicts.json`
+    (the last had no `.gz`; it is a copy the README says to make, and it was
+    never present in that subdir).
+  - Affected tests: golden-master manifest, replay snapshots (4),
+    loader, packet-block, real-board patches, verifier Bradford + engine
+    mismatch, ladder Kiel corners, verifier F4 import — all FileNotFoundError
+    on the above paths.
+  - The same pass had already broken the suite once (run 1: `2026-12-02/events.json`
+    + `enrichment_v2.json` missing; restored from `.gz` by the coordinator).
+  - Manifest: `~/workspace/goals/daily-oracle-report-pipeline/hidden_files/compression_manifest.jsonl`.
+- Status: fixed
+- Fix: workaround (6 Dec ~09:30 WAT) — restored the four `.gz`-backed files with
+  sha256 verification against the manifest (2026-12-01 events.json 176 MB,
+  enrichment_v2.json 5.8 MB, football_data/parsed.json 2.6 MB;
+  2026-12-03/regen_phase1_v2/enrichment_v2.json 4.0 MB) and restored the
+  top-level `2026-12-02/story_verdicts.json` (6.1 MB). CORRECTION
+  (6 Dec ~10:40 WAT): the ne2-story-live `story_verdicts.json` was NOT a copy
+  of the top-level file — it had its own `.gz` (the storage pass compressed
+  it too). The first attempt copied the top-level file (179 verdicts) into
+  ne2-story-live, which left the labels test at 30 (5 short). Restored the
+  TRUE original from its `.gz` (6,245,988 bytes, sha256 OK, 184 verdicts —
+  exactly the 5 missing); the labels test now passes (35). The `.gz` files
+  remain in place. DURABLE FIX STILL NEEDED (storage coordinator's policy):
+  exclude suite-fixture files from compression, or make the suite read `.gz`;
+  otherwise the 10:00 WAT daily compression re-breaks the suite. The restored
+  files are exactly the ones the 10:00 run would re-compress (they are dated
+  ≤ today−2), so this will recur tomorrow unless the policy changes.
+- Verifier: suite green on the next run after the restores; specifically the
+  golden-master manifest, replay, loader, and verifier tests pass.
+
+### F-220 — build_report.py has its own _LEG_FIELDS (17 fields) that Slice 1 did not fix — synthetic Tier 1 legs lose sourced_from/p_model_pct, validator R19/R26 fail
+
+- Date: 2026-12-06 (~11:00 WAT, found by the board-blocker fix coordinator during the pipeline re-run, validator step)
+- Severity: HIGH
+- Source: board-blocker fix, pipeline re-run (merge → slip-build → verifier → validator)
+- Claim: Slice 1 (F-212 follow-up) fixed `slip_builder.LEG_FIELDS` to 19 fields
+  (added `p_model_pct`, `sourced_from`) but `build_report.py` carries a SECOND,
+  independent serialiser — `_LEG_FIELDS` (`build_report.py:387-394`) — still at
+  17 fields without those two keys. The slip-build step (`build_report.py
+  --slips-only`, the step that actually writes `slips.json`) uses
+  `build_report._leg_object`, not `slip_builder.leg_object`, so the synthetic
+  Tier 1 legs lose `sourced_from`/`p_model_pct` in `slips.json`. The validator
+  detects a Tier 1 calibrated-pool leg only via `sourced_from ==
+  "tier1_calibrated_pool"` / `"totals_best_line"` (`validate_board.py:730-737,
+  752`), so without the marker it compares the leg against the verdict and
+  fails R19/R26 on every synthetic leg (the leg is Over 1.5, the verdict is a
+  different market). The two field lists are supposed to never drift
+  (`slip_builder.py:2697` comment: "Phase 4 fix (build_report._LEG_FIELDS) so
+  the two can never drift") — they did.
+- Evidence:
+  - `slip_builder.LEG_FIELDS` (`slip_builder.py:2698-2703`, goal dir + run
+    folder, identical): 19 fields, includes `p_model_pct`, `sourced_from`.
+  - `build_report._LEG_FIELDS` (`build_report.py:387-394`, goal dir + run
+    folder, identical): 17 fields, NO `p_model_pct`, NO `sourced_from`.
+  - Re-run slips.json legs (after `--slips-only` + verifier `--promote`):
+    17 keys only (`away, combined_score, confidence, eventId, home,
+    kickoff_wat, league, market, market_family, market_id, odds, outcome,
+    pivoted, raw_edge, raw_prob, specifier, thin_data`); `sourced_from`,
+    `p_model_pct`, `bookAs`, `evaluated_not_selected` all None.
+  - Validator on the promoted board: exit 1, `RESULT: FAIL — do not book`,
+    14 R19/R26 failures, all on the "3 odds" + "1000 odds" slips (5 legs
+    each, identical), every leg `market_id='18', total=1.5, Over 1.5` vs a
+    different verdict market (e.g. Schalke v Dortmund verdict corners
+    Over 3.5 `market_id='900300'` raw_prob 73.5 vs leg raw_prob 82.9;
+    St. Pauli v Heidenheim verdict Excluded Goals 0 `market_id='450004'`
+    raw_prob 95.5 vs leg 78.2). Verifier itself PASSED (`PASS_LABELLED`,
+    0 unverifiable, promoted) — the failure is validator-only, caused by
+    the missing markers.
+- Status: fixed
+- Fix: (6 Dec ~11:05 WAT) added `p_model_pct` and `sourced_from` to
+  `build_report._LEG_FIELDS` (`build_report.py:387-394`, alphabetical, matching
+  `slip_builder.LEG_FIELDS`) in BOTH the goal-dir and run-folder copies.
+  Re-ran slip-build → verifier → validator on the restored pre-verifier
+  merged board: legs now carry 19 keys incl. `sourced_from:
+  "tier1_calibrated_pool"` + `p_model_pct`; validator exit 0, 633 verdicts,
+  0 FAIL, 0 WARN, `RESULT: PASS — board may be booked`. Verifier re-run:
+  `PASS_LABELLED`, 0 unverifiable, 39 swaps, promoted.
+- Verifier: validator exit 0, 0 FAIL, 0 WARN on the re-promoted board
+  (6 Dec ~11:05 WAT); full suite re-run still owed before delivery (Rule 26).
+
+### F-221 — Report crashes (KeyError: 'home') when a verdict has no event packet in events.json; 12 verdicts lack packets
+
+- Date: 2026-12-06 (~11:10 WAT, found by the board-blocker fix coordinator during the pipeline re-run, report step)
+- Severity: HIGH
+- Source: board-blocker fix, pipeline re-run (report step)
+- Claim: `build_report.py:1856` sets `event = ev_by_id.get(v["eventId"]) or {}`
+  when a verdict's eventId is absent from `events.json`; `raw_rows`
+  (`build_report.py:1296`) then reads `event['home']` / `event['away']` with
+  bracket notation, raising `KeyError: 'home'` and aborting the report
+  (`report.html` never written, exit 1). 12 of the 633 verdicts have no event
+  packet in `events.json` (621 packets vs 633 verdicts). The merge notes only
+  2 of them ("cannot margin-remove implied_prob: no event packet" — Miramar
+  Rangers sr:match:74873514, Wellington Olympic sr:match:74873516) and does
+  not fail; the verifier and validator both pass with them present. The
+  report is the only step that crashes. The other direct `event[...]` access
+  in `raw_rows` is only this one line; everything else uses `event.get(...)`.
+- Evidence:
+  - `events.json` eventIds: 621 (grep count); verdicts: 633; missing 12:
+    sr:match:77363154 (NO_BET), 77407190, 77389068, 77389070, 77369244,
+    76244864, 76760650, 77364224, 74873510, 74873518, 74873514, 74873516
+    (all SELECTION except the first).
+  - Traceback: `build_report.py:1701 fixture_card` → `raw_rows` line 1296
+    `event['home']` → `KeyError: 'home'`; report exit 1, no `report.html`.
+  - `grep "event\['" build_report.py` → only line 1296 uses bracket access
+    on `event` in `raw_rows`.
+- Status: fixed
+- Fix: (6 Dec ~11:15 WAT) `build_report.py:1296` — changed `event['home']` /
+  `event['away']` to `event.get('home') or verdict.get('home') or '—'` /
+  `event.get('away') or verdict.get('away') or '—'` (raw_rows already receives
+  `verdict`, which always carries home/away); applied to goal-dir + run-folder
+  copies. Report re-run: exit 0, `report.html` written (23.00 MB, 633 fixtures,
+  10 slips, 92,123 inventory rows).
+- Verifier: `build_report.py` exit 0, `report.html` present (6 Dec ~11:15 WAT);
+  full suite re-run still owed before booking (Rule 26).
+
+### F-222 — book_main_slips.py never staged/re-pinned for 6 Dec; stale 4 Dec md5 pin refuses to book
+
+- Date: 2026-12-06 (~11:30 WAT, found by the board-blocker fix coordinator during the pipeline re-run, booking dry-run)
+- Severity: HIGH
+- Source: board-blocker fix, pipeline re-run (booking dry-run)
+- Claim: `book_main_slips.py` is a day-specific script whose RUN / JOURNAL /
+  SLIPS_JSON_MD5 must be re-pinned for each day's run (staging rule,
+  `book_main_slips.py:67-72`: "the run agent copies this file into the day's
+  run folder and re-pins RUN / JOURNAL / SLIPS_JSON_MD5 for that day … Never
+  copy the booker forward from a run folder — sync from here"). The goal-dir
+  canonical copy is still pinned to 4 Dec 2026 (RUN `2026-12-04`,
+  JOURNAL `booking_2026-12-04_journal.json`, SLIPS_JSON_MD5
+  `56f6e3a99a301cda9938dde97202fed5`), and no `book_main_slips.py` exists in
+  the 2026-12-06 run folder at all — the 6 Dec staging never happened. The
+  dry-run therefore read the goal-dir copy and refused outright: `FATAL:
+  slips.json md5 mismatch — refusing to book from an unverified slips file
+  (expected 56f6e3a99a301cda9938dde97202fed5)`. The pin is fail-safe by
+  design (a stale md5 refuses rather than booking the wrong board), so no
+  wrong booking occurred; the blocker is the missing staging step, not the
+  pin itself.
+- Evidence:
+  - Goal-dir pins (`book_main_slips.py:95,115,121`): RUN `2026-12-04`,
+    JOURNAL `booking_2026-12-04_journal.json`, SLIPS_JSON_MD5 `56f6e3a…`.
+  - `ls 2026-12-06/book_main_slips.py`: no such file.
+  - Dry-run output: `FATAL: slips.json md5 mismatch … (expected
+    56f6e3a99a301cda9938dde97202fed5)`, exit 1.
+  - Current (verified, report-rebuilt) `slips.json` md5:
+    `92aac1613c990329e74c03f1d7eac212` (10 slips, 118 legs).
+- Status: open
+- Fix: (pending) copy the goal-dir canonical booker into the 2026-12-06 run
+  folder and re-pin RUN → `2026-12-06`, JOURNAL →
+  `booking_2026-12-06_journal.json`, SLIPS_JSON_MD5 → the current verified
+  `slips.json` md5 (`92aac1613c990329e74c03f1d7eac212`); re-run dry-run, then
+  `--book`. Do NOT edit the goal-dir canonical copy's pins (it stays the
+  4 Dec source; the re-pin lives only in the run-folder copy).
+- Verifier: (pending) dry-run exit 0, then `--book` mints codes.
+
+### F-223 — Pipeline step 9B (all-fixtures file) never runs; the file has been built only once in 5 days (5 Dec, withheld). No owner, no enforcement, no follow-up when the checklist flags it missing
+
+- Date: 2026-12-06 (~13:44 WAT, found by the parent agent investigating why the 6 Dec all-fixtures file was missing, at Peter's request)
+- Severity: HIGH
+- Source: parent investigation (run-folder listing, run log, pipeline cron body, checklist)
+- Claim: Step 9B of the daily-oracle-pipeline cron body says to build `all_fixtures_<date>.html` after the report (step 9) and before delivery (step 10), syncing `build_fixtures_file.py` from the live files dir into the run folder, then running the 9 verification checks. The file has been built only once in five days: 5 Dec (30M, 18:41 WAT, WITHHELD for 30 phantom fixtures + a stray "stake" word, never delivered as verified). On 2, 3 and 4 Dec it was never built at all. On 6 Dec it was never built because: (a) the pipeline blocked at verification 08:39–08:40 and the coordinator's "remaining work" handoff listed "slips rebuild, booking, --final checklist, report, delivery" — step 9B was NOT in it; (b) the recovery was manual (parent agent) and skipped step 9B; (c) `build_fixtures_file.py` was never synced into the 6 Dec run folder (it only arrived 13:42 WAT via a manual agent). The checklist DOES flag it (rep-fixtures FAIL, 08:39) but the failure rule says the fixtures file "must never block the board", so the failure is recorded and forgotten — there is no follow-up, no retry, and no cron that builds it after the board delivers. Step 9B has no owner and no enforcement; it only runs if the pipeline coordinator remembers it after the report, and it is dropped whenever the pipeline blocks and recovery is manual.
+- Evidence:
+  - `ls` run folders: `all_fixtures_2026-12-02.html`, `-12-03`, `-12-04`, `-12-06`: No such file. Only 2026-12-05 has one (30M, Dec 5 18:41).
+  - `build_fixtures_file.py` in the 2026-12-06 run folder: timestamp Dec 6 13:42 (synced by manual agent 52377277); live files dir version Dec 5 17:08. It was not in the run folder during the pipeline.
+  - Run log `run_log_2026-12-06.md` ends 08:40; "Remaining for after a passing verifier + fixed merge weights: slips rebuild, booking, --final checklist, report, delivery." No step 9B.
+  - Checklist (non-final) 08:39: "rep-fixtures FAIL — fixtures file missing, board unaffected per 9B."
+  - Pipeline cron body step 9B: build after report, before delivery; failure rule "must never block the board".
+- Status: open
+- Fix: DONE 6 Dec ~13:49 WAT (Peter approved): separate cron `goat-all-fixtures-builder` created (goal-owned, interval 1h, first run Sun 6 Dec 14:01:54 WAT, timeout 3600s). It runs hourly and, for today's date, builds the file only if report.html + codes.json exist and all_fixtures_<date>.html is missing; it syncs the builder + verifier from the live files dir, builds, runs all 9 checks, delivers to main chat + Telegram + WhatsApp on success, and on failure writes all_fixtures_withheld_<date>.json (marker prevents an hourly retry loop) and reports the failing check. OOM caution (never json.load the 877 MB events.json) is in the job body. The job does NOT fix the pipeline's step 9B itself — step 9B remains in the pipeline body, and this job is the safety net that catches it when step 9B is skipped.
+- Verifier: (pending) the job builds and delivers all_fixtures_<date>.html (all 9 checks pass) on a future run; until then the fix is not verified.

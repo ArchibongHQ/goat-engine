@@ -68,7 +68,7 @@ class TestDriverLockAndWrite(unittest.TestCase):
         with open(self.out, "w") as f:
             f.write("{not json")
         _verdicts(os.path.join(self.run_dir, "verdicts.json"))
-        doc, n_events, n_entries = d.run(
+        doc, n_events, n_entries, _absorbed = d.run(
             self.run_dir, os.path.join(self.run_dir, "verdicts.json"),
             [], NOW, 25.0, 35.0, fetch=_fake_fetch)
         # Fix round 3 slice C: full-book capture -- 1X2 payload, 3 outcomes.
@@ -81,7 +81,7 @@ class TestDriverLockAndWrite(unittest.TestCase):
 
     def test_atomic_write_leaves_no_tmp(self):
         _verdicts(os.path.join(self.run_dir, "verdicts.json"))
-        doc, _, _ = d.run(
+        doc, _, _, _ = d.run(
             self.run_dir, os.path.join(self.run_dir, "verdicts.json"),
             [], NOW, 25.0, 35.0, fetch=_fake_fetch)
         d._write_prices_doc(self.out, doc)
@@ -95,7 +95,7 @@ class TestDriverLockAndWrite(unittest.TestCase):
         # still captures the extra fixtures.
         extra = os.path.join(self.run_dir, "early_verdicts.json")
         _verdicts(extra)
-        doc, n_events, n_entries = d.run(
+        doc, n_events, n_entries, _absorbed = d.run(
             self.run_dir, os.path.join(self.run_dir, "verdicts.json"),
             [extra], NOW, 25.0, 35.0, fetch=_fake_fetch)
         self.assertEqual(n_events, 1)

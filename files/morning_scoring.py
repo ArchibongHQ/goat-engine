@@ -1,0 +1,1091 @@
+#!/usr/bin/env python3
+"""Morning scoring loop for G.O.A.T. (Idea: "Each morning, I can score your
+G.O.A.T. board").
+
+Runs on its own each morning, AFTER the previous day's fixtures have
+finished. It is the FINAL word on yesterday's board: the 23:59 nightly
+scorecard grades "so far" and leaves legs pending; this run settles them.
+
+For a date D (default: yesterday, Africa/Lagos):
+  1. Guard: D's run folder must have verdicts.json (or early_verdicts.json
+     only, which is scored and labelled as the early pass). Otherwise exit 2
+     ("nothing to score") -- an honest guard, not a failure.
+  2. Fetch final results: results_fetch.py --run-dir <run> --date D
+     (gismo + BetExplorer second source, matched by sr:match: id only).
+     If the fetch fails but results.json already exists, the loop scores
+     from the existing file and flags the fetch failure in the day record
+     and the strip. If it fails and no results.json exists, exit 1:
+     nothing is scored and nothing is written.
+  3. Score: scoring.py --run-dir <run> --write (+ the sharp flags from
+     pipeline step 5 when <run>/sharp_closing.json exists -- same command,
+     same maths). Grades every selection W/V/P/U/L at flat 1 unit, computes
+     CLV + Brier, writes scores.json (+ outcome_rows.json + ledger.json).
+  4. Build the day record and upsert it into
+     hidden_files/calibration_tracker.json. The upsert MERGES: fields the
+     morning scoring owns (picks, hit rate, profit, Brier, bands, families,
+     CLV, results, slips won, not-gradeable breakdown) are overwritten;
+     fields owned by other tools (triptych health check, health gates,
+     verifier comparison, learning rows, slips note) are preserved.
+     Re-running a day replaces its row, never duplicates it. A backup
+     (calibration_tracker.json.bak-<date>) is written first.
+  5. Write the post-mortem strip: <run>/postmortem_<D>.json +
+     postmortem_<D>.html (wins/losses/pushes, hit rate vs claimed
+     confidence, best/worst misses, CLV, unscored counts with reasons).
+  6. Rebuild the user-visible tracker: files/calibration_tracker.html
+     (accumulated per-band claimed vs hit rate, day-by-day table, progress
+     toward 30 scored days, latest strip).
+  7. Print a plain-English summary to stdout (the cron pastes it into chat).
+
+It never picks, never books, never changes the morning board or its
+delivery. It never invents a result: fixtures with no final result stay
+unscored with the reason from results.json. Confidence is agent judgement
+until 30 scored days exist (the tracker says so on every page).
+
+Usage:
+  python3 morning_scoring.py [--date YYYY-MM-DD] [--run-dir PATH]
+      [--no-fetch] [--dry-run] [--tracker PATH] [--tracker-doc PATH]
+      [--skip-tracker-doc]
+Exit codes: 0 scored; 2 nothing to score (guard); 1 failure.
+"""
+
+import argparse
+import html
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+WAT = ZoneInfo("Africa/Lagos")
+HOME = os.path.expanduser("~")
+GOAL = os.path.join(HOME, "workspace/goals/daily-oracle-report-pipeline")
+FILES = os.path.join(GOAL, "files")
+RUNS = os.path.join(HOME, "workspace/daily-runs")
+TRACKER_JSON = os.path.join(GOAL, "hidden_files/calibration_tracker.json")
+TRACKER_DOC = os.path.join(FILES, "calibration_tracker.html")
+TARGET_DAYS = 30
+
+# Same design family as build_scorecard.py (same CSS, fonts, cards, badges)
+# so the tracker and the strip look like the boards they belong to.
+CSS = """
+:root{--bg:#f7f7f5;--card:#fff;--text:#1a1a1a;--muted:#5c5c5c;--border:#ddd;
+--agree:#1d7a3d;--agree-bg:#e2f3e8;--modify:#8a6100;--modify-bg:#fdf3d7;
+--reject:#a12020;--reject-bg:#fbe4e4;--accent:#0b5cad;--accent-bg:#e3eefb}
+@media(prefers-color-scheme:dark){:root{--bg:#141414;--card:#1e1e1e;--text:#ececec;
+--muted:#a8a8a8;--border:#3a3a3a;--agree:#5fd08a;--agree-bg:#173a24;--modify:#e8b93e;
+--modify-bg:#3d2f08;--reject:#f08a8a;--reject-bg:#3d1a1a;--accent:#7ab8f5;--accent-bg:#16283d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:0 14px 40px}
+h1{font-size:26px;line-height:1.25;margin:18px 0 4px}
+h2{font-size:20px;margin:28px 0 10px;border-bottom:2px solid var(--border);padding-bottom:4px}
+h3{font-size:17px;margin:22px 0 8px}
+.sub{color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin:12px 0}
+.badge{display:inline-block;padding:2px 10px;border-radius:20px;font-weight:700;font-size:13px}
+.badge.pick{background:var(--agree-bg);color:var(--agree)}
+.badge.nobet{background:var(--reject-bg);color:var(--reject)}
+.badge.flag{background:var(--accent-bg);color:var(--accent)}
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;text-align:center}
+.stat b{font-size:24px;display:block}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap}
+tr.sel td{background:var(--agree-bg);font-weight:600}
+.num{font-variant-numeric:tabular-nums;text-align:right}
+.scroll{overflow-x:auto}
+.pos{color:var(--agree);font-weight:700}.neg{color:var(--reject);font-weight:700}
+.note{background:var(--modify-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.warn{background:var(--reject-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.meta{color:var(--muted);font-size:13px}
+footer{color:var(--muted);font-size:13px;margin-top:30px}
+@media print{body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
+"""
+
+GRADE_WORDS = {"W": "WIN", "L": "LOSS", "P": "PUSH",
+               "V": "HALF-WIN", "U": "HALF-LOSS",
+               "no_result": "NO RESULT", "not_gradeable": "NOT GRADED"}
+DECISIVE = ("W", "L", "V", "U")
+
+
+def esc(value):
+    return html.escape("" if value is None else str(value))
+
+
+def fmt_pct(frac, digits=1):
+    if frac is None:
+        return "—"
+    return f"{100 * frac:.{digits}f}%"
+
+
+def fmt_units(units):
+    if units is None:
+        return "—"
+    sign = "−" if units < 0 else ("+" if units > 0 else "")
+    return f"{sign}{abs(units):.2f}"
+
+
+def fmt_roi(roi):
+    if roi is None:
+        return "—"
+    sign = "−" if roi < 0 else ("+" if roi > 0 else "")
+    return f"{sign}{abs(100 * roi):.2f}%"
+
+
+def fmt_odds(odds):
+    if odds is None:
+        return "—"
+    return f"{odds:.2f}"
+
+
+def load_json(path):
+    if not path or not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def atomic_write_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def atomic_write_text(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def run_cmd(argv, cwd, timeout, label):
+    """Run a step, return (rc, stdout_tail). Raises on timeout."""
+    proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+                          timeout=timeout)
+    tail = (proc.stdout or "")[-2000:]
+    if proc.returncode != 0:
+        print(f"[{label}] exit {proc.returncode}\n{tail}\n{(proc.stderr or '')[-2000:]}",
+              file=sys.stderr)
+    return proc.returncode, tail
+
+
+def yesterday_wat(today=None):
+    today = today or datetime.now(WAT).date()
+    return today - timedelta(days=1)
+
+
+def grade_outcome(pick):
+    return ((pick or {}).get("grade") or {}).get("outcome")
+
+
+def grade_word(pick):
+    outcome = grade_outcome(pick)
+    return GRADE_WORDS.get(outcome, (outcome or "NOT GRADED").upper())
+
+
+def pick_profit(pick):
+    v = ((pick or {}).get("grade") or {}).get("profit_units")
+    return v if isinstance(v, (int, float)) else None
+
+
+# ---------------------------------------------------------------- day record
+def grade_counts(picks):
+    """The tracker's picks block, from the scored picks."""
+    counts = {"selections": len(picks), "graded": 0, "win": 0, "loss": 0,
+              "push": 0, "half": 0, "no_result": 0, "not_gradeable": 0}
+    for pick in picks:
+        outcome = grade_outcome(pick)
+        if outcome in ("W", "V"):
+            counts["graded"] += 1
+            counts["win"] += 1
+            if outcome == "V":
+                counts["half"] += 1
+        elif outcome in ("L", "U"):
+            counts["graded"] += 1
+            counts["loss"] += 1
+            if outcome == "U":
+                counts["half"] += 1
+        elif outcome == "P":
+            counts["graded"] += 1
+            counts["push"] += 1
+        elif outcome == "no_result":
+            counts["no_result"] += 1
+        elif outcome == "not_gradeable":
+            counts["not_gradeable"] += 1
+        else:
+            counts["not_gradeable"] += 1
+    return counts
+
+
+def roi_t_stat(picks):
+    """t-statistic of the day's ROI: mean per-leg profit over its standard
+    error. |t| < 2 is noise, not evidence of skill (the weekly review's
+    rule). None when fewer than 2 settled legs carry a profit."""
+    profits = [p for p in (pick_profit(p) for p in picks) if p is not None]
+    if len(profits) < 2:
+        return None
+    mean = sum(profits) / len(profits)
+    sd = statistics.pstdev(profits) if len(profits) > 1 else 0.0
+    if sd == 0:
+        return None
+    return mean / (sd / math.sqrt(len(profits)))
+
+
+def brier_block(calibration):
+    """The tracker's brier_primary block, from scores.json summary.calibration.
+    The note mirrors the existing tracker rows so the loader's log-loss
+    parser keeps working (it reads 'log-loss X vs market Y' from the note)."""
+    if not calibration:
+        return None
+    model = calibration.get("brier_oracle")
+    market = calibration.get("brier_market")
+    skill = calibration.get("brier_skill")
+    log_m = calibration.get("logloss_oracle")
+    log_k = calibration.get("logloss_market")
+    n = calibration.get("n")
+    if model is None or market is None:
+        return None
+    if skill is not None and skill > 0:
+        verdict = "G.O.A.T. beat the de-vigged market"
+    elif skill is not None and skill < 0:
+        verdict = "the market beat G.O.A.T."
+    else:
+        verdict = "level with the de-vigged market"
+    note = f"{verdict} (n={n} decisive)"
+    if log_m is not None and log_k is not None:
+        note += f"; log-loss {log_m} vs market {log_k}"
+    return {"model": model, "market": market, "skill": skill, "note": note}
+
+
+def family_block(summary_families):
+    """The tracker's by_market_family block: {family: {n_graded, win, loss,
+    push, hit_rate, roi}}. Accepts the scorer's shape and maps it."""
+    out = {}
+    for name, stats in (summary_families or {}).items():
+        stats = stats or {}
+        n_graded = stats.get("n_graded")
+        if n_graded is None:
+            n_graded = (stats.get("n_win") or 0) + (stats.get("n_loss") or 0) \
+                + (stats.get("n_push") or 0)
+        row = {"n_graded": n_graded,
+               "win": stats.get("n_win", stats.get("win")),
+               "loss": stats.get("n_loss", stats.get("loss")),
+               "hit_rate": stats.get("hit_rate"),
+               "roi": stats.get("roi")}
+        if stats.get("n_push") is not None:
+            row["push"] = stats.get("n_push")
+        out[name] = row
+    return out
+
+
+def band_block(summary_bands):
+    """The tracker's by_odds_band block, same mapping as families."""
+    return family_block(summary_bands)
+
+
+def claimed_block(picks, hit_rate):
+    """Mean claimed (band-discounted) confidence vs hit rate, from the picks
+    themselves. 'claimed' is the confidence printed on the board; 'raw_prob'
+    is the model's own probability before the band discount."""
+    graded = [p for p in picks if grade_outcome(p) in DECISIVE + ("P",)]
+    conf_all = [p.get("confidence") for p in picks
+                if isinstance(p.get("confidence"), (int, float))]
+    conf_graded = [p.get("confidence") for p in graded
+                   if isinstance(p.get("confidence"), (int, float))]
+    raw_graded = [p.get("raw_prob") for p in graded
+                  if isinstance(p.get("raw_prob"), (int, float))]
+    mean_all = sum(conf_all) / len(conf_all) if conf_all else None
+    mean_graded = sum(conf_graded) / len(conf_graded) if conf_graded else None
+    mean_raw = sum(raw_graded) / len(raw_graded) if raw_graded else None
+    if mean_graded is not None and hit_rate is not None:
+        if hit_rate > mean_graded / 100:
+            note = ("hit rate sits ABOVE mean claimed confidence on this day "
+                    "- the board under-claimed")
+        elif hit_rate < mean_graded / 100:
+            note = ("hit rate sits BELOW mean claimed confidence on this day "
+                    "- the board over-claimed")
+        else:
+            note = "hit rate matches mean claimed confidence on this day"
+    else:
+        note = "claimed confidence could not be compared on this day"
+    return {"mean_claimed_confidence_graded": round(mean_graded, 1) if mean_graded is not None else None,
+            "mean_claimed_confidence_all": round(mean_all, 1) if mean_all is not None else None,
+            "mean_raw_prob_graded": round(mean_raw, 1) if mean_raw is not None else None,
+            "hit_rate_graded": hit_rate,
+            "note": note}
+
+
+def results_block(results_doc):
+    """The tracker's results block, from results.json."""
+    if not results_doc:
+        return {"with_result": None, "missing": None, "note": "Not publicly available - no results.json for this day"}
+    counts = results_doc.get("counts") or {}
+    delta = results_doc.get("second_source_delta") or {}
+    missing = results_doc.get("missing") or []
+    disputed = [m for m in missing if (m.get("reason") or "").startswith("DISPUTED")]
+    unplayed = [m for m in missing if not (m.get("reason") or "").startswith("DISPUTED")]
+    note_parts = []
+    if disputed:
+        names = "; ".join(f"{m.get('home')} v {m.get('away')}" for m in disputed[:5])
+        note_parts.append(f"missing = unplayed/postponed + DISPUTED (held ungraded): {names}")
+    elif missing:
+        note_parts.append(f"missing = {len(missing)} fixtures with no played result (unplayed/postponed)")
+    return {"with_result": results_doc.get("fixtures_with_result"),
+            "missing": results_doc.get("missing_count", len(missing)),
+            "confirmed": delta.get("confirmed"),
+            "filled_by_second_source": delta.get("filled"),
+            "disputed": len(disputed) if disputed else delta.get("disputed"),
+            "unplayed": counts.get("unplayed", len(unplayed)),
+            "note": " ".join(note_parts) if note_parts else "all fixtures with a played result were fetched"}
+
+
+def slips_won_list(scores):
+    """Slip names that WON (every leg settled, none lost), from scores.json."""
+    won = []
+    for name, entry in (scores.get("slips") or {}).items():
+        stats = (entry or {}).get("stats") or {}
+        verdict = stats.get("slip_verdict")
+        n_loss = stats.get("n_loss") or 0
+        n_unsettled = stats.get("n_unsettled") or 0
+        n = stats.get("n") or 0
+        n_graded = stats.get("n_graded") or 0
+        if verdict == "W" or (n and n_graded == n and n_loss == 0):
+            won.append(name)
+        elif verdict == "L" or n_loss > 0:
+            pass
+        elif n_unsettled:
+            pass
+    return won
+
+
+def not_gradeable_text(picks):
+    """Human-readable breakdown of the not-gradeable picks, by reason."""
+    from collections import Counter
+    reasons = Counter()
+    for pick in picks:
+        if grade_outcome(pick) == "not_gradeable":
+            reason = ((pick.get("grade") or {}).get("reason") or "no reason recorded")
+            reasons[reason] += 1
+    total = sum(reasons.values())
+    if total == 0:
+        return "0"
+    parts = [f"{n} {r}" for r, n in reasons.most_common()]
+    return f"{total} - " + "; ".join(parts)
+
+
+def build_day_record(date_iso, run_dir, scores, results_doc, fetch_note,
+                     prev_entry, verdicts_source):
+    """The calibration_tracker.json day entry for this scored day. Fields
+    the morning scoring owns are computed fresh; fields owned by other
+    tools are carried over from the previous entry when one exists."""
+    picks = list(scores.get("picks") or [])
+    summary = scores.get("summary") or {}
+    overall = summary.get("overall") or {}
+    calibration = summary.get("calibration") or {}
+    counts = grade_counts(picks)
+    hit_rate = overall.get("hit_rate")
+    profit = overall.get("profit_units")
+    roi = overall.get("roi")
+    t_stat = roi_t_stat(picks)
+    if t_stat is None:
+        roi_note = "t-statistic could not be computed (too few settled legs)."
+    elif abs(t_stat) < 2:
+        roi_note = "NOISE, not evidence of skill (|t| < 2). Do not move weights on this day alone."
+    else:
+        roi_note = f"EVIDENCE (|t| = {abs(t_stat):.2f} >= 2). Worth a look at the weekly review, not a weight move on its own."
+
+    board_note = (prev_entry or {}).get("board") or ""
+    scored_note = f"scored by the morning loop (final word on the board)"
+    if fetch_note:
+        scored_note += f"; results fetch note: {fetch_note}"
+    if board_note:
+        board = board_note if "morning loop" in board_note else board_note + f"; {scored_note}"
+    else:
+        board = f"delivered (verdicts from {verdicts_source}); {scored_note}"
+
+    clv = summary.get("clv") or {}
+    sharp = summary.get("sharp_clv") or {}
+    record = {
+        "date": date_iso,
+        "board": board,
+        "fixtures": len(picks) + sum(
+            1 for _ in (results_doc.get("missing") or [])) if results_doc else len(picks),
+        "picks": counts,
+        "hit_rate": hit_rate,
+        "profit_units": profit,
+        "roi": roi,
+        "roi_t_stat": t_stat,
+        "roi_note": roi_note,
+        "brier_primary": brier_block(calibration),
+        "by_market_family": family_block(summary.get("by_market_family")),
+        "by_odds_band": band_block(summary.get("by_odds_band")),
+        "claimed_confidence_vs_hit_rate": claimed_block(picks, hit_rate),
+        "clv": {"mean_log": clv.get("mean_clv_log"),
+                "n_with_closing": clv.get("n_with_closing_price"),
+                "coverage": clv.get("closing_price_coverage"),
+                "note": (f"mean log CLV {clv.get('mean_clv_log')} over "
+                         f"{clv.get('n_with_closing_price')}/{len(picks)} picks with a usable close"
+                         ) if clv.get("n_with_closing_price") is not None else "Not publicly available - no closing prices for this day"},
+        "sharp_clv_pinnacle": {"mean_pct": sharp.get("mean_sharp_clv_pct"),
+                               "n_with_sharp": sharp.get("n_with_sharp_price"),
+                               "coverage": sharp.get("sharp_price_coverage"),
+                               "note": sharp.get("note") or "Not publicly available - no sharp closing prices for this day"},
+        "results": results_block(results_doc),
+        "slips_won": slips_won_list(scores),
+        "not_gradeable_picks": not_gradeable_text(picks),
+    }
+    # Carry over blocks owned by other tools (never invent them, never drop them).
+    for key in ("brier_triptych_health_check", "health_check_exit",
+                "health_gates", "learning_rows", "verifier_comparison",
+                "slips_note", "files"):
+        if prev_entry is not None and prev_entry.get(key) is not None:
+            record[key] = prev_entry[key]
+    if "files" not in record:
+        record["files"] = ["results.json", "scores.json", "outcome_rows.json",
+                           "ledger.json", "postmortem_%s.json" % date_iso,
+                           "postmortem_%s.html" % date_iso]
+    else:
+        # The post-mortem strip is this run's own artifact: always list it,
+        # even when the rest of the files list came from the previous entry.
+        for name in ("postmortem_%s.json" % date_iso,
+                     "postmortem_%s.html" % date_iso):
+            if name not in record["files"]:
+                record["files"].append(name)
+    return record
+
+
+def upsert_tracker_day(tracker_path, day_record):
+    """Insert or replace one day in calibration_tracker.json (sorted by
+    date). Returns (n_days, is_new). Writes a backup first."""
+    tracker = load_json(tracker_path) or {"description": "", "days": []}
+    if not tracker.get("description"):
+        tracker["description"] = (
+            "Rolling 30-day calibration tracker for the G.O.A.T. daily board. "
+            "One row per scored board date. After 30 scored days this replaces "
+            "the interim implied-probability band map.")
+    days = list(tracker.get("days") or [])
+    is_new = True
+    for i, day in enumerate(days):
+        if day.get("date") == day_record["date"]:
+            days[i] = day_record
+            is_new = False
+            break
+    else:
+        days.append(day_record)
+    days.sort(key=lambda d: d.get("date") or "")
+    tracker["days"] = days
+    backup = tracker_path + ".bak-" + day_record["date"]
+    if os.path.exists(tracker_path):
+        with open(tracker_path, "rb") as src, open(backup, "wb") as dst:
+            dst.write(src.read())
+    atomic_write_json(tracker_path, tracker)
+    return len(days), is_new
+
+
+# ---------------------------------------------------------------- post-mortem
+def best_worst(picks, limit=3):
+    """Top won legs and top lost legs by taken odds (the biggest wins and
+    the worst misses -- the high-odds legs that lost are the surprises)."""
+    won = [p for p in picks if grade_word(p) in ("WIN", "HALF-WIN")
+           and isinstance(p.get("odds"), (int, float))]
+    lost = [p for p in picks if grade_word(p) in ("LOSS", "HALF-LOSS")
+            and isinstance(p.get("odds"), (int, float))]
+    won.sort(key=lambda p: -p["odds"])
+    lost.sort(key=lambda p: -p["odds"])
+    return won[:limit], lost[:limit]
+
+
+def leg_line(pick):
+    return {"fixture": f"{pick.get('home')} v {pick.get('away')}",
+            "league": pick.get("league"),
+            "market": pick.get("market"),
+            "outcome": pick.get("outcome"),
+            "specifier": pick.get("specifier"),
+            "odds": pick.get("odds"),
+            "result": pick.get("result"),
+            "grade": grade_word(pick),
+            "confidence": pick.get("confidence")}
+
+
+def build_postmortem(date_iso, run_dir, scores, results_doc, day_record):
+    """The post-mortem strip: JSON + standalone HTML in the run folder."""
+    picks = list(scores.get("picks") or [])
+    summary = scores.get("summary") or {}
+    overall = summary.get("overall") or {}
+    counts = day_record["picks"]
+    claimed = day_record["claimed_confidence_vs_hit_rate"]
+    best, worst = best_worst(picks)
+    bands = []
+    for row in scores.get("by_confidence_band") or []:
+        bands.append({"band": row.get("band"), "n": row.get("n"),
+                      "n_graded": row.get("n_graded"),
+                      "claimed": row.get("claimed"),
+                      "hit_rate": row.get("hit_rate"),
+                      "gap": row.get("gap")})
+    clv = summary.get("clv") or {}
+    missing = (results_doc or {}).get("missing") or []
+    no_result_picks = [p for p in picks if grade_outcome(p) == "no_result"]
+    strip = {
+        "date": date_iso,
+        "scored_at_wat": datetime.now(WAT).strftime("%Y-%m-%d %H:%M WAT"),
+        "headline": {
+            "selections": counts["selections"],
+            "settled": counts["graded"],
+            "win": counts["win"], "loss": counts["loss"], "push": counts["push"],
+            "hit_rate": overall.get("hit_rate"),
+            "mean_claimed_confidence": claimed.get("mean_claimed_confidence_graded"),
+            "profit_units": overall.get("profit_units"),
+            "roi": overall.get("roi"),
+        },
+        "bands": bands,
+        "best_wins": [leg_line(p) for p in best],
+        "worst_misses": [leg_line(p) for p in worst],
+        "clv": {"mean_pct": clv.get("mean_clv_pct"),
+                "n_with_closing": clv.get("n_with_closing_price"),
+                "coverage": clv.get("closing_price_coverage")},
+        "unscored": {
+            "no_result": len(no_result_picks),
+            "no_result_fixtures": [{"fixture": f"{p.get('home')} v {p.get('away')}",
+                                    "reason": "no final result fetched"} for p in no_result_picks[:10]],
+            "not_gradeable": counts["not_gradeable"],
+            "not_gradeable_breakdown": day_record["not_gradeable_picks"],
+            "results_missing": len(missing),
+        },
+        "slips_won": day_record["slips_won"],
+        "note": ("Confidence is agent judgement until 30 scored days exist. "
+                 "Profit is notional: 1 unit per leg, for measuring only. "
+                 "Fixtures with no final result stay unscored, never guessed."),
+    }
+    return strip
+
+
+def strip_html(date_iso, strip, weekday):
+    """Standalone HTML page for the post-mortem strip (same design family)."""
+    h = strip["headline"]
+    rows = []
+    rows.append(f"<div class=\"statgrid\">")
+    rows.append(f"<div class=\"stat\"><b>{h['settled']} of {h['selections']}</b>Legs settled</div>")
+    rows.append(f"<div class=\"stat\"><b>{h['win']}</b>Won</div>")
+    rows.append(f"<div class=\"stat\"><b>{h['loss']}</b>Lost</div>")
+    rows.append(f"<div class=\"stat\"><b>{h['push']}</b>Pushes</div>")
+    rows.append(f"<div class=\"stat\"><b>{fmt_pct(h['hit_rate'])}</b>Hit rate</div>")
+    rows.append(f"<div class=\"stat\"><b>{fmt_units(h['profit_units'])} units</b>Profit ({fmt_roi(h['roi'])})</div>")
+    rows.append("</div>")
+    claim = h.get("mean_claimed_confidence")
+    if claim is not None and h.get("hit_rate") is not None:
+        if h["hit_rate"] > claim / 100:
+            verdict = "the board under-claimed"
+        elif h["hit_rate"] < claim / 100:
+            verdict = "the board over-claimed"
+        else:
+            verdict = "claimed confidence matched the hit rate"
+        rows.append(f"<p>Hit rate {fmt_pct(h['hit_rate'])} against {claim:.1f}% mean "
+                    f"claimed confidence — {verdict}.</p>")
+    if strip["bands"]:
+        rows.append("<h2>By confidence band</h2><div class=\"scroll\"><table>"
+                    "<tr><th>Band</th><th>Claimed</th><th>Hit rate</th><th>Gap</th><th>Legs</th></tr>")
+        for b in strip["bands"]:
+            gap = b.get("gap")
+            gap_txt = f"{gap:+.1%}" if isinstance(gap, (int, float)) else "—"
+            cls = "neg" if isinstance(gap, (int, float)) and gap <= -0.10 else (
+                "pos" if isinstance(gap, (int, float)) and gap >= 0.10 else "")
+            rows.append(f"<tr><td>{esc(b.get('band'))}</td><td class=\"num\">{fmt_pct(b.get('claimed'))}</td>"
+                        f"<td class=\"num\">{fmt_pct(b.get('hit_rate'))}</td>"
+                        f"<td class=\"num {cls}\">{gap_txt}</td>"
+                        f"<td class=\"num\">{b.get('n_graded') or '—'}</td></tr>")
+        rows.append("</table></div>")
+        rows.append("<p class=\"meta\">Gap is hit rate minus claimed confidence. "
+                    "A band 10 points or more below its claim is over-confident; "
+                    "10 points or more above it under-claimed.</p>")
+    for title, legs in (("Best wins", strip["best_wins"]),
+                        ("Worst misses", strip["worst_misses"])):
+        if not legs:
+            continue
+        rows.append(f"<h2>{title}</h2><div class=\"scroll\"><table>"
+                    "<tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Score</th></tr>")
+        for leg in legs:
+            rows.append(f"<tr><td>{esc(leg['fixture'])}<br><span class=\"meta\">{esc(leg.get('league'))}</span></td>"
+                        f"<td>{esc(leg.get('market') or '')} — {esc(leg.get('outcome') or '')}</td>"
+                        f"<td class=\"num\">{fmt_odds(leg.get('odds'))}</td>"
+                        f"<td class=\"num\">{esc(leg.get('result') or '—')}</td></tr>")
+        rows.append("</table></div>")
+    clv = strip["clv"]
+    if clv.get("n_with_closing"):
+        mean_pct = clv.get("mean_pct")
+        mean_txt = f"{mean_pct:+.2f}%" if isinstance(mean_pct, (int, float)) else "—"
+        rows.append(f"<p>Closing line value: {mean_txt} "
+                    f"over {clv['n_with_closing']} legs with a closing price "
+                    f"({fmt_pct(clv.get('coverage'))} coverage).</p>")
+    else:
+        rows.append("<p>Closing line value: Not publicly available — no closing prices for this day.</p>")
+    u = strip["unscored"]
+    rows.append(f"<p>{u['no_result']} legs still have no result and "
+                f"{u['not_gradeable']} finished but could not be graded "
+                f"({esc(u['not_gradeable_breakdown'])}). They stay unscored, never guessed.</p>")
+    if strip["slips_won"]:
+        rows.append(f"<p>Slips won: {esc(', '.join(strip['slips_won']))}.</p>")
+    rows.append(f"<p class=\"meta\">{esc(strip['note'])}</p>")
+    body = "\n".join(rows)
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post-mortem — {esc(date_iso)}</title><style>{CSS}</style></head>
+<body><main>
+<h1>Post-mortem — {esc(weekday)} {esc(date_iso)}</h1>
+<p class="sub">The morning scoring's final word on yesterday's board. Scored {esc(strip['scored_at_wat'])}.</p>
+{body}
+<footer>Confidence is agent judgement until 30 scored days exist. Profit is notional: 1 unit per leg, for measuring only — no money was staked.</footer>
+</main></body></html>
+"""
+
+
+# ---------------------------------------------------------------- tracker doc
+def derive_bands_from_picks(picks):
+    """The scorer's by_confidence_band rows, derived from the picks when the
+    scores file predates that table (1-4 Dec scores.json has none). Same
+    bucketing: 10-point band of the printed confidence, claimed = midpoint,
+    hit rate = wins over decisive legs."""
+    buckets = {}
+    for pick in picks:
+        conf = pick.get("confidence")
+        if not isinstance(conf, (int, float)):
+            continue
+        lo = int(conf // 10) * 10
+        band = f"{lo}-{lo + 10}%"
+        b = buckets.setdefault(band, {"n": 0, "n_graded": 0, "n_win": 0,
+                                      "n_loss": 0, "n_push": 0,
+                                      "claimed": (lo + 5) / 100.0})
+        b["n"] += 1
+        outcome = grade_outcome(pick)
+        if outcome in ("W", "V"):
+            b["n_graded"] += 1
+            b["n_win"] += 1
+        elif outcome in ("L", "U"):
+            b["n_graded"] += 1
+            b["n_loss"] += 1
+        elif outcome == "P":
+            b["n_graded"] += 1
+            b["n_push"] += 1
+    rows = []
+    for band, b in sorted(buckets.items()):
+        decisive = b["n_win"] + b["n_loss"]
+        rows.append({"band": band, "n": b["n"], "n_graded": b["n_graded"],
+                     "n_win": b["n_win"], "n_loss": b["n_loss"],
+                     "n_push": b["n_push"],
+                     "hit_rate": (b["n_win"] / decisive) if decisive else None,
+                     "claimed": b["claimed"],
+                     "gap": ((b["n_win"] / decisive) - b["claimed"]) if decisive else None})
+    return rows
+
+
+def aggregate_bands(runs_root, days):
+    """Accumulated per-confidence-band claimed vs hit rate, from each scored
+    day's scores.json by_confidence_band. Returns (rows, missing_days)."""
+    agg = {}
+    missing = []
+    for day in days:
+        date_iso = day.get("date")
+        scores = load_json(os.path.join(runs_root, date_iso, "scores.json"))
+        if scores is None:
+            missing.append(date_iso)
+            continue
+        rows = scores.get("by_confidence_band") or []
+        if not rows:
+            rows = derive_bands_from_picks(scores.get("picks") or [])
+        for row in rows:
+            band = row.get("band")
+            if band is None:
+                continue
+            a = agg.setdefault(band, {"n": 0, "n_graded": 0, "n_win": 0,
+                                      "n_loss": 0, "claimed_w": 0.0,
+                                      "days": 0})
+            a["n"] += row.get("n") or 0
+            a["n_graded"] += row.get("n_graded") or 0
+            a["n_win"] += row.get("n_win") or 0
+            a["n_loss"] += row.get("n_loss") or 0
+            claimed = row.get("claimed")
+            if isinstance(claimed, (int, float)) and row.get("n_graded"):
+                a["claimed_w"] += claimed * row["n_graded"]
+            a["days"] += 1
+    out = []
+    for band, a in sorted(agg.items()):
+        decisive = a["n_win"] + a["n_loss"]
+        claimed = (a["claimed_w"] / a["n_graded"]) if a["n_graded"] else None
+        hit = (a["n_win"] / decisive) if decisive else None
+        gap = (hit - claimed) if (hit is not None and claimed is not None) else None
+        out.append({"band": band, "n": a["n"], "n_graded": a["n_graded"],
+                    "n_win": a["n_win"], "n_loss": a["n_loss"],
+                    "claimed": claimed, "hit_rate": hit, "gap": gap,
+                    "days": a["days"]})
+    return out, missing
+
+
+def aggregate_families(runs_root, days):
+    """Accumulated per-family hit rate + ROI, with mean claimed confidence
+    computed from the picks themselves (so a family's over-claim shows up)."""
+    agg = {}
+    missing = []
+    for day in days:
+        date_iso = day.get("date")
+        scores = load_json(os.path.join(runs_root, date_iso, "scores.json"))
+        if scores is None:
+            missing.append(date_iso)
+            continue
+        for pick in scores.get("picks") or []:
+            fam = pick.get("market_family") or "unknown"
+            a = agg.setdefault(fam, {"n": 0, "n_graded": 0, "n_win": 0,
+                                     "n_loss": 0, "n_push": 0,
+                                     "profit": 0.0, "claimed_w": 0.0})
+            a["n"] += 1
+            outcome = grade_outcome(pick)
+            conf = pick.get("confidence")
+            if outcome in ("W", "V"):
+                a["n_graded"] += 1
+                a["n_win"] += 1
+                if isinstance(conf, (int, float)):
+                    a["claimed_w"] += conf
+            elif outcome in ("L", "U"):
+                a["n_graded"] += 1
+                a["n_loss"] += 1
+                if isinstance(conf, (int, float)):
+                    a["claimed_w"] += conf
+            elif outcome == "P":
+                a["n_graded"] += 1
+                a["n_push"] += 1
+                if isinstance(conf, (int, float)):
+                    a["claimed_w"] += conf
+            profit = pick_profit(pick)
+            if isinstance(profit, (int, float)):
+                a["profit"] += profit
+    out = []
+    for fam, a in sorted(agg.items(), key=lambda kv: -kv[1]["n_graded"]):
+        if a["n_graded"] == 0:
+            continue  # a family with no settled leg has nothing to say yet
+        decisive = a["n_win"] + a["n_loss"]
+        hit = (a["n_win"] / decisive) if decisive else None
+        claimed = (a["claimed_w"] / a["n_graded"]) / 100 if a["n_graded"] and a["claimed_w"] else None
+        gap = (hit - claimed) if (hit is not None and claimed is not None) else None
+        out.append({"family": fam, "n": a["n"], "n_graded": a["n_graded"],
+                    "n_win": a["n_win"], "n_loss": a["n_loss"],
+                    "n_push": a["n_push"], "hit_rate": hit,
+                    "claimed": claimed, "gap": gap,
+                    "profit_units": a["profit"],
+                    "roi": (a["profit"] / a["n_graded"]) if a["n_graded"] else None})
+    return out, missing
+
+
+def tracker_doc_html(tracker, runs_root, latest_strip, generated_at):
+    """The user-visible 30-day calibration tracker document."""
+    days = list(tracker.get("days") or [])
+    n_days = len(days)
+    tot_sel = sum((d.get("picks") or {}).get("selections") or 0 for d in days)
+    tot_graded = sum((d.get("picks") or {}).get("graded") or 0 for d in days)
+    tot_win = sum((d.get("picks") or {}).get("win") or 0 for d in days)
+    tot_loss = sum((d.get("picks") or {}).get("loss") or 0 for d in days)
+    tot_push = sum((d.get("picks") or {}).get("push") or 0 for d in days)
+    tot_profit = sum(d.get("profit_units") or 0 for d in days)
+    decisive = tot_win + tot_loss
+    hit = (tot_win / decisive) if decisive else None
+    roi = (tot_profit / tot_graded) if tot_graded else None
+    # Brier, weighted by decisive legs per day.
+    brier_m = brier_k = brier_w = 0.0
+    for d in days:
+        bp = d.get("brier_primary") or {}
+        n = ((d.get("picks") or {}).get("win") or 0) + ((d.get("picks") or {}).get("loss") or 0)
+        if bp.get("model") is not None and bp.get("market") is not None and n:
+            brier_m += bp["model"] * n
+            brier_k += bp["market"] * n
+            brier_w += n
+    brier_model = (brier_m / brier_w) if brier_w else None
+    brier_market = (brier_k / brier_w) if brier_w else None
+
+    bands, band_missing = aggregate_bands(runs_root, days)
+    families, _fam_missing = aggregate_families(runs_root, days)
+
+    out = [f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G.O.A.T. Calibration Tracker — 30-day record</title><style>{CSS}</style></head>
+<body><main>
+<h1>G.O.A.T. Calibration Tracker</h1>
+<p class="sub">A running record of claimed confidence against what actually landed.
+Updated each morning by the morning scoring loop. Generated {esc(generated_at)}.</p>
+<div class="card"><p><b>{n_days} of {TARGET_DAYS} scored days.</b> After 30 scored days
+this record replaces the interim implied-probability band map with a calibration
+fitted on our own results. Until then, confidence is <b>agent judgement</b>, not a
+fitted model, and no weight moves on a single day alone.</p></div>
+<h2>Overall so far</h2>
+<div class="statgrid">
+<div class="stat"><b>{tot_graded} of {tot_sel}</b>Legs settled</div>
+<div class="stat"><b>{tot_win}</b>Won</div>
+<div class="stat"><b>{tot_loss}</b>Lost</div>
+<div class="stat"><b>{tot_push}</b>Pushes</div>
+<div class="stat"><b>{fmt_pct(hit)}</b>Hit rate</div>
+<div class="stat"><b>{fmt_units(tot_profit)} units</b>Profit ({fmt_roi(roi)})</div>
+<div class="stat"><b>{fmt_pct(brier_model, 3) if brier_model is not None else '—'}</b>Brier, ours</div>
+<div class="stat"><b>{fmt_pct(brier_market, 3) if brier_market is not None else '—'}</b>Brier, market</div>
+</div>
+<p>Brier is the mean squared error of the stated chance against the outcome —
+lower is better. Ours is below the market's when the model is ahead.</p>
+"""]
+    out.append("<h2>Claimed confidence vs settled hit rate, by band</h2>")
+    out.append("<p>Accumulated across every scored day. Gap is hit rate minus claimed "
+               "confidence. A band 10 points or more below its claim is over-confident; "
+               "10 points or more above it under-claimed.</p>")
+    out.append("<div class=\"scroll\"><table><tr><th>Band</th><th>Claimed</th><th>Hit rate</th>"
+               "<th>Gap</th><th>Legs settled</th><th>Days</th></tr>")
+    for b in bands:
+        gap = b.get("gap")
+        gap_txt = f"{gap:+.1%}" if isinstance(gap, (int, float)) else "—"
+        cls = "neg" if isinstance(gap, (int, float)) and gap <= -0.10 else (
+            "pos" if isinstance(gap, (int, float)) and gap >= 0.10 else "")
+        flag = " — over-confident" if cls == "neg" else (" — under-claimed" if cls == "pos" else "")
+        out.append(f"<tr><td>{esc(b['band'])}</td><td class=\"num\">{fmt_pct(b.get('claimed'))}</td>"
+                   f"<td class=\"num\">{fmt_pct(b.get('hit_rate'))}</td>"
+                   f"<td class=\"num {cls}\">{gap_txt}{flag}</td>"
+                   f"<td class=\"num\">{b['n_graded']}</td><td class=\"num\">{b['days']}</td></tr>")
+    out.append("</table></div>")
+    if band_missing:
+        out.append(f"<p class=\"warn\">Band history is missing for {esc(', '.join(band_missing))} "
+                   f"— those days' scores files were not found, so their legs are not in this table.</p>")
+    out.append("<h2>By market family</h2>")
+    out.append("<p>Same accumulation, split by market family. Claimed is the mean confidence "
+               "printed on the board for that family's graded legs.</p>")
+    out.append("<div class=\"scroll\"><table><tr><th>Family</th><th>Claimed</th><th>Hit rate</th>"
+               "<th>Gap</th><th>Legs settled</th><th>Profit</th><th>Return</th></tr>")
+    for f in families:
+        gap = f.get("gap")
+        gap_txt = f"{gap:+.1%}" if isinstance(gap, (int, float)) else "—"
+        cls = "neg" if isinstance(gap, (int, float)) and gap <= -0.10 else (
+            "pos" if isinstance(gap, (int, float)) and gap >= 0.10 else "")
+        flag = " — over-confident" if cls == "neg" else (" — under-claimed" if cls == "pos" else "")
+        out.append(f"<tr><td>{esc(f['family'])}</td><td class=\"num\">{fmt_pct(f.get('claimed'))}</td>"
+                   f"<td class=\"num\">{fmt_pct(f.get('hit_rate'))}</td>"
+                   f"<td class=\"num {cls}\">{gap_txt}{flag}</td>"
+                   f"<td class=\"num\">{f['n_graded']}</td>"
+                   f"<td class=\"num\">{fmt_units(f.get('profit_units'))}</td>"
+                   f"<td class=\"num\">{fmt_roi(f.get('roi'))}</td></tr>")
+    out.append("</table></div>")
+    out.append("<h2>Day by day</h2>")
+    out.append("<div class=\"scroll\"><table><tr><th>Date</th><th>Legs</th><th>Settled</th>"
+               "<th>Won</th><th>Lost</th><th>Push</th><th>Hit rate</th><th>Profit</th>"
+               "<th>Return</th><th>Brier ours / market</th><th>CLV</th></tr>")
+    for d in days:
+        p = d.get("picks") or {}
+        bp = d.get("brier_primary") or {}
+        clv = d.get("clv") or {}
+        brier_txt = (f"{bp['model']:.3f} / {bp['market']:.3f}"
+                     if bp.get("model") is not None and bp.get("market") is not None else "—")
+        clv_txt = (f"{clv.get('mean_log'):+.4f} ({clv.get('n_with_closing')} legs)"
+                   if clv.get("mean_log") is not None else "—")
+        out.append(f"<tr><td>{esc(d.get('date'))}</td>"
+                   f"<td class=\"num\">{p.get('selections') or '—'}</td>"
+                   f"<td class=\"num\">{p.get('graded') or '—'}</td>"
+                   f"<td class=\"num\">{p.get('win') or '—'}</td>"
+                   f"<td class=\"num\">{p.get('loss') or '—'}</td>"
+                   f"<td class=\"num\">{p.get('push') or '—'}</td>"
+                   f"<td class=\"num\">{fmt_pct(d.get('hit_rate'))}</td>"
+                   f"<td class=\"num\">{fmt_units(d.get('profit_units'))}</td>"
+                   f"<td class=\"num\">{fmt_roi(d.get('roi'))}</td>"
+                   f"<td class=\"num\">{brier_txt}</td><td class=\"num\">{clv_txt}</td></tr>")
+    out.append("</table></div>")
+    if latest_strip:
+        out.append("<h2>Latest post-mortem</h2>")
+        h = latest_strip["headline"]
+        out.append(f"<div class=\"card\"><p><b>{esc(latest_strip['date'])}:</b> "
+                   f"{h['win']} won, {h['loss']} lost, {h['push']} pushed — "
+                   f"{h['settled']} settled of {h['selections']} picked. "
+                   f"Hit rate {fmt_pct(h['hit_rate'])} against "
+                   f"{h.get('mean_claimed_confidence')}% mean claimed confidence. "
+                   f"Profit {fmt_units(h['profit_units'])} ({fmt_roi(h['roi'])}).</p>")
+        best = latest_strip["best_wins"][:3]
+        worst = latest_strip["worst_misses"][:3]
+        if best:
+            out.append("<p><b>Best wins:</b> " + "; ".join(
+                f"{esc(b['fixture'])} {esc(b.get('market') or '')} @{fmt_odds(b.get('odds'))}"
+                for b in best) + ".</p>")
+        if worst:
+            out.append("<p><b>Worst misses:</b> " + "; ".join(
+                f"{esc(w['fixture'])} {esc(w.get('market') or '')} @{fmt_odds(w.get('odds'))}"
+                for w in worst) + ".</p>")
+        out.append("</div>")
+    out.append("""<p class="meta">Unavailable data is recorded as "Not publicly available", never estimated.
+Fixtures with no final result stay unscored, never guessed. Profit is notional: 1 unit per
+leg, for measuring only — no money was staked. Source: the scored boards in the daily run
+folders and hidden_files/calibration_tracker.json.</p>
+<footer>G.O.A.T. — Game Outcome Analysis Technology. Confidence is agent judgement until
+30 scored days exist.</footer>
+</main></body></html>""")
+    return "\n".join(out)
+
+
+def plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note):
+    """The plain-English summary the cron pastes into chat."""
+    h = strip["headline"]
+    claim = h.get("mean_claimed_confidence")
+    lines = [f"MORNING SCORING — {weekday} {date_iso} (final)"]
+    lines.append(f"{h['selections']} selections, {h['settled']} settled: "
+                 f"{h['win']} won, {h['loss']} lost, {h['push']} pushed.")
+    if claim is not None and h.get("hit_rate") is not None:
+        direction = ("under-claimed" if h["hit_rate"] > claim / 100
+                     else "over-claimed" if h["hit_rate"] < claim / 100
+                     else "right on the claim")
+        lines.append(f"Hit rate {fmt_pct(h['hit_rate'])} against {claim:.1f}% mean "
+                     f"claimed confidence — the board {direction}.")
+    lines.append(f"Profit {fmt_units(h['profit_units'])} units ({fmt_roi(h['roi'])} return).")
+    if strip["best_wins"]:
+        b = strip["best_wins"][0]
+        lines.append(f"Best win: {b['fixture']} {b.get('market') or ''} "
+                     f"@{fmt_odds(b.get('odds'))} ({b.get('result')}).")
+    if strip["worst_misses"]:
+        w = strip["worst_misses"][0]
+        lines.append(f"Worst miss: {w['fixture']} {w.get('market') or ''} "
+                     f"@{fmt_odds(w.get('odds'))} ({w.get('result')}).")
+    clv = strip["clv"]
+    if clv.get("n_with_closing"):
+        mean_pct = clv.get("mean_pct")
+        mean_txt = f"{mean_pct:+.2f}%" if isinstance(mean_pct, (int, float)) else "—"
+        lines.append(f"Closing line value {mean_txt} over "
+                     f"{clv['n_with_closing']} legs with a closing price "
+                     f"({fmt_pct(clv.get('coverage'))} coverage).")
+    u = strip["unscored"]
+    if u["no_result"] or u["not_gradeable"]:
+        lines.append(f"{u['no_result']} legs still have no result; "
+                     f"{u['not_gradeable']} finished but could not be graded.")
+    if fetch_note:
+        lines.append(f"Note: {fetch_note}")
+    lines.append(f"Calibration tracker: {n_days} of {TARGET_DAYS} scored days"
+                 + (" (new day added)." if is_new else " (day re-scored)."))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- main
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="G.O.A.T. morning scoring loop")
+    ap.add_argument("--date", default=None, help="YYYY-MM-DD (default: yesterday, WAT)")
+    ap.add_argument("--run-dir", default=None)
+    ap.add_argument("--no-fetch", action="store_true",
+                    help="skip results_fetch, use the existing results.json")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="compute and print, write nothing")
+    ap.add_argument("--tracker", default=TRACKER_JSON)
+    ap.add_argument("--tracker-doc", default=TRACKER_DOC)
+    ap.add_argument("--skip-tracker-doc", action="store_true")
+    args = ap.parse_args(argv)
+
+    if args.date:
+        y, m, d = (int(x) for x in args.date.split("-"))
+        day = date(y, m, d)
+    else:
+        day = yesterday_wat()
+    date_iso = day.isoformat()
+    weekday = day.strftime("%A")
+    run_dir = args.run_dir or os.path.join(RUNS, date_iso)
+
+    verdicts_file = None
+    verdicts_source = None
+    for name in ("verdicts.json", "early_verdicts.json"):
+        if os.path.exists(os.path.join(run_dir, name)):
+            verdicts_file = name
+            verdicts_source = name
+            break
+    if verdicts_file is None:
+        print(f"Nothing to score for {date_iso} — no board was built "
+              f"(no verdicts.json in {run_dir}).")
+        return 2
+
+    fetch_note = None
+    results_path = os.path.join(run_dir, "results.json")
+    scores_path = os.path.join(run_dir, "scores.json")
+    if args.dry_run:
+        # A dry run never fetches and never re-scores: it reads the files
+        # already on disk and prints what it would write.
+        if not os.path.exists(scores_path):
+            print(f"dry run: no scores.json exists for {date_iso} — "
+                  f"a dry run does not score. Run without --dry-run first.",
+                  file=sys.stderr)
+            return 1
+        if not os.path.exists(results_path):
+            print(f"dry run: no results.json exists for {date_iso}.",
+                  file=sys.stderr)
+            return 1
+    elif not args.no_fetch:
+        rc, _tail = run_cmd(
+            [sys.executable, os.path.join(FILES, "results_fetch.py"),
+             "--run-dir", run_dir, "--date", date_iso],
+            cwd=FILES, timeout=1200, label="results_fetch")
+        if rc != 0:
+            if os.path.exists(results_path):
+                fetch_note = ("the results fetch failed this morning, so the "
+                              "board was scored from the results already on file")
+                print(f"warning: results_fetch failed for {date_iso}; "
+                      f"scoring from the existing results.json", file=sys.stderr)
+            else:
+                print(f"results_fetch failed for {date_iso} and no results.json "
+                      f"exists — nothing scored.", file=sys.stderr)
+                return 1
+    elif not os.path.exists(results_path):
+        print(f"--no-fetch given but no results.json exists for {date_iso} — "
+              f"nothing scored.", file=sys.stderr)
+        return 1
+
+    if not args.dry_run:
+        score_cmd = [sys.executable, os.path.join(FILES, "scoring.py"),
+                     "--run-dir", run_dir, "--write"]
+        sharp_path = os.path.join(run_dir, "sharp_closing.json")
+        if os.path.exists(sharp_path):
+            score_cmd += ["--sharp-provider", "oddspapi", "--pinnacle-confirmed",
+                          "--sharp-history", sharp_path]
+        if verdicts_file != "verdicts.json":
+            score_cmd += ["--verdicts", verdicts_file]
+        rc, _tail = run_cmd(score_cmd, cwd=FILES, timeout=900, label="scoring")
+        if rc != 0:
+            print(f"scoring failed for {date_iso} — nothing written to the tracker.",
+                  file=sys.stderr)
+            return 1
+
+    scores = load_json(scores_path)
+    results_doc = load_json(results_path)
+    if scores is None:
+        print(f"scoring finished but no scores.json exists for {date_iso}.",
+              file=sys.stderr)
+        return 1
+
+    tracker = load_json(args.tracker) or {"description": "", "days": []}
+    prev_entry = None
+    for entry in tracker.get("days") or []:
+        if entry.get("date") == date_iso:
+            prev_entry = entry
+            break
+    day_record = build_day_record(date_iso, run_dir, scores, results_doc,
+                                  fetch_note, prev_entry, verdicts_source)
+    strip = build_postmortem(date_iso, run_dir, scores, results_doc, day_record)
+
+    if args.dry_run:
+        print(plain_summary(date_iso, weekday, strip,
+                            len(tracker.get("days") or []), prev_entry is None,
+                            fetch_note))
+        print("\n[dry run — nothing written]")
+        return 0
+
+    n_days, is_new = upsert_tracker_day(args.tracker, day_record)
+    atomic_write_json(os.path.join(run_dir, f"postmortem_{date_iso}.json"), strip)
+    atomic_write_text(os.path.join(run_dir, f"postmortem_{date_iso}.html"),
+                      strip_html(date_iso, strip, weekday))
+    if not args.skip_tracker_doc:
+        tracker = load_json(args.tracker)
+        doc = tracker_doc_html(tracker, RUNS, strip,
+                               datetime.now(WAT).strftime("%Y-%m-%d %H:%M WAT"))
+        atomic_write_text(args.tracker_doc, doc)
+    print(plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note))
+    print(f"\nTracker: {args.tracker} ({n_days} days). "
+          f"Strip: {run_dir}/postmortem_{date_iso}.html")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

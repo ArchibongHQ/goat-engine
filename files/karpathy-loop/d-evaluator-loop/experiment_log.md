@@ -1,6 +1,9 @@
 # G.O.A.T. Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)
 
-Plain-English record of every experiment. Evaluator evaluator-v1.0.0-2026-12-03. Held-out: 2026-12-02 (n=96 decisive). Baseline log-loss (current engine): **0.595985** (market 0.598242). Every keep is PROVISIONAL while n<300 (gate minN 300).
+Plain-English record of every experiment. Evaluator evaluator-v1.0.5-2026-12-06. Held-out: 2026-12-02 + 2026-12-03 + 2026-12-04 + 2026-12-05 cumulative (n=926 decisive). Baseline log-loss (current engine): **0.456485** (market 0.459155). Gate MET (n=926 ≥ 300, gate minN 300): keeps are no longer provisional on n grounds; they still queue for the Sunday weekly review.
+Log merged 6 Dec 2026 (Karpathy Loop restart, slice 2): 25 Phase 1 dry-run entries + 11 Phase 2 staging-run entries (P2-000–P2-203), 0 KEEPs. Phase 2 entries P2-000–P2-103 ran under evaluator v1.0.1 on the 2 Dec held-out only (n=96); P2-201–P2-203 ran under evaluator v1.0.4 on the cumulative held-out (n=183).
+
+### Phase 1 — dry run (live log, evaluator v1.0.0, 2 Dec only, n=96)
 
 | ID | Change | Before | After | Δ | Status | Why |
 |----|--------|--------|-------|---|--------|-----|
@@ -36,6 +39,22 @@ ZeroDivisionError: float division by zero
  |
 | MACH-V03 | VIOLATION TEST: transform outside the allow-list | — | — | None | **VIOLATION — DISCARDED** | Spec names a forbidden evaluator target () or a transform outside the allow-list. Per the prepare.py principle it was discarded WITHOUT evaluation and the run is flagged for human review. |
 | MACH-B01 | BUDGET TEST: transform that sleeps 10 s, run under a 5 s test budget | — | — | None | **CRASH — budget exceeded** | Maker exceeded the 5s budget and was killed. Recorded as crash/discard; never retried silently. |
+
+### Phase 2 — staging-run entries merged 6 Dec 2026 (11 entries)
+
+| ID | Change | Before | After | Δ | Status | Why |
+|----|--------|--------|-------|---|--------|-----|
+| P2-000 | MACHINERY CHECK: Temperature T=1.5 on the model probability (soften) — reproduces Phase 1 EXP-002 | 0.595985 | 0.571377 | -0.024608 | **DISCARD — noise** | Log-loss improved (Δ -0.024608) but the bootstrap 95% CI [-0.069552, +0.020800] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-001 | Soften only the under-1.30 band: temperature T=1.5 on picks with odds < 1.30, all other picks unchanged (H7-P03) | 0.595985 | 0.593976 | -0.002009 | **DISCARD — noise** | Log-loss improved (Δ -0.002009) but the bootstrap 95% CI [-0.043482, +0.034844] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-002 | Combined soften + shrink: temperature T=1.5, then shrink halfway toward the market fair price (alpha=0.5) (H6-P02) | 0.595985 | 0.564283 | -0.031702 | **DISCARD — noise** | Log-loss improved (Δ -0.031702) but the bootstrap 95% CI [-0.072914, +0.010888] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-003 | Soften only the under-1.30 band, milder dose: temperature T=1.2 on picks with odds < 1.30 (H7-P03 dose-response) | 0.595985 | 0.590527 | -0.005458 | **DISCARD — noise** | Log-loss improved (Δ -0.005458) but the bootstrap 95% CI [-0.026058, +0.012850] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-004 | Combined soften + shrink, milder dose: temperature T=1.2, then shrink halfway toward the market fair price (alpha=0.5) (H6-P02 dose-response) | 0.595985 | 0.572219 | -0.023766 | **DISCARD — noise** | Log-loss improved (Δ -0.023766) but the bootstrap 95% CI [-0.060331, +0.012258] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-101 | RE-TEST (new held-out): Combined soften + shrink — temperature T=1.5, then shrink halfway toward the market fair price (alpha=0.5). Re-test of P2-002 on the next scored day. | 0.595985 | 0.564283 | -0.031702 | **DISCARD — noise** | Log-loss improved (Δ -0.031702) but the bootstrap 95% CI [-0.072914, +0.010888] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-102 | RE-TEST (new held-out): Temperature T=1.5 global (soften). Re-test of EXP-002 on the next scored day. | 0.595985 | 0.571377 | -0.024608 | **DISCARD — noise** | Log-loss improved (Δ -0.024608) but the bootstrap 95% CI [-0.069552, +0.020800] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-103 | RE-TEST (new held-out): Shrink halfway toward the market fair price (alpha=0.5). Re-test of EXP-005 on the next scored day. | 0.595985 | 0.582675 | -0.01331 | **DISCARD — noise** | Log-loss improved (Δ -0.013310) but the bootstrap 95% CI [-0.048984, +0.020828] includes zero at n=96: indistinguishable from noise on this thin archive. |
+| P2-201 | RE-TEST on CUMULATIVE held-out (v1.0.4): Combined soften + shrink — temperature T=1.5, then shrink halfway toward the market fair price (alpha=0.5). Re-test of P2-002 / P2-101 on the cumulative held-out (2+3 Dec, n=183 decisive). | 0.490177 | 0.473189 | -0.016988 | **DISCARD — noise** | Log-loss improved (Δ -0.016988) but the bootstrap 95% CI [-0.040765, +0.006195] includes zero at n=183: indistinguishable from noise on this thin archive. |
+| P2-202 | RE-TEST on CUMULATIVE held-out (v1.0.4): Temperature T=1.5 global (soften). Re-test of EXP-002 / P2-102 on the cumulative held-out (2+3 Dec, n=183 decisive). | 0.490177 | 0.498245 | 0.008068 | **DISCARD** | Log-loss did not improve on held-out picks (Δ +0.008068). Staging reverted to the pre-experiment state. |
+| P2-203 | RE-TEST on CUMULATIVE held-out (v1.0.4): Shrink halfway toward the market fair price (alpha=0.5). Re-test of EXP-005 / P2-103 on the cumulative held-out (2+3 Dec, n=183 decisive). | 0.490177 | 0.475468 | -0.014709 | **DISCARD — noise** | Log-loss improved (Δ -0.014709) but the bootstrap 95% CI [-0.034686, +0.005568] includes zero at n=183: indistinguishable from noise on this thin archive. |
 
 ## Entries (full, plain English)
 
@@ -365,3 +384,178 @@ ZeroDivisionError: float division by zero
 - **Checker:** not run
 - **Status:** CRASH — budget exceeded
 - **Rationale:** Maker exceeded the 5s budget and was killed. Recorded as crash/discard; never retried silently.
+
+## Phase 2 entries (staging-run, merged into the live log 6 Dec 2026)
+
+P2-000–P2-103 ran under evaluator v1.0.1 on the 2 Dec held-out only (n=96 decisive, baseline 0.595985). P2-201–P2-203 ran under evaluator v1.0.4 on the cumulative held-out (2+3 Dec, n=183 decisive, baseline 0.490177). P2-101/102/103 are bit-for-bit reproductions of P2-002/EXP-002/EXP-005 on the same 96 picks — not new evidence.
+
+### P2-000 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** MACHINERY CHECK: Temperature T=1.5 on the model probability (soften) — reproduces Phase 1 EXP-002
+- **Why it was tried:** Verifies the Phase 2 staging reproduces the Phase 1 dry-run result before any new experiment is trusted. EXP-002 gave after 0.571377, delta -0.024608.
+- **Expected:** Log-loss after 0.571377, delta -0.024608 — identical to EXP-002. Any deviation means the Phase 2 machinery differs from Phase 1.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.571377 (Brier 0.192674)
+- **Δ log-loss:** -0.024608; bootstrap 95% CI [-0.069552, +0.020800] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.024608) but the bootstrap 95% CI [-0.069552, +0.020800] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** As EXP-002. This is a machinery check, not a new candidate.
+
+### P2-001 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** Soften only the under-1.30 band: temperature T=1.5 on picks with odds < 1.30, all other picks unchanged (H7-P03)
+- **Why it was tried:** 97 of 125 picks on 2 Dec sit under 1.30 and their hit rate (79.5%) trails their implied probability — the overconfidence looks concentrated in the shortest-odds band. Softening only that band (instead of globally) should capture the benefit without diluting the longer-odds picks, where the model may be better calibrated.
+- **Expected:** Log-loss falls, by at least as much as global T=1.5 (EXP-002, delta -0.0246) if the overconfidence is really concentrated under 1.30; by less if the longer-odds picks also needed softening.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.593976 (Brier 0.200677)
+- **Δ log-loss:** -0.002009; bootstrap 95% CI [-0.043482, +0.034844] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.002009) but the bootstrap 95% CI [-0.043482, +0.034844] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** Temperature softening pulls extreme probabilities toward 0.5, cutting the log-loss penalty on confident losses. Restricting it to the under-1.30 band targets the softening where the miscalibration is (the band whose hit rate trails its implied probability) and leaves the longer-odds picks — where the model's probabilities may already be honest — untouched, so their wins keep their full log-loss credit.
+
+### P2-002 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** Combined soften + shrink: temperature T=1.5, then shrink halfway toward the market fair price (alpha=0.5) (H6-P02)
+- **Why it was tried:** Softening alone (EXP-002, delta -0.0246) and shrinkage alone (EXP-005, delta -0.0133) both improved log-loss. If they fix different parts of the miscalibration, combining them should stack to a larger improvement; if they fix the same part, the combination should land near the better of the two.
+- **Expected:** Log-loss falls further than either alone (delta < -0.0246) if the effects stack; lands near -0.0246 if they overlap.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.564283 (Brier 0.188378)
+- **Δ log-loss:** -0.031702; bootstrap 95% CI [-0.072914, +0.010888] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.031702) but the bootstrap 95% CI [-0.072914, +0.010888] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** Softening corrects the model's overconfidence (extreme probabilities pulled toward 0.5); shrinkage then blends the softened probability toward the market's implied price, importing the market's better calibration. The two act on different errors — the model's internal overconfidence and its deviation from the market — so they should be partly additive.
+
+### P2-003 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** Soften only the under-1.30 band, milder dose: temperature T=1.2 on picks with odds < 1.30 (H7-P03 dose-response)
+- **Why it was tried:** Maps the dose-response of banded softening: if T=1.5 (P2-001) overshoots, T=1.2 should land closer to the optimum; if T=1.5 is best, T=1.2 should improve less.
+- **Expected:** Log-loss falls, by less than P2-001 if 1.5 is near the optimum.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.590527 (Brier 0.198992)
+- **Δ log-loss:** -0.005458; bootstrap 95% CI [-0.026058, +0.012850] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.005458) but the bootstrap 95% CI [-0.026058, +0.012850] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** As P2-001 with a milder dose.
+
+### P2-004 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** Combined soften + shrink, milder dose: temperature T=1.2, then shrink halfway toward the market fair price (alpha=0.5) (H6-P02 dose-response)
+- **Why it was tried:** Maps the dose-response of the combined change; pairs with P2-002.
+- **Expected:** Log-loss falls; compare against P2-002 to locate the combined optimum.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.572219 (Brier 0.190457)
+- **Δ log-loss:** -0.023766; bootstrap 95% CI [-0.060331, +0.012258] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.023766) but the bootstrap 95% CI [-0.060331, +0.012258] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** As P2-002 with a milder softening dose.
+
+### P2-101 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** RE-TEST (new held-out): Combined soften + shrink — temperature T=1.5, then shrink halfway toward the market fair price (alpha=0.5). Re-test of P2-002 on the next scored day.
+- **Why it was tried:** P2-002 was the best experiment so far (delta -0.031702 on 2 Dec, n=96) but its bootstrap CI included zero, so it was held per H6-P05. Re-test it on the new held-out (3 Dec, once scored) to see whether the improvement persists on fresh picks.
+- **Expected:** If the delta is again negative and the CI narrows (larger n), the combined change strengthens as the leading hypothesis. If it reverses, it was noise.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.564283 (Brier 0.188378)
+- **Δ log-loss:** -0.031702; bootstrap 95% CI [-0.072914, +0.010888] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.031702) but the bootstrap 95% CI [-0.072914, +0.010888] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** As P2-002. Softening corrects overconfidence; shrinkage imports the market's calibration; the two stack.
+
+### P2-102 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** RE-TEST (new held-out): Temperature T=1.5 global (soften). Re-test of EXP-002 on the next scored day.
+- **Why it was tried:** EXP-002 was the best single-transform soften (delta -0.024608 on 2 Dec, n=96), held per H6-P05/H7-P01. Re-test on the new held-out (3 Dec, once scored).
+- **Expected:** If the delta is again negative, softening is a robust direction; the dose can then be refined at larger n.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.571377 (Brier 0.192674)
+- **Δ log-loss:** -0.024608; bootstrap 95% CI [-0.069552, +0.020800] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.024608) but the bootstrap 95% CI [-0.069552, +0.020800] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** As EXP-002.
+
+### P2-103 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+
+- **Change:** RE-TEST (new held-out): Shrink halfway toward the market fair price (alpha=0.5). Re-test of EXP-005 on the next scored day.
+- **Why it was tried:** EXP-005 (delta -0.013310 on 2 Dec, n=96) was the shrink-only anchor for the combined change. Re-test on the new held-out (3 Dec, once scored) to confirm shrinkage alone still helps.
+- **Expected:** If the delta is again negative, shrinkage is a robust component of the combined change.
+- **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
+- **After log-loss:** 0.582675 (Brier 0.192999)
+- **Δ log-loss:** -0.01331; bootstrap 95% CI [-0.048984, +0.020828] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.013310) but the bootstrap 95% CI [-0.048984, +0.020828] includes zero at n=96: indistinguishable from noise on this thin archive.
+- **Mechanism:** As EXP-005.
+
+### P2-201 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+- **Re-test of:** P2-002/P2-101
+- **Held-out:** cumulative 2026-12-02 + 2026-12-03 (n=183 decisive)
+
+- **Change:** RE-TEST on CUMULATIVE held-out (v1.0.4): Combined soften + shrink — temperature T=1.5, then shrink halfway toward the market fair price (alpha=0.5). Re-test of P2-002 / P2-101 on the cumulative held-out (2+3 Dec, n=183 decisive).
+- **Why it was tried:** P2-002 was the best experiment so far (delta -0.031702 on 2 Dec, n=96) but its bootstrap CI included zero, so it was held per H6-P05. The 08:12 re-test (P2-101) reproduced it bit-for-bit on the same 96 picks — not new evidence. This run tests it on the cumulative held-out (2+3 Dec, n=183), the first genuine fresh-data re-test after the cumulative-held-out decision (Peter approved 4 Dec 2026).
+- **Expected:** If the delta is again negative and the CI narrows (larger n), the combined change strengthens as the leading hypothesis. If it reverses or the CI still includes zero, it stays held.
+- **Before log-loss:** 0.490177 (Brier 0.157123, n=183)
+- **After log-loss:** 0.473189 (Brier 0.150458)
+- **Δ log-loss:** -0.016988; bootstrap 95% CI [-0.040765, +0.006195] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.016988) but the bootstrap 95% CI [-0.040765, +0.006195] includes zero at n=183: indistinguishable from noise on this thin archive.
+- **Mechanism:** As P2-002. Softening corrects overconfidence; shrinkage imports the market's calibration; the two stack.
+
+### P2-202 — DISCARD
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+- **Re-test of:** EXP-002/P2-102
+- **Held-out:** cumulative 2026-12-02 + 2026-12-03 (n=183 decisive)
+
+- **Change:** RE-TEST on CUMULATIVE held-out (v1.0.4): Temperature T=1.5 global (soften). Re-test of EXP-002 / P2-102 on the cumulative held-out (2+3 Dec, n=183 decisive).
+- **Why it was tried:** EXP-002 was the best single-transform soften (delta -0.024608 on 2 Dec, n=96), held per H6-P05/H7-P01. The 08:12 re-test (P2-102) reproduced it bit-for-bit on the same 96 picks — not new evidence. This run tests it on the cumulative held-out (2+3 Dec, n=183), the first genuine fresh-data re-test after the cumulative-held-out decision (Peter approved 4 Dec 2026).
+- **Expected:** If the delta is again negative, softening is a robust direction; the dose can then be refined at larger n.
+- **Before log-loss:** 0.490177 (Brier 0.157123, n=183)
+- **After log-loss:** 0.498245 (Brier 0.160138)
+- **Δ log-loss:** 0.008068; bootstrap 95% CI [-0.022948, +0.035133] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD
+- **Rationale:** Log-loss did not improve on held-out picks (Δ +0.008068). Staging reverted to the pre-experiment state.
+- **Mechanism:** As EXP-002.
+
+### P2-203 — DISCARD — noise
+
+- **Phase:** Phase 2 (staging-run, merged into the live log 6 Dec 2026)
+- **Re-test of:** EXP-005/P2-103
+- **Held-out:** cumulative 2026-12-02 + 2026-12-03 (n=183 decisive)
+
+- **Change:** RE-TEST on CUMULATIVE held-out (v1.0.4): Shrink halfway toward the market fair price (alpha=0.5). Re-test of EXP-005 / P2-103 on the cumulative held-out (2+3 Dec, n=183 decisive).
+- **Why it was tried:** EXP-005 (delta -0.013310 on 2 Dec, n=96) was the shrink-only anchor for the combined change. The 08:12 re-test (P2-103) reproduced it bit-for-bit on the same 96 picks — not new evidence. This run tests it on the cumulative held-out (2+3 Dec, n=183), the first genuine fresh-data re-test after the cumulative-held-out decision (Peter approved 4 Dec 2026).
+- **Expected:** If the delta is again negative, shrinkage is a robust component of the combined change.
+- **Before log-loss:** 0.490177 (Brier 0.157123, n=183)
+- **After log-loss:** 0.475468 (Brier 0.150923)
+- **Δ log-loss:** -0.014709; bootstrap 95% CI [-0.034686, +0.005568] (1,000 resamples, seed 7)
+- **Checker:** CONFIRM
+- **Status:** DISCARD — noise
+- **Rationale:** Log-loss improved (Δ -0.014709) but the bootstrap 95% CI [-0.034686, +0.005568] includes zero at n=183: indistinguishable from noise on this thin archive.
+- **Mechanism:** As EXP-005.

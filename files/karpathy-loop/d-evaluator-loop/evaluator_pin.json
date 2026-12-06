@@ -1,257 +1,435 @@
 {
- "evaluator_version": "evaluator-v1.0.4-2026-12-04",
- "pinned": "2026-12-04 WAT by the cumulative-held-out landing \u2014 re-issued against the LANDED files (live DB + live evaluator.py); evaluator v1.0.3 \u2192 v1.0.4",
- "db_path": "~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db",
- "db_status": "SEEDED by Slice C (schema v1) \u2014 evaluator reads ONLY the DB; 3 Dec grades landed (pick_grades 259 \u2192 384)",
+ "checker_py": {
+  "bytes": 2899,
+  "note": "Advanced in this landing (coordinator, 6 Dec 2026): assert_heldout_decisive(held, 183) -> 926 + comment updated (96+87+199+544, v1.0.5). Same line the v1.0.4 re-pin changed; expected-value advance only, no guardrail change. Verified by a full staging run_experiment.py run (P2-201-R926): checker CONFIRM on n=926. The v1.0.4 pin's 'NOT advanced' flag was superseded at landing; this entry corrects it.",
+  "path": "d-evaluator-loop/checker.py",
+  "sha256": "e9b12c689b05fc0d21d8f3c26a0c0f966f2f1cee04a55057020f5a2eaac3cede"
+ },
  "components": {
-  "oracle_panel.py": {
-   "sha256": "1abaeced5a6817131b2b293cb7e606cd5fc89491c919899487d6f32fc3a79e30",
-   "bytes": 22409
-  },
-  "panel.py": {
-   "sha256": "c6d181230ca5fd84b6ad74e921806bff25c0ec494489c911e0a2e1b4ad0435e9",
-   "bytes": 21664
-  },
-  "calibration_gate.py": {
-   "sha256": "26074b228e6bf6e40b3409f518b798f0ca796a4c2c185a32ebeff022e09f99c3",
-   "bytes": 18697
+  "backtest_harness.py": {
+   "bytes": 15823,
+   "sha256": "de3332f77beda24503330c17e119da31959ec1bf417e91b96553e9fbc2efab4e"
   },
   "calibration_diagnostics.py": {
-   "sha256": "6e258dccd41fd95465ef5ffeb9701169791b59c61590ef6480861a3f5e9d38bb",
-   "bytes": 24732
+   "bytes": 24732,
+   "sha256": "6e258dccd41fd95465ef5ffeb9701169791b59c61590ef6480861a3f5e9d38bb"
   },
-  "clv.py": {
-   "sha256": "14fc3023bd4c983d5e8749c9d769caf4a56c4ab6517164b31ff8c9a9dc73054e",
-   "bytes": 30028
+  "calibration_gate.py": {
+   "bytes": 18697,
+   "sha256": "26074b228e6bf6e40b3409f518b798f0ca796a4c2c185a32ebeff022e09f99c3"
   },
   "closing_odds.py": {
-   "sha256": "002b51388de9b3358fcbd4fe34cb9f6a32a840f5ec6bcdde6e242f2de71d8132",
-   "bytes": 18954
+   "bytes": 38122,
+   "sha256": "0ba849fca5a63c8061b20a00bfa5a838b3efcf9278927d98a14d07b1048528a2"
   },
-  "backtest_harness.py": {
-   "sha256": "de3332f77beda24503330c17e119da31959ec1bf417e91b96553e9fbc2efab4e",
-   "bytes": 15823
-  },
-  "scoring.py": {
-   "sha256": "ea064a91ad9c91910961e02066be14ea1f63ca7bea6cbc7b52e39968fe248cf8",
-   "bytes": 33573
-  },
-  "goat_scoring.py": {
-   "sha256": "cf51bb2e3a00e1f9f0dc2b441050a4c0e627fce4883796b43dfb31431d897e9c",
-   "bytes": 25894
-  },
-  "goal_verifier.py": {
-   "sha256": "535bd3bec9aa30f1d131cbb02bc81afb6cab95415cfb5c4c586ecda8a532a41a",
-   "bytes": 95278
-  },
-  "learning_health_check.py": {
-   "sha256": "1cf269ef76450aa2e898c1e041e1889576f4f3e7b890f21540aa1d87702444f0",
-   "bytes": 16301
-  },
-  "goal_verifier_evidence.py": {
-   "sha256": "11dda8c83e83c8cb9f02ca37d07ecebc7ebee315e37b01e656685494428cb372",
-   "bytes": 122968
+  "clv.py": {
+   "bytes": 30686,
+   "sha256": "14a4d0d8581fad259c548b27ba6b1ea67f2c88bc31022dcd77e31dd3277766e8"
   },
   "context_completeness.py": {
-   "sha256": "6a5fe70e4c0ed2c3178d067da93e4897286d162146fdcdfb106dbe403c3a1b5d",
-   "bytes": 7903
+   "bytes": 7903,
+   "sha256": "6a5fe70e4c0ed2c3178d067da93e4897286d162146fdcdfb106dbe403c3a1b5d"
+  },
+  "goal_verifier.py": {
+   "bytes": 95278,
+   "sha256": "535bd3bec9aa30f1d131cbb02bc81afb6cab95415cfb5c4c586ecda8a532a41a"
+  },
+  "goal_verifier_evidence.py": {
+   "bytes": 146531,
+   "sha256": "751b2f6ba31b99e11eb17cf33c85a78fd20c52f4f30aef715be3a87f9c749667"
+  },
+  "goat_scoring.py": {
+   "bytes": 50548,
+   "sha256": "5cd139c1609494c8f7ec37fe77697e6ac93974e2fdfdfcb3e6a005a2c1ed6882"
+  },
+  "learning_health_check.py": {
+   "bytes": 16301,
+   "sha256": "1cf269ef76450aa2e898c1e041e1889576f4f3e7b890f21540aa1d87702444f0"
+  },
+  "oracle_panel.py": {
+   "bytes": 22409,
+   "sha256": "1abaeced5a6817131b2b293cb7e606cd5fc89491c919899487d6f32fc3a79e30"
+  },
+  "panel.py": {
+   "bytes": 21664,
+   "sha256": "c6d181230ca5fd84b6ad74e921806bff25c0ec494489c911e0a2e1b4ad0435e9"
+  },
+  "scoring.py": {
+   "bytes": 42344,
+   "sha256": "181f65bac3b566c5178370b84fef273c727359b2ed7a0ae8d7eca863bf3207bd"
   }
  },
- "golden_master": "E7 harness + frozen golden master (1 Dec corrected board, 124 verdicts, status KNOWN_FAILING) \u2014 pointer only, see plan \u00a78.6 golden_master table",
- "test_suite": "Ran 2518 tests in 833.141s (single serialised run by Slice D, 3 Dec 2026, log full_suite_run1.log): FAILED (errors=1, skipped=3), exit 1. The 1 error is test_ne13_family_scores setUpModule (golden_check: instrumented analyse_batch4 changed verdict output \u2014 instrumentation not neutral). Pre-existing: Slice D touched no live file (verified by mtime scan) and never imported analyse_batch4.py; flagged for the coordinator/owner, not re-run (suite runs once only).",
+ "db_bytes": 957227008,
+ "db_bytes_live_verified": 960753664,
+ "db_note": "DB hashed 2026-12-06 10:15:56\u201310:16:02 UTC (11:15:56\u201311:16:02 WAT), sha 898ce244\u2026, 957,227,008 B; counts re-verified at the same time (pick_grades 1227, verdicts 1551, fixtures 168186, results 168121, offered_odds 1055982, slips 118, slip_legs 959, closing_prices 78373, external_matches 318554, calibration_daily 5, gate_decisions 1, golden_master 2) and unchanged since slice 1's live load. The DB is live (loader refresh every 6 h): the coordinator must re-verify sha + counts at landing \u2014 if the loader has run since, re-hash and re-count before landing.",
+ "db_path": "~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db",
+ "db_reconciliation": "Cumulative baseline reproduces from the DB and from the regenerated snapshot (v1.2.0, 1198 picks) exactly: held-out 2+3+4+5 Dec, n=926 decisive (755 W / 171 L), log-loss model 0.456485 / market 0.459155, Brier model 0.143100 / market 0.142972, hit rate 0.815335. The 2+3 Dec portion alone reproduces the v1.0.4 baseline exactly (0.490177/0.478724, n=183); 2 Dec alone reproduces v1.0.3 exactly (0.595985/0.598242, n=96); 3 Dec alone matches calibration_tracker.json (0.373423/0.346841, n=87); 4 Dec alone matches calibration_daily (0.470650/0.477046, n=199); 5 Dec alone matches calibration_daily (0.439970/0.446028, n=544). Pick counts: DB 1227 picks (1 Dec v1_raw 134 + 2 Dec main 125 + 3 Dec main 125 + 4 Dec main 228 + 5 Dec main 615) vs snapshot 1198 (129 + 124 + 124 + 220 + 601 is_pick rows) \u2014 the 29-row difference is no_result rows only (5 + 1 + 1 + 8 + 14), which outcomes.jsonl does not carry as is_pick; decisive counts match exactly per day.",
+ "db_sha256": "898ce244d3553d891296c79833a79a46d96433d2476e087fafa2d1645c0ade55",
+ "db_sha256_live_verified": "979e11de3e9bd36abcd5fd882d63f54fe9148dd01e7c912882385d8cc8ea00e0",
+ "db_status": "Slice 1 of the restart loaded 4 + 5 Dec (pick_grades 384 \u2192 1227) \u2014 evaluator reads ONLY the DB; 4 Dec grades landed (384 \u2192 612), 5 Dec grades landed (612 \u2192 1227)",
+ "evaluator_py": {
+  "bytes": 19197,
+  "note": "v1.0.4 \u2192 v1.0.5: heldout_split still cumulative (all scored days from 2026-12-02 onward); _load_from_db reads the delivered board per day (1 Dec v1_raw + every later day's 'main'); H5 assertions updated to n_picks 1227 / heldout_date 2026-12-05. No scoring arithmetic, gate, bootstrap, or seed change. Review fix 6 Dec 2026 (post-landing): +heldout_content_digest and load_picks pin warnings (additive; no scoring arithmetic, gate, bootstrap, or seed change; version stays v1.0.5).",
+  "path": "d-evaluator-loop/evaluator.py",
+  "sha256": "d0709dd20ac879ca008f43dd554da2a7815c8abeb07e44b8166cfb1f058793ac"
+ },
+ "evaluator_version": "evaluator-v1.0.5-2026-12-06",
  "gate": {
-  "min_n_decisive": 300,
   "bootstrap_resamples": 1000,
   "bootstrap_seed": 7,
+  "min_n_decisive": 300,
   "primary_metric": "log_loss",
   "secondary_metric": "brier"
  },
- "db_sha256": "032ffc833f08c54e258187583f06d07ec666af07f42ab85581bc5458cf9ddfab",
- "db_bytes": 608350208,
- "db_reconciliation": "Cumulative baseline reproduces from the DB and from the regenerated snapshot (v1.1.0, 377 picks) exactly: held-out 2+3 Dec, n=183 decisive (144 W / 39 L), log-loss model 0.490177 / market 0.478724, Brier model 0.157123 / market 0.151155, hit rate 0.786885. The 2 Dec portion alone reproduces the v1.0.3 baseline exactly (0.595985/0.598242, n=96) and the 3 Dec portion alone matches calibration_tracker.json (0.373423/0.346841, n=87). Pick counts: DB 384 picks (1 Dec v1_raw 134 + 2 Dec main 125 + 3 Dec main 125) vs snapshot 377 (129 + 124 + 124 is_pick rows) \u2014 the difference is non-decisive rows only (the known 1-row-per-day outcomes.jsonl gap); decisive counts match exactly.",
- "retrospective_halves_fork": "DB carries grade_retrospective for the not_gradeable halves picks (26 on 2 Dec: 23 W / 3 L; 11 on 3 Dec: 11 W). Pinned baseline uses DELIVERED grades only (n=183); retrospective-inclusive sensitivity (n=220, log-loss 0.463033 vs market 0.454380) is reported separately and is NOT the baseline until a human rules on the held-out-set definition.",
- "db_note": "The DB kept loading while the Loop worked: the hash moved (12560b6e at the 3 Dec landing \u2192 032ffc83 now) as 3 Dec pick_grades (125 rows, morning board), calibration_daily (3 rows) and the backfill (fixtures 162,258 / results 162,248) landed. pick_grades is 384 rows (134 + 125 + 125); the scored-picks baseline is the cumulative 2+3 Dec set. The DB calibration_daily row for 3 Dec independently confirms the new baseline's 3 Dec portion (logloss 0.373423/0.346841, brier 0.1099/0.100903, n=87).",
+ "golden_master": "E7 harness + frozen golden master (1 Dec corrected board, 124 verdicts, status KNOWN_FAILING) \u2014 pointer only, see plan \u00a78.6 golden_master table",
+ "heldout_content_digest": "9b0f5d305ca493741edefe0caa66bfb8b7b84c74a2e1407e38b171fa11005d43",
+ "heldout_content_digest_note": "SHA-256 over the decisive held-out rows' scoring-relevant fields (date, eventId, family, odds, p_raw, outcome), sorted \u2014 see evaluator.heldout_content_digest(). Computed 6 Dec 2026 from the live DB and from scored_picks_snapshot.json v1.2.0: IDENTICAL both ways. market_type is excluded (DB 'Goal Bounds' vs snapshot 'goal_bounds_1-5+' spell the same pick differently; scoring depends only on p_raw, fair=1/odds and outcome). Recomputed at every load_picks and warned on mismatch (warn-only); recorded in every experiment log entry from the review fix onward.",
+ "landing_2026-12-03": {
+  "baseline_reproduction": "LANDED evaluator vs LANDED DB, 3 Dec ~23:49 WAT: log-loss model 0.595985 / market 0.598242, n=96 decisive (68 W / 28 L), Brier model 0.199919 / market 0.196696, hit rate 0.708333 \u2014 EXACT match to the pinned baseline. Sensitivity (retrospective halves): n=122, log-loss 0.549988 / 0.553508.",
+  "components_reverified": "all 13 re-hashed against live files/ at landing \u2014 NONE moved since the v1.0.3 staging pin (H5 + verifier landing). context_completeness.py resolves to the live d-evaluator-loop/ copy.",
+  "db_bytes": 574742528,
+  "db_counts": {
+   "calibration_daily": 2,
+   "closing_prices": 701,
+   "external_matches": 318554,
+   "external_prices": 0,
+   "fixtures": 116101,
+   "gate_decisions": 1,
+   "golden_master": 1,
+   "offered_odds": 399163,
+   "pick_grades": 259,
+   "results": 115966,
+   "slip_legs": 625,
+   "slips": 96,
+   "verdicts": 586
+  },
+  "db_integrity": "PRAGMA integrity_check = ok (landed copy)",
+  "db_sha256": "12560b6e0e670fff5a0c7d93267afc76ebac2c60469ddd5ebb5ee6aa7e19c349",
+  "evaluator_version": "evaluator-v1.0.3-2026-12-03 (unchanged by this landing; no version bump \u2014 H5 already bumped it in staging)",
+  "from": "staging ~/workspace/scratch/karpathy-loop-phase1-2026-12-03/",
+  "gate": "unchanged (min_n_decisive 300, bootstrap 1000, seed 7)",
+  "to": "live ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/"
+ },
+ "landing_2026-12-04": {
+  "baseline_reproduction": "LANDED evaluator vs LANDED DB, 4 Dec 2026: log-loss model 0.490177 / market 0.478724, n=183 decisive (144 W / 39 L), Brier model 0.157123 / market 0.151155, hit rate 0.786885 \u2014 EXACT match to the pinned cumulative baseline. Sensitivity (retrospective halves): n=220, log-loss 0.463033 / 0.454380. 2 Dec portion alone reproduces v1.0.3 exactly (0.595985/0.598242, n=96); 3 Dec portion alone matches calibration_tracker.json (0.373423/0.346841, n=87); snapshot fallback reproduces the DB baseline exactly. H5 tests 10/10, decide tests 5/5, py_compile clean \u2014 all run against the LANDED files.",
+  "components_reverified": "all 13 re-hashed against live files/ at landing \u2014 NONE moved since the v1.0.3 pin",
+  "db_bytes": 608350208,
+  "db_counts": {
+   "calibration_daily": 3,
+   "closing_prices": 701,
+   "external_matches": 318554,
+   "fixtures": 162258,
+   "gate_decisions": 1,
+   "golden_master": 1,
+   "offered_odds": 381618,
+   "pick_grades": 384,
+   "results": 162248,
+   "slip_legs": 625,
+   "slips": 96,
+   "verdicts": 586
+  },
+  "db_integrity": "PRAGMA integrity_check = ok (live DB, read-only)",
+  "db_sha256": "032ffc833f08c54e258187583f06d07ec666af07f42ab85581bc5458cf9ddfab",
+  "evaluator_version": "evaluator-v1.0.4-2026-12-04",
+  "from": "staging ~/workspace/scratch/karpathy-loop-cumulative-heldout-2026-12-04/",
+  "gate": "unchanged (min_n_decisive 300, bootstrap 1000, seed 7)",
+  "to": "live ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/"
+ },
+ "landing_2026-12-06": {
+  "db_drift_after_landing": "Live DB hash has since moved: 979e11de3e9bd36abcd5fd882d63f54fe9148dd01e7c912882385d8cc8ea00e0, 960,753,664 B, mtime 2026-12-06 11:41:37 WAT. Cause: the scheduled 6-hourly loader refresh (11:32 WAT run, goat-history-loader-refresh) re-loaded the same scored days (DELETE + re-INSERT rewrites pages at identical counts). Every table count is identical to the pin and the v1.0.5 baseline re-verified EXACTLY from the drifted DB (log-loss 0.456485/0.459155, n=926, 755W/171L, Brier 0.143100/0.142972) \u2014 the drift touched non-scored content only. The original db_sha256 below is kept as 'baseline-computed-on'; db_sha256_live_verified records the drifted hash. Lesson (red-team HIGH): a whole-file hash cannot pin scored content on a live DB \u2014 heldout_content_digest (below) is the content pin from now on.",
+  "from": "staging ~/workspace/scratch/karpathy-loop-restart-2026-12-06/slice-3-repin/harness/",
+  "status": "COMPLETED 6 Dec 2026 ~11:2x WAT (coordinator): all 3 landings applied (L1 logs+transforms, L2 re-pin v1.0.5 + coordinator follow-ups, L3 run_trigger.py); post-landing suite GREEN (Ran 2799 tests, OK skipped=4, 717s); live evaluator loads 1227 picks, log-loss 0.456485/0.459155 MATCHES baseline.json exactly; all 7 pin hashes MATCH the landed files; DB re-hash + re-count identical to the pin at landing (sha 898ce244..., 957,227,008 B, counts identical).",
+  "to": "live ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/d-evaluator-loop/"
+ },
+ "pinned": "2026-12-06 WAT by the Karpathy Loop restart re-pin (slice 3) \u2014 executing program.md \u00a71.4: re-pin at the Sunday weekly review; evaluator v1.0.4 \u2192 v1.0.5",
  "repin_2026-12-03": {
-  "from_version": "evaluator-v1.0.0-2026-12-03",
-  "to_version": "evaluator-v1.0.1-2026-12-03",
-  "reason": "Fix 2 (AH audit push-accounting): goal_verifier_evidence.py recompute_ah now returns p_cover instead of the outright (p_cover - 0.5*p_push). Verifier component inside the frozen evaluator surface (run_experiment.py guard matches 'goal_verifier'); Peter approved landing all three AH fixes 3 Dec 2026 ~12:26 WAT.",
+  "also_changed_outside_this_landing": {
+   "baseline_impact": "none: evaluator.py imports only stdlib + sqlite3 and reads the DB read-only; CLV is baseline-only (evaluator.py:148); pick_grades still 259 rows / 226 graded",
+   "by": "another hand \u2014 NOT this landing (this landing never touched closing_odds.py); no pre-change copy exists to diff against",
+   "file": "closing_odds.py",
+   "new_bytes": 18954,
+   "new_sha256": "002b51388de9b3358fcbd4fe34cb9f6a32a840f5ec6bcdde6e242f2de71d8132",
+   "old_bytes": 17754,
+   "old_sha256": "e4a7b6312fafafdd7b9b8265be4fad7983e4d216502c0ca0e16c2c8251f004e8",
+   "what": "bizCode gate added to fetch_event: rejects bizCode != 10000 (e.g. 19411 rate-limit) payloads instead of returning them as event data.",
+   "when": "2026-12-03 15:08 UTC / 16:08 WAT (file mtime), during this landing's suite re-run"
+  },
   "changed_component": {
+   "bytes": 86676,
    "file": "goal_verifier_evidence.py",
    "previously": "UNLISTED in v1.0.0 pin (only the driver goal_verifier.py was hashed)",
-   "sha256": "b1212703b2129ab6f49f94c0c6a462cb8566b6a10c18937b2a058bed79396239",
-   "bytes": 86676
+   "sha256": "b1212703b2129ab6f49f94c0c6a462cb8566b6a10c18937b2a058bed79396239"
   },
-  "also_changed_outside_this_landing": {
-   "file": "closing_odds.py",
-   "old_sha256": "e4a7b6312fafafdd7b9b8265be4fad7983e4d216502c0ca0e16c2c8251f004e8",
-   "old_bytes": 17754,
-   "new_sha256": "002b51388de9b3358fcbd4fe34cb9f6a32a840f5ec6bcdde6e242f2de71d8132",
-   "new_bytes": 18954,
-   "what": "bizCode gate added to fetch_event: rejects bizCode != 10000 (e.g. 19411 rate-limit) payloads instead of returning them as event data.",
-   "when": "2026-12-03 15:08 UTC / 16:08 WAT (file mtime), during this landing's suite re-run",
-   "by": "another hand \u2014 NOT this landing (this landing never touched closing_odds.py); no pre-change copy exists to diff against",
-   "baseline_impact": "none: evaluator.py imports only stdlib + sqlite3 and reads the DB read-only; CLV is baseline-only (evaluator.py:148); pick_grades still 259 rows / 226 graded"
-  },
-  "unchanged": "The other 10 v1.0.0 components re-hashed and identical; no scoring arithmetic, gate parameter, or DB baseline change. pick_grades still 259 rows / 226 graded (verified read-only); pinned baseline log-loss 0.595985 / n=96 stands.",
+  "from_version": "evaluator-v1.0.0-2026-12-03",
   "full_suite_after_landing": "Ran 2552 tests, OK (exit 0)",
-  "suite_log": "/home/hatch/workspace/scratch/ah-fix-landing-2026-12-03/full_suite2.log"
+  "reason": "Fix 2 (AH audit push-accounting): goal_verifier_evidence.py recompute_ah now returns p_cover instead of the outright (p_cover - 0.5*p_push). Verifier component inside the frozen evaluator surface (run_experiment.py guard matches 'goal_verifier'); Peter approved landing all three AH fixes 3 Dec 2026 ~12:26 WAT.",
+  "suite_log": "/home/hatch/workspace/scratch/ah-fix-landing-2026-12-03/full_suite2.log",
+  "to_version": "evaluator-v1.0.1-2026-12-03",
+  "unchanged": "The other 10 v1.0.0 components re-hashed and identical; no scoring arithmetic, gate parameter, or DB baseline change. pick_grades still 259 rows / 226 graded (verified read-only); pinned baseline log-loss 0.595985 / n=96 stands."
  },
  "repin_2026-12-03_v2": {
-  "from_version": "evaluator-v1.0.1-2026-12-03",
-  "to_version": "evaluator-v1.0.2-2026-12-03",
-  "reason": "Adversarial review (Gstack /review): the v1.0.1 pin's goal_verifier_evidence.py docstring overclaimed that the Fix 2 comparator 'only ever reduces deltas ... and cannot flip a currently-SUPPORTED leg'. True only when the claimed raw is the engine's p_cover; a claimed value below the outright (impossible from the engine, possible only from inconsistent input) would see its delta grow. Docstring corrected to the conditional claim. Docstring-only change.",
   "changed_component": {
+   "bytes": 86902,
    "file": "goal_verifier_evidence.py",
-   "old_sha256": "b1212703b2129ab6f49f94c0c6a462cb8566b6a10c18937b2a058bed79396239",
    "old_bytes": 86676,
-   "sha256": "7fcb3ac3f9934aba254a399e2fec1a8318ff99b0bcac9a4dc7ceb2297e8a6d55",
-   "bytes": 86902
+   "old_sha256": "b1212703b2129ab6f49f94c0c6a462cb8566b6a10c18937b2a058bed79396239",
+   "sha256": "7fcb3ac3f9934aba254a399e2fec1a8318ff99b0bcac9a4dc7ceb2297e8a6d55"
   },
-  "unchanged": "The other 11 v1.0.1 components re-hashed and identical; no behavior, scoring arithmetic, gate parameter, or DB baseline change. pick_grades still 259 rows / 226 graded; pinned baseline log-loss 0.595985 / n=96 stands.",
+  "from_version": "evaluator-v1.0.1-2026-12-03",
   "full_suite_after_landing": "Ran 2552 tests, OK (exit 0)",
-  "suite_log": "/home/hatch/workspace/scratch/ah-fix-landing-2026-12-03/full_suite3.log"
+  "reason": "Adversarial review (Gstack /review): the v1.0.1 pin's goal_verifier_evidence.py docstring overclaimed that the Fix 2 comparator 'only ever reduces deltas ... and cannot flip a currently-SUPPORTED leg'. True only when the claimed raw is the engine's p_cover; a claimed value below the outright (impossible from the engine, possible only from inconsistent input) would see its delta grow. Docstring corrected to the conditional claim. Docstring-only change.",
+  "suite_log": "/home/hatch/workspace/scratch/ah-fix-landing-2026-12-03/full_suite3.log",
+  "to_version": "evaluator-v1.0.2-2026-12-03",
+  "unchanged": "The other 11 v1.0.1 components re-hashed and identical; no behavior, scoring arithmetic, gate parameter, or DB baseline change. pick_grades still 259 rows / 226 graded; pinned baseline log-loss 0.595985 / n=96 stands."
  },
  "repin_2026-12-03_v3": {
-  "from_version": "evaluator-v1.0.2-2026-12-03",
-  "to_version": "evaluator-v1.0.3-2026-12-03",
-  "reason": "H5 wiring (context_completeness.py added as the 13th component; evaluator.py load_picks + checker.py held-out decisive checks) + audit verifier patch (5 fixes: B-Fix A, D-F2, D-F3, A-F9, C-Fix 2) + F4 verifier corner-recompute fix (venue shift CORNER_HOME_ADVANTAGE 0.95 + total-corners branch). Peter approved the audit fixes and H5; the F4 gap was flagged by the corners landing.",
   "changed_components": {
    "context_completeness.py": {
+    "bytes": 7903,
     "previously": "UNLISTED in v1.0.2 pin",
-    "sha256": "6a5fe70e4c0ed2c3178d067da93e4897286d162146fdcdfb106dbe403c3a1b5d",
-    "bytes": 7903
+    "sha256": "6a5fe70e4c0ed2c3178d067da93e4897286d162146fdcdfb106dbe403c3a1b5d"
    },
    "goal_verifier_evidence.py": {
-    "old_sha256": "7fcb3ac3f9934aba254a399e2fec1a8318ff99b0bcac9a4dc7ceb2297e8a6d55",
-    "old_bytes": 86902,
-    "sha256": "11dda8c83e83c8cb9f02ca37d07ecebc7ebee315e37b01e656685494428cb372",
     "bytes": 122968,
+    "old_bytes": 86902,
+    "old_sha256": "7fcb3ac3f9934aba254a399e2fec1a8318ff99b0bcac9a4dc7ceb2297e8a6d55",
+    "sha256": "11dda8c83e83c8cb9f02ca37d07ecebc7ebee315e37b01e656685494428cb372",
     "what": "audit patch (5 fixes) + F4 corner recompute: venue shift +/-0.475 in recompute_corners and a total-corners recompute branch; 'Total Corners' added to _MARKET_TO_FAMILY. Board effect (3 Dec v2, re-measured): 104/4/3/14 -> 105/6/0/14; all 3 false NOT_SUPPORTED corner picks cleared."
    },
    "goat_scoring.py": {
-    "old_sha256": "dae4fb61310d5ba1f02d895c33047a4cfa0b9ba4322bb15a19d0e67a52cae773",
-    "old_bytes": 24386,
-    "sha256": "cf51bb2e3a00e1f9f0dc2b441050a4c0e627fce4883796b43dfb31431d897e9c",
     "bytes": 25894,
+    "old_bytes": 24386,
+    "old_sha256": "dae4fb61310d5ba1f02d895c33047a4cfa0b9ba4322bb15a19d0e67a52cae773",
+    "sha256": "cf51bb2e3a00e1f9f0dc2b441050a4c0e627fce4883796b43dfb31431d897e9c",
     "what": "corners landing F1/F3 (CORNER_HOME_ADVANTAGE 0.95 + corner_venue_adjust + CORNER_MIN_SAMPLE=3), landed 3 Dec ~22:21, after the v1.0.2 pin (AH landing ~21:18). The v1.0.2 pin's dae4fb61 is the PRE-corners hash; the corners change was never re-pinned until this re-pin. No scoring arithmetic change to the evaluator's log-loss / Brier (corner lambdas feed the engine's picks, not the evaluator's score)."
    }
   },
+  "from_version": "evaluator-v1.0.2-2026-12-03",
+  "reason": "H5 wiring (context_completeness.py added as the 13th component; evaluator.py load_picks + checker.py held-out decisive checks) + audit verifier patch (5 fixes: B-Fix A, D-F2, D-F3, A-F9, C-Fix 2) + F4 verifier corner-recompute fix (venue shift CORNER_HOME_ADVANTAGE 0.95 + total-corners branch). Peter approved the audit fixes and H5; the F4 gap was flagged by the corners landing.",
+  "to_version": "evaluator-v1.0.3-2026-12-03",
   "unchanged": "The other 10 v1.0.2 components re-hashed and identical; no scoring arithmetic, gate parameter, or DB baseline change. pick_grades still 259 rows / 226 graded (verified read-only); pinned baseline log-loss 0.595985 / n=96 stands.",
   "verification": "Per-fix tests + py_compile + baseline reproduction (the brief's blocking gate): F4 tests 8/8, audit verifier tests 29/29, H5 tests 10/10, py_compile clean on evaluator.py / checker.py / context_completeness.py / goal_verifier_evidence.py; baseline reproduced exactly after the version bump (log-loss model 0.595985 vs market 0.598242, n=96, Brier 0.199919). The full suite was NOT re-run for this landing (last green: Ran 2552 tests, OK, 23:29 WAT, before this landing's changes; load-gated and the early-pass recovery agent was using the box)."
  },
- "evaluator_py": {
-  "sha256": "5f9d996f40215efeca7b0574e2e676665c2e9098154efb4e90948947433b5285",
-  "bytes": 14731,
-  "path": "d-evaluator-loop/evaluator.py",
-  "note": "v1.0.3 \u2192 v1.0.4: heldout_split is now cumulative (all scored days from 2026-12-02 onward); _load_from_db reads the delivered board per day (1 Dec v1_raw + every later day's 'main'); H5 assertions updated to n_picks 384 / heldout_date 2026-12-03."
- },
- "landing_2026-12-03": {
-  "from": "staging ~/workspace/scratch/karpathy-loop-phase1-2026-12-03/",
-  "to": "live ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/",
-  "db_sha256": "12560b6e0e670fff5a0c7d93267afc76ebac2c60469ddd5ebb5ee6aa7e19c349",
-  "db_bytes": 574742528,
-  "db_counts": {
-   "fixtures": 116101,
-   "results": 115966,
-   "verdicts": 586,
-   "slips": 96,
-   "slip_legs": 625,
-   "pick_grades": 259,
-   "closing_prices": 701,
-   "offered_odds": 399163,
-   "external_matches": 318554,
-   "external_prices": 0,
-   "calibration_daily": 2,
-   "gate_decisions": 1,
-   "golden_master": 1
-  },
-  "db_integrity": "PRAGMA integrity_check = ok (landed copy)",
-  "components_reverified": "all 13 re-hashed against live files/ at landing \u2014 NONE moved since the v1.0.3 staging pin (H5 + verifier landing). context_completeness.py resolves to the live d-evaluator-loop/ copy.",
-  "baseline_reproduction": "LANDED evaluator vs LANDED DB, 3 Dec ~23:49 WAT: log-loss model 0.595985 / market 0.598242, n=96 decisive (68 W / 28 L), Brier model 0.199919 / market 0.196696, hit rate 0.708333 \u2014 EXACT match to the pinned baseline. Sensitivity (retrospective halves): n=122, log-loss 0.549988 / 0.553508.",
-  "evaluator_version": "evaluator-v1.0.3-2026-12-03 (unchanged by this landing; no version bump \u2014 H5 already bumped it in staging)",
-  "gate": "unchanged (min_n_decisive 300, bootstrap 1000, seed 7)"
- },
- "checker_py": {
-  "sha256": "790db54b28ac1e4d626b97c8e3f40d23a289a403294943251e74defccb5c24b8",
-  "bytes": 2823,
-  "path": "d-evaluator-loop/checker.py",
-  "note": "New pin section (checker.py was never hashed in v1.0.0\u2013v1.0.3). v1.0.4: assert_heldout_decisive(held, 96) \u2192 183 (cumulative 2+3 Dec: 96 + 87)."
- },
  "repin_2026-12-04": {
-  "from_version": "evaluator-v1.0.3-2026-12-03",
-  "to_version": "evaluator-v1.0.4-2026-12-04",
-  "reason": "Cumulative held-out decision (Peter approved 4 Dec 2026 ~08:14 WAT, widget tap): the held-out set becomes an expanding window \u2014 all decisive rows across all scored days from 2 Dec 2026 onward \u2014 instead of only the most recent scored day. Baseline re-computed on the cumulative set and re-pinned at each Sunday weekly review.",
   "changed_components": {
-   "evaluator.py": {
-    "old_sha256": "7903d3150f2829fec9a7afd26f5532473ebc2f7bf71a3bf3bbcd06af551b31e8",
-    "old_bytes": 13360,
-    "sha256": "5f9d996f40215efeca7b0574e2e676665c2e9098154efb4e90948947433b5285",
-    "bytes": 14731,
-    "what": "heldout_split cumulative (dates >= 2026-12-02); _load_from_db delivered-board rule; H5 assertions 384 / 2026-12-03; EVALUATOR_VERSION bump; docstring. No scoring arithmetic, gate, bootstrap, or seed change."
-   },
-   "checker.py": {
-    "old_sha256": "3ee83b67a9a338a3c757ae576bd6f61268dee05f87e58071f7d3254799320b15",
-    "old_bytes": 2741,
-    "sha256": "790db54b28ac1e4d626b97c8e3f40d23a289a403294943251e74defccb5c24b8",
-    "bytes": 2823,
-    "what": "assert_heldout_decisive(held, 96) \u2192 183."
-   },
-   "run_experiment.py": {
-    "old_sha256": "11e6b9ec8368c7b565ea2e9109e33fe7739a2e5add03a978054f702cd2dece4c",
-    "old_bytes": 11722,
-    "sha256": "4482a82926e0a54cb2d528746ca6254f80d80adcd43ed00ac75150d7bd97f035",
-    "bytes": 12018,
-    "what": "Log-entry evaluator_version now from evaluator.EVALUATOR_VERSION (never hard-coded); md header updated to v1.0.4 / cumulative / 0.490177."
-   },
-   "extract_snapshot.py": {
-    "old_sha256": "89fbf0625e824cfd799f1fe8ce402ca978e36e0c4c7a91355db6c2b000151045",
-    "old_bytes": 5030,
-    "sha256": "ef6d41b1fe5f279ec225f4c85049900e35ed8a36e83cc2788dcaf0185f7405f3",
-    "bytes": 5515,
-    "what": "Date tuple + 2026-12-03; snapshot_version 1.0.0 \u2192 1.1.0."
-   },
    "baseline.json": {
-    "old_sha256": "2aad21823f1d124cd37e527e9eae06d378124cd44115e1dc5ba769cf863728f8",
-    "old_bytes": 2988,
-    "sha256": "5187c07bc233bf36031647efe0b2f69e970b5709fd32b9ecbc474ee848e4f36c",
     "bytes": 4999,
+    "old_bytes": 2988,
+    "old_sha256": "2aad21823f1d124cd37e527e9eae06d378124cd44115e1dc5ba769cf863728f8",
+    "sha256": "5187c07bc233bf36031647efe0b2f69e970b5709fd32b9ecbc474ee848e4f36c",
     "what": "New cumulative baseline (0.490177/0.478724, n=183). Old baseline preserved as baseline.v1.0.3.json and inside the new file under previous_baseline."
    },
+   "checker.py": {
+    "bytes": 2823,
+    "old_bytes": 2741,
+    "old_sha256": "3ee83b67a9a338a3c757ae576bd6f61268dee05f87e58071f7d3254799320b15",
+    "sha256": "790db54b28ac1e4d626b97c8e3f40d23a289a403294943251e74defccb5c24b8",
+    "what": "assert_heldout_decisive(held, 96) \u2192 183."
+   },
+   "evaluator.py": {
+    "bytes": 14731,
+    "old_bytes": 13360,
+    "old_sha256": "7903d3150f2829fec9a7afd26f5532473ebc2f7bf71a3bf3bbcd06af551b31e8",
+    "sha256": "5f9d996f40215efeca7b0574e2e676665c2e9098154efb4e90948947433b5285",
+    "what": "heldout_split cumulative (dates >= 2026-12-02); _load_from_db delivered-board rule; H5 assertions 384 / 2026-12-03; EVALUATOR_VERSION bump; docstring. No scoring arithmetic, gate, bootstrap, or seed change."
+   },
+   "extract_snapshot.py": {
+    "bytes": 5515,
+    "old_bytes": 5030,
+    "old_sha256": "89fbf0625e824cfd799f1fe8ce402ca978e36e0c4c7a91355db6c2b000151045",
+    "sha256": "ef6d41b1fe5f279ec225f4c85049900e35ed8a36e83cc2788dcaf0185f7405f3",
+    "what": "Date tuple + 2026-12-03; snapshot_version 1.0.0 \u2192 1.1.0."
+   },
+   "run_experiment.py": {
+    "bytes": 12018,
+    "old_bytes": 11722,
+    "old_sha256": "11e6b9ec8368c7b565ea2e9109e33fe7739a2e5add03a978054f702cd2dece4c",
+    "sha256": "4482a82926e0a54cb2d528746ca6254f80d80adcd43ed00ac75150d7bd97f035",
+    "what": "Log-entry evaluator_version now from evaluator.EVALUATOR_VERSION (never hard-coded); md header updated to v1.0.4 / cumulative / 0.490177."
+   },
    "scored_picks_snapshot.json": {
-    "old_sha256": "addd9e3e816f7b381752229e1712a9d436b1529e77aaa4f1fdd05194ffb364ac",
-    "old_bytes": 90987,
-    "sha256": "87c4c9e8d2f45375ba734698fcb5ccc16b66715e22b531c574b8392e2523a88c",
     "bytes": 137818,
+    "old_bytes": 90987,
+    "old_sha256": "addd9e3e816f7b381752229e1712a9d436b1529e77aaa4f1fdd05194ffb364ac",
+    "sha256": "87c4c9e8d2f45375ba734698fcb5ccc16b66715e22b531c574b8392e2523a88c",
     "what": "Regenerated v1.1.0 with 3 Dec (377 picks). Reproduces the DB baseline exactly on the held-out decisive set."
    }
   },
+  "from_version": "evaluator-v1.0.3-2026-12-03",
+  "reason": "Cumulative held-out decision (Peter approved 4 Dec 2026 ~08:14 WAT, widget tap): the held-out set becomes an expanding window \u2014 all decisive rows across all scored days from 2 Dec 2026 onward \u2014 instead of only the most recent scored day. Baseline re-computed on the cumulative set and re-pinned at each Sunday weekly review.",
+  "suite_log": "not re-run for this landing (evaluator-dir unit tests above, not the full 2,552-test pipeline suite; the suite covers the pipeline, not the evaluator pin)",
+  "to_version": "evaluator-v1.0.4-2026-12-04",
   "unchanged": "The 13 v1.0.3 components re-hashed and identical; no scoring arithmetic, gate parameter (minN 300, bootstrap 1000, seed 7), or verifier change. context_completeness.py and maker_worker.py unchanged. transforms.py NOT landed (live keeps its own; the Phase 2 transforms band_temperature/temp_shrink remain staging-only \u2014 flagged as a follow-up).",
-  "verification": "py_compile clean on 7 files; test_context_completeness 10/10; test_decide 5/5; 2 Dec portion reproduces v1.0.3 exactly; 3 Dec portion matches calibration_tracker.json; snapshot fallback reproduces the DB baseline exactly. Baseline reproduction from the LANDED files is the blocking gate \u2014 see landing_2026-12-04.",
-  "suite_log": "not re-run for this landing (evaluator-dir unit tests above, not the full 2,552-test pipeline suite; the suite covers the pipeline, not the evaluator pin)"
+  "verification": "py_compile clean on 7 files; test_context_completeness 10/10; test_decide 5/5; 2 Dec portion reproduces v1.0.3 exactly; 3 Dec portion matches calibration_tracker.json; snapshot fallback reproduces the DB baseline exactly. Baseline reproduction from the LANDED files is the blocking gate \u2014 see landing_2026-12-04."
  },
- "landing_2026-12-04": {
-  "from": "staging ~/workspace/scratch/karpathy-loop-cumulative-heldout-2026-12-04/",
-  "to": "live ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/",
-  "db_sha256": "032ffc833f08c54e258187583f06d07ec666af07f42ab85581bc5458cf9ddfab",
-  "db_bytes": 608350208,
-  "db_counts": {
-   "fixtures": 162258,
-   "results": 162248,
-   "verdicts": 586,
-   "slips": 96,
-   "slip_legs": 625,
-   "pick_grades": 384,
-   "closing_prices": 701,
-   "offered_odds": 381618,
-   "external_matches": 318554,
-   "calibration_daily": 3,
-   "gate_decisions": 1,
-   "golden_master": 1
+ "repin_2026-12-06": {
+  "changed_components": {
+   "baseline.json": {
+    "bytes": 8098,
+    "old_bytes": 4999,
+    "old_sha256": "5187c07bc233bf36031647efe0b2f69e970b5709fd32b9ecbc474ee848e4f36c",
+    "sha256": "101475f1723d6020637ac5c8154448a5c84c70303cf345ca1d30cc010f99b1ee",
+    "what": "New cumulative baseline (0.456485/0.459155, n=926, gate MET). Old baseline preserved as baseline.v1.0.4.json and inside the new file under previous_baseline."
+   },
+   "checker.py": {
+    "bytes": 2899,
+    "old_bytes": 2823,
+    "old_sha256": "790db54b28ac1e4d626b97c8e3f40d23a289a403294943251e74defccb5c24b8",
+    "sha256": "e9b12c689b05fc0d21d8f3c26a0c0f966f2f1cee04a55057020f5a2eaac3cede",
+    "what": "assert_heldout_decisive(held, 183) -> 926 + comment updated (96+87+199+544, v1.0.5). Same line the v1.0.4 re-pin changed; expected-value advance only, no guardrail change. Without it the checker FAILS LOUDLY on the new held-out."
+   },
+   "evaluator.py": {
+    "bytes": 19197,
+    "old_bytes": 14731,
+    "old_sha256": "5f9d996f40215efeca7b0574e2e676665c2e9098154efb4e90948947433b5285",
+    "sha256": "d0709dd20ac879ca008f43dd554da2a7815c8abeb07e44b8166cfb1f058793ac",
+    "what": "EVALUATOR_VERSION bump; H5 assertions 384 / 2026-12-03 \u2192 1227 / 2026-12-05 (DB + snapshot branches); docstring/comments. No scoring arithmetic, gate, bootstrap, or seed change. Review fix 6 Dec 2026 (post-landing, Gstack review): see review_fixes_2026-12-06. No scoring arithmetic, gate, bootstrap, or seed change; evaluator version stays v1.0.5."
+   },
+   "extract_snapshot.py": {
+    "bytes": 7039,
+    "old_bytes": 5515,
+    "old_sha256": "ef6d41b1fe5f279ec225f4c85049900e35ed8a36e83cc2788dcaf0185f7405f3",
+    "sha256": "4af5436b172cb36410efb90a8cfc3e2afe20d5b5453c20a03130973b8205a69f",
+    "what": "Date tuple + 2026-12-04/2026-12-05; snapshot_version 1.1.0 \u2192 1.2.0; reads outcomes.jsonl.gz when no plain outcomes.jsonl exists (4 Dec has only the .gz)."
+   },
+   "run_experiment.py": {
+    "bytes": 20303,
+    "old_bytes": 12018,
+    "old_sha256": "4482a82926e0a54cb2d528746ca6254f80d80adcd43ed00ac75150d7bd97f035",
+    "sha256": "590c09cdb969d8425105e51ee4cc6eaa8ec4c4e7c5c82175255ac3aae61bbd43",
+    "what": "rebuild_md_log() header line -> v1.0.5 / cumulative 2-5 Dec / n=926 / 0.456485 / gate MET. decide() now branches on the gate (coordinator decision, same landing): n>=300 returns 'KEEP' with a gate-MET rationale; n<300 keeps 'KEEP - PROVISIONAL'. Gate itself unchanged (minN 300). Module docstring line updated to match. Review fix 6 Dec 2026 (post-landing, Gstack review): see review_fixes_2026-12-06. No scoring arithmetic, gate, bootstrap, or seed change; evaluator version stays v1.0.5."
+   },
+   "scored_picks_snapshot.json": {
+    "bytes": 441200,
+    "old_bytes": 137818,
+    "old_sha256": "87c4c9e8d2f45375ba734698fcb5ccc16b66715e22b531c574b8392e2523a88c",
+    "sha256": "79cff97e75292aa43fa4d2fea070e79a686c9f72e38c54213bad9f7eb6238497",
+    "what": "Regenerated v1.2.0 with 4 Dec (from .gz) + 5 Dec (1198 picks). Reproduces the DB baseline exactly on the held-out decisive set."
+   },
+   "test_decide.py": {
+    "bytes": 2215,
+    "old_bytes": 2058,
+    "old_sha256": "a49d3601bf34442f340147d09b4ae02c1a64b553704e5efef87d7cdd7f2e335b",
+    "sha256": "6f65163b12c18a086a130a13e5d84195a3b88001bd5a20e89aa6203c2a959584",
+    "what": "Added keep-gate-met case (n=926 -> 'KEEP'); kept keep-provisional case (n=96 -> 'KEEP - PROVISIONAL'). 6/6 branches pass in staging."
+   }
   },
-  "db_integrity": "PRAGMA integrity_check = ok (live DB, read-only)",
-  "components_reverified": "all 13 re-hashed against live files/ at landing \u2014 NONE moved since the v1.0.3 pin",
-  "baseline_reproduction": "LANDED evaluator vs LANDED DB, 4 Dec 2026: log-loss model 0.490177 / market 0.478724, n=183 decisive (144 W / 39 L), Brier model 0.157123 / market 0.151155, hit rate 0.786885 \u2014 EXACT match to the pinned cumulative baseline. Sensitivity (retrospective halves): n=220, log-loss 0.463033 / 0.454380. 2 Dec portion alone reproduces v1.0.3 exactly (0.595985/0.598242, n=96); 3 Dec portion alone matches calibration_tracker.json (0.373423/0.346841, n=87); snapshot fallback reproduces the DB baseline exactly. H5 tests 10/10, decide tests 5/5, py_compile clean \u2014 all run against the LANDED files.",
-  "evaluator_version": "evaluator-v1.0.4-2026-12-04",
-  "gate": "unchanged (min_n_decisive 300, bootstrap 1000, seed 7)"
+  "drifted_components_rehashed_as_they_stand": {
+   "closing_odds.py": {
+    "bytes": 38122,
+    "old_bytes": 18954,
+    "old_sha256": "002b51388de9b3358fcbd4fe34cb9f6a32a840f5ec6bcdde6e242f2de71d8132",
+    "sha256": "0ba849fca5a63c8061b20a00bfa5a838b3efcf9278927d98a14d07b1048528a2",
+    "what": "Drifted on 5 Dec (value fix + story merge landings); now committed in 0643830 (git status clean) \u2014 settled as it stands."
+   },
+   "clv.py": {
+    "bytes": 30686,
+    "old_bytes": 30028,
+    "old_sha256": "14fc3023bd4c983d5e8749c9d769caf4a56c4ab6517164b31ff8c9a9dc73054e",
+    "sha256": "14a4d0d8581fad259c548b27ba6b1ea67f2c88bc31022dcd77e31dd3277766e8",
+    "what": "Drifted on 5 Dec (value fix + story merge landings); now committed in 0643830 (git status clean) \u2014 settled as it stands."
+   },
+   "goal_verifier_evidence.py": {
+    "bytes": 146531,
+    "old_bytes": 122968,
+    "old_sha256": "11dda8c83e83c8cb9f02ca37d07ecebc7ebee315e37b01e656685494428cb372",
+    "sha256": "751b2f6ba31b99e11eb17cf33c85a78fd20c52f4f30aef715be3a87f9c749667",
+    "what": "Drifted on 5 Dec AND mid-fix TODAY by the board-blocker coordinator: uncommitted +339/\u22121 vs 0643830, mtime 6 Dec 09:30 WAT, full-suite run 9 in progress at re-pin time. May move again before the board lands \u2014 follow-up re-hash owed once the board lands and the suite is green."
+   },
+   "goat_scoring.py": {
+    "bytes": 50548,
+    "old_bytes": 25894,
+    "old_sha256": "cf51bb2e3a00e1f9f0dc2b441050a4c0e627fce4883796b43dfb31431d897e9c",
+    "sha256": "5cd139c1609494c8f7ec37fe77697e6ac93974e2fdfdfcb3e6a005a2c1ed6882",
+    "what": "Drifted on 5 Dec (value fix + story merge landings); now committed in 0643830 (git status clean) \u2014 settled as it stands."
+   },
+   "scoring.py": {
+    "bytes": 42344,
+    "old_bytes": 33573,
+    "old_sha256": "ea064a91ad9c91910961e02066be14ea1f63ca7bea6cbc7b52e39968fe248cf8",
+    "sha256": "181f65bac3b566c5178370b84fef273c727359b2ed7a0ae8d7eca863bf3207bd",
+    "what": "Drifted on 5 Dec (value fix + story merge landings); now committed in 0643830 (git status clean) \u2014 settled as it stands."
+   }
+  },
+  "follow_up_owed_before_the_next_experiment_run": [
+   "COMPLETED in this landing (coordinator, 6 Dec 2026): checker.py:44 assert_heldout_decisive(held, 183) -> 926. Verified by a full staging run_experiment.py run (P2-201-R926): checker CONFIRM on n=926.",
+   "COMPLETED in this landing (coordinator decision, 6 Dec 2026): run_experiment.py decide() now branches on the gate (n>=300 -> 'KEEP'; n<300 -> 'KEEP - PROVISIONAL'); test_decide.py updated (6/6 pass). Gate itself unchanged. Rationale: leaving the PROVISIONAL label would misstate the gate on the next keep and corrupt the experiment record.",
+   "goal_verifier_evidence.py re-hash once the board lands (see drifted_components above). Hash verified unchanged at landing (751b2f6b..., 146531 B, mtime 6 Dec 09:30 WAT).",
+   "COMPLETED at landing (coordinator, 6 Dec 2026): DB re-hash + re-count \u2014 sha256 898ce244... and counts identical to the pin (pick_grades 1227, verdicts 1551, fixtures 168186, offered_odds 1055982). No loader run since the pin."
+  ],
+  "from_version": "evaluator-v1.0.4-2026-12-04",
+  "reason": "Restart P0 recommendation #2 (audit 6 Dec 2026): slice 1 loaded 4 + 5 Dec, held-out grew 183 \u2192 926 decisive and the n\u2265300 gate is now MET ~3\u00d7 over. Re-pin executes the approved design (program.md \u00a71.4: re-compute on the cumulative set and re-pin at each Sunday weekly review) \u2014 the 6 Dec review did not re-pin, so this restart slice does it. Baseline re-computed on the cumulative held-out (2\u20135 Dec) with the frozen evaluator.",
+  "suite_log": "not re-run for this re-pin (evaluator-dir unit tests above, not the full pipeline suite; the suite covers the pipeline, not the evaluator pin)",
+  "to_version": "evaluator-v1.0.5-2026-12-06",
+  "unchanged": "The other 8 v1.0.4 components re-hashed and identical; context_completeness.py byte-identical (its expected values are parameters, not hard-coded \u2014 no change needed); checker.py advanced in this landing to assert the 926 held-out (see changed_components; the v1.0.4 'NOT advanced' flag was superseded at landing). No scoring arithmetic, gate parameter (minN 300, bootstrap 1000, seed 7), or verifier change. No engine file touched.",
+  "verification": "py_compile clean on evaluator.py / run_experiment.py / extract_snapshot.py; staged evaluator __main__ vs live DB (read-only): 1227 picks, baseline 0.456485/0.459155, n=926 \u2014 EXACT match to staged baseline.json, no H5 failure; snapshot fallback reproduces the DB baseline exactly (all fields, per-day decisive counts 96/87/199/544); 2+3 Dec subset reproduces v1.0.4 exactly; test_context_completeness 10/10; test_decide 5/5. Full goal-dir suite NOT re-run (board-blocker coordinator owns suite runs; serialised) \u2014 the coordinator gates the live landing on suite-green."
+ },
+ "retrospective_halves_fork": "DB carries grade_retrospective for the not_gradeable halves picks (26 on 2 Dec: 23 W / 3 L; 11 on 3 Dec: 11 W; 20 on 4 Dec: 14 W / 6 L; 46 on 5 Dec: 37 W / 9 L). Pinned baseline uses DELIVERED grades only (n=926); retrospective-inclusive sensitivity (n=1029, log-loss 0.457688 vs market 0.460556) is reported separately and is NOT the baseline until a human rules on the held-out-set definition.",
+ "review_fixes_2026-12-06": {
+  "evaluator_py": {
+   "bytes": 19197,
+   "sha256": "d0709dd20ac879ca008f43dd554da2a7815c8abeb07e44b8166cfb1f058793ac"
+  },
+  "fixes": [
+   "run_experiment.py: _append_log under fcntl.flock + fsync; rebuild_md_log skips unparseable lines with a loud warning and writes the .md atomically (tmp+rename); new repair_experiment_log.py helper (dry-run default, --apply quarantines bad lines).",
+   "run_experiment.py: spec shape validated up front (dict, id ^[A-Za-z0-9][A-Za-z0-9_-]*$, transform must be a string) \u2014 malformed specs log a CRASH entry instead of raising; transform params validated for band_temperature/temp_shrink (T>0, odds_lo<odds_hi, alpha in [0,1]) as VIOLATION before the maker runs.",
+   "evaluator.py (additive only, no scoring/gate change, version stays v1.0.5): heldout_content_digest() + load_picks warns loudly on held-out content drift and on snapshot hash drift (warn-only).",
+   "run_experiment.py log entries now carry db_sha256_live, heldout_digest and heldout_digest_vs_pin provenance on every entry.",
+   "run_trigger.py: DEFAULT_EVALUATOR_VERSION advanced to v1.0.5; read_pin fails loudly (exit 2 via main) when the pin file is missing; stage_candidate claims its id atomically (tmp + hard-link O_EXCL) and rejects an allow_listed True claim for a transform name not in ALLOWED_TRANSFORMS (validation_failed); already_staged raises loudly on an unreadable proposal (dedup-blocker, never a silent skip); canned H7-RT02 drop candidate's allow_listed corrected True -> False.",
+   "extract_snapshot.py: DATES derived from run folders (outcomes.jsonl(.gz) present) with the explicit tuple as fallback; snapshot written atomically (tmp+rename) with the previous copy kept as .prev.json.",
+   "research_trigger.py: validate_candidate rejects allow_listed True for drop/defer kinds (import-free; the membership check cannot live here \u2014 research_trigger is H4-audited to stdlib-only imports, and the first attempt (a local `from transforms import`) failed test_research_trigger_import_audit, so it was moved to run_trigger.stage_candidate).",
+   "stuck_detector.py: load_experiment_log warns loudly on unknown status values / non-numeric n_decisive (entries kept); non-dict entries and entries missing id/status still fail loudly.",
+   "load_goat_history.py (hygiene, no behaviour change): deleted dead load_json_maybe_gz (zero callers); fixed stale 'hardcoded 3-day list' comment and '2-3 Dec' log string; fixed redundant self-assignment; hoisted one module-level WAT constant.",
+   "Cron goat-loop-experiment-cycle timeout 3600s -> 6000s (3 specs x 1800s budget + checker no longer exceeds the cron timeout).",
+   "Pin integrity: this file's checker_py top-level entry, the 'unchanged' sentence and the landing status corrected (items 1-3 above); snapshot top-level entry + heldout_content_digest added."
+  ],
+  "not_done_follow_ups": [
+   "Testing specialist (8 items, all INFORMATIONAL): zero test coverage for the new transforms, discover_run_days, streaming helpers, run_trigger main/read_pin, re-pin H5 values, decide() n=299/300 boundary, extract_snapshot .gz fallback. Test files are a dedicated follow-up slice, not a ship-blocker (behaviour proved by harness re-runs: 5,208 transform applications 0 differences; staging P2-201-R926 reproduced the baseline exactly).",
+   "Performance specialist (2 items, INFORMATIONAL): events.json read 3x per refresh; enrichment packet distilled then partly discarded. Optimisation follow-up, not correctness.",
+   "Red-team LOW (snapshot): previous snapshot kept as .prev.json (done above); snapshot-hash hard-fail deliberately NOT implemented \u2014 warn-only, so a pin/snapshot skew can never brick the cycle."
+  ],
+  "reason": "Gstack pre-landing review of the restart (5 specialists + red-team, 6 Dec 2026): all 5 specialists INFORMATIONAL only, security NO FINDINGS; red-team SHIP WITH FIXES \u2014 2 HIGH (JSONL fragility, no runtime pin verification), 4 MEDIUM, 2 LOW, 2 INFORMATIONAL.",
+  "run_experiment_py": {
+   "bytes": 20303,
+   "sha256": "590c09cdb969d8425105e51ee4cc6eaa8ec4c4e7c5c82175255ac3aae61bbd43"
+  }
+ },
+ "snapshot": {
+  "bytes": 441200,
+  "note": "Regenerated v1.2.0 with 4 Dec (from .gz) + 5 Dec (1198 picks). Reproduces the DB baseline exactly on the held-out decisive set. Verified at load_picks (warn-only on mismatch) from the review fix onward.",
+  "path": "d-evaluator-loop/scored_picks_snapshot.json",
+  "sha256": "79cff97e75292aa43fa4d2fea070e79a686c9f72e38c54213bad9f7eb6238497",
+  "snapshot_version": "1.2.0"
+ },
+ "staging_2026-12-06": {
+  "baseline_reproduction": "STAGED evaluator vs LIVE DB (read-only), 6 Dec 2026: log-loss model 0.456485 / market 0.459155, n=926 decisive (755 W / 171 L), Brier model 0.143100 / market 0.142972, hit rate 0.815335 \u2014 EXACT match to the staged baseline. Sensitivity (retrospective halves): n=1029, log-loss 0.457688 / 0.460556. Snapshot fallback reproduces the DB baseline exactly. H5 tests 10/10, decide tests 5/5, py_compile clean \u2014 all run against the STAGED files.",
+  "db_bytes": 957227008,
+  "db_counts": {
+   "calibration_daily": 5,
+   "closing_prices": 78373,
+   "external_matches": 318554,
+   "fixtures": 168186,
+   "gate_decisions": 1,
+   "golden_master": 2,
+   "offered_odds": 1055982,
+   "pick_grades": 1227,
+   "results": 168121,
+   "slip_legs": 959,
+   "slips": 118,
+   "verdicts": 1551
+  },
+  "db_sha256": "898ce244d3553d891296c79833a79a46d96433d2476e087fafa2d1645c0ade55",
+  "evaluator_version": "evaluator-v1.0.5-2026-12-06",
+  "from": "staging ~/workspace/scratch/karpathy-loop-restart-2026-12-06/slice-3-repin/harness/",
+  "gate": "unchanged (min_n_decisive 300, bootstrap 1000, seed 7); gate_met now true (n=926)",
+  "to": "live ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/d-evaluator-loop/ (PENDING coordinator landing)"
+ },
+ "test_suite": "Ran 2518 tests in 833.141s (single serialised run by Slice D, 3 Dec 2026, log full_suite_run1.log): FAILED (errors=1, skipped=3), exit 1. The 1 error is test_ne13_family_scores setUpModule (golden_check: instrumented analyse_batch4 changed verdict output \u2014 instrumentation not neutral). Pre-existing: Slice D touched no live file (verified by mtime scan) and never imported analyse_batch4.py; flagged for the coordinator/owner, not re-run (suite runs once only).",
+ "expected_input": {
+  "n_picks": 1227,
+  "heldout_date": "2026-12-05",
+  "heldout_decisive": 926,
+  "updated": "2026-12-06T12:00:00+01:00",
+  "note": "Source of truth for what the evaluator input should look like (Decision 9, Peter approved 6 Dec 2026). Advances on every re-pin. Values: DB 1227 picks (1 Dec v1_raw 134 + 2 Dec main 125 + 3 Dec main 125 + 4 Dec main 228 + 5 Dec main 615); held-out decisive 926 (2+3+4+5 Dec)."
  }
 }

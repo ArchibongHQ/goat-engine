@@ -1,0 +1,1216 @@
+#!/usr/bin/env python3
+"""Book slips on SportyBet Nigeria via the API (E3 share codes) — API booker.
+
+Replaces book_main_slips.py (which sat on 19411 rate limits for 44 min
+with zero codes on 6 Dec 2026) and the live-browser booking fallback
+(56 min, no market verification). Follows OpenCode's runbook
+(docs/BOOKING_RUNBOOK.md, 6 Dec 2026): three undocumented internal API
+calls, exact bind, sequential booking, reload-verify every code, ~4-6 min
+for 9 slips.
+
+Method:
+  1. GET /api/ng/factsCenter/pcUpcomingEvents (paginated, timeline=24,
+     todayGames=false) — fixture listing. Each slip leg's fixture is
+     matched to an eventId by Dice coefficient on team names (stopwords
+     removed, +0.08 seniority bonus for non-youth/non-reserve/non-women;
+     accept score >= 1.2). The slip leg's own eventId is the primary
+     key and is verified against the listing; Dice is the fallback when
+     the slip id is absent from the listing. The /search endpoint is
+     NEVER used (returns 422).
+  2. GET /api/ng/factsCenter/event?eventId=<id>&productId=3 — that
+     fixture's live markets (marketId, specifier, outcomeId, odds).
+  3. POST /api/ng/orders/share with
+     {selections: [{eventId, gameId, marketId, specifier, outcomeId,
+     odds}]} — returns shareCode. Success requires bizCode == 10000
+     and data.shareCode.
+
+CRITICAL BINDING RULE — bind by marketId, NOT by market name (6 Dec
+2026, market-level check agent 96f4b830): the slip specifies market id
+450001 "Goal Bounds" outcome '1-3', but a name-based search for
+"Multigoals" finds a DIFFERENT market id 548 (same 1-3 range, different
+listing) not offered — a false alarm that also booked Barcelona as 548
+@1.23 instead of the slip's 450001 @1.42. So this booker takes the
+marketId from the slip leg and finds the live market by that marketId
+(+ specifier + outcomeId as cross-check). If the live inventory has no
+market with that marketId, or the specifier/outcome does not match,
+the leg is dropped as BOOK_AS_NOT_OFFERED — never a fallback to
+searching by market name, never a "nearest" market. If the marketId
+matches but the live market NAME differs from the slip's market name,
+that is a mismatch and the leg is dropped. Every bound leg logs its
+marketId so a later audit can verify it.
+
+Rules (runbook + pipeline AGENTS.md):
+- Codes only — never log in, never stake money. No browser needed.
+- Book slips SEQUENTIALLY (one POST per slip), never in parallel.
+- 10-minute kickoff buffer: drop any leg whose kickoff is inside
+  10 min (kickoff_too_close). Never disable this gate.
+- Book at live price (no EV gate, no odds band, no engine veto).
+- Zero bookable legs -> no code, no share POST.
+- RELOAD-VERIFY every code before reporting: GET
+  /api/ng/orders/share/<code>, check legs.length matches what was
+  booked and totalOdds is in the same neighbourhood. Fewer legs on
+  reload means the slip was silently trimmed -> re-book that slip
+  once; if it trims again, report it as trimmed with the reload leg
+  count.
+- Report planned vs booked vs dropped per slip, with the reason
+  string verbatim (no_event_id, fetch_failed, kickoff_too_close,
+  BOOK_AS_NOT_OFFERED, suspended, ambiguous).
+- Journal each slip's code IMMEDIATELY after its share POST success
+  (atomic write to booking_<date>_journal.json); on start, skip any
+  slip that already has a journaled code unless --force. A corrupt
+  booking journal ABORTS the run (never treated as empty).
+- E3 POST is NOT idempotent: retry ONLY on curl exit 6 (DNS) / 7
+  (connect), max 3 attempts. A timeout, unparseable response or any
+  other failure is an ambiguity error and is NEVER retried.
+- SINGLE-OWNER LOCK: a lock file (booking.lock in the run folder)
+  held via flock for the whole booking run. If the lock is held, exit
+  with "booking already in progress" and mint NOTHING. This prevents
+  the duplicate-code problem from two agents/sessions booking the
+  same slips in parallel (6 Dec 2026).
+- The Overnight slip (00:00-06:00 early pass) is never re-booked;
+  its standing code comes from early_codes.json.
+
+Usage:
+    python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-07 --dry-run
+    python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-07 --book
+    python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-06 --verify-codes
+    python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-07 --book --force
+
+Transport: SportyBet API reads go via curl with retries (urllib
+truncates/drops responses on this egress path). A bizCode 19411 body
+is a rate-limit rejection, not a dead fixture — retried with backoff
+(F-206 ladder). E2 binds are paced (2.0s between event fetches).
+"""
+import argparse
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
+# Non-negotiable headers (runbook §2): without the full Chrome UA +
+# Accept + Origin + Referer, SportyBet answers 403.
+HEADERS = {
+    "User-Agent": UA_STR,
+    "Accept": "application/json",
+    "Content-Type": "application/json",
+    "Origin": "https://www.sportybet.com",
+    "Referer": "https://www.sportybet.com/ng/",
+}
+LISTING = ("https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents"
+           "?sportId=sr%3Asport%3A1"
+           "&marketId=1%2C18%2C10%2C29%2C11%2C26%2C36%2C14%2C60100"
+           "&pageSize=100&pageNum={page}&todayGames=false&timeline=24")
+EVENT = "https://www.sportybet.com/api/ng/factsCenter/event"
+SHARE = "https://www.sportybet.com/api/ng/orders/share"
+KICKOFF_BUFFER_MIN = 10
+PACE = 2.0            # seconds between E2 event fetches (F-198)
+LISTING_PACE = 2.0    # seconds between listing pages — 0.5s triggered
+                      # bizCode 19411 rate limits on pages 2+ (6 Dec 2026);
+                      # 2.0s is clean (verified live: pages 1-3 all 10000)
+MAX_LEGS_PER_SLIP = 50  # SportyBet site cap; split above this at booking
+NEVER_REBOOK = {"Overnight"}  # early-pass slip names (display names)
+
+# --- Dice matching (runbook §5, step 2; code on runbook p.4) ---
+STOP = set(["fc", "sc", "sk", "ac", "cd", "cf", "club", "de", "do",
+            "the", "if", "fk", "pfk", "city", "united", "sportive",
+            "sporting", "sports", "cs"])
+_SENIOR_RE = re.compile(r"youth|u1[5-9]|u2[0-3]|reserve|women|wom\.|paf",
+                        re.IGNORECASE)
+
+
+def _norm(s):
+    import unicodedata
+    s = str(s or "")
+    s = unicodedata.normalize("NFD", s.lower())
+    s = re.sub(r"[\u0300-\u036f]", "", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    return s
+
+
+def _toks(s):
+    return [t for t in _norm(s).split(" ") if t and t not in STOP]
+
+
+def _dice(a, b):
+    A, B = _toks(a), _toks(b)
+    if not A or not B:
+        return 0.0
+    Bs = set(B)
+    i = sum(1 for t in A if t in Bs)
+    return (2 * i) / (len(A) + len(B))
+
+
+def _senior(league):
+    return not _SENIOR_RE.search(league or "")
+
+
+def _dice_score(home_want, away_want, home_got, away_got, league_got):
+    """Runbook score: dice(home) + dice(away) + (senior ? 0.08 : 0).
+    Accept >= 1.2."""
+    return (_dice(home_want, home_got) + _dice(away_want, away_got)
+            + (0.08 if _senior(league_got) else 0.0))
+
+
+# --- transport: curl (urllib truncates/drops on this egress path) ---
+def _curl_args(url, extra_headers=None):
+    args = ["curl", "-s", "-m", "25", "-A", UA_STR,
+            "-H", "Accept: application/json",
+            "-H", "Origin: https://www.sportybet.com",
+            "-H", "Referer: https://www.sportybet.com/ng/"]
+    for k, v in (extra_headers or {}).items():
+        args += ["-H", f"{k}: {v}"]
+    args.append(url)
+    return args
+
+
+def get_json(url, timeout=25, retries=5):
+    """GET via curl. A bizCode 19411 body is a rate-limit rejection
+    (F-206): retried with backoff like a transport error. The ladder
+    here is 5/10/20/40s (shorter than the pipeline's 10/20/40/80s —
+    this booker fetches ~64 events, so a 150s stall per event would
+    blow the 4-6 min budget; a 19411 that survives 5 attempts is a
+    sustained limit and the caller drops the leg as fetch_failed).
+    After `retries` attempts the last 19411 response is returned
+    as-is so the caller can report fetch_failed:bizCode_19411.
+    """
+    last = None
+    last_resp = None
+    for attempt in range(retries):
+        try:
+            out = subprocess.run(_curl_args(url), capture_output=True,
+                                 timeout=timeout + 10)
+            if out.returncode != 0 or not out.stdout:
+                raise RuntimeError(
+                    f"curl rc={out.returncode}: {out.stderr[:200]!r}")
+            resp = json.loads(out.stdout.decode("utf-8"))
+        except Exception as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+            continue
+        if isinstance(resp, dict) and resp.get("bizCode") == 19411:
+            last_resp = resp
+            if attempt < retries - 1:
+                time.sleep([5, 10, 20, 40][min(attempt, 3)])
+            continue
+        return resp
+    if last_resp is not None:
+        return last_resp
+    raise last
+
+
+def post_json(url, payload, timeout=60):
+    """E3 POST. Retried ONLY on curl exit 6/7 (never reached the
+    server), max 3 attempts. Any other failure raises an ambiguity
+    error WITHOUT retrying: a failed slip can be re-run, a duplicate
+    live code cannot be un-booked."""
+    body = json.dumps(payload)
+    last = None
+    for attempt in range(3):
+        try:
+            out = subprocess.run(
+                ["curl", "-s", "-m", str(timeout), "-X", "POST",
+                 "-H", "Content-Type: application/json",
+                 "-H", "Origin: https://www.sportybet.com",
+                 "-H", "Referer: https://www.sportybet.com/ng/",
+                 "-H", "User-Agent: " + UA_STR,
+                 "-d", body, url],
+                capture_output=True, timeout=timeout + 10)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                "E3 POST ambiguous: timed out — the share-code request "
+                "may have reached the server; NOT retried")
+        if out.returncode in (6, 7):
+            last = RuntimeError(
+                f"E3 POST never reached the server "
+                f"(curl rc={out.returncode}); retrying")
+            time.sleep(3 * (attempt + 1))
+            continue
+        if out.returncode != 0 or not out.stdout:
+            raise RuntimeError(
+                f"E3 POST ambiguous: curl rc={out.returncode} — the "
+                "share-code request may have reached the server; NOT retried")
+        try:
+            return 200, json.loads(out.stdout.decode("utf-8"))
+        except Exception:
+            raise RuntimeError(
+                "E3 POST ambiguous: unparseable response — the "
+                "share-code request may have reached the server; NOT retried")
+    raise last
+
+
+# --- listing: fixture -> eventId ---
+def _listing_event_fields(ev, league=""):
+    """Best-effort home/away/league/eventId/kickoff off one listing row.
+    Field names verified live 6 Dec 2026: the listing nests events
+    under data.tournaments[].events[]; each event carries eventId,
+    homeTeamName, awayTeamName, estimateStartTime (ms), matchStatus,
+    and its league is the parent tournament's name."""
+    def pick(*names):
+        for n in names:
+            v = ev.get(n)
+            if v not in (None, ""):
+                return v
+        return ""
+    home = pick("homeTeamName", "homeTeam", "home", "homeName")
+    away = pick("awayTeamName", "awayTeam", "away", "awayName")
+    if not league:
+        league = pick("leagueName", "tournamentName", "league",
+                      "competitionName")
+    eid = pick("eventId", "id", "event_id", "matchId")
+    kickoff = pick("estimateStartTime", "startTime", "kickoffTime",
+                   "startDate")
+    return {"home": str(home), "away": str(away),
+            "league": str(league), "eventId": str(eid),
+            "kickoff": kickoff}
+
+
+def fetch_listing():
+    """Paginate pcUpcomingEvents to totalNum. Returns
+    {eventId: {home, away, league, kickoff}}."""
+    listing = {}
+    page = 1
+    total = None
+    while True:
+        url = LISTING.format(page=page)
+        resp = get_json(url)
+        if not isinstance(resp, dict) or resp.get("bizCode") != 10000:
+            raise RuntimeError(
+                f"listing fetch failed page {page}: "
+                f"bizCode={resp.get('bizCode') if isinstance(resp, dict) else 'n/a'}")
+        data = resp.get("data") or {}
+        # Live shape (verified 6 Dec 2026): data.tournaments[].events[];
+        # tolerate a flat data.events[] as well.
+        events = []
+        for t in data.get("tournaments") or []:
+            tname = (t or {}).get("name") or ""
+            for ev in (t or {}).get("events") or []:
+                if isinstance(ev, dict):
+                    events.append((ev, tname))
+        for ev in data.get("events") or []:
+            if isinstance(ev, dict):
+                events.append((ev, ""))
+        if total is None:
+            total = data.get("totalNum") or data.get("total") or 0
+        for ev, tname in events:
+            row = _listing_event_fields(ev, league=tname)
+            if row["eventId"]:
+                listing[row["eventId"]] = row
+        if not events or (total and len(listing) >= total):
+            break
+        page += 1
+        if page > 40:  # safety: ~4,000 events is far past the real total
+            break
+        time.sleep(LISTING_PACE)
+    return listing
+
+
+def resolve_event_id(leg, listing):
+    """The slip leg's eventId is primary; verify it against the
+    listing. If absent, fall back to Dice matching on team names
+    (accept >= 1.2, kickoff within 12h of the slip's kickoff when
+    both are known). Returns (eventId, how, score) where how is
+    'slip_id', 'slip_id_unlisted' (id used but not in the listing —
+    the E2 fetch will confirm it), 'dice', or (None, 'no_event_id', 0).
+    """
+    want_id = str(leg.get("eventId") or "")
+    if want_id and want_id in listing:
+        return want_id, "slip_id", 2.0
+    if want_id:
+        # Not in the forward listing (e.g. already kicked off, or a
+        # late card). The E2 fetch is the real test — use the slip id
+        # and let bind fail closed if the event is gone.
+        return want_id, "slip_id_unlisted", 2.0
+    # No eventId on the leg at all: Dice-match on team names.
+    best, best_score = None, 0.0
+    for eid, row in listing.items():
+        score = _dice_score(leg.get("home", ""), leg.get("away", ""),
+                            row["home"], row["away"], row["league"])
+        if score > best_score:
+            best, best_score = eid, score
+    if best is not None and best_score >= 1.2:
+        return best, "dice", best_score
+    return None, "no_event_id", 0.0
+
+
+# --- specifier normalisation (NE12; local copy of the verifier's
+# specifier_matches — this script is standalone and must not import
+# the verifier). Exact string equality wins; otherwise both sides
+# reduce to (kind, line) and the lines must be EQUAL — a line never
+# matches a different line. ---
+_SPEC_KV_RE = re.compile(r"^(total|line|hcp)\s*=\s*(-?\d+(?:\.\d+)?)$")
+_SPEC_BARE_RE = re.compile(r"^(-?\d+(?:\.\d+)?)$")
+_OVER_UNDER_RE = re.compile(r"^(Over|Under)\s+(-?\d+(?:\.\d+)?)$")
+_HCP_PAREN_RE = re.compile(r"^(Home|Away)\s*\(\s*([+-]?\d+(?:\.\d+)?)\s*\)$")
+_HCP_BARE_RE = re.compile(r"^(Home|Away)\s+([+-]\d+(?:\.\d+)?)$")
+_ASIAN_HCP_DESC_RE = re.compile(r"Asian Handicap\s+([+-]?\d+(?:\.\d+)?)")
+_TOTAL_DESC_RE = re.compile(r"(?:Over|Under)\s+(-?\d+(?:\.\d+)?)")
+
+
+def _parse_specifier_line(specifier):
+    if specifier is None:
+        return None, None
+    text = str(specifier).strip()
+    if not text:
+        return None, None
+    m = _SPEC_KV_RE.match(text)
+    if m:
+        return ("total" if m.group(1) in ("total", "line") else "hcp",
+                float(m.group(2)))
+    m = _SPEC_BARE_RE.match(text)
+    if m:
+        return "total", float(m.group(1))
+    return None, None
+
+
+def _entry_line(market, outcome_desc=None):
+    market = market or {}
+    spec = market.get("specifier")
+    if spec is not None and str(spec).strip() != "":
+        kind, line = _parse_specifier_line(spec)
+        if kind is not None:
+            return kind, line
+        return None, None
+    outcomes = market.get("outcomes") or []
+    descs = [o.get("desc") for o in outcomes
+             if isinstance(o, dict) and isinstance(o.get("desc"), str)]
+
+    def _from_desc(text):
+        text = str(text).strip()
+        m = _OVER_UNDER_RE.match(text)
+        if m:
+            return "total", float(m.group(2))
+        m = _HCP_PAREN_RE.match(text)
+        if m:
+            value = float(m.group(2))
+            return "hcp", value if m.group(1) == "Home" else -value
+        m = _HCP_BARE_RE.match(text)
+        if m:
+            value = float(m.group(2))
+            return "hcp", value if m.group(1) == "Home" else -value
+        return None, None
+
+    if outcome_desc is not None and outcome_desc in descs:
+        kind, line = _from_desc(outcome_desc)
+        if kind is not None:
+            return kind, line
+    if descs:
+        parsed = {_from_desc(d) for d in descs}
+        parsed.discard((None, None))
+        if len(parsed) == 1:
+            return parsed.pop()
+        if parsed:
+            return None, None
+    for text in (market.get("desc"), market.get("name")):
+        if not text:
+            continue
+        m = _ASIAN_HCP_DESC_RE.search(str(text))
+        if m:
+            return "hcp", float(m.group(1))
+        m = _TOTAL_DESC_RE.search(str(text))
+        if m:
+            return "total", float(m.group(1))
+    return None, None
+
+
+def _specifier_matches(want, market, outcome_desc=None):
+    market = market or {}
+    entry_spec = market.get("specifier")
+    if entry_spec is not None and str(entry_spec).strip() != "":
+        if str(entry_spec) == str(want):
+            return True
+    want_kind, want_line = _parse_specifier_line(want)
+    if want_kind is None:
+        if want is None or str(want).strip() == "":
+            return True
+        return False
+    entry_kind, entry_line = _entry_line(market, outcome_desc)
+    if entry_kind is None:
+        return False
+    return entry_kind == want_kind and abs(entry_line - want_line) < 1e-9
+
+
+# --- binding: slip leg -> live selection (by marketId) ---
+def _kickoff_ok(leg, data):
+    """(ok, reason). Uses the live estimateStartTime; falls back to
+    the slip's kickoff_wat when the live value is absent."""
+    est = (data or {}).get("estimateStartTime")
+    kickoff = None
+    if est:
+        try:
+            ms = est if est > 1e12 else est * 1000
+            kickoff = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+        except Exception:
+            kickoff = None
+    if kickoff is None and leg.get("kickoff_wat"):
+        try:
+            kickoff = datetime.fromisoformat(
+                str(leg["kickoff_wat"]).replace("Z", "+00:00"))
+        except Exception:
+            kickoff = None
+    if kickoff is None:
+        return True, None  # no kickoff known: fail open, the market check decides
+    now = datetime.now(timezone.utc)
+    if (kickoff - now).total_seconds() < KICKOFF_BUFFER_MIN * 60:
+        return False, "kickoff_too_close"
+    return True, None
+
+
+def bind_leg(leg, event_cache, listing):
+    """Bind one slip leg to a live selection.
+
+    Returns (selection_or_None, reason_or_None, audit). The audit
+    records market_bound (bool) and bound_market_id even when the leg
+    is dropped on kickoff, so a dry run can verify the market binding
+    independently of the kickoff gate. Binding is by marketId from
+    the slip — never by market name.
+    """
+    audit = {"market_bound": False, "bound_market_id": None,
+             "resolve_how": None, "resolve_score": None}
+    eid, how, score = resolve_event_id(leg, listing)
+    audit["resolve_how"] = how
+    audit["resolve_score"] = round(score, 3) if score else score
+    if not eid:
+        return None, "no_event_id", audit
+    if eid not in event_cache:
+        url = (EVENT + "?eventId=" + urllib.parse.quote(eid)
+               + "&productId=3&_t=" + str(int(time.time() * 1000)))
+        try:
+            event_cache[eid] = get_json(url)
+        except Exception as e:
+            return None, f"fetch_failed:{type(e).__name__}", audit
+        # If this event was rate-limited (19411), pause extra so the
+        # next event fetch does not trip the same limit.
+        if isinstance(event_cache[eid], dict) and \
+                event_cache[eid].get("bizCode") == 19411:
+            time.sleep(10)
+        time.sleep(PACE)
+    d = event_cache[eid]
+    if not isinstance(d, dict) or d.get("bizCode") != 10000 or not d.get("data"):
+        return None, f"fetch_failed:bizCode_{d.get('bizCode') if isinstance(d, dict) else 'n/a'}", audit
+    data = d["data"]
+    kickoff_ok, kickoff_reason = _kickoff_ok(leg, data)
+    # --- bind by marketId (the critical rule) ---
+    # The market is matched on (marketId + specifier + name) together:
+    # one marketId can carry several lines (e.g. Over/Under id 18 has
+    # a total=0.5, a total=1.5 and a total=2.5 entry), so matching on
+    # the id alone could bind the wrong line. The name is a
+    # cross-check, never the search key: if the id+specifier matches
+    # but the live name differs, the leg is dropped (fail closed).
+    # The binding is attempted BEFORE the kickoff return, so a dry
+    # run can verify the market binding even for a leg that is
+    # dropped on kickoff; the kickoff reason still takes precedence
+    # for the reported drop reason.
+    want_mid = str(leg.get("market_id") or "")
+    want_spec = leg.get("specifier")
+    if want_spec is None:
+        want_spec = ""
+    want_out = str(leg.get("outcome") or "")
+    want_name = str(leg.get("market") or "")
+    market_reason = "BOOK_AS_NOT_OFFERED"
+    live_market = None
+    name_mismatch_seen = None
+    if want_mid:
+        for m in data.get("markets") or []:
+            if str(m.get("id")) != want_mid:
+                continue
+            live_name = str(m.get("name") or "")
+            if live_name != want_name:
+                # id+specifier may match but the live market is a
+                # different market under that id — fail closed.
+                name_mismatch_seen = (f"live={live_name!r} "
+                                      f"slip={want_name!r}")
+                continue
+            if not _specifier_matches(want_spec, m, want_out):
+                continue
+            live_market = m
+            break
+    if live_market is None:
+        if name_mismatch_seen:
+            audit["name_mismatch"] = name_mismatch_seen
+        return None, (kickoff_reason if not kickoff_ok else market_reason), audit
+    live_outcome = None
+    for o in live_market.get("outcomes") or []:
+        if str(o.get("desc")) == want_out:
+            live_outcome = o
+            break
+    if live_outcome is None:
+        return None, (kickoff_reason if not kickoff_ok else market_reason), audit
+    try:
+        odds = float(live_outcome.get("odds"))
+    except Exception:
+        return None, (kickoff_reason if not kickoff_ok else market_reason), audit
+    if odds <= 1:
+        return None, (kickoff_reason if not kickoff_ok else "suspended"), audit
+    audit["market_bound"] = True
+    audit["bound_market_id"] = want_mid
+    if not kickoff_ok:
+        return None, kickoff_reason, audit
+    status = str(data.get("matchStatus") or "")
+    if status and status.lower() not in ("not start", "not started", ""):
+        return None, f"already_started:{status}", audit
+    selection = {
+        "eventId": eid,
+        "gameId": str(data.get("gameId")),
+        "marketId": want_mid,
+        "specifier": str(live_market.get("specifier") or ""),
+        "outcomeId": str(live_outcome.get("id")),
+        "odds": odds,
+        "_match": f"{leg.get('home')} v {leg.get('away')}",
+        "_market": live_name,
+        "_outcome": want_out,
+        "_market_id": want_mid,
+        "_analysed_odds": leg.get("odds"),
+    }
+    return selection, None, audit
+
+
+def create_code(selections):
+    body = {"selections": [
+        {k: v for k, v in s.items() if not k.startswith("_")}
+        for s in selections]}
+    status, resp = post_json(SHARE, body)
+    if resp.get("bizCode") != 10000 or not (resp.get("data") or {}).get("shareCode"):
+        return None, resp
+    data = resp["data"]
+    return {
+        "code": data["shareCode"],
+        "loadUrl": data.get("shareURL") or
+        f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
+        "ticket_legs": len((data.get("ticket") or {}).get("selections") or []),
+    }, resp
+
+
+def _share_read(code):
+    """GET the share code (read-only). Returns the parsed response."""
+    url = SHARE + "/" + urllib.parse.quote(code)
+    return get_json(url, retries=3)
+
+
+def _share_legs_and_total(resp):
+    """(legs, total_odds, event_ids) from a share-read response.
+
+    The response carries NO totalOdds field: ticket.selections hold
+    (eventId, marketId, specifier, outcomeId) with no odds and no
+    outcome desc, and the live odds live in data.outcomes[] (the
+    full event objects). The total is therefore the product of the
+    outcome odds resolved through outcomes, matching each selection
+    by (eventId, marketId, specifier, outcomeId). Each leg gains an
+    _odds / _outcome_desc when resolvable. If no leg's odds resolve
+    the total is None (unverifiable); if only some resolve the total
+    is the partial product (a mismatch against the booked total,
+    which is the correct signal — a leg's market changed).
+    """
+    data = (resp or {}).get("data") or {}
+    ticket = data.get("ticket") or {}
+    legs = ticket.get("selections") or []
+    if not isinstance(legs, list):
+        legs = []
+    outcomes_by_eid = {}
+    for o in data.get("outcomes") or []:
+        if isinstance(o, dict) and o.get("eventId"):
+            outcomes_by_eid[str(o["eventId"])] = o
+    total = 1.0
+    resolved = 0
+    for sel in legs:
+        if not isinstance(sel, dict):
+            continue
+        ev = outcomes_by_eid.get(str(sel.get("eventId")))
+        odds = None
+        desc = None
+        if ev:
+            for m in ev.get("markets") or []:
+                if str(m.get("id")) != str(sel.get("marketId")):
+                    continue
+                spec = m.get("specifier")
+                want_spec = sel.get("specifier")
+                if spec is not None and want_spec is not None and \
+                        str(spec) != str(want_spec):
+                    continue
+                for o in m.get("outcomes") or []:
+                    if str(o.get("id")) == str(sel.get("outcomeId")):
+                        odds = o.get("odds")
+                        desc = o.get("desc")
+                        break
+                if odds is not None:
+                    break
+        if odds is not None:
+            try:
+                total *= float(odds)
+                resolved += 1
+            except Exception:
+                pass
+            sel["_odds"] = odds
+            sel["_outcome_desc"] = desc
+    if resolved == 0:
+        total = None
+    eids = [str(s.get("eventId")) for s in legs
+            if isinstance(s, dict) and s.get("eventId")]
+    return legs, total, eids
+
+
+def verify_code(code, want_legs, want_total, want_selections=None,
+                check_total=True):
+    """Reload-verify one code. Returns (ok, detail) where detail has
+    reload_legs, reload_total, and a mismatch note when not ok.
+    Checks, in order: the share-read succeeds; the leg count matches
+    what was booked (fewer = silently trimmed); the total odds are
+    within 15% of the booked total (when check_total is set); and,
+    when want_selections is given, every reloaded leg's (eventId,
+    marketId, specifier, outcomeId) matches a booked selection (a
+    substitution is a mismatch, not a silent pass).
+    NOTE: the total check is only meaningful for a FRESH code
+    (verified seconds after booking). For a code booked hours ago
+    the reload resolves live/in-play odds for legs that have kicked
+    off, so the total drifts from the booked total even when the
+    code is intact — pass check_total=False for old codes and rely
+    on the leg count + market-level checks."""
+    resp = _share_read(code)
+    if not isinstance(resp, dict) or resp.get("bizCode") != 10000:
+        return False, {"error": "share_read_failed",
+                       "bizCode": resp.get("bizCode") if isinstance(resp, dict) else None}
+    legs, total, _ = _share_legs_and_total(resp)
+    detail = {"reload_legs": len(legs),
+              "reload_total": round(total, 2) if total is not None else None}
+    if want_legs and len(legs) != want_legs:
+        detail["mismatch"] = (f"reload has {len(legs)} legs, "
+                              f"booked {want_legs} (silently trimmed)")
+        return False, detail
+    if check_total and want_total:
+        if total is None:
+            detail["mismatch"] = ("reload total could not be resolved "
+                                  "from the share-read outcomes")
+            return False, detail
+        lo, hi = want_total * 0.85, want_total * 1.15
+        if not (lo <= total <= hi):
+            detail["mismatch"] = (f"reload total {round(total, 2)} outside "
+                                  f"15% of booked {want_total}")
+            return False, detail
+    if want_selections:
+        want_keys = {(str(s.get("eventId")), str(s.get("marketId")),
+                      str(s.get("specifier") or ""),
+                      str(s.get("outcomeId")))
+                     for s in want_selections}
+        got_keys = {(str(s.get("eventId")), str(s.get("marketId")),
+                     str(s.get("specifier") or ""),
+                     str(s.get("outcomeId")))
+                    for s in legs if isinstance(s, dict)}
+        if got_keys != want_keys:
+            detail["mismatch"] = ("reloaded legs do not match the booked "
+                                  "selections (substitution or trim)")
+            detail["missing"] = sorted(want_keys - got_keys)[:5]
+            detail["extra"] = sorted(got_keys - want_keys)[:5]
+            return False, detail
+    return True, detail
+
+
+# --- files: journal, codes, booking log ---
+def atomic_write_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2)
+    os.replace(tmp, path)
+
+
+def load_journal(journal_path):
+    if not os.path.exists(journal_path):
+        return {"slips": {}}
+    try:
+        with open(journal_path, encoding="utf-8") as f:
+            j = json.load(f)
+        if not isinstance(j, dict) or not isinstance(j.get("slips"), dict):
+            raise ValueError("journal has wrong shape")
+        return j
+    except Exception as e:
+        print(f"FATAL: booking journal corrupt ({journal_path}): {e}")
+        print("Aborting — the journal may already hold live codes; "
+              "re-booking would mint duplicates. Re-run with --force only "
+              "to deliberately re-book every slip.")
+        raise SystemExit(2)
+
+
+def load_early_codes(run_dir):
+    path = os.path.join(run_dir, "early_codes.json")
+    if not os.path.exists(path):
+        return {"slips": []}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_slips(run_dir):
+    path = os.path.join(run_dir, "slips.json")
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    slips = doc.get("slips") or []
+    return doc, slips
+
+
+def _load_existing_json(path):
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"FATAL: existing file corrupt ({path}): {e} — refusing "
+              "to overwrite it")
+        raise SystemExit(2)
+
+
+# --- single-owner lock (flock, held for the whole booking run) ---
+class BookingLock:
+    def __init__(self, path):
+        self.path = path
+        self.fd = None
+
+    def __enter__(self):
+        self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.fd)
+            self.fd = None
+            print("booking already in progress — another booking run "
+                  "holds the lock; minting NOTHING.")
+            raise SystemExit(3)
+        return self
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self.fd)
+                self.fd = None
+        return False
+
+
+def _leg_key(leg):
+    """Booking identity of one slip leg: eventId + market triple
+    (NE25) — a fixture can carry two different markets across slips."""
+    return (str(leg.get("eventId") or ""),
+            str(leg.get("market_id") or ""),
+            str(leg.get("specifier") or ""),
+            str(leg.get("outcome") or ""))
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="Book slips on SportyBet Nigeria via the API "
+                    "(E3 share codes). Codes only — never log in, "
+                    "never stake money.")
+    ap.add_argument("--run-dir", default=None,
+                    help="run folder holding slips.json (default: "
+                    "today's folder in Africa/Lagos)")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="resolve every leg and print the bookAs it "
+                    "WOULD post; never POST to /orders/share")
+    ap.add_argument("--book", action="store_true",
+                    help="bind and mint share codes")
+    ap.add_argument("--verify-codes", action="store_true",
+                    help="reload-verify every code in codes.json by "
+                    "share-read (GET only, no POST)")
+    ap.add_argument("--force", action="store_true",
+                    help="re-book slips that already have a journaled code")
+    ap.add_argument("--journal", default=None,
+                    help="booking journal path (default: "
+                    "booking_<date>_journal.json in the run folder)")
+    ap.add_argument("--out-dir", default=None,
+                    help="output dir for booking_<date>.json and "
+                    "codes.json (default: the run folder)")
+    ap.add_argument("--lock-hold-secs", type=int, default=0,
+                    help="TEST ONLY: hold the booking lock this many "
+                    "seconds after acquiring it, then exit")
+    args = ap.parse_args()
+    if args.run_dir:
+        run_dir = args.run_dir
+    else:
+        today = datetime.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+        run_dir = os.path.expanduser(f"~/workspace/daily-runs/{today}")
+    date = os.path.basename(os.path.normpath(run_dir))
+    out_dir = args.out_dir or run_dir
+    os.makedirs(out_dir, exist_ok=True)
+    journal_path = args.journal or os.path.join(
+        run_dir, f"booking_{date}_journal.json")
+    lock_path = os.path.join(run_dir, "booking.lock")
+
+    if args.verify_codes:
+        # Read-only verification of already-minted codes (no lock
+        # needed: nothing is minted here).
+        codes_path = os.path.join(run_dir, "codes.json")
+        codes_doc = _load_existing_json(codes_path)
+        if not codes_doc:
+            print(f"no codes.json at {codes_path}")
+            return 1
+        slips_arr = codes_doc.get("slips") or []
+        codes_map = codes_doc.get("codes") or {}
+        ok_all, checked = True, 0
+        for entry in slips_arr:
+            code = (entry or {}).get("code")
+            name = (entry or {}).get("category") or "?"
+            want_legs = (entry or {}).get("legs")
+            want_total = (entry or {}).get("combined_odds")
+            if not code:
+                print(f"  {name}: no code recorded — skipped")
+                continue
+            checked += 1
+            # These codes were booked hours ago: the reload total
+            # resolves live/in-play odds for kicked-off legs and
+            # drifts from the booked total, so the total is reported
+            # but not failed on here. The leg count (the trim check)
+            # is the binding assertion for old codes.
+            ok, detail = verify_code(code, want_legs or 0, want_total,
+                                     check_total=False)
+            status = "OK" if ok else "MISMATCH"
+            if not ok:
+                ok_all = False
+            drift = ""
+            if detail.get("reload_total") is not None and want_total:
+                pct = (detail["reload_total"] / want_total - 1) * 100
+                drift = f" (reload total {detail['reload_total']} vs booked {want_total}, {pct:+.1f}%)"
+            print(f"  {name}: {code} reload {detail.get('reload_legs')} legs "
+                  f"total {detail.get('reload_total')} — {status}"
+                  + (f" ({detail.get('mismatch')})" if detail.get("mismatch") else "")
+                  + (f" ({detail.get('error')})" if detail.get("error") else "")
+                  + drift)
+        # Also verify any codes in the map that have no slips entry.
+        for name, code in codes_map.items():
+            if code and not any((e or {}).get("category") == name
+                                for e in slips_arr):
+                checked += 1
+                ok, detail = verify_code(code, 0, None)
+                print(f"  {name}: {code} (map only) reload "
+                      f"{detail.get('reload_legs')} legs — "
+                      f"{'OK' if ok else 'MISMATCH'}")
+                if not ok:
+                    ok_all = False
+        print(f"verify-codes: {checked} codes checked, "
+              f"{'ALL OK' if ok_all else 'MISMATCHES FOUND'}")
+        return 0 if ok_all else 1
+
+    if not args.dry_run and not args.book:
+        ap.error("nothing to do: pass --dry-run, --book, or --verify-codes")
+    if args.dry_run and args.book:
+        ap.error("--dry-run and --book are mutually exclusive")
+
+    with BookingLock(lock_path):
+        if args.lock_hold_secs:
+            print(f"TEST: holding booking lock for {args.lock_hold_secs}s")
+            time.sleep(args.lock_hold_secs)
+            print("TEST: lock released, exiting without minting")
+            return 0
+        _, slips = load_slips(run_dir)
+        print(f"run date: {date} (from run folder); journal: {journal_path}")
+        print(f"slips.json: {len(slips)} slips")
+        early = load_early_codes(run_dir)
+        early_by_cat = {s.get("category"): s for s in early.get("slips") or []}
+        # Fixture listing (once) for eventId verification / Dice fallback.
+        print("fetching fixture listing (pcUpcomingEvents, timeline=24)...")
+        try:
+            listing = fetch_listing()
+        except Exception as e:
+            print(f"FATAL: listing fetch failed: {e}")
+            return 1
+        print(f"listing: {len(listing)} events")
+        # Deduplicate legs by (eventId, market triple) for binding.
+        event_cache = {}
+        bound = {}
+        order = []
+        for slip in slips:
+            name = slip.get("name") or "?"
+            for leg in slip.get("legs") or []:
+                key = _leg_key(leg)
+                if key not in bound:
+                    order.append((key, leg))
+        print(f"unique legs to bind: {len(order)}")
+        for key, leg in order:
+            sel, reason, audit = bind_leg(leg, event_cache, listing)
+            bound[key] = (sel, reason, audit, leg)
+        n_bound = sum(1 for s, _, _, _ in bound.values() if s is not None)
+        print(f"bound: {n_bound}/{len(bound)}; "
+              f"dropped: {len(bound) - n_bound}")
+        for key, (sel, reason, audit, leg) in bound.items():
+            if sel is None:
+                print(f"  dropped: {leg.get('home')} v {leg.get('away')} "
+                      f"[{leg.get('market')}: {leg.get('outcome')}] — {reason}"
+                      + (f" (market bound to {audit.get('bound_market_id')})"
+                         if audit.get("market_bound") else ""))
+        if args.dry_run:
+            print("\n--dry-run: bookAs each slip WOULD post (no E3 call) --")
+            for slip in slips:
+                name = slip.get("name") or "?"
+                if name in NEVER_REBOOK:
+                    e = early_by_cat.get(name)
+                    print(f"{name}: SKIPPED (never_rebook; standing code "
+                          f"{(e or {}).get('code') or 'none'})")
+                    continue
+                sels, dropped = [], []
+                for leg in slip.get("legs") or []:
+                    sel, reason, audit, _ = bound[_leg_key(leg)]
+                    if sel is None:
+                        dropped.append((leg, reason))
+                    else:
+                        sels.append(sel)
+                total = 1.0
+                for s in sels:
+                    total *= s["odds"]
+                print(f"{name}: WOULD BOOK {len(sels)}/{len(slip.get('legs') or [])} "
+                      f"legs total {round(total, 2)}")
+                for s in sels:
+                    print(f"    {s['_match']} | {s['_market']} "
+                          f"(id {s['_market_id']}) {s['_outcome']} "
+                          f"@ {s['odds']} | outcomeId {s['outcomeId']} "
+                          f"| gameId {s['gameId']}")
+                for leg, reason in dropped:
+                    print(f"    DROP {leg.get('home')} v {leg.get('away')} "
+                          f"[{leg.get('market')}: {leg.get('outcome')}] — {reason}")
+            print("dry-run OK: nothing posted, nothing journalled")
+            return 0
+
+        # --book: mint codes sequentially, journal each immediately.
+        journal = load_journal(journal_path)
+        log = {"date": date,
+               "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+               "booker": "book_slips_api.py",
+               "slips": {}}
+
+        def journal_code(name, code_info, n_legs, total):
+            journal["slips"][name] = {
+                "code": code_info["code"], "loadUrl": code_info["loadUrl"],
+                "booked": n_legs, "totalOdds": total,
+                "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+            }
+            atomic_write_json(journal_path, journal)
+
+        def book_one(name, legs):
+            if name in journal["slips"] and not args.force:
+                j = journal["slips"][name]
+                log["slips"][name] = {
+                    "code": j["code"], "loadUrl": j["loadUrl"],
+                    "requested": len(legs), "booked": j["booked"],
+                    "totalOdds": j["totalOdds"], "booked_legs": [],
+                    "unmatched": [],
+                    "error": "skipped: already journaled"}
+                print(f"{name}: SKIPPED (already journaled {j['code']})")
+                return
+            sels, unmatched = [], []
+            for leg in legs:
+                sel, reason, audit, _ = bound[_leg_key(leg)]
+                if sel is None:
+                    unmatched.append({"eventId": leg.get("eventId"),
+                                      "match": f"{leg.get('home')} v {leg.get('away')}",
+                                      "market": leg.get("market"),
+                                      "outcome": leg.get("outcome"),
+                                      "market_id": leg.get("market_id"),
+                                      "reason": reason})
+                else:
+                    sels.append(sel)
+            if not sels:
+                log["slips"][name] = {"code": None, "requested": len(legs),
+                                      "booked": 0, "totalOdds": None,
+                                      "unmatched": unmatched,
+                                      "error": "no picks could be mapped"}
+                print(f"{name}: NO CODE (0/{len(legs)} bound)")
+                return
+            # Split above the 50-leg site cap into sequential parts.
+            parts = [sels[i:i + MAX_LEGS_PER_SLIP]
+                     for i in range(0, len(sels), MAX_LEGS_PER_SLIP)]
+            for pi, chunk in enumerate(parts):
+                part_name = name if len(parts) == 1 else f"{name}_part{pi + 1}"
+                try:
+                    code_info, resp = create_code(chunk)
+                except Exception as e:
+                    log["slips"][part_name] = {
+                        "code": None, "requested": len(legs),
+                        "booked": len(chunk), "totalOdds": None,
+                        "unmatched": unmatched,
+                        "error": f"{type(e).__name__}: {e}"}
+                    print(f"{part_name}: E3 FAILED ({type(e).__name__})")
+                    return
+                if code_info is None:
+                    log["slips"][part_name] = {
+                        "code": None, "requested": len(legs),
+                        "booked": len(chunk), "totalOdds": None,
+                        "unmatched": unmatched,
+                        "error": str(resp)[:300]}
+                    print(f"{part_name}: E3 FAILED "
+                          f"bizCode={resp.get('bizCode')}")
+                    return
+                total = 1.0
+                for s in chunk:
+                    total *= s["odds"]
+                total = round(total, 2)
+                # Reload-verify before journaling (runbook §7).
+                ok, detail = verify_code(code_info["code"], len(chunk),
+                                         total, want_selections=chunk)
+                if not ok:
+                    print(f"{part_name}: {code_info['code']} reload "
+                          f"MISMATCH ({detail.get('mismatch') or detail}) — "
+                          "re-booking once")
+                    try:
+                        code_info2, resp2 = create_code(chunk)
+                    except Exception as e:
+                        log["slips"][part_name] = {
+                            "code": code_info["code"],
+                            "requested": len(legs), "booked": len(chunk),
+                            "totalOdds": total, "unmatched": unmatched,
+                            "error": f"reload mismatch; re-book failed: {e}",
+                            "verified": False,
+                            "reload": detail}
+                        print(f"{part_name}: re-book failed ({e}) — "
+                              f"keeping first code {code_info['code']} "
+                              "as UNVERIFIED")
+                        journal_code(part_name, code_info, len(chunk), total)
+                        continue
+                    if code_info2 is None:
+                        log["slips"][part_name] = {
+                            "code": code_info["code"],
+                            "requested": len(legs), "booked": len(chunk),
+                            "totalOdds": total, "unmatched": unmatched,
+                            "error": "reload mismatch; re-book failed",
+                            "verified": False, "reload": detail}
+                        print(f"{part_name}: re-book failed — keeping "
+                              f"first code {code_info['code']} as UNVERIFIED")
+                        journal_code(part_name, code_info, len(chunk), total)
+                        continue
+                    total2 = round(
+                        __import__("math").prod(s["odds"] for s in chunk), 2)
+                    ok2, detail2 = verify_code(code_info2["code"],
+                                               len(chunk), total2,
+                                               want_selections=chunk)
+                    if not ok2:
+                        log["slips"][part_name] = {
+                            "code": code_info2["code"],
+                            "requested": len(legs), "booked": len(chunk),
+                            "totalOdds": total2, "unmatched": unmatched,
+                            "error": "reload mismatch after re-book",
+                            "verified": False, "reload": detail2}
+                        print(f"{part_name}: {code_info2['code']} STILL "
+                              f"trimmed on reload ({detail2}) — reporting "
+                              "as trimmed")
+                        journal_code(part_name, code_info2, len(chunk), total2)
+                        continue
+                    code_info, total = code_info2, total2
+                    print(f"{part_name}: re-booked as {code_info['code']} "
+                          "(reload verified)")
+                journal_code(part_name, code_info, len(chunk), total)
+                log["slips"][part_name] = {
+                    "code": code_info["code"], "loadUrl": code_info["loadUrl"],
+                    "requested": len(legs), "booked": len(chunk),
+                    "ticket_legs": code_info["ticket_legs"],
+                    "totalOdds": total,
+                    "booked_legs": [{"eventId": s["eventId"],
+                                     "match": s["_match"],
+                                     "bound_market": s["_market"],
+                                     "bound_market_id": s["_market_id"],
+                                     "bound_outcome": s["_outcome"],
+                                     "bound_odds": s["odds"],
+                                     "analysed_odds": s["_analysed_odds"]}
+                                    for s in chunk],
+                    "unmatched": unmatched, "error": None,
+                    "verified": True}
+                print(f"{part_name}: {code_info['code']} "
+                      f"{len(chunk)}/{len(legs)} legs total {total} "
+                      f"(ticket {code_info['ticket_legs']}, reload verified)")
+            time.sleep(0.5)
+
+        for slip in slips:
+            name = slip.get("name") or "?"
+            legs = slip.get("legs") or []
+            if name in NEVER_REBOOK:
+                e = early_by_cat.get(name)
+                if not legs:
+                    log["slips"][name] = {
+                        "code": (e or {}).get("code"),
+                        "loadUrl": (e or {}).get("loadUrl") or
+                        (f"https://www.sportybet.com/ng/?shareCode={e['code']}"
+                         if e and e.get("code") else None),
+                        "requested": 0, "booked": 0, "totalOdds": None,
+                        "booked_legs": [], "unmatched": [],
+                        "error": "skipped: pool empty — early fixtures "
+                                 "kicked off; delivered Overnight code "
+                                 "stands, not re-booked"}
+                    print(f"{name}: SKIPPED (pool empty; delivered code "
+                          f"{(e or {}).get('code') or 'unknown'} stands)")
+                    continue
+                if not e or not e.get("code"):
+                    log["slips"][name] = {
+                        "code": None, "requested": len(legs), "booked": 0,
+                        "totalOdds": None, "booked_legs": [], "unmatched": [],
+                        "error": "never_rebook but no standing code in "
+                                 "early_codes.json — refusing to guess"}
+                    print(f"{name}: NO STANDING CODE — not re-booked")
+                    continue
+                log["slips"][name] = {
+                    "code": e["code"],
+                    "loadUrl": e.get("loadUrl") or
+                    f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                    "requested": e.get("legs") or len(legs),
+                    "booked": e.get("legs") or len(legs),
+                    "totalOdds": e.get("combined_odds"),
+                    "booked_legs": [], "unmatched": [],
+                    "error": "already booked by early pass — not re-booked"}
+                print(f"{name}: {e['code']} (early pass, not re-booked)")
+                continue
+            book_one(name, legs)
+
+        # Merge booking log + codes.json with any existing files
+        # (preserving the early-pass Overnight entry verbatim).
+        booking_path = os.path.join(out_dir, f"booking_{date}.json")
+        existing_booking = _load_existing_json(booking_path)
+        merged = {"date": date,
+                  "booked_at_utc": datetime.now(timezone.utc).isoformat(),
+                  "booker": "book_slips_api.py",
+                  "slips": {}}
+        if existing_booking:
+            for k, v in existing_booking.items():
+                if k not in ("date", "booked_at_utc", "slips", "booker"):
+                    merged[k] = v
+            merged["slips"].update(existing_booking.get("slips") or {})
+        for name, entry in log["slips"].items():
+            if name in NEVER_REBOOK and name in merged["slips"]:
+                continue
+            merged["slips"][name] = entry
+        atomic_write_json(booking_path, merged)
+        codes_path = os.path.join(out_dir, "codes.json")
+        existing_codes = _load_existing_json(codes_path)
+        merged_codes = dict((existing_codes or {}).get("codes") or {})
+        slips_arr = list((existing_codes or {}).get("slips") or [])
+        by_cat = {s.get("category"): i for i, s in enumerate(slips_arr)
+                  if isinstance(s, dict)}
+        for name, entry in log["slips"].items():
+            if entry.get("code"):
+                merged_codes[name] = entry["code"]
+            elif name not in merged_codes:
+                merged_codes[name] = ""
+            if not entry.get("code"):
+                continue
+            if name in NEVER_REBOOK and name in by_cat:
+                continue
+            new_entry = {"category": name, "code": entry["code"],
+                         "status": "booked",
+                         "loadUrl": entry.get("loadUrl"),
+                         "legs": entry.get("booked"),
+                         "combined_odds": entry.get("totalOdds")}
+            if name in by_cat:
+                slips_arr[by_cat[name]] = new_entry
+            else:
+                by_cat[name] = len(slips_arr)
+                slips_arr.append(new_entry)
+        codes_doc = {"date": date,
+                     "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+                     "codes": merged_codes, "slips": slips_arr}
+        atomic_write_json(codes_path, codes_doc)
+        print(f"wrote {os.path.basename(booking_path)} and codes.json: "
+              f"{sorted(merged['slips'])}")
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

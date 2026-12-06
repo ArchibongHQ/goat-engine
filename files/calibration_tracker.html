@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G.O.A.T. Calibration Tracker — 30-day record</title><style>
+:root{--bg:#f7f7f5;--card:#fff;--text:#1a1a1a;--muted:#5c5c5c;--border:#ddd;
+--agree:#1d7a3d;--agree-bg:#e2f3e8;--modify:#8a6100;--modify-bg:#fdf3d7;
+--reject:#a12020;--reject-bg:#fbe4e4;--accent:#0b5cad;--accent-bg:#e3eefb}
+@media(prefers-color-scheme:dark){:root{--bg:#141414;--card:#1e1e1e;--text:#ececec;
+--muted:#a8a8a8;--border:#3a3a3a;--agree:#5fd08a;--agree-bg:#173a24;--modify:#e8b93e;
+--modify-bg:#3d2f08;--reject:#f08a8a;--reject-bg:#3d1a1a;--accent:#7ab8f5;--accent-bg:#16283d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:0 14px 40px}
+h1{font-size:26px;line-height:1.25;margin:18px 0 4px}
+h2{font-size:20px;margin:28px 0 10px;border-bottom:2px solid var(--border);padding-bottom:4px}
+h3{font-size:17px;margin:22px 0 8px}
+.sub{color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin:12px 0}
+.badge{display:inline-block;padding:2px 10px;border-radius:20px;font-weight:700;font-size:13px}
+.badge.pick{background:var(--agree-bg);color:var(--agree)}
+.badge.nobet{background:var(--reject-bg);color:var(--reject)}
+.badge.flag{background:var(--accent-bg);color:var(--accent)}
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;text-align:center}
+.stat b{font-size:24px;display:block}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap}
+tr.sel td{background:var(--agree-bg);font-weight:600}
+.num{font-variant-numeric:tabular-nums;text-align:right}
+.scroll{overflow-x:auto}
+.pos{color:var(--agree);font-weight:700}.neg{color:var(--reject);font-weight:700}
+.note{background:var(--modify-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.warn{background:var(--reject-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.meta{color:var(--muted);font-size:13px}
+footer{color:var(--muted);font-size:13px;margin-top:30px}
+@media print{body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
+</style></head>
+<body><main>
+<h1>G.O.A.T. Calibration Tracker</h1>
+<p class="sub">A running record of claimed confidence against what actually landed.
+Updated each morning by the morning scoring loop. Generated 2026-12-06 18:24 WAT.</p>
+<div class="card"><p><b>5 of 30 scored days.</b> After 30 scored days
+this record replaces the interim implied-probability band map with a calibration
+fitted on our own results. Until then, confidence is <b>agent judgement</b>, not a
+fitted model, and no weight moves on a single day alone.</p></div>
+<h2>Overall so far</h2>
+<div class="statgrid">
+<div class="stat"><b>1059 of 1227</b>Legs settled</div>
+<div class="stat"><b>820</b>Won</div>
+<div class="stat"><b>232</b>Lost</div>
+<div class="stat"><b>7</b>Pushes</div>
+<div class="stat"><b>77.9%</b>Hit rate</div>
+<div class="stat"><b>−47.35 units</b>Profit (−4.47%)</div>
+<div class="stat"><b>14.310%</b>Brier, ours</div>
+<div class="stat"><b>14.297%</b>Brier, market</div>
+</div>
+<p>Brier is the mean squared error of the stated chance against the outcome —
+lower is better. Ours is below the market's when the model is ahead.</p>
+
+<h2>Claimed confidence vs settled hit rate, by band</h2>
+<p>Accumulated across every scored day. Gap is hit rate minus claimed confidence. A band 10 points or more below its claim is over-confident; 10 points or more above it under-claimed.</p>
+<div class="scroll"><table><tr><th>Band</th><th>Claimed</th><th>Hit rate</th><th>Gap</th><th>Legs settled</th><th>Days</th></tr>
+<tr><td>20-30%</td><td class="num">25.0%</td><td class="num">0.0%</td><td class="num neg">-25.0% — over-confident</td><td class="num">2</td><td class="num">1</td></tr>
+<tr><td>30-40%</td><td class="num">35.0%</td><td class="num">0.0%</td><td class="num neg">-35.0% — over-confident</td><td class="num">6</td><td class="num">2</td></tr>
+<tr><td>40-50%</td><td class="num">45.0%</td><td class="num">62.5%</td><td class="num pos">+17.5% — under-claimed</td><td class="num">8</td><td class="num">4</td></tr>
+<tr><td>50-60%</td><td class="num">55.0%</td><td class="num">70.7%</td><td class="num pos">+15.7% — under-claimed</td><td class="num">83</td><td class="num">5</td></tr>
+<tr><td>60-70%</td><td class="num">65.0%</td><td class="num">76.5%</td><td class="num pos">+11.5% — under-claimed</td><td class="num">445</td><td class="num">5</td></tr>
+<tr><td>70-80%</td><td class="num">75.0%</td><td class="num">83.1%</td><td class="num ">+8.1%</td><td class="num">447</td><td class="num">5</td></tr>
+<tr><td>80-90%</td><td class="num">85.0%</td><td class="num">73.3%</td><td class="num neg">-11.7% — over-confident</td><td class="num">61</td><td class="num">5</td></tr>
+<tr><td>90-100%</td><td class="num">95.0%</td><td class="num">71.4%</td><td class="num neg">-23.6% — over-confident</td><td class="num">7</td><td class="num">1</td></tr>
+</table></div>
+<h2>By market family</h2>
+<p>Same accumulation, split by market family. Claimed is the mean confidence printed on the board for that family's graded legs.</p>
+<div class="scroll"><table><tr><th>Family</th><th>Claimed</th><th>Hit rate</th><th>Gap</th><th>Legs settled</th><th>Profit</th><th>Return</th></tr>
+<tr><td>double_chance</td><td class="num">67.8%</td><td class="num">82.5%</td><td class="num pos">+14.7% — under-claimed</td><td class="num">286</td><td class="num">−15.26</td><td class="num">−5.34%</td></tr>
+<tr><td>totals</td><td class="num">69.0%</td><td class="num">73.6%</td><td class="num ">+4.6%</td><td class="num">178</td><td class="num">−6.56</td><td class="num">−3.69%</td></tr>
+<tr><td>asian_handicap</td><td class="num">73.1%</td><td class="num">85.8%</td><td class="num pos">+12.7% — under-claimed</td><td class="num">165</td><td class="num">+1.31</td><td class="num">+0.79%</td></tr>
+<tr><td>team_totals</td><td class="num">71.9%</td><td class="num">81.8%</td><td class="num ">+9.9%</td><td class="num">154</td><td class="num">−6.17</td><td class="num">−4.01%</td></tr>
+<tr><td>goal_bounds</td><td class="num">65.6%</td><td class="num">75.7%</td><td class="num pos">+10.1% — under-claimed</td><td class="num">152</td><td class="num">−12.51</td><td class="num">−8.23%</td></tr>
+<tr><td>1x2</td><td class="num">61.5%</td><td class="num">58.5%</td><td class="num ">-3.0%</td><td class="num">41</td><td class="num">−3.98</td><td class="num">−9.71%</td></tr>
+<tr><td>corners</td><td class="num">73.8%</td><td class="num">48.3%</td><td class="num neg">-25.5% — over-confident</td><td class="num">29</td><td class="num">−6.64</td><td class="num">−22.90%</td></tr>
+<tr><td>draw_no_bet</td><td class="num">72.9%</td><td class="num">86.7%</td><td class="num pos">+13.8% — under-claimed</td><td class="num">19</td><td class="num">+0.54</td><td class="num">+2.84%</td></tr>
+<tr><td>btts</td><td class="num">72.6%</td><td class="num">55.6%</td><td class="num neg">-17.1% — over-confident</td><td class="num">18</td><td class="num">+3.48</td><td class="num">+19.33%</td></tr>
+<tr><td>both_halves</td><td class="num">64.6%</td><td class="num">75.0%</td><td class="num pos">+10.4% — under-claimed</td><td class="num">12</td><td class="num">−0.96</td><td class="num">−8.00%</td></tr>
+<tr><td>halves</td><td class="num">74.7%</td><td class="num">60.0%</td><td class="num neg">-14.7% — over-confident</td><td class="num">5</td><td class="num">−0.60</td><td class="num">−12.00%</td></tr>
+</table></div>
+<h2>Day by day</h2>
+<div class="scroll"><table><tr><th>Date</th><th>Legs</th><th>Settled</th><th>Won</th><th>Lost</th><th>Push</th><th>Hit rate</th><th>Profit</th><th>Return</th><th>Brier ours / market</th><th>CLV</th></tr>
+<tr><td>2026-12-01</td><td class="num">134</td><td class="num">128</td><td class="num">65</td><td class="num">61</td><td class="num">2</td><td class="num">51.6%</td><td class="num">−15.33</td><td class="num">−11.98%</td><td class="num">—</td><td class="num">—</td></tr>
+<tr><td>2026-12-02</td><td class="num">125</td><td class="num">98</td><td class="num">68</td><td class="num">28</td><td class="num">2</td><td class="num">70.8%</td><td class="num">−8.52</td><td class="num">−8.69%</td><td class="num">0.200 / 0.197</td><td class="num">+0.0180 (28 legs)</td></tr>
+<tr><td>2026-12-03</td><td class="num">125</td><td class="num">87</td><td class="num">76</td><td class="num">11</td><td class="num">—</td><td class="num">87.4%</td><td class="num">+1.46</td><td class="num">+1.68%</td><td class="num">0.110 / 0.101</td><td class="num">-0.0059 (45 legs)</td></tr>
+<tr><td>2026-12-04</td><td class="num">228</td><td class="num">200</td><td class="num">161</td><td class="num">38</td><td class="num">1</td><td class="num">80.9%</td><td class="num">−8.48</td><td class="num">−4.24%</td><td class="num">0.150 / 0.152</td><td class="num">-0.0010 (103 legs)</td></tr>
+<tr><td>2026-12-05</td><td class="num">615</td><td class="num">546</td><td class="num">450</td><td class="num">94</td><td class="num">2</td><td class="num">82.7%</td><td class="num">−16.48</td><td class="num">−3.02%</td><td class="num">0.136 / 0.137</td><td class="num">+0.0016 (69 legs)</td></tr>
+</table></div>
+<h2>Latest post-mortem</h2>
+<div class="card"><p><b>2026-12-05:</b> 450 won, 94 lost, 2 pushed — 546 settled of 615 picked. Hit rate 82.7% against 68.6% mean claimed confidence. Profit −16.48 (−3.02%).</p>
+<p><b>Best wins:</b> Tranmere Rovers FC v Salford City Home Team Total Corners @2.00; Lusitanos Saint-Maur v FC De Montlouis Handicap @2.00; Sweden v Scotland Handicap @1.90.</p>
+<p><b>Worst misses:</b> FC Slutsk v FK Arsenal Dzerzhinsk 1X2 @2.60; Adana Demirspor v Corluspor 1947 Goal Bounds @2.51; Norway v Wales Handicap @2.20.</p>
+</div>
+<p class="meta">Unavailable data is recorded as "Not publicly available", never estimated.
+Fixtures with no final result stay unscored, never guessed. Profit is notional: 1 unit per
+leg, for measuring only — no money was staked. Source: the scored boards in the daily run
+folders and hidden_files/calibration_tracker.json.</p>
+<footer>G.O.A.T. — Game Outcome Analysis Technology. Confidence is agent judgement until
+30 scored days exist.</footer>
+</main></body></html>

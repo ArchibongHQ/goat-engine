@@ -5,6 +5,11 @@ Usage:
   python3 livescore_fetch.py --date YYYY-MM-DD --run-dir <dir> \
       --step crosscheck|midday|prep|morning [--fixtures <path>] [--rate 2] [--dry-run] \
       [--enrich-cache <dir-or-file>] [--bank-dir <dir>]   # --step prep/midday only
+  python3 livescore_fetch.py --date <run-date> --run-dir <backfill-data-dir> \
+      --step backfill --backfill-date YYYY-MM-DD [--rate 2] [--n-jobs 3] \
+      [--families squads,player_stats,h2h,match_get]   # --step backfill only
+      # NOTE (F15b): daylist is NOT a --families value — it is always
+      # fetched (id source) and parse_families rejects it.
 
 Steps are dispatched through STEP_DISPATCH below — Slice B extends the
 fetcher by adding a step entry (and its family handlers to
@@ -37,6 +42,9 @@ Exit codes:
   2  unhandled exception: what exists was written, the exception was
      logged, and the enrich step treats this as "livescore partial",
      not as a run failure (audit §11.1).
+  --step backfill exit codes (DECISIONS D20): 0 date complete, 1 date
+  partial/failed (queue records the detail, runner moves on), 2 usage
+  error, 3 stopped by STOP, 4 paused mid-chunk.
 """
 
 import argparse
@@ -47,6 +55,16 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Backfill handler home (S2, 6 Dec 2026): the --step backfill handler
+# lives in the backfill staging dir, NOT in the goal dir — one canonical
+# fetcher, one handler. Override with LIVESCORE_BACKFILL_HOME. The
+# import is lazy (inside _run_backfill_step) so the live steps never
+# touch it; if the handler cannot be imported, --step backfill exits 2
+# with the import error, and every other step is unaffected.
+BACKFILL_HOME = os.environ.get(
+    "LIVESCORE_BACKFILL_HOME",
+    "/home/hatch/workspace/scratch/livescore-backfill-2026-12-06")
 
 from livescore_common import (
     DAYLIST_TTL_S, GISMO_BASE, MIDDAY_RECHECK_CAP, RECHECK_CAP, RateLimiter,
@@ -105,6 +123,32 @@ STEP_DISPATCH = {
 
 STEP_DISPATCH.update(PREP_STEP_DISPATCH)
 
+# Backfill step (S2, 6 Dec 2026; DECISIONS D4/D20/D30). handler is None
+# by design: main() dispatches --step backfill specially through
+# _run_backfill_step(), which lazily imports the handler from
+# BACKFILL_HOME. No wall cap — the backfill runs in continuous mode
+# (D7) and stops on pause window / STOP / queue empty, not on a cap.
+STEP_DISPATCH["backfill"] = {
+    "families": ["daylist", "squads", "player_stats", "h2h", "match_get",
+                 "referee", "topcards"],
+    "handler": None,
+    "outputs": ["raw/{date}/daylist.json",
+                "raw/{date}/squads/sr:match:<id>.json",
+                "raw/{date}/player_stats/sr:match:<id>.json",
+                "raw/{date}/h2h/sr:match:<id>.json",
+                "raw/{date}/match_get/sr:match:<id>.json",
+                "raw/seasons/season_<id>_topcards.json",
+                "packets/{date}.json",
+                "logs/fetch_{date}.json"],
+    "cap_min": None,
+    "description": ("Deep-history backfill for one date: day-list + "
+                    "gated squads/player-stats + season-scoped "
+                    "referee/topcards + h2h + match-get, written as raw "
+                    "files + distilled packet + fetch log under the "
+                    "backfill data dir (--run-dir). Overview SSR and "
+                    "match_timelinedelta are never fetched."),
+}
+
 
 # Family -> fetch function. Slice B registers its families here
 # (referee, squads, player-stats, h2h, match-get, topcards, overview,
@@ -126,10 +170,74 @@ FAMILY_HANDLERS.update({
     "h2h": fetch_h2h_versus,
     "match-get": fetch_match_get,
 })
+# Canonical underscored spellings (DECISIONS D30) — --families accepts
+# only these. The hyphenated spellings above stay registered: the live
+# steps use them, and removing them would break the live dispatch.
+FAMILY_HANDLERS.update({
+    "player_stats": fetch_match_stats,
+    "match_get": fetch_match_get,
+})
 
 
 def _default_fixtures(run_dir):
     return os.path.join(run_dir, "fixtures.json")
+
+
+def _load_backfill_handler():
+    """Lazily import the backfill handler from BACKFILL_HOME.
+
+    Returns the livescore_backfill module. Raises ImportError with a
+    clear message when the staging handler is absent — --step backfill
+    then exits 2 and no other step is affected.
+    """
+    if BACKFILL_HOME not in sys.path:
+        sys.path.insert(0, BACKFILL_HOME)
+    try:
+        import livescore_backfill  # noqa: E402
+    except ImportError as exc:
+        raise ImportError(
+            "backfill handler not importable from %s: %s "
+            "(LIVESCORE_BACKFILL_HOME overrides the staging dir)"
+            % (BACKFILL_HOME, exc))
+    return livescore_backfill
+
+
+def _run_backfill_step(args):
+    """--step backfill dispatch (DECISIONS D4/D20/D30).
+
+    Validates --backfill-date / --families through the handler, then
+    runs one backfilled date. Returns the handler's D20 exit code
+    (0/1/2/3/4). An unexpected exception is logged and exits 2, the
+    same contract as the other steps' unhandled-exception path.
+    """
+    try:
+        handler = _load_backfill_handler()
+    except ImportError as exc:
+        print("livescore_fetch: %s" % exc, file=sys.stderr)
+        return 2
+    try:
+        handler.validate_backfill_date(args.backfill_date)
+        families = handler.parse_families(args.families)
+        handler.validate_rate(args.rate)  # F9: 0 < rate <= 2.0, else exit 2
+    except handler.BackfillUsageError as exc:
+        print("livescore_fetch: %s" % exc, file=sys.stderr)
+        return 2
+    started = time.monotonic()
+    try:
+        rc = handler.run_backfill(
+            args.backfill_date, args.run_dir, job=args.job or "manual",
+            families=families, rate=args.rate, n_jobs=args.n_jobs,
+            run_date=args.date)
+    except Exception:  # noqa: BLE001 — unhandled: log, exit 2
+        tb = traceback.format_exc()
+        print("livescore_fetch: unhandled exception in step backfill:\n%s"
+              % tb, file=sys.stderr)
+        return 2
+    print("livescore_fetch step=backfill backfill_date=%s run_date=%s "
+          "rc=%s wall=%.1fs"
+          % (args.backfill_date, args.date, rc,
+             time.monotonic() - started))
+    return rc
 
 
 def dry_run_plan(args):
@@ -140,6 +248,27 @@ def dry_run_plan(args):
     so unless a fresh (<=20 s) cached day-list exists the plan budgets
     the full re-check cap and says so.
     """
+    if args.step == "backfill":
+        # Backfill dry-run: call plan for one historical date, no
+        # requests, no writes. Validates --backfill-date first.
+        try:
+            handler = _load_backfill_handler()
+        except ImportError as exc:
+            print("livescore_fetch: %s" % exc, file=sys.stderr)
+            return 2
+        try:
+            handler.validate_backfill_date(args.backfill_date)
+            families = handler.parse_families(args.families)
+            handler.validate_rate(args.rate)  # F9: 0 < rate <= 2.0
+        except handler.BackfillUsageError as exc:
+            print("livescore_fetch: %s" % exc, file=sys.stderr)
+            return 2
+        plan = handler.dry_run_plan(args.backfill_date, args.run_dir,
+                                    families=families, rate=args.rate,
+                                    run_date=args.date)
+        print(json.dumps(plan, indent=1))
+        print("dry-run: no requests issued.")
+        return 0
     if args.step == "morning":
         # Phase B morning dry-run: fixture count + gated count from a
         # fresh (<=20 s) cached day-list when one exists, else the
@@ -346,6 +475,20 @@ def main(argv=None):
                     help="global rate ceiling, req/s (default 2; sustained >2 unproven)")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the call plan; issue no requests, write nothing")
+    ap.add_argument("--backfill-date", default=None,
+                    help="historical WAT date YYYY-MM-DD (--step backfill "
+                         "only; --date stays the run date for log stamping)")
+    ap.add_argument("--families", default=None,
+                    help="comma-separated canonical families (--step "
+                         "backfill only; underscores only: squads, "
+                         "player_stats, h2h, match_get, referee, topcards; "
+                         "daylist is always fetched and is NOT a valid "
+                         "value; default: all)")
+    ap.add_argument("--job", default=None,
+                    help="job name for queue/logs (--step backfill only)")
+    ap.add_argument("--n-jobs", type=int, default=3,
+                    help="parallel jobs sharing the pacer (--step backfill "
+                         "only; default 3; pass 1 for a solo run)")
     args = ap.parse_args(argv)
 
     # --date is interpolated into the day-list URL and into cache/
@@ -365,8 +508,19 @@ def main(argv=None):
               % args.date, file=sys.stderr)
         return 2
 
+    if args.step == "backfill" and not args.backfill_date:
+        print("livescore_fetch: --step backfill requires --backfill-date",
+              file=sys.stderr)
+        return 2
+
     if args.dry_run:
         return dry_run_plan(args)
+
+    if args.step == "backfill":
+        # Backfill needs no fixtures file (the day-list is the id
+        # source where no sweep file survives) and no run-folder
+        # fixtures check — _run_backfill_step validates and runs it.
+        return _run_backfill_step(args)
 
     fixtures_path = args.fixtures or _default_fixtures(args.run_dir)
     if not os.path.exists(fixtures_path):
@@ -388,7 +542,8 @@ def main(argv=None):
         print("livescore_fetch: unhandled exception in step %s:\n%s"
               % (args.step, tb), file=sys.stderr)
         _suffix = {"crosscheck": "", "midday": "_midday",
-                   "prep": "_prep", "morning": "_morning"}.get(args.step, "_prep")
+                   "prep": "_prep", "morning": "_morning",
+                   "backfill": "_backfill"}.get(args.step, "_prep")
         log_path = os.path.join(
             args.run_dir,
             "livescore_fetch_log_%s%s.json" % (args.date, _suffix))

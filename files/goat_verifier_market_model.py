@@ -33,10 +33,16 @@ tolerance, never as a selector and never as a veto.
 P3 de-vigging (Goto et al. 2026, arXiv:2604.17194): OO-EPC is consumed
 here as an OPT-IN de-vig method (params devig_method), implemented
 locally as an exact mirror of E5's ladder.devig_oo_epc (Algorithm 5) and
-cross-tested against it. The DEFAULT stays proportional until OO-EPC
-wins on 1X2 log-loss on SportyBet NG scored fixtures (the P3 test, owned
-by A4/E5) — the paper's own Pinnacle gain over multiplicative is only
-~0.0002 log-loss, so the switch is evidence-gated, not assumed. FL-GLM
+cross-tested against it. The LIVE default is POWER (D2, 3 Dec 2026,
+Peter-approved), implemented locally as an exact mirror of
+ladder.devig_power and cross-tested against it — the same power de-vig
+the engine's grading/CLV path uses. Proportional is LEGACY, kept only
+as the fallback and for backward-compatible params. The 1 Dec P3
+default (proportional until OO-EPC wins on 1X2 log-loss) is superseded
+for the live path: OO-EPC stays shadow/opt-in until it wins on SportyBet
+NG scored fixtures (the P3 test, owned by A4/E5) — the paper's own
+Pinnacle gain over multiplicative is only ~0.0002 log-loss, so that
+switch is evidence-gated, not assumed. FL-GLM
 is NOT fitted now: resolve_fair_price_source() refuses FL-GLM fair
 prices until a per-family parameter with a CI excluding 0 exists, and
 mm_gap_max is NEVER re-expressed against FL-GLM until the 30-day gate.
@@ -105,13 +111,66 @@ def devig_proportional_list(odds, k=1):
     return [v / total * k for v in inv]
 
 
-def devig_1x2_with_meta(outcomes, method="proportional"):
+_POWER_MAX_ITER = 100  # ladder.devig_power iteration cap (mirrored)
+
+
+def devig_power(odds, k=1, return_fallback=False):
+    """Power de-vig: p_i = pi_i ** e, e solved so sum(p_i) == k.
+
+    Local mirror of E5's ladder.devig_power — same bisection, cross-tested
+    against it (see tests). LIVE method (D2, 3 Dec 2026, Peter-approved):
+    e > 1 shrinks small probabilities proportionally more
+    (favourite-longshot bias correction). Falls back to proportional if
+    no root brackets, exactly as ladder does. Rejects non-finite odds
+    (NaN/inf) exactly as ladder._check_odds does — a NaN odd must raise,
+    never silently poison the probabilities (D2 review, 6 Dec 2026).
+    With return_fallback=True returns (probs, used_fallback) so callers
+    can record when the proportional fallback was used (D2 review:
+    the meta used to say "power" when it had used proportional)."""
+    inv = []
+    for o in odds:
+        f = _num(o)
+        if f is None or not math.isfinite(f) or f <= 1.0:
+            raise ValueError(
+                "devig_power: odds must be finite and > 1.0, got %r" % (o,))
+        inv.append(1.0 / f)
+    if sum(inv) <= k:
+        probs = devig_proportional_list(odds, k=k)
+        return (probs, True) if return_fallback else probs
+
+    def total(e):
+        return sum(v ** e for v in inv)
+
+    lo, hi = 1.0, 2.0
+    while total(hi) > k and hi < 64.0:
+        hi *= 2.0
+    if total(hi) > k:
+        probs = devig_proportional_list(odds, k=k)
+        return (probs, True) if return_fallback else probs
+    for _ in range(_POWER_MAX_ITER):
+        mid = 0.5 * (lo + hi)
+        if total(mid) > k:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-12:
+            break
+    e = 0.5 * (lo + hi)
+    out = [v ** e for v in inv]
+    s = sum(out)
+    probs = [v / s * k for v in out]
+    return (probs, False) if return_fallback else probs
+
+
+def devig_1x2_with_meta(outcomes, method="power"):
     """Margin-removed 1X2 probabilities + the method actually used.
 
-    method: "proportional" (default) or "oo_epc" (opt-in, P3). Returns
-    (probs_dict, meta) where meta records method_requested, method_used
-    and fallback (OO-EPC falls back to proportional exactly as the paper
-    prescribes when its constraint fails). None, meta when unusable."""
+    method: "power" (default, D2 live, 3 Dec 2026) or "proportional"
+    (legacy) or "oo_epc" (opt-in, P3 shadow). Returns (probs_dict, meta)
+    where meta records method_requested, method_used and fallback
+    (OO-EPC falls back to proportional exactly as the paper prescribes
+    when its constraint fails; power falls back to proportional only on
+    a solver error, and says so). None, meta when unusable."""
     meta = {"method_requested": method, "method_used": None, "fallback": None}
     if not isinstance(outcomes, dict):
         return None, meta
@@ -119,13 +178,23 @@ def devig_1x2_with_meta(outcomes, method="proportional"):
     odds = []
     for key in keys:
         f = _num(outcomes.get(key))
-        if f is None or f <= 1.0:
+        if f is None or not math.isfinite(f) or f <= 1.0:
             return None, meta
         odds.append(f)
     if method == "oo_epc":
         probs, fb = devig_oo_epc(odds, k=1)
         meta["method_used"] = "proportional" if fb else "oo_epc"
         meta["fallback"] = "oo-epc-constraint-failed" if fb else None
+    elif method == "power":
+        try:
+            probs, fb = devig_power(odds, k=1, return_fallback=True)
+        except Exception as exc:  # noqa: BLE001 (de-vig must never break scoring)
+            probs = devig_proportional_list(odds, k=1)
+            meta["method_used"] = "proportional"
+            meta["fallback"] = "power-error (%s)" % type(exc).__name__
+        else:
+            meta["method_used"] = "proportional" if fb else "power"
+            meta["fallback"] = "power-no-root-fallback" if fb else None
     elif method == "proportional":
         probs = devig_proportional_list(odds, k=1)
         meta["method_used"] = "proportional"
@@ -134,23 +203,33 @@ def devig_1x2_with_meta(outcomes, method="proportional"):
     return {key: p for key, p in zip(keys, probs)}, meta
 
 
-def devig_1x2(outcomes, method="proportional"):
+def devig_1x2(outcomes, method="power"):
     """Margin-removed 1X2 probabilities from Home/Draw/Away odds."""
     probs, _meta = devig_1x2_with_meta(outcomes, method=method)
     return probs
 
 
-def devig_two_way(over_odds, under_odds, method="proportional"):
+def devig_two_way(over_odds, under_odds, method="power"):
     """De-vig an Over/Under pair into P(Over). Same method switch as the
     1X2 path; OO-EPC on two outcomes. Returns (p_over, used_fallback)."""
     over, under = _num(over_odds), _num(under_odds)
-    if over is None or under is None or over <= 1.0 or under <= 1.0:
+    if (over is None or under is None or not math.isfinite(over)
+            or not math.isfinite(under) or over <= 1.0 or under <= 1.0):
         return None, False
     if method == "oo_epc":
         probs, fb = devig_oo_epc([over, under], k=1)
         return probs[0], fb
-    inv_o, inv_u = 1.0 / over, 1.0 / under
-    return inv_o / (inv_o + inv_u), False
+    if method == "power":
+        try:
+            probs, fb = devig_power([over, under], k=1, return_fallback=True)
+        except Exception:  # noqa: BLE001 (de-vig must never break scoring)
+            inv_o, inv_u = 1.0 / over, 1.0 / under
+            return inv_o / (inv_o + inv_u), True
+        return probs[0], fb
+    if method == "proportional":
+        inv_o, inv_u = 1.0 / over, 1.0 / under
+        return inv_o / (inv_o + inv_u), False
+    raise ValueError("devig_two_way: unknown method %r" % (method,))
 
 
 def resolve_fair_price_source(params):
@@ -163,14 +242,14 @@ def resolve_fair_price_source(params):
     If params ever claims FL-GLM fitted without that evidence, the guard
     falls back to the odds-only method and records a finding instead of
     silently using an unfitted fair price. mm_gap_max is expressed
-    against the returned source — today proportional (default) or OO-EPC
-    (opt-in) — never against FL-GLM until the gate."""
+    against the returned source — today power (default, D2 live) or
+    OO-EPC (opt-in) — never against FL-GLM until the gate."""
     fl = (params or {}).get("fl_glm") or {}
-    method = (params or {}).get("devig_method") or "proportional"
-    if method not in ("proportional", "oo_epc"):
-        return {"source": "proportional", "devig_method": "proportional",
+    method = (params or {}).get("devig_method") or "power"
+    if method not in ("proportional", "power", "oo_epc"):
+        return {"source": "power", "devig_method": "power",
                 "fl_glm": fl,
-                "finding": "devig_method %r is not a known method — fell back to proportional" % method}
+                "finding": "devig_method %r is not a known method — fell back to power" % method}
     if isinstance(fl, dict) and fl.get("status") == "fitted":
         per_family = fl.get("per_family") or {}
         ok = [fam for fam, entry in per_family.items()

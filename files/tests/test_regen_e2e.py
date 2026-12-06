@@ -139,6 +139,19 @@ class TestRegenEndToEnd(unittest.TestCase):
         # 1X2 Home @1.02, ĉ-gain +16.4). Labels rise 21 → 39 because
         # the ĉ-based (A-story) fires more often. (NE28 had 0 swaps /
         # 30 labels; NE31 had 9 swaps / 21 labels.)
+        # D2 power re-pin (6 Dec 2026, Peter-approved Option A):
+        # swaps 1 -> 2, KEEP_LABELLED 35 -> 34 (same four legs as
+        # the ne5 full-board re-pin). sr:match:76512772 (Sporting
+        # CP) flips KEEP_LABELLED -> SWAP (its 1X2 Home @1.15 target
+        # now audits SUPPORTED, delta 8.9 -> 1.9) and
+        # sr:match:77398818 (2nd Half Total) flips KEEP_LABELLED ->
+        # SWAP (target now SUPPORTED, recomputed 63.2 -> 81.1),
+        # while sr:match:76942650 (Manila Digger, the NE32 single
+        # swap) flips SWAP -> KEEP_LABELLED (its 1X2 Home @1.02
+        # target now audits NOT_SUPPORTED, delta 3.9 -> 11.6).
+        # sr:match:73160512 flips MISMATCH -> AGREE (D6 ev_mm
+        # clears the -3.0% floor under power). The M1 leg
+        # (sr:match:72221448) stays KEEP_LABELLED.
         with open(os.path.join(run_dir, "verdicts.json"),
                   encoding="utf-8") as fh:
             promoted = json.load(fh)
@@ -151,10 +164,10 @@ class TestRegenEndToEnd(unittest.TestCase):
         actions = {v["goal_verifier"].get("action") for v in gv_blocks}
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "SWAP"), 1)
+                if v["goal_verifier"].get("action") == "SWAP"), 2)
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 35)
+                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 34)
         # The M1 leg is KEEP_LABELLED under NE32 (it swapped under
         # NE31): no target's ĉ beats the engine pick's ĉ (76.0%) by
         # > 2pts, so no swap is proposed; trigger GOAL_AUDIT.

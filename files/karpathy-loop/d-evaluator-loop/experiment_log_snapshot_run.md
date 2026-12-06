@@ -1,5 +1,17 @@
 # G.O.A.T. Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)
 
+> **NON-CANONICAL — DO NOT USE AS THE EXPERIMENT RECORD.**
+>
+> This is the log of a pre-fix snapshot run (3 Dec 2026), kept for the record only.
+> The canonical experiment record is `experiment_log.md` / `experiment_log.jsonl`.
+>
+> Known disagreement: this log records EXP-015 and EXP-016 as CRASH (maker failed:
+> `sqlite3.OperationalError: no such column: date` in the staging evaluator's
+> `_load_from_db`). After the fix, the canonical live log records both as DISCARD
+> with measured log-loss (EXP-015 Δ +0.007495, EXP-016 Δ +0.001616).
+>
+> Label added 6 Dec 2026 (Karpathy Loop restart, slice 2). History below unchanged.
+
 Plain-English record of every experiment. Evaluator evaluator-v1.0.0-2026-12-03. Held-out: 2026-12-02 (n=96 decisive). Baseline log-loss (current engine): **0.595985** (market 0.598242). Every keep is PROVISIONAL while n<300 (gate minN 300).
 
 | ID | Change | Before | After | Δ | Status | Why |

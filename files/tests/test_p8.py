@@ -165,7 +165,7 @@ def fire_fixture():
     original 1X2 Home @1.90 (55%, +4.5 edge) is NOT an outlier
     (consensus fair 2.00, edge -5.0%); DNB Home @1.70 IS one
     (consensus fair 1.48, edge +14.9%) and clears the improvement
-    margin (score +6.0 pts, p_mm +17.8 pp). The leg is MISMATCH only
+    margin (score +0.1 pts, p_mm +17.9 pp). The leg is MISMATCH only
     on D10 (label-only), so S1-S5 all pass through and S6 fires.
     DC 1X/12 are eligible via p_mm but NOT outliers — the screen
     filters them, which is part of what this fixture pins."""
@@ -242,10 +242,14 @@ def floor_fixture():
     """The former F-191 floor case (numbers verified against the staged
     verifier): strong home side. DC "Home or Draw" @1.23 IS an
     outlier (consensus fair 1.111, edge +10.7%) and clears the margin
-    (score +5.4 pts, p_mm +18.4 pp). NE31 (2 Dec 2026): the F-191
+    (score +5.4 pts, p_mm +17.2 pp). NE31 (2 Dec 2026): the F-191
     1.25 floor is removed entirely, so the 1.23 candidate now enters
     the pool and S6 swaps to it — this fixture is the proof that no
     odds floor applies on any route."""
+    # D2 (3 Dec 2026): raw_edge re-tuned -6.4 -> -3.0 for the power
+    # de-vig — the power p_mm (0.7495) vs proportional imp_mr (0.7226)
+    # puts the re-derived edge at +2.7, and the D4 gap (0.30 x edge
+    # delta) needs the recorded edge at -3.0 to stay inside 2.0.
     ev = make_event("sr:match:2003", "Alpha FC", "Beta FC", "Test League", [
         {"id": "1", "name": "1X2", "specifier": "",
          "outcomes": {"Home": 1.30, "Draw": 5.00, "Away": 10.50}},
@@ -258,7 +262,7 @@ def floor_fixture():
          "outcomes": {"Over": 1.90, "Under": 1.95}},
     ])
     v = make_verdict("sr:match:2003", "Alpha FC", "Beta FC", "Test League",
-                     "1X2", "1", "", "Home", 1.30, 72.0, -6.4,
+                     "1X2", "1", "", "Home", 1.30, 72.0, -3.0,
                      p_win=0.72, p_draw=0.189)
     consensus = consensus_for("sr:match:2003",
                               {"Home": 0.70, "Draw": 0.20, "Away": 0.10})
@@ -807,7 +811,7 @@ class TestS6Swap(unittest.TestCase):
         # INTEGRATION (v4 re-pin, NE1): DNB target score_gain 0.1
         # under the v4 combined score (was 6.0 pre-v4).
         self.assertAlmostEqual(ev6["target"]["score_gain"], 0.1, places=1)
-        self.assertAlmostEqual(ev6["target"]["pmm_gain_pp"], 17.8, places=1)
+        self.assertAlmostEqual(ev6["target"]["pmm_gain_pp"], 17.9, places=1)
         # Eligible-but-not-outlier DC candidates were screened and dropped.
         screened = {(c["market"], c["outcome"]): c["screen_flag"]
                     for c in ev6["candidates_screened"]}
@@ -919,9 +923,20 @@ class TestS6Swap(unittest.TestCase):
         enrichment = make_enrichment(ev["eventId"])
         red, ctx = rederive(ev, v, enrichment, consensus)
         self.assertEqual(red["verdict"], "MISMATCH")
-        # Step 1: the candidate clears the p_mm margin (+18.4 pp; the
+        # D2 review (6 Dec 2026): pin the power-era re-derived edge
+        # shift. The power p_mm (0.7495) vs proportional imp_mr
+        # (0.7226) puts the re-derived edge at +2.8, so the D4 edge
+        # delta is +5.8 (recorded -3.0) and the gap is +1.7 — inside
+        # the 2.0 threshold, so D4 AGREEs and S6 (not S2) fires. If a
+        # future de-vig change moves this edge, the pin fails loudly
+        # instead of the raw_edge re-tune silently absorbing it.
+        d4 = (red.get("checks") or {}).get("D4") or {}
+        self.assertEqual(d4.get("status"), "AGREE")
+        self.assertAlmostEqual(d4.get("gap_pts"), 1.7, places=1)
+        self.assertIn("edge delta +5.8", d4.get("detail") or "")
+        # Step 1: the candidate clears the p_mm margin (+17.2 pp; the
         # score margin is NOT cleared under the v4 combined score,
-        # score_gain -2.7 pts) and now ENTERS the pool — no floor
+        # score_gain -2.1 pts) and now ENTERS the pool — no floor
         # blocks it on either route. (M3, review 2 Dec 2026: the old
         # comment here said the candidate cleared the score margin
         # (+5.4 pts); that was the pre-v4 number — the assertion below
@@ -932,7 +947,7 @@ class TestS6Swap(unittest.TestCase):
                 and c["outcome"] == "Home or Draw"]
         self.assertEqual(len(dc1x), 1)
         self.assertEqual(dc1x[0]["odds"], 1.23)
-        self.assertAlmostEqual(dc1x[0]["score_gain"], -2.7, places=1)
+        self.assertAlmostEqual(dc1x[0]["score_gain"], -2.1, places=1)
         self.assertGreaterEqual(dc1x[0]["pmm_gain_pp"], 4.0)
         # Step 2: the screen DOES flag it as an outlier.
         scr = screen_outcome(1.23, {"Home": 0.70, "Draw": 0.20, "Away": 0.10},

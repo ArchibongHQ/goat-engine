@@ -435,12 +435,22 @@ class TestExtraVerdicts(unittest.TestCase):
         if extra:
             argv += ["--extra-verdicts", "early_verdicts.json"]
         buf = io.StringIO()
-        # capture_due binds fetch=fetch_event as a default at def time,
-        # so patching fetch_event alone does not stub it: wrap it.
+        # capture_due resolves fetch=None to fetch_event at call time,
+        # so patching fetch_event would stub it -- but wrap it anyway
+        # to inject the fake payload directly.
         orig_capture = co_mod.capture_due
         payload = self._payload()
 
-        def capture_stub(verdicts, now, window_min=20.0, fetch=None):
+        def capture_stub(verdicts, now, window_min=20.0, fetch=None,
+                         deadline=None, on_event_rows=None, breaker=None):
+            # F1 (6 Dec 2026): main() passes deadline= (and, off dry-run,
+            # on_event_rows=) kwargs; the stub ignores them -- the fake
+            # fetch returns instantly so the deadline never trips, and
+            # --dry-run writes nothing. C1 adds breaker= (same: ignored
+            # here, the fake fetch never sees a 19411 so the breaker
+            # never trips). The signature is explicit (no **kw) so a
+            # wrong kwarg name in main() fails loudly instead of being
+            # swallowed.
             return orig_capture(verdicts, now, window_min, fetch=lambda eid: payload)
 
         with mock.patch.object(co_mod, "capture_due", side_effect=capture_stub):
@@ -592,7 +602,7 @@ class TestSnapshotDriver(unittest.TestCase):
         with open(os.path.join(run_dir, "verdicts.json"), "w") as f:
             json.dump(verdicts, f)
         now = datetime(2026, 12, 2, 11, 30, tzinfo=timezone.utc)
-        doc, n_events, n_entries = drv_mod.run(
+        doc, n_events, n_entries, _absorbed = drv_mod.run(
             run_dir, os.path.join(run_dir, "verdicts.json"), [], now, 25.0, 35.0,
             fetch=lambda eid: self._payload())
         self.assertEqual(n_events, 1)

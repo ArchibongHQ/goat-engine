@@ -2698,8 +2698,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
 LEG_FIELDS = (
     "away", "combined_score", "confidence", "eventId", "home",
     "kickoff_wat", "league", "market", "market_family", "market_id",
-    "odds", "outcome", "pivoted", "raw_edge", "raw_prob", "specifier",
-    "thin_data",
+    "odds", "outcome", "p_model_pct", "pivoted", "raw_edge", "raw_prob",
+    "sourced_from", "specifier", "thin_data",
 )
 
 

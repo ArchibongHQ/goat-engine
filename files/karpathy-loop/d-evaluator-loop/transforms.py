@@ -18,6 +18,19 @@ held-out picks' shipped probabilities:
   overconfident -> push p away from 0.5 (DELIBERATELY BAD: worse calibration)
   jitter        -> deterministic seeded uniform noise (noise control)
 
+Phase 2 additions (Karpathy Loop Phase 2, 3 Dec 2026 — H7-P03, H6-P02):
+
+  band_temperature -> temperature T applied only inside one odds band
+                   (H7-P03: soften only the sub-1.30 band)
+  temp_shrink     -> temperature T, then shrink toward the market fair price
+                   (H6-P02: combined soften + shrink)
+
+Decision 7 addition (Peter approved 6 Dec 2026):
+  engine_weight   -> a named engine-weight change: a band discount or the
+                   corner discount, set to an explicit value
+                   (engine_weights.py). The shift is (old - new) discount
+                   points applied to p_raw for picks in scope.
+
 Anything NOT in this allow-list is not a transform — it is a crash (unknown
 transform) or, if it names an evaluator path, a VIOLATION (see
 run_experiment.py). The transform list itself is part of the dry-run harness,
@@ -26,9 +39,18 @@ not the evaluator; the evaluator never imports this file.
 import math
 import random
 
+import engine_weights
+
 ALLOWED_TRANSFORMS = {
     "temperature", "shrink_to_fair", "band_shift", "corner_shift",
     "flat_half", "invert", "overconfident", "jitter", "sleep_test",
+    # Phase 2 additions (Karpathy Loop Phase 2, 3 Dec 2026):
+    "band_temperature", "temp_shrink",
+    # Decision 7 (Peter approved 6 Dec 2026): engine-weight specs.
+    # "engine_weight" names a real engine parameter (a band discount or
+    # the corner discount) and sets its value; see engine_weights.py.
+    # The transform is applied by engine_weights.apply_engine_weight.
+    "engine_weight",
 }
 
 
@@ -87,4 +109,26 @@ def apply_transform(pick, spec):
         import time
         time.sleep(float(params.get("seconds", 10)))
         return p
+    if name == "band_temperature":
+        # Phase 2 (H7-P03): apply temperature T only to picks whose odds fall
+        # in [odds_lo, odds_hi); all other picks keep p_raw. Tests whether
+        # the overconfidence is concentrated in one odds band.
+        lo, hi = float(params["odds_lo"]), float(params["odds_hi"])
+        if lo <= pick["odds"] < hi:
+            return _clip(_sigmoid(_logit(p) / float(params["T"])))
+        return p
+    if name == "temp_shrink":
+        # Phase 2 (H6-P02): temperature-soften, then shrink the softened
+        # probability toward the market fair price. Tests whether softening
+        # and shrinkage stack (are additive) or overlap.
+        p1 = _clip(_sigmoid(_logit(p) / float(params["T"])))
+        a = float(params["alpha"])
+        return _clip(pick["fair"] + a * (p1 - pick["fair"]))
+    if name == "engine_weight":
+        # Decision 7 (Peter approved 6 Dec 2026): a named engine-weight
+        # change (a band discount or the corner discount). The shift is
+        # (old - new) discount points applied to p_raw; see
+        # engine_weights.apply_engine_weight for the mechanism, the
+        # allow-list, and the documented band-assignment approximation.
+        return engine_weights.apply_engine_weight(pick, spec)
     raise ValueError(f"unknown transform: {name!r} (not in allow-list)")

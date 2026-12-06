@@ -465,14 +465,31 @@ def _margin_removed_implied_for_market(market, outcome):
     grouping as the analysis path, re-derived here: Double Chance
     markets de-vig by sum/2 (their outcomes overlap); Goal Bounds
     ranges de-vig over the exact-total partition in the same market;
-    everything else de-vigs over the market's own outcomes. Returns
-    None when it cannot be derived. A test pins that this agrees with
-    goat_scoring.margin_removed_implied_for_market on sample markets.
+    Excluded Goals markets de-vig by sum/(K-1) — each outcome is
+    "total goals will NOT be exactly N", and the N's partition the
+    exact totals, so the fair probabilities sum to K-1, not 1 (5 Dec
+    Slice 5 Part A fix, mirrored from the engine — the old
+    partition de-vig showed 18.7% on a 1.03 shot instead of 88.8%);
+    everything else de-vigs over the market's own outcomes. Dead /
+    suspended odds (0.0 in the live inventory) return None instead
+    of raising, so a suspended outcome skips the market rather than
+    aborting the leg. Returns None when it cannot be derived. A test
+    pins that this agrees with goat_scoring.
+    margin_removed_implied_for_market on sample markets.
     """
     if not isinstance(market, dict):
         return None
     outcomes = market.get("outcomes") or {}
     if not isinstance(outcomes, dict) or outcome not in outcomes:
+        return None
+    # Dead/suspended odds (0.0) cannot be de-vigged — return None
+    # (the engine's market-level path does the same; the list-level
+    # margin_removed_implied raises ValueError here).
+    try:
+        _odds = [float(v) for v in outcomes.values()]
+    except (TypeError, ValueError):
+        return None
+    if any(o <= 1.0 or o != o for o in _odds):
         return None
     name = str(market.get("name") or "")
     if name.startswith("Goal Bounds"):
@@ -483,6 +500,12 @@ def _margin_removed_implied_for_market(market, outcome):
         exact = {k: (1.0 / float(outcomes[k])) / inv for k in exact_keys}
         return sum(exact[k] for k in _goal_bounds_range_keys(outcome))
     keys = list(outcomes.keys())
+    if "Excluded" in name:
+        # Overlapping outcomes: fair probs sum to K-1, not 1.
+        if len(keys) < 2:
+            return None
+        inv = sum(1.0 / float(outcomes[k]) for k in keys)
+        return (1.0 / float(outcomes[outcome])) / (inv / (len(keys) - 1))
     overlap = "Double Chance" in name
     inv = sum(1.0 / float(outcomes[k]) for k in keys)
     denom = inv / 2.0 if overlap else inv
@@ -516,10 +539,10 @@ def find_market(event, market_id, specifier=None, outcome=None):
     return None
 
 
-def totals_points_for_fit(event, method="proportional"):
+def totals_points_for_fit(event, method="power"):
     """De-vigged (line, P(Over)) points from the fixture's totals prices,
     for the p_mm fitter. At most 3 lines, nearest 2.5 first. The de-vig
-    method follows params (proportional default; oo_epc opt-in, P3)."""
+    method follows params (power default, D2 live; oo_epc opt-in, P3)."""
     markets = ((event or {}).get("odds") or {}).get("markets") or []
     points = []
     for market in markets:
@@ -773,13 +796,13 @@ def half_win_probability(lambdas, side):
 
 def rederive_probability(family, market, outcome, specifier, event, record,
                          league_means, corner_mean, home, away,
-                         devig_method="proportional"):
+                         devig_method="power"):
     """Re-derived probability (fraction) for one market from raw inputs,
     or (None, reason) when the raw data is absent. Single code path used
     for both the leg under review and swap-candidate evaluation, so a
     candidate is judged by the same numbers as the original.
-    devig_method: "proportional" (default) or "oo_epc" (P3 opt-in) — the
-    de-vig applied to the live 1X2 this function reads."""
+    devig_method: "power" (default, D2 live) or "oo_epc" (P3 opt-in) —
+    the de-vig applied to the live 1X2 this function reads."""
     if family not in SUPPORTED_FAMILIES:
         return None, "unsupported market family %r — no re-derivation implemented" % family
     if isinstance(record, dict) is False and record is not None:
@@ -1157,10 +1180,10 @@ def fit_p_mm(event, params):
     (None, None, None, devig_meta) when the fit cannot reproduce the
     de-vigged 1X2 within the params tolerance — the caller then returns
     CANNOT_DERIVE for D5/D6. The de-vig method follows params
-    (proportional default; oo_epc opt-in, P3); devig_meta records the
+    (power default, D2 live; oo_epc opt-in, P3); devig_meta records the
     method actually used (OO-EPC falls back to proportional when its
     constraint fails, exactly as the paper prescribes)."""
-    method = (params or {}).get("devig_method") or "proportional"
+    method = (params or {}).get("devig_method") or "power"
     outcomes = find_1x2(event)
     if outcomes is None:
         return None, None, None, {"method_requested": method, "method_used": None, "fallback": None}
@@ -1231,7 +1254,7 @@ def rederive_leg(verdict, leg, event, record, ctx, params, now_wat=None,
         return result
 
     # --- shared re-derivations (computed once, used by several checks) ---
-    devig_method = (params or {}).get("devig_method") or "proportional"
+    devig_method = (params or {}).get("devig_method") or "power"
     result["devig_method"] = devig_method
     rederived, rederived_note = rederive_probability(
         family, market, outcome, specifier, event, record,
@@ -1430,7 +1453,14 @@ def rederive_leg(verdict, leg, event, record, ctx, params, now_wat=None,
                 imp_mr = _margin_removed_implied_for_market(live_market, outcome)
             if imp_mr is not None:
                 rederived_edge = (rederived - imp_mr) * 100
-            else:
+            elif live_market is None:
+                # No live market at all (market/outcome not found):
+                # fall back to the raw edge. When the market IS found
+                # but imp_mr is None (dead/suspended odds in it), there
+                # is no margin-removed basis — leave rederived_edge
+                # None (edge_delta 0) rather than overstating the edge
+                # by the overround (D2 review, 6 Dec 2026: the old
+                # fallback flipped D4 on a suspended outcome).
                 rederived_edge = (rederived * odds - 1.0) * 100
         rederived_score = rederived_combined_score(
             combined, rec_edge, recorded, rederived_edge, rederived, family)

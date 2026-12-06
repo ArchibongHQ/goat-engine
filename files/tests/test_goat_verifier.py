@@ -110,9 +110,9 @@ def make_verdict(event_id, home, away, league, market, market_id, specifier,
 
 def good_board():
     """A self-consistent board: every recorded probability is computed
-    from the same re-derivation the gate runs, so a correct gate must
-    return PASS with no swaps. Five fixtures, all in Top 10 singles and
-    40 best (slice 1)."""
+    from the same re-derivation the gate runs (D2: the power de-vig),
+    so a correct gate must return PASS with no swaps. Five fixtures,
+    all in Top 10 singles and 40 best (slice 1)."""
     with open(os.path.join(STAGING, "verifier_params.json")) as fh:
         params = json.load(fh)
     events = [
@@ -187,7 +187,7 @@ def good_board():
     # (p_win*odds - (1 - p_draw)) * 100 — a DNB draw pushes the stake,
     # so the edge is NOT the conditioned-probability EV.
     ev1 = events[0]
-    p1x2 = mm.devig_proportional_list([1.45, 4.50, 7.00])
+    p1x2 = mm.devig_power([1.45, 4.50, 7.00])
     p_dnb = p1x2[0] / (p1x2[0] + p1x2[2])
     verdicts.append(make_verdict(
         "sr:match:1001", "Alpha FC", "Beta FC", "Test League",
@@ -195,7 +195,7 @@ def good_board():
         (p1x2[0] * 1.30 - (1.0 - p1x2[1])) * 100,
         p_win=round(p1x2[0], 4), p_draw=round(p1x2[1], 4)))
     # F2: 1X2 Home @1.43 — recorded from the de-vigged 1X2.
-    p2 = mm.devig_proportional_list([1.43, 5.00, 8.00])
+    p2 = mm.devig_power([1.43, 5.00, 8.00])
     verdicts.append(make_verdict(
         "sr:match:1002", "Gamma FC", "Delta FC", "Test League",
         "1X2", "1", "", "Home", 1.43, p2[0] * 100,
@@ -221,7 +221,7 @@ def good_board():
         "Over/Under", "18", "2.5", "Over", 1.48, p_over * 100,
         (p_over * 1.48 - 1.0) * 100))
     # F5: Double Chance Home or Draw — recorded from the live 1X2 (D3).
-    p5 = mm.devig_proportional_list([1.55, 4.00, 6.00])
+    p5 = mm.devig_power([1.55, 4.00, 6.00])
     p_dc = p5[0] + p5[1]
     verdicts.append(make_verdict(
         "sr:match:1005", "Iota FC", "Kappa FC", "Test League",
@@ -903,7 +903,7 @@ class TestOOEPC(GateTestCase):
         params["fl_glm"] = {"status": "fitted", "per_family": {
             "totals": {"parameter": 0.05, "ci_excludes_zero": False}}}
         resolved = mm.resolve_fair_price_source(params)
-        self.assertEqual(resolved["source"], "proportional")
+        self.assertEqual(resolved["source"], "power")
         self.assertIsNotNone(resolved.get("finding"))
         # And a genuinely fitted per-family parameter IS accepted.
         params["fl_glm"]["per_family"] = {
@@ -1047,7 +1047,7 @@ class TestConfigParity(GateTestCase):
         # P8 landed 2 Dec 2026: params version 1.1 (adds the s6 block, mode
         # shadow until the 06:30 review scores the shadow evaluations).
         self.assertEqual(params["version"], "verifier_params 1.1")
-        self.assertEqual(params["devig_method"], "proportional")
+        self.assertEqual(params["devig_method"], "power")
         self.assertTrue(os.path.exists(self.validator_path))
 
     def test_good_board_is_p1_clean(self):

@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 # N for T2 (exhausted without signal). 3 is the smallest count that
@@ -62,6 +63,17 @@ EXHAUSTION_N = 3
 NEGLIGIBLE_DELTA = -0.005
 
 GATE_MIN_N = 300
+
+# Statuses run_experiment.py can write (decide() + run_one). Anything else
+# in the log is not a known outcome — load_experiment_log warns loudly on
+# it (review fix 6 Dec 2026). Keep this in sync with run_experiment.py.
+KNOWN_STATUSES = {
+    "KEEP", "KEEP — PROVISIONAL",
+    "DISCARD", "DISCARD — noise", "DISCARD — checker dispute",
+    "HELD — unexplained",
+    "VIOLATION — DISCARDED",
+    "CRASH", "CRASH — budget exceeded",
+}
 
 # Families (transform families from transforms.py). A family is the unit
 # the trigger reasons about, because a transform is the unit the Loop
@@ -187,9 +199,27 @@ def load_experiment_log(path: str | Path) -> list[dict]:
             if not line:
                 continue
             try:
-                entries.append(json.loads(line))
+                entry = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{path} line {i}: invalid JSON: {exc}") from exc
+            # Review fix (6 Dec 2026, red-team INFORMATIONAL): the log was
+            # trusted input with no shape validation — a well-formed but
+            # bogus entry (inflated n_decisive, fabricated KEEP) was silently
+            # trusted. Structurally unusable entries still fail loudly (the
+            # detector cannot use them); unknown values warn loudly and the
+            # entry is kept (detection reads status/n_decisive defensively).
+            if not isinstance(entry, dict) or "id" not in entry or "status" not in entry:
+                raise ValueError(f"{path} line {i}: entry lacks id/status")
+            if entry["status"] not in KNOWN_STATUSES:
+                print(f"warning: {path} line {i}: unknown status "
+                      f"{entry['status']!r} (entry {entry.get('id')})",
+                      file=sys.stderr)
+            n = entry.get("n_decisive")
+            if n is not None and not isinstance(n, int):
+                print(f"warning: {path} line {i}: n_decisive {n!r} is not "
+                      f"an integer (entry {entry.get('id')})",
+                      file=sys.stderr)
+            entries.append(entry)
     return entries
 
 

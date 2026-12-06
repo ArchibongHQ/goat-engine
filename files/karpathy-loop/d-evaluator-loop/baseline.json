@@ -1,1 +1,157 @@
-{"baseline_name":"pinned baseline — current engine, cumulative held-out archive","brier":{"market":0.151155,"model":0.157123,"note":"model WORSE than the market on Brier, as on each day separately; Brier and log-loss agree on the cumulative set, which is why log-loss stays primary and Brier is co-reported","skill":-0.039484},"calibration_hit_rate_vs_confidence":{"claimed_edge":-0.007587,"edge_gap_pp":-2.96,"hit_rate":0.786885,"realised_edge":-0.037183,"realised_edge_se_pp":2.87,"verdict":"market beat G.O.A.T. on the cumulative set (n=183 decisive): model log-loss 0.490177 vs market 0.478724. The 2 Dec day alone had the model slightly ahead (+0.002257); the 3 Dec day had the market well ahead (0.346841 vs 0.373423), and it dominates the pooled average. The cumulative edge gap (-2.96pp) is within ~1 SE (2.87pp) of zero."},"clv":{"coverage":0.292,"definition":"clv.mean_clv over rows with clv == 'available' and usable == True (partner leg present + positive overround); goal_bounds excluded (no partner concept)","mean_log":0.003267,"mean_pct":0.33,"n_with_closing":73,"note":"Pooled tracker value over the two held-out days (2 Dec +1.80% over 28/125 picks; 3 Dec -0.59% over 45/125 picks), computed from the stored per-day means in calibration_tracker.json — the evaluator does not compute CLV from pick rows (closing_odds is None there). Pooled mean is approximate because the per-day means are stored rounded to 4dp.","per_day":{"2026-12-02":{"coverage":0.224,"mean_log":0.018,"mean_pct":1.8,"n_with_closing":28},"2026-12-03":{"coverage":0.36,"mean_log":-0.0059,"mean_pct":-0.59,"n_with_closing":45}},"sharp_clv_pinnacle":{"coverage":0.028,"mean_pct":-4.79,"n_with_sharp":7,"note":"OddsPapi history pull; 2 Dec only (7 closes). 3 Dec had 0 in-scope settled 1X2 fixtures, so no sharp closes that day. Pooled coverage 7/250."}},"data_source":"historical DB goat_history.db (Slice C, schema v1) — read-only; snapshot fallback (scored_picks_snapshot.json v1.1.0, 377 picks) reproduces the DB baseline exactly on the held-out decisive set (see evaluator_pin.json db_reconciliation)","evaluator_version":"evaluator-v1.0.4-2026-12-04","gate":{"consequence":"every keep from this baseline is PROVISIONAL (n<300); no weight moves on this evidence","current_n_decisive":183,"gate_met":false,"min_n_decisive":300,"projected":"n reaches 300 when 4 Dec is scored (~5 Dec 06:30 WAT); at the 6 Dec Sunday review n is ~390-470 (4 Dec + 5 Dec at ~100 decisive/day) and the gate is first met"},"held_out_n":{"decisive_win_loss":183,"loss":39,"no_result_excluded":2,"note":"2 Dec 96 decisive (68 W / 28 L) + 3 Dec 87 decisive (76 W / 11 L); cumulative from 2 Dec 2026 (approved 4 Dec 2026). 3 Dec scores.json records 125 selections; outcomes.jsonl carries 124 is_pick rows (same 1-row gap as 2 Dec, tracker note, minor)","picks":250,"push_excluded":2,"ungraded_excluded":63,"win":144},"overall_scored_days":{"dec_1":"65 W / 61 L / 2 push, hit rate 51.6%, ROI -12.0%","dec_2":"68 W / 28 L / 2 push, hit rate 70.8%, ROI -8.7% (not comparable: 97/125 picks at odds <1.30 and 26 halves picks ungradeable)","dec_3":"76 W / 11 L / 0 push, hit rate 87.4%, ROI +1.7% (morning board; 37 not_gradeable = 11 halves + 26 unknown market_family)","graded_picks_total":313},"pinned":"2026-12-04 WAT by the cumulative-held-out landing (v1.0.4, Peter approved 4 Dec 2026 ~08:14 WAT)","previous_baseline":{"brier_market":0.196696,"brier_model":0.199919,"evaluator_version":"evaluator-v1.0.3-2026-12-03","held_out":"2026-12-02 only (most recent scored day), n=96 decisive (68 W / 28 L)","hit_rate":0.708333,"logloss_market":0.598242,"logloss_model":0.595985,"logloss_skill_vs_market":0.002257,"note":"Preserved here and as baseline.v1.0.3.json in the same directory. The old baseline is NOT overwritten in the pin history — evaluator_pin.v1.0.3.json records it, and the v1.0.4 pin records both."},"primary_gate_metric_log_loss":{"market_raw_implied_1_over_odds":0.478724,"model":0.490177,"reproduced_from":"evaluator.py score_picks() over cumulative held-out p_raw vs fair=1/odds; 2 Dec portion alone reproduces the v1.0.3 baseline exactly (0.595985/0.598242, n=96) and the 3 Dec portion alone matches calibration_tracker.json (0.373423/0.346841, n=87)","skill_vs_market":-0.011453},"retrospective_halves_sensitivity":{"brier_market":0.140836,"brier_model":0.145422,"logloss_market":0.45438,"logloss_model":0.463033,"n_decisive":220,"note":"Retrospective halves included (delivered grades + grade_retrospective W/L for not_gradeable halves: 26 on 2 Dec, 11 on 3 Dec). Sensitivity only, NOT the baseline — the pinned baseline uses delivered grades only (n=183)."},"split":{"held_out":"2026-12-02 + 2026-12-03 (cumulative from 2 Dec 2026, approved 4 Dec 2026)","note":"Held-out grows by one scored day at a time and never drops data; re-pinned at each Sunday weekly review","train_reference":"2026-12-01 (p_raw absent on all 134 picks — contributes 0 decisive rows to the log-loss baseline, matching plan §2.1)"}}
+{
+ "baseline_name": "pinned baseline \u2014 current engine, cumulative held-out archive",
+ "brier": {
+  "market": 0.142972,
+  "model": 0.1431,
+  "note": "Model ahead on log-loss but microscopically behind on Brier (skill -0.000893); the two metrics disagree in sign at this margin. Log-loss stays primary and Brier is co-reported, as before.",
+  "skill": -0.000893
+ },
+ "calibration_hit_rate_vs_confidence": {
+  "claimed_edge": -0.025867,
+  "edge_gap_pp": -0.44,
+  "hit_rate": 0.815335,
+  "realised_edge": -0.03024,
+  "realised_edge_se_pp": 1.24,
+  "verdict": "Model beat the market on the cumulative set (n=926 decisive): model log-loss 0.456485 vs market 0.459155 (+0.002670 skill). The 4+5 Dec days (n=743) had the model ahead on both days (4 Dec 0.470650 vs 0.477046; 5 Dec 0.439970 vs 0.446028), reversing the 2+3 Dec cumulative where the market was ahead (0.478724 vs 0.490177). The cumulative edge gap (-0.44pp) is well within 1 SE (1.24pp) of zero \u2014 the lead is real but small and within noise."
+ },
+ "clv": {
+  "coverage": 0.2242,
+  "definition": "clv.mean_clv over rows with clv == 'available' and usable == True (partner leg present + positive overround); goal_bounds excluded (no partner concept)",
+  "mean_log": 0.001004,
+  "mean_pct": 0.1,
+  "n_with_closing": 245,
+  "note": "Pooled tracker value over the four held-out days (2 Dec +1.80% over 28/125 picks; 3 Dec -0.59% over 45/125; 4 Dec -0.10% over 103/228; 5 Dec +0.16% over 69/615), computed from the stored per-day means in calibration_tracker.json \u2014 the evaluator does not compute CLV from pick rows (closing_odds is None there). Pooled mean is approximate because the per-day means are stored rounded to 4dp.",
+  "per_day": {
+   "2026-12-02": {
+    "coverage": 0.224,
+    "mean_log": 0.018,
+    "mean_pct": 1.8,
+    "n_with_closing": 28
+   },
+   "2026-12-03": {
+    "coverage": 0.36,
+    "mean_log": -0.0059,
+    "mean_pct": -0.59,
+    "n_with_closing": 45
+   },
+   "2026-12-04": {
+    "coverage": 0.4518,
+    "mean_log": -0.001,
+    "mean_pct": -0.1,
+    "n_with_closing": 103
+   },
+   "2026-12-05": {
+    "coverage": 0.1122,
+    "mean_log": 0.0016,
+    "mean_pct": 0.16,
+    "n_with_closing": 69
+   }
+  },
+  "sharp_clv_pinnacle": {
+   "coverage": 0.0082,
+   "mean_pct": -6.03,
+   "n_with_sharp": 9,
+   "note": "OddsPapi history pull, pooled over held-out days 2\u20135 Dec (2 Dec -4.79% over 7 closes; 4 Dec -10.36% over 2; 3 and 5 Dec had 0 in-scope settled 1X2 fixtures). 1 Dec sharp (-3.92%, n=20) is a train-day value and not in the held-out pool. Pooled coverage 9/1093."
+  }
+ },
+ "data_source": "historical DB goat_history.db (Slice C, schema v1) \u2014 read-only; snapshot fallback (scored_picks_snapshot.json v1.2.0, 1198 picks) reproduces the DB baseline exactly on the held-out decisive set (see evaluator_pin.json db_reconciliation)",
+ "evaluator_version": "evaluator-v1.0.5-2026-12-06",
+ "gate": {
+  "consequence": "gate MET (n=926 >= 300): keeps are no longer provisional on n grounds; they still queue for the Sunday weekly review per program.md \u2014 the Loop never promotes by itself. NOTE: run_experiment.py decide() still labels keeps 'KEEP \u2014 PROVISIONAL' with an n<300 rationale (see evaluator_pin.json repin_2026-12-06 follow-up); the runner text must be corrected before the next experiment run, or the label will misstate the gate.",
+  "current_n_decisive": 926,
+  "gate_met": true,
+  "min_n_decisive": 300,
+  "projected": "gate first met at this re-pin (6 Dec 2026 Sunday review); held-out grows by one scored day at a time from here"
+ },
+ "held_out_n": {
+  "decisive_win_loss": 926,
+  "loss": 171,
+  "no_result_excluded": 24,
+  "note": "2 Dec 96 decisive (68 W / 28 L) + 3 Dec 87 decisive (76 W / 11 L) + 4 Dec 199 decisive (161 W / 38 L) + 5 Dec 544 decisive (450 W / 94 L); cumulative from 2 Dec 2026 (approved 4 Dec 2026). Held-out rows 1093 = 926 decisive + 5 push + 138 not_gradeable + 24 no_result. The 4 Dec verdicts main board carries 229 rows vs 228 pick_grades (1 extra verdict row, no matching pick_grade, not joined); 5 Dec carries 720 vs 615 (105 extra, not joined) \u2014 the join yields exactly the pick_grades counts, so no duplication.",
+  "picks": 1093,
+  "push_excluded": 5,
+  "ungraded_excluded": 138,
+  "win": 755
+ },
+ "overall_scored_days": {
+  "dec_1": "65 W / 61 L / 2 push, hit rate 51.6%, ROI -12.0%",
+  "dec_2": "68 W / 28 L / 2 push, hit rate 70.8%, ROI -8.7% (not comparable: 97/125 picks at odds <1.30 and 26 halves picks ungradeable)",
+  "dec_3": "76 W / 11 L / 0 push, hit rate 87.4%, ROI +1.7% (morning board; 37 not_gradeable = 11 halves + 26 unknown market_family)",
+  "dec_4": "161 W / 38 L / 1 push, hit rate 80.9%, ROI -4.2% (228 selections; 20 not_gradeable = 18x halves sh_over5 + 2x fh_over5)",
+  "dec_5": "450 W / 94 L / 2 push, hit rate 82.7%, ROI -3.0% (615 selections; 55 not_gradeable = 42x halves sh_over5 + 7x unknown market_family + 4x fh_over5 + 2x unparseable)",
+  "graded_picks_total": 1059
+ },
+ "per_day": {
+  "2026-12-02": {
+   "brier_market": 0.196696,
+   "brier_model": 0.199919,
+   "hit_rate": 0.708333,
+   "logloss_market": 0.598242,
+   "logloss_model": 0.595985,
+   "loss": 28,
+   "n_decisive": 96,
+   "win": 68
+  },
+  "2026-12-03": {
+   "brier_market": 0.100903,
+   "brier_model": 0.1099,
+   "hit_rate": 0.873563,
+   "logloss_market": 0.346841,
+   "logloss_model": 0.373423,
+   "loss": 11,
+   "n_decisive": 87,
+   "win": 76
+  },
+  "2026-12-04": {
+   "brier_market": 0.152316,
+   "brier_model": 0.149538,
+   "hit_rate": 0.809045,
+   "logloss_market": 0.477046,
+   "logloss_model": 0.47065,
+   "loss": 38,
+   "n_decisive": 199,
+   "win": 161
+  },
+  "2026-12-05": {
+   "brier_market": 0.136802,
+   "brier_model": 0.136028,
+   "hit_rate": 0.827206,
+   "logloss_market": 0.446028,
+   "logloss_model": 0.43997,
+   "loss": 94,
+   "n_decisive": 544,
+   "win": 450
+  }
+ },
+ "pinned": "2026-12-06 WAT by the Karpathy Loop restart (slice 3 re-pin, v1.0.5, executing program.md \u00a71.4: re-pin at the Sunday weekly review)",
+ "previous_baseline": {
+  "brier_market": 0.151155,
+  "brier_model": 0.157123,
+  "evaluator_version": "evaluator-v1.0.4-2026-12-04",
+  "held_out": "2026-12-02 + 2026-12-03 (cumulative from 2 Dec 2026), n=183 decisive (144 W / 39 L)",
+  "hit_rate": 0.786885,
+  "logloss_market": 0.478724,
+  "logloss_model": 0.490177,
+  "logloss_skill_vs_market": -0.011453,
+  "note": "Preserved here and as baseline.v1.0.4.json in the same directory. The old baseline is NOT overwritten in the pin history \u2014 evaluator_pin.v1.0.4.json records it, and the v1.0.5 pin records both."
+ },
+ "primary_gate_metric_log_loss": {
+  "market_raw_implied_1_over_odds": 0.459155,
+  "model": 0.456485,
+  "reproduced_from": "evaluator.py score_picks() over cumulative held-out p_raw vs fair=1/odds; 2 Dec portion alone reproduces the v1.0.3 baseline exactly (0.595985/0.598242, n=96), 3 Dec alone matches calibration_tracker.json (0.373423/0.346841, n=87), 4 Dec alone matches calibration_daily (0.470650/0.477046, n=199) and 5 Dec alone matches calibration_daily (0.439970/0.446028, n=544); the 2+3 Dec subset reproduces the v1.0.4 baseline exactly (0.490177/0.478724, n=183)",
+  "skill_vs_market": 0.00267
+ },
+ "retrospective_halves_sensitivity": {
+  "brier_market": 0.143449,
+  "brier_model": 0.143419,
+  "logloss_market": 0.460556,
+  "logloss_model": 0.457688,
+  "n_decisive": 1029,
+  "note": "Retrospective halves included (delivered grades + grade_retrospective W/L for not_gradeable halves: 26 on 2 Dec (23 W / 3 L), 11 on 3 Dec (11 W / 0 L), 20 on 4 Dec (14 W / 6 L), 46 on 5 Dec (37 W / 9 L) \u2014 103 flips, 85 W / 18 L). Sensitivity only, NOT the baseline \u2014 the pinned baseline uses delivered grades only (n=926)."
+ },
+ "split": {
+  "held_out": "2026-12-02 + 2026-12-03 + 2026-12-04 + 2026-12-05 (cumulative from 2 Dec 2026, approved 4 Dec 2026)",
+  "note": "Held-out grows by one scored day at a time and never drops data; re-pinned at each Sunday weekly review",
+  "train_reference": "2026-12-01 (p_raw absent on all 134 picks \u2014 contributes 0 decisive rows to the log-loss baseline, matching plan \u00a72.1)"
+ }
+}

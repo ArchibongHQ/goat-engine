@@ -1,0 +1,33 @@
+---
+id: daily-oracle-morning-scoring
+title: G.O.A.T. — morning scoring, daily 06:45
+enabled: true
+owner: goal:daily-oracle-report-pipeline
+mode: task
+schedule:
+  kind: daily
+  timezone: Africa/Lagos
+  time: 06:45:00
+timeout_secs: 1800
+delivery:
+  - chat_id: 333a271d-42c3-4857-966f-3b789842441b
+metadata:
+  tags: [cron:exact-time]
+  originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false}'
+  presentation_locale: en-US
+---
+G.O.A.T. Morning Scoring — score yesterday's board, every morning at 06:45 WAT. This is the FINAL word on yesterday's board: the 23:59 nightly scorecard grades "so far" and leaves legs pending; this run settles them. It never picks, never books, never changes the morning board, never stakes money.
+
+Date and run folder: yesterday in Africa/Lagos. Run folder ~/workspace/daily-runs/<yesterday>/ (YYYY-MM-DD). The script lives in ~/workspace/goals/daily-oracle-report-pipeline/files/ — run it from there with python3. Export GOAT_RUN_DIR to the run folder before running any script.
+
+GUARD — read this first: if the run folder has no verdicts.json, there is nothing to score. Deliver one honest line in this chat ("Nothing to score for <yesterday> — no board was built") and stop. Never invent a board, never guess a result. If only the early pass exists (early_verdicts.json, no morning verdicts), score that and say so plainly. If the script exits 2, that is the honest guard, not a failure.
+
+Steps, in order:
+1. Run the loop: `python3 morning_scoring.py` (no arguments — it defaults to yesterday, WAT). It fetches yesterday's final results (gismo + BetExplorer second source, matched by sr:match: id only), scores every selection W/V/P/U/L at flat 1 unit with CLV + Brier (same scoring.py --write the pipeline uses, plus the sharp flags when sharp_closing.json exists in the run folder), upserts the day into hidden_files/calibration_tracker.json (merge, never duplicate — re-running a day replaces its row), writes <run>/postmortem_<yesterday>.json + postmortem_<yesterday>.html, and rebuilds files/calibration_tracker.html. It prints a plain-English summary — use its numbers, never recompute them by hand.
+2. Verify on disk before delivering: calibration_tracker.json still has one row per date (no duplicate for yesterday); postmortem_<yesterday>.html exists in the run folder; calibration_tracker.html exists and shows the new day count. If the fetch failed but results.json already existed, the loop scored from the file and flagged it — say so plainly in the delivery.
+3. Cross-check against last night's scorecard if it exists: compare the settled counts (won/lost/push) with the scorecard's headline. A mismatch on a leg that was already settled last night is a defect to report, not a rounding difference — say so plainly and do not silently overwrite it.
+4. Deliver in this chat: the post-mortem strip — attach <run>/postmortem_<yesterday>.html, with the script's plain-English summary (legs settled, won, lost, push, hit rate vs mean claimed confidence, profit in units, return, best win, worst miss, CLV, how many legs still have no result and why) plus the calibration tracker progress (N of 30 scored days). Main chat only — no Telegram, no WhatsApp for this strip.
+
+If any step fails, say so plainly in this chat with the step name and the error. If the fetch fails and no results.json exists, the script exits 1 and writes nothing — report that plainly ("results unavailable for <yesterday>, nothing scored") and do not invent scores. Do NOT run the full loader or touch goat_history.db — the 11:32 loader refresh picks up the final scores.json and the tracker on its own.
+
+Standing rules: SRL fixtures are never scored or shown (they are dropped at acquisition). A leg is never marked won or lost on a guess — fixtures with no final result stay unscored with the reason. Unavailable data is recorded as "Not publicly available", never estimated. Confidence is agent judgement until 30 scored days exist — say so whenever the strip is delivered.

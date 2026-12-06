@@ -23,10 +23,10 @@ ships s6.mode "live"):
 
 Fixtures reuse test_p8's builders (same shapes, same numbers): the
 floor fixture's DC 1X @1.23 clears the score margin (+5.4 pts) and the
-p_mm margin (+18.4 pp); the fire fixture's DNB @1.20 clears p_mm only
-(+17.8 pp, score -4.6). The p_mm-acceptance fixture below is built the
+p_mm margin (+17.2 pp); the fire fixture's DNB @1.20 clears p_mm only
+(+17.9 pp, score -4.6). The p_mm-acceptance fixture below is built the
 same way: its DC 1X @1.25 is a consensus outlier (+11.2%) that clears
-p_mm (+25.4 pp) but NOT score (-0.7), so only the p_mm route can admit
+p_mm (+25.5 pp) but NOT score (-3.9), so only the p_mm route can admit
 it — a swap there proves the p_mm route accepts at exactly 1.25.
 """
 
@@ -72,16 +72,16 @@ def fire_variant(dnb_odds):
 
 def score_route_fixture(over_odds, h1=1.50, h2=1.60):
     """Score-route floor case (M3, review 2 Dec 2026): the Over 2.5
-    candidate clears the SCORE margin (+6.9/+7.0 pts at 1.20/1.23) but
+    candidate clears the SCORE margin (+7.3/+7.4 pts at 1.20/1.23) but
     NOT p_mm (p_mm is None for totals), so only the score route can
     admit it. With require_improvement=False (the Goal Verifier's call)
     the old code floored only margin-clearing candidates through the
     combined check — a below-floor candidate clearing NEITHER margin
     fell through to the pool. The h1/h2 halves rates select the shape:
     (1.50, 1.60) clears the score margin; (0.90, 1.00) clears neither
-    (score_gain -3.6 at 1.20). Numbers verified against the staged
-    verifier: Over@1.20 blocked (score +6.9, route "score"), @1.23
-    blocked (+7.0, "score"), @1.25 admitted (score +7.1)."""
+    (score_gain -3.2 at 1.20). Numbers verified against the staged
+    verifier: Over@1.20 blocked (score +7.3, route "score"), @1.23
+    blocked (+7.4, "score"), @1.25 admitted (score +7.5)."""
     ev = make_event("sr:match:2998", "Alpha FC", "Beta FC", "Test League", [
         {"id": "1", "name": "1X2", "specifier": "",
          "outcomes": {"Home": 1.30, "Draw": 5.00, "Away": 11.00}},
@@ -104,7 +104,7 @@ def pmm_accept_fixture():
     """Pure p_mm-route acceptance at exactly 1.25 (numbers verified
     against the staged verifier): DC 'Home or Draw' @1.25 is a
     consensus outlier (+11.2% vs fair 1.1236) that clears p_mm
-    (+25.4 pp) but NOT score (-0.7 pts); DNB Home @1.20 is below the
+    (+25.5 pp) but NOT score (-3.9 pts); DNB Home @1.20 is below the
     floor; the original 1X2 Home @1.90 is not an outlier (+4.5%).
     The leg is MISMATCH only on D10, so it reaches S6 cleanly."""
     ev = make_event("sr:match:2005", "Alpha FC", "Beta FC", "Test League", [
@@ -129,11 +129,11 @@ def pmm_accept_fixture():
 class TestFloorBothRoutes(unittest.TestCase):
     def test_floor_admits_1_20_and_1_23_now(self):
         # NE31: the F-191 floor is removed. Under the v4 combined score
-        # the floor fixture's DC 1X clears ONLY the p_mm margin (+18.4
-        # pp; score_gain -3.4 / -2.7 pts) — and it now ENTERS the pool
+        # the floor fixture's DC 1X clears ONLY the p_mm margin (+17.2
+        # pp; score_gain -2.8 / -2.1 pts) — and it now ENTERS the pool
         # at 1.20 and 1.23 with those same gains, and decide() swaps
         # via S6 (the candidate is a consensus outlier).
-        for odds, gain in ((1.20, -3.4), (1.23, -2.7)):
+        for odds, gain in ((1.20, -2.8), (1.23, -2.1)):
             ev, v, consensus = floor_variant(odds)
             enrichment = make_enrichment(ev["eventId"])
             red, ctx = rederive(ev, v, enrichment, consensus)
@@ -161,12 +161,12 @@ class TestFloorBothRoutes(unittest.TestCase):
     def test_score_route_admits_below_1_25_now(self):
         # NE31: the floor is removed. With require_improvement=False
         # (the Goal Verifier's call) a below-1.25 candidate that clears
-        # the SCORE margin (+6.9/+7.0 pts) ENTERS the pool at 1.20/1.23
+        # the SCORE margin (+7.3/+7.4 pts) ENTERS the pool at 1.20/1.23
         # with those same gains — and a below-1.25 candidate that
-        # clears NEITHER margin enters it too (score -3.6): with
+        # clears NEITHER margin enters it too (score -3.2): with
         # require_improvement=False the margin filter is skipped, so
         # the pool admits it (the screen, not a floor, decides).
-        for odds, gain in ((1.20, 6.9), (1.23, 7.0)):
+        for odds, gain in ((1.20, 7.3), (1.23, 7.4)):
             ev, v, enrichment = score_route_fixture(odds)
             red, ctx = rederive(ev, v, enrichment, None)
             cands = evaluate_candidates(
@@ -186,8 +186,8 @@ class TestFloorBothRoutes(unittest.TestCase):
         over = [c for c in cands if c["market"] == "Over/Under"
                 and c["outcome"] == "Over"]
         self.assertEqual(len(over), 1)
-        self.assertAlmostEqual(over[0]["score_gain"], 7.1, places=1)
-        # Neither-margin shape: clears neither margin (score -3.6) and
+        self.assertAlmostEqual(over[0]["score_gain"], 7.5, places=1)
+        # Neither-margin shape: clears neither margin (score -3.2) and
         # still enters the pool at 1.20 — require_improvement=False
         # skips the margin filter, and there is no floor any more.
         ev, v, enrichment = score_route_fixture(1.20, h1=0.90, h2=1.00)
@@ -199,14 +199,14 @@ class TestFloorBothRoutes(unittest.TestCase):
                 and c["outcome"] == "Over"]
         self.assertEqual(len(over), 1)
         self.assertEqual(over[0]["odds"], 1.20)
-        self.assertAlmostEqual(over[0]["score_gain"], -3.6, places=1)
+        self.assertAlmostEqual(over[0]["score_gain"], -3.2, places=1)
         self.assertLess(over[0]["score_gain"], 2.0)
         self.assertTrue(over[0]["pmm_gain_pp"] is None
                         or over[0]["pmm_gain_pp"] < 4.0)
 
     def test_pmm_route_admits_1_20_but_s6_refuses_non_outlier(self):
         # NE31: the floor is removed. The fire fixture's DNB @1.20
-        # clears ONLY the p_mm margin (+17.8 pp; score -5.4) and now
+        # clears ONLY the p_mm margin (+17.9 pp; score -5.4) and now
         # ENTERS the pool — but it is NOT a consensus outlier (-15.5%
         # vs fair 1.48), so S6 still refuses it and the leg labels.
         # The screen, not a floor, is the gate.
@@ -254,7 +254,7 @@ class TestFloorBothRoutes(unittest.TestCase):
 
     def test_pmm_route_accepts_exactly_1_25(self):
         # Boundary inclusive, pure p_mm route: the DC 1X @1.25 clears
-        # p_mm (+25.4 pp) but NOT score (-0.7 pts) — only the p_mm
+        # p_mm (+25.5 pp) but NOT score (-3.9 pts) — only the p_mm
         # route can admit it — and it swaps via S6 at exactly 1.25.
         ev, v, consensus = pmm_accept_fixture()
         enrichment = make_enrichment(ev["eventId"])
@@ -276,7 +276,7 @@ class TestFloorBothRoutes(unittest.TestCase):
 
     def test_1_25_target_that_is_not_an_outlier_does_not_swap(self):
         # Control: the floor is not the only gate. The fire fixture's
-        # DNB @1.25 is pool-eligible (p_mm +17.8 pp) and clears the
+        # DNB @1.25 is pool-eligible (p_mm +17.9 pp) and clears the
         # floor, but it is NOT a consensus outlier (-15.5% vs fair
         # 1.48), so S6 still refuses it and the leg labels.
         ev, v, consensus = fire_variant(1.25)

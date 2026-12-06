@@ -469,6 +469,33 @@ def recheck_event(event_id, daylist_record, wat_date, limiter=None,
 
 # ---------------------------------------------------------------- day-list fetch
 
+def _daylist_exception(doc):
+    """Describe a day-list exception payload, or None.
+
+    The host answers some refused dates (e.g. more than 180 days back)
+    with HTTP 200 and a doc whose first entry is
+    {"event": "exception", "data": {"message": ..., "code": ...}}.
+    That is an error, not a day-list — the same shape parse_daylist
+    rejects. Detect it here, before the response is cached, so an
+    error payload is never stored as the day-list (S4 finding, 6 Dec
+    2026: 2025-12-07's 384-byte exception doc was written as
+    daylist.json and would have poisoned resume — it parses as JSON,
+    so resume would skip re-fetch and fail at parse again).
+    """
+    if not isinstance(doc, dict):
+        return None
+    docs = doc.get("doc")
+    if not isinstance(docs, list) or not docs:
+        return None
+    first = docs[0]
+    if not isinstance(first, dict) or first.get("event") != "exception":
+        return None
+    data = first.get("data")
+    if isinstance(data, dict):
+        return "%s (code %s)" % (data.get("message"), data.get("code"))
+    return "exception payload (unparsable data)"
+
+
 def fetch_daylist(date, run_dir, limiter=None, sleep_fn=None,
                   daylist_fetcher=None):
     """Fetch (or fresh-cache-read) the day-list doc for ``date``.
@@ -479,6 +506,11 @@ def fetch_daylist(date, run_dir, limiter=None, sleep_fn=None,
     checks the 20 s cache first, then curls the gismo feed once.
     Cache rule: same-run re-read within 20 s is fine; a stale file
     from another run is never reused (see livescore_common).
+
+    An exception payload is never cached and never returned: it raises
+    DaylistError exactly like a transport failure, so the caller
+    records the error and fails the date cleanly (backfill) or proceeds
+    on the sweep alone (live cross-check).
     """
     import time as _time
     sleep_fn = sleep_fn or _time.sleep
@@ -486,6 +518,9 @@ def fetch_daylist(date, run_dir, limiter=None, sleep_fn=None,
     if daylist_fetcher is None:
         cached = load_cached_daylist(cache_path, ttl_s=DAYLIST_TTL_S)
         if cached is not None:
+            exc = _daylist_exception(cached)
+            if exc is not None:
+                raise DaylistError("day-list exception (cached): %s" % exc)
             return cached, {"status": "ok", "cached": True, "attempts": 0,
                             "seconds": 0.0, "bytes": os.path.getsize(cache_path),
                             "error": None,
@@ -505,6 +540,12 @@ def fetch_daylist(date, run_dir, limiter=None, sleep_fn=None,
     if result.outcome == "error" or result.outcome == "timeout" or result.doc is None:
         raise DaylistError("day-list fetch failed: %s (http=%s, attempts=%d)"
                            % (result.error, result.status, result.attempts))
+    exc = _daylist_exception(result.doc)
+    if exc is not None:
+        # Never cache an error payload as the day-list: raise like any
+        # other fetch failure (no file is written). The caller records
+        # the error and fails the date cleanly.
+        raise DaylistError("day-list exception: %s" % exc)
     # Persist the raw response for the run (audit §11.1 output table),
     # atomically — a torn cache would be re-fetched, but a torn file
     # must never be served to a same-run re-read.

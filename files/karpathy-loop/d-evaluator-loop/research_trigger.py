@@ -258,6 +258,31 @@ FAMILY_BRIEFS = {
             "from noise below ~30 corners picks)",
         ],
     },
+    "engine_weight": {
+        # Decision 7 (Peter approved 6 Dec 2026): the Loop may propose
+        # changes to named engine weights (a band discount or the corner
+        # discount) in staging. The candidate names the parameter and its
+        # new value; the transform is "engine_weight" with params
+        # {parameter, value} (see engine_weights.py).
+        "component": "named engine-weight change (a band discount or the corner discount)",
+        "questions": [
+            "Which band discount (or the corner discount) is mis-set, and "
+            "in which direction — is the current discount too large (the "
+            "model is under-claiming in that band) or too small?",
+            "Does the per-band calibration error support changing one "
+            "band's discount, or is the error spread across bands (in "
+            "which case a single-band change is the wrong shape)?",
+            "Is the corners discount (currently -4) supported by the "
+            "corners picks' calibration, or is it a small-n artefact?",
+        ],
+        "methods_to_check": [
+            "Guo et al. 2017, reliability diagrams (calibration by "
+            "confidence bin)",
+            "Binned calibration (discount per band, fitted on data)",
+            "The Loop's own per-band split (which bands are over- or "
+            "under-claiming on the held-out set)",
+        ],
+    },
 }
 
 
@@ -345,6 +370,20 @@ def validate_candidate(candidate: dict) -> dict:
         raise ValueError("candidate transform params must be a dict")
     if "allow_listed" not in transform:
         raise ValueError("candidate transform must state allow_listed")
+    # Review fix (6 Dec 2026, red-team INFORMATIONAL): a drop/defer names
+    # no new transform, so it must not claim allow_listed True — the staged
+    # band_temperature DROP candidate claimed True for
+    # 'drop_band_temperature', which names no transform (unverified metadata
+    # a reviewer could misread as a safety verdict). This check is
+    # import-free by design: research_trigger is H4-audited to stdlib-only
+    # imports (test_research_trigger_import_audit), so the allow-list
+    # membership check itself lives in run_trigger.stage_candidate, the
+    # driver, which consults transforms.ALLOWED_TRANSFORMS directly.
+    if (candidate["kind"] in ("drop", "defer")
+            and transform.get("allow_listed") is True):
+        raise ValueError(
+            f"candidate kind {candidate['kind']!r} names no new transform, "
+            f"so allow_listed must be False, not True")
     sources = candidate["sources"]
     if not isinstance(sources, list) or not sources:
         raise ValueError("candidate needs at least one source")

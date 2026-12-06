@@ -1,7 +1,22 @@
 #!/usr/bin/env python3
 """Frozen evaluator for the G.O.A.T. Karpathy Loop inner-loop dry run (Slice D).
 
-EVALUATOR VERSION: evaluator-v1.0.4-2026-12-04 (see evaluator_pin.json).
+EVALUATOR VERSION: evaluator-v1.0.5-2026-12-06 (see evaluator_pin.json).
+
+Review fix 6 Dec 2026 (red-team HIGH, post-restart review): load_picks now
+also verifies the held-out CONTENT digest and the snapshot file hash against
+the pin and warns loudly on mismatch (warn-only — never a new failure mode).
+No scoring arithmetic, gate, bootstrap, or seed changed; version stays
+v1.0.5. See heldout_content_digest() below.
+
+Decision 9 (Peter approved 6 Dec 2026): the hard H5 fail-loud assertion
+is replaced by a re-pin workflow (repin.py). When a new scored day lands,
+load_picks re-pins the evaluator (recomputes the baseline from the current
+DB, updates evaluator_pin.json expected_input + heldout_content_digest and
+baseline.json, with backups) and logs it loudly, instead of failing.
+Shrinkage or incompleteness still fails loudly via IncompleteInputError.
+The evaluator version stays v1.0.5 on a re-pin (expected-value advance
+only, not a code change).
 
 The evaluator is FROZEN. The loop agent must never edit this file, the scoring
 arithmetic, the gate thresholds, the DB schema, the verifier, the test suite,
@@ -20,7 +35,7 @@ Definitions (pinned):
     (raw implied, NOT de-vigged), per panel.py ledger_row_for_pick.
   - Primary gate metric: log-loss on HELD-OUT picks. Held-out is CUMULATIVE
     (approved by Peter 4 Dec 2026): all scored days from 2026-12-02 onward
-    (2 Dec + 3 Dec at v1.0.4, n=183 decisive). Lower is better. The held-out
+    (2 Dec–5 Dec at v1.0.5, n=926 decisive). Lower is better. The held-out
     set only grows, never drops data, so a keep validated on it stays
     validated; the baseline is re-computed and re-pinned at each Sunday
     weekly review as new scored days land.
@@ -41,6 +56,7 @@ Until Slice C seeds the DB, the dry run reads the staging snapshot
 on DB landing the baseline is re-computed from the DB and must match.
 The evaluator NEVER writes to the DB or to any live file.
 """
+import hashlib
 import json
 import math
 import os
@@ -63,7 +79,7 @@ DB_PATH = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db"
 )
 SNAPSHOT_PATH = os.path.join(STAGING, "scored_picks_snapshot.json")
-EVALUATOR_VERSION = "evaluator-v1.0.4-2026-12-04"
+EVALUATOR_VERSION = "evaluator-v1.0.5-2026-12-06"
 
 _EPS = 1e-9
 BOOTSTRAP_RESAMPLES = 1000
@@ -87,26 +103,78 @@ def brier(pairs):
 
 
 # --- Data access (DB only when present; snapshot until then) -----------------
-def load_picks(source="auto", use_retrospective=False):
-    """Return (picks, source_used). DB wins when it exists; else snapshot."""
-    # H5 (Hermes import): fail loudly on a truncated / stale input. Never
-    # silently score a partial view. Expected values are baseline values
-    # (baseline.json, pinned 3 Dec 2026) and advance with the baseline
-    # when a new scored day lands.
+def load_picks(source="auto", use_retrospective=False, check=True):
+    """Return (picks, source_used). DB wins when it exists; else snapshot.
+
+    check=True (default): run the H5 completeness assertion. When a new
+    scored day has landed, the assertion fails — and (Decision 9, Peter
+    approved 6 Dec 2026) the failure is no longer terminal: the re-pin
+    workflow (repin.py) re-pins the evaluator on GROWTH (counts up, date
+    later, data complete) and load_picks proceeds; on SHRINKAGE or
+    INCOMPLETENESS it still fails loudly via IncompleteInputError and no
+    score is produced. check=False skips the assertion entirely — used
+    only by repin.py's own CLI, which must see the raw input to decide
+    whether a re-pin is due (calling the asserting path there would
+    re-pin as a side effect and make --check-only meaningless).
+    """
+    # Decision 9: the expected input comes from the pin (the source of
+    # truth), not from hard-coded counts. The hard-coded values are the
+    # fallback only when the pin carries no expected_input (pre-migration
+    # pin). evaluator.py's own module docstring records the v1.0.5
+    # expected values (n_picks 1227, heldout_date 2026-12-05).
+    expected = _pin_recorded("expected_input")
+    if not isinstance(expected, dict) or "n_picks" not in expected \
+            or "heldout_date" not in expected:
+        expected = {"n_picks": 1227, "heldout_date": "2026-12-05"}
+
+    def _assert_heldout_complete(picks, src):
+        """A decisive held-out pick missing p_raw or fair is incomplete
+        data, not design (1 Dec's null p_raw is on TRAIN rows, never
+        held-out). assert_evaluator_input_complete checks counts/dates
+        only, so this check runs alongside it; the checker re-checks it
+        independently (assert_heldout_decisive). Raises
+        IncompleteInputError on any missing decisive pick."""
+        _, held = heldout_split(picks)
+        missing = [p.get("eventId") for p in held
+                   if p.get("outcome") in (1, 0)
+                   and (p.get("p_raw") is None or p.get("fair") is None)]
+        if missing:
+            raise IncompleteInputError(
+                f"{src}: {len(missing)} held-out pick(s) with a decisive "
+                f"outcome are missing a model probability or fair price "
+                f"(e.g. {missing[:3]}) — the held-out data is incomplete; "
+                f"refusing to score a partial view")
+
     if source in ("auto", "db") and os.path.exists(DB_PATH):
         picks = _load_from_db(use_retrospective=use_retrospective)
         src = ("db:" + DB_PATH
                + ("[retrospective-halves]" if use_retrospective
                   else "[delivered-grades]"))
         # DB total for the scored days in the query (1 Dec v1_raw 134 +
-        # 2 Dec main 125 + 3 Dec main 125 = 384; evaluator_pin.json
-        # db_reconciliation, verified live 4 Dec 2026). The query is
-        # restricted to the DELIVERED board per day, so the count is stable
-        # as the DB grows with backfill rows — but it ADVANCES when a new
-        # scored day lands (4 Dec main), and the H5 assertion below then
-        # fails loudly until the baseline is re-pinned at the weekly review.
-        assert_evaluator_input_complete(
-            picks, src, {"n_picks": 384, "heldout_date": "2026-12-03"})
+        # 2 Dec main 125 + 3 Dec main 125 + 4 Dec main 228 + 5 Dec main 615
+        # = 1227; evaluator_pin.json db_reconciliation, verified live
+        # 6 Dec 2026). The query is restricted to the DELIVERED board per
+        # day, so the count is stable as the DB grows with backfill rows —
+        # but it ADVANCES when a new scored day lands (6 Dec main), and
+        # (Decision 9) the re-pin workflow then re-pins instead of
+        # failing: repin_if_grown re-pins on growth and raises
+        # IncompleteInputError on shrinkage/incompleteness.
+        if check:
+            try:
+                assert_evaluator_input_complete(picks, src, expected)
+                _assert_heldout_complete(picks, src)
+            except IncompleteInputError:
+                # Lazy import (repin imports evaluator at top level; a
+                # top-level import here would be circular).
+                import repin
+                repin.repin_if_grown(picks, src)
+                # Re-pin succeeded: the pin now matches the input.
+                # Re-run the assertions against the updated pin so the
+                # returned picks are verified, not assumed.
+                expected = _pin_recorded("expected_input") or expected
+                assert_evaluator_input_complete(picks, src, expected)
+                _assert_heldout_complete(picks, src)
+        _warn_if_heldout_drifted(picks)
         return picks, src
     if source == "db":
         raise FileNotFoundError(f"DB not present: {DB_PATH}")
@@ -116,12 +184,28 @@ def load_picks(source="auto", use_retrospective=False):
     src = "snapshot:" + SNAPSHOT_PATH
     # Snapshot n_picks is read from the manifest (the source of truth
     # for the file), never hard-coded. The snapshot carries the same
-    # scored days as the DB (1 Dec 129 + 2 Dec 124 + 3 Dec 124 = 377
-    # is_pick rows; the 1-row-per-day gap vs the DB is the known
-    # outcomes.jsonl gap, non-decisive rows only — decisive counts match).
-    assert_evaluator_input_complete(
-        picks, src,
-        {"n_picks": snap["n_picks"], "heldout_date": "2026-12-03"})
+    # scored days as the DB (1 Dec 129 + 2 Dec 124 + 3 Dec 124 + 4 Dec 220
+    # + 5 Dec 601 = 1198 is_pick rows; the 29-row gap vs the DB is the
+    # known no_result rows outcomes.jsonl does not carry as is_pick,
+    # non-decisive rows only — decisive counts match).
+    if check:
+        try:
+            assert_evaluator_input_complete(
+                picks, src,
+                {"n_picks": snap["n_picks"],
+                 "heldout_date": expected["heldout_date"]})
+            _assert_heldout_complete(picks, src)
+        except IncompleteInputError:
+            import repin
+            repin.repin_if_grown(picks, src)
+            expected = _pin_recorded("expected_input") or expected
+            assert_evaluator_input_complete(
+                picks, src,
+                {"n_picks": snap["n_picks"],
+                 "heldout_date": expected["heldout_date"]})
+            _assert_heldout_complete(picks, src)
+    _warn_if_snapshot_hash_drifted()
+    _warn_if_heldout_drifted(picks)
     return picks, src
 
 
@@ -132,13 +216,13 @@ def _load_from_db(use_retrospective=False):
     on fixture_id + run_date, restricted to the DELIVERED board version per
     day — 1 Dec 'v1_raw' (134 picks; raw_prob null on all of them, which
     is why 1 Dec contributes 0 decisive rows to the log-loss baseline) and
-    every later day's 'main' board (2 Dec 125, 3 Dec 125). The 1 Dec
-    'v6_corrected' board (124 rows) and each day's 'early' board are NOT
-    joined: joining without the filter would double-count picks. The rule
-    is written as a delivered-board rule (not an enumerated day list) so a
-    new scored day's 'main' board is read automatically — the H5
-    n_picks/heldout_date assertion in load_picks() then fails loudly until
-    the baseline is re-pinned at the weekly review.
+    every later day's 'main' board (2 Dec 125, 3 Dec 125, 4 Dec 228,
+    5 Dec 615). The 1 Dec 'v6_corrected' board (124 rows) and each day's
+    'early' board are NOT joined: joining without the filter would
+    double-count picks. The rule is written as a delivered-board rule (not
+    an enumerated day list) so a new scored day's 'main' board is read
+    automatically — the H5 n_picks/heldout_date assertion in load_picks()
+    then fails loudly until the baseline is re-pinned at the weekly review.
 
     Outcome: delivered grade W -> 1, L -> 0, P -> 'push', anything else ->
     None (excluded from log-loss/Brier, exactly as oracle_panel does).
@@ -300,6 +384,91 @@ def heldout_split(picks):
     held = [p for p in picks if p["date"] >= "2026-12-02"]
     train = [p for p in picks if p["date"] < "2026-12-02"]
     return train, held
+
+
+# --- Pin verification (review fix 6 Dec 2026, red-team HIGH) ------------------
+def heldout_content_digest(picks):
+    """SHA-256 over the decisive held-out rows' scoring-relevant fields.
+
+    The whole-DB file hash drifts on every 6-hourly loader refresh (DELETE +
+    re-INSERT rewrites pages at identical counts — verified 6 Dec 2026: the
+    DB hash moved 898ce244... -> 979e11de... at the 11:32 WAT refresh while
+    every table count and the baseline stayed byte-identical), so a file hash
+    cannot pin the scored content. This digest covers only the decisive
+    held-out rows the baseline is computed from — (date, eventId, family,
+    odds, p_raw, outcome), sorted — so a re-load of identical rows yields
+    the identical digest, while any re-grade or row change is detected.
+    market_type is deliberately NOT in the digest: the DB and the snapshot
+    spell it differently for the same pick (DB "Goal Bounds" vs snapshot
+    "goal_bounds_1-5+"), while family/odds/p_raw/outcome agree exactly —
+    and scoring depends only on p_raw, fair=1/odds and outcome, so the
+    digest covers exactly the scoring-relevant content. Pure function; the
+    value is recorded in evaluator_pin.json as heldout_content_digest and in
+    every experiment log entry. The snapshot branch and the DB branch must
+    yield the same digest (decisive counts match exactly); a mismatch is
+    itself a finding.
+    """
+    _, held = heldout_split(picks)
+    rows = sorted(
+        (p["date"], p["eventId"], p["family"], p["odds"],
+         p["p_raw"], p["outcome"])
+        for p in held if p["outcome"] in (1, 0)
+    )
+    h = hashlib.sha256()
+    for row in rows:
+        h.update(json.dumps(row, default=str).encode("utf-8") + b"\n")
+    return h.hexdigest()
+
+
+def _pin_recorded(key):
+    """One value from evaluator_pin.json, or None when absent/unreadable."""
+    try:
+        with open(os.path.join(STAGING, "evaluator_pin.json")) as f:
+            return json.load(f).get(key)
+    except (OSError, ValueError):
+        return None
+
+
+def pin_heldout_digest():
+    """Held-out content digest recorded in evaluator_pin.json, or None."""
+    return _pin_recorded("heldout_content_digest")
+
+
+def _warn_if_heldout_drifted(picks):
+    """Loud warning (never fatal) when scored content differs from the pin.
+
+    Warn-only by design: the held-out set legitimately advances when a new
+    scored day lands before its Sunday re-pin, and the H5 assertion already
+    fails loudly for that case. This warning catches the case the H5 counts
+    cannot — same counts, different content (a re-grade rewriting rows at
+    identical counts, or a poisoned row fooling maker and checker alike).
+    """
+    pinned = _pin_recorded("heldout_content_digest")
+    if pinned is None:
+        return
+    live = heldout_content_digest(picks)
+    if live != pinned:
+        print(f"WARNING: held-out content digest {live[:12]}... != pin "
+              f"{pinned[:12]}... — scored rows changed since the v1.0.5 pin. "
+              f"Experiments run on unpinned data; the drift is recorded in "
+              f"the experiment log entry, not fatal.",
+              file=sys.stderr)
+
+
+def _warn_if_snapshot_hash_drifted():
+    """Loud warning (never fatal) when the snapshot file differs from the pin."""
+    entry = _pin_recorded("snapshot")
+    if not isinstance(entry, dict) or "sha256" not in entry:
+        return
+    h = hashlib.sha256()
+    with open(SNAPSHOT_PATH, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != entry["sha256"]:
+        print(f"WARNING: snapshot sha256 {h.hexdigest()[:12]}... != pin "
+              f"{entry['sha256'][:12]}... — scored_picks_snapshot.json "
+              f"changed since the pin; the snapshot branch scores unpinned "
+              f"data.", file=sys.stderr)
 
 
 if __name__ == "__main__":

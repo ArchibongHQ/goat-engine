@@ -46,24 +46,63 @@ def _num(v):
 
 
 def _fetch_event(event_id, timeout=25):
+    """Live factsCenter event payload (data object) or None. curl, retries.
+
+    Full Chrome header set (Origin + Referer, as in book_slips_api.py
+    get_json and closing_odds.fetch_event) and the 5/10/20/40s retry
+    ladder on bizCode 19411, max 5 attempts, plus a 10s pause when a
+    19411 survives all attempts. A non-10000 bizCode is rejected, never
+    returned as event data (a 19411 payload has no `data` key, so the
+    old `doc.get("data", doc)` fallback returned the whole error
+    document as if it were event data).
+    """
     url = EVENT_URL.format(eid=quote(event_id, safe=""))
-    for _ in (1, 2):
+    for attempt in range(5):
         try:
             proc = subprocess.run(
                 ["curl", "-sS", "--max-time", str(timeout),
-                 "-H", f"User-Agent: {UA}", "-H", "Accept: application/json", url],
+                 "-H", f"User-Agent: {UA}", "-H", "Accept: application/json",
+                 "-H", "Origin: https://www.sportybet.com",
+                 "-H", "Referer: https://www.sportybet.com/ng/", url],
                 capture_output=True, text=True, timeout=timeout + 10)
         except (subprocess.TimeoutExpired, OSError):
+            if attempt < 4:
+                time.sleep(2 * (attempt + 1))
             continue
         if proc.returncode != 0:
+            if attempt < 4:
+                time.sleep(2 * (attempt + 1))
             continue
         try:
             doc = json.loads(proc.stdout or "")
         except ValueError:
+            # Truncated/unparseable body: retry with backoff like a
+            # transport error; a GET is safe to retry.
+            if attempt < 4:
+                time.sleep(2 * (attempt + 1))
+                continue
             return None
-        if isinstance(doc, dict):
-            data = doc.get("data", doc)
-            return data if isinstance(data, dict) else None
+        if not isinstance(doc, dict):
+            return None
+        # --- bizCode gate (mirrors closing_odds.fetch_event) ---
+        biz = doc.get("bizCode")
+        if biz is not None and biz != 10000:
+            print(f"_fetch_event {event_id}: rejected bizCode={biz} "
+                  f"msg={str(doc.get('message'))[:120]!r}", file=sys.stderr)
+            if biz == 19411:
+                if attempt < 4:
+                    time.sleep([5, 10, 20, 40][attempt])
+                else:
+                    time.sleep(10)
+                continue
+            # Any other bizCode is a deterministic error: do not burn
+            # the remaining attempts on it.
+            return None
+        # `data` must be a dict; a payload with no `data` key returns
+        # None, never the whole document (the old `doc.get("data", doc)`
+        # fallback returned a 19411 error document as event data).
+        data = doc.get("data")
+        return data if isinstance(data, dict) else None
     return None
 
 

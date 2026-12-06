@@ -469,7 +469,12 @@ def _rule25_ev(target, event):
         return None
     if event is None:
         return None
-    probs = devig_1x2(find_1x2(event) or {})
+    # D2 (3 Dec 2026, Peter-approved): the live de-vig is power — pass
+    # it explicitly (D2 review, 6 Dec 2026) rather than relying on the
+    # devig_1x2 default, so a future default change cannot silently
+    # flip the rule-25 EV. _rule25_ev takes no params (pure function),
+    # so the D2 live method is named here.
+    probs = devig_1x2(find_1x2(event) or {}, method="power")
     if probs is None:
         return None
     odds = _num(target.get("odds"))

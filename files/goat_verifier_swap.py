@@ -253,7 +253,7 @@ def evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
     """
     from goat_verifier_rederive import fit_p_mm  # local import: same package
     lam_h, lam_a, _fit_err, _devig_meta = fit_p_mm(event, params)
-    devig_method = (params or {}).get("devig_method") or "proportional"
+    devig_method = (params or {}).get("devig_method") or "power"
     markets = ((event or {}).get("odds") or {}).get("markets") or []
     original_family = rederived.get("family")
     original_score = rederived.get("rederived_combined_score")
