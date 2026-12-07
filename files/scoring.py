@@ -60,6 +60,7 @@ import closing_odds as co_mod
 import clv as clv_mod
 import grading
 import panel as panel_mod
+import price_collapse_alert as alert_mod
 import sharp_closing as sharp_mod
 
 LETTER_TO_WORD = {"W": "win", "V": "half-win", "P": "push", "U": "half-loss", "L": "loss"}
@@ -610,7 +611,7 @@ def closing_entry_for_pick(pick, closing_prices, closing_rows, snapshot_books=No
 
 def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=None,
                 sharp_config=None, sharp_fetch=None, sharp_history=None,
-                snapshot_books=None):
+                snapshot_books=None, collect_alerts=None):
     """Score every SELECTION verdict. Returns (pick_rows, summary).
 
     CLV is computed BEFORE the result is consulted (ORACLE settle_leg):
@@ -668,6 +669,19 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             sharp_close = sharp_mod.fetch_sharp_close(sharp_config, v, fetch=sharp_fetch)
         if sharp_close is not None:
             sharp_row = clv_mod.sharp_clv_for_pick(v, sharp_close)
+        # Price-collapse alert (weekly-review fix item 9): flag the pick
+        # when its close moved >15% against it. The alert is a flag for
+        # review, never a grade/CLV/slip change; the caller collects it
+        # (collect_alerts=) and main() writes the JSONL on --write.
+        if collect_alerts is not None and closing is not None:
+            alert = alert_mod.collapse_alert(v, closing)
+            if alert is not None:
+                # Fix-round M7: flag a suspected suspended-market
+                # placeholder close (close >= 3x the median of earlier
+                # ticks for the same pick). A flag, never a drop.
+                alert_mod.flag_suspect_placeholder(
+                    alert, v, closing, closing_rows)
+                collect_alerts.append(alert)
         # Then the grade (result-dependent).
         result = results_by_id.get(v.get("eventId"))
         grade = grade_pick(v, result)
@@ -1058,13 +1072,18 @@ def main(argv=None):
     else:
         sharp_cfg = None
 
+    # Price-collapse alerts (weekly-review fix item 9): collected by
+    # score_board, written as JSONL + digest on --write below. No send
+    # is wired here (Decision 3, the channel, is pending Peter).
+    alerts = []
     rows, summary = score_board(verdicts, results_by_id, closing_prices,
                                 closing_rows=closing_rows, fd=fd,
                                 sharp_config=sharp_cfg,
                                 sharp_history=(json.load(open(args.sharp_history))
                                                if args.sharp_history and os.path.exists(args.sharp_history)
                                                else None),
-                                snapshot_books=load_snapshot_books(args.run_dir))
+                                snapshot_books=load_snapshot_books(args.run_dir),
+                                collect_alerts=alerts)
     slips_out = {}
     verdicts_by_id = {v.get("eventId"): v for v in verdicts
                       if isinstance(v, dict) and v.get("eventId")}
@@ -1148,6 +1167,8 @@ def main(argv=None):
         print("verifier comparison: %s (%s)"
               % (vc.get("status", "not_available"),
                  vc.get("reason", "no run log found")))
+    print(f"price-collapse alerts: {len(alerts)} picks moved >15% against "
+          f"(see price_collapse_alerts_{date_iso}.jsonl on --write)")
     if not args.write:
         print("DRY RUN -- nothing written (pass --write to write scores.json, "
               "outcome_rows.json, ledger.json)")
@@ -1163,6 +1184,18 @@ def main(argv=None):
     upsert_ledger(ledger_path, ledger_rows)
     print(f"-> {out_path} + {outcome_path} ({len(outcome_rows)} outcome rows) + {ledger_path} "
           f"({len(ledger_rows)} rows upserted)")
+    # Price-collapse alerts (item 9 + fix-round M7): the one-file-per-day
+    # JSONL + digest are the delivery, written on every --write even
+    # with 0 alerts, so the day always has a digest file. No send is
+    # wired here (Decision 3, the channel, is pending Peter).
+    alerts_path = os.path.join(out_dir, f"price_collapse_alerts_{date_iso}.jsonl")
+    with open(alerts_path, "w") as f:
+        for a in alerts:
+            f.write(json.dumps(a) + "\n")
+    print(f"-> {alerts_path} ({len(alerts)} alerts)")
+    digest_path = os.path.join(out_dir, f"price_collapse_digest_{date_iso}.md")
+    alert_mod.write_digest(alerts, digest_path, date_iso)
+    print(f"-> {digest_path} (price-collapse digest, {len(alerts)} alerts)")
     return 0
 
 
