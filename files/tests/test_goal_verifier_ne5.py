@@ -408,7 +408,10 @@ class TestEvidenceAudit(unittest.TestCase):
         verdict = next(x for x in verdicts if x["eventId"] == "sr:match:76990444")
         audit = audit_pick(verdict, enrichment.get(verdict["eventId"]))
         self.assertEqual(set(audit), {"recomputed_prob", "delta_pts", "verdict",
-                                      "flags", "evidence", "stats"})
+                                      "flags", "evidence", "stats",
+                                      "livescore_flags"})
+        # V1-V8 (5 Dec 2026, item D): the audit result now always carries
+        # the eight cross-check records — flags only, never a verdict change.
         self.assertIn(audit["verdict"], ("SUPPORTED", "WEAKLY_SUPPORTED",
                                          "NOT_SUPPORTED", "UNVERIFIABLE"))
         self.assertIsInstance(audit["flags"], list)
