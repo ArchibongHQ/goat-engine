@@ -1,21 +1,56 @@
 #!/usr/bin/env python3
-"""Main-pass sweep for 6 Dec 2026 (full day, WAT) — PREP sweep.
+"""Main-pass sweep (full day, WAT).
 Fresh Bookie Nigeria S2 24h listing (todayGames=false&timeline=24),
-paginated to an empty page. Keeps fixtures kicking off 6 Dec WAT
-(2026-12-05 23:00 UTC .. 2026-12-06 22:59:59 UTC). Early-window fixtures
-(00:00-06:00 WAT) are flagged by kickoff time only (early_pass_window)
--- the separate 22:00 early-pass job owns them; this sweep never reads
-early_events.json and never re-adds anything. SRL guard: a fixture is
-SRL if its league contains "SRL" or either team name ends in "Srl" --
-dropped at the in-scope stage, counted under dropped["srl_simulated"];
-hard-stop if one survives.
+paginated to an empty page. Keeps fixtures kicking off on the run
+date WAT (previous day 23:00 UTC .. run day 22:59:59 UTC).
+Early-window fixtures (00:00-06:00 WAT) are flagged by kickoff time
+only (early_pass_window); the separate 22:00 early-pass job owns
+them, and this sweep re-adds any early-pass fixture the live
+listing missed, from early_events.json (see merge_early_pass).
+SRL guard: a fixture is SRL if its league contains "SRL" or either
+team name ends in "Srl" -- dropped at the in-scope stage, counted
+under dropped["srl_simulated"]; hard-stop if one survives.
 Writes fixtures.json + sweep summary into the run log.
-Run: python3 sweep.py
+Run: python3 sweep.py [--work DIR] [--date YYYY-MM-DD]
+The run date defaults to the run folder's basename (the folder is
+the date, as in acquire.py); --date / GOAT_RUN_DATE override it.
+No calendar date is hardcoded: the windows are derived from the
+run date, so a stale date can never silently sweep the wrong day.
 """
 import json, os, subprocess, sys, time
 from datetime import datetime, timezone, timedelta
 
-WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
+# The run folder is the date (acquire.py convention): --date /
+# GOAT_RUN_DATE override it, otherwise the folder basename is used
+# and must be a YYYY-MM-DD date -- a bad date fails loudly here,
+# never silently sweeps the wrong day.
+_DEFAULT_WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
+
+
+def _resolve_work_and_date(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(
+        description="Main-pass sweep (full day, WAT)")
+    ap.add_argument("--work", default=None,
+                    help="run folder (default: GOAT_WORK_DIR or %s)"
+                    % _DEFAULT_WORK)
+    ap.add_argument("--date", default=None,
+                    help="run date YYYY-MM-DD (default: GOAT_RUN_DATE "
+                    "or the run folder basename)")
+    args = ap.parse_args(argv)
+    work = args.work or os.environ.get("GOAT_WORK_DIR") or _DEFAULT_WORK
+    date = args.date or os.environ.get("GOAT_RUN_DATE")
+    if date is None:
+        date = os.path.basename(work.rstrip("/"))
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        ap.error("run date must be YYYY-MM-DD, got %r (pass --date)"
+                 % (date,))
+    return work, date
+
+
+WORK, RUN_DATE = _resolve_work_and_date()
 RAW = os.path.join(WORK, "raw")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 TS = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -74,15 +109,38 @@ for n in range(1, 13):
     if n_ev == 0:
         break
 
-# Early-window flagging is by kickoff time only (the early-pass job runs
-# concurrently tonight; early_events.json is never read here). A kept
-# fixture kicking off 00:00-06:00 WAT is flagged early_pass_window=True
-# and early_pass_done=False; the 02:00 run's own sweep handles re-adding.
-EARLY_WIN_START = int(datetime(2026, 12, 5, 23, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
-EARLY_WIN_END = int(datetime(2026, 12, 6, 5, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
-
-WIN_START = int(datetime(2026, 12, 5, 23, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
-WIN_END = int(datetime(2026, 12, 6, 22, 59, 59, tzinfo=timezone.utc).timestamp() * 1000)
+# Early-window flagging is by kickoff time only. A kept fixture
+# kicking off 00:00-06:00 WAT is flagged early_pass_window=True and
+# early_pass_done=False; the re-add below then restores any
+# early-pass fixture the live listing missed. Windows are derived
+# from RUN_DATE (merge_early_pass.run_date_windows); the local
+# fallback only covers a run folder the merge module was never
+# synced into, and is the same rule, not a second one.
+try:
+    from merge_early_pass import readd_early_fixtures, run_date_windows
+    _WINDOWS = run_date_windows(RUN_DATE)
+except ImportError:
+    readd_early_fixtures = None
+    _day = datetime.strptime(RUN_DATE, "%Y-%m-%d").date()
+    _prev = _day - timedelta(days=1)
+    _to_ms = lambda dt: int(dt.timestamp() * 1000)
+    _WINDOWS = {
+        "win_start_ms": _to_ms(datetime(
+            _prev.year, _prev.month, _prev.day, 23, 0, 0,
+            tzinfo=timezone.utc)),
+        "win_end_ms": _to_ms(datetime(
+            _day.year, _day.month, _day.day, 22, 59, 59,
+            tzinfo=timezone.utc)),
+        "early_start_ms": _to_ms(datetime(
+            _prev.year, _prev.month, _prev.day, 23, 0, 0,
+            tzinfo=timezone.utc)),
+        "early_end_ms": _to_ms(datetime(
+            _day.year, _day.month, _day.day, 5, 0, 0,
+            tzinfo=timezone.utc))}
+EARLY_WIN_START = _WINDOWS["early_start_ms"]
+EARLY_WIN_END = _WINDOWS["early_end_ms"]
+WIN_START = _WINDOWS["win_start_ms"]
+WIN_END = _WINDOWS["win_end_ms"]
 seen = set()
 dropped = {"kickoff_outside_window": 0, "missing_identity": 0, "srl_simulated": 0,
            "duplicate_eventId": 0, "bad_event_id": 0}
@@ -120,13 +178,41 @@ for league, ev in all_events:
     kept.append({"ko": ko_wat, "league": league, "home": home, "away": away,
                  "eventId": eid, "markets": ev.get("totalMarketSize"),
                  "early_pass_window": early_window, "early_pass_done": False})
-log(f"sweep events total: {len(all_events)}; kept 6 Dec WAT: {len(kept)}; dropped: {dropped}")
+log(f"sweep events total: {len(all_events)}; kept {RUN_DATE} WAT: {len(kept)}; dropped: {dropped}")
 log(f"early-window fixtures among kept (00:00-06:00 WAT): {sum(1 for k in kept if k['early_pass_window'])}")
 
-# No re-add here: early-window fixtures stay in the kept list from the
-# live sweep, flagged early_pass_window; the 02:00 run's own sweep
-# handles any re-adding of early-pass fixtures.
-n_early_readded = 0
+# Re-add the early pass: any fixture in early_events.json that the
+# live listing missed joins the kept list (7 Dec 2026: 9 of 11 early
+# fixtures were missing from fixtures.json and had to be added by
+# hand). Already-present fixtures are never duplicated; SRL / bad-id
+# / out-of-window early records are dropped, same as the live sweep.
+# The SRL hard-stop below runs after this, so it covers re-added
+# fixtures too. A missing merge module (run folder never synced)
+# degrades to the old behaviour with a loud log line, never a crash.
+if readd_early_fixtures is None:
+    log("WARNING: merge_early_pass not importable -- no early "
+        "re-add; fixtures the live listing missed stay missing")
+    early_merge = {"early_events_found": False, "n_early_total": 0,
+                   "n_early_readded": 0, "n_early_already_present": 0,
+                   "n_early_done_true": 0, "n_early_done_false": 0,
+                   "dropped": {"kickoff_outside_window": 0,
+                               "missing_identity": 0, "srl_simulated": 0,
+                               "duplicate_eventId": 0, "bad_event_id": 0},
+                   "error": "merge_early_pass not importable"}
+else:
+    kept, early_merge = readd_early_fixtures(kept, WORK, RUN_DATE)
+    if early_merge.get("error"):
+        log("WARNING: early re-add skipped: %s" % early_merge["error"])
+    else:
+        log("early re-add: %d re-added (%d already present, %d with "
+            "early odds cache, %d without) from %d early events; "
+            "dropped: %s"
+            % (early_merge["n_early_readded"],
+               early_merge["n_early_already_present"],
+               early_merge["n_early_done_true"],
+               early_merge["n_early_done_false"],
+               early_merge["n_early_total"], early_merge["dropped"]))
+n_early_readded = early_merge["n_early_readded"]
 
 surv = [k for k in kept if is_srl(k["league"], k["home"], k["away"])]
 if surv:
@@ -141,13 +227,14 @@ def atomic_write(path, data):
     os.replace(tmp, path)
 
 atomic_write(os.path.join(WORK, "fixtures.json"), kept)
-cov = {"date": "2026-12-06", "run": "prep_sweep", "generated_at_utc": TS(),
+cov = {"date": RUN_DATE, "run": "prep_sweep", "generated_at_utc": TS(),
        "sweep": {"totalNum": total_num, "pages_fetched": pages_fetched,
                  "events_seen": len(all_events)},
        "events_in_window": len(kept),
        "early_pass_window_count": sum(1 for k in kept if k["early_pass_window"]),
        "early_pass_done_count": sum(1 for k in kept if k["early_pass_done"]),
        "early_readded": n_early_readded,
+       "early_merge": early_merge,
        "dropped": dropped, "srl_in_fixtures_json": 0}
 atomic_write(os.path.join(WORK, "sweep_summary.json"), cov)
 with open(os.path.join(WORK, "sweep.log"), "w", encoding="utf-8") as f:

@@ -5406,6 +5406,136 @@ def write_story_picks(path, picks, run_date=None, mode=None, summary=None,
     return doc
 
 
+def _atomic_write_json(path, doc):
+    """Write a JSON doc atomically (tmp + replace), so a crash mid-write
+    never leaves a half-written board file behind."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def merge_early_story_verdicts(main_path, early_path, out_dir=None,
+                               run_date=None):
+    """Merge the early pass's story verdicts into the main run's.
+
+    The 22:00 early pass runs this selector in LIVE mode on the
+    early events and writes ``early_story/story_verdicts.json``; the
+    main run writes ``story_verdicts.json``. When the main run's
+    events.json already covers the early fixtures (the sweep re-add
+    in merge_early_pass) the merge is a no-op -- every early verdict
+    is already present. When it does not (7 Dec 2026: 9 of 11 early
+    verdicts missing, merged by hand), the early-only verdicts are
+    appended here. Main wins on overlap: an eventId present in both
+    files keeps the main verdict, never duplicated (7 Dec: Rosario
+    Central, CD Guadalajara).
+
+    The merged board is rewritten, never patched in place:
+    ``story_verdicts.json`` with the summary recomputed from the
+    merged verdicts (main summary's provenance keys -- packet adapter
+    flags, fd/last5 row counts -- are preserved; the counts,
+    by-story table and concentration tripwire are recomputed, and an
+    ``early_merged`` provenance block records what was added);
+    ``story_benchmark.json`` recomputed from the merged verdicts
+    (the price-only Top 40 is derived from the verdicts, so a stale
+    benchmark would rank the main board only and could miss early
+    legs); and ``story_picks_<date>.json`` regenerated from the
+    merged verdicts when it exists, so picks and verdicts never
+    disagree. ``story_shadow_rows_<date>.json`` is NOT rebuilt --
+    it needs the engine verdicts only run_board holds -- so early
+    fixtures do not contribute shadow rows; that is a calibration
+    gap, not a board gap, and is reported, not hidden.
+
+    A missing early file is a clean no-op (the early pass may not
+    have run). A missing main file raises FileNotFoundError -- the
+    caller just wrote it, so its absence means something is deeply
+    wrong. A corrupt early file raises ValueError -- a half-merged
+    board must never be written silently.
+
+    Returns a report dict (counts, added/overlap eventIds, whether
+    the picks file was rewritten).
+    """
+    with open(main_path, encoding="utf-8") as f:
+        main_doc = json.load(f)
+    main_verdicts = main_doc.get("verdicts") or []
+    if not isinstance(main_verdicts, list):
+        raise ValueError("main story file %s has no verdicts list"
+                         % (main_path,))
+    if not os.path.exists(early_path):
+        return {"merged": False, "reason": "early story file missing",
+                "n_main": len(main_verdicts), "n_early": 0,
+                "n_added": 0, "n_overlap": 0, "added_ids": [],
+                "overlap_ids": [], "benchmark_legs": None,
+                "picks_rewritten": False}
+    try:
+        with open(early_path, encoding="utf-8") as f:
+            early_doc = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise ValueError("early story file %s unreadable (%s: %s)"
+                         % (early_path, type(exc).__name__, exc))
+    early_verdicts = early_doc.get("verdicts") or []
+    if not isinstance(early_verdicts, list):
+        raise ValueError("early story file %s has no verdicts list"
+                         % (early_path,))
+    main_ids = {v.get("eventId") for v in main_verdicts
+                if isinstance(v, dict)}
+    added, overlap = [], []
+    for v in early_verdicts:
+        if not isinstance(v, dict) or not v.get("eventId"):
+            continue
+        if v["eventId"] in main_ids:
+            overlap.append(v["eventId"])
+        else:
+            added.append(v)
+            main_ids.add(v["eventId"])
+    merged = list(main_verdicts) + added
+    date_tag = run_date or main_doc.get("run_date") or "undated"
+    out = out_dir or os.path.dirname(os.path.abspath(main_path))
+    summary = summarise_board(merged)
+    main_summary = main_doc.get("summary") or {}
+    for key, value in main_summary.items():
+        if key not in summary:
+            summary[key] = value
+    summary["mode"] = main_doc.get("mode") or main_summary.get("mode")
+    summary["early_merged"] = {
+        "n": len(added), "eventIds": [v.get("eventId") for v in added],
+        "n_overlap": len(overlap), "overlap_ids": sorted(overlap),
+        "early_file": os.path.basename(early_path)}
+    benchmark = build_price_only_top40(merged)
+    summary["benchmark_legs"] = len(benchmark["legs"])
+    picks = [leg_to_pick(v.get("eventId"), v) for v in merged]
+    summary["n_picks"] = sum(1 for p in picks if not p.get("no_bet"))
+    summary["n_no_bet"] = sum(1 for p in picks if p.get("no_bet"))
+    _atomic_write_json(
+        os.path.join(out, "story_verdicts.json"),
+        {"generated_at": datetime.now(timezone.utc).isoformat(),
+         "selector_version": SELECTOR_VERSION,
+         "mode": main_doc.get("mode"), "run_date": date_tag,
+         "verdicts": merged, "summary": summary})
+    _atomic_write_json(
+        os.path.join(out, "story_benchmark.json"),
+        {"generated_at": datetime.now(timezone.utc).isoformat(),
+         "selector_version": SELECTOR_VERSION, "run_date": date_tag,
+         **benchmark})
+    picks_path = os.path.join(out, "story_picks_%s.json" % date_tag)
+    picks_rewritten = False
+    if os.path.exists(picks_path):
+        with open(picks_path, encoding="utf-8") as f:
+            picks_doc = json.load(f)
+        write_story_picks(
+            picks_path, picks, run_date=date_tag,
+            mode=main_doc.get("mode"), summary=summary,
+            params_problems=picks_doc.get("params_problems") or [])
+        picks_rewritten = True
+    return {"merged": True, "n_main": len(main_verdicts),
+            "n_early": len(early_verdicts), "n_added": len(added),
+            "n_overlap": len(overlap),
+            "added_ids": [v.get("eventId") for v in added],
+            "overlap_ids": sorted(overlap),
+            "benchmark_legs": len(benchmark["legs"]),
+            "picks_rewritten": picks_rewritten}
+
+
 def run_board(events, fd_by_id=None, last5_by_id=None,
               enrichment_by_id=None, out_dir=None, run_date=None,
               engine_verdicts_by_id=None, mode=None, config=None,
@@ -5606,7 +5736,10 @@ def main(argv=None):
     Mode resolves from --live/--shadow, else story_params.json, else the
     default (live after landing -- NE2); a bad mode fails closed to
     shadow. Writes story_picks_<date>.json + story_verdicts.json +
-    story_benchmark.json + story_shadow_rows_<date>.json. Never touches
+    story_benchmark.json + story_shadow_rows_<date>.json, then merges
+    the early pass's story verdicts from
+    <out>/early_story/story_verdicts.json when present (main wins on
+    overlap; see merge_early_story_verdicts). Never touches
     live files, crons, or the plan doc.
     Option E acquisition wiring: the per-fixture packets are built
     with the NE2 packet adapter (fd rows, last-5, enrichment) when it
@@ -5628,6 +5761,12 @@ def main(argv=None):
                     help="run in shadow mode (calibration only)")
     ap.add_argument("--config", default=None,
                     help="path to story_params.json (default: next to this module)")
+    ap.add_argument("--merge-early-story", default=None,
+                    help="path to the early pass's story_verdicts.json "
+                    "to merge after the main run (default: "
+                    "<out>/early_story/story_verdicts.json)")
+    ap.add_argument("--no-merge-early", action="store_true",
+                    help="skip the early story merge after the main run")
     args = ap.parse_args(argv)
     with open(args.events, encoding="utf-8") as f:
         events = json.load(f)
@@ -5720,6 +5859,25 @@ def main(argv=None):
                            "last5_rows": sum(
                                1 for v in (last5 or {}).values() if v)})
     print(json.dumps(result["summary"], indent=1))
+    # --- Early-pass story merge (7 Dec 2026 fix) ----------------------
+    # The early pass's story verdicts live in
+    # <out>/early_story/story_verdicts.json; any verdict the main run
+    # did not produce (its events.json missed the fixture) is merged
+    # in here, main winning on overlap. A missing early file is a
+    # clean no-op; a corrupt one fails the run loudly -- a board
+    # missing early verdicts must never be delivered silently.
+    if not args.no_merge_early:
+        early_path = args.merge_early_story or os.path.join(
+            args.out, "early_story", "story_verdicts.json")
+        try:
+            merge_report = merge_early_story_verdicts(
+                os.path.join(args.out, "story_verdicts.json"),
+                early_path, out_dir=args.out, run_date=args.date)
+        except (OSError, ValueError) as exc:
+            print("EARLY STORY MERGE FAILED: %s" % (exc,),
+                  file=sys.stderr)
+            return 1
+        print(json.dumps({"early_story_merge": merge_report}, indent=1))
     return 0
 
 
