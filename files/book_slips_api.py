@@ -1109,7 +1109,9 @@ def main():
                                      "match": s["_match"],
                                      "bound_market": s["_market"],
                                      "bound_market_id": s["_market_id"],
+                                     "bound_specifier": s["specifier"],
                                      "bound_outcome": s["_outcome"],
+                                     "bound_outcome_id": s["outcomeId"],
                                      "bound_odds": s["odds"],
                                      "analysed_odds": s["_analysed_odds"]}
                                     for s in chunk],
