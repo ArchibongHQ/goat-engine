@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
 import goal_verifier_evidence as ge  # noqa: E402
-from goal_verifier_evidence import audit_board, audit_pick  # noqa: E402
+from goal_verifier_evidence import audit_board, audit_pick, audit_priced_lines  # noqa: E402
 
 RUN_DIR = os.path.expanduser("~/workspace/backups/goat-run-2026-12-02")
 # The board-backed tests pin the MORNING board (184 verdicts, morning
@@ -88,14 +88,16 @@ class EvidenceBoardCase(unittest.TestCase):
         # Fix 2 (3 Dec 2026): the audit now recomputes the push-adjusted
         # cover value p_cover (matching the engine's recorded raw), not
         # the outright (p_cover - 0.5*p_push). These +2.0 whole-line legs
-        # stay NOT_SUPPORTED: their claimed values are still 18-21pts
-        # from p_cover. The pre-fix outright expectations were 61.3 /
-        # 65.0 / 51.0; the corrected p_cover expectations are 70.9 /
-        # 73.7 / 61.3.
+        # F-229 (7 Dec 2026): the lambdas now come from the lambda_total
+        # + Skellam inversion of the recorded blended 1X2, not the
+        # rationale's cited (pure-Poisson) pair -- so the recomputes
+        # move to the blended basis: 74.9 / 77.0 / 68.3. The legs stay
+        # NOT_SUPPORTED (claimed values still 14-15pts from p_cover);
+        # only the pinned recompute values change, to the new basis.
         cases = [
-            ("sr:match:76446684", 70.9),  # Antalyaspor, claimed 89.9
-            ("sr:match:76446692", 73.7),  # Bodrum, claimed 91.8
-            ("sr:match:76915650", 61.3),  # Montenegro, claimed 82.6
+            ("sr:match:76446684", 74.9),  # Antalyaspor, claimed 89.9
+            ("sr:match:76446692", 77.0),  # Bodrum, claimed 91.8
+            ("sr:match:76915650", 68.3),  # Montenegro, claimed 82.6
         ]
         for event_id, expected in cases:
             with self.subTest(event_id=event_id):
@@ -291,6 +293,149 @@ class EvidenceBoardCase(unittest.TestCase):
         self.assertIn("DNB_RAW_IS_WIN_PROB", result["flags"])
         self.assertAlmostEqual(result["recomputed_prob"], 85.3, delta=0.5)
         self.assertEqual(result["verdict"], "NOT_SUPPORTED")
+
+
+    # -------------------------------------------------------------- F-229
+    # (commit 1): resolve_lambdas prefers the lambda_total + Skellam
+    # inversion of the recorded blended 1X2 over the rationale pair.
+
+    def _al_sadd_verdict(self):
+        # The Al Sadd leg's shape (F-229): the rationale cites lambda
+        # 1.50/1.53 (halves-only, the input the engine priced from),
+        # the totals family cites lambda_total 3.03, and the recorded
+        # blended 1X2 says P(home win) 53.6% (p_win 0.258 away win,
+        # p_draw 0.205). The engine claimed AH Away (+0.5) 62.7%.
+        verdict = {
+            "eventId": "sr:match:73836128",
+            "home": "Al Sadd SC", "away": "Al Quwa Al Jawiya",
+            "market": "Handicap", "outcome": "Away (+0.5)",
+            "specifier": "hcp=-0.5",
+            "odds": 3.1, "raw_prob": 62.7, "implied_prob": 30.2,
+            "confidence": 42.7, "raw_edge": 94.5,
+            "p_win": 0.258, "p_draw": 0.205,
+            "rationale": ("Model lambda H 1.50 / A 1.53 (total 3.03). "
+                          "AH Away (+0.5) priced off the Poisson grid."),
+            "evaluated_families": {
+                "totals": {"reason": ("Poisson lambda_total 3.03 "
+                                      "(book-implied 2.90 where available, "
+                                      "league mean 2.60).")}},
+            "score_breakdown": {"data": 25, "edge": 100.0,
+                                "lowvar": 81.9, "news": 70, "total": 71.58},
+        }
+        enrichment = {
+            "non_goal_rates": {"home": {"matches_with_data": 5},
+                               "away": {"matches_with_data": 5}},
+            "goal_timing_halves": {"home": {"matches": 10},
+                                   "away": {"matches": 10}},
+            "goal_timing": {"home": {}, "away": {}},
+        }
+        return verdict, enrichment
+
+    def test_f229_inversion_preferred_over_rationale_pair(self):
+        verdict, _ = self._al_sadd_verdict()
+        lam_h, lam_a, lam_total, source, _flags = ge.resolve_lambdas(verdict)
+        # The blended basis, not the cited pair: the inversion of
+        # lambda_total 3.03 against P(home win) 53.7%.
+        self.assertEqual(source, "lambda_total + Skellam inversion")
+        self.assertAlmostEqual(lam_h, 1.86, delta=0.02)
+        self.assertAlmostEqual(lam_a, 1.17, delta=0.02)
+        self.assertAlmostEqual(lam_total, 3.03, delta=0.01)
+
+    def test_f229_al_sadd_leg_no_longer_rubber_stamped(self):
+        # Pre-fix the audit recomputed 62.7% from the cited pair
+        # (delta 0.0, SUPPORTED) -- the engine's own error, verified.
+        # From the blended basis the same leg recomputes 46.3%
+        # (1 - P(home win) 53.7%), delta 16.4pts: NOT_SUPPORTED.
+        verdict, enrichment = self._al_sadd_verdict()
+        result = audit_pick(verdict, enrichment)
+        self.assertAlmostEqual(result["recomputed_prob"], 46.3, delta=0.5)
+        self.assertAlmostEqual(result["delta_pts"], 16.4, delta=0.5)
+        self.assertEqual(result["verdict"], "NOT_SUPPORTED")
+
+    def test_f229_rationale_pair_fallback_when_inversion_fails(self):
+        # No lambda_total anywhere, so the inversion has nothing to
+        # invert from: the rationale pair is still used.
+        verdict = {
+            "eventId": "sr:match:99999998", "home": "A", "away": "B",
+            "market": "Handicap", "outcome": "Away (+0.5)",
+            "specifier": "hcp=-0.5",
+            "odds": 3.1, "raw_prob": 62.7, "implied_prob": 30.2,
+            "confidence": 42.7, "raw_edge": 94.5,
+            "rationale": "Model lambda H 1.50 / A 1.53 (total 3.03).",
+            "evaluated_families": {},
+            "score_breakdown": {"data": 25},
+        }
+        lam_h, lam_a, lam_total, source, _flags = ge.resolve_lambdas(verdict)
+        self.assertEqual(source, "rationale lambda pair")
+        self.assertAlmostEqual(lam_h, 1.50, delta=0.01)
+        self.assertAlmostEqual(lam_a, 1.53, delta=0.01)
+        self.assertAlmostEqual(lam_total, 3.03, delta=0.01)
+
+    # -------------------------------------------------------------- F-229
+    # (commit 2): the blended-basis priced-lines check covers AH.
+
+    def _al_sadd_priced_lines_verdict(self):
+        verdict, _ = self._al_sadd_verdict()
+        verdict["evaluated_families"]["asian_handicap"] = {
+            "reason": ("Priced from the goals margin distribution "
+                       "(whole lines: value = P(win) + 1/2 P(push)). "
+                       "AH Away +0.5 @3.10 P 62.7% imp 30.2%; "
+                       "AH Home -0.5 @1.35 P 53.6% imp 70.0%. "
+                       "Not selected: no AH line outscores the pick.")}
+        return verdict
+
+    def test_f229_priced_ah_line_mismatch_flagged(self):
+        # The Al Sadd shape as PRICED lines: Away +0.5 claims 62.7%
+        # against the blended 46.3% (delta +16.4, PRICED_LINE_MISMATCH),
+        # while Home -0.5 claims 53.6% against the blended 53.7%
+        # (delta -0.1, no flag). Pre-fix AH lines were never checked.
+        verdict = self._al_sadd_priced_lines_verdict()
+        lines = [r for r in audit_priced_lines(verdict)
+                 if r["family"] == "asian_handicap"]
+        self.assertEqual(len(lines), 2)
+        away = next(r for r in lines if r["label"] == "AH Away +0.5")
+        self.assertAlmostEqual(away["recomputed_pct"], 46.3, delta=0.5)
+        self.assertAlmostEqual(away["delta_pts"], 16.4, delta=0.5)
+        self.assertIn("PRICED_LINE_MISMATCH", away["flags"])
+        home = next(r for r in lines if r["label"] == "AH Home -0.5")
+        self.assertAlmostEqual(home["recomputed_pct"], 53.7, delta=0.5)
+        self.assertAlmostEqual(home["delta_pts"], -0.1, delta=0.5)
+        self.assertEqual(home["flags"], [])
+
+    def test_f229_priced_ah_line_no_basis_without_blended_lambdas(self):
+        # Only the rationale pair is in the record, so there are no
+        # blended-basis lambdas: the line is NO_BASIS, not a
+        # mismatch -- checking it against the pair that priced it
+        # would reproduce it, not check it.
+        verdict = {
+            "eventId": "sr:match:99999998", "home": "A", "away": "B",
+            "market": "Handicap", "outcome": "Away (+0.5)",
+            "specifier": "hcp=-0.5",
+            "odds": 3.1, "raw_prob": 62.7, "implied_prob": 30.2,
+            "confidence": 42.7, "raw_edge": 94.5,
+            "rationale": "Model lambda H 1.50 / A 1.53 (total 3.03).",
+            "evaluated_families": {
+                "asian_handicap": {
+                    "reason": ("Priced from the goals margin "
+                               "distribution. AH Away +0.5 @3.10 "
+                               "P 62.7% imp 30.2%.")}},
+            "score_breakdown": {"data": 25},
+        }
+        lines = [r for r in audit_priced_lines(verdict)
+                 if r["family"] == "asian_handicap"]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["flags"], ["NO_BASIS"])
+        self.assertIsNone(lines[0]["recomputed_pct"])
+        self.assertIsNone(lines[0]["delta_pts"])
+
+    def test_f229_parse_ah_line(self):
+        self.assertEqual(ge._parse_ah_line("AH Home +1.5"), ("home", 1.5))
+        self.assertEqual(ge._parse_ah_line("AH Away -0.5"), ("away", -0.5))
+        self.assertEqual(ge._parse_ah_line("AH Away +0.5"), ("away", 0.5))
+        self.assertEqual(ge._parse_ah_line("AH Home -1.0"), ("home", -1.0))
+        self.assertIsNone(ge._parse_ah_line("DNB Home"))
+        self.assertIsNone(ge._parse_ah_line("AH Home"))
+        self.assertIsNone(ge._parse_ah_line(""))
 
 
 if __name__ == "__main__":

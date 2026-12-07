@@ -670,16 +670,38 @@ def _enrichment_is_empty(verdict, enrichment):
 def resolve_lambdas(verdict):
     """Resolve (lam_h, lam_a, lambda_total, source, flags).
 
-    Sources, in order: the rationale's cited lambda pair; the totals
-    family's lambda_total plus a Skellam inversion of the recorded
-    1X2 model probabilities; the lambda_total alone (split unknown).
+    Sources, in order: the totals family's lambda_total plus a
+    Skellam inversion of the recorded blended 1X2 model
+    probabilities; the rationale's cited lambda pair; the
+    lambda_total alone (split unknown).
+
+    The inversion is preferred (F-229): the rationale pair is the
+    input the engine priced from, so recomputing from it can only
+    reproduce the engine's own error -- on the Al Sadd leg it
+    recomputed the same 62.7% (delta 0.0, SUPPORTED) while the
+    blended 1X2 said P(home win) 53.6% and the book said ~28%.
+    The inversion derives the split from the recorded blended
+    model probabilities instead, so a wrong cited pair is
+    interrogated rather than rubber-stamped. When the inversion
+    fails (no lambda_total, or the Skellam draw sanity check
+    fails), the rationale pair is still used as the fallback.
     """
     flags = []
     rationale = verdict.get("rationale") or ""
     fams = verdict.get("evaluated_families") or {}
     totals_reason = (fams.get("totals") or {}).get("reason") or ""
-    pair = parse_lambda_pair(rationale) or parse_lambda_pair(totals_reason)
     lam_total = parse_lambda_total(totals_reason) or parse_lambda_total(rationale)
+    if lam_total is not None:
+        split = _solve_split_from_model(verdict, lam_total)
+        if split is not None:
+            lam_h, lam_a = split
+            pair = (parse_lambda_pair(rationale)
+                    or parse_lambda_pair(totals_reason))
+            if (pair is not None
+                    and abs((pair[0] + pair[1]) - lam_total) > 0.05):
+                flags.append("LAMBDA_TOTAL_MISMATCH")
+            return lam_h, lam_a, lam_total, "lambda_total + Skellam inversion", flags
+    pair = parse_lambda_pair(rationale) or parse_lambda_pair(totals_reason)
     if pair is not None:
         lam_h, lam_a = pair
         total = lam_h + lam_a
@@ -687,10 +709,6 @@ def resolve_lambdas(verdict):
             flags.append("LAMBDA_TOTAL_MISMATCH")
         return lam_h, lam_a, total, "rationale lambda pair", flags
     if lam_total is not None:
-        split = _solve_split_from_model(verdict, lam_total)
-        if split is not None:
-            lam_h, lam_a = split
-            return lam_h, lam_a, lam_total, "lambda_total + Skellam inversion", flags
         return None, None, lam_total, "lambda_total only (split unknown)", flags
     return None, None, None, "no lambda cited", flags
 
@@ -698,18 +716,39 @@ def resolve_lambdas(verdict):
 def _solve_split_from_model(verdict, lam_total):
     """Invert the split from the recorded 1X2 model probabilities.
 
-    p_win is the selected side's win probability (NE7 convention), so
-    P(home win) is p_win for a home-oriented pick and
-    1 - p_win - p_draw for an away-oriented one. The orientation is
-    taken from the pick's side for result picks (1X2/DNB/DC/AH); for
-    other families it is read off the 1X2 family's stated
-    margin-removed book implieds when parseable, else p_win is taken
-    as the home-win probability. The Skellam draw is symmetric under
-    swapping the lambdas, so it cannot orient the split on its own
-    (a naive draw-error tie-break picks the wrong orientation about
-    half the time); it is used only as a sanity check (< 5pts).
+    The recorded blended 1X2 triple (from the 1x2 family reason)
+    is preferred: it names all three outcomes explicitly, so no
+    orientation guess is needed. That matters because the verdict's
+    p_win field changed meaning: pre-D3 boards record the home-win
+    probability for every pick, while post-D3 boards record the
+    selected side's win probability (D3 fix, 3 Dec 2026) -- orienting
+    from p_win alone inverts the split on pre-D3 away-side picks
+    (F-229: the Antalyaspor/Bodrum/Montenegro +2.0 legs inverted to
+    a 96.6% recompute). When no triple is in the record, p_win /
+    p_draw are oriented as before: p_win is the selected side's win
+    probability (NE7 convention), so P(home win) is p_win for a
+    home-oriented pick and 1 - p_win - p_draw for an away-oriented
+    one. The orientation is taken from the pick's side for result
+    picks (1X2/DNB/DC/AH); for other families it is read off the
+    1X2 family's stated margin-removed book implieds when
+    parseable, else p_win is taken as the home-win probability.
+    The Skellam draw is symmetric under swapping the lambdas, so it
+    cannot orient the split on its own (a naive draw-error
+    tie-break picks the wrong orientation about half the time); it
+    is used only as a sanity check (< 5pts).
     Returns (lam_h, lam_a) or None.
     """
+    triple = _parse_1x2_triple(verdict)
+    if triple is not None:
+        p_home, p_draw = triple[0], triple[1]
+        if not 0.0 < p_home < 1.0:
+            return None
+        split = solve_lambda_split(lam_total, p_home)
+        if split is None:
+            return None
+        if abs(_skellam_draw(split[0], split[1]) - p_draw) * 100.0 > 5.0:
+            return None
+        return split
     p_win = verdict.get("p_win")
     p_draw = verdict.get("p_draw")
     if p_win is None or p_draw is None:
@@ -1134,6 +1173,28 @@ def _parse_handicap_3way(text):
     if m:
         return m.group(3).lower(), int(m.group(1)) - int(m.group(2))
     return None
+
+
+_AH_LINE_RE = re.compile(r"^AH\s+(Home|Away)\s+([+-]?\d+(?:\.\d+)?)$")
+
+
+def _parse_ah_line(label):
+    """Parse (side, line) from an Asian Handicap priced-line label.
+
+    Labels are the engine's candidate form ("AH Home +1.5",
+    "AH Away -0.5"): the number is the line added to the chosen
+    side, the same convention ah_cover_prob and recompute_ah use.
+    Returns (side, line) with side in ('home', 'away'), or None.
+    """
+    if not label:
+        return None
+    m = _AH_LINE_RE.match(label.strip())
+    if not m:
+        return None
+    try:
+        return m.group(1).lower(), float(m.group(2))
+    except ValueError:
+        return None
 
 
 def _handicap_3way_probs(lam_h, lam_a, shift):
@@ -2887,7 +2948,8 @@ def audit_board(verdicts, enrichment_map=None):
 
 
 def audit_priced_lines(verdict, lam_h=None, lam_a=None):
-    """Audit the PRICED (non-selected) 1X2 / DNB / DC / handicap-3way lines.
+    """Audit the PRICED (non-selected) 1X2 / DNB / DC / handicap-3way /
+    AH lines.
 
     The selected-leg recomputes (recompute_1x2, recompute_dnb_dc,
     recompute_handicap_3way) only ever see the picked leg's raw_prob,
@@ -2907,6 +2969,12 @@ def audit_priced_lines(verdict, lam_h=None, lam_a=None):
         or P(not lose) instead is flagged PRICED_DNB_IS_WIN_PROB /
         PRICED_DNB_IS_NOT_LOSE.
       * DC: claimed P vs the union from the blended triple.
+      * AH: claimed P vs the Skellam cover probability from the
+        BLENDED lambdas (the lambda_total + Skellam inversion of
+        the recorded blended 1X2, F-229). A line checked against
+        the rationale pair that priced it would only reproduce it,
+        not check it, so when no blended-basis lambdas are in the
+        record the line yields NO_BASIS, not a mismatch.
       * handicap_3way: claimed P vs the Skellam margin recompute;
         a (1:0) Home / (0:1) Away line that matches the blended DC
         union instead is named as the known Finding-H1 basis
@@ -2922,7 +2990,12 @@ def audit_priced_lines(verdict, lam_h=None, lam_a=None):
     """
     results = []
     if lam_h is None or lam_a is None:
-        lam_h, lam_a, _lt, _src, _fl = resolve_lambdas(verdict)
+        lam_h, lam_a, _lt, lam_source, _fl = resolve_lambdas(verdict)
+    else:
+        # Caller-supplied lambdas: their basis is unknown, so the AH
+        # section (which must run on the blended basis only, F-229)
+        # treats them as unusable.
+        lam_source = None
     triple = _parse_1x2_triple(verdict)
     fams = verdict.get("evaluated_families") or {}
 
@@ -3102,6 +3175,54 @@ def audit_priced_lines(verdict, lam_h=None, lam_a=None):
                                   "H %.1f%% / D %.1f%% / A %.1f%% -> %.1f%%%s"
                                   % (label, p_home * 100, p_draw * 100,
                                      p_away * 100, expected, note))})
+
+    # ---- AH: cover probability from the blended lambdas ----------
+    # F-229: the AH family is priced off the pure Poisson grid while
+    # the 1X2 uses the book blend, so a wrong AH line is invisible
+    # to the 1X2/DNB/DC checks above -- the Al Sadd leg claimed
+    # P(away not-lose) 62.7% against a blended P(home win) 53.6%.
+    # The recompute runs off the blended lambdas (the lambda_total +
+    # Skellam inversion); when those are not in the record the line
+    # is NO_BASIS, because checking it against the rationale pair
+    # that priced it would reproduce it, not check it.
+    reason = (fams.get("asian_handicap") or {}).get("reason") or ""
+    for entry in parse_priced_lines(reason):
+        label = entry["label"]
+        parsed = _parse_ah_line(label)
+        if parsed is None:
+            continue
+        side, line = parsed
+        claimed = entry["claimed_pct"]
+        if entry["best_only"] and claimed == 0.0:
+            results.append({"family": "asian_handicap", "label": label,
+                            "claimed_pct": claimed, "recomputed_pct": None,
+                            "delta_pts": None, "flags": ["NO_BASIS"],
+                            "basis": ("%s: placeholder raw 0.0%% -- line unpriced, "
+                                      "not checkable" % label)})
+            continue
+        if (lam_source != "lambda_total + Skellam inversion"
+                or lam_h is None or lam_a is None):
+            results.append({"family": "asian_handicap", "label": label,
+                            "claimed_pct": claimed, "recomputed_pct": None,
+                            "delta_pts": None, "flags": ["NO_BASIS"],
+                            "basis": ("%s: no blended-basis lambdas in record "
+                                      "(F-229: the rationale pair that "
+                                      "priced the line cannot check it)"
+                                      % label)})
+            continue
+        p_cover, _p_push = ah_cover_prob(lam_h, lam_a, line, side)
+        expected = p_cover * 100.0
+        delta = claimed - expected
+        flags = []
+        if abs(delta) >= DELTA_WEAK:
+            flags.append("PRICED_LINE_MISMATCH")
+        results.append({"family": "asian_handicap", "label": label,
+                        "claimed_pct": claimed,
+                        "recomputed_pct": round(expected, 1),
+                        "delta_pts": round(delta, 1), "flags": flags,
+                        "basis": ("%s: Skellam p_cover %.1f%% from blended "
+                                  "lambdas %.2f/%.2f"
+                                  % (label, expected, lam_h, lam_a))})
     return results
 
 
