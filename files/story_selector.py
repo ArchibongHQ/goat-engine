@@ -105,6 +105,7 @@ import copy
 import json
 import math
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -3946,7 +3947,11 @@ def classify_fixture(event):
     dev_markers = ("u21", "u23", "u19", "u20", "u18", "u17", "reserve",
                    "reserves", "youth", "academy", "junior", "development",
                    "premier league 2", "efl trophy")
-    if any(m in text for m in dev_markers):
+    # F-227: whole-word matching only. A substring check misclassified
+    # "Boca Juniors" as development ("junior" inside "juniors"); a marker
+    # must appear as a whole word in the competition or team name.
+    if any(re.search(r"\b" + re.escape(m) + r"\b", text)
+           for m in dev_markers):
         return {"class": "development",
                 "reason": "development/reserve/youth marker in competition or team name"}
     return {"class": "senior", "reason": "senior competition"}

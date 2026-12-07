@@ -120,8 +120,12 @@ def main():
                     else:
                         problems.append(f'{eid}: market_family missing, cannot derive (selected={sel})')
                 elif k == 'level':
+                    # F-227: team-name-aware -- a U21 team name counts
+                    # when the league name carries no age marker.
                     lg = (v.get('league') or '').lower()
-                    v['level'] = ('U21' if 'u21' in lg else 'U23' if 'u23' in lg
+                    _text = " ".join([v.get('league') or '', v.get('home') or '',
+                                      v.get('away') or '']).lower()
+                    v['level'] = ('U21' if re.search(r"\bu21\b", _text) else 'U23' if re.search(r"\bu23\b", _text)
                                   else "Women's" if ('women' in lg or "women's" in lg) else 'Senior')
                     corrections.append((eid, 'level derived', v['level']))
                 else:
@@ -190,8 +194,12 @@ def main():
     for v in early:
         v['early_pass_done'] = True
         if 'level' not in v:
+            # F-227: team-name-aware -- a U21 team name counts when the
+            # league name carries no age marker.
             lg = (v.get('league') or '').lower()
-            v['level'] = ('U21' if 'u21' in lg else 'U23' if 'u23' in lg
+            _text = " ".join([v.get('league') or '', v.get('home') or '',
+                              v.get('away') or '']).lower()
+            v['level'] = ('U21' if re.search(r"\bu21\b", _text) else 'U23' if re.search(r"\bu23\b", _text)
                           else "Women's" if ('women' in lg or "women's" in lg) else 'Senior')
             corrections.append((v['eventId'], 'level derived (early)', v['level']))
         if v['eventId'] in seen:
