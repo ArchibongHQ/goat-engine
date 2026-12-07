@@ -850,6 +850,16 @@ def recorded_calibrated_edge(verdict, family):
                               or verdict.get("market_name"),
                               odds):
             discount += CUP_DISCOUNT
+        # Fix round (6 Dec 2026, review C2): the 80 cap (item 5) makes
+        # the true discount raw_prob - 80 whenever the cap binds, which
+        # is LARGER than the component sum above (the components
+        # rebuild the discount the driver applied BEFORE the cap).
+        # A capped DC pick recomputed +9.2pts high without this floor
+        # (raw 95, imp 75, odds 1.15, conf 80: +1.2 vs the driver's
+        # -8.0). The max binds only when the cap binds: below the cap,
+        # raw_prob - 80 is below the component sum (the confidence is
+        # above 80 only via the cap), so uncapped picks are untouched.
+        discount = max(discount, raw_prob - CONFIDENCE_CAP)
         return calibrated_ev_edge(raw_prob / 100.0, odds,
                                   discount, kind="dc")
     if family == "asian_handicap":

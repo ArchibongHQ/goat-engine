@@ -2272,7 +2272,8 @@ def _recompute_both_halves(verdict, block, lam_total):
 
 # --------------------------------------------------------- arithmetic checks
 
-def _confidence_recompute(raw_prob, implied_pct, is_corners, thin):
+def _confidence_recompute(raw_prob, implied_pct, is_corners, thin,
+                          cup=False):
     """Calibrated confidence under both thin-discount variants.
 
     Returns (with_thin, without_thin). NE28 (F4): the Dec 2 run
@@ -2289,11 +2290,22 @@ def _confidence_recompute(raw_prob, implied_pct, is_corners, thin):
     THIN_DISCOUNT_INCONSISTENT flag cannot fire on a new board.
     The flag and its plumbing stay (the flag is kept, the discount
     is 0), so a future re-introduction only changes the constant.
+    Fix round (6 Dec 2026, review C1): the recompute now also applies
+    the cup discount (item 4, -5 on a team-total / DC banker pick in
+    a domestic cup — cup=is_cup_banker_pick(league, market, odds),
+    computed by the caller from the verdict) and the 80 cap (item 5),
+    exactly as confidence_from_raw does. Without them a cup pick
+    (Coppa Italia Home O/U @1.10, raw 90, imp 85, conf 73) and any
+    capped pick (raw 95, imp 75, conf 80) flagged
+    CONF_FORMULA_MISMATCH and were downgraded to WEAKLY_SUPPORTED.
     """
     band = _band_discount(implied_pct)
     corners = 4.0 if is_corners else 0.0
-    base = raw_prob - band - corners
-    return base - goat_scoring.THIN_DISCOUNT, base
+    cup_disc = goat_scoring.CUP_DISCOUNT if cup else 0.0
+    base = raw_prob - band - corners - cup_disc
+    cap = goat_scoring.CONFIDENCE_CAP
+    return (min(base - goat_scoring.THIN_DISCOUNT, cap),
+            min(base, cap))
 
 
 def _fnum(value):
@@ -2444,6 +2456,13 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
     implied, was_fraction = _norm_implied(implied_raw)
     is_corners = family == "corners"
     thin = bool(verdict.get("thin_data"))
+    # Fix round (6 Dec 2026, review C1): whether this pick took the
+    # cup discount — the confidence recompute needs it, exactly as
+    # the driver computed it at the confidence call site (C6 wiring).
+    cup = goat_scoring.is_cup_banker_pick(
+        verdict.get("league"),
+        verdict.get("market") or verdict.get("market_name"),
+        verdict.get("odds"))
 
     if was_fraction:
         flags.append("IMPLIED_SCALE_FRACTION")
@@ -2490,7 +2509,9 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
             # FAMILY, not as raw_prob - confidence: DNB recovers
             # P(win) = raw_prob/100 x (1 - p_draw) and discounts
             # P(win)x100 - confidence; DC rebuilds it as
-            # band_gap(implied) + the thin-data -5, because the
+            # band_gap(implied) + the thin-data discount (0.0 since
+            # item 6) + the cup discount where applicable, floored by
+            # the 80 cap (fix round, review C1/C2) — because the
             # confidence basis is the favoured side's P(win), which
             # the verdict does not record — the old raw-minus-
             # confidence discount counted the not-lose-to-win basis
@@ -2509,7 +2530,9 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
             # EV edge (discounted 2H outcome probability x odds - 1),
             # not conf-implied. recorded_calibrated_edge recomputes
             # exactly that for a market ending in "double chance"
-            # (DC branch, discount rebuilt as band_gap + thin -5),
+            # (DC branch, discount rebuilt as band_gap + thin (0.0
+            # since item 6) + cup where applicable, floored by the
+            # 80 cap),
             # so it is listed as an accepted definition — for 2H DC
             # markets only. The raw (undiscounted) rule-25 EV is NOT
             # listed here: _rule25_ev works off the FULL-match
@@ -2599,7 +2622,7 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
     # discount is 0.0, so with_thin == without_thin and this flag
     # cannot fire on a new board — the check stays as plumbing.
     if conf is not None and implied is not None:
-        with_thin, without_thin = _confidence_recompute(raw, implied, is_corners, thin)
+        with_thin, without_thin = _confidence_recompute(raw, implied, is_corners, thin, cup=cup)
         best = min(abs(with_thin - float(conf)), abs(without_thin - float(conf)))
         if best > ARITH_TOL:
             flags.append("CONF_FORMULA_MISMATCH")
@@ -2641,7 +2664,7 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
                 notes.append("score edge %.1f matches v4 (%s), not v3 (%.1f)"
                              % (recorded_edge, ", ".join(matched_v4), edge_v3))
         if conf is not None and "confidence" in sb and implied is not None:
-            with_thin, without_thin = _confidence_recompute(raw, implied, is_corners, thin)
+            with_thin, without_thin = _confidence_recompute(raw, implied, is_corners, thin, cup=cup)
             # NE28 (F4): a thin pick's breakdown confidence must match
             # the with-thin variant, like the top-level confidence.
             if thin:
