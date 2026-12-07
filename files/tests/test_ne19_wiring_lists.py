@@ -302,10 +302,11 @@ class TestFix3VN1SeniorSlips(unittest.TestCase):
                 name)
 
     def test_twenty_thousand_odds_not_a_small_slip(self):
-        # Decision: "20,000 odds" is a 23-leg composite embedding the
-        # Strongest 5 / Top 3 pools, not a small high-conviction slip.
-        # It still fails via the first loop; it just never gets the
-        # small-slip wording.
+        # Decision: "20,000 odds" is an accumulate-until-20,000 slip
+        # (7 Dec 2026, issue #8 — the old 23-leg pool union is
+        # retired), not a small high-conviction slip. It still fails
+        # via the first loop; it just never gets the small-slip
+        # wording.
         fails, _ = sv.check_story_rules(
             [_non_senior_verdict()],
             slips={"20,000 odds": [{"eventId": "sr:match:1"}]})
