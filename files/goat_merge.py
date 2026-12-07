@@ -96,9 +96,15 @@ Fix 8 (phantoms): eventIds matching ^sr:match:11111111 are dropped at
     acquisition (drop_phantom_fixtures, used by acquire.py) and are a
     merge problem here; validate_board.py fails them as a backstop.
 Fix 9 (best pick): every evaluated_families entry must record a numeric
-    combined_score, and the dict must carry exactly the 16 canonical
-    whitelist families (5 Dec 2026, D-b B2 as amended A2/A3) — a cut family recorded
-    there is a problem. The selection must be the top eligible score
+    combined_score. The dict carries the 16 canonical whitelist families
+    (5 Dec 2026, D-b B2 as amended A2/A3) PLUS the 2 cut families
+    (asian_totals, cards_shots_fouls_offsides) whenever the book offers
+    them — a cut family is recorded evaluated-not-selected (selected
+    false, combined_score 0.0, reason recorded), never selected. That is
+    the F-228 ruling (7 Dec 2026): the checklist (the gate) requires the
+    record, so the merge accepts it; the whitelist bans only SELECTING
+    a cut family. A cut family marked selected, or recorded as
+    market_family, is a problem. The selection must be the top eligible score
     (eligible = scored and not banned by rule 17); otherwise
     best_pick_flag=false and best_alternative names the better family
     (family + market + combined_score). market_family is always carried
@@ -144,11 +150,16 @@ BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 # Whitelist (FIX_PLAN §6, Peter-approved 5 Dec 2026, D-b B2 market-level):
 # the 16 canonical market families a board may select (D-b B2 as
 # amended A2/A3). The 2 cut keys (asian_totals,
-# cards_shots_fouls_offsides) may not be recorded on a verdict at all —
-# a cut family recorded in evaluated_families or as market_family is a
-# merge problem, and a missing market_family is derived from the
-# market/outcome here (the 3 Dec v2 defect: 26 selections shipped with
-# market_family null) or the verdict is a problem.
+# cards_shots_fouls_offsides) may never be SELECTED — a cut family
+# recorded as market_family, or marked selected in evaluated_families,
+# is a merge problem. But they MUST be recorded in evaluated_families
+# as evaluated-not-selected when the book offers them (plan §6 rule 13;
+# F-228 ruling 7 Dec 2026: the checklist requires the record, the
+# whitelist bans only the selection — the merge used to forbid the
+# record itself, which failed 48 verdicts on the 7 Dec board). A
+# missing market_family is derived from the market/outcome here
+# (the 3 Dec v2 defect: 26 selections shipped with market_family
+# null) or the verdict is a problem.
 WHITELIST_FAMILIES = frozenset({
     "1x2", "double_chance", "draw_no_bet", "totals", "asian_handicap",
     "result_and_totals", "halves", "both_halves", "to_qualify",
@@ -676,24 +687,32 @@ def _best_pick(v):
     Returns (problems, flags) and sets best_pick_flag / best_alternative
     on the verdict. A family entry without a numeric combined_score is a
     problem (the record is unauditable). Eligibility excludes families
-    banned by rule 17 (Under-direction). The dict must carry exactly
-    the 16 canonical whitelist families (5 Dec 2026, D-b B2 as amended
-    A2/A3): a cut family recorded there, or an unknown key, is a problem."""
+    banned by rule 17 (Under-direction) and cut families (F-228 ruling,
+    7 Dec 2026: a cut family may be RECORDED evaluated-not-selected when
+    offered — selected false — but it is never eligible to be the pick,
+    so it never enters the best-pick scoring pool). The dict carries the
+    16 canonical whitelist families (5 Dec 2026, D-b B2 as amended
+    A2/A3) plus the cut families when offered; a cut family marked
+    selected, or an unknown key, is a problem."""
     problems, flags = [], []
     ef = v.get("evaluated_families")
     if not isinstance(ef, dict) or not ef:
         return (["evaluated_families missing or not a dict"], flags)
     cut = sorted(set(ef) & CUT_FAMILIES)
     unknown = sorted(set(ef) - WHITELIST_FAMILIES - CUT_FAMILIES)
-    if cut:
-        problems.append("evaluated_families records cut famil%s: %s "
-                        "(5 Dec 2026 whitelist)"
-                        % ("y" if len(cut) == 1 else "ies", ", ".join(cut)))
+    cut_selected = [f for f in cut
+                    if isinstance(ef.get(f), dict) and ef[f].get("selected")]
+    if cut_selected:
+        problems.append("evaluated_families marks cut famil%s as selected: "
+                        "%s (5 Dec 2026 whitelist — a cut family is "
+                        "recorded evaluated-not-selected, never selected)"
+                        % ("y" if len(cut_selected) == 1 else "ies",
+                           ", ".join(cut_selected)))
     if unknown:
         problems.append("evaluated_families records unknown famil%s: %s"
                         % ("y" if len(unknown) == 1 else "ies",
                            ", ".join(unknown)))
-    if cut or unknown:
+    if cut_selected or unknown:
         return problems, flags
     missing = [f for f, d in ef.items()
                if not isinstance(d, dict) or _num(d.get("combined_score")) is None]
@@ -703,6 +722,8 @@ def _best_pick(v):
         return problems, flags
     scored = {}
     for fam, d in ef.items():
+        if fam in CUT_FAMILIES:
+            continue  # recorded, never eligible — cannot be the pick
         reason = str(d.get("reason") or "").lower()
         if "banned by rule 17" in reason:
             continue

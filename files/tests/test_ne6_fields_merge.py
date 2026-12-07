@@ -390,6 +390,55 @@ class TestFix9BestPick(unittest.TestCase):
         self.assertTrue(any("without a combined_score" in p
                             for p in res["problems"]))
 
+    # F-228 ruling (7 Dec 2026): the checklist requires a cut family to
+    # be RECORDED evaluated-not-selected when the book offers it; the
+    # whitelist bans only SELECTING it. The merge used to forbid the
+    # record itself (48 problems on the 7 Dec board).
+    def _cut_entry(self, score=0.0, selected=False):
+        return {"selected": selected,
+                "reason": "No cards/shots/fouls/offsides line is in the "
+                          "rule-19 low-variance set; evaluated, not "
+                          "selected.",
+                "combined_score": score}
+
+    def test_cut_family_recorded_not_selected_is_not_a_problem(self):
+        fams = self._families(71.3, 65.0)
+        fams["cards_shots_fouls_offsides"] = self._cut_entry()
+        fams["asian_totals"] = self._cut_entry()
+        v = _verdict(evaluated_families=fams)
+        res = normalise_verdict(v, _event_1x2())
+        self.assertEqual(res["problems"], [])
+        self.assertTrue(v["best_pick_flag"])
+
+    def test_cut_family_never_wins_best_pick(self):
+        # Even a 99.0 cut score cannot be the pick or the alternative:
+        # cut families are recorded, never eligible.
+        fams = self._families(71.3, 65.0)
+        fams["cards_shots_fouls_offsides"] = self._cut_entry(score=99.0)
+        v = _verdict(evaluated_families=fams)
+        normalise_verdict(v, _event_1x2())
+        self.assertTrue(v["best_pick_flag"])
+        self.assertNotIn("best_alternative", v)
+
+    def test_cut_family_marked_selected_is_a_problem(self):
+        fams = self._families(71.3, 65.0)
+        fams["cards_shots_fouls_offsides"] = self._cut_entry(selected=True)
+        v = _verdict(evaluated_families=fams)
+        res = normalise_verdict(v, _event_1x2())
+        self.assertTrue(any("cut family" in p and "selected" in p
+                            for p in res["problems"]))
+
+    def test_cut_family_without_score_is_a_problem(self):
+        # The record is allowed, but it must still be a numeric record.
+        entry = self._cut_entry()
+        del entry["combined_score"]
+        fams = self._families(71.3, 65.0)
+        fams["cards_shots_fouls_offsides"] = entry
+        v = _verdict(evaluated_families=fams)
+        res = normalise_verdict(v, _event_1x2())
+        self.assertTrue(any("without a combined_score" in p
+                            for p in res["problems"]))
+
 
 class TestFix12ProxyPriced(unittest.TestCase):
     PROXY = ("Model P 60%; priced from the 1UP/Early Goals variant "
