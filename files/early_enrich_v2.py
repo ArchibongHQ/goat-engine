@@ -1096,6 +1096,16 @@ for ev in events:
                       "Verified" if xg and (xg.get("xg") is not None) else NPA,
                       retrieved_at=fot_ts,
                       note_text="Season xG from FotMob league-table xG column; no per-match xG source keyless"),
+            # F-230 (7 Dec 2026): this key was missing -- the attacking
+            # block never wrote it, so every fixture's season lambda
+            # was None and the split fell back to halves-only data.
+            # Mirrors goals_conceded_per_match in defensive below.
+            "goals_scored_per_match": val(
+                (lambda uq: (uq.get("goals_scored") or {}).get("average") if uq else None)(
+                    find_unique(ev, ids.get(f"{side}_uid"))),
+                "sportradar gismo stats_season_uniqueteamstats",
+                "Verified" if find_unique(ev, ids.get(f"{side}_uid")) else NPA,
+                note_text="Season average; thin sample in places (median 2 matches across slate)"),
             "npxg": val(None, "none", NPA,
                         note_text="No keyless source exposes npxG for this slate (Understat returns HTML not JSON; FBref no longer an xG source)"),
             "psxg": val(None, "none", NPA, note_text="No keyless source exposes PSxG for this slate"),
