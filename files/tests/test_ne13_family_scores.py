@@ -457,5 +457,22 @@ class TestGoldenReport(unittest.TestCase):
             self.assertEqual(d["score_mismatches"], 0, name)
 
 
+class TestInstrumentedDriverUsesStagedPricing(unittest.TestCase):
+    """F-225: the instrumented batch_4/5 copies import goat_pricing from
+    TMP (their own dir wins over the hardcoded live path), so TMP must
+    carry the STAGED goat_pricing.py — the live copy has no
+    resolve_blended_lambdas yet, and without the staged copy the
+    instrumented driver dies with AttributeError. setUpModule already
+    ran golden_check.main(), which calls setup_scratch()."""
+
+    def test_setup_scratch_copies_staged_goat_pricing(self):
+        with open(os.path.join(STAGE, "goat_pricing.py")) as f:
+            staged = f.read()
+        with open(os.path.join(TMP, "goat_pricing.py")) as f:
+            tmp = f.read()
+        self.assertEqual(tmp, staged)
+        self.assertIn("def resolve_blended_lambdas", tmp)
+
+
 if __name__ == "__main__":
     unittest.main()

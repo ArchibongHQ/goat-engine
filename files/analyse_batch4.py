@@ -378,6 +378,20 @@ def build_model(eid):
     pa = 0.6 * pa_p + 0.4 * pa0
     s = ph + pd + pa
     ph, pd, pa = ph / s, pd / s, pa / s
+    # F-225: AH is priced off the BLENDED basis, not the pure grid.
+    # Re-solve the Poisson split whose 1X2 best matches the blended
+    # triple at the same total; build_cands builds the AH margin
+    # distribution from these lambdas. When no grid reproduces the
+    # blend within tolerance, AH is not priced on this fixture at all
+    # (the pure grid is what let Al Sadd claim P(home win) 53.6% +
+    # P(away not-lose) 62.7% = 116.3%).
+    ah_lh, ah_la, ah_dev = gp.resolve_blended_lambdas(ph, pd, pa, lam)
+    ah_ok = ah_dev <= gp.AH_BLEND_TOLERANCE
+    ah_note = ("AH priced off the blended-basis re-solve (λ %.2f–%.2f, invariant dev %.1f pts)."
+               % (ah_lh, ah_la, ah_dev * 100) if ah_ok else
+               "AH NOT priced: blended 1X2 cannot be inverted to a Poisson grid within %.0f pts "
+               "(dev %.1f pts) — no AH line on this fixture."
+               % (gp.AH_BLEND_TOLERANCE * 100, ah_dev * 100))
     mdg = margin_dist(lh, la)
     # halves from goal_timing_halves (shrunk to lam/2 split 45/55)
     gth = enr.get("goal_timing_halves", {}) if isinstance(enr, dict) else {}
@@ -484,12 +498,20 @@ def build_model(eid):
                 form_h=form_h, form_a=form_a, ppg_h=ppg_h, ppg_a=ppg_a, pos_h=pos_h, pos_a=pos_a,
                 h2h=h2h, weather=weather, data=data, thin=thin, fd_covered=bool(fd and fd.get("covered")),
                 fd=fd, halves_n=wh[4], halves_quarantined=halves_quarantined,
-                lam_book=lam_book, league_lam=league_lam)
+                lam_book=lam_book, league_lam=league_lam,
+                ah_margin=(margin_dist(ah_lh, ah_la) if ah_ok else None),
+                ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note)
 
 # ---------------- candidates ----------------
 def build_cands(eid, md):
     lam = md["lam"]; ph, pd, pa = md["ph"], md["pd"], md["pa"]
     mdg = md["margin"]
+    # F-225: the AH margin distribution is the blended-basis one
+    # (build_model), never the pure grid. md.get("ah_margin") is None
+    # exactly when the blend cannot be inverted within tolerance — then
+    # no AH line is priced on this fixture. The .get default keeps
+    # pre-fix md dicts (hand-built in tests) on the old behaviour.
+    mdg_ah = md.get("ah_margin", mdg)
     cands = []
     def add(label, family, market, specifier, outcome, raw, odds_list, idx, ev=False, fair=None,
             conf_extra=0, in_set=True, not_lose=None, market_name=None, outcome_id=None):
@@ -779,7 +801,9 @@ def build_cands(eid, md):
     # Asian Handicap: name "Handicap", desc "Asian Handicap ..." (vs 3-way "Handicap X:Y")
     ah_entries = [m for m in EV_BY_ID[eid].get("odds", {}).get("markets", [])
                   if m.get("name") == "Handicap" and "Asian Handicap" in str(m.get("desc"))]
-    if ah_entries:
+    # F-225: mdg_ah is None when the blend cannot be inverted within
+    # tolerance — then no AH line is priced on this fixture at all.
+    if ah_entries and mdg_ah is not None:
         # D1 fix (3 Dec 2026): the book's outcome keys carry the line,
         # e.g. "Home (-0.5)" / "Away (+0.5)" — bare "Home"/"Away" never
         # occur, so the old `if "Home" not in outs` guard skipped EVERY
@@ -807,8 +831,8 @@ def build_cands(eid, md):
             # quarter lines not handled; use exact-line handling: P(win) + 0.5*P(push)
             def ah_prob(home_line):
                 # home margin + home_line > 0 -> win; == 0 -> push
-                pw = sum(p for d, p in mdg.items() if d + home_line > 0)
-                pp = sum(p for d, p in mdg.items() if abs(d + home_line) < 1e-9)
+                pw = sum(p for d, p in mdg_ah.items() if d + home_line > 0)
+                pp = sum(p for d, p in mdg_ah.items() if abs(d + home_line) < 1e-9)
                 return pw, pp
             pw_h, pp_h = ah_prob(line)
             val_h = pw_h + 0.5 * pp_h
@@ -826,8 +850,8 @@ def build_cands(eid, md):
             # (ah_prob(-line) added -line to the HOME margin, which
             # prices the mirror-image fixture — home/away lambdas
             # swapped — and inflated every Away AH probability.)
-            pw_a = sum(p for d, p in mdg.items() if d + line < 0)
-            pp_a = sum(p for d, p in mdg.items() if abs(d + line) < 1e-9)
+            pw_a = sum(p for d, p in mdg_ah.items() if d + line < 0)
+            pp_a = sum(p for d, p in mdg_ah.items() if abs(d + line) < 1e-9)
             val_a = pw_a + 0.5 * pp_a
             fair_a = 1.0 / val_a if val_a > 0 else 999
             dom_a = pa >= 0.55
@@ -1061,8 +1085,12 @@ def build_families(eid, md, cands, pick):
     fams["draw_no_bet"] = dict(selected=(pick and pick["family"] == "draw_no_bet"),
         reason=("EV method (rule 25): fair DNB odds = (1-P(draw))/P(win). " + (s or "Not offered on the live book.") + (" SELECTED." if pick and pick["family"] == "draw_no_bet" else " Not selected.")))
     s = summ("asian_handicap")
+    # F-225: AH is priced off the blended-basis re-solve, never the pure
+    # grid; the note records the basis (or the skip when the blend
+    # cannot be inverted within tolerance).
+    ah_note = (" " + md["ah_note"]) if md.get("ah_note") else ""
     fams["asian_handicap"] = dict(selected=(pick and pick["family"] == "asian_handicap"),
-        reason=("Priced from the goals margin distribution (whole lines: value = P(win) + 1/2 P(push)). " + (s or "No Asian Handicap market offered.") + (" SELECTED." if pick and pick["family"] == "asian_handicap" else " Not selected: no AH line outscores the pick.")))
+        reason=("Priced from the blended-basis goals margin distribution (whole lines: value = P(win) + 1/2 P(push)). " + (s or "No Asian Handicap market offered.") + (" SELECTED." if pick and pick["family"] == "asian_handicap" else " Not selected: no AH line outscores the pick.") + ah_note))
     # handicap 3way — RESTORED Amendment A2 (5 Dec 2026): a kept
     # family. (Priced only, never selected — same as live: the (1:0) /
     # (0:1) outcomes duplicate DC payoffs and are not in the rule-19
@@ -1414,6 +1442,8 @@ for eid in IDS:
         rat += f" PIVOT (rule 18): the strongest market was the Under-direction {orig_under} (P={p_under25*100:.1f}%), so pivoted to {_pt_txt}."
     if md["thin"]:
         rat += " THIN DATA: data component below 40 - best low-variance market taken, confidence discounted."
+    if md.get("ah_note"):
+        rat += " " + md["ah_note"]
     # RSS news (Slice C): record the adjustment in the rationale, but
     # only when the adjusted value is the one actually scored (the
     # mixed-result 40 override above still wins when it applies).

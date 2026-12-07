@@ -695,6 +695,17 @@ IGNORED_UTS_FAMILIES = ("ball_possession", "cards_given", "freekicks", "offside"
                         "shots_blocked", "shots_hit_woodwork", "yellowred_cards",
                         "penalty_success_count", "penalty_fail_count")
 
+def season_goals_per_match(unique_entry):
+    """Season goals-scored average from one stats_season_uniqueteamstats
+    team entry (F-230: the attacking block never wrote this key, so every
+    season lambda was None slate-wide and the split fell back to
+    halves-only data). Returns the average or None; never invents one."""
+    if not isinstance(unique_entry, dict):
+        return None
+    v = unique_entry.get("goals_scored") or {}
+    return v.get("average") if isinstance(v, dict) else None
+
+
 def find_unique(ev, uid):
     try:
         docs = (ev["stats"] or {}).get("stats_season_uniqueteamstats") or []
@@ -1091,6 +1102,16 @@ for ev in events:
     for side in ("home", "away"):
         xg = fot.get(f"xg_{side}")
         att[side] = {
+            # F-230: season attack input, restored — the gismo
+            # stats_season_uniqueteamstats payload always carried
+            # goals_scored.average, but this block never wrote the key,
+            # so every season lambda was None slate-wide. Mirrors the
+            # defensive goals_conceded_per_match entry below.
+            "goals_scored_per_match": val(
+                season_goals_per_match(find_unique(ev, ids.get(f"{side}_uid"))),
+                "sportradar gismo stats_season_uniqueteamstats",
+                "Verified" if find_unique(ev, ids.get(f"{side}_uid")) else NPA,
+                note_text="Season average; thin sample in places (median 2 matches across slate)"),
             "xg": val((xg or {}).get("xg") if isinstance(xg, dict) else None,
                       "fotmob team table xG (season, current 2026/27)",
                       "Verified" if xg and (xg.get("xg") is not None) else NPA,
@@ -1317,6 +1338,17 @@ cov_families["xg"] = {
     "of_6": N,
     "pct_any_team": pct_of(cnt(lambda e: (enr(e, "enrichment", "attacking", "home", "xg", "value") is not None
                                           or enr(e, "enrichment", "attacking", "away", "xg", "value") is not None)), N)}
+cov_families["season_goals_scored_per_match"] = {
+    # F-230: the season attack input is a load-bearing model input.
+    # Count fixtures where either team has a season goals-scored
+    # average; the run fails below when the count is zero slate-wide.
+    "count_any_team": cnt(lambda e: (enr(e, "enrichment", "attacking", "home", "goals_scored_per_match", "value") is not None
+                                     or enr(e, "enrichment", "attacking", "away", "goals_scored_per_match", "value") is not None)),
+    "count_both_teams": cnt(lambda e: (enr(e, "enrichment", "attacking", "home", "goals_scored_per_match", "value") is not None
+                                       and enr(e, "enrichment", "attacking", "away", "goals_scored_per_match", "value") is not None)),
+    "of_6": N,
+    "pct_any_team": pct_of(cnt(lambda e: (enr(e, "enrichment", "attacking", "home", "goals_scored_per_match", "value") is not None
+                                          or enr(e, "enrichment", "attacking", "away", "goals_scored_per_match", "value") is not None)), N)}
 cov_families["injuries_fotmob_or_gismo"] = {
     "count_any_team": cnt(lambda e: bool(
         (enr(e, "enrichment", "squad_availability", "home", "confirmed_injuries_fotmob", "value")
@@ -1447,6 +1479,15 @@ coverage = {
     "failures": failure_notes[:300],
 }
 atomic_write(os.path.join(WORK, "early_coverage_v2.json"), coverage)
+# F-230: fail the run when the season attack input is absent
+# slate-wide — with no goals_scored_per_match anywhere, every season
+# lambda is None and the split falls back to halves-only data. The
+# coverage file above already records the 0, so the failure is never
+# silent. Per-fixture gaps stay NPA; only a slate-wide absence fails.
+if cov_families["season_goals_scored_per_match"]["count_any_team"] == 0:
+    raise SystemExit(
+        "early_enrich_v2: F-230 — goals_scored_per_match absent slate-wide "
+        "(0/%d fixtures); season attack input missing, run failed" % N)
 print(json.dumps({"match_statistics_calls": stats_calls, "timeline_calls": timeline_calls,
                   "target": NT, "parsed_stats": len(parsed_stats),
                   "parsed_timelines": len(parsed_timeline)}, indent=1), flush=True)

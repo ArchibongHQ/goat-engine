@@ -110,6 +110,15 @@ def setup_scratch():
     tmp_gs = os.path.join(TMP, "goat_scoring.py")
     import shutil
     shutil.copyfile(staged_gs, tmp_gs)
+    # F-225: same for goat_pricing — the instrumented batch_4/5 copies
+    # import it from their own dir (TMP wins over the hardcoded live
+    # path), and the F-225 branch added resolve_blended_lambdas, which
+    # the live goat_pricing.py does not have yet. Without this copy the
+    # instrumented driver dies with AttributeError and the suite aborts
+    # (see the SystemExit note in instrument_and_run).
+    staged_gp = os.path.join(STAGE, "goat_pricing.py")
+    tmp_gp = os.path.join(TMP, "goat_pricing.py")
+    shutil.copyfile(staged_gp, tmp_gp)
 
 
 def _run(script_path, cwd):
@@ -191,7 +200,11 @@ def instrument_and_run(name, script, dump_name):
     before = _hash(verdict_path) if os.path.exists(verdict_path) else None
     rc = _run(copy_path, TMP)
     if rc != 0:
-        raise SystemExit(f"instrumented {name} driver failed (rc={rc})")
+        # AssertionError, not SystemExit: SystemExit is a BaseException,
+        # so unittest lets it propagate out of setUpModule and it aborts
+        # the whole suite with no summary. A failed instrumented driver
+        # must fail one module, not kill the run.
+        raise AssertionError(f"instrumented {name} driver failed (rc={rc})")
     after = _hash(verdict_path)
     assert before == after, (f"instrumented {name} changed the verdict "
                              f"output — instrumentation is not neutral")
