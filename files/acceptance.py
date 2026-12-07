@@ -519,6 +519,32 @@ def parse_suite_result(combined):
     return (ran[0] if ran else None), (res[0] if res else None)
 
 
+def resolve_checklist_inputs(run, booking_arg, verifier_arg, run_date):
+    """Resolve the booking/verifier filenames for the temp-copy checklist (F-231).
+
+    Returns (booking_name, verifier_name), each a filename or None. An
+    explicit --booking/--verifier wins when that file exists in the run
+    folder; else fall back to the dated names (booking_<date>.json /
+    verifier_result_<date>.json). None means no such file exists in the
+    run folder at all — the caller passes nothing, so a missing verifier
+    is a real defect, not a masked one.
+    """
+    if os.path.exists(os.path.join(run, booking_arg)):
+        booking_name = booking_arg
+    elif os.path.exists(os.path.join(run, "booking_%s.json" % run_date)):
+        booking_name = "booking_%s.json" % run_date
+    else:
+        booking_name = None
+    if verifier_arg and os.path.exists(os.path.join(run, verifier_arg)):
+        verifier_name = verifier_arg
+    elif os.path.exists(os.path.join(
+            run, "verifier_result_%s.json" % run_date)):
+        verifier_name = "verifier_result_%s.json" % run_date
+    else:
+        verifier_name = None
+    return booking_name, verifier_name
+
+
 # ---------------------------------------------------------------- steps
 def step(name, status, evidence_lines):
     print(f"\nSTEP {name}: {status}")
@@ -740,32 +766,9 @@ def main():
                 cdir = os.path.join(td, run_date)
                 os.makedirs(cdir)
                 # F-231 mode 3: resolve the REAL booking/verifier
-                # filenames before copying. The run folder's files are
-                # booking_<date>.json / verifier_result_<date>.json, not
-                # the --booking default booking.json; without them the
-                # temp-copy checklist runs without book-verify and
-                # verifier-dependent checks and false-FAILs. An explicit
-                # --booking/--verifier wins when that file exists; else
-                # fall back to the dated names. If no verifier file
-                # exists at all, pass nothing and record it — the live
-                # checklist would FAIL an-verifier the same way, so that
-                # is a real defect, not a false FAIL, and must not be
-                # masked.
-                if os.path.exists(os.path.join(run, args.booking)):
-                    booking_name = args.booking
-                elif os.path.exists(os.path.join(
-                        run, "booking_%s.json" % run_date)):
-                    booking_name = "booking_%s.json" % run_date
-                else:
-                    booking_name = None
-                if args.verifier and os.path.exists(
-                        os.path.join(run, args.verifier)):
-                    verifier_name = args.verifier
-                elif os.path.exists(os.path.join(
-                        run, "verifier_result_%s.json" % run_date)):
-                    verifier_name = "verifier_result_%s.json" % run_date
-                else:
-                    verifier_name = None
+                # filenames before copying (see resolve_checklist_inputs).
+                booking_name, verifier_name = resolve_checklist_inputs(
+                    run, args.booking, args.verifier, run_date)
                 copy_names = [args.verdicts, args.slips, args.codes,
                               "events.json", "fixtures.json",
                               "coverage.json", "report.html"]

@@ -140,6 +140,37 @@ class MutantBoardTest(unittest.TestCase):
         for p in (VERDICTS, SLIPS, EVENTS):
             self.assertEqual(sha256(p), self.before[p])
 
+    def test_mutant_dnb_uncovered_when_board_has_no_in_slip_dnb(self):
+        """F-231 mode 2: a board with no in-slip DNB SELECTION reports
+        the DNB mutant UNCOVERED instead of raising, still builds the
+        Under mutant, and the validator kills the Under-only board (R17)."""
+        vs = json.load(open(self.v, encoding="utf-8"))
+        verdicts = vs if isinstance(vs, list) else vs["verdicts"]
+        for x in verdicts:
+            if not isinstance(x, dict):
+                continue
+            if x.get("market_family") == "draw_no_bet" or \
+                    "draw no bet" in (x.get("market") or "").lower():
+                x["market"] = "1X2"
+                x["market_family"] = "1x2"
+                x["outcome"] = "Home"
+        with open(self.v, "w", encoding="utf-8") as f:
+            json.dump(vs, f, indent=1)
+        out_dir = os.path.join(self.td, "mutant")
+        info = acceptance.build_mutant_board(self.v, self.s, out_dir)
+        self.assertIsNone(info["dnb"])
+        self.assertIsNotNone(info["under"])
+        self.assertEqual(info["under"]["mutant_outcome"], "Under 2.5")
+        with open(os.path.join(out_dir, "MUTANT_README.txt"),
+                  encoding="utf-8") as f:
+            self.assertIn("DNB mutant: UNCOVERED", f.read())
+        rc, out = run_validator(os.path.join(out_dir, "verdicts_mutant.json"),
+                                os.path.join(out_dir, "slips_mutant.json"),
+                                self.e)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("RESULT: FAIL", out)
+        self.assertIn("R17", out)
+
     def test_not_lose_edge_arithmetic(self):
         """Unit check on the Concordia numbers, independent of any file."""
         pw, pd, odds = 0.48, 0.27, 1.75
@@ -150,6 +181,87 @@ class MutantBoardTest(unittest.TestCase):
         self.assertAlmostEqual(not_lose, 31.25, places=2)
         self.assertEqual(round(not_lose, 1), 31.2)  # the mutant's recorded value
         self.assertGreater(abs(not_lose - ev), 5)
+
+
+class SuiteExemptionTest(unittest.TestCase):
+    """F-231 mode 1: only the known pre-existing Livescore failure is exempt."""
+
+    KNOWN_ONLY = (
+        "Ran 2886 tests in 610.463s\n\nFAILED (failures=1, skipped=4)\n"
+        "FAIL: test_morning_empty_shell_future_kickoff_is_not_yet_published "
+        "(test_livescore_phaseb.StepTests."
+        "test_morning_empty_shell_future_kickoff_is_not_yet_published)\n")
+
+    def test_known_failure_only_is_exempt(self):
+        ran, failed = acceptance.parse_suite_failures(self.KNOWN_ONLY)
+        self.assertIsNotNone(ran)
+        self.assertEqual(
+            failed,
+            ["test_morning_empty_shell_future_kickoff_is_not_yet_published"])
+        ok, note = acceptance.suite_step_ok(1, ran, failed)
+        self.assertTrue(ok)
+        self.assertIn("F-231", note)
+
+    def test_known_plus_unknown_is_not_exempt(self):
+        out = self.KNOWN_ONLY + (
+            "FAIL: test_something_else_broke "
+            "(tests.test_other.TestOther.test_something_else_broke)\n")
+        ran, failed = acceptance.parse_suite_failures(out)
+        self.assertEqual(len(failed), 2)
+        ok, _note = acceptance.suite_step_ok(1, ran, failed)
+        self.assertFalse(ok)
+
+    def test_crash_without_ran_line_is_not_exempt(self):
+        out = ("Traceback (most recent call last):\n"
+               "  File \"tests/run_tests.py\", line 1, in <module>\n"
+               "ImportError: boom\n")
+        ran, failed = acceptance.parse_suite_failures(out)
+        self.assertIsNone(ran)
+        self.assertEqual(failed, [])
+        ok, _note = acceptance.suite_step_ok(1, ran, failed)
+        self.assertFalse(ok)
+
+    def test_exit_zero_passes(self):
+        ok, note = acceptance.suite_step_ok(0, "Ran 10 tests in 1.0s", [])
+        self.assertTrue(ok)
+        self.assertIsNone(note)
+
+
+class ChecklistInputsTest(unittest.TestCase):
+    """F-231 mode 3: the temp-copy checklist gets the real booking/verifier files."""
+
+    def test_resolves_dated_names_when_defaults_absent(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("booking_2026-12-07.json",
+                         "verifier_result_2026-12-07.json"):
+                with open(os.path.join(td, name), "w") as f:
+                    f.write("{}")
+            booking, verifier = acceptance.resolve_checklist_inputs(
+                td, "booking.json", None, "2026-12-07")
+            self.assertEqual(booking, "booking_2026-12-07.json")
+            self.assertEqual(verifier, "verifier_result_2026-12-07.json")
+
+    def test_explicit_names_win_when_present(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("booking.json", "verifier.json",
+                         "booking_2026-12-07.json",
+                         "verifier_result_2026-12-07.json"):
+                with open(os.path.join(td, name), "w") as f:
+                    f.write("{}")
+            booking, verifier = acceptance.resolve_checklist_inputs(
+                td, "booking.json", "verifier.json", "2026-12-07")
+            self.assertEqual(booking, "booking.json")
+            self.assertEqual(verifier, "verifier.json")
+
+    def test_missing_verifier_returns_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "booking_2026-12-07.json"),
+                      "w") as f:
+                f.write("{}")
+            booking, verifier = acceptance.resolve_checklist_inputs(
+                td, "booking.json", None, "2026-12-07")
+            self.assertEqual(booking, "booking_2026-12-07.json")
+            self.assertIsNone(verifier)
 
 
 class RegisterParserTest(unittest.TestCase):
