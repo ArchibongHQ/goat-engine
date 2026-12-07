@@ -241,6 +241,83 @@ class TestFetchMatchOffline(unittest.TestCase):
         self.assertEqual(drop["reason"], "date_mismatch")
 
 
+class TestAttachXg(unittest.TestCase):
+    """The enrich join: verdict["xg"] = {home, away, source} from the
+    fetcher's team-mode rows. Mean of each team's own xG over its most
+    recent rows from ONE source; never mixed, never invented."""
+
+    def setUp(self):
+        self.fs_boca = xf.make_row(
+            xf.parse_footystats_match(fixture("footystats_boca_nov29.md")),
+            "footystats", "https://footystats.org/x",
+            team="CA Boca Juniors")
+        med = xf.parse_footystats_match(fixture("footystats_med_nov29.md"))
+        self.med_home = med["home"]  # FootyStats full name, as parsed
+        self.fs_med = xf.make_row(
+            med, "footystats", "https://footystats.org/y",
+            team=self.med_home)
+        self.fm_boca = xf.make_row(
+            xf.parse_fotmob_match(fixture("fotmob_boca_nov29.md"),
+                                  fetch_year=2026),
+            "fotmob", "https://www.fotmob.com/y", team="Boca Juniors")
+
+    def test_attach_both_sides(self):
+        v = {"home": "CA Boca Juniors", "away": self.med_home}
+        xf.attach_xg(v, [self.fs_boca, self.fs_med])
+        self.assertEqual(v["xg"], {"home": 2.24, "away": 0.92,
+                                   "source": "footystats"})
+
+    def test_mean_over_recent_matches(self):
+        older = dict(self.fs_boca, fixture_date="2026-11-25", home_xg=1.96)
+        v = {"home": "CA Boca Juniors", "away": "Nobody FC"}
+        xf.attach_xg(v, [self.fs_boca, older])
+        self.assertEqual(v["xg"]["home"], 2.1)  # (2.24 + 1.96) / 2
+        self.assertIsNone(v["xg"]["away"])
+
+    def test_missing_side_is_none(self):
+        v = {"home": "CA Boca Juniors", "away": "Some Unknown FC"}
+        xf.attach_xg(v, [self.fs_boca])
+        self.assertEqual(v["xg"]["home"], 2.24)
+        self.assertIsNone(v["xg"]["away"])
+        self.assertEqual(v["xg"]["source"], "footystats")
+
+    def test_no_mix_sources(self):
+        rows = [self.fs_boca, self.fm_boca]
+        v = {"home": "CA Boca Juniors", "away": "Some Unknown FC"}
+        xf.attach_xg(v, rows, source="footystats")
+        self.assertEqual(v["xg"]["home"], 2.24)
+        xf.attach_xg(v, rows, source="fotmob")
+        self.assertEqual(v["xg"]["home"], 2.53)
+        self.assertEqual(v["xg"]["source"], "fotmob")
+
+    def test_name_variant_match(self):
+        # Verdict uses the short name; the row carries the full name.
+        v = {"home": "Boca Juniors", "away": "Some Unknown FC"}
+        xf.attach_xg(v, [self.fs_boca])
+        self.assertEqual(v["xg"]["home"], 2.24)
+
+    def test_other_keys_untouched(self):
+        v = {"home": "CA Boca Juniors", "away": self.med_home,
+             "market": "1x2", "odds": 1.64, "confidence": 77}
+        before = dict(v)
+        xf.attach_xg(v, [self.fs_boca, self.fs_med])
+        for key in before:
+            self.assertEqual(v[key], before[key])
+        self.assertEqual(set(v) - set(before), {"xg"})
+
+    def test_fixture_mode_rows_ignored(self):
+        # A row with team=None describes the fixture itself (xG known
+        # only after full time); it must never join as prior form.
+        row = xf.make_row(
+            xf.parse_footystats_match(fixture("footystats_boca_nov29.md")),
+            "footystats", "https://footystats.org/x", team=None)
+        v = {"home": "CA Boca Juniors",
+             "away": "Gimnasia y Esgrima La Plata"}
+        xf.attach_xg(v, [row])
+        self.assertIsNone(v["xg"]["home"])
+        self.assertIsNone(v["xg"]["away"])
+
+
 class TestSlugify(unittest.TestCase):
     def test_slugs(self):
         self.assertEqual(xf.slugify("CA Boca Juniors"), "ca-boca-juniors")

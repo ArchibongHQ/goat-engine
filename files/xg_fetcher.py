@@ -746,6 +746,56 @@ def merge_rows(rows):
 
 
 # --------------------------------------------------------------------------
+# Enrich join: attach recent-form xG to a verdict.
+# --------------------------------------------------------------------------
+
+def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N):
+    """Attach recent-form per-match xG to a verdict (the enrich join).
+
+    Sets verdict["xg"] = {"home": <float|None>, "away": <float|None>,
+    "source": source} and returns the verdict. Each side's value is the
+    mean of that team's OWN xG across its n most recent rows from the
+    given source (a team's own xG in a match is home_xg when the team
+    was home, away_xg when away). Only team-mode rows join (row["team"]
+    names the team the row was fetched for); a row only ever contributes
+    to its own team, never to the opponent. Fixture-mode rows (team
+    None) are ignored: they describe the fixture itself, whose xG is
+    only known after full time, so joining one would leak the result
+    into a pre-match verdict. A side with no rows gets None — never
+    invented, never substituted from the other source (no-mix rule).
+    Only verdict["xg"] is written; every other key is untouched. The
+    per-match rows are the audit trail and live in the run folder's xG
+    output file, not on the verdict.
+    """
+    def side_xg(side_name):
+        if not isinstance(side_name, str) or not side_name.strip():
+            return None
+        own = []
+        for row in sorted(
+                (r for r in rows
+                 if r.get("source") == source and r.get("team")
+                 and names_compatible(r["team"], side_name)),
+                key=lambda r: r.get("fixture_date", ""), reverse=True):
+            if names_compatible(row.get("home", ""), side_name):
+                own.append(row.get("home_xg"))
+            elif names_compatible(row.get("away", ""), side_name):
+                own.append(row.get("away_xg"))
+            if len(own) >= n:
+                break
+        own = [v for v in own if isinstance(v, (int, float))]
+        if not own:
+            return None
+        return round(sum(own) / len(own), 3)
+
+    verdict["xg"] = {
+        "home": side_xg(verdict.get("home")),
+        "away": side_xg(verdict.get("away")),
+        "source": source,
+    }
+    return verdict
+
+
+# --------------------------------------------------------------------------
 # Credit guard and cost estimation
 # --------------------------------------------------------------------------
 
