@@ -15,6 +15,12 @@ audit_pick(verdict, enrichment) -> dict with:
                                 "total_rows": int, "block_present": bool}}
                       (Slice C: the already-enriched news block as soft
                       context; a missing block degrades to no_news)
+    livescore_flags : [8 records, V1..V8] (audit §9.7; each names the
+                      flag, the fixture, the two disagreeing values
+                      and which source each came from; a check whose
+                      input is absent records input_available=False
+                      and never fires — flags only, never a pick or
+                      price change)
 
 The audit reproduces the 2 Dec 2026 adjudication
 (~/workspace/daily-runs/2026-12-02/adjudication/adjudication_report.md)
@@ -64,6 +70,13 @@ Informational flags (recorded, never downgrade on their own):
   HALVES_QUARANTINED, LAMBDA_NO_SOURCE, PHANTOM_FIXTURE, NEGATIVE_EV,
   FALLBACK_MODEL_FIELDS, AH_SPEC_MISMATCH, DNB_RAW_IS_WIN_PROB,
   DNB_RAW_IS_NOT_LOSE.
+  Livescore cross-check flags V1–V8 (5 Dec 2026, LIVESCORE-REA-AUDIT
+  §9.7; implemented in livescore_cross_checks below) are likewise
+  informational ONLY: none is in FATAL_FLAGS or WEAKLY_FORCING, so a
+  fired V flag can never change the audit verdict, the pick, or the
+  price. A disagreement FLAGS — it never silently replaces a value.
+  (Peter's routing decision, 5 Dec ~15:06 WAT: the verifier uses
+  livescore as a cross-check only.)
   (HALVES_QUARANTINED is informational because quarantine already moves
   the recompute to the season prior; the delta carries the effect.)
 
@@ -639,6 +652,704 @@ def _news_stats(enrichment):
             "status": block.get("status") or ("has_news" if (len(home_side["rows"]) + len(away_side["rows"])) > 0 else "no_news"),
             "total_rows": len(home_side["rows"]) + len(away_side["rows"]),
             "block_present": True}
+
+
+# ------------------------------------------------- livescore flags V1--V8
+# Verifier cross-checks (LIVESCORE-REA-AUDIT.md §9.7), implemented
+# 5 Dec 2026 (overnight close-out, item D). Decided under the owner's
+# delegation 5 Dec ~20:13 WAT: flags only — a disagreement
+# FLAGS, never silently replaces a pick or a price, never changes the
+# audit verdict, never blocks the board. Every V flag name below is
+# informational: none appears in FATAL_FLAGS or WEAKLY_FORCING.
+#
+# INPUT CONTRACT. The verifier never fetches. It reads the `livescore`
+# block the fetcher wrote into the packet (Phase A shape, per
+# build_report._livescore_block: {source, retrieved_at, status,
+# referee: {name, id}, teams: {home/away: {league_position:
+# {position, of}, form_rating, form_last5: [{result, margin}]}},
+# missing_fields, agreement: {...}}) plus the gismo counterparts
+# already in the packet. Phase B fields (E3 formation, squads,
+# E6 referee averages, E8 scorer comment, E10 live cards) are read
+# from the tolerant candidate paths in the helpers below; the Phase B
+# fetcher had not landed when these flags were written, so on a
+# packet without them the check records input_available=False and
+# does NOT fire — an absent input is never invented, never treated
+# as a disagreement. On the 5 Dec board the packet carries no
+# livescore block at all (0/720 records), so V1/V2/V5 report
+# unavailable there and V3/V4/V6/V7/V8 likewise.
+#
+# Each check returns one record:
+#   {"flag", "fixture", "severity" ("warn"|"info"), "fired" (bool),
+#    "livescore_value", "gismo_value",
+#    "livescore_source", "gismo_source", "detail",
+#    "input_available" (bool), "unavailable_reason" (str|None)}
+# livescore_cross_checks() always returns all eight records, in
+# V1..V8 order, fired or not. audit_pick appends the fired flag
+# names to `flags` and attaches the eight records as
+# `livescore_flags` on the audit result.
+
+LIVESCORE_FLAG_DEFS = (
+    # (flag, severity, livescore source, gismo source, trigger)
+    ("V1_REFEREE_MISMATCH", "warn",
+     "livescore Overview referee name",
+     "gismo match_info.data.referee (fixed read path)",
+     "Names disagree after normalising 'Surname, Firstname' order"),
+    ("V2_FORM_RATING_GROSS_DISAGREEMENT", "info",
+     "livescore E1 form rating (0-100)",
+     "fixed form_last5 (gismo stats_match_form)",
+     "Gross directional disagreement only: rating >=70 with zero wins "
+     "in last-5, or rating <=30 with zero losses in last-5"),
+    ("V3_FORMATION_DIFFERS", "info",
+     "livescore E3 match-day formation (match_squads)",
+     "gismo stats_team_averagesquad formation",
+     "Formations differ"),
+    ("V4_LINEUP_COVERAGE_MISMATCH", "warn",
+     "day-list coverage.lineup flag",
+     "match_squads result",
+     "Coverage says lineups exist but squads returns an empty shell, "
+     "or vice versa"),
+    ("V5_LEAGUE_POSITION_DIFFERS", "info",
+     "livescore Overview league position",
+     "gismo stats_season_tables position",
+     "Positions disagree by more than 1 place, where the fetched_at "
+     "values show timing cannot explain it"),
+    ("V6_SCORER_COMMENT_MISMATCH", "warn",
+     "livescore E8 scorer comment",
+     "stats_match_timeline goal events (this fixture)",
+     "Scorer name or minute disagrees (scoring-side, post-match; "
+     "names are quarantined, so a disagreement flags the comment, "
+     "not the timeline)"),
+    ("V7_LIVE_CARDS_MISMATCH", "warn",
+     "day-list live cards at FT",
+     "match_statistics FT card totals",
+     "Card counts disagree (scoring-side)"),
+    ("V8_REFEREE_AVERAGES_SANITY", "info",
+     "livescore E6 referee season averages",
+     "E6 payload itself (sanity bounds)",
+     "n_matches < 5, or cards/game outside 0-10, or 1H%+2H% != 100%"),
+)
+_LIVESCORE_SEVERITY = {d[0]: d[1] for d in LIVESCORE_FLAG_DEFS}
+_LIVESCORE_SOURCES = {d[0]: (d[2], d[3]) for d in LIVESCORE_FLAG_DEFS}
+
+# V5 timing rule (implemented interpretation of audit §9.7 "only
+# flags disagreements timing cannot explain"): positions move when
+# other matches finish, so a disagreement is flagged only when both
+# fetched_at values are present and within 6 hours of each other.
+# Wider apart, or either timestamp missing/unparseable, timing may
+# explain it and the check records that instead of firing.
+_V5_MAX_FETCH_GAP_HOURS = 6.0
+# V8 half-split tolerance: 1H%+2H% within 1 point of 100% passes
+# (rounding in the source payload).
+_V8_HALF_SPLIT_TOL = 1.0
+
+
+def _ls_block(enrichment):
+    """The livescore block of one fixture's enrichment record, or None.
+
+    Same tolerant homes as build_report._livescore_block: rec["livescore"]
+    first, then enrichment/distill_additions. Absence is not an error —
+    the checks record it as unavailable input."""
+    if not isinstance(enrichment, dict):
+        return None
+    for loc in (enrichment.get("livescore"),
+                (enrichment.get("enrichment") or {}).get("livescore"),
+                (enrichment.get("distill_additions") or {}).get("livescore")):
+        if isinstance(loc, dict):
+            return loc
+    return None
+
+
+def _ls_first(*values):
+    """First value that is not None (tolerant Phase B path lookup)."""
+    for v in values:
+        if v is not None:
+            return v
+    return None
+
+
+def _norm_name(name):
+    """Normalise a person name for comparison: lowercase, strip
+    punctuation, and sort the tokens — so 'Surname, Firstname',
+    'Firstname Surname' and 'SURNAME, FIRSTNAME' all compare equal."""
+    if not isinstance(name, str):
+        return ""
+    cleaned = re.sub(r"[^a-z0-9 ]", " ", name.lower())
+    return " ".join(sorted(cleaned.split()))
+
+
+def _parse_ts(value):
+    """Parse an ISO-ish timestamp to an aware datetime, or None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        from datetime import datetime, timezone
+        text = value.strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except (ValueError, TypeError):
+        return None
+
+
+def _cell_value(enrichment, side, key):
+    """Value of an enrichment.match_performance cell, or None.
+
+    Cells are {value, source, retrieved_at, status}; tolerate a bare
+    value too."""
+    try:
+        mp = (enrichment.get("enrichment") or {}).get("match_performance") or {}
+        cell = (mp.get(side) or {}).get(key)
+    except AttributeError:
+        return None
+    if isinstance(cell, dict):
+        return cell.get("value")
+    return cell
+
+
+def _cell_ts(enrichment, side, key):
+    """retrieved_at of an enrichment.match_performance cell, or None."""
+    try:
+        mp = (enrichment.get("enrichment") or {}).get("match_performance") or {}
+        cell = (mp.get(side) or {}).get(key)
+    except AttributeError:
+        return None
+    if isinstance(cell, dict):
+        return cell.get("retrieved_at")
+    return None
+
+
+def _gismo_referee(enrichment):
+    """Gismo referee identity as {"name", "id"} or None.
+
+    Path: enrichment.referee.referee.value — a dict {name, _id/id} or
+    a bare name string (see build_report._gismo_referee). Null on the
+    5 Dec board (match_info carries no referee identity there)."""
+    try:
+        ref = ((enrichment.get("enrichment") or {}).get("referee") or {}).get("referee") or {}
+        v = ref.get("value") if isinstance(ref, dict) else None
+    except AttributeError:
+        return None
+    if isinstance(v, dict) and v.get("name"):
+        return {"name": v.get("name"), "id": v.get("_id") or v.get("id")}
+    if isinstance(v, str) and v:
+        return {"name": v, "id": None}
+    return None
+
+
+def _squads_is_empty_shell(squads):
+    """True when a match_squads payload carries no XI at all.
+
+    An absent block counts as an empty shell (the fetcher wrote
+    nothing); a populated startinglineup / players list counts as
+    present. Only called when the livescore block itself exists."""
+    if not isinstance(squads, dict) or not squads:
+        return True
+    lineup = squads.get("startinglineup")
+    if isinstance(lineup, dict):
+        players = lineup.get("players") or lineup.get("home") or lineup.get("away")
+        if players:
+            return False
+        # A formation string alone, with no players, is still a shell.
+        return True
+    if isinstance(lineup, list):
+        return len(lineup) == 0
+    for key in ("players", "home_xi", "away_xi", "xi"):
+        if squads.get(key):
+            return False
+    return True
+
+
+def _parse_scorer_comment(text):
+    """Parse a scorer comment into [{scorer, minute}] or None.
+
+    Accepts 'Salah 23'', "23' Salah", 'Salah (23)' and comma-joined
+    lists of those. Returns None when nothing parseable is found —
+    an unparseable comment is unavailable input, not a disagreement."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    out = []
+    for chunk in text.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        m = re.search(r"([A-Za-z][A-Za-z'’\- ]+?)\s*\(?(\d{1,3})\s*['’]\s*\)?\s*$", chunk)
+        if m is None:
+            m = re.search(r"\(?(\d{1,3})\s*['’]\s*\)?\s*([A-Za-z][A-Za-z'’\- ]+?)\s*$", chunk)
+            if m is None:
+                continue
+            out.append({"scorer": m.group(2).strip(), "minute": int(m.group(1))})
+        else:
+            out.append({"scorer": m.group(1).strip(), "minute": int(m.group(2))})
+    return out or None
+
+
+def _ls_record(flag, fixture, fired, ls_value, gismo_value,
+               detail, input_available=True, unavailable_reason=None):
+    ls_src, gismo_src = _LIVESCORE_SOURCES[flag]
+    return {
+        "flag": flag,
+        "fixture": fixture,
+        "severity": _LIVESCORE_SEVERITY[flag],
+        "fired": bool(fired),
+        "livescore_value": ls_value,
+        "gismo_value": gismo_value,
+        "livescore_source": ls_src,
+        "gismo_source": gismo_src,
+        "detail": detail,
+        "input_available": bool(input_available),
+        "unavailable_reason": unavailable_reason,
+    }
+
+
+def _check_v1(fixture, ls, enrichment):
+    lref = (ls.get("referee") or {}) if isinstance(ls.get("referee"), dict) else {}
+    lname, lid = lref.get("name"), lref.get("id")
+    gref = _gismo_referee(enrichment)
+    if not lname or not gref or not gref.get("name"):
+        missing = []
+        if not lname:
+            missing.append("livescore referee name")
+        if not gref or not gref.get("name"):
+            missing.append("gismo referee identity")
+        return _ls_record(
+            "V1_REFEREE_MISMATCH", fixture, False, lname, (gref or {}).get("name"),
+            "referee identity not comparable — %s missing" % " and ".join(missing),
+            input_available=False,
+            unavailable_reason="%s missing" % " and ".join(missing))
+    if lid is not None and gref.get("id") is not None:
+        agree = (lid == gref.get("id"))
+    else:
+        agree = (_norm_name(lname) == _norm_name(gref.get("name")))
+    if agree:
+        return _ls_record("V1_REFEREE_MISMATCH", fixture, False, lname,
+                          gref.get("name"), "referee identities agree")
+    return _ls_record(
+        "V1_REFEREE_MISMATCH", fixture, True, lname, gref.get("name"),
+        "referee identity disagrees: livescore %r vs gismo %r — at least "
+        "one source is wrong about who refereed; E6 untrusted for this "
+        "fixture" % (lname, gref.get("name")))
+
+
+def _check_v2(fixture, ls, enrichment):
+    teams = ls.get("teams") or {}
+    fired_side = None
+    detail_bits = []
+    any_available = False
+    for side in ("home", "away"):
+        tside = teams.get(side) or {}
+        rating = tside.get("form_rating")
+        form = _cell_value(enrichment, side, "form_last5")
+        if form is None:
+            form = _cell_value(enrichment, side, "form_last5_all_comps")
+        if rating is None or form is None:
+            continue
+        any_available = True
+        form = str(form).strip().upper()
+        wins = form.count("W")
+        losses = form.count("L")
+        if (isinstance(rating, (int, float)) and rating >= 70 and wins == 0):
+            fired_side = side
+            detail_bits.append(
+                "%s: livescore form rating %s/100 (strong) but fixed "
+                "last-5 is %s (no wins)" % (side, rating, form))
+        elif (isinstance(rating, (int, float)) and rating <= 30 and losses == 0):
+            fired_side = side
+            detail_bits.append(
+                "%s: livescore form rating %s/100 (weak) but fixed "
+                "last-5 is %s (no losses)" % (side, rating, form))
+    if not any_available:
+        return _ls_record(
+            "V2_FORM_RATING_GROSS_DISAGREEMENT", fixture, False, None, None,
+            "form rating vs form_last5 not comparable — livescore E1 or "
+            "fixed form_last5 missing",
+            input_available=False,
+            unavailable_reason="livescore E1 form rating or fixed form_last5 missing")
+    if fired_side is not None:
+        return _ls_record("V2_FORM_RATING_GROSS_DISAGREEMENT", fixture, True,
+                          {s: (teams.get(s) or {}).get("form_rating") for s in ("home", "away")},
+                          {s: _cell_value(enrichment, s, "form_last5") for s in ("home", "away")},
+                          "; ".join(detail_bits) +
+                          " — gross directional disagreement only; the "
+                          "rating is a second opinion, never a correction")
+    return _ls_record("V2_FORM_RATING_GROSS_DISAGREEMENT", fixture, False,
+                      {s: (teams.get(s) or {}).get("form_rating") for s in ("home", "away")},
+                      {s: _cell_value(enrichment, s, "form_last5") for s in ("home", "away")},
+                      "no gross directional disagreement between form "
+                      "rating and fixed form_last5")
+
+
+def _check_v3(fixture, ls, enrichment):
+    distill = (enrichment.get("distill_additions") or {}) if isinstance(enrichment, dict) else {}
+    gismo_formation = distill.get("formation") or {}
+    fired_side = None
+    bits = []
+    any_available = False
+    for side in ("home", "away"):
+        ls_form = _ls_first(
+            (ls.get("formation") or {}).get(side) if isinstance(ls.get("formation"), dict) else None,
+            (ls.get("teams") or {}).get(side, {}).get("formation") if isinstance((ls.get("teams") or {}).get(side), dict) else None,
+            ((ls.get("match_squads") or {}).get("formation") or {}).get(side) if isinstance(ls.get("match_squads"), dict) else None,
+            ((ls.get("squads") or {}).get(side) or {}).get("formation") if isinstance(ls.get("squads"), dict) else None,
+        )
+        g_form = gismo_formation.get(side) if isinstance(gismo_formation, dict) else None
+        if ls_form is None or g_form is None:
+            continue
+        any_available = True
+        norm = lambda s: str(s).replace(" ", "").upper()
+        if norm(ls_form) != norm(g_form):
+            fired_side = side
+            bits.append("%s: match-day formation %s vs season-usual %s"
+                        % (side, ls_form, g_form))
+    if not any_available:
+        return _ls_record(
+            "V3_FORMATION_DIFFERS", fixture, False, None, None,
+            "formation comparison not possible — livescore E3 "
+            "(match_squads, Phase B) or gismo season-usual formation missing",
+            input_available=False,
+            unavailable_reason="livescore E3 formation or gismo season-usual formation missing")
+    if fired_side is not None:
+        return _ls_record(
+            "V3_FORMATION_DIFFERS", fixture, True,
+            {s: _ls_first(((ls.get("formation") or {}).get(s) if isinstance(ls.get("formation"), dict) else None),
+                          ((ls.get("teams") or {}).get(s) or {}).get("formation")) for s in ("home", "away")},
+            {s: (gismo_formation.get(s) if isinstance(gismo_formation, dict) else None) for s in ("home", "away")},
+            "; ".join(bits) + " — formation change is a note in the "
+            "rationale (Loop signal §9.6), never a pick driver")
+    return _ls_record(
+        "V3_FORMATION_DIFFERS", fixture, False,
+        {s: _ls_first(((ls.get("formation") or {}).get(s) if isinstance(ls.get("formation"), dict) else None),
+                      ((ls.get("teams") or {}).get(s) or {}).get("formation")) for s in ("home", "away")},
+        {s: (gismo_formation.get(s) if isinstance(gismo_formation, dict) else None) for s in ("home", "away")},
+        "match-day formation matches season-usual")
+
+
+def _check_v4(fixture, ls, enrichment):
+    coverage = _ls_first(
+        (ls.get("coverage") or {}).get("lineup") if isinstance(ls.get("coverage"), dict) else None,
+        (ls.get("daylist_coverage") or {}).get("lineup") if isinstance(ls.get("daylist_coverage"), dict) else None,
+        ls.get("coverage_lineup"),
+    )
+    squads = _ls_first(ls.get("match_squads"), ls.get("squads"))
+    if coverage is None:
+        return _ls_record(
+            "V4_LINEUP_COVERAGE_MISMATCH", fixture, False, None, None,
+            "lineup coverage comparison not possible — day-list "
+            "coverage.lineup flag missing (Phase B)",
+            input_available=False,
+            unavailable_reason="day-list coverage.lineup flag missing")
+    coverage_says = bool(coverage) if not isinstance(coverage, (int, float)) else coverage > 0
+    empty = _squads_is_empty_shell(squads)
+    if coverage_says and empty:
+        rec = _ls_record(
+            "V4_LINEUP_COVERAGE_MISMATCH", fixture, True, coverage, None,
+            "day-list coverage says lineups exist but match_squads "
+            "returns an empty shell",
+            input_available=True)
+        # Audit §9.7: the packet records lineup_coverage_mismatch.
+        rec["lineup_coverage_mismatch"] = True
+        return rec
+    if (not coverage_says) and (not empty):
+        rec = _ls_record(
+            "V4_LINEUP_COVERAGE_MISMATCH", fixture, True, coverage, "XI present",
+            "day-list coverage says no lineups but match_squads "
+            "returns a populated XI",
+            input_available=True)
+        rec["lineup_coverage_mismatch"] = True
+        return rec
+    return _ls_record(
+        "V4_LINEUP_COVERAGE_MISMATCH", fixture, False, coverage,
+        ("empty shell" if empty else "XI present"),
+        "lineup coverage and match_squads agree")
+
+
+def _check_v5(fixture, ls, enrichment):
+    teams = ls.get("teams") or {}
+    fired = []
+    bits = []
+    any_available = False
+    ls_ts = _parse_ts(ls.get("retrieved_at") or ls.get("fetched_at"))
+    for side in ("home", "away"):
+        tside = teams.get(side) or {}
+        lp = tside.get("league_position") or {}
+        ls_pos = lp.get("position") if isinstance(lp, dict) else None
+        g_pos = _cell_value(enrichment, side, "league_position")
+        if ls_pos is None or g_pos is None:
+            continue
+        any_available = True
+        try:
+            diff = abs(int(ls_pos) - int(g_pos))
+        except (TypeError, ValueError):
+            continue
+        if diff <= 1:
+            continue
+        g_ts = _parse_ts(_cell_ts(enrichment, side, "league_position"))
+        if ls_ts is not None and g_ts is not None:
+            gap_h = abs((ls_ts - g_ts).total_seconds()) / 3600.0
+            if gap_h > _V5_MAX_FETCH_GAP_HOURS:
+                bits.append(
+                    "%s: livescore Pos %s vs table Pos %s (diff %d) but "
+                    "fetches are %.1fh apart — timing may explain it, "
+                    "not flagged" % (side, ls_pos, g_pos, diff, gap_h))
+                continue
+        fired.append(side)
+        bits.append("%s: livescore Pos %s vs table Pos %s (diff %d)"
+                    % (side, ls_pos, g_pos, diff))
+    if not any_available:
+        return _ls_record(
+            "V5_LEAGUE_POSITION_DIFFERS", fixture, False, None, None,
+            "league position comparison not possible — livescore "
+            "Overview position or gismo season-table position missing",
+            input_available=False,
+            unavailable_reason="livescore Overview position or gismo season-table position missing")
+    if fired:
+        return _ls_record(
+            "V5_LEAGUE_POSITION_DIFFERS", fixture, True,
+            {s: ((teams.get(s) or {}).get("league_position") or {}).get("position") for s in ("home", "away")},
+            {s: _cell_value(enrichment, s, "league_position") for s in ("home", "away")},
+            "; ".join(bits) + " — positions disagree by more than 1 "
+            "place and the fetched_at values show timing cannot explain it")
+    return _ls_record(
+        "V5_LEAGUE_POSITION_DIFFERS", fixture, False,
+        {s: ((teams.get(s) or {}).get("league_position") or {}).get("position") for s in ("home", "away")},
+        {s: _cell_value(enrichment, s, "league_position") for s in ("home", "away")},
+        ("; ".join(bits) if bits else
+         "league positions agree within 1 place"))
+
+
+def _check_v6(fixture, ls, enrichment):
+    comment = _ls_first(ls.get("scorer_comment"), ls.get("comment"),
+                        ls.get("scorer_comment_text"))
+    if isinstance(comment, dict):
+        comment_text = comment.get("text") or comment.get("comment")
+        comment_pairs = comment.get("scorers") or comment.get("goals")
+        if isinstance(comment_pairs, list):
+            parsed = [{"scorer": str(g.get("scorer") or g.get("name") or ""),
+                       "minute": g.get("minute")} for g in comment_pairs
+                      if isinstance(g, dict)]
+        else:
+            parsed = _parse_scorer_comment(comment_text)
+    else:
+        parsed = _parse_scorer_comment(comment)
+    timeline = None
+    if isinstance(enrichment, dict):
+        for path in (enrichment.get("match_timeline"),
+                     (enrichment.get("timeline") or {}).get("goals") if isinstance(enrichment.get("timeline"), dict) else None,
+                     enrichment.get("stats_match_timeline"),
+                     (enrichment.get("enrichment") or {}).get("match_timeline")):
+            if path is not None:
+                timeline = path
+                break
+    events = None
+    if isinstance(timeline, dict):
+        events = timeline.get("goal_events") or timeline.get("goals") or timeline.get("events")
+    elif isinstance(timeline, list):
+        events = timeline
+    if parsed is None or not isinstance(events, list) or not events:
+        missing = []
+        if parsed is None:
+            missing.append("livescore E8 scorer comment (parseable)")
+        if not isinstance(events, list) or not events:
+            missing.append("stats_match_timeline goal events for this fixture")
+        return _ls_record(
+            "V6_SCORER_COMMENT_MISMATCH", fixture, False, comment, None,
+            "scorer comparison not possible — %s missing (Phase B "
+            "post-match input)" % " and ".join(missing),
+            input_available=False,
+            unavailable_reason="%s missing" % " and ".join(missing))
+    tl_pairs = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        scorer = ev.get("scorer") or ev.get("player") or ev.get("name")
+        minute = ev.get("minute")
+        if scorer is not None and minute is not None:
+            tl_pairs.append({"scorer": str(scorer), "minute": minute})
+    if not tl_pairs:
+        return _ls_record(
+            "V6_SCORER_COMMENT_MISMATCH", fixture, False, comment, None,
+            "scorer comparison not possible — timeline goal events "
+            "carry no scorer/minute pairs",
+            input_available=False,
+            unavailable_reason="timeline goal events carry no scorer/minute pairs")
+    norm = lambda pairs: sorted((_norm_name(p["scorer"]), int(p["minute"])) for p in pairs
+                                if p.get("minute") is not None)
+    try:
+        c_set, t_set = norm(parsed), norm(tl_pairs)
+    except (TypeError, ValueError):
+        return _ls_record(
+            "V6_SCORER_COMMENT_MISMATCH", fixture, False, comment, None,
+            "scorer comparison not possible — unparseable minutes",
+            input_available=False,
+            unavailable_reason="unparseable minutes in scorer data")
+    if c_set == t_set:
+        return _ls_record("V6_SCORER_COMMENT_MISMATCH", fixture, False,
+                          parsed, tl_pairs, "scorer comment agrees with timeline goal events")
+    return _ls_record(
+        "V6_SCORER_COMMENT_MISMATCH", fixture, True, parsed, tl_pairs,
+        "scorer name or minute disagrees between the E8 comment and "
+        "the timeline goal events — flags the comment, not the "
+        "timeline (names are quarantined)")
+
+
+def _check_v7(fixture, ls, enrichment):
+    live = _ls_first(ls.get("live_cards"), ls.get("cards_at_ft"),
+                     (ls.get("live") or {}).get("cards") if isinstance(ls.get("live"), dict) else None)
+    ft = None
+    if isinstance(enrichment, dict):
+        for path in (enrichment.get("ft_cards"),
+                     enrichment.get("match_statistics"),
+                     (enrichment.get("enrichment") or {}).get("match_statistics")):
+            if path is not None:
+                ft = path
+                break
+    if not isinstance(live, dict) or not isinstance(ft, dict):
+        missing = []
+        if not isinstance(live, dict):
+            missing.append("day-list live cards at FT")
+        if not isinstance(ft, dict):
+            missing.append("match_statistics FT card totals")
+        return _ls_record(
+            "V7_LIVE_CARDS_MISMATCH", fixture, False, live, ft,
+            "card comparison not possible — %s missing (scoring-side "
+            "input)" % " and ".join(missing),
+            input_available=False,
+            unavailable_reason="%s missing" % " and ".join(missing))
+
+    def _total(d):
+        if d.get("total") is not None:
+            return d.get("total")
+        h, a = d.get("home"), d.get("away")
+        if h is not None and a is not None:
+            return h + a
+        return None
+
+    live_total, ft_total = _total(live), _total(ft)
+    if live_total is None or ft_total is None:
+        return _ls_record(
+            "V7_LIVE_CARDS_MISMATCH", fixture, False, live, ft,
+            "card comparison not possible — card totals not countable "
+            "from the payloads",
+            input_available=False,
+            unavailable_reason="card totals not countable from the payloads")
+    if live_total == ft_total:
+        return _ls_record("V7_LIVE_CARDS_MISMATCH", fixture, False,
+                          live_total, ft_total,
+                          "live cards at FT agree with FT card totals")
+    return _ls_record(
+        "V7_LIVE_CARDS_MISMATCH", fixture, True, live_total, ft_total,
+        "card counts disagree: day-list live cards at FT %s vs "
+        "match_statistics FT total %s" % (live_total, ft_total))
+
+
+def _check_v8(fixture, ls, enrichment):
+    avgs = _ls_first(ls.get("referee_averages"),
+                     (ls.get("referee") or {}).get("season_averages") if isinstance(ls.get("referee"), dict) else None,
+                     ls.get("referee_seasonstats"))
+    if not isinstance(avgs, dict):
+        return _ls_record(
+            "V8_REFEREE_AVERAGES_SANITY", fixture, False, None, None,
+            "referee averages sanity check not possible — E6 payload "
+            "missing (Phase B, 22:00 prep)",
+            input_available=False,
+            unavailable_reason="E6 referee averages payload missing")
+    n = avgs.get("n_matches") or avgs.get("matches")
+    cpg = avgs.get("cards_per_game")
+    if cpg is None and avgs.get("total_cards") is not None and n:
+        try:
+            cpg = float(avgs["total_cards"]) / float(n)
+        except (TypeError, ValueError, ZeroDivisionError):
+            cpg = None
+    h1 = avgs.get("first_half_pct") or avgs.get("h1_pct") or avgs.get("1h_pct")
+    h2 = avgs.get("second_half_pct") or avgs.get("h2_pct") or avgs.get("2h_pct")
+    problems = []
+    if n is not None:
+        try:
+            if float(n) < 5:
+                problems.append("n_matches %s < 5" % n)
+        except (TypeError, ValueError):
+            problems.append("n_matches %r unparseable" % (n,))
+    if cpg is not None:
+        try:
+            if not (0 <= float(cpg) <= 10):
+                problems.append("cards/game %s outside 0-10" % cpg)
+        except (TypeError, ValueError):
+            problems.append("cards/game %r unparseable" % (cpg,))
+    if h1 is not None and h2 is not None:
+        try:
+            if abs(float(h1) + float(h2) - 100.0) > _V8_HALF_SPLIT_TOL:
+                problems.append("1H%%+2H%% = %.1f%%, not 100%%" % (float(h1) + float(h2)))
+        except (TypeError, ValueError):
+            problems.append("half split %r/%r unparseable" % (h1, h2))
+    if n is None and cpg is None and h1 is None and h2 is None:
+        return _ls_record(
+            "V8_REFEREE_AVERAGES_SANITY", fixture, False, avgs, None,
+            "referee averages sanity check not possible — E6 payload "
+            "carries none of n_matches, cards/game or half split",
+            input_available=False,
+            unavailable_reason="E6 payload carries no checkable field")
+    if problems:
+        return _ls_record(
+            "V8_REFEREE_AVERAGES_SANITY", fixture, True, avgs, None,
+            "; ".join(problems) + " — guards against a corrupt referee "
+            "payload entering the cards prior")
+    return _ls_record("V8_REFEREE_AVERAGES_SANITY", fixture, False, avgs, None,
+                      "referee averages pass sanity bounds")
+
+
+_LIVESCORE_CHECKS = (
+    _check_v1, _check_v2, _check_v3, _check_v4,
+    _check_v5, _check_v6, _check_v7, _check_v8,
+)
+
+
+def livescore_cross_checks(verdict, enrichment=None):
+    """Run verifier flags V1–V8 (audit §9.7) on one fixture.
+
+    verdict     : one entry from verdicts.json (dict); only home/away
+                  are read, for the fixture label.
+    enrichment  : the matching entry from enrichment_v2.json (dict),
+                  or None.
+    Returns a list of eight records (V1..V8 order), one per flag —
+    fired or not, each naming the flag, the fixture, the two
+    disagreeing values and which source each came from. A check whose
+    defined input is absent records input_available=False and never
+    fires. This function never raises on a malformed packet: a
+    per-check failure is recorded as unavailable, never a crash.
+    It never mutates the verdict or the enrichment."""
+    fixture = "%s v %s" % ((verdict or {}).get("home"), (verdict or {}).get("away"))
+    ls = _ls_block(enrichment)
+    if ls is None:
+        out = []
+        for flag, _sev, ls_src, gismo_src, _trig in LIVESCORE_FLAG_DEFS:
+            out.append({
+                "flag": flag, "fixture": fixture,
+                "severity": _LIVESCORE_SEVERITY[flag], "fired": False,
+                "livescore_value": None, "gismo_value": None,
+                "livescore_source": ls_src, "gismo_source": gismo_src,
+                "detail": "livescore block absent from the packet — "
+                          "cross-check input unavailable",
+                "input_available": False,
+                "unavailable_reason": "livescore block absent from packet",
+            })
+        return out
+    out = []
+    for idx, check in enumerate(_LIVESCORE_CHECKS):
+        try:
+            out.append(check(fixture, ls, enrichment))
+        except Exception as exc:  # noqa: BLE001 — a broken check flags itself
+            flag, _sev, ls_src, gismo_src, _trig = LIVESCORE_FLAG_DEFS[idx]
+            out.append({
+                "flag": flag, "fixture": fixture,
+                "severity": _LIVESCORE_SEVERITY.get(flag, "info"), "fired": False,
+                "livescore_value": None, "gismo_value": None,
+                "livescore_source": ls_src, "gismo_source": gismo_src,
+                "detail": "cross-check errored (%s: %s) — recorded, not crashed"
+                          % (type(exc).__name__, exc),
+                "input_available": False,
+                "unavailable_reason": "check error: %s: %s" % (type(exc).__name__, exc),
+            })
+    return out
 
 
 def _enrichment_is_empty(verdict, enrichment):
@@ -2605,7 +3316,10 @@ def audit_pick(verdict, enrichment=None):
     enrichment  : the matching entry from enrichment_v2.json (dict),
                   or None if unavailable.
     Returns {"recomputed_prob", "delta_pts", "verdict", "flags",
-             "evidence", "stats"} (stats carries stats.news, Slice C).
+             "evidence", "stats", "livescore_flags"} (stats carries
+             stats.news, Slice C; livescore_flags carries the eight
+             V1-V8 cross-check records, audit §9.7 — flags only, never
+             a pick or price change).
     """
     flags = []
     notes = []
@@ -2638,6 +3352,20 @@ def audit_pick(verdict, enrichment=None):
         notes.append("RSS news supports recommendation (2+ fresh rows, "
                      "no conflict) — supporting context only")
 
+    # ---- livescore cross-checks V1-V8 (audit §9.7, flags only) -------
+    # Cross-check only, run before the fatal gates so the flags are
+    # recorded even on an early-return path. A fired V flag is
+    # INFORMATIONAL (in neither FATAL_FLAGS nor WEAKLY_FORCING): it
+    # can never change the audit verdict, the pick, or the price.
+    # The eight records ride on the result as `livescore_flags`.
+    livescore_flags = livescore_cross_checks(verdict, enrichment)
+    for _rec in livescore_flags:
+        if _rec["fired"]:
+            flags.append(_rec["flag"])
+            notes.append("livescore %s: %s"
+                         % (_rec["flag"], _rec["detail"]))
+
+
     # ---- fatal gates: identity / empty source -------------------------
     # Five Dec 2 fixtures carry 11111111-prefixed eventIds. Only three
     # are unsupported: the ones whose packet is empty (data score 0)
@@ -2657,14 +3385,14 @@ def audit_pick(verdict, enrichment=None):
                         "implied %.1f%%)."
                         % (fixture, event_id, data_score, raw,
                            implied or 0))
-            return _result(None, None, "NOT_SUPPORTED", flags, evidence, stats=stats)
+            return _result(None, None, "NOT_SUPPORTED", flags, evidence, stats=stats, livescore_flags=livescore_flags)
     if _enrichment_is_empty(verdict, enrichment):
         flags.append("EMPTY_PACKET")
         evidence = ("%s: enrichment packet is empty (no season table, no "
                     "form, no halves, no non-goal rates; data score 0); "
                     "the cited model xG has no verifiable inputs."
                     % fixture)
-        return _result(None, None, "NOT_SUPPORTED", flags, evidence, stats=stats)
+        return _result(None, None, "NOT_SUPPORTED", flags, evidence, stats=stats, livescore_flags=livescore_flags)
 
     # ---- resolve lambdas ----------------------------------------------
     lam_h, lam_a, lam_total, lam_source, lam_flags = resolve_lambdas(verdict)
@@ -2699,12 +3427,12 @@ def audit_pick(verdict, enrichment=None):
     if any(f in FATAL_FLAGS for f in flags):
         delta = abs(prob - raw) if prob is not None else None
         evidence = "%s; %s" % (basis, _flags_sentence(flags))
-        return _result(prob, delta, "NOT_SUPPORTED", flags, evidence, stats=stats)
+        return _result(prob, delta, "NOT_SUPPORTED", flags, evidence, stats=stats, livescore_flags=livescore_flags)
     if prob is None:
         evidence = ("%s: %s; no computable basis in the record -- "
                     "claimed raw %.1f%% cannot be checked."
                     % (fixture, basis, raw))
-        return _result(None, None, "UNVERIFIABLE", flags, evidence, stats=stats)
+        return _result(None, None, "UNVERIFIABLE", flags, evidence, stats=stats, livescore_flags=livescore_flags)
     delta = abs(prob - raw)
 
     # ---- arithmetic + rule checks --------------------------------------
@@ -2786,7 +3514,7 @@ def audit_pick(verdict, enrichment=None):
     if flags:
         evidence_bits.append("flags: %s" % ", ".join(sorted(set(flags))))
     evidence = ". ".join(evidence_bits) + "."
-    return _result(prob, delta, audit_verdict, flags, evidence, stats=stats)
+    return _result(prob, delta, audit_verdict, flags, evidence, stats=stats, livescore_flags=livescore_flags)
 
 
 def _recompute(verdict, enrichment, family, lam_h, lam_a, lam_total):
@@ -2842,7 +3570,8 @@ def _flags_sentence(flags):
     return "flags: %s." % ", ".join(sorted(set(flags)))
 
 
-def _result(prob, delta, verdict, flags, evidence, stats=None):
+def _result(prob, delta, verdict, flags, evidence, stats=None,
+            livescore_flags=None):
     out = {
         "recomputed_prob": (round(prob, 1) if prob is not None else None),
         "delta_pts": (round(delta, 1) if delta is not None else None),
@@ -2852,6 +3581,11 @@ def _result(prob, delta, verdict, flags, evidence, stats=None):
     }
     if stats is not None:
         out["stats"] = stats
+    if livescore_flags is not None:
+        # V1-V8 cross-check records (audit §9.7): one record per flag,
+        # fired or not, each naming the two disagreeing values and
+        # which source each came from. Informational only.
+        out["livescore_flags"] = livescore_flags
     return out
 
 
