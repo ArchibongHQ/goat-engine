@@ -35,7 +35,7 @@ from ladder import (  # noqa: E402
     legacy_b1_method_for, naive_ladder_fair, parse_over_under_label,
 )
 
-# Real 1 Dec 2026 SportyBet Nigeria prices, Holstein Kiel v Cologne,
+# Real 1 Dec 2026 Bookie Nigeria prices, Holstein Kiel v Cologne,
 # Corners - Over/Under (events.json, sr:match:76314458).
 KIEL_CORNERS = [
     {"line": 8.5, "over_odds": 1.37, "under_odds": 2.85},
@@ -245,7 +245,7 @@ class TestLadderPricing(unittest.TestCase):
         self.assertAlmostEqual(row["p_fair_over"], 0.471, delta=0.02)
 
     def test_gap_in_lines_does_not_refuse_anchored_path(self):
-        # Deviation D-E5-1: SportyBet bookings ladders skip lines
+        # Deviation D-E5-1: Bookie bookings ladders skip lines
         # (Over 1.5/2.5/3.5/5.5). The anchored path must still price.
         g = {"event_id": "sr:match:x", "market_id": "139",
              "market_name": "Bookings - Over/Under",

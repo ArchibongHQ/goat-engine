@@ -97,7 +97,7 @@ class TestHistoryParserRealShape(unittest.TestCase):
             _dump_bytes(doc), HUDA_KO)
         self.assertEqual(stream["odds"], HUDA_CLOSE)
         # Huda's trueStartTime (08:28:59Z) is BEFORE the scheduled
-        # 08:30:00Z start — the SportyBet kickoff cut still gives the
+        # 08:30:00Z start — the Bookie kickoff cut still gives the
         # 08:29:51 close, not an earlier one.
         self.assertEqual(stream["created_at"]["Home"],
                          "2026-12-01T08:29:51.583Z")
@@ -305,7 +305,7 @@ class TestFixtureMatcher(unittest.TestCase):
         self.assertIsNone(fid)
 
     def test_apostrophe_in_name_matches(self):
-        # "Ta'zim" (OddsPapi) vs "Tazim" (SportyBet): the apostrophe is
+        # "Ta'zim" (OddsPapi) vs "Tazim" (Bookie): the apostrophe is
         # removed, not spaced, or "ta zim" never matches "tazim".
         fid, info = real.match_fixture(
             self.doc, "Johor Darul Tazim FC", "Daejeon Citizen FC",
@@ -315,7 +315,7 @@ class TestFixtureMatcher(unittest.TestCase):
                          "AFC Champions League Elite")
 
     def test_token_subset_ignores_year_in_name(self):
-        # "CFR Cluj" (SportyBet) vs "FC CFR 1907 Cluj" (OddsPapi): the
+        # "CFR Cluj" (Bookie) vs "FC CFR 1907 Cluj" (OddsPapi): the
         # year 1907 is not part of the name; token-subset matching
         # ignores extra tokens.
         fid, _ = real.match_fixture(

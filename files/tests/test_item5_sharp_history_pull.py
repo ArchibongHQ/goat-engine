@@ -9,10 +9,10 @@ no key is in this environment and no live call is ever made. Covers:
   * discovery uses the 3-day from/to window and matches by team names +
     kickoff date; unmatched fixtures are counted, never invented;
   * the history close is the last market-101 point STRICTLY before the
-    SportyBet kickoff (in-play points dropped);
+    Bookie kickoff (in-play points dropped);
   * history calls are paced at 1 per 5s;
   * a failed discovery yields empty closes + a loud stats reason, not a
-    crash (the sharp tier is an enhancement; SportyBet close is default).
+    crash (the sharp tier is an enhancement; Bookie close is default).
 """
 
 import io

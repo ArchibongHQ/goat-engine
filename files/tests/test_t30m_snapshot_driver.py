@@ -759,7 +759,7 @@ class ResolveTest(unittest.TestCase):
                             book_1x2(home=2.60))
         prices_path = os.path.join(self.run_dir, "closing_prices.json")
         with open(prices_path, "w") as f:
-            json.dump({"date": "2026-12-02", "source": "sportybet:close",
+            json.dump({"date": "2026-12-02", "source": "bookie:close",
                        "prices": {EID: [{
                            "market": "1X2", "market_id": "1", "specifier": "",
                            "outcome": "Home", "odds": 2.40,
@@ -774,7 +774,7 @@ class ResolveTest(unittest.TestCase):
     def test_resolve_closing_prices_entry_alone(self):
         prices_path = os.path.join(self.run_dir, "closing_prices.json")
         with open(prices_path, "w") as f:
-            json.dump({"date": "2026-12-02", "source": "sportybet:close",
+            json.dump({"date": "2026-12-02", "source": "bookie:close",
                        "prices": {EID: [{
                            "market": "1X2", "market_id": "1", "specifier": "",
                            "outcome": "Home", "odds": 2.55,

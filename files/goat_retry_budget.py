@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Single documented 19411 retry budget for the G.O.A.T. pipeline (F-robustness, 3a).
 
-PROBLEM (5 Dec 2026): every SportyBet fetch path hardcoded its own retry
+PROBLEM (5 Dec 2026): every Bookie fetch path hardcoded its own retry
 numbers, so the same rate-limit (bizCode 19411 inside an HTTP 200 body) was
 handled five different ways and two paths handled it not at all:
 
@@ -59,7 +59,7 @@ CLOSING_MAX_ATTEMPTS = 3
 # this, however many fixtures are due.
 CLOSING_SWEEP_BUDGET_S = 240.0
 CLOSING_SWEEP_WINDOW_S = 300.0
-# Stage-1 / booker pacing between SportyBet event calls (F-206 + F-198).
+# Stage-1 / booker pacing between Bookie event calls (F-206 + F-198).
 ACQUIRE_PACE_S = 2.0
 
 
@@ -74,7 +74,7 @@ def backoff_19411(attempt, base_s=BACKOFF_19411_BASE_S):
 
 
 def biz_code_of(doc):
-    """bizCode from a SportyBet response body, or None if absent/unparseable."""
+    """bizCode from a Bookie response body, or None if absent/unparseable."""
     if not isinstance(doc, dict):
         return None
     biz = doc.get("bizCode")
@@ -85,12 +85,12 @@ def biz_code_of(doc):
 
 
 def is_rate_limited(doc):
-    """True when the body is a SportyBet rate-limit rejection (bizCode 19411)."""
+    """True when the body is a Bookie rate-limit rejection (bizCode 19411)."""
     return biz_code_of(doc) == RATE_LIMIT_BIZCODE
 
 
 def is_good_response(doc, require_data=True):
-    """True only for a usable SportyBet success body.
+    """True only for a usable Bookie success body.
 
     bizCode must be 10000 (or absent, for legacy cache files without the
     key) AND, when require_data is True, `data` must be a dict. A 19411
@@ -168,7 +168,7 @@ PROFILES = {
         "transport_backoff_s": (2.0, 8.0),
         "pace_s": 0.0, "per_call_timeout_s": 15,
         "timeout_retry_after_s": 8.0,
-        "source": "livescore_common.py fetch_sportybet_event",
+        "source": "livescore_common.py fetch_bookie_event",
         "notes": "Read-only re-check path. Effective 19411 ladder is (2, 8) "
                  "(3rd rung unreachable: 3 attempts = 2 sleeps). Same short "
                  "ladder as closing_sweep, for the same reason: a re-check "

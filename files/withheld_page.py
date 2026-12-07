@@ -82,7 +82,7 @@ def failing_items(items):
 # The WITHHELD page must never carry one — ORACLE's retired page leaked
 # 12 unchecked codes on 2026-11-22 (correction C2, 1 Dec 2026).
 # A token only counts as code-like when it MIXES letters and digits:
-# every SportyBet code observed (Q0HCD3, WR5HNJ, RAZ7QE, NU4BPM, QV2EF0,
+# every Bookie code observed (Q0HCD3, WR5HNJ, RAZ7QE, NU4BPM, QV2EF0,
 # HQS04D, U2TF86, ...) does. Pure-letter words ("ORACLE" in the footer)
 # and pure-digit fragments (the microseconds of the generated timestamp)
 # are not codes, and treating them as such would make the page

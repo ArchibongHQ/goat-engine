@@ -29,7 +29,7 @@ Strongest 5
 4. Maruyasu Okazaki v Yokogawa Musashino FC — Double Chance Draw or Away @1.57 (conf 79%)
 5. Okinawa SV v YSCC Yokohama — Double Chance Draw or Away @2.1 (conf 69%)
 
-Slip codes — SportyBet Nigeria (load via share code)
+Slip codes — Bookie Nigeria (load via share code)
 3 odds — PLA3ZT — 5 legs @2.40
 100 odds — QTA0ZU — 12 legs @91.58
 1000 odds — GR5XG7 — 19 legs @1,115.38
@@ -45,7 +45,7 @@ Notes
 - Lottery ticket booked short 25/32: 6 legs had kicked off, and Musanze v Mukura Over 1.5 is no longer offered.
 - Halves 10 booked short 8/10: Portimonense had kicked off; Marek Dupnica's page would not load.
 - Corners 10 booked short 8/10: ADO Den Haag team-total corners is not offered; PSS Sleman's page would not load.
-- 1000 odds reached 1,115.38 and 20,000 odds 491.70: legs book at whatever live price SportyBet shows, so the named targets are not guaranteed.
+- 1000 odds reached 1,115.38 and 20,000 odds 491.70: legs book at whatever live price Bookie shows, so the named targets are not guaranteed.
 - Overnight is NKE3Y8, the early-pass slip (19 legs, 00:00-06:00 fixtures).
 - The 21 no-bets are all fixtures that had already kicked off.
 - SRL (simulated) fixtures are never analysed or booked.

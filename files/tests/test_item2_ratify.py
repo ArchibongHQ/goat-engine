@@ -310,7 +310,7 @@ class ChecklistMutationCase(unittest.TestCase):
                 "schema_version": 1, "run_date": "2026-12-02",
                 "month": "2026-12", "oddspapi_calls": 12,
                 "oddspapi_calls_month_to_date": 8,
-                "sportybet_calls": 183, "msport_calls": 180,
+                "bookie_calls": 183, "msport_calls": 180,
                 "updated_at_utc": "2026-12-02T04:31:00Z"})
             code, items, manifest = self._run_checklist(run_dir)
             self.assertEqual(items["rep-calib"]["status"], "N/A")
@@ -318,7 +318,7 @@ class ChecklistMutationCase(unittest.TestCase):
             self.assertEqual(od["status"], "ok")
             self.assertEqual(od["projected_month_total"], 20)
             self.assertEqual(od["remaining_after_run"], 230)
-            self.assertEqual(manifest["cost"]["sportybet_calls"], 183)
+            self.assertEqual(manifest["cost"]["bookie_calls"], 183)
 
     def test_corrupt_cost_json_warns_and_continues(self):
         """MUTATION: a corrupt cost.json must WARN on rep-calib, report

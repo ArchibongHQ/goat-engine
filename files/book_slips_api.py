@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Book slips on SportyBet Nigeria via the API (E3 share codes) — API booker.
+"""Book slips on Bookie Nigeria via the API (E3 share codes) — API booker.
 
 Replaces book_main_slips.py (which sat on 19411 rate limits for 44 min
 with zero codes on 6 Dec 2026) and the live-browser booking fallback
@@ -76,7 +76,7 @@ Usage:
     python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-06 --verify-codes
     python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-07 --book --force
 
-Transport: SportyBet API reads go via curl with retries (urllib
+Transport: Bookie API reads go via curl with retries (urllib
 truncates/drops responses on this egress path). A bizCode 19411 body
 is a rate-limit rejection, not a dead fixture — retried with backoff
 (F-206 ladder). E2 binds are paced (2.0s between event fetches).
@@ -95,7 +95,7 @@ from zoneinfo import ZoneInfo
 
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 # Non-negotiable headers (runbook §2): without the full Chrome UA +
-# Accept + Origin + Referer, SportyBet answers 403.
+# Accept + Origin + Referer, Bookie answers 403.
 HEADERS = {
     "User-Agent": UA_STR,
     "Accept": "application/json",
@@ -114,7 +114,7 @@ PACE = 2.0            # seconds between E2 event fetches (F-198)
 LISTING_PACE = 2.0    # seconds between listing pages — 0.5s triggered
                       # bizCode 19411 rate limits on pages 2+ (6 Dec 2026);
                       # 2.0s is clean (verified live: pages 1-3 all 10000)
-MAX_LEGS_PER_SLIP = 50  # SportyBet site cap; split above this at booking
+MAX_LEGS_PER_SLIP = 50  # Bookie site cap; split above this at booking
 NEVER_REBOOK = {"Overnight"}  # early-pass slip names (display names)
 
 # --- Dice matching (runbook §5, step 2; code on runbook p.4) ---
@@ -802,7 +802,7 @@ def _leg_key(leg):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Book slips on SportyBet Nigeria via the API "
+        description="Book slips on Bookie Nigeria via the API "
                     "(E3 share codes). Codes only — never log in, "
                     "never stake money.")
     ap.add_argument("--run-dir", default=None,

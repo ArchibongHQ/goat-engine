@@ -489,7 +489,7 @@ def negative_ev_label(ev):
 
 # ── D2 de-vig fix (Phase 1, 3 Dec 2026, Peter-approved) ─────────────
 # LIVE de-vig: the POWER method. SHADOW trial: OO-EPC (Goto et al. 2026,
-# arXiv:2604.17194), running alongside, NEVER deciding. SportyBet margin
+# arXiv:2604.17194), running alongside, NEVER deciding. Bookie margin
 # is MEASURED daily per market/league (``measure_margins``) — never
 # hard-coded: no margin constant exists anywhere in this module.
 #
@@ -657,7 +657,7 @@ def oo_epc_shadow(odds):
 
 
 def measure_margins(rows):
-    """Daily SportyBet margin measurement, per (league, market family).
+    """Daily Bookie margin measurement, per (league, market family).
 
     ``rows``: dicts with "league", "family" (market family, e.g. "1x2")
     and "odds" (list of book odds for one book). Returns

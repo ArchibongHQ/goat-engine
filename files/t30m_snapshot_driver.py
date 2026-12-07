@@ -9,7 +9,7 @@ files and the closing_prices.json writer exist only on paper.
 WHAT THIS DOES, once per 5-min tick (same cadence as the sweep):
   - Selects fixtures whose kickoff is 25-35 min away (the T-25..35
     window; ORACLE worker-sweep shape, "T-30m" is the label).
-  - Fetches each due event ONCE via the SportyBet factsCenter/event
+  - Fetches each due event ONCE via the Bookie factsCenter/event
     endpoint with curl, up to 5 attempts and growing backoff
     (1s, 2s, 4s, 8s) -- the pipeline transport rule. The stdlib URL
     opener is never used anywhere in this module.
@@ -70,7 +70,7 @@ WHY A SECOND CAPTURE BESIDES THE 20-MIN SWEEP: redundancy. The sweep
 misses a fixture when its verdicts are not yet written at T-20, when a
 tick's fetch fails, or when the cron itself is down; the T-30 snapshot
 is a second, earlier capture in a different window, so a close exists
-even then. Either capture is a valid SportyBet own close (both strictly
+even then. Either capture is a valid Bookie own close (both strictly
 pre-kickoff); scoring.py prefers closing_prices.json, then the jsonl.
 A future unification could take the latest pre-kickoff price across
 both artifacts -- not needed for correctness of either.
@@ -538,8 +538,8 @@ def pick_entries(event_id, picks, book, now, ko):
             "odds": odds,
             "retrieved_at": seen_at,
             "kickoff_utc": _iso(eff_ko),
-            "source": "sportybet:close",
-            "reference": "sportybet_close",
+            "source": "bookie:close",
+            "reference": "bookie_close",
             "usable": usable,
             "usable_why": why,
             "snapshot_window": SNAPSHOT_WINDOW_LABEL,
@@ -772,7 +772,7 @@ def resolve_closing(run_dir, event_id, market_id=None, specifier=None,
             best_seen = seen
             best = {"odds": odds, "retrieved_at": _iso(seen),
                     "kickoff_utc": _iso(ko), "usable": usable,
-                    "usable_why": why, "source": "sportybet:close"}
+                    "usable_why": why, "source": "bookie:close"}
 
     for path in _snapshot_files(run_dir):
         try:
@@ -822,7 +822,7 @@ def _write_prices_doc(prices_path, run_dir, prices):
     prices_tmp = prices_path + f".tmp-{os.getpid()}-{uuid.uuid4().hex}"
     with open(prices_tmp, "w") as f:
         date = os.path.basename(os.path.normpath(run_dir))
-        json.dump({"date": date, "source": "sportybet:close",
+        json.dump({"date": date, "source": "bookie:close",
                    "prices": prices}, f, indent=1)
     os.replace(prices_tmp, prices_path)
 

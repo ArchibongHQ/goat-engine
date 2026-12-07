@@ -123,8 +123,8 @@ class TestManifestFromRealBoard(RealBoardMixin, unittest.TestCase):
                            run_date="2026-12-01")
         self.assertEqual(m["cost"]["oddspapi"]["status"], "not_available")
         self.assertIsNone(m["cost"]["oddspapi"]["calls_this_run"])
-        self.assertIsNone(m["cost"]["sportybet_calls"])
-        self.assertEqual(m["cost"]["sportybet_calls_status"],
+        self.assertIsNone(m["cost"]["bookie_calls"])
+        self.assertEqual(m["cost"]["bookie_calls_status"],
                          "not_available")
 
     def test_wat_timestamp_is_utc_plus_one(self):
@@ -184,7 +184,7 @@ class TestCostCap(unittest.TestCase):
         m = build_manifest("/tmp", [], {}, None,
                            cost={"oddspapi_calls": 12,
                                  "oddspapi_calls_month_to_date": 40,
-                                 "sportybet_calls": 183,
+                                 "bookie_calls": 183,
                                  "msport_calls": 180},
                            run_date="2026-12-02")
         od = m["cost"]["oddspapi"]
@@ -192,7 +192,7 @@ class TestCostCap(unittest.TestCase):
         self.assertEqual(od["remaining_after_run"], 198)
         self.assertTrue(od["within_cap"])
         self.assertEqual(od["status"], "ok")
-        self.assertEqual(m["cost"]["sportybet_calls"], 183)
+        self.assertEqual(m["cost"]["bookie_calls"], 183)
         self.assertEqual(m["cost"]["msport_calls"], 180)
 
     def test_missing_cost_figures_do_not_fail_the_cap_check(self):

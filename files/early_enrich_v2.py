@@ -866,7 +866,7 @@ def over_pct(ou, line, half="ft"):
 # ---------------------------------------------------------------- (c) sportList validation
 print("Fetching sportList ...", flush=True)
 sportlist = fetch_json("https://www.sportybet.com/api/ng/factsCenter/sportList?productId=3", timeout=25)
-sportlist_result = {"retrieved_at": RUN_TS, "source": "sportybet:sportList",
+sportlist_result = {"retrieved_at": RUN_TS, "source": "bookie:sportList",
                     "status": None, "football_event_size": None,
                     "tournaments_in_sportlist_not_in_sweep": [],
                     "sweep_leagues_not_in_sportlist": [],
@@ -1213,13 +1213,13 @@ for ev in events:
             pass
     msp = msport.get(ev["eventId"]) or {}
     mkt = {
-        "current_odds_1x2_sportybet": val(x12, "sportybet:event (Nigeria)",
+        "current_odds_1x2_bookie": val(x12, "bookie:event (Nigeria)",
                                          "Verified" if x12 else NPA,
                                          retrieved_at=(ev.get("odds") or {}).get("retrieved_at") or RUN_TS),
         "market_margin_vig_pct": val(round(margin * 100, 2) if margin is not None else None,
-                                     "computed from SportyBet 1X2 odds (sum 1/odds - 1)",
+                                     "computed from Bookie 1X2 odds (sum 1/odds - 1)",
                                      "Verified" if margin is not None else NPA),
-        "implied_probabilities_1x2_pct": val(implied, "computed from SportyBet 1X2 odds",
+        "implied_probabilities_1x2_pct": val(implied, "computed from Bookie 1X2 odds",
                                             "Verified" if implied else NPA),
         "msport_1x2_comparison": val(msp.get("msport_1x2") if msp else None, "msport match/detail",
                                     "Verified" if msp and msp.get("msport_1x2") else NPA,
@@ -1439,7 +1439,7 @@ coverage = {
         "suspensions": "No keyless source for this slate; API-Football has no key in the workspace (checked custom-connectors/ + run folder).",
         "npxg_psxg_big_chances_field_tilt_ppda_set_piece_xg_progressive": "No keyless source for this slate (Understat returns HTML not JSON; FBref no longer an xG source; FotMob team pages expose season xG/xGA only).",
         "xg_gaps": "FotMob covers 0% of the early fixtures (matches API returned HTTP 401 on 1 Dec 2026; cached team pages for Real Potosi and Deportivo Cali carry no xG table). No second keyless xG source exists for this slate; gaps are Not publicly available, never estimated.",
-        "opening_odds_clv_movement": "Only the current SportyBet snapshot was fetched in v1; no odds history was acquired, so opening/CLV/movement are 'Not publicly available'.",
+        "opening_odds_clv_movement": "Only the current Bookie snapshot was fetched in v1; no odds history was acquired, so opening/CLV/movement are 'Not publicly available'.",
         "pitch_surface_dimensions_travel": "No keyless source exposes these for this slate.",
         "tactical_style_passing_pressing": "No keyless source classifies style or exposes passing/pressing metrics for this slate.",
         "goal_timing_full_bands_non_target": "15-min bands exist only for the target fixtures (timeline calls scoped to non-goal-market fixtures per spec). All fixtures have the 1H/2H halves split from cached season fixtures.",

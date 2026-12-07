@@ -198,7 +198,7 @@ def _infer_family(market, outcome):
     if "3way" in m or "3 way" in m or "3-way" in m:
         return "handicap_3way"
     if "handicap" in m and "booking" not in m and "card" not in m:
-        # SportyBet's "Handicap" market carries BOTH families: 3-way
+        # Bookie's "Handicap" market carries BOTH families: 3-way
         # lines have (X:Y) outcomes ("Home (0:1)", "Draw (0:1)"),
         # Asian lines have (+N) outcomes ("Home (+1.5)") with an
         # hcp= specifier. The outcome — not the name — distinguishes

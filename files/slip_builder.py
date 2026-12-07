@@ -359,7 +359,7 @@ def load_config(path=None):
         if max_legs > site_max:
             raise SlipConfigError(
                 f"{path}: category {name!r} max_legs {max_legs} exceeds the "
-                f"SportyBet site cap of {site_max} legs")
+                f"Bookie site cap of {site_max} legs")
         build = cat.get("build") or {}
         kind = build.get("kind")
         if kind not in VALID_BUILD_KINDS:

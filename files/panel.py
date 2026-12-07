@@ -333,7 +333,7 @@ def discrimination_backtest(model_probs, market_probs, placebo_probs,
 # "more edge" — predictability rising means strong teams win more, which
 # the market already prices; if anything it means LESS edge is available.
 # (2) The paper covers 11 MAJOR leagues only — do not extrapolate the
-# trend to SportyBet's lower leagues. The trend is a regime-drift
+# trend to Bookie's lower leagues. The trend is a regime-drift
 # premise for the rolling re-fit (learning.rolling_windows), not a
 # selection input: it never changes a pick.
 
@@ -446,7 +446,7 @@ def predictability_trend(triple_rows, window_days=30, step_days=7,
             "winning more is already priced by the market; if anything "
             "it means LESS edge is available (Q12).",
             "Maimone & Yasseri cover 11 MAJOR leagues over 26 years — "
-            "do not extrapolate this trend to SportyBet's lower leagues.",
+            "do not extrapolate this trend to Bookie's lower leagues.",
             "This trend is a regime-drift premise for the rolling re-fit "
             "(D21); it never changes a pick.",
         ],

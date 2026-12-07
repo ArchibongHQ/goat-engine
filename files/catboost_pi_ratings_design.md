@@ -58,7 +58,7 @@ contract below is verified against real packets.
 
 ### 2.2 Hard exclusions (leakage / circularity)
 
-- **NO market odds as features.** Not SportyBet odds, not Pinnacle, not any
+- **NO market odds as features.** Not Bookie odds, not Pinnacle, not any
   price. Pitcan's error checklist (arXiv:2608.11505 §1): supplying odds to
   a classifier and then comparing its accuracy against the book is an
   evaluation error. The market is the **benchmark only**.

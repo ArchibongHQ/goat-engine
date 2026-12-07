@@ -79,7 +79,7 @@ USAGE
     # print what would settle, from two sources, with no writes at all
     python tools/settle_daily.py --date 2026-10-02 \
         --board .tmp/replay/2026-10-02/top39_final_2026-10-02.json \
-        --sidecar-results .tmp/fixtures/sportybet_2026-10-03.json \
+        --sidecar-results .tmp/fixtures/bookie_2026-10-03.json \
         --gismo-results .tmp/results/gismo_2026-10-02.json
 
     # write the report + append the ledger (explicit opt-in, named path only)

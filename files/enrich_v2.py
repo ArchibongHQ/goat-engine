@@ -439,7 +439,7 @@ def season_avg_fallback(unique_entry):
 
 def book_probabilities_from_event(ev):
     """Book's own per-outcome probability + lastOddsChangeTime from the
-    SportyBet event payload — ACCEPTED when present, never invented.
+    Bookie event payload — ACCEPTED when present, never invented.
     DEPENDENCY (Agent A, acquire fix 1): acquire.py:260-275 flattens each
     market to {id,name,desc,group,status,outcomes{desc:odds}} and drops the
     per-outcome `probability` and the market `lastOddsChangeTime`, so on the
@@ -483,7 +483,7 @@ def book_probabilities_from_event(ev):
     if not probs and last_change is None:
         return None
     return {"probabilities": probs or None, "last_odds_change_time": last_change,
-            "source": "sportybet:event per-outcome probability + lastOddsChangeTime"}
+            "source": "bookie:event per-outcome probability + lastOddsChangeTime"}
 
 
 class _Fix2LivescoreText(_Fix2HTMLParser):
@@ -1605,7 +1605,7 @@ def over_pct(ou, line, half="ft", scope="total"):
 # ---------------------------------------------------------------- (c) sportList validation
 print("Fetching sportList ...", flush=True)
 sportlist = fetch_json("https://www.sportybet.com/api/ng/factsCenter/sportList?productId=3", timeout=25)
-sportlist_result = {"retrieved_at": RUN_TS, "source": "sportybet:sportList",
+sportlist_result = {"retrieved_at": RUN_TS, "source": "bookie:sportList",
                     "status": None, "football_event_size": None,
                     "tournaments_in_sportlist_not_in_sweep": [],
                     "sweep_leagues_not_in_sportlist": [],
@@ -1818,7 +1818,7 @@ for ev in events:
     _ls_html = livescore_html_by_event.get(ev["eventId"])
     _ls = parse_livescore_html(_ls_html, ev["home"], ev["away"])
     rec["livescore"] = {
-        "source": "livescore.sportybet.com/en/match/{id} (Sportradar StatsHub, client sportybet2, SSR HTML)",
+        "source": "livescore.sportybet.com/en/match/{id} (Sportradar StatsHub, client bookie2, SSR HTML)",
         "retrieved_at": RUN_TS,
         "status": "Verified" if _ls_html and not _ls["missing"] else (
             "Not publicly available - livescore page fetch failed" if not _ls_html
@@ -2181,23 +2181,23 @@ for ev in events:
     # Until then they stay NPA with the reason — never invented.
     _book = book_probabilities_from_event(ev)
     mkt = {
-        "current_odds_1x2_sportybet": val(x12, "sportybet:event (Nigeria)",
+        "current_odds_1x2_bookie": val(x12, "bookie:event (Nigeria)",
                                          "Verified" if x12 else NPA,
                                          retrieved_at=(ev.get("odds") or {}).get("retrieved_at") or RUN_TS),
         "book_outcome_probabilities": val((_book or {}).get("probabilities") if _book else None,
-                                          "sportybet:event per-outcome probability (the book's own implied probability per outcome)",
+                                          "bookie:event per-outcome probability (the book's own implied probability per outcome)",
                                           "Verified" if _book and _book.get("probabilities") else NPA,
                                           note_text=None if (_book and _book.get("probabilities")) else
                                           "Not carried by acquire.py (flatten drops per-outcome probability; Agent A fix 1 dependency)"),
         "last_odds_change_time": val((_book or {}).get("last_odds_change_time") if _book else None,
-                                     "sportybet:event lastOddsChangeTime",
+                                     "bookie:event lastOddsChangeTime",
                                      "Verified" if _book and _book.get("last_odds_change_time") is not None else NPA,
                                      note_text=None if (_book and _book.get("last_odds_change_time") is not None) else
                                      "Not carried by acquire.py (flatten drops lastOddsChangeTime; Agent A fix 1 dependency)"),
         "market_margin_vig_pct": val(round(margin * 100, 2) if margin is not None else None,
-                                     "computed from SportyBet 1X2 odds (sum 1/odds - 1)",
+                                     "computed from Bookie 1X2 odds (sum 1/odds - 1)",
                                      "Verified" if margin is not None else NPA),
-        "implied_probabilities_1x2_pct": val(implied, "computed from SportyBet 1X2 odds",
+        "implied_probabilities_1x2_pct": val(implied, "computed from Bookie 1X2 odds",
                                             "Verified" if implied else NPA),
         "msport_1x2_comparison": val(msp.get("msport_1x2") if msp else None, "msport match/detail",
                                     "Verified" if msp and msp.get("msport_1x2") else NPA,
@@ -2563,7 +2563,7 @@ coverage = {
         "suspensions": "No keyless source for this slate; API-Football has no key in the workspace (checked custom-connectors/ + run folder).",
         "npxg_psxg_big_chances_field_tilt_ppda_set_piece_xg_progressive": "No keyless source for this slate (Understat returns HTML not JSON; FBref no longer an xG source; FotMob team pages expose season xG/xGA only).",
         "xg_gaps": "FotMob covers 26.7% of fixtures (v1). No second keyless xG source exists for the lower-league slate; gaps are 'Not publicly available', never estimated.",
-        "opening_odds_clv_movement": "Only the current SportyBet snapshot was fetched in v1; no odds history was acquired, so opening/CLV/movement are 'Not publicly available'.",
+        "opening_odds_clv_movement": "Only the current Bookie snapshot was fetched in v1; no odds history was acquired, so opening/CLV/movement are 'Not publicly available'.",
         "pitch_surface_dimensions_travel": "FIX2 (partially corrected): pitch DIMENSIONS (stadium.pitchsize) and travel distance (match.distance) are now distilled where the fetched match_info carries them. Pitch SURFACE type is still not in any payload.",
         "tactical_style_passing_pressing": "No keyless source classifies style or exposes passing/pressing metrics for this slate.",
         "goal_timing_full_bands_non_target": "FIX2: 15-min bands now come from two routes — timelines (target fixtures, >=1 played match) AND cached stats_season_goals bands (all fixtures in a season with bands, ~43%). All fixtures keep the 1H/2H halves split from cached season fixtures.",

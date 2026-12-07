@@ -412,7 +412,7 @@ def dry_run_plan(args):
     n_rechecks = (min(n_livescore_only, _cap)
                   if n_livescore_only is not None else _cap)
     plan["calls"].append({
-        "feed": "sportybet_event_recheck",
+        "feed": "bookie_event_recheck",
         "url": "https://www.sportybet.com/api/ng/factsCenter/event?eventId={sr:match:id}&productId=3",
         "count": n_rechecks,
         "cap": _cap,

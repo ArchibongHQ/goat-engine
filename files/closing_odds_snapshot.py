@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Odds-only T-30m re-snapshot for already-analysed SportyBet fixtures.
+"""Odds-only T-30m re-snapshot for already-analysed Bookie fixtures.
 
 Adapted from ORACLE `tools/closing_odds_snapshot.py` (verbatim copy in
-oracle_closing_odds_snapshot.py). G.O.A.T. adaptations: the SportyBet
+oracle_closing_odds_snapshot.py). G.O.A.T. adaptations: the Bookie
 factsCenter/event endpoint is read with curl (pipeline transport rule) and
 the odds are parsed from G.O.A.T.'s own events.json market shape
 (markets: [{id, name, desc, outcomes: {desc: odds}}]) instead of ORACLE's
@@ -204,7 +204,7 @@ def fetch_closing_odds(event_ids):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Fetch a T-30m odds-only closing snapshot for given SportyBet event IDs")
+        description="Fetch a T-30m odds-only closing snapshot for given Bookie event IDs")
     ap.add_argument("event_ids", nargs="+")
     args = ap.parse_args(argv)
     print(json.dumps(fetch_closing_odds(args.event_ids)))

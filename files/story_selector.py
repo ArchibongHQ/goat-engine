@@ -7,7 +7,7 @@ in ``goat_holistic_implementation_plan.md``.
 
 GOVERNING OBJECTIVE (approved by Peter 1 Dec 2026 ~19:39 WAT, Option 1,
 ACCURACY FIRST): produce, every morning, the most accurate possible assessment
-of every SportyBet Nigeria fixture and select, for each fixture, the market
+of every Bookie Nigeria fixture and select, for each fixture, the market
 MOST LIKELY TO WIN at honest odds. Success is measured first by hit rate
 against claimed confidence (calibration), second by closing-line value, with
 expected value as a ranking input, never a filter. The selector therefore
@@ -43,7 +43,7 @@ NON-NEGOTIABLES (plan SS6 rules 17-22, 25):
   * Every fixture gets a market (rule 21). No-bet only for kicked_off /
     buffer / no_markets / srl / data_void (max 2 data-void per board), each
     with a structured ``no_bet_reason_code``.
-  * SportyBet Nigeria only as fixture source; SRL never; identity is the
+  * Bookie Nigeria only as fixture source; SRL never; identity is the
     Sportradar eventId (``sr:match:<digits>``) only.
   * 40-leg ceiling per slip (a ceiling, never a quota).
   * One selection per fixture.
@@ -258,7 +258,7 @@ COUNT_VARIANCE_RATIO = {
 # COUNT_MODEL = "nb" is the live first step; "geo_poisson" is implemented
 # and selectable for the scored-corners comparison. The paper's
 # parameters are NEVER imported as fitted values (HKJC odds/leagues !=
-# SportyBet Nigeria leagues): CORNERS_VR_START is a starting value only,
+# Bookie Nigeria leagues): CORNERS_VR_START is a starting value only,
 # re-fit per league on G.O.A.T.'s own data via fit_variance_ratio().
 # The paper's betting simulation ($5,707 profit / Sharpe 2.762 under its
 # own staking) is NOT imported. P6 (game-state adjustment) is built in
@@ -372,7 +372,7 @@ E5_DEVIG_HOOK_DOC = "devig_hook(odds, market_kind) -> list[float] | None (non-la
 # where it loses REVERTS to the legacy mapping via
 # set_family_devig_method(). Until that validation runs (first scored
 # morning: 3 Dec 2026), the OO-EPC default is APPROVED-BUT-UNVALIDATED
-# on SportyBet Nigeria prices -- recorded honestly here and in the
+# on Bookie Nigeria prices -- recorded honestly here and in the
 # integration note, not presented as validated.
 DEVIG_METHOD_DEFAULT = "oo_epc"
 FAMILY_DEVIG_OVERRIDE = {}
@@ -571,7 +571,7 @@ def devig_market(odds, market_kind="two_way", devig_hook=None, method=None,
     The legacy ORACLE mapping (proportional two-way / Shin three-way /
     power many-way) is available as ``method="legacy"`` and via
     legacy_devig_market(). FL-GLM (one fitted parameter) waits for the
-    30-day gate and a per-family fit on SportyBet NG data -- never
+    30-day gate and a per-family fit on Bookie NG data -- never
     imported with an assumed sign (Cardozo & Rivero-Wildemauwe 2026,
     arXiv:2609.12878: favourite-longshot bias is weak-to-absent in
     sports and sign-unstable).
@@ -624,7 +624,7 @@ def devig_oo_epc(odds):
     / validate_devig_default) can revert a family to the legacy mapping
     if OO-EPC loses on scored G.O.A.T. fixtures -- see E5 findings entry
     F-E5-1. Until that validation runs, the default is
-    approved-but-unvalidated on SportyBet Nigeria prices.
+    approved-but-unvalidated on Bookie Nigeria prices.
     """
     e5 = _load_e5_devig()
     if e5 is not None:
@@ -730,7 +730,7 @@ def price_ladders_for_event(event):
     When E5 is not importable, returns ({}, {}, []) and the leg builders
     fall back to per-line two-way de-vig with the Over-only refusal
     (never 0.5). Group sizes outside 2-20 lines are logged on the
-    returned dict (interface SS9: assert sane sizes). Real SportyBet
+    returned dict (interface SS9: assert sane sizes). Real Bookie
     boards carry 11-line Over/Under ladders; the old 2-8 cap refused
     them (Holstein Kiel, 1 Dec) -- the cap is a sanity bound only."""
     markets = (event.get("odds") or {}).get("markets") or []
@@ -925,7 +925,7 @@ def implied_prob(odds):
 # ---------------------------------------------------------------- features
 # ORACLE ``tools/hfpts_cs_model.py::stats_lambdas`` + ``blended`` +
 # ``shrunk_rate`` + ``rest_factor`` + ``count_lambda`` (design step 2).
-# ADAPTATION: the feature row comes from the G.O.A.T. packet (SportyBet NG
+# ADAPTATION: the feature row comes from the G.O.A.T. packet (Bookie NG
 # inventory + gismo + football-data row + FotMob xG + last-5
 # match_statistics), not ORACLE's football_data_features.py row. And where
 # ORACLE returns None -> NO BET when any of the four rates is missing, the
@@ -2141,7 +2141,7 @@ def count_distribution(mu_home, mu_away, family, cap=40, model=None,
 
 
 def market_implied_corners(idx):
-    """Cross-market odds input for the corners story (P2: feed SportyBet
+    """Cross-market odds input for the corners story (P2: feed Bookie
     corner prices the way the paper feeds cross-market odds).
 
     The market-implied total corners: the offered corner Over/Under line
@@ -2718,7 +2718,7 @@ def arbitrate(story_score_map, best_delta_by_story):
 
 
 # ---------------------------------------------------------------- inventory
-# The live SportyBet NG inventory is matched on the market NAME field
+# The live Bookie NG inventory is matched on the market NAME field
 # (rule 25 -- never desc). Lines live in the outcome labels
 # ("Over 2.5", "Home (0:1)"). A market with status != 0 is not offered.
 def _parse_line_from_label(label):
@@ -2950,7 +2950,7 @@ def price_implied_total(idx, grid):
 
 # ---------------------------------------------------------------- pool pricing
 # ORACLE ``tools/hfpts_pool_v6.py::price_event_v6`` (design step 1), adapted:
-# against the SportyBet NG allMarkets inventory, not ORACLE's registry.
+# against the Bookie NG allMarkets inventory, not ORACLE's registry.
 # Evidence is a FLAG, not a filter (C6): record evidence_ok and the source
 # count; a thin-evidence leg scores low on the Data component (rule 22)
 # instead of being dropped.
@@ -4597,7 +4597,7 @@ def resolve_story_mode(config=None, config_path=None, env=None):
 # specifier shape as engine verdicts, so the two picks are directly
 # comparable (agree = same market + same outcome). Story legs carry their
 # own internal market names ("H2 Over 0.5", "Team Over", "Total Corners");
-# the map below normalises them to the engine's SportyBet market names,
+# the map below normalises them to the engine's Bookie market names,
 # attested on the 2 Dec board (verdicts.json). A story market with no
 # engine equivalent on the board keeps its own name (BTTS, Total Shots,
 # team shots) -- it can never falsely agree with an engine pick.
@@ -4615,7 +4615,7 @@ def resolve_story_mode(config=None, config_path=None, env=None):
 ENGINE_MARKET_FOR_STORY = {
     "Over/Under": "Over/Under",
     # FIX (review F5, 5 Dec 2026): the story's "BTTS" maps to the
-    # engine's "GG/NG" (SportyBet's market name) — the old "BTTS" ->
+    # engine's "GG/NG" (Bookie's market name) — the old "BTTS" ->
     # "BTTS" mapping could never match an engine candidate in batches
     # 5/6, so 13 BTTS story picks on the re-run board applied 0 times.
     "BTTS": "GG/NG",
@@ -4637,7 +4637,7 @@ ENGINE_MARKET_FOR_STORY = {
 }
 
 # Amendment A3 (5 Dec 2026): the Excluded Number of Goals family
-# (canonical key excluded_number_of_goals; SportyBet book names
+# (canonical key excluded_number_of_goals; Bookie book names
 # "Excluded Goals", "Excluded Goals - Home", "Excluded Goals - Away",
 # "Excluded Goals - 1st Half") has NO story arm in Stage 1 — the Goal
 # Bounds story covers goals-count reasoning. An engine pick from that
@@ -4748,7 +4748,7 @@ def outcome_for_leg(leg):
 # read from the same inventory the engine uses — never a computed,
 # modelled or carried-forward price.
 _BOOK_ODDS_BOOK_NAME = {
-    # Story market name -> SportyBet book market name (they differ here).
+    # Story market name -> Bookie book market name (they differ here).
     # A name may map to several book spellings (BTTS is offered as both
     # "BTTS" and "Both Teams To Score"); book_odds_for_leg tries each.
     # FIX (review F5, 5 Dec 2026): ENGINE_MARKET_FOR_STORY now maps the
@@ -4787,7 +4787,7 @@ def book_odds_for_leg(event, leg):
                   else [book_name])
     source_market = leg.get("source_market")
     # AH book labels come in two spellings: "Home (-0.5)" (real
-    # SportyBet) and "Home -0.5" (older packets). Try both.
+    # Bookie) and "Home -0.5" (older packets). Try both.
     outcome_labels = [outcome]
     if leg.get("outcome_label"):
         outcome_labels.append(leg["outcome_label"])

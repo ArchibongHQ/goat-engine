@@ -31,7 +31,7 @@ Rules, all deliberate:
   * Every non-empty code in codes.json must appear verbatim in the
     output; the build fails if one is lost.
 
-Stdlib only. No network, no token, no bets. SportyBet Nigeria codes
+Stdlib only. No network, no token, no bets. Bookie Nigeria codes
 only — the file carries share codes, it never stakes money.
 """
 import argparse
@@ -224,7 +224,7 @@ def build(run_dir, date):
                         v.get("market", "?"), v.get("outcome", ""),
                         fmt_odds(v.get("odds")), v.get("confidence", "?")))
     lines.append("")
-    lines.append("Slip codes — SportyBet Nigeria (load via share code)")
+    lines.append("Slip codes — Bookie Nigeria (load via share code)")
 
     lottery_names = []
     # Category order (defect 1 fix, re-point 4 Dec 2026): the run

@@ -7,13 +7,13 @@ ORACLE import item 4 (harness half) — built 1 Dec 2026, staging in
 Two replay modes, kept strictly separate because they answer different
 questions with different data:
 
-(a) SportyBet-snapshot replay (``replay_snapshot``).
+(a) Bookie-snapshot replay (``replay_snapshot``).
     Replays the combined-score ranking and slip rules over one run
     folder's raw snapshot (events.json + a verdicts file) and, when a
     results file exists, scores the outcome (hit rate, ROI overall and
     by odds band / market family). This is the ONLY replay that can ever
     speak about G.O.A.T.'s own prices, because it replays G.O.A.T.'s own
-    SportyBet snapshot.
+    Bookie snapshot.
 
     ARCHIVE LIMIT, stated plainly: the snapshot archive is ONE day deep
     today (2026-12-01 is the only date folder; there are no results
@@ -31,7 +31,7 @@ questions with different data:
     de-vig comparison (Avg closing vs B365 closing).
 
     LABELLED "method validation only" IN EVERY OUTPUT. The football-data
-    corpus carries NO SportyBet odds — only Avg/Max/Betfair consensus
+    corpus carries NO Bookie odds — only Avg/Max/Betfair consensus
     closing odds — and covered only 26/180 fixtures on 1 Dec. It
     validates the ESTIMATION METHOD and calibrates the gate; it NEVER
     validates G.O.A.T.'s actual prices. Any output that mixed the two
@@ -260,14 +260,14 @@ def football_data_method_validation(fd_dir, seasons=("2122", "2223", "2324",
     actual win rate) and the de-vig comparison (fixture ROI at Avg
     closing vs B365 closing).
 
-    METHOD VALIDATION ONLY: the football-data corpus carries NO SportyBet
+    METHOD VALIDATION ONLY: the football-data corpus carries NO Bookie
     odds — only Avg/Max/Betfair consensus closing odds — and covered
     only 26/180 fixtures on 1 Dec. This validates the estimation method
     and calibrates the gate. It NEVER validates G.O.A.T.'s actual
     prices. That sentence is stamped on every output of this function.
     """
     label = ("METHOD VALIDATION ONLY — football-data odds are Avg/Max/"
-             "Betfair consensus closing odds, NOT SportyBet prices. "
+             "Betfair consensus closing odds, NOT Bookie prices. "
              "This corpus validates the estimation method and calibrates "
              "the gate; it NEVER validates G.O.A.T.'s actual prices.")
     backtest_path = os.path.join(fd_dir, "backtest.py")
@@ -314,7 +314,7 @@ def football_data_method_validation(fd_dir, seasons=("2122", "2223", "2324",
             "note": ("Avg closing is the primary price, B365 closing the "
                      "secondary; no Pinnacle anywhere in this corpus, per "
                      "the approved spec. Both are consensus closes, not "
-                     "SportyBet prices."),
+                     "Bookie prices."),
         },
         "calibration_bands": bands,
         "calibration": s.get("calibration", {}),

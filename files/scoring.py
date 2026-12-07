@@ -361,26 +361,26 @@ def load_closing_rows(run_dir, date):
 
 
 def closing_entry_for_pick(pick, closing_prices, closing_rows):
-    """Closing entry for one pick. Precedence: SportyBet re-read
+    """Closing entry for one pick. Precedence: Bookie re-read
     (closing_prices.json) first, then the closing-capture jsonl, then
     (in score_board) the football-data consensus. Returns (entry, kind)
-    where kind is 'sportybet_close' or None."""
+    where kind is 'bookie_close' or None."""
     entry = clv_mod.match_closing_price(closing_prices, pick)
     if entry is not None:
         entry = dict(entry)
-        entry.setdefault("reference", "sportybet_close")
+        entry.setdefault("reference", "bookie_close")
         entry.setdefault("usable", True)
-        return entry, "sportybet_close"
+        return entry, "bookie_close"
     row = co_mod.latest_closing(closing_rows, pick.get("eventId"),
                                 market_id=pick.get("market_id"),
                                 specifier=pick.get("specifier"),
                                 outcome=pick.get("outcome"))
     if row is not None:
-        return {"odds": row["odds_closing"], "reference": "sportybet_close",
-                "source": "sportybet:close",
+        return {"odds": row["odds_closing"], "reference": "bookie_close",
+                "source": "bookie:close",
                 "retrieved_at": row.get("seen_at"),
                 "usable": bool(row.get("usable", True)),
-                "usable_why": row.get("usable_why")}, "sportybet_close"
+                "usable_why": row.get("usable_why")}, "bookie_close"
     return None, None
 
 
@@ -391,10 +391,10 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
     CLV is computed BEFORE the result is consulted (ORACLE settle_leg):
     a postponed fixture still yields CLV.
     fd: optional tuple (fd_index, fd_meta, fd_blocks, date_iso) from
-    clv.load_fd_* -- tried only when no SportyBet closing price matches.
+    clv.load_fd_* -- tried only when no Bookie closing price matches.
     sharp_config: load_sharp_config() output ({} = tier inert). When
     active, each 1X2 pick also gets a separate `sharp_clv` row (Pinnacle
-    -- never replacing the SportyBet-own CLV). sharp_history: an optional
+    -- never replacing the Bookie-own CLV). sharp_history: an optional
     dict {eventId: sharp_close} from the OddsPapi HISTORY pull after
     settlement (priority 2, primary sharp path); live sampling via
     sharp_config is priority 3. sharp_fetch is the injectable HTTP

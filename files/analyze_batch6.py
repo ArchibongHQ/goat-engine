@@ -354,7 +354,7 @@ def find_markets(p, name, desc_pred=None):
 
 def _is_live(odds):
     """Dead-odds guard (5 Dec 2026): a price is live only when it is a
-    number > 1.0. SportyBet emits 0.0 (suspended/placeholder) and 1.0
+    number > 1.0. Bookie emits 0.0 (suspended/placeholder) and 1.0
     lines; neither is a price and neither may enter a de-vig or a
     candidate. None is dead too."""
     return odds is not None and odds > 1.0
@@ -384,16 +384,20 @@ def _gb_range_keys(outcome):
 def _gb_imp(outcomes, outcome):
     """Goal Bounds range implied prob via the exact-total partition
     (v4 / adjudication defect 2): ranges overlap, so de-vigging over
-    the market's own odds double-counts the margin. Falls back to raw
-    1/odds only when the exact partition is not offered."""
-    exact_keys = ("0", "1", "2", "3", "4", "5+")
-    # Dead-odds guard (5 Dec 2026): a dead exact-total leg (odds
-    # <= 1.0) breaks the partition — fall back to raw 1/odds exactly
-    # like the missing-key case, never de-vig over a dead price.
-    if all(k in outcomes and _is_live(outcomes[k]) for k in exact_keys):
-        return gs.margin_removed_goal_bounds(
-            {k: outcomes[k] for k in exact_keys},
-            {outcome: _gb_range_keys(outcome)})[outcome]
+    the market's own odds double-counts the margin. FIX 1 (6 Dec 2026):
+    the partition is read off the market itself (gs.book_range_prob),
+    so team markets ('Goal Bounds - Home' / '- Away', partition
+    0,1,2,3+) de-vig over their own partition instead of falling back
+    to raw 1/odds as the old match-only 6-key check made them do —
+    otherwise the model prob (de-vigged) and the implied
+    (margin-loaded) would disagree by the full book margin on every
+    team range. Falls back to raw 1/odds only when no complete
+    partition is offered. A dead exact-total leg breaks the partition
+    (the helper returns None) — fall back exactly like the missing-key
+    case, never de-vig over a dead price."""
+    val = gs.book_range_prob(outcomes, outcome)
+    if val is not None:
+        return val
     return 1.0 / outcomes[outcome]
 
 def invert_over(p_target, line):
@@ -862,29 +866,28 @@ for eid in ORDER:
     # Excluded Number of Goals — Amendment A3 (5 Dec 2026): the 17th
     # family, one canonical key for all four variants. Live market
     # name is "Excluded Goals" (alias "Excluded Number of Goals").
-    # Priced from the scoreline matrix the model already has:
-    #   match total  = 1 - P(total goals = N)
-    #   Home / Away  = 1 - P(team goals = N), team's marginal
-    #   First Half   = 1 - P(1H total goals = N), half lambdas l1
-    # A "5+"/"3+" outcome excludes N or more: P(win) = P(goals < N).
-    # Fail-closed per variant: a variant whose market is absent is
-    # simply not a candidate — never invented.
-    def _p_exact_total(n, lh_, la_):
-        return sum(pois(lh_, h) * pois(la_, n - h) for h in range(n + 1))
-    def _p_win_excl(key, lh_, la_):
-        if key.endswith("+"):
-            n = int(key[:-1])
-            return sum(_p_exact_total(k, lh_, la_) for k in range(n))
-        return 1.0 - _p_exact_total(int(key), lh_, la_)
-    def _p_win_excl_team(key, lam_):
-        if key.endswith("+"):
-            n = int(key[:-1])
-            return sum(pois(lam_, k) for k in range(n))
-        return 1.0 - pois(lam_, int(key))
-    for _nm, _lh, _la in (('Excluded Goals', lh, la),
-                          ('Excluded Goals - Home', lh, lh),
-                          ('Excluded Goals - Away', la, la),
-                          ('Excluded Goals - 1st Half', lh1, la1)):
+    # FIX 1 (6 Dec 2026, family-dominance bug): priced off the BOOK's
+    # de-vigged exact-total distribution, NOT the Poisson scoreline
+    # matrix — the thin-tailed Poisson overstates P(total != 0) by
+    # ~2.6pts on average (measured 6 Dec: +2.64 all batch-6 fixtures,
+    # +3.08 on the picked fixtures; the gap grows with lam). Each
+    # variant takes its partition from
+    # the corresponding totals market ('Goal Bounds' / '- Home' /
+    # '- Away' / '- 1st Half'). A "5+"/"3+" outcome excludes N or
+    # more: P(win) = P(goals < N). Fail-closed per variant: a variant
+    # whose totals market offers no complete partition is simply not
+    # a candidate — never invented, never Poisson.
+    _GB_FOR_EXCLUDED = {'Excluded Goals': 'Goal Bounds',
+                        'Excluded Goals - Home': 'Goal Bounds - Home',
+                        'Excluded Goals - Away': 'Goal Bounds - Away',
+                        'Excluded Goals - 1st Half': 'Goal Bounds - 1st Half'}
+    _gb_m = {}
+    for _nm in ('Excluded Goals', 'Excluded Goals - Home',
+                'Excluded Goals - Away', 'Excluded Goals - 1st Half'):
+        _g = find_markets(p, _GB_FOR_EXCLUDED[_nm])
+        _gb_m[_nm] = _g[0]['outcomes'] if _g else None
+    for _nm in ('Excluded Goals', 'Excluded Goals - Home',
+                'Excluded Goals - Away', 'Excluded Goals - 1st Half'):
         for m in find_markets(p, _nm) or find_markets(p, _nm.replace('Excluded Goals', 'Excluded Number of Goals')):
             for oc in list(m['outcomes'].keys()):
                 if not re.match(r'^\d+\+?$', oc): continue
@@ -893,12 +896,9 @@ for eid in ORDER:
                 # below (the guard in add() alone is too late — the
                 # edge expression is evaluated first).
                 if not _is_live(m['outcomes'][oc]): continue
-                if 'Home' in _nm:
-                    _p = _p_win_excl_team(oc, lh)
-                elif 'Away' in _nm:
-                    _p = _p_win_excl_team(oc, la)
-                else:
-                    _p = _p_win_excl(oc, _lh, _la)
+                _p = gs.book_excluded_prob(_gb_m[_nm], oc)
+                if _p is None:
+                    continue
                 add('excluded_number_of_goals', m, oc, _p, (_p - margin_removed(m['outcomes'])[0][oc])*100, inset=True)
     for nm, pwh, pwa, pw_match in (('Home To Win Either Half', pwh1, pwh2, ph_p),
                                     ('Away To Win Either Half', pwa1, pwa2, pa_p)):
@@ -1033,10 +1033,15 @@ for eid in ORDER:
         p_yes = p_side + p_line - p_joint
         add('result_and_totals', m, 'Yes', p_yes, 0, under=not over, inset=over)
         add('result_and_totals', m, 'No', 1 - p_yes, 0, under=over, inset=False)
-    # Goal Bounds
-    def p_gb_range(lo, hi, lamx):
-        if hi is None: return sum(pois(lamx, k) for k in range(lo, 13))
-        return sum(pois(lamx, k) for k in range(lo, hi+1))
+    # Goal Bounds — FIX 1 (6 Dec 2026, family-dominance bug): ranges
+    # are priced off the BOOK's de-vigged exact-total distribution
+    # (gs.book_range_prob on the market's own outcomes), NOT Poisson
+    # p_gb_range (removed) — the thin-tailed Poisson overstates P(1-3)
+    # by ~4pts on every fixture. parse_gb is kept for the under/inset
+    # flags only. A range the book partition cannot resolve (no complete
+    # partition, or a range cutting the open tail) is skipped — fail
+    # closed, never Poisson. A dead exact-total leg breaks the whole
+    # market's partition, so all its ranges are skipped, not priced.
     def parse_gb(oc):
         oc = oc.strip()
         if oc.endswith('+') and '-' not in oc:
@@ -1046,11 +1051,12 @@ for eid in ORDER:
             hi = None if b.endswith('+') else int(b)
             return (int(a), hi)
         return (int(oc), int(oc))
-    for nm, lamx in (('Goal Bounds', lam_tot), ('Goal Bounds - Home', lh), ('Goal Bounds - Away', la)):
+    for nm in ('Goal Bounds', 'Goal Bounds - Home', 'Goal Bounds - Away'):
         for m in find_markets(p, nm):
             for oc in list(m['outcomes'].keys()):
                 lo, hi = parse_gb(oc)
-                val = p_gb_range(lo, hi, lamx)
+                val = gs.book_range_prob(m['outcomes'], oc)
+                if val is None: continue
                 under = (hi is not None and hi <= 2) or (lo == 0)
                 # "1-5+" / "1-3+" etc. are near-certain >=1-goal free squares
                 # at 1.01-1.05 with negative edge — priced, never selected.
@@ -1331,8 +1337,8 @@ for eid in ORDER:
         VERDICTS.append(v)
         continue
     # rationale
-    src_ts = 'SportyBet NG odds + gismo halves (n=10) retrieved 5 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 5 Dec 2026 ~05:30 WAT'
-    r1 = (f"Model λ {lh:.2f}-{la:.2f} (halves + season ga blended with SportyBet margin-removed 1X2/OU"
+    src_ts = 'Bookie NG odds + gismo halves (n=10) retrieved 5 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 5 Dec 2026 ~05:30 WAT'
+    r1 = (f"Model λ {lh:.2f}-{la:.2f} (halves + season ga blended with Bookie margin-removed 1X2/OU"
           + (f", preview xG {pv_xg[0]}-{pv_xg[1]}" if pv_xg else "")
           + f"); {pick['market']} {pick['outcome']} @ {pick['odds']} carries raw {pick['raw']:.1f}% vs implied {pick['imp']*100:.1f}% (edge {pick['edge']:+.1f}pp, confidence {pick['conf']}%).")
     r2 = f"Previews ({pv_n} found): {pv_note}."

@@ -3,7 +3,7 @@
 fixtures from frozen inputs and score verdict + market vs ground truth.
 
 Inputs (all frozen, no live I/O):
-  - local_data.json   (SportyBet odds as verified + packet stats)
+  - local_data.json   (Bookie odds as verified + packet stats)
   - web_inputs.json   (transcribed web cross-check record, v1)
   - adjudication.json (ground truth verdicts, read-only)
   - ground_truth_markets.json (ground-truth market identity per fixture)
@@ -41,7 +41,7 @@ def main():
             "away": rec["away"],
             "pick_39b": rec["pick_39b"],
             "quoted_odds": rec["quoted_odds"],
-            "sportybet_odds": (rec.get("sportybet_exact") or {}).get("odds"),
+            "bookie_odds": (rec.get("bookie_exact") or {}).get("odds"),
             "ref_odds": rec.get("ref_odds") or {},
         }
         out = adjudicate(pick_rec, web[str(n)])
@@ -61,7 +61,7 @@ def main():
             "fixture": "%s v %s" % (rec["home"], rec["away"]),
             "pick": rec["pick_39b"],
             "quoted_odds": rec["quoted_odds"],
-            "sportybet_odds": pick_rec["sportybet_odds"],
+            "bookie_odds": pick_rec["bookie_odds"],
             "price_status": out["price_status"],
             "engine_verdict": out["verdict"],
             "engine_market": out["market"],

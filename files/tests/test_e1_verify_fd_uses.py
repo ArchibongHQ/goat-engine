@@ -248,7 +248,7 @@ class TestAllPass(unittest.TestCase):
                          "clv_log": 0.02}},
                 {"eventId": "sr:match:2",
                  "clv": {"clv": "not_available",
-                         "reference": "sportybet_close"}},
+                         "reference": "bookie_close"}},
             ]}
         with tempfile.TemporaryDirectory() as td:
             run_dir = RunDirBuilder(td).write(scores=scores, pi=True)
@@ -377,7 +377,7 @@ class TestMutations(unittest.TestCase):
                                   "closing_rows_indexed": 2610},
             "picks": [{"eventId": "sr:match:1",
                        "clv": {"clv": "available",
-                               "reference": "sportybet_close"}}]}
+                               "reference": "bookie_close"}}]}
         with tempfile.TemporaryDirectory() as td:
             run_dir = RunDirBuilder(td).write(scores=scores)
             code, out = run_verifier(run_dir)

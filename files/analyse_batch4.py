@@ -630,29 +630,27 @@ def build_cands(eid, md):
     # Excluded Number of Goals — Amendment A3 (5 Dec 2026): the 17th
     # family, one canonical key for all four variants. Live market
     # name is "Excluded Goals" (alias "Excluded Number of Goals").
-    # Priced from the scoreline matrix the model already has:
-    #   match total  = 1 - P(total goals = N)
-    #   Home / Away  = 1 - P(team goals = N), team's marginal
-    #   First Half   = 1 - P(1H total goals = N), half distributions
-    # A "5+"/"3+" outcome excludes N or more: P(win) = P(goals < N).
-    # Fail-closed per variant: a variant whose market (or, for First
-    # Half, whose half lambdas) is absent is simply not a candidate.
-    def _p_exact_total(n, lh_, la_):
-        return sum(pois(lh_, h) * pois(la_, n - h) for h in range(n + 1))
-    def _p_win_excluded(key, lh_, la_):
-        if key.endswith("+"):
-            n = int(key[:-1])
-            return sum(_p_exact_total(k, lh_, la_) for k in range(n))
-        return 1.0 - _p_exact_total(int(key), lh_, la_)
-    def _p_win_excluded_team(key, lam_):
-        if key.endswith("+"):
-            n = int(key[:-1])
-            return sum(pois(lam_, k) for k in range(n))
-        return 1.0 - pois(lam_, int(key))
-    for _mname, _lh, _la in (("Excluded Goals", md["lh"], md["la"]),
-                             ("Excluded Goals - Home", md["lh"], md["lh"]),
-                             ("Excluded Goals - Away", md["la"], md["la"]),
-                             ("Excluded Goals - 1st Half", md["h1f"], md["a1f"])):
+    # FIX 1 (6 Dec 2026, family-dominance bug): priced off the BOOK's
+    # de-vigged exact-total distribution, NOT the Poisson scoreline
+    # matrix — the thin-tailed Poisson overstates P(total != 0) by
+    # ~2.6pts on average (measured 6 Dec: +2.64 all batch-6 fixtures,
+    # +3.08 on the picked fixtures; the gap grows with lam). Each
+    # variant takes its partition from
+    # the corresponding totals market: match from 'Goal Bounds', Home /
+    # Away from 'Goal Bounds - Home' / '- Away', 1st Half from 'Goal
+    # Bounds - 1st Half'. A "5+"/"3+" outcome excludes N or more:
+    # P(win) = P(goals < N). Fail-closed per variant: a variant whose
+    # totals market offers no complete partition (the 1st Half totals
+    # market is not offered on 6 Dec) is simply not a candidate.
+    _GB_FOR_EXCLUDED = {"Excluded Goals": "Goal Bounds",
+                        "Excluded Goals - Home": "Goal Bounds - Home",
+                        "Excluded Goals - Away": "Goal Bounds - Away",
+                        "Excluded Goals - 1st Half": "Goal Bounds - 1st Half"}
+    _gb_markets = {v: get_markets(eid, _GB_FOR_EXCLUDED[v])
+                   for v in ("Excluded Goals", "Excluded Goals - Home",
+                             "Excluded Goals - Away", "Excluded Goals - 1st Half")}
+    for _mname in ("Excluded Goals", "Excluded Goals - Home",
+                   "Excluded Goals - Away", "Excluded Goals - 1st Half"):
         _m = get_markets(eid, _mname) or get_markets(eid, _mname.replace("Excluded Goals", "Excluded Number of Goals"))
         if not _m: continue
         _keys = [k for k in _m.keys() if re.match(r'^\d+\+?$', k)]
@@ -667,12 +665,9 @@ def build_cands(eid, md):
         for _key in _keys:
             _imp = gs.margin_removed_implied_for_market(_mk, _key)
             if _imp is None: continue
-            if "Home" in _mname:
-                _p = _p_win_excluded_team(_key, md["lh"])
-            elif "Away" in _mname:
-                _p = _p_win_excluded_team(_key, md["la"])
-            else:
-                _p = _p_win_excluded(_key, _lh, _la)
+            _p = gs.book_excluded_prob(_gb_markets[_mname], _key)
+            if _p is None:
+                continue
             cands.append(dict(label=f"Excluded {_key} ({_mname})", family="excluded_number_of_goals",
                               market=_mname, specifier="", outcome=_key,
                               raw=_p, odds=_m[_key], imp=_imp,
@@ -748,9 +743,15 @@ def build_cands(eid, md):
         if all(k in gb for k in exact):
             etis, _ = ti([gb[k] for k in exact])
             exact_p = dict(zip(exact, etis))
-            for lbl, rng, p in (("1-3", ("1", "2", "3"), sum(pois(lam, k) for k in (1, 2, 3))),
-                                ("2-4", ("2", "3", "4"), sum(pois(lam, k) for k in (2, 3, 4)))):
+            for lbl, rng in (("1-3", ("1", "2", "3")),
+                             ("2-4", ("2", "3", "4"))):
                 if lbl in gb:
+                    # FIX 1 (6 Dec 2026, family-dominance bug): the range
+                    # model probability is the BOOK's de-vigged exact-total
+                    # probability (gs.book_range_prob), NOT Poisson.
+                    p = gs.book_range_prob(gb, lbl)
+                    if p is None:
+                        continue
                     imp = sum(exact_p[k] for k in rng)
                     cands.append(dict(label=f"Goal Bounds {lbl}", family="goal_bounds", market="Goal Bounds",
                                       specifier="", outcome=lbl, raw=p, odds=gb[lbl], imp=imp,
@@ -1135,10 +1136,11 @@ def build_families(eid, md, cands, pick):
         fams["corners"] = dict(selected=False, reason="No corner data/market: fixture offers no corner market or no last-5 corner data.")
     # excluded_number_of_goals — Amendment A3 (5 Dec 2026): the 17th
     # family; one key for all four variants (total / Home / Away /
-    # First Half), priced from the scoreline matrix as 1 - P(exactly N).
+    # First Half), priced from the book's exact-total partition as
+    # 1 - q(N) (FIX 1, 6 Dec 2026 — no Poisson scoreline).
     s = summ("excluded_number_of_goals")
     fams["excluded_number_of_goals"] = dict(selected=(pick and pick["family"] == "excluded_number_of_goals"),
-        reason=(f"Scoreline matrix (total lam {md['lam']:.2f}): P(not exactly N) per variant. " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected.")))
+        reason=("Book exact-total partition: P(not exactly N) per variant (FIX 1). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected.")))
     # NE13 (fix 9): every evaluated family records its numeric
     # combined_score — the same score() this driver already computed for
     # each candidate (calibrated edge, v4). FIX 5 Dec 2026 (§2(b)+(e),
@@ -1391,10 +1393,10 @@ for eid in IDS:
     # offers no Over/Under 2.5 pair — same "n/a" guard as above (the
     # delivered 4 Dec run-folder driver's, analyse_batch4.py:1064).
     lb = f"{md['lam_book']:.2f}" if md['lam_book'] is not None else "n/a"
-    rat = (f"Model lambda H {md['lh']:.2f} / A {md['la']:.2f} (total {md['lam']:.2f}; book-implied total {lb} where available; league mean {md['league_lam']:.2f}) from SportyBet Nigeria 1X2 de-vigged H {md['ph0']*100:.1f}%/D {md['pd0']*100:.1f}%/A {md['pa0']*100:.1f}% and gismo season data (retrieved 2 Dec 2026 03:58 UTC). "
+    rat = (f"Model lambda H {md['lh']:.2f} / A {md['la']:.2f} (total {md['lam']:.2f}; book-implied total {lb} where available; league mean {md['league_lam']:.2f}) from Bookie Nigeria 1X2 de-vigged H {md['ph0']*100:.1f}%/D {md['pd0']*100:.1f}%/A {md['pa0']*100:.1f}% and gismo season data (retrieved 2 Dec 2026 03:58 UTC). "
            f"Form: {fx['home']} {md['form_h']} (ppg {md['ppg_h']}, pos {md['pos_h']}) vs {fx['away']} {md['form_a']} (ppg {md['ppg_a']}, pos {md['pos_a']}); season Over 2.5 H {md['over25_h']}% / A {md['over25_a']}%. "
            f"Previews ({pv['n']} found, 2 Dec 2026): {pv['note']}. "
-           f"{pick['label']} P={pick['not_lose']*100:.1f}% vs margin-removed implied {pick['imp']*100:.1f}% (SportyBet Nigeria odds, retrieved 2 Dec 2026 03:30 UTC); confidence {s['conf']} = {pick['not_lose']*100:.1f} - {band_gap(pick['imp']*100)} band" + (" - 4 corners" if pick['family'] == 'corners' else "") + f".{fdnote}{wnote}")
+           f"{pick['label']} P={pick['not_lose']*100:.1f}% vs margin-removed implied {pick['imp']*100:.1f}% (Bookie Nigeria odds, retrieved 2 Dec 2026 03:30 UTC); confidence {s['conf']} = {pick['not_lose']*100:.1f} - {band_gap(pick['imp']*100)} band" + (" - 4 corners" if pick['family'] == 'corners' else "") + f".{fdnote}{wnote}")
     if pivoted:
         # D4 fix (3 Dec 2026): the rationale must name the ACTUAL
         # landing family — the old sentence always claimed "the

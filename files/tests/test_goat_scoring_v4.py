@@ -93,7 +93,7 @@ class TestV4GateIsRaw(unittest.TestCase):
 
 class TestMarginRemovalShared(unittest.TestCase):
     def test_c_one_implied_probability_for_gate_and_score(self):
-        # Coventry v Ipswich, 1 Dec (SportyBet NG 2.44/3.59/3.03):
+        # Coventry v Ipswich, 1 Dec (Bookie NG 2.44/3.59/3.03):
         # one margin removal feeds both the gate and the score.
         odds = [2.44, 3.59, 3.03]
         imp_home = gs.margin_removed_implied_for_outcome(odds, 0) * 100

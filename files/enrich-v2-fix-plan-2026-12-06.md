@@ -25,7 +25,7 @@ Moving the start alone would NOT have fixed today. A job that needs 95 minutes w
 
 But once the four fixes above land, moving the start from 02:00 to 01:00 is still worth doing: it gives the run 5 hours instead of 4, so a VM restart or a slow fetch does not eat the whole buffer.
 
-Condition: the 22:00 prep must finish its heavy work by about 00:45, so the 01:00 run does not fight it for the same SportyBet rate limit. The pre-fetch (fix 2) is part of the prep, so this is sequenced: pre-fetch first, then move the start.
+Condition: the 22:00 prep must finish its heavy work by about 00:45, so the 01:00 run does not fight it for the same Bookie rate limit. The pre-fetch (fix 2) is part of the prep, so this is sequenced: pre-fetch first, then move the start.
 
 Recommendation: approve the move to 01:00 as part of this package, effective the night the parallel fetcher and pre-fetch land — not tonight.
 

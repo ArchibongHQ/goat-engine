@@ -16,7 +16,7 @@ Feeds (all on stats.fn.sportradar.com/sportybet, browser UA, no token):
 
 Hard rules (audit §10.3, inherited from livescore_common):
   * Host is ALWAYS stats.fn.sportradar.com/sportybet — never
-    sh.fn.sportradar.com, never alias sportybet2 on stats.fn.
+    sh.fn.sportradar.com, never alias bookie2 on stats.fn.
   * Never match_markets / unified_sport_matches_markets, never
     stats_match_head2head (proven empty shell — use stats_h2h_versus),
     never the ?_data= loader, never match_statistics/timelines via

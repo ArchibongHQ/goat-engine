@@ -14,7 +14,7 @@ RAT = {
 "sr:match:77363154": (
  "Plaza Amador have scored in each of their last 33 league matches, average 2.5 goals a game over their last 6, "
  "and hit Over 2.5 in each of their last 5; the model expects ~2.8 total goals (lam 1.55/0.63) and rates a two-goal "
- "half at 79.7% (SportyBet odds retrieved 5 Dec ~22:09 WAT; previews: 5 sources, 5 Dec ~22:50 WAT). "
+ "half at 79.7% (Bookie odds retrieved 5 Dec ~22:09 WAT; previews: 5 sources, 5 Dec ~22:50 WAT). "
  "Both Halves Under 1.5 - No needs one half with two or more goals, which Plaza's scoring rate makes the likeliest "
  "shape; the research pick was the plain Over 1.5 (74%) and Goal Bounds 1-3 @ 1.47 was the runner-up. "
  "The cap on confidence: BananaGoal flags possible rotation (Rose, Walder) in a play-off tie, and Arabe Unido are "

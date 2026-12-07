@@ -4,7 +4,7 @@ Gap closed
 ----------
 The 8-imports build (findings F-075, and the A3 research note) left cap
 enforcement reporting as ``not_available``: the 40-leg internal ceiling
-(plan section 14) and the 50-leg SportyBet site cap are enforced at
+(plan section 14) and the 50-leg Bookie site cap are enforced at
 booking time, but no report ever showed, per slip, the leg count against
 the two caps, whether a split was required, or the per-part leg counts.
 The 40-leg slip cap had no validator rule at all, so no cap mutant
@@ -28,9 +28,9 @@ with a message, never a traceback.
 Caps (plan section 14, approved 1 Dec 2026)
 --------------------------------------------
 * ``INTERNAL_CEILING = 40`` — a ceiling, never a quota. Legs are however
-  many qualify, up to 40, never padded. 40 sits below SportyBet's 50-leg
+  many qualify, up to 40, never padded. 40 sits below Bookie's 50-leg
   limit, so the platform cap never bites on a compliant board.
-* ``SITE_CAP = 50`` — SportyBet does not allow more than 50 legs on a
+* ``SITE_CAP = 50`` — Bookie does not allow more than 50 legs on a
   slip. The E3 API accepts larger slips, but they cannot be loaded on
   the site, so the cap bites at load time, not at code creation.
 
@@ -135,7 +135,7 @@ SCHEMA_VERSION = 1
 
 #: Plan section 14: 40 legs is a ceiling, never a quota.
 INTERNAL_CEILING = 40
-#: SportyBet cannot load more than 50 legs on a slip (load-time cap).
+#: Bookie cannot load more than 50 legs on a slip (load-time cap).
 SITE_CAP = 50
 
 #: Re-run slips files carry these metadata keys beside the slip entries.

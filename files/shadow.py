@@ -73,7 +73,7 @@ they answer different questions:
   handicap_3way                    0.00    never           0*       n/a*
   asian_totals                     0.00    never           0*       n/a*
   * No market on 1 Dec carried the name "3-Way Handicap" or "Asian
-    Total" — SportyBet NG labels those lines "Handicap" and "Over/Under",
+    Total" — Bookie NG labels those lines "Handicap" and "Over/Under",
     so the two canonical keys are not separately measurable from market
     names alone on this day; their lines live inside the Handicap /
     Over-Under markets. Treat their offered rate as unmeasured, not zero.

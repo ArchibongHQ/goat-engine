@@ -16,7 +16,7 @@ loop needs (CLV for every candidate, not just picks).
 
 This module is called FROM that same sweep (one extra step per tick; no parallel cron). For
 each fixture in `method_<date>.json` kicking off within `window_min` minutes it fetches the
-live SportyBet event (`factsCenter/event`, the endpoint `tools/scrape_fixtures.py` and the TS
+live Bookie event (`factsCenter/event`, the endpoint `tools/scrape_fixtures.py` and the TS
 `fetchEventData` use) and appends one row per scored candidate whose `book_as` outcome is still
 on the book:
 

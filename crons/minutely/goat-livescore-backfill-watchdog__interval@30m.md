@@ -1,7 +1,7 @@
 ---
 id: goat-livescore-backfill-watchdog
 title: G.O.A.T. livescore backfill watchdog — restart dead jobs (DISABLED until trial clears)
-enabled: false
+enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:
@@ -29,4 +29,4 @@ The script enforces, per tick: (1) STOP present → no restarts, report once the
 
 Relay: if the tick prints WATCHDOG-REPORT lines, send them to the main chat as one short message. A WATCHDOG-OK line means a quiet tick — send nothing. If a BACKFILL COMPLETE report appears, report completion to the main chat (dates covered, calls, raw GB) and disable this job with cron.update (enabled=false) so it stops firing. Log restarts to ~/memory/YYYY-MM-DD.md. A restart is worth one short chat message; a quiet run is not.
 
-Scope: this job ONLY watches and restarts the livescore deep-history backfill. It does not touch the SportyBet results backfill (goat-backfill-watchdog owns that), gismo, Sportradar, paid sources, or Archangel. It never books, never touches live run folders (never ~/workspace/daily-runs/2026-12-06/), never edits MEMORY.md, never clears STOP, never enables itself.
+Scope: this job ONLY watches and restarts the livescore deep-history backfill. It does not touch the Bookie results backfill (goat-backfill-watchdog owns that), gismo, Sportradar, paid sources, or Archangel. It never books, never touches live run folders (never ~/workspace/daily-runs/2026-12-06/), never edits MEMORY.md, never clears STOP, never enables itself.

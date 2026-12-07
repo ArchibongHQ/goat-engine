@@ -245,6 +245,257 @@ def goal_bounds_range_keys(outcome):
     return (oc,)
 
 
+# ── book-distribution pricing (Fix 1, family-dominance bug, 6 Dec 2026)
+# The thin-tailed Poisson model overstates P(1-3 total goals) by +4.04
+# pts (positive on 499/499 fixtures) and P(total != 0) by +1.48 pts
+# against the book's own fat-tailed exact-total distribution, so the
+# engine mistakes a shape mismatch for value on every fixture. The
+# honest fix is to price Goal Bounds / Excluded Goals ranges off the
+# BOOK's de-vigged exact-total distribution instead of Poisson: for a
+# range the model probability IS the book's probability of that range,
+# so the shape gap is removed by construction (raw edge 0 for Goal
+# Bounds ranges, and only cross-market book disagreement for Excluded
+# Goals). This is not a calibration discount (no +4.0/+1.5 fudge is
+# applied anywhere) and not a fitted model: no Dixon-Coles rho is
+# fitted here (none exists in the drivers, and a guessed rho would be
+# another fudge) — a fitted over-dispersed count model remains the
+# durable follow-up once 30 scored days exist.
+#
+# The partition is read off the market itself, because the book offers
+# two shapes: match totals as exact '0'..'4' + open tail '5+', team
+# totals as exact '0','1','2' + open tail '3+'. A market whose
+# partition is incomplete (missing singles, missing tail, dead odds)
+# yields None — callers FAIL CLOSED (skip the candidate) and never
+# fall back to Poisson. A range that cuts through the open tail (e.g.
+# '1-3' in a team market, where '3' is bundled inside '3+') is
+# likewise unresolvable and yields None: the book does not price the
+# split, so neither do we.
+
+def _book_partition(outcomes):
+    """The exact-total partition offered by a Goal Bounds-style
+    market's outcomes dict, as (singles, tail_key) where singles is
+    the tuple of exact-total keys ('0','1',...) in ascending order
+    and tail_key is the open-tail key ('5+', '3+') or None.
+
+    Returns None when the market offers no usable partition: no exact
+    singles at all, singles not contiguous from '0', more than one
+    open tail, or a tail whose lower bound is not exactly one past
+    the largest single. Plain string parsing only (no imports — this
+    module has none); a key is an exact single iff it is all digits,
+    an open tail iff it is digits + '+' with no '-' in it (so range
+    outcomes like '1-3+' never count as partition keys)."""
+    if not isinstance(outcomes, dict):
+        return None
+    singles = []
+    tails = []
+    for key in outcomes:
+        k = str(key).strip()
+        if k.isdigit():
+            singles.append(int(k))
+        elif (k.endswith("+") and "-" not in k and k[:-1].isdigit()):
+            tails.append((int(k[:-1]), k))
+    if not singles:
+        return None
+    singles = sorted(set(singles))
+    if singles[0] != 0 or singles != list(range(singles[-1] + 1)):
+        return None
+    # The tail is the bare "N+" with N exactly one past the largest
+    # single; any OTHER bare "N+" outcome (e.g. "3+" in a match market
+    # that also offers "5+") is a range outcome, not a partition key.
+    tail_key = None
+    for tail_lo, key in tails:
+        if tail_lo == singles[-1] + 1:
+            tail_key = key
+    if tail_key is None:
+        return None
+    return (tuple(str(s) for s in singles), tail_key)
+
+
+def book_exact_total_probs(outcomes):
+    """The book's de-vigged exact-total distribution q from a Goal
+    Bounds-style market's outcomes dict ({'0': odds, ..., '5+': odds}
+    for match totals; {'0','1','2','3+'} for team totals).
+
+    Returns {exact_key: margin-removed probability (fraction)} with
+    the keys in partition order (singles ascending, tail last), de-vigged
+    proportionally over the partition keys via margin_removed_implied
+    (the partition sums to 1.0, so plain de-vig applies). Returns None
+    when the market offers no complete partition (see _book_partition)
+    or any partition leg has dead/suspended odds (<= 1.0, NaN,
+    non-numeric) — callers fail closed on None, never Poisson. Range
+    outcomes in the same market are ignored: only partition keys are
+    read, so a dead range leg never poisons the distribution."""
+    part = _book_partition(outcomes)
+    if part is None:
+        return None
+    singles, tail_key = part
+    keys = list(singles) + [tail_key]
+    odds = []
+    for k in keys:
+        try:
+            o = float(outcomes[k])
+        except (TypeError, ValueError, KeyError):
+            return None
+        if o <= 1.0 or o != o:
+            return None
+        odds.append(o)
+    probs, _ = margin_removed_implied(odds)
+    return dict(zip(keys, probs))
+
+
+def book_range_keys(outcome, partition_keys):
+    """Exact-total keys of `partition_keys` fully covered by a Goal
+    Bounds range outcome, or None when the range cannot be resolved
+    exactly off that partition.
+
+    partition_keys: the market's exact keys in ascending order, e.g.
+    ("0","1","2","3","4","5+") or ("0","1","2","3+"). A key covers an
+    interval: an exact single 'k' covers [k, k], the open tail 'N+'
+    covers [N, infinity). A key is covered iff its interval lies
+    wholly inside the range; a key that only partly overlaps the range
+    (a range cutting through the open tail, e.g. '1-3' against
+    ('0','1','2','3+')) makes the whole outcome unresolvable (None).
+    On the match partition this agrees exactly with
+    goal_bounds_range_keys (pinned by test)."""
+    oc = str(outcome).strip()
+    if oc.endswith("+") and "-" not in oc:
+        if not oc[:-1].isdigit():
+            return None
+        lo, hi = int(oc[:-1]), None
+    elif "-" in oc:
+        a, b = oc.split("-", 1)
+        if not a.isdigit():
+            return None
+        lo = int(a)
+        if b.endswith("+"):
+            if not b[:-1].isdigit():
+                return None
+            hi = None
+        else:
+            if not b.isdigit():
+                return None
+            hi = int(b)
+    elif oc.isdigit():
+        lo = hi = int(oc)
+    else:
+        return None
+    covered = []
+    for k in partition_keys:
+        k = str(k).strip()
+        if k.endswith("+") and "-" not in k and k[:-1].isdigit():
+            klo, khi = int(k[:-1]), None
+        elif k.isdigit():
+            klo = khi = int(k)
+        else:
+            return None
+        # Fully inside [lo, hi] (hi None = open-ended)?
+        inside = klo >= lo and (hi is None or (khi is not None and khi <= hi))
+        if inside:
+            covered.append(k)
+            continue
+        # Partly overlapping but not inside -> unresolvable.
+        overlaps = (hi is None or klo <= hi) and (khi is None or khi >= lo)
+        if overlaps:
+            return None
+    if not covered:
+        return None
+    return tuple(covered)
+
+
+def book_range_prob(outcomes, outcome):
+    """Model probability (fraction) of a Goal Bounds range outcome
+    from the book's own de-vigged exact-total distribution: q summed
+    over the range's exact-total keys (see book_range_keys).
+
+    `outcomes` is the Goal Bounds-style market's outcomes dict for the
+    SAME fixture and variant (match ranges from the 'Goal Bounds'
+    market, team ranges from the 'Goal Bounds - Home' / '- Away'
+    market). Returns None when the market offers no complete partition
+    or the range cannot be resolved exactly — callers fail closed on
+    None (skip the candidate), never fall back to Poisson. For a match
+    range this equals the margin-removed implied probability of the
+    same range, so its raw edge is 0 by construction: the model adds
+    no information beyond the book for total-goals ranges, which is
+    the honest statement after the shape gap is removed."""
+    # FIX (6 Dec 2026, replay safety blocker): 0-anchored ranges
+    # (lo == 0 — '0-3', '0-1', any '0-x', and the exact '0') are
+    # Under-direction and banned by rule 17. Fix 1's book
+    # distribution lifts P(0-3) above P(1-3) (68.9% on the 6 Dec
+    # fixture) and batch 5's max-edge pick took it on 5/6 Dec, where
+    # the delivered boards have 0 Under picks. Excluded here, at
+    # the single choke point every driver uses; callers fail closed
+    # on None (skip the candidate, never fall back to Poisson).
+    _oc = str(outcome).strip()
+    if _oc.endswith("+") and "-" not in _oc:
+        _lo = _oc[:-1]
+    elif "-" in _oc:
+        _lo = _oc.split("-", 1)[0]
+    else:
+        _lo = _oc
+    if _lo.isdigit() and int(_lo) == 0:
+        return None
+    q = book_exact_total_probs(outcomes)
+    if q is None:
+        return None
+    keys = book_range_keys(outcome, tuple(q.keys()))
+    if keys is None:
+        return None
+    return sum(q[k] for k in keys)
+
+
+def book_excluded_prob(outcomes, outcome):
+    """Model probability (fraction) that the total is NOT the excluded
+    number, from the book's own de-vigged exact-total distribution.
+
+    `outcomes` is the CORRESPONDING totals market's outcomes dict —
+    the 'Goal Bounds' market for match Excluded Goals, 'Goal Bounds
+    - Home' / '- Away' for the team variants, 'Goal Bounds - 1st
+    Half' for the half variant — NOT the Excluded Goals market's own
+    outcomes (those price "not k" directly and cannot supply q(k)).
+    outcome 'N' -> 1 - q(N); outcome 'N+' (exclude N or more) ->
+    P(total < N), summed over the partition keys entirely below N.
+    Returns None when the partition is absent/incomplete or the
+    outcome cannot be resolved exactly (e.g. '3' in a team market,
+    where exact 3 is bundled inside '3+') — callers fail closed on
+    None, never fall back to Poisson. Unlike Goal Bounds ranges, this
+    is NOT identically the market's own implied probability: the
+    implied de-vigs over the Excluded Goals market's own odds
+    (sum/(K-1)), while this prices off the Goal Bounds partition, so
+    the remaining edge is cross-market book disagreement only."""
+    # FIX (6 Dec 2026, replay safety blocker): outcome '5+' wins
+    # when total <= 4 — Under-direction, banned by rule 17 (the
+    # batch drivers' own comment calls it "never priced"; batches
+    # 1-3 never price it). Fix 1's book-partition pricing let it
+    # win 7 times on 2-5 Dec in batches 4/5, where the old code had
+    # 0. Excluded here, at the single choke point every driver
+    # uses; callers fail closed on None. NOTE: merge_main.
+    # is_under_direction returns False for the whole excluded_goals
+    # family, so the merge/validator gate would NOT have caught
+    # these — that gap is a follow-up, not fixed here.
+    if str(outcome).strip() == "5+":
+        return None
+    q = book_exact_total_probs(outcomes)
+    if q is None:
+        return None
+    oc = str(outcome).strip()
+    if oc.endswith("+") and "-" not in oc and oc[:-1].isdigit():
+        n = int(oc[:-1])
+        total = 0.0
+        for k in q:
+            if k.endswith("+") and "-" not in k and k[:-1].isdigit():
+                if int(k[:-1]) < n:
+                    return None  # tail straddles N: unresolvable
+                continue  # tail entirely >= N: contributes 0
+            if int(k) < n:
+                total += q[k]
+        return total
+    if oc.isdigit():
+        if oc not in q:
+            return None
+        return 1.0 - q[oc]
+    return None
+
+
 def margin_removed_implied_for_market(market, outcome):
     """Margin-removed implied probability (fraction) of one outcome in
     a live market entry ({name, outcomes: {outcome: odds}}), or None
@@ -761,7 +1012,7 @@ def _story_matches(cand, story_verdict):
     if not story_verdict:
         return False
     # FIX (review F5, 5 Dec 2026): the story says "BTTS", the engine's
-    # candidate market is "GG/NG" (SportyBet's name). Normalise the
+    # candidate market is "GG/NG" (Bookie's name). Normalise the
     # story name to the engine name before comparing, so a BTTS story
     # pick can match its candidate in every driver — not only in batch
     # 4, where it matched by accident through the "BTTS Yes" label

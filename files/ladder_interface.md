@@ -10,7 +10,7 @@ so the B1 builder finds it from either side.
 
 B1 step 1 (pool pricing) and the verifier's re-derivation must NEVER
 normalise across the rungs of a nested market. For every market in the
-SportyBet inventory, call `detect_ladder_groups` first; if it returns
+Bookie inventory, call `detect_ladder_groups` first; if it returns
 a group, price it with `devig_ladder_market` and take `p_fair` from
 that result; if it returns nothing, price the market with
 `devig_market` (default OO-EPC — see §1). A ladder's conditional
@@ -61,7 +61,7 @@ res["booksum"]                      # sum(1/odds)
   The per-family log-loss comparison (§5) must be run on G.O.A.T.'s
   own scored fixtures; any family where OO-EPC does not win reverts
   to the legacy mapping for that family. Until that run, the default
-  is approved-but-unvalidated on SportyBet Nigeria prices
+  is approved-but-unvalidated on Bookie Nigeria prices
   (findings entry F-E5-1, draft in `research_note.md` §4).
 
 ### `b1_method_for(n_outcomes, k=1) -> str`
@@ -87,7 +87,7 @@ and the per-family fallback. NOT the default.
 ## 2. Ladder detection and classification
 
 ### `detect_ladder_groups(markets, event_id=None) -> list[group]`
-- `markets`: one fixture's SportyBet `odds.markets` list (dicts with
+- `markets`: one fixture's Bookie `odds.markets` list (dicts with
   `id` / `name` / `outcomes`). Groups by `(id, name)`; parses outcome
   labels `Over <line>` / `Under <line>`; drops odds ≤ 1.0
   (placeholders). Returns a group only when ≥ 2 lines survive.
@@ -141,7 +141,7 @@ Per-line row fields: `line`, `over_odds`, `under_odds`,
 
 `margin_source` values and what they mean:
 - `"ladder-per-line-anchor"` — both sides present; the rung is
-  priced from its own two-way book. This is the SportyBet-normal
+  priced from its own two-way book. This is the Bookie-normal
   case (every ladder line on the 1 Dec board has both sides).
 - `"ladder-ratio-anchored"` — one side only; recovered by
   ratio-chaining from the nearest anchored line
@@ -183,7 +183,7 @@ anchor, plus exact level masses `P(L_i < X ≤ L_{i+1})` between
 adjacent listed rungs. Returns `{"error": ...}` when the anchor
 line is not among the rungs or the anchor probability is not in
 (0, 1). A gap between listed lines does NOT refuse (deviation
-D-E5-1: SportyBet bookings ladders skip lines, e.g. 1.5/2.5/3.5/5.5;
+D-E5-1: Bookie bookings ladders skip lines, e.g. 1.5/2.5/3.5/5.5;
 the interval mass is simply coarser).
 
 ## 4. How B1 step 1 calls it (pool pricing)
@@ -267,7 +267,7 @@ gate = fl_glm_gate(fit)   # {"switch": bool, "beta", "delta", "reasons"}
   FL-GLM only when `n >= 300` (A4 minN) AND the bootstrap CI on
   δ = β−1 excludes 0. The gate returns a decision dict; it never
   auto-applies — the A4 significance gate / owner review acts on it.
-- Cardozo caution (binding): β is fitted per family on SportyBet
+- Cardozo caution (binding): β is fitted per family on Bookie
   Nigeria football, NEVER imported with an assumed sign. β < 1 is
   accepted if the data says so.
 
@@ -295,7 +295,7 @@ out = compare_devig_logloss(rows)   # rows: scored (odds, winner) of ONE family
 
 - **D-E5-1** Missing rung: ORACLE refuses a ladder with a missing
   rung. G.O.A.T. does not refuse the anchored path on a gap
-  (SportyBet bookings ladders skip lines). Ratio-chaining needs no
+  (Bookie bookings ladders skip lines). Ratio-chaining needs no
   adjacency; exact-level masses are still only between adjacent
   listed rungs.
 - **D-E5-2** Booksum ≤ 1.15: ORACLE keeps the existing de-vig path
@@ -323,7 +323,7 @@ out = compare_devig_logloss(rows)   # rows: scored (odds, winner) of ONE family
   `devig_ladder_market` (their labels don't parse as Over/Under, so
   `detect_ladder_groups` correctly ignores them).
 - No AH-ladder handling beyond the above: Asian handicap lines on
-  SportyBet are separate two-way books per line; each is priced by
+  Bookie are separate two-way books per line; each is priced by
   `devig_market` on its own pair. (The closing-odds snapshot's
   `ah_ladder` is a different, display-side structure.)
 - `detect_ladder_groups` groups by `(market id, market name)` only.

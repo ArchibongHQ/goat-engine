@@ -57,7 +57,7 @@ Usage (staged; run from the run folder or pass --run-dir):
 
 Each pipeline step is a command template in STEPS; {run_dir}, {config},
 {manifest}, {date} are substituted. NOTE on the kickoff filter: the
-SportyBet listing sweep is day-wide by API design (it cannot take a
+Bookie listing sweep is day-wide by API design (it cannot take a
 filtered event list), so the exclusion is enforced downstream of the
 sweep — at the post-merge gate (verdicts at/before regen time are dropped
 from the board and from every board list), at the verifier/report inputs,

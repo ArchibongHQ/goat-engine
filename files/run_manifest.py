@@ -21,7 +21,7 @@ Usage:
 
   --cost f: optional JSON file, e.g.
       {"oddspapi_calls": 12, "oddspapi_calls_month_to_date": 40,
-       "sportybet_calls": 183, "msport_calls": 180}
+       "bookie_calls": 183, "msport_calls": 180}
     Any key may be absent (recorded as "not_available"). If
     oddspapi_calls_month_to_date + oddspapi_calls would exceed the
     250/month cap the run FAILS (CostCapExceededError) before writing.
@@ -279,10 +279,10 @@ def build_cost_block(cost):
         }
     return {
         "oddspapi": oddspapi,
-        "sportybet_calls": cost.get("sportybet_calls")
-        if isinstance(cost.get("sportybet_calls"), (int, float)) else None,
-        "sportybet_calls_status": ("recorded"
-                                   if isinstance(cost.get("sportybet_calls"), (int, float))
+        "bookie_calls": cost.get("bookie_calls")
+        if isinstance(cost.get("bookie_calls"), (int, float)) else None,
+        "bookie_calls_status": ("recorded"
+                                   if isinstance(cost.get("bookie_calls"), (int, float))
                                    else "not_available"),
         "msport_calls": cost.get("msport_calls")
         if isinstance(cost.get("msport_calls"), (int, float)) else None,

@@ -2,7 +2,7 @@
 """OddsPapi fixtureId capture (pre-match, starts 2 Dec run).
 
 Run once per run, right after acquire, reading events.json (the
-SportyBet fixture list). It writes <run-dir>/oddspapi_fixture_ids.json
+Bookie fixture list). It writes <run-dir>/oddspapi_fixture_ids.json
 — the map the post-settlement history pull (sharp_history_pull.py)
 reads instead of re-discovering and re-matching by team name.
 
@@ -21,7 +21,7 @@ Matching uses sharp_closing.match_fixture (real participant1Name /
 participant2Name shape, SRL guard, trueStartTime preferred for the loose
 date check). Unmatched fixtures are recorded with a reason, never
 invented — an unmatched fixture simply gets no sharp close (the
-SportyBet close remains the default). Exit 0 even when discovery fails
+Bookie close remains the default). Exit 0 even when discovery fails
 (capture is an enhancement); exit 2 only when the run folder's own
 inputs are unreadable.
 """
@@ -54,7 +54,7 @@ def _parse_ko(raw):
 
 
 def load_fixtures(run_dir, events_path=None, verdicts_path=None):
-    """SportyBet fixtures for the run: [{eventId, home, away,
+    """Bookie fixtures for the run: [{eventId, home, away,
     kickoff_utc}]. events.json is the source (the full fixture list);
     verdicts.json is the fallback (one row per verdict)."""
     path = events_path or os.path.join(run_dir, "events.json")

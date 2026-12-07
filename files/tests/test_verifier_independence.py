@@ -257,7 +257,7 @@ class TestAsOfAudit(unittest.TestCase):
             {"name": "xg", "as_of": "2026-12-03T04:00:00+01:00",
              "source": "FotMob"},
             {"name": "odds", "as_of": "2026-12-03T05:00:00+01:00",
-             "source": "SportyBet"}], self.T0)
+             "source": "Bookie"}], self.T0)
         self.assertEqual(r["status"], "OK")
         self.assertEqual(r["checked"], 2)
 

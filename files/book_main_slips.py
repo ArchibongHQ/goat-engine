@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Book the 4 Dec 2026 main-run slips on SportyBet Nigeria via E3.
+"""Book the 4 Dec 2026 main-run slips on Bookie Nigeria via E3.
 
 NE14 (staged): builds the APPROVED 10-slip structure (slips_config.json
 v2.0 next to this script) via the NE14 slip_builder. The booking driver
@@ -97,7 +97,7 @@ UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 E2 = "https://www.sportybet.com/api/ng/factsCenter/event"
 E3 = "https://www.sportybet.com/api/ng/orders/share"
 KICKOFF_BUFFER_MIN = 10
-# F-198 (4 Dec 2026): SportyBet rate-limits the E2 event endpoint with
+# F-198 (4 Dec 2026): Bookie rate-limits the E2 event endpoint with
 # bizCode 19411 after ~30-40 rapid requests. The 4 Dec morning run paced
 # binds at 0.15s and dropped 116 legs on it (morning board booked 45 of
 # 163 intended; all 116 unmatched legs failed at BIND with
@@ -131,7 +131,7 @@ def atomic_write_json(path, obj):
 
 def get_json(url, timeout=25):
     """GET via curl, up to 5 attempts with growing backoff. Idempotent.
-    A bizCode 19411 response (SportyBet rate limit, F-206) is retried
+    A bizCode 19411 response (Bookie rate limit, F-206) is retried
     with backoff like a transport error — it is transient, not a dead
     market. After 5 attempts the last 19411 response is returned as-is
     so the caller can report fetch_failed:bizCode_19411."""
@@ -471,7 +471,7 @@ def categories(vs, full, cfg, regen_time=None, events=None,
 # Local copy of the verifier's specifier_matches() (goat_verifier_
 # rederive.py) — this script is standalone and must not import the
 # verifier. Same rules: exact string equality wins first (the live
-# SportyBet API carries the specifier verbatim — the 2 Dec booking
+# Bookie API carries the specifier verbatim — the 2 Dec booking
 # bound total=/hcp= legs that way); otherwise both sides reduce to
 # (kind, line) and the lines must be EQUAL — a line never matches a
 # different line. A line-free bookAs (""/None) matches by market+

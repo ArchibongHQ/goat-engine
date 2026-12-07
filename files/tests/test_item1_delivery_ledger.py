@@ -33,7 +33,7 @@ Strongest 5
 4. Finland v Italy — Home O/U Over 0.5 @1.49 (conf 76%)
 5. AL Shamal Future v Umm-Salal SC — Handicap Home (+2.5) @1.51 (conf 75%)
 
-Slip codes — SportyBet Nigeria (load via share code)
+Slip codes — Bookie Nigeria (load via share code)
 Strongest 5 — P7ZY29 — 5 legs @8.09
 Top 3 treble — PFYDNH — 3 legs @3.57
 3 odds slip — QWWSCJ — 3 legs @3.20
@@ -75,7 +75,7 @@ Strongest 5
 4. Finland v Italy — Home O/U Over 0.5 @1.49 (conf 76%)
 5. AL Shamal Future v Umm-Salal SC — Handicap Home (+2.5) @1.51 (conf 75%)
 
-Slip codes — SportyBet Nigeria (load via share code)
+Slip codes — Bookie Nigeria (load via share code)
 Top Best 10 — QV2EF0 — 10 legs @72.73
 Top Best 40 — HQS04D — 40 legs @944,590.22 — lottery ticket
 Over 1.5 trio — U2TF86 — 3 legs @2.09
@@ -358,8 +358,10 @@ class TestLedgerIntegrity(LedgerTestBase):
 
 class TestCaptionFitting(unittest.TestCase):
     def test_message_b_length(self):
-        # Ground truth from the measurement doc: 1,882 chars.
-        self.assertEqual(dl.utf16_len(MESSAGE_B), 1882)
+        # Ground truth from the measurement doc: 1,879 chars (1,882
+        # before the Dec 2026 book-name rename — the old name was
+        # 3 chars longer than "Bookie").
+        self.assertEqual(dl.utf16_len(MESSAGE_B), 1879)
         self.assertGreater(dl.utf16_len(MESSAGE_B), dl.MAX_CAPTION)
 
     def test_message_b_codes_extracted(self):
@@ -369,7 +371,7 @@ class TestCaptionFitting(unittest.TestCase):
             self.assertIn(expected, codes)
 
     def test_caption_fitting_never_drops_a_code_message_b(self):
-        """1,882-char Message B cannot fit a 1024 caption: refuse with
+        """1,879-char Message B cannot fit a 1024 caption: refuse with
         an explicit error naming codes that would be lost, never
         silent truncation."""
         with self.assertRaises(dl.FittingError) as ctx:
@@ -382,11 +384,11 @@ class TestCaptionFitting(unittest.TestCase):
         self.assertIn("dropping share codes", err)
 
     def test_caption_fitting_message_a_truncates_notes_only(self):
-        """Message A (1,168 chars) exceeds 1024, but its codes sit above
+        """Message A (1,165 chars) exceeds 1024, but its codes sit above
         long code-free notes -- so the safe path is to truncate the
         notes, keep every code, and say so. (An earlier draft of this
         test wrongly expected a refusal here.)"""
-        self.assertEqual(dl.utf16_len(MESSAGE_A), 1168)
+        self.assertEqual(dl.utf16_len(MESSAGE_A), 1165)
         fitted = dl.fit_caption(MESSAGE_A)
         self.assertLessEqual(dl.utf16_len(fitted), dl.MAX_CAPTION)
         self.assertEqual(set(dl.extract_codes(fitted)),

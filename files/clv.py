@@ -3,7 +3,7 @@
 
 The CLV arithmetic is ORACLE's `tools/settlement/clv.py`, copied VERBATIM
 into oracle_clv.py in this directory (HEAD 184ce80d). This module is the
-G.O.A.T. adapter: it resolves a closing price for a G.O.A.T. pick (SportyBet
+G.O.A.T. adapter: it resolves a closing price for a G.O.A.T. pick (Bookie
 re-read first, football-data consensus second) and reports CLV in ORACLE's
 forms.
 
@@ -29,9 +29,9 @@ MISSING IS NEVER ZERO: a pick with no closing price records
 (considered), so an absent close is a counted gap, never a silent zero.
 
 REFERENCE PRECEDENCE (Peter's standing order for this build):
-  1. SportyBet's own close (closing_prices.json / closing_odds capture).
+  1. Bookie's own close (closing_prices.json / closing_odds capture).
   2. football-data closing consensus (covered fixtures only).
-Where both exist, the SportyBet close wins; the consensus is never pooled
+Where both exist, the Bookie close wins; the consensus is never pooled
 with it silently -- mean_clv breaks down by_reference.
 
 FOOTBALL-DATA CONSENSUS (Use 5): where a fixture is covered by
@@ -163,7 +163,7 @@ def clv_for_pick(pick, closing_entry):
         clv_pp = None
     out = {
         "clv": "available",
-        "reference": closing_entry.get("reference", "sportybet_close"),
+        "reference": closing_entry.get("reference", "bookie_close"),
         "analysis_odds": float(analysis_odds),
         "closing_odds": float(closing_odds),
         "closing_source": closing_entry.get("source"),
@@ -194,7 +194,7 @@ def sharp_clv_for_pick(pick, sharp_close):
     `sharp_close` is sharp_closing.fetch_sharp_close() output (or None).
     Returns {"sharp_clv": "available"|"not_available", ...} with
     "clvSourceQuality": "KICKOFF_PROXY" (a Pinnacle price near kickoff,
-    not a tick-level SportyBet snapshot -- the SportyBet-own CLV carries
+    not a tick-level Bookie snapshot -- the Bookie-own CLV carries
     "TICK_LEVEL" and is never replaced by this). 1X2 picks only; every
     other family is not_available with the reason. Missing is never zero.
     CLV is measured on the FAIR (de-vigged) close when fair_odds is
@@ -256,7 +256,7 @@ def mean_sharp_clv(sharp_rows):
         "sharp_price_coverage": round(len(available) / n, 4) if n else 0.0,
         "mean_sharp_clv_log": round(mean_log, 4) if mean_log is not None else None,
         "mean_sharp_clv_pct": round(100.0 * mean_log, 2) if mean_log is not None else None,
-        "note": ("Sharp CLV is a separate field beside the SportyBet-own CLV, "
+        "note": ("Sharp CLV is a separate field beside the Bookie-own CLV, "
                  "never a replacement. Quality KICKOFF_PROXY: a Pinnacle price "
                  "near kickoff, not a tick-level snapshot."),
     }
@@ -411,7 +411,7 @@ def mean_clv(clv_rows):
     """Mean CLV over rows that have a usable price, ORACLE log form.
 
     Reports n (measurable) beside rows (considered) and splits by
-    reference so a SportyBet re-read close and a football-data consensus
+    reference so a Bookie re-read close and a football-data consensus
     close are never silently pooled. Unusable (uncorroborated) rows are
     excluded from the mean and counted as a gap, per oracle_clv.mean_clv.
     """
@@ -431,9 +431,9 @@ def mean_clv(clv_rows):
     n = len(clv_rows)
     logs = [r["clv_log"] for r in available]
     by_reference = {}
-    for ref in sorted({r.get("reference", "sportybet_close") for r in available}):
+    for ref in sorted({r.get("reference", "bookie_close") for r in available}):
         vals = [r["clv_log"] for r in available
-                if r.get("reference", "sportybet_close") == ref]
+                if r.get("reference", "bookie_close") == ref]
         by_reference[ref] = {
             "n": len(vals),
             "mean_clv_log": round(sum(vals) / len(vals), 4) if vals else None,

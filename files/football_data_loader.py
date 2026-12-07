@@ -14,7 +14,7 @@ football-data.co.uk carries 21 European league divisions only
 there is no 22nd division). A Saturday is several times higher than a
 Tuesday because the covered divisions play weekly, usually Saturday.
 Football-data is ENRICHMENT ONLY for covered leagues, never a
-replacement for SportyBet / Sportradar / FotMob, and never a source of
+replacement for Bookie / Sportradar / FotMob, and never a source of
 fixtures. Cost zero, no key, ~5 min/day of pipeline time (21 CSV
 downloads + derive + dry-run).
 
@@ -191,7 +191,7 @@ def build_packet_block(raw_block, derived=None, parsed=None, run_date=None):
             "Football-data covers 21 European league divisions only "
             "(26/180 fixtures, 14.4%, on 1 Dec 2026). Cups, U21/U23, "
             "women's and internationals are never covered; the fixture "
-            "is analysed from SportyBet/Sportradar/FotMob alone.")
+            "is analysed from Bookie/Sportradar/FotMob alone.")
         return base
 
     div = raw_block.get("division")

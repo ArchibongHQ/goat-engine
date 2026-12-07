@@ -109,7 +109,7 @@ for rec in local:
     pr = {"n": rec["n"], "eventId": rec["eventId"], "home": rec["home"],
           "away": rec["away"], "pick_39b": rec["pick_39b"],
           "quoted_odds": rec["quoted_odds"],
-          "sportybet_odds": (rec.get("sportybet_exact") or {}).get("odds"),
+          "bookie_odds": (rec.get("bookie_exact") or {}).get("odds"),
           "ref_odds": rec.get("ref_odds") or {}}
     out = A.adjudicate(pr, web_all[str(rec["n"])])
     check("rule7 fixture stable #%d" % rec["n"],

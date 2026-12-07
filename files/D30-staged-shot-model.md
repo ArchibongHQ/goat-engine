@@ -143,7 +143,7 @@ Everything in this section is **not done now** and must not be started before th
 
 ## 8. Open questions (for Peter — do not guess)
 
-1. **Shot-location feed.** As with D29 Stage 2: is there a budget for a paid shot-level feed, or is the full spatial IRT limited to free feeds (StatsBomb open data, eleven competitions, barely overlapping SportyBet's leagues)? The full model cannot be built without an answer, and the answer should be taken jointly with D29's Stage 2 feed decision (§4).
+1. **Shot-location feed.** As with D29 Stage 2: is there a budget for a paid shot-level feed, or is the full spatial IRT limited to free feeds (StatsBomb open data, eleven competitions, barely overlapping Bookie's leagues)? The full model cannot be built without an answer, and the answer should be taken jointly with D29's Stage 2 feed decision (§4).
 2. **How much of λ may the staged rates move?** Once fitted, should the stage-informed adjustment to attack/defence rates be capped (e.g. λ moves at most X%) as a safety bound, or is the P1 gate alone sufficient? The staged rates are noisier than the goal rates (small samples per stage), so a cap is worth considering — but the cap value is a decision, not something this design sets.
 3. **Stage-rate window.** §3 uses the last-5 window (shared with D29). Is five matches the right window for stage rates, or should conversion (stage 3) use a longer window because it is the noisiest stage (fewest events per match)? A longer window for stage 3 trades recency for stability; the trade must be tested at the gate, but Peter's preference on window discipline (recency vs stability) would guide the test.
 

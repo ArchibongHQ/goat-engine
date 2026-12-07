@@ -142,7 +142,7 @@ def label_disagreement(engine_p, verifier_p, engine_best=None,
         "totals|Over 2.5") of each side's best market, or None when
         unknown — a missing best market never forces a disagreement.
     engine_value / verifier_value: bool — does that side call the
-        selected market value at SportyBet's price (p > de-vigged q)?
+        selected market value at Bookie's price (p > de-vigged q)?
         None when unknown.
     close_q: de-vigged closing implied probability (fraction) for the
         selected market, or None when no close is available.
@@ -909,7 +909,7 @@ def independence_audit(payload):
     "not_available", never to a crash):
       engine_p, verifier_p (fractions, selected market),
       engine_best, verifier_best (canonical market keys),
-      engine_value, verifier_value (bool, value at SportyBet price),
+      engine_value, verifier_value (bool, value at Bookie price),
       close_q (de-vigged closing implied probability, fraction),
       candidates (for the market sweep), selected (engine pick),
       verifier_map (VerifierCalibrationMap or dict),

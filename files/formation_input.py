@@ -58,7 +58,7 @@ FORMATION_PRIOR_PROVENANCE = (
     "shrunk hard toward zero). Defensive formations do not increase "
     "winning (prior, not a ban). Fitted values wait for the full text "
     "and the 30-day gate (per-league re-fit). Top-European-league "
-    "estimates; SportyBet leagues differ."
+    "estimates; Bookie leagues differ."
 )
 
 # Corners multipliers by category (interim priors). Offensive +4%,

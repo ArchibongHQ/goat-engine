@@ -1716,7 +1716,7 @@ money was staked. A won slip returns its odds; a lost slip returns nothing.</p>
 price just before kickoff. A positive number means the price taken was
 better than the closing price. Only legs with a usable closing price count
 in the average; legs with no partner price are left out, never guessed.</p>
-<p><b>Sources.</b> SportyBet Nigeria (fixtures, odds, booking codes),
+<p><b>Sources.</b> Bookie Nigeria (fixtures, odds, booking codes),
 Sportradar gismo (results), the day's scores file. Anything not acquired is
 marked as not available — nothing was invented to fill a gap.</p>
 <p><b>Final word.</b> The morning scoring settles the pending legs and is the

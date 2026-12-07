@@ -2,7 +2,7 @@
 """goat_verifier_market_model.py — p_mm: the market-model probability (C1 §10).
 
 Fits an independent-Poisson goals model (lambda_home, lambda_away) to a
-fixture's OWN SportyBet prices (de-vigged 1X2, plus the totals grid where
+fixture's OWN Bookie prices (de-vigged 1X2, plus the totals grid where
 the fixture offers one), by deterministic least squares. p_mm for any
 goal-family market is the fitted model's probability of that outcome.
 
@@ -39,7 +39,7 @@ ladder.devig_power and cross-tested against it — the same power de-vig
 the engine's grading/CLV path uses. Proportional is LEGACY, kept only
 as the fallback and for backward-compatible params. The 1 Dec P3
 default (proportional until OO-EPC wins on 1X2 log-loss) is superseded
-for the live path: OO-EPC stays shadow/opt-in until it wins on SportyBet
+for the live path: OO-EPC stays shadow/opt-in until it wins on Bookie
 NG scored fixtures (the P3 test, owned by A4/E5) — the paper's own
 Pinnacle gain over multiplicative is only ~0.0002 log-loss, so that
 switch is evidence-gated, not assumed. FL-GLM
@@ -49,7 +49,7 @@ mm_gap_max is NEVER re-expressed against FL-GLM until the 30-day gate.
 Cardozo & Rivero-Wildemauwe 2026 (arXiv:2609.12878) show
 favourite-longshot bias is near-zero/unstable in sports (sports
 longshots +2.4%/+18.1% pooled, CIs include 0) — the FL-GLM parameter
-must be fitted on SportyBet NG football per family, never imported with
+must be fitted on Bookie NG football per family, never imported with
 an assumed sign.
 """
 
@@ -77,7 +77,7 @@ def devig_oo_epc(odds, k=1):
     """OO-EPC de-vig (Goto, Takeishi & Yairi 2026, arXiv:2604.17194,
     Algorithm 5). Local mirror of E5's ladder.devig_oo_epc — same
     formula, cross-tested against it (see tests). OPT-IN ONLY, never the
-    default until it wins on 1X2 log-loss on SportyBet NG scored
+    default until it wins on 1X2 log-loss on Bookie NG scored
     fixtures (the P3 test). Returns (probabilities, used_fallback)."""
     inv = []
     for o in odds:
@@ -237,7 +237,7 @@ def resolve_fair_price_source(params):
 
     Returns {"source", "devig_method", "fl_glm": {...}}.
     FL-GLM is NEVER used until a per-family parameter with a CI
-    excluding 0 exists (fitted at the 30-day gate on SportyBet NG
+    excluding 0 exists (fitted at the 30-day gate on Bookie NG
     football, per family, never with an assumed sign — Cardozo 2026).
     If params ever claims FL-GLM fitted without that evidence, the guard
     falls back to the odds-only method and records a finding instead of

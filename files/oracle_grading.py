@@ -159,9 +159,9 @@ class MatchResult:
 
 
 def bookings_counts(result: MatchResult, half: str = "ft") -> Optional[tuple[int, int]]:
-    """(home, away) BOOKINGS as SportyBet counts them: a yellow card is 1 booking and a red card 2; the second yellow
-    that leads to a red is not counted on its own. SportyBet's Football Markets help article says so (login-gated; read
-    as indexed search text on 2026-11-17, matching a third-party SportyBet guide). `yellow` already excludes the second
+    """(home, away) BOOKINGS as Bookie counts them: a yellow card is 1 booking and a red card 2; the second yellow
+    that leads to a red is not counted on its own. Bookie's Football Markets help article says so (login-gated; read
+    as indexed search text on 2026-11-17, matching a third-party Bookie guide). `yellow` already excludes the second
     yellow and `red` includes yellow/red, so a two-yellow sending-off is 1 + 2 = 3, a straight red alone 2.
     First half: the results feed has only a colour-blind first-half total (`cards_1h`), so it is weighed only when no
     red card was shown in the whole match (then every first-half card was a yellow). None = cannot be graded."""
@@ -521,7 +521,7 @@ def grade_side_or_total(
 
 
 _MS_SCORE = re.compile(r"(\d+)\s*:\s*(\d+)")
-#: SportyBet "Multiscores" (market 551): 11 mutually exclusive outcomes covering every regular-time score.
+#: Bookie "Multiscores" (market 551): 11 mutually exclusive outcomes covering every regular-time score.
 MULTISCORE_LABELS: tuple[str, ...] = (
     "1:0, 2:0 or 3:0", "0:1, 0:2 or 0:3", "4:0, 5:0 or 6:0", "0:4, 0:5 or 0:6",
     "2:1, 3:1 or 4:1", "1:2, 1:3 or 1:4", "3:2, 4:2, 4:3 or 5:1", "2:3, 2:4, 3:4 or 1:5",
@@ -678,7 +678,7 @@ _DC_AND_TOTAL_RE = re.compile(r"^dc(1x|x2|12)_and_((?:over|under)\d+)$")
 #: Team Goal Bounds top band; any band reaching it is open-ended ("1-3+").
 #: Mirrors packages/engine GOAL_BOUNDS_TEAM_TOP. [2026-10-03 audit]
 GOAL_BOUNDS_TEAM_TOP = 3
-#: Match-level Goal Bounds top band ("3-5+", "2-5+" on SportyBet id 450001): the
+#: Match-level Goal Bounds top band ("3-5+", "2-5+" on Bookie id 450001): the
 #: band reaching 5 is open-ended, so `gb_match_3_5` = 3 OR MORE total goals (it
 #: settles exactly like Over 2.5) and `gb_match_2_5` = 2 or more (Over 1.5).
 GOAL_BOUNDS_MATCH_TOP = 5
@@ -1034,7 +1034,7 @@ def _grade_counts(mt: str, result: MatchResult, line: Optional[float]) -> Option
         if base.startswith(_stat):
             # §23.13 WS9-E: 1H cards grade on cards_1h (the same bug the corner
             # fix removes: stripping fh_ must not read the FULL-TIME count).
-            # [2026-11-17] cards markets are SportyBet Bookings: a red weighs 2 (bookings_counts).
+            # [2026-11-17] cards markets are Bookie Bookings: a red weighs 2 (bookings_counts).
             src = (bookings_counts(result, "1h" if half == "fh_" else "ft") if _stat == "cards"
                    else getattr(result, _attr))
             if src is None:
@@ -1056,7 +1056,7 @@ def _grade_counts(mt: str, result: MatchResult, line: Optional[float]) -> Option
         # Booking points = 10 x yellow + 25 x red per side (decision 2026-10-18,
         # §23.13 WS9-E). Yellow 10 / red 25 and "one player cannot cause more than
         # 35 booking points" (a second yellow scores 10 + 25, the 2nd yellow itself
-        # is not counted): SportyBet's own Football Markets help article (indexed
+        # is not counted): Bookie's own Football Markets help article (indexed
         # text; https://sportybetng.zendesk.com/hc/en-us/articles/360006289097 is
         # login-gated, so not read verbatim), goal.com
         # (https://www.goal.com/en-gb/betting/what-are-booking-points-and-how-do-they-work/bltb800276edd4ee1e4)
@@ -1226,7 +1226,7 @@ def _grade_full(h: int, a: int, mt: str, line: Optional[float]) -> Optional[Outc
             # [2026-10-09 W8 / D9] Match-level bands count TOTAL goals; the top band
             # ("3-5+", "2-5+") is open-ended.
             return grade_bound(h + a, lo, 10**6 if hi >= GOAL_BOUNDS_MATCH_TOP else hi)
-        # [2026-10-03 audit] The team bounds top band is open-ended on SportyBet
+        # [2026-10-03 audit] The team bounds top band is open-ended on Bookie
         # ("1-3+" = 1 or more), mirroring the engine's GOAL_BOUNDS_TEAM_TOP.
         if hi >= GOAL_BOUNDS_TEAM_TOP:
             hi = 10**6

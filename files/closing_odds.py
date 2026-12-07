@@ -3,7 +3,7 @@
 
 Adapted from ORACLE `tools/settlement/closing_odds.py` + `tools/
 closing_odds_snapshot.py` (verbatim copies in oracle_closing_odds.py and
-oracle_closing_odds_snapshot.py). G.O.A.T. adaptations: the SportyBet
+oracle_closing_odds_snapshot.py). G.O.A.T. adaptations: the Bookie
 factsCenter/event endpoint is read with curl (pipeline transport rule)
 against G.O.A.T.'s own E2 endpoint, and candidates come from a verdicts
 file (one row per SELECTION verdict) instead of a method file.
@@ -27,11 +27,11 @@ HOW IT RUNS (pipeline step, closing capture):
     bounded by one 5-min move, and the T-30 snapshot is exact).
   - Early-pass verdicts (00:00-06:00 fixtures, in early_verdicts.json) are
     captured too when passed via --extra-verdicts; without it the sweep
-    only sees verdicts.json and those fixtures get no SportyBet close.
+    only sees verdicts.json and those fixtures get no Bookie close.
   - Missing is not zero: an outcome off the book (suspended / withdrawn)
     writes no row.
 
-  F1 (6 Dec 2026, Peter-approved): under sustained SportyBet rate
+  F1 (6 Dec 2026, Peter-approved): under sustained Bookie rate
   limiting the 5/10/20/40s retry ladder made a tick WORSE than the old
   code (worst case 85s of sleeps per event; 59 due events ~5,015s vs
   the 300s cron window), and the old write-at-end discarded a whole
@@ -74,11 +74,11 @@ HOW IT RUNS (pipeline step, closing capture):
     into closing_prices.json.
 
 CLOSING PRICE PRIORITY ORDER (Peter's decision, 1 Dec 2026):
-  1. SportyBet's own close (this module) -- every fixture, always; the
+  1. Bookie's own close (this module) -- every fixture, always; the
      DEFAULT closing price and the only one that exists for every fixture.
   2. Pinnacle via OddsPapi HISTORY after settlement (sharp_history_pull.py,
      quota-free, 1 call/5s) — the PRIMARY sharp close. Recorded as a
-     SEPARATE sharp_clv field, never replacing the SportyBet close.
+     SEPARATE sharp_clv field, never replacing the Bookie close.
   3. Pinnacle via OddsPapi LIVE sampling (pre-kickoff only, <=7/day,
      quota-guarded) — sharp_clv field only.
   4. The Odds API key -- FALLBACK ONLY, activates only if Peter supplies
@@ -220,7 +220,7 @@ def _num(v):
 def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
     """Live factsCenter event payload (data object) or None. curl, retries.
 
-    SportyBet success is bizCode == 10000. Any other bizCode (e.g. 19411
+    Bookie success is bizCode == 10000. Any other bizCode (e.g. 19411
     rate limit) is rejected, never returned as event data -- a rate-limit
     payload has no `data` key, and the old `doc.get("data", doc)` fallback
     returned the whole error document as if it were event data. A payload
@@ -945,7 +945,7 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                 "seen_at": seen_at,
                 "kickoff_utc": ko_utc,
                 "minutes_to_ko": round(mins, 1),
-                "source": "sportybet:close",
+                "source": "bookie:close",
             })
         if on_event_rows is not None:
             try:

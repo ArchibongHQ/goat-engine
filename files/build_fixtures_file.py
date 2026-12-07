@@ -628,7 +628,7 @@ def markets_html(br, event, verdict):
     if len(groups) != len(inv):
         # Defensive: never silently drop a row; fall back to flat listing.
         groups = ["Other"] * len(inv)
-    parts = ["<p class='meta'>%d markets offered on SportyBet Nigeria. "
+    parts = ["<p class='meta'>%d markets offered on Bookie Nigeria. "
              "Every market with every outcome @ odds — never truncated.</p>"
              % len(inv)]
     cur = None
@@ -720,7 +720,7 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
     if event is None:
         head.append("<p><b>Acquisition record unavailable</b> — this "
                     "fixture is in fixtures.json but has no record in "
-                    "events.json, so no SportyBet stats or market "
+                    "events.json, so no Bookie stats or market "
                     "inventory exist for it.</p>")
 
     # Four nested sub-sections inside one parent dropdown.

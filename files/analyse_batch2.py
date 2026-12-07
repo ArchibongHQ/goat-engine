@@ -87,7 +87,7 @@ def ti(odds_list):
 
 def _is_live(odds):
     """Dead-odds guard (FIX-FIRST, review F4, 5 Dec 2026): a price is
-    live only when it is a number > 1.0. SportyBet emits 0.0
+    live only when it is a number > 1.0. Bookie emits 0.0
     (suspended/placeholder) and 1.0 lines; neither is a price and
     neither may enter a de-vig or a candidate — margin_removed_implied
     raises on odds <= 1.0 and 1.0/0.0 raises ZeroDivisionError, and this
@@ -711,9 +711,19 @@ def build_cands(eid, md):
         if all(k in gb for k in exact):
             etis, _ = ti([gb[k] for k in exact])
             exact_p = dict(zip(exact, etis))
-            for lbl, rng, p in (("1-3", ("1", "2", "3"), sum(pois(lam, k) for k in (1, 2, 3))),
-                                ("2-4", ("2", "3", "4"), sum(pois(lam, k) for k in (2, 3, 4)))):
+            for lbl, rng in (("1-3", ("1", "2", "3")),
+                             ("2-4", ("2", "3", "4"))):
                 if lbl in gb:
+                    # FIX 1 (6 Dec 2026, family-dominance bug): the range
+                    # model probability is the BOOK's de-vigged exact-total
+                    # probability (gs.book_range_prob), NOT Poisson — the
+                    # thin-tailed Poisson overstates P(1-3) by ~4pts on
+                    # every fixture. raw == imp by construction here (the
+                    # implied is the same partition sum); None = no
+                    # complete book partition -> skip, never Poisson.
+                    p = gs.book_range_prob(gb, lbl)
+                    if p is None:
+                        continue
                     imp = sum(exact_p[k] for k in rng)
                     cands.append(dict(label=f"Goal Bounds {lbl}", family="goal_bounds", market="Goal Bounds",
                                       specifier="", outcome=lbl, raw=p, odds=gb[lbl], imp=imp,
@@ -722,8 +732,14 @@ def build_cands(eid, md):
     # Excluded Number of Goals (Fix 4, 5 Dec 2026): market "Excluded
     # Goals", desc "Excluded Number of Goals", offered on 16/17 live
     # payloads (slice E §4) but never priced. An outcome k wins when the
-    # match total is NOT k, so P = 1 - P(total = k) from the same
-    # match-total Poisson distribution the Goal Bounds pricer uses (lam).
+    # match total is NOT k, so P = 1 - P(total = k) from the BOOK's
+    # de-vigged exact-total distribution (the Goal Bounds market's
+    # exact-total partition, gs.book_excluded_prob) — FIX 1, 6 Dec 2026:
+    # the thin-tailed Poisson overstates P(total != 0) by ~2.6pts on
+    # average (measured 6 Dec: +2.64 all batch-6 fixtures, +3.08 on the
+    # picked fixtures — the gap grows with lam, so no single number is
+    # mix-free). No Goal Bounds partition on the fixture -> no
+    # Excluded Goals candidate (fail closed, never Poisson).
     # The six "not k" outcomes are NOT a partition: their fair probs sum
     # to 5 (sum_k P(total != k) = 6 - 1), so the margin-removed implied
     # divides sum(1/o) by 5, not by sum(1/o). Verified against the live
@@ -740,7 +756,9 @@ def build_cands(eid, md):
             scale = sum(inv) / 5.0
             ex_imp = {k: v / scale for k, v in zip(exact, inv)}
             for k in ("0", "1", "2", "3", "4"):
-                p = 1 - pois(lam, int(k))
+                p = gs.book_excluded_prob(gb, k)
+                if p is None:
+                    continue
                 cands.append(dict(label=f"Excluded Goals not {k}", family="excluded_number_of_goals", market="Excluded Goals",
                                   specifier="", outcome=k, raw=p, odds=ex[k], imp=ex_imp[k],
                                   edge=(p - ex_imp[k]) * 100, ev=False, conf_extra=0, in_set=True,
@@ -1058,7 +1076,7 @@ def build_families(eid, md, cands, pick):
         reason=("De-vigged over the exact-total partition (ranges overlap). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "goal_bounds" else " Not selected; low Goal Bounds ranges are Under-direction, banned by rule 17.")))
     s = summ("excluded_number_of_goals")
     fams["excluded_number_of_goals"] = dict(selected=(pick and pick["family"] == "excluded_number_of_goals"),
-        reason=("Exact-total exclusions priced from the match-total Poisson (P(total != k) = 1 - P(total = k)); margin-removed implied over the six-outcome /5 partition (the six 'not k' fair probs sum to 5). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected; the '5+' outcome is total <= 4, i.e. Under-direction, banned by rule 17 and never priced.")))
+        reason=("Exact-total exclusions priced from the book's de-vigged exact-total distribution (FIX 1: P(total != k) = 1 - q(k) off the Goal Bounds partition, not Poisson); margin-removed implied over the six-outcome /5 partition (the six 'not k' fair probs sum to 5). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected; the '5+' outcome is total <= 4, i.e. Under-direction, banned by rule 17 and never priced.")))
     s = summ("to_qualify")
 
     sel = pick and pick["family"] == "to_qualify"
@@ -1162,7 +1180,17 @@ for eid in IDS:
     pivot_record = None
     pick = None
     if elig:
-        pick = max(elig, key=lambda c: c["score"]["total"])
+        # FIX 6 Dec 2026 (Fix 2, family-dominance): the pick is the max
+        # CALIBRATED edge, not the max combined score — the same rule
+        # batches 4-6 use via goat_scoring.decide_pick (edge, raw_prob).
+        # The calibrated edge already lives on every scored candidate
+        # as c["score"]["value_edge"] (score_cand: round of
+        # gs.calibrated_edge / gs.calibrated_ev_edge). The old combined
+        # key let near-certainties win on Confidence + legacy LowVar
+        # (both pure functions of raw probability) despite a negative
+        # edge — e.g. Excluded-Goals 0 at 1.04 / edge -15.3.
+        pick = max(elig, key=lambda c: (c["score"]["value_edge"],
+                                        c["not_lose"] * 100))
         # NE28 (F6, rule 18): if the strongest market overall would be
         # an Under with higher raw prob than the pick, REDIRECT the
         # pick to the dominant team's AH line when one qualifies (raw
@@ -1258,10 +1286,10 @@ for eid in IDS:
     # FIX (5 Dec 2026): lam_book is None when no Over/Under 2.5 was
     # offered — format as n/a (same guard as the totals reason).
     lam_book_txt = f"{md['lam_book']:.2f}" if md["lam_book"] is not None else "n/a"
-    rat = (f"Model lambda H {md['lh']:.2f} / A {md['la']:.2f} (total {md['lam']:.2f}; book-implied total {lam_book_txt} where available; league mean {md['league_lam']:.2f}) from SportyBet Nigeria 1X2 de-vigged H {md['ph0']*100:.1f}%/D {md['pd0']*100:.1f}%/A {md['pa0']*100:.1f}% and gismo season data (retrieved 5 Dec 2026 03:58 UTC). "
+    rat = (f"Model lambda H {md['lh']:.2f} / A {md['la']:.2f} (total {md['lam']:.2f}; book-implied total {lam_book_txt} where available; league mean {md['league_lam']:.2f}) from Bookie Nigeria 1X2 de-vigged H {md['ph0']*100:.1f}%/D {md['pd0']*100:.1f}%/A {md['pa0']*100:.1f}% and gismo season data (retrieved 5 Dec 2026 03:58 UTC). "
            f"Form: {fx['home']} {md['form_h']} (ppg {md['ppg_h']}, pos {md['pos_h']}) vs {fx['away']} {md['form_a']} (ppg {md['ppg_a']}, pos {md['pos_a']}); season Over 2.5 H {md['over25_h']}% / A {md['over25_a']}%. "
            f"Previews ({pv['n']} found, 5 Dec 2026): {pv['note']}. "
-           f"{pick['label']} P={pick['not_lose']*100:.1f}% vs margin-removed implied {pick['imp']*100:.1f}% (SportyBet Nigeria odds, retrieved 5 Dec 2026 03:30 UTC); confidence {s['conf']} = {pick['not_lose']*100:.1f} - {band_gap(pick['imp']*100)} band" + (" - 4 corners" if pick['family'] == 'corners' else "") + f".{fdnote}{wnote}")
+           f"{pick['label']} P={pick['not_lose']*100:.1f}% vs margin-removed implied {pick['imp']*100:.1f}% (Bookie Nigeria odds, retrieved 5 Dec 2026 03:30 UTC); confidence {s['conf']} = {pick['not_lose']*100:.1f} - {band_gap(pick['imp']*100)} band" + (" - 4 corners" if pick['family'] == 'corners' else "") + f".{fdnote}{wnote}")
     if pivoted:
         # D4 fix (3 Dec 2026): the rationale must name the ACTUAL
         # landing family — the old sentence always claimed "the

@@ -1,6 +1,6 @@
 """Regression tests for the live book_main_slips.py pacing fix (F-198).
 
-F-198 (4 Dec 2026): SportyBet rate-limits the E2 event endpoint with
+F-198 (4 Dec 2026): Bookie rate-limits the E2 event endpoint with
 bizCode 19411 after ~30-40 rapid requests. The 4 Dec morning run paced
 binds at 0.15s and dropped 117 legs on it; the paced re-book (2s +
 120s escalating backoff, max 5 retries) recovered every flare (16/16)

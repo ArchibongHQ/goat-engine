@@ -125,10 +125,10 @@ For each leg, the SAME screen the verifier runs as S6
 (goat_verifier_p8.screen_outcome, same 10% default threshold, same
 full-time 1X2-family scope, same market-id guard) is run against
 the loaded consensus (load_consensus). Two directions are flagged:
-  * "above_consensus": SportyBet stands >= threshold above the
+  * "above_consensus": Bookie stands >= threshold above the
     consensus fair price — the Kaunitz direction (a favourable
     outlier for the bettor).
-  * "below_consensus": SportyBet stands >= threshold BELOW the
+  * "below_consensus": Bookie stands >= threshold BELOW the
     consensus fair price — the price disagrees strongly the other
     way (a poor price vs consensus, which questions the pick).
     This direction is a D8 extension: Kaunitz/P8 and S6 screen only
@@ -508,9 +508,9 @@ def screen_slip_consensus(legs, consensus,
     S6 screen (goat_verifier_p8.screen_outcome) — same threshold,
     same full-time 1X2-family scope, same market-id guard.
 
-    Per leg: "above_consensus" (SportyBet >= threshold above the
+    Per leg: "above_consensus" (Bookie >= threshold above the
     consensus fair price — the Kaunitz direction), "below_consensus"
-    (SportyBet >= threshold BELOW fair — a D8-only extension; S6
+    (Bookie >= threshold BELOW fair — a D8-only extension; S6
     screens the above direction only), "in_line", or "unscreened"
     with a reason (no consensus mapping / no consensus entry / no
     consensus file). Returns the per-leg screens plus slip counts.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Book the "Feeling Lucky" slip on SportyBet Nigeria via E3.
+"""Book the "Feeling Lucky" slip on Bookie Nigeria via E3.
 
 Feeling Lucky plan (Peter approved 4 Dec 2026):
 ~/workspace/your_files/daily-oracle-plan/feeling-lucky-plan-2026-12-04.md

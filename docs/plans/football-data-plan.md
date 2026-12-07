@@ -25,7 +25,7 @@ Verified just now, all 21 divisions download cleanly:
 | Both Halves Under 1.5 rates | The audit found Both Halves rates were *inferred*, never measured | `HTHG/HTAG` (half-time goals) for every match — Both Halves rates computed from actual half-time scores, per league and per team |
 | Season-long team rates: corners, cards, shots, shots on target, fouls | The probe's `match_statistics` gives last-5 rates only; the shrinkage target ("league mean") is currently estimated from thin samples | Season-long per-team and per-league means for corners (HC/AC), cards (HY/AY/HR/AR), shots (HS/AS), shots on target (HST/AST), fouls (HF/AF) — the correct shrinkage targets |
 | xG | xG coverage is 26.7% of fixtures (FotMob only, top leagues) | HxG/AxG for all 21 divisions, 100% populated — lifts xG coverage for the covered leagues to ~100% |
-| Closing-line consensus | CLV tracking (approved addition 3) currently compares kickoff price vs analysis price on SportyBet only — no independent market closing line | `Max`/`Avg`/Betfair Exchange closing odds per match — an independent market consensus to measure closing-line value against |
+| Closing-line consensus | CLV tracking (approved addition 3) currently compares kickoff price vs analysis price on Bookie only — no independent market closing line | `Max`/`Avg`/Betfair Exchange closing odds per match — an independent market consensus to measure closing-line value against |
 | Referee data | Referee averages are "Not publicly available" almost everywhere | `Referee` per match in the divisions that carry it (E0 yes, SP1 no) — referee identity, and with history, referee averages (cards per game) computed from the file itself |
 | Backtesting | The selection rules (value gate, 5-point margin, corner rule) have never been tested on history — they were set from one day's post-mortem | 30 seasons of results + odds per division: replay the rules over past seasons and measure whether they actually win before trusting them |
 
@@ -54,7 +54,7 @@ Verified just now, all 21 divisions download cleanly:
 - The **shrinkage target** for small samples becomes the true league mean from thousands of matches instead of a thin estimate.
 - **Both Halves** selections become measured (from HT scores) instead of inferred — this closes audit issue #4's Both Halves finding directly.
 - **xG coverage** rises for the covered leagues, so totals and BTTS picks there are judged on chance quality, not just goal counts.
-- **CLV** gets an independent market closing line (Avg/Max/Betfair Exchange) instead of only SportyBet's own kickoff price.
+- **CLV** gets an independent market closing line (Avg/Max/Betfair Exchange) instead of only Bookie's own kickoff price.
 - **Calibration** gets real base rates, so a "65% confidence" can be checked against what actually happens at that price band in that league over seasons, not just over our 30 days.
 
 ## 5. Phase 2 — backtesting (the part that validates the rules)
@@ -85,7 +85,7 @@ With past seasons on disk, build a backtest harness that replays G.O.A.T.'s sele
 
 - **Phase 1 — daily refresh + derived tables + packet block (build now, first live use in the 2 Dec run).** Download, staleness check, parse, name mapping, derived base-rate/team/referee tables, the `football_data` block in the analysis packet, report dropdown rows. Built after the current rebuild lands, so it does not disturb the 06:00 delivery.
 - **Phase 2 — backtest harness (build after Phase 1).** Last 5 seasons, rules replayed, hit rate/ROI/calibration by market, league and odds band, rule on/off comparison. Results feed the calibration map and the league gate.
-- **Phase 3 — CLV consensus (from the 2 Dec run, once Phase 1 is live).** Closing-line value measured against Avg/Max/Betfair Exchange as well as SportyBet's own kickoff price.
+- **Phase 3 — CLV consensus (from the 2 Dec run, once Phase 1 is live).** Closing-line value measured against Avg/Max/Betfair Exchange as well as Bookie's own kickoff price.
 
 **Approval asked:** Phase 1 now, or Phases 1+2 together, or not now. If approved, Phase 1 is built today and first used in the 2 Dec 04:15 run.
 **Approved 1 Dec ~03:44 WAT: Phases 1 and 2.** Phase 1 build starts immediately (standalone module under `daily-runs/2026-12-01/football_data/`, wired into acquire.py after the current rebuild lands); Phase 2 backtest harness built after Phase 1. Phase 3 remains unapproved.

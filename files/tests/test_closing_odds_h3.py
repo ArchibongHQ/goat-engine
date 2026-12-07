@@ -95,12 +95,12 @@ def _seed_checkpoint(run_dir, event_id="sr:match:26", n=3):
                 "outcome": o, "odds": odds,
                 "retrieved_at": "2026-12-02T11:35:00Z",
                 "kickoff_utc": "2026-12-02T12:06:00Z",
-                "source": "sportybet:close",
-                "reference": "sportybet_close",
+                "source": "bookie:close",
+                "reference": "bookie_close",
                 "usable": True, "usable_why": "seed",
                 "snapshot_window": "T-25..35"} for o, odds in outcomes]
     doc = {"date": os.path.basename(os.path.normpath(run_dir)),
-           "source": "sportybet:close",
+           "source": "bookie:close",
            "prices": {event_id: entries}}
     with open(_checkpoint_path(run_dir), "w") as f:
         json.dump(doc, f)
@@ -144,7 +144,7 @@ class TestCheckpointMidTick(unittest.TestCase):
                                 "no checkpoint after 2 attempted events")
                 ckpt = _load_json(_checkpoint_path(run_dir))
                 self.assertEqual(set(ckpt), {"date", "source", "prices"})
-                self.assertEqual(ckpt["source"], "sportybet:close")
+                self.assertEqual(ckpt["source"], "bookie:close")
                 self.assertEqual(sorted(ckpt["prices"]),
                                  ["sr:match:26", "sr:match:28"])
                 self.assertEqual(
@@ -332,14 +332,14 @@ class TestMainDeletesCheckpoint(unittest.TestCase):
                                   _selection("sr:match:30", 30)])
         # Seed a checkpoint from a "killed" earlier tick.
         seed = {"date": os.path.basename(run_dir),
-                "source": "sportybet:close",
+                "source": "bookie:close",
                 "prices": {"sr:match:26": [{"market": "1X2", "market_id": "1",
                                             "specifier": "", "outcome": "Home",
                                             "odds": 2.44,
                                             "retrieved_at": "2026-12-02T11:35:00Z",
                                             "kickoff_utc": "2026-12-02T12:06:00Z",
-                                            "source": "sportybet:close",
-                                            "reference": "sportybet_close",
+                                            "source": "bookie:close",
+                                            "reference": "bookie_close",
                                             "usable": True, "usable_why": "seed",
                                             "snapshot_window": "T-25..35"}]}}
         with open(_checkpoint_path(run_dir), "w") as f:

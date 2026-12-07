@@ -3,7 +3,7 @@
 **Date:** 3 Dec 2026, ~09:33 WAT (08:33 UTC)
 **Checked by:** Slice B agent (gismo current-season stats pull)
 **Scope:** whether bulk harvesting of Sportradar's gismo widget backend
-(`stats.fn.sportradar.com`, the backend behind SportyBet's stats widgets) is
+(`stats.fn.sportradar.com`, the backend behind Bookie's stats widgets) is
 permitted, before any bulk pull.
 **Gstack session:** 782-1796286720-c3c6c85a
 
@@ -83,7 +83,7 @@ for a non-customer harvesting the backend directly):
 
 Source: `https://developer.sportradar.com/sportradar-updates/page/widget-terms-and-conditions-for-publishers`
 (19.08.2021), read 3 Dec 2026. This is the agreement under which a publisher
-(here, SportyBet) may display Sportradar widgets. It licenses the **publisher**
+(here, Bookie) may display Sportradar widgets. It licenses the **publisher**
 to display the widget as provided — §2.2(a): publisher must "display the
 Widget – and embed any related API – **as provided by Sportradar, and not
 edit it or change it in any way**... without Sportradar's written consent".
@@ -91,22 +91,22 @@ It grants nothing to a third party to bypass the widget and call the backend
 directly, harvest the underlying data, and store it elsewhere. The widget
 backend is a publisher-licensed display product, not a public API.
 
-## 4. SportyBet Terms and Conditions, §E "Use of the Website"
+## 4. Bookie Terms and Conditions, §E "Use of the Website"
 
 Source: `https://www.sportybet.com/tz/m/help/about/terms-and-conditions/use-of-the-website`
-(official SportyBet help pages; same §E text surfaced for the Nigeria-facing
-terms), read 3 Dec 2026. Gismo is the stats widget embedded in SportyBet's
-site, so SportyBet's own terms also govern the data as presented there:
+(official Bookie help pages; same §E text surfaced for the Nigeria-facing
+terms), read 3 Dec 2026. Gismo is the stats widget embedded in Bookie's
+site, so Bookie's own terms also govern the data as presented there:
 
 - **§E.1.1** — "Information accessed by you on the Website (including
   results, **statistics, sporting data and fixture lists**, odds and betting
   figures) is **for your personal use only and the distribution or commercial
   exploitation of such information is strictly prohibited**."
-- **§E.3.1 (Fair Use)** — "The Website and SportyBet products may only be
+- **§E.3.1 (Fair Use)** — "The Website and Bookie products may only be
   used **for the purposes of placing bets** on events and/or gaming products."
   Systematic bulk extraction into an analysis database is not placing bets.
 - **§E.4.3(a)(iii)** — a user is not permitted to "enter, access or attempt
-  to enter or access or otherwise bypass SportyBet's security system or
+  to enter or access or otherwise bypass Bookie's security system or
   **interfere in any way (including but not limited to, robots and similar
   devices)** with the relevant products or the Website". Automated bulk
   harvesting is the pattern this clause names.
@@ -121,13 +121,13 @@ site, so SportyBet's own terms also govern the data as presented there:
   host publishes no terms of use / API terms page that could be found (search
   for the host + "terms"/"robots" returns only the developer-site widget docs
   above). The governing terms are therefore Sportradar's Master T&Cs, the
-  Widget T&Cs, and SportyBet's T&Cs — all cited above.
-- **SportyBet robots.txt: conflicting third-party reports, not relied upon.**
+  Widget T&Cs, and Bookie's T&Cs — all cited above.
+- **Bookie robots.txt: conflicting third-party reports, not relied upon.**
   One checker (tools.yukai.uk, 26 Nov 2026) reports sportybet.com has no
   robots.txt; another (ai-visibility.lastminutedealshq.com) reports a
   robots.txt permitting core paths. Neither changes the verdict: the
   prohibition rests on the T&Cs and on gismo's own `Disallow: /`, not on
-  SportyBet's robots.txt.
+  Bookie's robots.txt.
 - **No gismo terms page grants any scraping/harvesting right.** Absence of a
   permission is not a permission; combined with the four prohibitions above,
   the honest reading is prohibition, not ambiguity.
@@ -141,7 +141,7 @@ site, so SportyBet's own terms also govern the data as presented there:
 | Sportradar Master T&Cs §2.2(vii), §2.3 | Data use only as display on authorised Properties under an Order Form | No Order Form exists; bulk download/store/analyse is outside the grant |
 | Sportradar Master T&Cs §2.10 | No gambling/betting-related use without express written approval | No approval exists |
 | Widget T&Cs for Publishers §2.2(a) | Widget displayed as provided, not edited/changed; licence runs to the publisher | No third-party grant to call the backend directly |
-| SportyBet T&Cs §E.1.1, §E.3.1, §E.4.3(a)(iii) | Personal use only; no distribution/commercial exploitation; site only for placing bets; no robots/similar devices | Bulk automated extraction violates all three |
+| Bookie T&Cs §E.1.1, §E.3.1, §E.4.3(a)(iii) | Personal use only; no distribution/commercial exploitation; site only for placing bets; no robots/similar devices | Bulk automated extraction violates all three |
 
 ## 7. Consequences and what remains
 

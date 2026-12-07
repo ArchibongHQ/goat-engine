@@ -200,7 +200,7 @@ def rebuild_events_odds(run_dir, repaired_ids):
         ev["odds"] = {
             "retrieved_at": datetime.now(timezone.utc).isoformat(
                 timespec="seconds").replace("+00:00", "Z"),
-            "source": "sportybet:event",
+            "source": "bookie:event",
             "market_count": len(flat), "markets": flat,
             "market_names": [m["name"] for m in flat],
             "lastOddsChangeTime": _latest_odds_change(flat),

@@ -408,7 +408,7 @@ for ev in events_in:
             "weather": ev.get("weather"),
             "footymetrics_league": fm_rates.get(norm(ev["league"])),
         },
-        "sources_used": ["sportybet:listing", "sportybet:event", "gismo", "fotmob",
+        "sources_used": ["bookie:listing", "bookie:event", "gismo", "fotmob",
                          "beyondelo", "open-meteo"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
     }
     rec["statscoverage"] = {

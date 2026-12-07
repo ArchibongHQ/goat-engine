@@ -203,7 +203,7 @@ def grade_goat_pick(pick, result_row):
             side = _side_from_outcome(outcome)
             if side is None:
                 return _not_gradeable(f"unparseable AH outcome: {outcome!r}")
-            # SportyBet hcp is the HOME handicap: Away line is -hcp.
+            # Bookie hcp is the HOME handicap: Away line is -hcp.
             line = hcp if side == "home" else -hcp
             if not og.is_settleable_line(line):
                 return _not_gradeable(
@@ -337,7 +337,7 @@ def grade_goat_pick(pick, result_row):
             lo, hi = int(m.group(2)), int(m.group(3))
             return _grade_via_leg(f"gb_{scope}_{lo}_{hi}", mr, odds)
         if fam == "result_and_totals":
-            # SportyBet "Result & Total Goals" is an AND: side wins AND total.
+            # Bookie "Result & Total Goals" is an AND: side wins AND total.
             m = re.match(r"(Home|Draw|Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)", outcome)
             if not m:
                 return _not_gradeable(

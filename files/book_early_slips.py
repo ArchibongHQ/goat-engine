@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Book the early-pass slips for 3 Dec 2026 on SportyBet Nigeria via E3.
+"""Book the early-pass slips for 3 Dec 2026 on Bookie Nigeria via E3.
 
 Usage:
     python3 book_early_slips.py --dry-run   # print categories + binding only
@@ -9,7 +9,7 @@ Rules (task body, early pass):
 - Codes only, no login, no stake. Book at whatever live odds for the
   chosen market (Peter's standing instruction). Skip a leg only if its
   market is no longer offered or its kickoff is inside 10 minutes.
-- Transport: SportyBet API GET reads use curl with retries (up to 5
+- Transport: Bookie API GET reads use curl with retries (up to 5
   attempts, growing backoff). The E3 share-code POST is NOT idempotent
   (it mints a live code) and is retried ONLY on curl exit 6 (DNS failure)
   / 7 (connect failure), max 3 attempts. A timeout, an unparseable
@@ -51,7 +51,7 @@ def ts():
 
 def get_json(url, timeout=25):
     """GET via curl, up to 5 attempts with growing backoff. Idempotent.
-    A bizCode 19411 response (SportyBet rate limit, F-206) is retried
+    A bizCode 19411 response (Bookie rate limit, F-206) is retried
     with backoff like a transport error — it is transient, not a dead
     market. After 5 attempts the last 19411 response is returned as-is
     so the caller can report fetch_failed:bizCode_19411."""

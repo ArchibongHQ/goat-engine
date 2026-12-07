@@ -216,7 +216,7 @@ class TestClvMissingIsNone(unittest.TestCase):
 
     def test_mean_clv_ignores_missing_rows_entirely(self):
         rows = [{"clv": "available", "usable": True, "clv_log": 0.10,
-                 "clv_pp": 1.0, "reference": "sportybet_close"},
+                 "clv_pp": 1.0, "reference": "bookie_close"},
                 {"clv": "not_available"},
                 {"clv": "not_available"}]
         mean = clv_mod.mean_clv(rows)
@@ -554,7 +554,7 @@ class TestSnapshotDriver(unittest.TestCase):
             self.assertEqual(e["retrieved_at"], "2026-12-02T11:30:00Z")
             self.assertEqual(e["kickoff_utc"], "2026-12-02T12:00:00Z")
             self.assertTrue(e["usable"])
-            self.assertEqual(e["reference"], "sportybet_close")
+            self.assertEqual(e["reference"], "bookie_close")
 
     def test_merge_keeps_latest_pre_kickoff_drops_in_play(self):
         old = {"sr:match:1": [{"market_id": "1", "specifier": "", "outcome": "Home",

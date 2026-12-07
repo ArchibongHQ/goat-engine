@@ -6,18 +6,18 @@ or:  python3 tests/test_item5_sharp_closing.py
 
 All live behaviour is exercised through STUBBED responses -- no key is
 in this environment and no live call is ever made. Covers:
-  * provider selection follows priority 1 -> 2 -> 3 (SportyBet close
+  * provider selection follows priority 1 -> 2 -> 3 (Bookie close
     always used when no sharp tier is available; OddsPapi history/live
     before The Odds API fallback);
   * the OddsPapi tier stays inert until BOTH the key is configured AND
     pinnacle_confirmed is true;
-  * the history path: strict-before-SportyBet-kickoff filter drops
+  * the history path: strict-before-Bookie-kickoff filter drops
     in-play points; fixture discovery uses from/to windows (not date);
     streaming parse never holds a whole board in memory;
   * the live-sampling quota guard refuses an 8th fixture in a day when
     the budget is 7;
-  * the minor-league degrade-to-SportyBet-close case (no Pinnacle price
-    -> sharp_clv not_available, SportyBet CLV untouched);
+  * the minor-league degrade-to-Bookie-close case (no Pinnacle price
+    -> sharp_clv not_available, Bookie CLV untouched);
   * the OddsPapi bookmakers catalogue check (Pinnacle Sports, slug
     pinnacle) and soccer sportId 10.
 """
@@ -152,13 +152,13 @@ class TestProviderSelection(unittest.TestCase):
         cfg = sharp.load_sharp_config({"odds_api_key": "fake-oa"})
         self.assertEqual(cfg["provider"], "odds_api")
 
-    def test_sportybet_close_always_used_when_no_sharp_tier(self):
+    def test_bookie_close_always_used_when_no_sharp_tier(self):
         # Priority 1: with no sharp config, scoring still computes the
-        # SportyBet-own CLV and records sharp_clv as not_available.
+        # Bookie-own CLV and records sharp_clv as not_available.
         closing = {"sr:match:111": [{"market_id": "1", "specifier": "",
                                      "outcome": "Home", "odds": 2.40,
-                                     "reference": "sportybet_close",
-                                     "source": "sportybet:close",
+                                     "reference": "bookie_close",
+                                     "source": "bookie:close",
                                      "retrieved_at": "2026-12-01T19:55:00Z",
                                      "usable": True}]}
         rows, summary = scoring.score_board([PICK_1X2], {}, closing)
@@ -248,7 +248,7 @@ class TestHistoryPath(unittest.TestCase):
         # log(2.44/2.40) = +0.0165.
         self.assertAlmostEqual(row["sharp_clv_log"], 0.0165, places=4)
         self.assertEqual(summary["sharp_clv"]["n_with_sharp_price"], 1)
-        # The SportyBet-own CLV is a SEPARATE field, untouched by sharp.
+        # The Bookie-own CLV is a SEPARATE field, untouched by sharp.
         self.assertEqual(rows[0]["clv"]["clv"], "not_available")
 
 
@@ -335,11 +335,11 @@ class TestOddsApiFallback(unittest.TestCase):
 
 
 class TestMinorLeagueDegrade(unittest.TestCase):
-    def test_no_pinnacle_price_degrades_to_sportybet_close(self):
+    def test_no_pinnacle_price_degrades_to_bookie_close(self):
         # Jamaica Premier League (untested Pinnacle coverage, likely
         # absent): the history stream has no market-101 points, so the
         # sharp close is None and scoring records sharp_clv
-        # not_available while the SportyBet-own CLV still works.
+        # not_available while the Bookie-own CLV still works.
         jamaica = dict(PICK_1X2, eventId="sr:match:74695564",
                        home="Arnett Gardens FC", away="Chapelton Maroons FC",
                        league="Premier League", odds=1.63,
@@ -350,8 +350,8 @@ class TestMinorLeagueDegrade(unittest.TestCase):
         self.assertIsNone(close)
         closing = {"sr:match:74695564": [{"market_id": "1", "specifier": "",
                                           "outcome": "Home", "odds": 1.60,
-                                          "reference": "sportybet_close",
-                                          "source": "sportybet:close",
+                                          "reference": "bookie_close",
+                                          "source": "bookie:close",
                                           "retrieved_at": "2026-12-01T00:55:00Z",
                                           "usable": True}]}
         rows, _ = scoring.score_board([jamaica], {}, closing)

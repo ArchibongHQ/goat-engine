@@ -236,12 +236,12 @@ pipeline ceiling; codes only).
 **Setup guide (for the forker's agent)** — prerequisites: a **VPS, not shared
 hosting** (Python + real cron + persistent filesystem + outbound API calls with
 custom headers); Ubuntu 22.04+, ≥2 vCPU, ≥4 GB RAM, ≥50 GB disk; **Python
-3.12**; git, curl, cron; outbound HTTPS to SportyBet, gismo, BetExplorer,
+3.12**; git, curl, cron; outbound HTTPS to Bookie, gismo, BetExplorer,
 OddsPapi, Telegram; timezone Africa/Lagos. Eight steps: clone and lay out the
 tree → Python environment (import scan first — no `requirements.txt` exists
 yet) → `.env` from `.env.example` with the forker's own values → their own
 Telegram bot via @BotFather (one token, one poller, one machine — a second
-poller gives HTTP 409 and kills inbound) → SportyBet transport notes (browser
+poller gives HTTP 409 and kills inbound) → Bookie transport notes (browser
 User-Agent; curl with retries; E3 POST non-idempotent, retried only on curl
 exit 6/7, max 3; journal discipline; share-code read-back for verification)
 → install the schedule from `crons/` (copy the bodies, don't paraphrase; the
@@ -250,7 +250,7 @@ gates are part of the crons) → first dry run, no booking (suite green,
 Verification checklist included. Hardest steps for a forker: getting the full
 suite green on a fresh VPS (`/tmp` is a 512 MB tmpfs — a full `/tmp` looks
 like a gate failure), the credential set (many independent accounts), and the
-SportyBet transport quirks.
+Bookie transport quirks.
 
 **Bootstrap script outline** — automates pre-flight checks, directory layout,
 dependency install (into a venv), env template, cron installation, and smoke
@@ -262,7 +262,7 @@ auto-book without the gates; never `--force` a booking journal; never commit
 **What a forker needs that is NOT in the repo:** their own Telegram bot token
 + chat id, OddsPapi key, The Odds API key, football-data key, API-Football
 key (held only), Kaggle credentials, OpenWeather key, Apify token, mail/Slack
-credentials — all their own accounts. No credential is stored for SportyBet.
+credentials — all their own accounts. No credential is stored for Bookie.
 
 ## 7. Secrets and archives
 
@@ -296,7 +296,7 @@ later.
 | R1 | A secret is committed in the first push | HIGH (highest) | `.gitignore` + pre-commit scan + push protection on before the first commit; first push reviewed file-by-file; revoke + rotate first if a leak ever happens |
 | R2 | A deploy breaks the 06:00 delivery | HIGH | Tagged releases only; pipeline's own suite gate refuses a red suite; previous checkout kept for one-command rollback; never deploy on a live morning |
 | R3 | The repo becomes the only copy of something the VM needs | MEDIUM | Inventory first (§3); one canonical copy in the repo; run-folder copies are frozen snapshots; `.env` backed up off-repo, encrypted, Peter holds it |
-| R4 | A fork breaches SportyBet terms (volume booking, reselling picks) | MEDIUM | Fork guide states personal use only; booking is the forker's own responsibility; paid distribution gated on written G.3 consent; no credentials or Peter data ship |
+| R4 | A fork breaches Bookie terms (volume booking, reselling picks) | MEDIUM | Fork guide states personal use only; booking is the forker's own responsibility; paid distribution gated on written G.3 consent; no credentials or Peter data ship |
 | R5 | Two copies of the code drift (live vs run-folder vs repo) | MEDIUM | One canonical location: the repo; live `files/` is a checkout; run-folder copies frozen; cron pre-flight checks the checkout is clean and on the expected tag |
 | R6 | GitHub down / VM offline at 04:15 | LOW | Pipeline never pulls at run time; runs from the local checkout |
 | R7 | Force-push / rebase accidents | LOW | Branch protection on `main`: no force-push, no direct push without a passing suite; VM only fast-forwards |
@@ -306,8 +306,8 @@ later.
 
 | # | Decision | Recommendation | If he picks the other way |
 |---|---|---|---|
-| D1 | **Repo name** (private, under his account) | `goat-engine` — descriptive, no collision with the ORACLE-Agent repo, neutral if the fork guide ever goes public | Any name works; "oracle" risks confusion with ORACLE-Agent; "sportybet" invites trademark attention |
-| D2 | **Where the fork guide lives** | Inside the private repo for now; a separate public repo only if/when forkers are invited | A public repo is shareable but a second source of truth to sync, visible before the SportyBet consent question is settled |
+| D1 | **Repo name** (private, under his account) | `goat-engine` — descriptive, no collision with the ORACLE-Agent repo, neutral if the fork guide ever goes public | Any name works; "oracle" risks confusion with ORACLE-Agent; "bookie" invites trademark attention |
+| D2 | **Where the fork guide lives** | Inside the private repo for now; a separate public repo only if/when forkers are invited | A public repo is shareable but a second source of truth to sync, visible before the Bookie consent question is settled |
 | D3 | **Archive retention** | 90 days full + compact scoring extract forever | Shorter saves disk but leaves no margin if the calibration window extends; longer needs object storage + a backup budget |
 | D4 | **Licence** | None — all rights reserved, private repo | An open licence (e.g. MIT) lets anyone reuse the code commercially and weakens control over the paid model; it can be added later, not easily taken back |
 | D5 | **Who may push / merge** | Peter owns the repo; Jarvis pushes/merges via the VM's deploy key on Peter's instruction; no other collaborators until he names them | Opening write access needs branch protection + review rules first (R7) |

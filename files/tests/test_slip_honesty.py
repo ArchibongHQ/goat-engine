@@ -282,7 +282,7 @@ class TestRankEdgeWinsorized(unittest.TestCase):
 
 class TestConsensusScreen(unittest.TestCase):
     def test_above_consensus_flagged(self):
-        # fair Home 2.00; SportyBet 2.30 is +15% -> above threshold
+        # fair Home 2.00; Bookie 2.30 is +15% -> above threshold
         legs = [leg("E1", odds=2.30, market="1X2", outcome="Home",
                     market_id="1")]
         out = h.screen_slip_consensus(legs, FAKE_CONSENSUS)
@@ -291,7 +291,7 @@ class TestConsensusScreen(unittest.TestCase):
         self.assertAlmostEqual(out["legs"][0]["edge"], 0.15)
 
     def test_below_consensus_flagged(self):
-        # fair Home 2.00; SportyBet 1.70 is -15% -> below threshold
+        # fair Home 2.00; Bookie 1.70 is -15% -> below threshold
         legs = [leg("E1", odds=1.70, market="1X2", outcome="Home",
                     market_id="1")]
         out = h.screen_slip_consensus(legs, FAKE_CONSENSUS)
@@ -338,7 +338,7 @@ class TestConsensusScreen(unittest.TestCase):
 
     def test_dnb_uses_derived_fair_odds(self):
         # DNB Home fair = (pH+pA)/pH = (0.5+0.25)/0.5 = 1.50;
-        # SportyBet 1.80 is +20% -> above
+        # Bookie 1.80 is +20% -> above
         legs = [leg("E1", odds=1.80, market="Draw No Bet",
                     outcome="Home", market_id="10")]
         out = h.screen_slip_consensus(legs, FAKE_CONSENSUS)

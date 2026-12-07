@@ -17,8 +17,8 @@ AgentError raises ValueError at construction time.
 Usage:
     from goat_errors import AgentError, make_error, ERROR_CODES
 
-    err = make_error("SOURCE_UNAVAILABLE", "sportybet_api",
-                     "SportyBet E2 sweep returned HTTP 500",
+    err = make_error("SOURCE_UNAVAILABLE", "bookie_api",
+                     "Bookie E2 sweep returned HTTP 500",
                      context={"endpoint": "E2", "status": 500})
     err.to_dict()   # JSON-serialisable, goes into manifest["errors"]
 

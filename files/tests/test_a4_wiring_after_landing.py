@@ -49,7 +49,7 @@ class TestLogpoolWiring(unittest.TestCase):
         rows = _rows(400)
         plain = significance_gate.gate_check_for_review(rows)
         wired = significance_gate.gate_check_for_review(
-            rows, logpool_market_source="sportybet-ng proportional")
+            rows, logpool_market_source="bookie-ng proportional")
         # the RPS decision is identical with and without the block:
         self.assertEqual(plain["accept"], wired["accept"])
         self.assertEqual(plain["delta"], wired["delta"])

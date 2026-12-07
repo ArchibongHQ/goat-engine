@@ -34,7 +34,7 @@ Codes (load at sportybet.com/ng/?shareCode=<code>):
 - Halves 10: L609W3 — 1/10 @1.52
 - Corners 10: KMN623 — 1/3 @1.42
 
-45 of 163 intended legs booked. The rest were dropped by a transient SportyBet rate limit (bizCode 19411); the re-book recovered 1 net leg. Short slips are labelled in the report. Do NOT deliver any other code — the orphaned re-book codes LTM9CE, T3L1K1, MK46XQ, Y18LWL, T78VRJ, K8TA24 and the superseded Y330S3 must never be sent.
+45 of 163 intended legs booked. The rest were dropped by a transient Bookie rate limit (bizCode 19411); the re-book recovered 1 net leg. Short slips are labelled in the report. Do NOT deliver any other code — the orphaned re-book codes LTM9CE, T3L1K1, MK46XQ, Y18LWL, T78VRJ, K8TA24 and the superseded Y330S3 must never be sent.
 
 Attach as documents:
 1. /home/hatch/workspace/daily-runs/2026-12-04/G.O.A.T. Punter Report - Friday - 4-12-2026.html

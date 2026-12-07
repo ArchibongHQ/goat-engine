@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Daily acquisition for the 2 Dec 2026 run.
-Primary source: SportyBet (fixtures already acquired -> fixtures.json).
+Primary source: Bookie (fixtures already acquired -> fixtures.json).
 Stages: 1) S4 odds + market inventory, 2) Sportradar gismo stats,
 3) external enrichment (FotMob, beyondELO, Open-Meteo, FootyMetrics),
 4) enrichment v2 (enrich_v2.py: match_statistics + timelines + sportList
@@ -71,7 +71,7 @@ def fetch(url, timeout=25, source="http"):
     return None, None, None
 
 
-# Fix 1 (5 Dec 2026) — F-198 port: SportyBet rate-limits the event endpoint
+# Fix 1 (5 Dec 2026) — F-198 port: Bookie rate-limits the event endpoint
 # with bizCode 19411 inside an HTTP 200 valid-JSON body
 # ({"bizCode":19411,"innerMsg":"Rate Limit Exceeded",...}). The old code
 # retried only on non-200/unparseable JSON, so a 19411 body was returned as
@@ -107,7 +107,7 @@ def _evict_cached_body(out_path, source, url, why):
     note(source, f"{url[:120]} -> cached body evicted ({why})")
 
 
-def curl_get_json(url, out_path, source="sportybet", max_attempts=5):
+def curl_get_json(url, out_path, source="bookie", max_attempts=5):
     """curl GET with retries + growing backoff. Returns parsed JSON or None.
     Caches the raw response at out_path; a valid cached file is reused.
     bizCode-aware (Fix 1, F-198 port): a body whose bizCode is not 10000 is
@@ -215,7 +215,7 @@ def load_raw_json(path):
     except (OSError, ValueError):
         return None
 
-# SportyBet Mexico catalogue is a SUBSET of Nigeria's (live browser check,
+# Bookie Mexico catalogue is a SUBSET of Nigeria's (live browser check,
 # 1 Dec 01:05 WAT): Kenya and Ethiopia domestic leagues are NOT offered on
 # Mexico; Jamaica Premier League and Romania Cup ARE. Country comes from
 # gismo team countrycode, never from team names. Unverified -> None.
@@ -234,16 +234,16 @@ def mexico_flag(ev):
     tourn = ((mi.get("tournament") or {}).get("name") or "") or ""
     league_n = norm(ev.get("league"))
     if league_n == "romania cup":
-        return True, "Romania Cup confirmed offered on SportyBet Mexico (browser check 1 Dec 01:05 WAT)"
+        return True, "Romania Cup confirmed offered on Bookie Mexico (browser check 1 Dec 01:05 WAT)"
     if league_n == "premier league" and hc.lower() == "jamaica" and ac.lower() == "jamaica":
-        return True, "Jamaica Premier League confirmed offered on SportyBet Mexico (browser check 1 Dec 01:05 WAT)"
+        return True, "Jamaica Premier League confirmed offered on Bookie Mexico (browser check 1 Dec 01:05 WAT)"
     if hc.lower() in MEXICO_ABSENT_COUNTRIES and ac.lower() in MEXICO_ABSENT_COUNTRIES:
         if not any(m in tourn.lower() for m in MEXICO_CONTINENTAL):
             return False, (f"Domestic league in {hc} ({tourn or ev.get('league')}) — "
-                           "Kenya/Ethiopia leagues not offered on SportyBet Mexico. "
-                           "INFORMATIONAL ONLY: booking is against Nigeria SportyBet, "
+                           "Kenya/Ethiopia leagues not offered on Bookie Mexico. "
+                           "INFORMATIONAL ONLY: booking is against Nigeria Bookie, "
                            "so this does not block the fixture.")
-    return None, "Not verified against the Mexico catalogue (informational only; booking is against Nigeria SportyBet)"
+    return None, "Not verified against the Mexico catalogue (informational only; booking is against Nigeria Bookie)"
 
 def atomic_write(path, data):
     tmp = path + ".tmp"
@@ -369,10 +369,10 @@ def _latest_odds_change(flat):
     return latest
 
 
-print("STAGE 1: SportyBet event odds + market inventory", flush=True)
+print("STAGE 1: Bookie event odds + market inventory", flush=True)
 EARLY_IDS = {r["eventId"] for r in today if r.get("early_pass_done")}
 def _stage1_odds(ev, mno, url, raw_path):
-    """Fetch one fixture's SportyBet event odds (Fix 1 + red-team RT4).
+    """Fetch one fixture's Bookie event odds (Fix 1 + red-team RT4).
 
     Early-pass fixtures reuse the S4 response cached by early_acquire.py
     and are NOT re-fetched — EXCEPT when the cached body carries a
@@ -389,7 +389,7 @@ def _stage1_odds(ev, mno, url, raw_path):
         js = load_raw_json(early_path)
         st = 200 if js is not None else None
         if js is None:
-            note("sportybet:event", f"{ev['eventId']}: early odds cache missing")
+            note("bookie:event", f"{ev['eventId']}: early odds cache missing")
         elif isinstance(js, dict) and js.get("bizCode") not in (None, SB_BIZCODE_OK):
             # FIX-FIRST-2 (red-team RT4): poisoned early cache — evict
             # and retry live instead of recording market_count 0 forever.
@@ -397,13 +397,13 @@ def _stage1_odds(ev, mno, url, raw_path):
                 os.remove(early_path)
             except OSError:
                 pass
-            note("sportybet:event",
+            note("bookie:event",
                  f"{ev['eventId']}: early odds cache carried rejected "
                  f"bizCode={js.get('bizCode')}; evicted, retrying live")
-            js = curl_get_json(url, raw_path, source="sportybet:event")
+            js = curl_get_json(url, raw_path, source="bookie:event")
             st = 200 if js is not None else None
         return js, st
-    js = curl_get_json(url, raw_path, source="sportybet:event")
+    js = curl_get_json(url, raw_path, source="bookie:event")
     return js, 200 if js is not None else None
 
 
@@ -428,7 +428,7 @@ for ev in today:
                 json.dump(js, f)
         mkts = data.get("markets") or []
         flat = _flatten_markets(mkts)
-        ev["odds"] = {"retrieved_at": TS(), "source": "sportybet:event",
+        ev["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                       "market_count": len(flat), "markets": flat,
                       "market_names": [m["name"] for m in flat],
                       "lastOddsChangeTime": _latest_odds_change(flat)}
@@ -447,10 +447,10 @@ for ev in today:
             # the note records why. (Fix 1.)
             err = (f"bizCode={js.get('bizCode')} rejected; "
                    f"no odds recorded (HTTP {st})")
-            note("sportybet:event",
+            note("bookie:event",
                  f"{ev['eventId']}: bizCode={js.get('bizCode')} rejected at "
                  f"Stage 1; no odds recorded")
-        ev["odds"] = {"retrieved_at": TS(), "source": "sportybet:event",
+        ev["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                       "market_count": 0, "markets": [], "market_names": [],
                       "error": err}
     if (today.index(ev) + 1) % 30 == 0:
@@ -787,7 +787,7 @@ for ev in today:
             "weather": ev.get("weather"),
             "footymetrics_league": fm_rates.get(norm(ev["league"])),
         },
-        "sources_used": ["sportybet:listing", "sportybet:event", "gismo", "fotmob",
+        "sources_used": ["bookie:listing", "bookie:event", "gismo", "fotmob",
                          "beyondelo", "open-meteo"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
     }
     rec["bookable_on_mexico"], rec["bookable_on_mexico_reason"] = mexico_flag(ev)
@@ -925,13 +925,13 @@ atomic_write(os.path.join(WORK, "coverage.json"), cov)
 report = []
 report.append("# Acquisition report — 2 Dec 2026")
 report.append(f"Generated: {cov['generated_at_utc']}")
-report.append(f"Total events analysed: {n} (SportyBet fixtures kicking off 2 Dec WAT)")
+report.append(f"Total events analysed: {n} (Bookie fixtures kicking off 2 Dec WAT)")
 report.append(f"Odds coverage: {cov['odds_present_count']}/{n} = {cov['odds_present_share']:.1%}")
 report.append(f"Odds-coverage gate (Stage 4, Fix 2): {odds_gate['status']} — coverage {odds_gate['odds_coverage']:.1%} vs threshold {odds_gate['threshold']:.0%} (analysis may proceed: {odds_gate['analysis_may_proceed']})")
 report.append(f"Stats (gismo match_info) coverage: {cov['stats_present_count']}/{n} = {cov['stats_present_share']:.1%}")
 report.append(f"xG enrichment: {cov['xg_share']:.1%} | Weather: {cov['weather_share']:.1%} | Elo: {cov['elo_share']:.1%}")
 report.append(f"Leagues: {cov['leagues_total']} | FotMob teams indexed: {cov['fotmob_teams_indexed']} | beyondELO teams: {cov['beyondelo_teams_indexed']} | FootyMetrics leagues matched: {cov['footymetrics_leagues_matched']}")
-report.append(f"Bookable on SportyBet Mexico: yes={cov['bookable_on_mexico']['yes']} no={cov['bookable_on_mexico']['no']} unknown={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; no fixture dropped from analysis)")
+report.append(f"Bookable on Bookie Mexico: yes={cov['bookable_on_mexico']['yes']} no={cov['bookable_on_mexico']['no']} unknown={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; no fixture dropped from analysis)")
 report.append("## 5 leagues with worst coverage")
 for w in cov["worst_5_leagues"]:
     report.append(f"- {w['league']}: score {w['coverage_score']} — {w['counts']}")

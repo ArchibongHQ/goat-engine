@@ -6,7 +6,7 @@ VERIFIED LIVE 1 Dec 2026: OddsPapi DOES cover Pinnacle closing
 The Odds API key is NOT needed -- it is fallback only and is not pursued.
 
 PRIORITY ORDER (final, Peter's decision):
-  1. SportyBet's own close -- every fixture, always; the DEFAULT closing
+  1. Bookie's own close -- every fixture, always; the DEFAULT closing
      price (clv.py / closing_odds.py), used whenever no sharp tier is active.
   2. Pinnacle via OddsPapi HISTORY path (after settlement) -- top leagues,
      quota-free. The PRIMARY sharp path.
@@ -25,7 +25,7 @@ HISTORY PATH (primary sharp close):
     returns full timestamped Pinnacle history. Only works on settled
     fixtures (statusId=2) -- pre-kickoff use is impossible.
   - Closing = the last market-101 (1X2) price with createdAt STRICTLY
-    before SportyBet's kickoff time. Use SportyBet's kickoff, because
+    before Bookie's kickoff time. Use Bookie's kickoff, because
     OddsPapi's own startTime is unreliable (showed midnight UTC). The
     history spans pre-match AND in-play, so the strict-before-kickoff
     filter is load-bearing.
@@ -59,9 +59,9 @@ feasible within quota.
 COVERAGE (measured 1 Dec 2026, E2): Pinnacle coverage of minor
 leagues is NOT absent -- Arnett Gardens v Chapelton Maroons (Jamaica
 Premier League) has a full Pinnacle market-101 history, and 70.6% of
-all settled fixtures (60/85) have a Pinnacle close. SportyBet's own
+all settled fixtures (60/85) have a Pinnacle close. Bookie's own
 close remains the universal default; where Pinnacle has no price the
-code degrades to the SportyBet close with sharp_clv not_available +
+code degrades to the Bookie close with sharp_clv not_available +
 reason -- never invented.
 
 SECURITY: NEVER call /v4/account and NEVER log its raw output -- it
@@ -356,7 +356,7 @@ def match_fixture(doc, home, away, kickoff_utc):
     fixtureId (string like 'id1000189274695564'), startTime (unreliable:
     midnight UTC on some fixtures, real hour on others) and
     trueStartTime (real kickoff when present). Match by fuzzy team names
-    AND the fixture's start date == SportyBet kickoff date (loose: the
+    AND the fixture's start date == Bookie kickoff date (loose: the
     date only, never the hour). SRL fixtures are rejected outright.
     Returns (fixture_id, info) or (None, None); info carries
     trueStartTime/startTime/statusName/tournamentName for the audit trail.
@@ -364,7 +364,7 @@ def match_fixture(doc, home, away, kickoff_utc):
     items = doc if isinstance(doc, list) else (
         doc.get("fixtures") or doc.get("data") or [])
     # Defence in depth: an SRL query is a caller bug (SRL is never on the
-    # SportyBet board). Refuse it outright instead of fuzzy-matching it
+    # Bookie board). Refuse it outright instead of fuzzy-matching it
     # onto the real fixture of the same name.
     if "srl" in _norm_team(home).split() or "srl" in _norm_team(away).split():
         return None, None
@@ -465,7 +465,7 @@ def parse_live_board_stream(stream, chunk_size=65536):
     then reads each outcome's single live point (players "0" is ONE
     object here, not a list). Returns {"odds", "changed_at", "active",
     "bookmaker", "provider", "source"} or None (Pinnacle/1X2 absent ->
-    degrade to the SportyBet close, never invented). The ~63 MB board
+    degrade to the Bookie close, never invented). The ~63 MB board
     is never held in memory.
     """
     reader = _ChunkReader(stream, chunk_size=chunk_size)
@@ -611,7 +611,7 @@ def _assemble_close(per_outcome, kickoff_utc):
     STRICTLY before kickoff. In-play points (createdAt >= kickoff) are
     dropped, never averaged in. Returns the sharp-close dict or None
     when any leg has no pre-kickoff active point (minor league / no
-    Pinnacle coverage -> degrade to the SportyBet close, never invented).
+    Pinnacle coverage -> degrade to the Bookie close, never invented).
     """
     odds = {}
     created_at = {}
@@ -871,7 +871,7 @@ def sharp_close_from_history_stream(stream, kickoff_utc, chunk_size=65536):
     then scans the outcomes object key-by-key (keys are unordered in
     the real responses) and streams each outcome's points array one
     point at a time. Closing = last ACTIVE market-101 point with
-    createdAt STRICTLY before SportyBet's kickoff, per outcome.
+    createdAt STRICTLY before Bookie's kickoff, per outcome.
     Returns the close dict or None (wrong shape / no pre-kickoff active
     point -> degrade, never invent).
     """
@@ -1073,7 +1073,7 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
 
     LIVE SAMPLING path (pre-kickoff only): /v4/odds, 1 quota call per
     fixture, guarded by `quota` (SharpQuotaTracker; when exhausted the
-    pick degrades to the SportyBet close). `fetch` is an injectable
+    pick degrades to the Bookie close). `fetch` is an injectable
     callable url -> parsed JSON (used for discovery and, when no stream
     is available, for the board). `open_stream` is an injectable
     callable url -> binary stream; in helper mode it defaults to
@@ -1136,7 +1136,7 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
     if provider == "oddspapi":
         if quota is not None and date_iso is not None:
             if not quota.allow_live_sample(date_iso, pick.get("eventId")):
-                return None  # daily budget exhausted: degrade to SportyBet close
+                return None  # daily budget exhausted: degrade to Bookie close
         date_iso = ko.astimezone(timezone.utc).date().isoformat()
         fx_doc = fetch(_with_key(oddspapi_fixtures_url(
             (ko - timedelta(days=1)).date().isoformat(),

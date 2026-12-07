@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """19411-aware S4 repair for the 6 Dec 2026 early pass (F-198 port).
 
-Re-fetches the SportyBet NG event endpoint for early fixtures whose
+Re-fetches the Bookie NG event endpoint for early fixtures whose
 first S4 probe returned bizCode 19411 ("Rate Limit Exceeded") and were
 stored as 0 markets. A 19411 body is NEVER odds: it is evicted, never
 cached. Retry with escalating backoff (10s/20s/40s) and 6s pacing
@@ -89,7 +89,7 @@ def main():
             mkts = flatten(data)
             with open(raw_path, "w", encoding="utf-8") as f:
                 json.dump(js, f, ensure_ascii=False)
-            e["odds"] = {"retrieved_at": TS(), "source": "sportybet:event",
+            e["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                          "market_count": len(mkts), "markets": mkts}
             repaired.append((eid, len(mkts)))
             log(f"  [{i}/{len(targets)}] REPAIRED {eid} {e['home']} v {e['away']}: {len(mkts)} markets")

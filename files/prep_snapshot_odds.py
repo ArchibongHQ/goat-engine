@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PRELIMINARY first odds snapshot for 6 Dec 2026 (prep job, 22:00 night before).
 Mirrors acquire.py Stage 1 (_stage1_odds + curl_get_json) for the event
-endpoint only. Fetches SportyBet Nigeria event odds for every kept
+endpoint only. Fetches Bookie Nigeria event odds for every kept
 fixture EXCEPT early-window fixtures (00:00-06:00 WAT), which belong to
 the separate early-pass job and are recorded as skipped_early_pass_window.
 PRELIMINARY: final odds are re-fetched by the 02:00 run's odds pass 1.

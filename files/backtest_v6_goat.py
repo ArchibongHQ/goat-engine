@@ -11,7 +11,7 @@ VERBATIM (structure + constants + decision rules):
   off after the snapshot, rescheduled fixtures count on the first date
   only, senior filter, ``MIN_FIXTURES = 60`` graded senior fixtures per
   day.
-- ``MARKETS`` (SportyBet market IDs) and the ``_over_under`` .5-line
+- ``MARKETS`` (Bookie market IDs) and the ``_over_under`` .5-line
   grader, ``BANDS``, ``top_n`` (one slip/day from the N most probable
   legs, ≤1 leg/fixture, above an odds floor), ``compare_devig``
   (per-family + overall log-loss, paired difference vs proportional,
@@ -28,7 +28,7 @@ ADAPTED (inputs, never the decision rules):
 - Inputs are G.O.A.T.'s archive, not ORACLE's ``.tmp``: per-date
   ``events.json`` (one snapshot per date, not gzipped archives) +
   ``results_<date>.json`` files. Results files come from item 5; until
-  they exist, the SportyBet-snapshot replay runs on SYNTHETIC results
+  they exist, the Bookie-snapshot replay runs on SYNTHETIC results
   in temp dirs only — never invented real results.
 - ``event_legs_goat`` reads G.O.A.T.'s events.json market shape
   (``markets: [{id, specifier, outcomes: {desc: odds}}]``) instead of
@@ -54,14 +54,14 @@ ADAPTED (inputs, never the decision rules):
 
 FOOTBALL-DATA ADAPTER (``fd_csv_to_days``):
 - CSV → (events, results) adapter. Football-data CSVs have scores +
-  closing odds but NO market inventory, NO SportyBet IDs, NO book_as,
+  closing odds but NO market inventory, NO Bookie IDs, NO book_as,
   NO opening odds. Only 1X2 / O/U 2.5 / AH replay — the three markets
   with closing odds columns (AvgC primary, B365C secondary, no
   Pinnacle, per the Phase 2 precedent in
   ``football_data/backtest.py``). BTTS / Both Halves / corners have NO
   odds columns in the CSVs and do not replay.
 - METHOD VALIDATION ONLY, stamped on every output: football-data odds
-  are Avg/Max/Betfair consensus closing odds, NOT SportyBet prices.
+  are Avg/Max/Betfair consensus closing odds, NOT Bookie prices.
   It validates the estimation method and calibrates the gate; it NEVER
   validates G.O.A.T.'s actual prices.
 
@@ -101,7 +101,7 @@ LINE_RE = re.compile(r"total=(-?\d+(?:\.\d+)?)")
 COMPARE_DEVIG_BOOT = 2000
 COMPARE_DEVIG_SEED = 7
 FD_LABEL = ("METHOD VALIDATION ONLY — football-data odds are Avg/Max/"
-            "Betfair consensus closing odds, NOT SportyBet prices. "
+            "Betfair consensus closing odds, NOT Bookie prices. "
             "This corpus validates the estimation method and calibrates "
             "the gate; it NEVER validates G.O.A.T.'s actual prices.")
 
@@ -333,7 +333,7 @@ MARKET_FAMILY = {"1": "1x2", "10": "double_chance", "18": "totals",
                  "90": "halves", "166": "corners", "900300": "corners",
                  "900301": "corners", "29": "btts", "fd_ah": "asian_handicap"}
 
-# SportyBet market IDs graded by this module (verbatim MARKETS keys from
+# Bookie market IDs graded by this module (verbatim MARKETS keys from
 # backtest_v6.py, plus the football-data AH pseudo-market).
 MARKETS = ("1", "10", "18", "19", "20", "68", "90", "166",
            "900300", "900301", "29")
@@ -1146,7 +1146,7 @@ def fd_csv_to_days(fd_dir, seasons=("2122", "2223", "2324", "2425", "2526"),
 def main(argv=None):
     ap = argparse.ArgumentParser(description="G.O.A.T. backtest v6 (ORACLE skeleton, adapted).")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("replay", help="replay the SportyBet snapshot archive")
+    p = sub.add_parser("replay", help="replay the Bookie snapshot archive")
     p.add_argument("archive_root")
     p.add_argument("--results-dir", default=None)
     p.add_argument("--prob", default="market", choices=sorted(PROB_FNS))

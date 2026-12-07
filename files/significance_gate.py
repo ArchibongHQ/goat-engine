@@ -449,7 +449,7 @@ def _sharp_summary(rows):
 
     Item 5's outcomes dataset may carry per-row ``sharp_clv`` (log CLV
     vs the sharp closing price) and ``clvSourceQuality`` (``TICK_LEVEL``
-    when a real SportyBet snapshot exists, ``KICKOFF_PROXY`` for the
+    when a real Bookie snapshot exists, ``KICKOFF_PROXY`` for the
     Odds API price). Both fields are OPTIONAL: with zero keys and no
     sharp data this returns None and the gate is unaffected. The gate's
     decision rule stays exactly minN 300 / floor 0.002 / bootstrap
@@ -677,7 +677,7 @@ def main(argv=None):
     ap.add_argument("--logpool-market-source", default=None,
                     help="label naming the de-vig that produced the "
                          "market fair triples in the rows "
-                         "(e.g. 'sportybet-ng proportional'); enables "
+                         "(e.g. 'bookie-ng proportional'); enables "
                          "the informational P1 log-pool block")
     args = ap.parse_args(argv)
     rows = load_scored_rows(args.results)

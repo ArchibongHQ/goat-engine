@@ -46,7 +46,7 @@ market fair price. ``review_block`` does exactly that: slope/intercept
 from an OLS recalibration regression, sharpness (spread of the forecasts),
 and w for the judgement probabilities vs the market fair triple.
 
-The market benchmark is the de-vigged fair price (SportyBet NG
+The market benchmark is the de-vigged fair price (Bookie NG
 proportional de-vig today; OO-EPC under P3/E5 later; Pinnacle via E2
 where available). Which de-vig produced the benchmark changes the
 benchmark, not the gate — so every report MUST carry ``market_source``,
@@ -235,8 +235,8 @@ def logpool_gate(model_probs, market_probs, outcomes, family="1x2",
     ``model_probs`` / ``market_probs``: parallel lists of 1X2 triples
     (home, draw, away); ``outcomes``: parallel "home"/"draw"/"away".
     ``market_source``: REQUIRED label naming the de-vig that produced
-    the market benchmark (e.g. "sportybet-ng proportional",
-    "pinnacle oddspapi history", "sportybet-ng oo-epc") — the gate
+    the market benchmark (e.g. "bookie-ng proportional",
+    "pinnacle oddspapi history", "bookie-ng oo-epc") — the gate
     refuses to run without it, because the benchmark defines the test.
 
     Accept iff n >= min_n AND w_hat > 0 AND the paired 95% bootstrap CI

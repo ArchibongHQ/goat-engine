@@ -49,7 +49,7 @@ the verdict-file hash, and compare with the logged values. Result:
   - "DIVERGED_VERDICT" — same inputs, different verdict (the gate is
     non-deterministic or was changed; investigate, do not ship on it).
   - "DIVERGED_LIVE" — same frozen inputs but the verdict differs only
-    because the gate re-reads the live SportyBet inventory (D7); the log
+    because the gate re-reads the live Bookie inventory (D7); the log
     records whether the original run used a frozen inventory snapshot.
     This is an expected divergence class, reported — never silently
     treated as a reproduction.

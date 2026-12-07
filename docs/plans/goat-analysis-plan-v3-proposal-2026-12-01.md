@@ -152,7 +152,7 @@ Implications already in plan §15: discount stated confidence by the band gap be
 
 | Stage | What happens | What changes vs the current plan |
 |---|---|---|
-| **1. Acquire** | S2 24-hour sweep (SportyBet NG only); S4 inventory + odds per event; gismo `match_info` + stats; `sportList` sweep validation; SRL guard (drop + hard stop); compress raw responses | Add `sportList` validation as a run step (probe-verified, currently P1); versioning policy for raw snapshots (keep one version per day, archive rebuilds — the folder is 475 MB with five versions) |
+| **1. Acquire** | S2 24-hour sweep (Bookie NG only); S4 inventory + odds per event; gismo `match_info` + stats; `sportList` sweep validation; SRL guard (drop + hard stop); compress raw responses | Add `sportList` validation as a run step (probe-verified, currently P1); versioning policy for raw snapshots (keep one version per day, archive rebuilds — the folder is 475 MB with five versions) |
 | **2. Enrich** | FotMob, FootyMetrics/OddAlerts/APWin rates, Open-Meteo, beyondELO, football-data CSVs (21 divisions, 3-day staleness); `match_statistics` last-5 rates + `stats_match_timeline` goal timing; statscoverage-driven calls | **Distill fixes (P0, from the probe):** extract all 18 `uniqueteamstats` families (not 8); use the `statscoverage` map to drive calls; distill funfacts, manager, formation, next-5 congestion; stop dropping 1st-half team corner totals. Record every value with source + timestamp; gaps are "Not publicly available", never invented |
 | **3. Price every family** | All 16 canonical families per fixture (see §2.2), each recorded evaluated-or-selected with a reason | **Canonical family keys** (fixes the 72-spelling chaos in v3/v4): one fixed key per family, enforced by the merge script; a fixture missing a key for an offered family is a checklist failure, counted in the coverage report |
 | **4. Estimate** | xG-first / league-relative goals estimator (§2.3); shrinkage; H2H ≥5; Both Halves from half-level data; DNB/DC from win/draw probabilities with the refund stated | Estimator rules replace raw per-game averages (§2.3) |
@@ -245,7 +245,7 @@ For each material change: the evidence, and whether it is proven or a hypothesis
 
 ## 5. What stays unchanged
 
-- SportyBet Nigeria is first and primary; only SportyBet fixtures are analysed (fallbacks enrich only, never add fixtures). SRL fixtures are never acquired, analysed or booked (permanent guard in `acquire.py` + hard check; unique key is always `sr:match:<digits>`, never team names; Senior primary, Junior only on rich data + clear selection).
+- Bookie Nigeria is first and primary; only Bookie fixtures are analysed (fallbacks enrich only, never add fixtures). SRL fixtures are never acquired, analysed or booked (permanent guard in `acquire.py` + hard check; unique key is always `sr:match:<digits>`, never team names; Senior primary, Junior only on rich data + clear selection).
 - The AGREE / MODIFY / REJECT labels stay dropped; "Agree only" / "Modify only" slips are never built; no `slip_group` field.
 - 40 legs is a ceiling, never a quota; the 50-leg platform cap is respected at booking time.
 - Flat 1-unit stakes; no Kelly until 30 days of calibration prove out. Confidence-weighted stakes (0.5–2 units by edge) remain a post-30-day item.

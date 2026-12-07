@@ -5,7 +5,7 @@
 **Status:** DRAFT — for Peter's approval. Nothing in this plan is implemented; no code, cron, booking or login changes follow from it until approved.
 **Inputs (read in full):**
 - Agent A — Karpathy AutoResearch verification: `../agent-a-karpathy/report.md`
-- Agent B — Sportradar + SportyBet endpoint probe: `../agent-b-endpoints/endpoints.md`
+- Agent B — Sportradar + Bookie endpoint probe: `../agent-b-endpoints/endpoints.md`
 - Agent C — Data + database inventory: `../agent-c-inventory/inventory.md`
 
 ---
@@ -28,12 +28,12 @@ Success is measured **first** by hit rate against claimed confidence (calibratio
 
 | # | Rule | Source |
 |---|---|---|
-| R1 | SportyBet Nigeria is the only fixture source. Other sources enrich only and never add fixtures. Booking is done on Nigeria SportyBet. | Peter, 1 Dec |
+| R1 | Bookie Nigeria is the only fixture source. Other sources enrich only and never add fixtures. Booking is done on Nigeria Bookie. | Peter, 1 Dec |
 | R2 | SRL (simulated) fixtures are NEVER acquired, analysed or booked. | Peter, 1 Dec |
 | R3 | Rule 17: no Under markets. A would-be Under pick is pivoted to an Asian Handicap pick. | Plan §6 rule 13 / standing rules |
 | R4 | Supported-only slips. A slip books short rather than padding with unsupported legs. | Standing rules |
 | R5 | Flat 1-unit stakes. No Kelly, no confidence-weighted stakes until the 30-day fitted calibration exists. | Standing rules |
-| R6 | Slip ceiling: 40 legs per slip (SportyBet allows 50; the pipeline ceiling is 40, a maximum never a quota). | Standing rules |
+| R6 | Slip ceiling: 40 legs per slip (Bookie allows 50; the pipeline ceiling is 40, a maximum never a quota). | Standing rules |
 | R7 | No diversity cap. The loop must never optimise for market diversity. | Peter, market-concentration fix, 3 Dec |
 | R8 | No AGREE / MODIFY / REJECT labels. Plain selections or No bet with the reason. | Peter, 1 Dec |
 | R9 | Unavailable data is recorded as "Not publicly available", never invented. | Standing rules |
@@ -85,7 +85,7 @@ Agent A established that the "five building blocks" are Addy Osmani's "Loop Engi
 | 1 | **Automations** — schedule; discovery + triage by themselves; the heartbeat that makes a loop a loop rather than one run | The existing crons: 06:00 daily run, 06:30 scoring, 12:00 midday refresh, 22:00 night-before early pass, Sunday weekly review. The loop itself runs as a scheduled job in staging (Phase 1–3), never as an ad-hoc session. | **Exists** — reuse, do not rebuild |
 | 2 | **Worktrees** — parallel agents don't collide (separate checkout per agent) | **Staging directories, not git worktrees.** G.O.A.T. has no git repo; the equivalent is the standing rule already in force: every agent gets its own staging directory and its own slice, no shared writable resource (AGENTS.md, 2 Dec lesson — parallel builders running the full suite at once OOM-killed one). The loop's worktrees are `~/workspace/scratch/karpathy-loop-*/` staging folders plus per-experiment subdirectories; live files are read-only to the loop. | **Exists as a convention — formalise it for the loop** (see §5.4) |
 | 3 | **Skills** — project knowledge written once, read every run ("the conventions, the build steps, the 'we don't do it like this because of that one incident'") | The plan docs themselves: `daily-oracle-plan/` (plan §1, §6 rule 13, stake-booking guide, day-30 fit runbook) plus this plan document. The loop agent reads the plan + this document at the start of every run; the plan is the skill. | **Exists** — this plan becomes part of it |
-| 4 | **Plugins / connectors (MCP)** — plug into tools you already use; "the difference between an agent that says 'here is the fix' and a loop that opens the PR…" | Telegram (delivery + ledger), SportyBet Nigeria API (fixtures/odds/results), Sportradar (gismo enrichment today; Soccer API trial in Phase 1), OddsPapi (sharp closes, quota-capped). Note the G.O.A.T. difference: connectors here are *data* connectors, not *action* connectors — the loop never books, never sends, never posts. Its only output is a proposal + evidence. | **Exists for data; deliberately absent for action** |
+| 4 | **Plugins / connectors (MCP)** — plug into tools you already use; "the difference between an agent that says 'here is the fix' and a loop that opens the PR…" | Telegram (delivery + ledger), Bookie Nigeria API (fixtures/odds/results), Sportradar (gismo enrichment today; Soccer API trial in Phase 1), OddsPapi (sharp closes, quota-capped). Note the G.O.A.T. difference: connectors here are *data* connectors, not *action* connectors — the loop never books, never sends, never posts. Its only output is a proposal + evidence. | **Exists for data; deliberately absent for action** |
 | 5 | **Sub-agents** — one has the idea, a different one checks it; "the most useful structural thing in a loop, by far… the model that wrote the code is way too nice grading its own homework" | **Maker vs checker split, enforced by role, not by hope.** The loop agent (maker: fast, cheap) proposes a change and runs it in staging. A separate checker — a different agent/session, slow and strict — re-runs the evaluator independently and reviews the diff before anything is recorded as "kept". The maker never grades its own homework; the checker never proposes changes. This mirrors the existing G.O.A.T. practice of fan-out with a coordinator verifying. | **To be built in Phase 1** |
 | 6 | **Memory / state** (Osmani's "sixth thing", dropped by the article) — "a markdown file or Linear board holding what's done and what's next; the model forgets everything between runs so the memory has to be on disk and not in the context"; "the spine of the whole thing" | The **experiment log** (§5.5) + the **calibration tracker** (`hidden_files/calibration_tracker.json`, currently 2 rows) + the **historical DB** (§8). The experiment log is a plain-English, append-only record on disk: every experiment, its before/after numbers, keep/discard, and why. Tomorrow resumes from the log instead of restarting. | **To be built in Phase 1** |
 | — | *(Article's substitution)* **Verifier** — the gate: test, type check, lint or build that automatically rejects bad work | The test suite (2,503 tests, full suite) + the evaluator (§7) + the Goal Verifier (E7 harness + frozen golden master). Osmani has no separate verifier block — verification is the checker sub-agent's job plus `/goal`'s independent evaluator model. In G.O.A.T. the verifier is genuinely a separate block because the Goal Verifier is a distinct, frozen artefact with its own harness. The mapping keeps it, and says so, rather than claiming Osmani listed it. | **Exists** — to be frozen for the loop (§7) |
@@ -231,24 +231,24 @@ Phase 1 is all staging, all read-only on live files. It has three workstreams in
 
 ### 8.1 Step 0 — Accept the odds constraint (decides the shape of everything)
 
-Agent B's headline finding, stated plainly: **no probed source can backfill SportyBet's historical odds. Odds can only be built forwards from the pipeline's own daily captures.**
+Agent B's headline finding, stated plainly: **no probed source can backfill Bookie's historical odds. Odds can only be built forwards from the pipeline's own daily captures.**
 
-- SportyBet E2 returns settled scores after completion but `markets: []` — the odds are gone.
+- Bookie E2 returns settled scores after completion but `markets: []` — the odds are gone.
 - `eventResultList` has no odds fields at all.
 - Sportradar Odds Comparison removes odds 24 hours after completion (official FAQ) and covers main markets only — no corners/cards/halves/specials.
 - Gismo has no odds anywhere.
 - Therefore the database's odds columns can only be populated **forwards** from the daily pipeline's own E2 captures (already stored per run day since 30 Nov 2026). Any model that needs historical odds must wait for the forward archive to mature, or be fitted on Sportradar model probabilities instead (Probabilities package, sales-only trial — not a substitute for odds, and not to be confused with them).
 
-**Standing forward-capture rule (new, for approval):** every day's E2 board + every day's `eventResultList` pull is archived the same day (results within 24 h, while the index is fresh — Agent B observed `totalNum` instability suggesting the index decays live, so same-day capture is the reliable path). After ~30–90 days this becomes the only SportyBet odds+outcomes history in existence for G.O.A.T. It is the asset; protect it.
+**Standing forward-capture rule (new, for approval):** every day's E2 board + every day's `eventResultList` pull is archived the same day (results within 24 h, while the index is fresh — Agent B observed `totalNum` instability suggesting the index decays live, so same-day capture is the reliable path). After ~30–90 days this becomes the only Bookie odds+outcomes history in existence for G.O.A.T. It is the asset; protect it.
 
-### 8.2 Step 1 — FREE: SportyBet results backfill, ~6–12 months ($0, no key, do first)
+### 8.2 Step 1 — FREE: Bookie results backfill, ~6–12 months ($0, no key, do first)
 
 From Agent B's acquisition plan, in order:
 
 1. `sportResultOption` (1 GET) → freeze the tournament tree (796 tournaments; note the Nigeria/NPFL ids — `sr:category:532` "Nigeria" → "Premier League").
 2. `eventResultList` day-by-day backwards from 2 Dec 2026, `pageSize=100`, `pageNum=1..N` **until a page returns no events** — never trust `totalNum` (observed: identical 30 Nov query returned `totalNum: 1121` with 28 Nov matches at ~08:15 WAT and `totalNum: 193` with 30 Nov matches at ~08:20 WAT). Paginate to exhaustion, dedupe by `eventId`, re-pull a day to confirm before treating it as complete. Expect ~180 days × ~2–11 pages/day ≈ **~400–2,000 GETs**. Retention bracketed: present 2026-06-01 (totalNum 140), empty 2025-11-30 and 2024-08-03 — exact cutoff unpinned (see §11).
 3. For every returned `eventId`, one E2 call → settled score + **half-time splits** (`gameScore`), tournament/category ids, venue. ~40k–90k GETs (free but slow; polite rate, curl-with-retries pattern, resumable by date, over days). Optional: skip E2 where `eventResultList` already gives the full-time score; E2's added value is the half splits + venue + team ids. Note E2's retention is a happy accident, not a contract — it returned scores for Aug 2024 matches on 3 Dec, but that could end at any time, so this step runs promptly while it works.
-4. **Yield:** every SportyBet football result for ~6–12 months with FT + HT scores, keyed by the same `sr:match:` ids the pipeline already uses — directly joinable to past and future daily boards. **No odds, by construction.**
+4. **Yield:** every Bookie football result for ~6–12 months with FT + HT scores, keyed by the same `sr:match:` ids the pipeline already uses — directly joinable to past and future daily boards. **No odds, by construction.**
 
 ### 8.3 Step 2 — FREE: gismo current-season stats for every league in scope ($0, no key)
 
@@ -261,7 +261,7 @@ From Agent B's acquisition plan, in order:
 
 1. Create a Marketplace account; add the **Soccer API** trial (self-serve). Do **not** start with Odds Comparison (its data expires in 24 h; it cannot backfill anything).
 2. First ~50 calls on discovery: `Competitions` → confirm **NPFL presence** (unverified — see §11; the decisive test is one call, needs a trial key) and the exact competition ids for every league G.O.A.T. books; `Competition Seasons` for those leagues → confirm the 3-season window per league.
-3. Bulk (~90–180 calls) on `Season Summaries` for the focused league set (top European leagues + NPFL + the long tail that actually appears on SportyBet) × current + 2 previous seasons → all matches + match-level stats, back to ~2023/24 for most leagues (some competitions to 2007).
+3. Bulk (~90–180 calls) on `Season Summaries` for the focused league set (top European leagues + NPFL + the long tail that actually appears on Bookie) × current + 2 previous seasons → all matches + match-level stats, back to ~2023/24 for most leagues (some competitions to 2007).
 4. **Trial budget (verified from primary docs):** 30 days, 1,000 requests per rolling 30 days, 1 QPS, per API product. The full catalogue (~650 competitions × 3 seasons ≈ 1,950 Season Summaries calls) does **not** fit in one trial; the focused set (~90–180) fits comfortably. Per-match `Summary`/`Timeline` at scale (tens of thousands of calls) needs a production quota. The trial is a proof-of-integration allowance, not a backfill allowance.
 5. **Yield:** a licensed, structured stats/outcomes archive 2–3 seasons deep for the leagues that matter, plus a verified answer on NPFL-in-Soccer-API.
 
@@ -299,7 +299,7 @@ Request a sales quote scoped to Soccer API (Base + Extended Historical package i
 
 | Source | Rows | What it can / cannot do |
 |---|---|---|
-| G.O.A.T. own boards (1–3 Dec) | 259 selections, 226 graded picks; outcome_rows 1,377 + 993 | All families at SportyBet acquisition odds; only 2 scored days; CLV 0% / 22.4% |
+| G.O.A.T. own boards (1–3 Dec) | 259 selections, 226 graded picks; outcome_rows 1,377 + 993 | All families at Bookie acquisition odds; only 2 scored days; CLV 0% / 22.4% |
 | football-data.co.uk CSVs | 38,675 rows; 36,064 settled (2122–2526) | 1X2 / O-U 2.5 at closes on 21 divisions; **AH columns empty in all 36,064**; no Pinnacle |
 | adamgbor lake | 202,888 rows, 38 divisions, 2000–2026 | Results + non-closing averages; **price replay forbidden**; stats only on 21 divisions |
 | Football Charts | 76,991 matches, 92 leagues, to 2026-07-05 | Halves/goal-timing rates only; **no odds**; stale by design |
@@ -308,7 +308,7 @@ Request a sales quote scoped to Soccer API (Base + Extended Historical package i
 
 **Retention:** in the DB (queryable, kept indefinitely): fixtures, verdicts, grades, outcome rows, closing prices, calibration_daily, gate decisions — kilobytes per day. In the DB as pointers + hashes: `events.json` (90–186 MB/day), `raw/gismo/` (2,859 files/day), enrichment blobs, report HTMLs. Nothing in the DB expires before 30 scored days exist; the files (not the DB) are the growth problem (~1.5–2 GB/day; 30 days ≈ 45–60 GB; 143 GB free on a 150 GB volume today).
 
-**Gaps the DB build must close (Agent C §11, carried as build requirements):** (1) no queryable store at all; (2) two scored days is not a backtest — plan the first loop iterations around the external corpora + mechanical backtest, not G.O.A.T.'s own picks; (3) no historical SportyBet odds (§8.1); (4) AH has zero historical evidence — download archangel (licence gate first) or AH rules stay unevidenced; (5) candidate-level outcomes only for 2 days; (6) halves picks ungradeable (26/26 on 2 Dec) — the DB must store raw HT/FT goals so halves can be graded, or the loop flies blind on its most-selected story (HALVES was 138/179 stories on 2 Dec); (7) CLV mostly unmeasurable — closing-price ingestion with per-pick coverage flags; (8) schema drift across days; (9) version sprawl (only the delivered board version per day is scored); (10) enrichment unconsolidated; (11) licences unresolved for both Kaggle corpora (carry licence/provenance per row-source so a later decision can quarantine a corpus without rebuilding); (12) quota blindness (OddsPapi remaining unknown, <237 — log every external call with cost); (13) no retention policy; (14) duplicate/staging copies inflate naive counts.
+**Gaps the DB build must close (Agent C §11, carried as build requirements):** (1) no queryable store at all; (2) two scored days is not a backtest — plan the first loop iterations around the external corpora + mechanical backtest, not G.O.A.T.'s own picks; (3) no historical Bookie odds (§8.1); (4) AH has zero historical evidence — download archangel (licence gate first) or AH rules stay unevidenced; (5) candidate-level outcomes only for 2 days; (6) halves picks ungradeable (26/26 on 2 Dec) — the DB must store raw HT/FT goals so halves can be graded, or the loop flies blind on its most-selected story (HALVES was 138/179 stories on 2 Dec); (7) CLV mostly unmeasurable — closing-price ingestion with per-pick coverage flags; (8) schema drift across days; (9) version sprawl (only the delivered board version per day is scored); (10) enrichment unconsolidated; (11) licences unresolved for both Kaggle corpora (carry licence/provenance per row-source so a later decision can quarantine a corpus without rebuilding); (12) quota blindness (OddsPapi remaining unknown, <237 — log every external call with cost); (13) no retention policy; (14) duplicate/staging copies inflate naive counts.
 
 ### 8.7 Step 6 — Evaluator isolation + inner loop in staging
 
@@ -320,7 +320,7 @@ Request a sales quote scoped to Soccer API (Base + Extended Historical package i
 ### 8.8 Phase 1 exit criteria
 
 - [ ] Historical DB built and loaded with the seed data above; loader idempotent; `ingest_log` complete.
-- [ ] SportyBet results backfill (Step 1) complete or explicitly time-boxed with coverage recorded per day.
+- [ ] Bookie results backfill (Step 1) complete or explicitly time-boxed with coverage recorded per day.
 - [ ] Gismo current-season stats loaded (Step 2) with terms check recorded.
 - [ ] Sportradar trial decision made (Step 3: go / defer) and, if go, NPFL presence answered.
 - [ ] Evaluator pinned, versioned, and verified to reject a deliberately-bad change.
@@ -383,7 +383,7 @@ The loop's experiment log feeds both existing checkpoints; no new meeting is cre
 | Stuck inner loop (22-discard pattern) | Repeated proposals, long discard streaks | Outer loop tabu/bandit/orthogonal mechanisms (§5); weekly trace analysis |
 | Outer loop overfits to noise | Mechanisms churn weekly on a thin archive | Weekly cadence only; mechanisms validated like experiments (§5.3); no recursion |
 | Odds history never matures | Forward archive too thin for price-based features | Accept the constraint (§8.1); price-based features wait; Sportradar probabilities as a labelled substitute only |
-| Gismo / SportyBet endpoints change or gate | Backfill stalls mid-Phase 1 | Licensed route (Soccer API) is the system of record; gismo is enrichment-only; polite rates; resumable by date |
+| Gismo / Bookie endpoints change or gate | Backfill stalls mid-Phase 1 | Licensed route (Soccer API) is the system of record; gismo is enrichment-only; polite rates; resumable by date |
 | Archangel licence stays unclear | AH replay permanently unevidenced | AH rules stay unevidenced and labelled as such; no AH claim without evidence (§8.6 gap 4) |
 | OddsPapi quota burns | Sharp-CLV checks eat the 250/month cap | Reserve OddsPapi for live sharp checks only; log every call with cost (§8.6); on-disk closes preferred |
 | Scope creep into live deployment | Loop agent touches live files "just to test" | Read-only enforcement (§4.5); promotion path only via §11; Phase 1 exit criterion verified by inspection |
@@ -412,7 +412,7 @@ The loop's experiment log feeds both existing checkpoints; no new meeting is cre
 15. **Production pricing.** Quote-only; no list prices exist. Third-party estimates are not vendor-confirmed.
 16. **Whether E2 returns scores older than Aug 2024.** No older eventId was available to test.
 17. **Gismo past-season discovery.** No endpoint found listing past seasons; past-season gismo pulls are blocked on knowing old season ids.
-18. **OC Prematch bookmaker list for soccer / whether SportyBet is a configured book.** Unverified; moot for backfill (24 h deletion).
+18. **OC Prematch bookmaker list for soccer / whether Bookie is a configured book.** Unverified; moot for backfill (24 h deletion).
 
 ### From Agent C (inventory)
 19. **OddsPapi remaining quota.** Last known 13 used / 237 remaining as of 1 Dec ~22:30 WAT; the true remaining on 3 Dec is unknown and lower. Do not quote 237 as current. (Also: per-run call counting does not exist yet.)
@@ -423,7 +423,7 @@ The loop's experiment log feeds both existing checkpoints; no new meeting is cre
 
 ### Consequences for the plan
 - Nothing in §14 is load-bearing for Phase 1: the DB build, the evaluator freeze and the inner-loop dry run do not depend on any open question. Items 11–13 and 19–20 are the first things Phase 1 resolves (NPFL test, cutoff binary search, quota reconciliation, licence gates) and their answers are recorded in the experiment log / ingest log when they land.
-- If item 11 (NPFL in the Soccer API) comes back negative, Step 3's focused pull drops NPFL and NPFL history stays on the free SportyBet-results route only — the plan does not assume it.
+- If item 11 (NPFL in the Soccer API) comes back negative, Step 3's focused pull drops NPFL and NPFL history stays on the free Bookie-results route only — the plan does not assume it.
 
 ---
 
@@ -441,6 +441,6 @@ The companion **decision sheet** (`decision-sheet.md`, same directory) lists the
 | Lutke 37 experiments, 19%, 0.8B vs 1.6B | Agent A §4 (Fortune + concordant secondary sources; X post not read directly) |
 | Bilevel 5×, n=3, ±0.030, mechanisms, batch-size discovery | Agent A §5 (arXiv:2603.23420 v2, read in full) |
 | Five blocks are Osmani's; verifier-for-worktrees swap; memory dropped; comprehension debt / cognitive surrender are Osmani's; "verification is still on you" dropped by the article | Agent A §6–§7 (Osmani, Loop Engineering, 7 Jun 2026, read in full) |
-| No historical SportyBet odds; eventResultList ~6–12 mo, totalNum unstable; E2 to Aug 2024, markets: []; gismo current-season only; Soccer API 3-season window, ~1,950 vs 1,000 trial, focused ~90–180; OC 24 h removal; quote-only pricing; NPFL unverified | Agent B §1–§5 (live probes 3 Dec + primary Sportradar docs) |
+| No historical Bookie odds; eventResultList ~6–12 mo, totalNum unstable; E2 to Aug 2024, markets: []; gismo current-season only; Soccer API 3-season window, ~1,950 vs 1,000 trial, focused ~90–180; OC 24 h removal; quote-only pricing; NPFL unverified | Agent B §1–§5 (live probes 3 Dec + primary Sportradar docs) |
 | No DB; 4.4 GB flat files; 226 graded picks; 28 days short of 30-day calibration; football-data 21 divs / 38,675 rows / 36,064 settled; golden master 177 MB KNOWN_FAILING; CLV 0% / 22.4%; 14-table sketch; archangel not downloaded; adamgbor price replay forbidden; halves ungradeable 26/26 | Agent C §1–§12 (re-measured from disk 3 Dec) |
 | Plan §1 objective; standing rules; D15 log-loss primary; 06:30 scoring; Sunday weekly review (first 6 Dec) | G.O.A.T. standing context (MEMORY.md / plan docs) |

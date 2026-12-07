@@ -9,10 +9,10 @@
 ## 0. Headline verdict — read this first
 
 1. **The official Stake Sportsbook API is read-only.** It has 6 GET endpoints and zero write operations. There is **no API route to place a bet, build a slip, or create a share code**. Verified from the published OpenAPI spec (see §3a).
-2. **Stake's share mechanism is the Bet Code** (a numeric Bet ID). Loading a code is documented by Stake itself: bet slip → "Use Bet Code" → paste the numeric ID → the slip fills with the same selections. That is the Stake equivalent of SportyBet's "Load Booking Code".
+2. **Stake's share mechanism is the Bet Code** (a numeric Bet ID). Loading a code is documented by Stake itself: bet slip → "Use Bet Code" → paste the numeric ID → the slip fills with the same selections. That is the Stake equivalent of Bookie's "Load Booking Code".
 3. **The critical unknown — RESOLVED for the logged-out case (live browser check, 1 Dec ~04:08 WAT): a Bet Code CANNOT be generated from an unplaced slip as a logged-out visitor.** The unplaced slip has no share/code control at all (only "Register to Bet"), and "Use Bet Code" does not even appear for a logged-out user. A code therefore requires an account and, on all documented paths, a placed bet — so producing a Stake code costs a real stake, and the pipeline's "codes only, never stake money" model **does not transfer to Stake**. The placed-bet side (whether a logged-in placed bet yields a shareable code) is still unverified — it could not be tested without placing a bet — but it no longer matters for the pipeline: Stake is a comparison source only, not a booking source, unless Peter decides otherwise. (Was open verification #1, §7.)
-4. **Booking on Stake requires what SportyBet booking does not:** a Stake account, login, and a funded balance (crypto-first). There is no anonymous, login-free code flow.
-5. **Fixture mapping is solved and exact.** Stake's selection IDs embed the Sportradar match ID (`sr:match:NNNNNNNN`), which is identical to SportyBet's eventId. Five fixtures were verified exact (§1).
+4. **Booking on Stake requires what Bookie booking does not:** a Stake account, login, and a funded balance (crypto-first). There is no anonymous, login-free code flow.
+5. **Fixture mapping is solved and exact.** Stake's selection IDs embed the Sportradar match ID (`sr:match:NNNNNNNN`), which is identical to Bookie's eventId. Five fixtures were verified exact (§1).
 6. **Market coverage is partial.** 1X2, DNB, BTTS, totals, Asian handicap and Double Chance map cleanly. Corners, cards, halves totals, Both Halves and team totals do **not** exist on Stake's default board — those picks cannot be booked on Stake at all (§2).
 
 ---
@@ -21,7 +21,7 @@
 
 ### 1.1 The method
 
-1. **Start from the pipeline's `sr:match:` id** (SportyBet eventId). Never match on team names alone.
+1. **Start from the pipeline's `sr:match:` id** (Bookie eventId). Never match on team names alone.
 2. **Fetch the tournament's matches page** from the official API (see §3a for endpoints) and find the match whose selections embed that `sr:match:` id.
 3. **Record the tournament the match was actually found under** — Stake's categorisation is unreliable (§1.4).
 4. **If the match is absent from the expected tournament**, search the sibling tournaments in the same country, then the website index (browser). Only after both fail, record `stake: no price` with the reason.
@@ -40,7 +40,7 @@
 
 ### 1.3 Verified samples (1 Dec 2026)
 
-| # | Fixture | SportyBet eventId | Stake match id | Found under | Offers | Starts (WAT) |
+| # | Fixture | Bookie eventId | Stake match id | Found under | Offers | Starts (WAT) |
 |---|---|---|---|---|---|---|
 | 1 | Coventry City v Ipswich Town | `sr:match:72221444` | `1796155200000-coventry-ipswich-town` | England Premier League (NOT Championship) | 13 | 21:00 |
 | 2 | Antequera CF v Levante | `sr:match:77107434` | `1796148000000-antequera-cf-levante` | Spain Copa del Rey | 9 | 19:00 |
@@ -48,7 +48,7 @@
 | 4 | Huesca v Girona | `sr:match:77107408` | `1796149800000-huesca-girona` | Spain Copa del Rey | 9 | 19:30 |
 | 5 | FC Iberia 1999 v FC Dinamo Batumi | `sr:match:75674344` | `1796137200000-fc-iberia-1999-fc-dinamo-batumi` | Georgia Erovnuli Liga | 3 | 16:00 |
 
-All five embedded `sr:match:` ids match SportyBet's eventIds exactly (checked against `daily-runs/2026-12-01/events.json`). Sample 1 was also confirmed on the website (2.26/3.45/2.95, +123 markets) and samples 2–5 via the API. Hull City v Nottingham Forest (2 Dec) was also found on Stake (`sr:match:72221446`, 13 offers) but is not in the 1 Dec SportyBet slate, so it is not counted as a verified cross-match.
+All five embedded `sr:match:` ids match Bookie's eventIds exactly (checked against `daily-runs/2026-12-01/events.json`). Sample 1 was also confirmed on the website (2.26/3.45/2.95, +123 markets) and samples 2–5 via the API. Hull City v Nottingham Forest (2 Dec) was also found on Stake (`sr:match:72221446`, 13 offers) but is not in the 1 Dec Bookie slate, so it is not counted as a verified cross-match.
 
 **How to get `startsAt` and the tournament from the API:** `startsAt` is a field on every match record (ISO UTC). The tournament is the one whose matches page returned the match — record its `id`, `name`, `category` and `path` from the tournaments list. There is no per-match tournament field; the tournament is implied by the call you made.
 
@@ -63,7 +63,7 @@ Rules that follow:
 
 ### 1.5 When a fixture has no Stake match
 
-Record `stake: no price` plus one of these reasons — never treat absence as evidence about the fixture, and never let it block the SportyBet-based verdict:
+Record `stake: no price` plus one of these reasons — never treat absence as evidence about the fixture, and never let it block the Bookie-based verdict:
 - `tournament absent` — the league is not in Stake's catalogue (verified absent: Jamaica, Ethiopia, Bangladesh, Romania Cup, Brazil state cups).
 - `match absent` — the tournament exists but the fixture is not listed (e.g. a fixture outside Stake's current window).
 - `no offers` — the match is listed but carries no usable offers yet (markets open progressively near kickoff; Dec 3 Copa del Rey matches carried only 3 offers).
@@ -84,7 +84,7 @@ gid://stake/sportsbook/selection/v2/<matchId>/betradar/sr:match:<SRID>/<marketTy
 | Segment | Meaning | Example (Coventry Over 2.5) |
 |---|---|---|
 | `<matchId>` | §1.2 | `1796155200000-coventry-ipswich-town` |
-| `sr:match:<SRID>` | Sportradar match id = SportyBet eventId | `sr:match:72221444` |
+| `sr:match:<SRID>` | Sportradar match id = Bookie eventId | `sr:match:72221444` |
 | `<marketTypeId>` | Betradar market type (see table) | `18` = Asian Total |
 | `<lineSpecifier>` | `none` for line-free markets; an opaque 12-hex hash for line markets | `23c49bc6bfa3` = the 2.5 line |
 | `<outcomeId>` | Outcome within the market | `12` = Over |
@@ -117,7 +117,7 @@ An offer record has: `name`, `status` (`"open"`), `selections[]`.
 | **Team totals (Home O/U, Away O/U)** | — | — | — | — | ❌ **Not offered** |
 | **Early Goals (goals by 30 min)** | — | — | — | — | ❌ **Not offered** |
 
-**Closest substitutes (and their limits):** for a totals pick, `Asian Total` is the only substitute — it covers the match total only, never a half or a single team. For a halves/Both-Halves pick there is no substitute. For a corners pick there is no substitute. Picks in the ❌ rows cannot be booked on Stake; they stay SportyBet-only.
+**Closest substitutes (and their limits):** for a totals pick, `Asian Total` is the only substitute — it covers the match total only, never a half or a single team. For a halves/Both-Halves pick there is no substitute. For a corners pick there is no substitute. Picks in the ❌ rows cannot be booked on Stake; they stay Bookie-only.
 
 **Offer-set size varies by fixture and by time.** Coventry (top fixture, day of match): 13 offers. Antequera / Copa del Rey (day of match): 9 offers — no goalscorer offer, no 1up/2up, no 1x2&BTTS. Georgia Erovnuli Liga: 3 offers only (1x2, Asian Total 2.5, Asian Handicap ±0.5). Dec 3 Copa del Rey matches carried only 3 offers. **Markets open progressively as kickoff nears — re-read the offers at booking time; never assume the morning's offer set is the final one.**
 
@@ -126,7 +126,7 @@ An offer record has: `name`, `status` (`"open"`), `selections[]`.
 ### 2.3 Odds
 
 - Odds are decimal, in the selection's `decimalOdds` field. Verified: API odds for Coventry (2.26/3.45/2.95) are identical to the website's displayed odds; Antequera API (4.20/3.90/1.65) identical to the website.
-- **Always compare margin-removed fair odds, never raw prices.** Stake's 1X2 margin is heavy: ~10% on the Copa del Rey sample, ~6.7% on Coventry (2.26/3.45/2.95 → overround 1.0713). SportyBet Nigeria's margin on Coventry was ~1.8%. Fair odds = price ÷ overround. Example: Stake fair Coventry home 2.26 ÷ 1.0713 = 2.11 vs SportyBet fair 2.44 ÷ 1.0184 = 2.40 — a genuine disagreement on the home leg even after margin removal.
+- **Always compare margin-removed fair odds, never raw prices.** Stake's 1X2 margin is heavy: ~10% on the Copa del Rey sample, ~6.7% on Coventry (2.26/3.45/2.95 → overround 1.0713). Bookie Nigeria's margin on Coventry was ~1.8%. Fair odds = price ÷ overround. Example: Stake fair Coventry home 2.26 ÷ 1.0713 = 2.11 vs Bookie fair 2.44 ÷ 1.0184 = 2.40 — a genuine disagreement on the home leg even after margin removal.
 - No odds history exists in the API (current odds only, plus `lastUpdatedAt` on the page). Opening/closing/movement must come from OddsPortal, not Stake.
 
 ---
@@ -146,7 +146,7 @@ Downloaded and read in full: `https://sportsbook-api.stake.com/openapi.json` (Op
 | GET | `/{language}/sports/{sportId}/tournaments/{tournamentId}/matches/{matchId}` | Single match |
 | GET | `/{language}/sports/{sportId}/tournaments/{tournamentId}/matches/{matchId}/props` | Player/team props |
 
-**Write operations in the spec: NONE.** There is no bet-placement endpoint, no slip-creation endpoint and no share-code endpoint. The API key (`X-API-Key`, affiliate-gated, 100/min up to 1,000/hour) only raises the read rate limit. **There is no SportyBet-E3 equivalent on Stake's public API.**
+**Write operations in the spec: NONE.** There is no bet-placement endpoint, no slip-creation endpoint and no share-code endpoint. The API key (`X-API-Key`, affiliate-gated, 100/min up to 1,000/hour) only raises the read rate limit. **There is no Bookie-E3 equivalent on Stake's public API.**
 
 Other API facts: base URL `https://sportsbook-api.stake.com`; language is the first path segment (`en`, `es`, `pt`, … 19 codes); pagination via `limit`/`offset` with `pagination.hasNextPage` / `nextOffset`; responses cached (sports/tournaments up to 7 days old; matches 15 s live to 1 h ended; odds up to ~2 min); errors use a JSON envelope with `error.code` (`401` bad key, `404` not found, `429` rate limited with `Retry-After`, `503` retry with backoff). **Rate limit without a key: 4 requests/hour — and it is enforced.** This probe hit `{"error":{"code":"rate_limit_exceeded"}}` on the 4th call inside a few minutes; calls a minute later succeeded, so the window appears short/rolling, but plan for 4/hour and treat anything more as luck. Without a key, a full-slate sweep is impossible (one call per tournament; ~55+ calls to cover the slate's tournaments).
 
@@ -165,7 +165,7 @@ Stake Help Center (`help.stake.com/en/articles/5167756-how-to-find-your-sports-b
 **What this establishes:**
 - **Loading a code is verified by Stake's own documentation.** A recipient with a Stake account opens their bet slip, selects "Use Bet Code", pastes the numeric Bet ID, and their slip fills with the same selections. No money moves at load time — the recipient still has to enter a stake and confirm.
 - **Generating a code from an unplaced slip — TESTED LIVE, 1 Dec ~04:08 WAT, and the answer is NO (logged-out).** In the live browser, logged out: Coventry City v Ipswich Town, Coventry @2.22 added to the slip. The unplaced slip showed "Bet Slip 1", "Single Bet", the selection, stake $0.00, payout $0.00, and one call-to-action: "Register to Bet". No Bet ID, no numeric code, no "Share" / "Copy code" / "Get Bet Code" control anywhere on the slip; Bet Slip Settings held only slip order and odds settings; "Use Bet Code" did not appear anywhere on the page for a logged-out user. The code-generation point is gated twice over: no code control on an unplaced slip, and even placing requires an account.
-- **Consequence:** if the Bet Code only exists after placement, generating a Stake code requires placing the bet with real money first. That is the opposite of SportyBet's flow, where a code is created from an unplaced slip at zero cost. **Do not assume a free code-generation step exists on Stake until open verification #1 is resolved.**
+- **Consequence:** if the Bet Code only exists after placement, generating a Stake code requires placing the bet with real money first. That is the opposite of Bookie's flow, where a code is created from an unplaced slip at zero cost. **Do not assume a free code-generation step exists on Stake until open verification #1 is resolved.**
 
 ### 3c. What placing a bet on Stake actually requires
 
@@ -200,13 +200,13 @@ All steps are logged-in (there is no logged-out slip building on Stake).
 
 Stake's main site runs on GraphQL (`stake.com/_api/graphql`). Third-party documentation (stakecruncher.com, stakeapi wrappers) shows that a user API key — generated in the account under Settings → API, looking like `sk_live_…`, about 40 characters — authenticates as the user via the `x-access-token` header and **can place bets programmatically**, read balances and bet history, and initiate withdrawals. It needs a `cf_clearance` cookie + matching User-Agent to get past Cloudflare on stake.com.
 
-**Position for the pipeline: do not use this route without an explicit decision from Peter.** It is unofficial, it is a powerful permanent credential that can move money (including withdrawals), and it requires a login, an account, a funded balance and Cloudflare clearance — i.e. it is not the anonymous code flow SportyBet provides. If it is ever used, it must be a dedicated key, stored in the secure vault, never in a file, with the smallest scope Stake allows, and only for the operations Peter approves.
+**Position for the pipeline: do not use this route without an explicit decision from Peter.** It is unofficial, it is a powerful permanent credential that can move money (including withdrawals), and it requires a login, an account, a funded balance and Cloudflare clearance — i.e. it is not the anonymous code flow Bookie provides. If it is ever used, it must be a dedicated key, stored in the secure vault, never in a file, with the smallest scope Stake allows, and only for the operations Peter approves.
 
 ---
 
 ## 4. Limits and risks
 
-1. **Heavy margin.** Stake's 1X2 margin is ~6.7–10% (Coventry 6.7%, Copa del Rey sample ~10%) vs SportyBet Nigeria's ~1.8% on Coventry and ~5% market average. Raw Stake prices almost always look worse. Compare margin-removed fair odds only. On Coventry the fair odds genuinely disagree (Stake fair home 2.11 vs SportyBet fair 2.40) — a real second opinion, but a weak signal given the margin and the misfiling.
+1. **Heavy margin.** Stake's 1X2 margin is ~6.7–10% (Coventry 6.7%, Copa del Rey sample ~10%) vs Bookie Nigeria's ~1.8% on Coventry and ~5% market average. Raw Stake prices almost always look worse. Compare margin-removed fair odds only. On Coventry the fair odds genuinely disagree (Stake fair home 2.11 vs Bookie fair 2.40) — a real second opinion, but a weak signal given the margin and the misfiling.
 2. **Rate limit.** 4 requests/hour without a key (enforced — hit during this probe). The affiliate key (100/min, 1,000/hour) is not self-serve; it comes from an Affiliate Manager. Without it, a full-slate sweep is impossible; sampled use only (top ~20 by confidence + wide disagreements).
 3. **Miscategorisation.** Tournament labels are unreliable (Coventry under Premier League; the "Premier League" tournament mixes EPL and Championship fixtures). Always verify by `sr:match:` id and competitors, never by tournament name.
 4. **Duplicate tournament ids.** `premier-league` (England + Armenia), `bundesliga` (Germany + Austria). Disambiguate with the `path` field.
@@ -216,14 +216,14 @@ Stake's main site runs on GraphQL (`stake.com/_api/graphql`). Third-party docume
 8. **No bulk date endpoint.** One API call per tournament; no "all matches for 1 Dec" call.
 9. **Catalogue drift.** The tournament list is cached up to 7 days per the docs and the count moves (114 reported by the earlier probe; 84 fetched across offsets 0–90 in this probe). Re-fetch the catalogue weekly and always page to `hasNextPage == false`.
 10. **Cloudflare.** The website and GraphQL are Cloudflare-protected from curl; only the official sportsbook API and the live browser work from this environment.
-11. **Code expiry (unverified for Stake).** SportyBet codes typically last ~48 hours and die when a match kicks off. Stake Bet Codes have no published expiry found in this probe — verify before relying on a code hours after creation.
-12. **The Bet Code generation question (§3b) is the single biggest risk.** If it requires placement, the entire "Stake codes" idea collapses into "place the bets on Stake with real money", which is a different product from what the pipeline does on SportyBet.
+11. **Code expiry (unverified for Stake).** Bookie codes typically last ~48 hours and die when a match kicks off. Stake Bet Codes have no published expiry found in this probe — verify before relying on a code hours after creation.
+12. **The Bet Code generation question (§3b) is the single biggest risk.** If it requires placement, the entire "Stake codes" idea collapses into "place the bets on Stake with real money", which is a different product from what the pipeline does on Bookie.
 
 ---
 
-## 5. What Stake booking requires that SportyBet booking does not
+## 5. What Stake booking requires that Bookie booking does not
 
-| Requirement | SportyBet Nigeria (current flow) | Stake.com |
+| Requirement | Bookie Nigeria (current flow) | Stake.com |
 |---|---|---|
 | Account / login | Not needed for codes (API creates them anonymously) | Required |
 | Funded balance | Not needed to create a code | Required before any bet can be placed |
@@ -232,17 +232,17 @@ Stake's main site runs on GraphQL (`stake.com/_api/graphql`). Third-party docume
 | Currency | Naira (NGN) | Crypto-first; fiat/Naira options reported but unverified |
 | Code mechanism | Share code (6 chars, e.g. `P54GN1`) via POST `/api/ng/orders/share` | Bet Code (numeric Bet ID) via the website's "Use Bet Code" |
 | API booking route | Yes — E3 share-code endpoint, verified live | No — official API is read-only |
-| Markets bookable | Full SportyBet inventory (corners, halves, team totals…) | 1X2 / DNB / BTTS / totals / AH / Double Chance only |
+| Markets bookable | Full Bookie inventory (corners, halves, team totals…) | 1X2 / DNB / BTTS / totals / AH / Double Chance only |
 | Deposit turnover rule | None | 100% of deposit must be wagered before withdrawal |
 
 ---
 
 ## 6. Implementation notes for the pipeline (when booking is approved)
 
-1. **Mapping module (API, keyless):** cache the tournament list weekly (page to `hasNextPage == false`). Build the league map once: SportyBet league → Stake tournament id(s), noting duplicates and miscategorisations. Per fixture: fetch that tournament's matches page, find the match by embedded `sr:match:` id, record the tournament actually found in, and extract the needed selections by (offer name, `line`, selection `name`). Never construct selection ids. Budget 4 API calls/hour without a key — sample top ~20 fixtures only; the midday pass re-checks the same sampled fixtures.
+1. **Mapping module (API, keyless):** cache the tournament list weekly (page to `hasNextPage == false`). Build the league map once: Bookie league → Stake tournament id(s), noting duplicates and miscategorisations. Per fixture: fetch that tournament's matches page, find the match by embedded `sr:match:` id, record the tournament actually found in, and extract the needed selections by (offer name, `line`, selection `name`). Never construct selection ids. Budget 4 API calls/hour without a key — sample top ~20 fixtures only; the midday pass re-checks the same sampled fixtures.
 2. **Odds comparison:** use `decimalOdds` and compare margin-removed fair odds. Record Stake's margin alongside. Record `stake: no price` + reason when absent.
-3. **Slip building:** the website flow (§3d) is the only confirmed route, and it needs a logged-in session — so Stake slips are built in the live browser, not by a script, until open verification #1 is resolved. If #1 resolves to "code can be generated from an unplaced slip", the flow becomes: build the slip in the browser → share/copy → record the numeric Bet Code → deliver it like a SportyBet code.
-4. **What to book on Stake:** only the subset of the day's picks whose markets exist on Stake (§2.2) and whose fixtures are listed. Corners/halves/team-total picks stay SportyBet-only. Large accas should be re-checked leg by leg — a leg that has no Stake equivalent drops out of the Stake version of the slip, and the delivered Stake code must say so.
+3. **Slip building:** the website flow (§3d) is the only confirmed route, and it needs a logged-in session — so Stake slips are built in the live browser, not by a script, until open verification #1 is resolved. If #1 resolves to "code can be generated from an unplaced slip", the flow becomes: build the slip in the browser → share/copy → record the numeric Bet Code → deliver it like a Bookie code.
+4. **What to book on Stake:** only the subset of the day's picks whose markets exist on Stake (§2.2) and whose fixtures are listed. Corners/halves/team-total picks stay Bookie-only. Large accas should be re-checked leg by leg — a leg that has no Stake equivalent drops out of the Stake version of the slip, and the delivered Stake code must say so.
 5. **Verification of a delivered Stake code:** load it via "Use Bet Code" in a second browser session (or the recipient's account) and confirm the leg count and markets match the intended slip before handing it over.
 
 ---
@@ -272,9 +272,9 @@ Before the first Stake booking run, ALL of these must be true:
 - [ ] Every leg has been mapped by `sr:match:` id to a live Stake match, with the tournament actually found in recorded, and the selections re-read at booking time (offers open progressively).
 - [ ] Fair-odds comparison done (margin removed); no leg is booked on raw Stake prices alone.
 - [ ] The Bet Code has been loaded back via "Use Bet Code" and its leg count/markets verified against the intended slip.
-- [ ] The delivered code is labelled as a Stake code (numeric Bet ID), distinct from SportyBet share codes, with the honest note that it was built in a logged-in browser session.
+- [ ] The delivered code is labelled as a Stake code (numeric Bet ID), distinct from Bookie share codes, with the honest note that it was built in a logged-in browser session.
 
-**If verification #1 fails (no code without placement), the Stake booking product is: "place the bets on Stake with real money in the browser" — not "Stake booking codes". That needs a separate, explicit go-ahead from Peter, and the pipeline's SportyBet code flow stays the primary route.**
+**If verification #1 fails (no code without placement), the Stake booking product is: "place the bets on Stake with real money in the browser" — not "Stake booking codes". That needs a separate, explicit go-ahead from Peter, and the pipeline's Bookie code flow stays the primary route.**
 
 ---
 

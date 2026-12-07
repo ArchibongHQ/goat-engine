@@ -115,7 +115,7 @@ def ti(odds_list):
 
 def _is_live(odds):
     """Dead-odds guard (FIX-FIRST, review F4, 5 Dec 2026): a price is
-    live only when it is a number > 1.0. SportyBet emits 0.0
+    live only when it is a number > 1.0. Bookie emits 0.0
     (suspended/placeholder) and 1.0 lines; neither is a price and
     neither may enter a de-vig or a candidate — margin_removed_implied
     raises on odds <= 1.0 and 1.0/0.0 raises ZeroDivisionError, and this
@@ -821,7 +821,7 @@ def build_cands(eid, M):
                 add(cand("team_totals", mname, f"total={line:g}", oc_key, tm[oc_key], raw, imp, False,
                          in_set=in_set, direction=side if dirc == "Over" else "under"))
     # ---- BTTS — RESTORED Amendment A2 (5 Dec 2026): a kept family
-    # (market name is GG/NG on SportyBet)
+    # (market name is GG/NG on Bookie)
     gg = get_markets(eid, "GG/NG")
     if gg.get("Yes") and gg.get("No"):
         pb = (1 - pois(lh, 0)) * (1 - pois(la, 0))
@@ -922,24 +922,21 @@ def build_cands(eid, M):
     # ---- Excluded Number of Goals — Amendment A3 (5 Dec 2026): the
     # 17th family, one canonical key for all four variants. Live market
     # name is "Excluded Goals" (alias "Excluded Number of Goals").
-    # Priced from the scoreline matrix: 1 - P(exactly N); "N+" outcomes
-    # exclude N or more: P(win) = P(goals < N). Fail-closed per variant.
-    def _p_exact_total(n, lh_, la_):
-        return sum(pois(lh_, h) * pois(la_, n - h) for h in range(n + 1))
-    def _p_win_excl(key, lh_, la_):
-        if key.endswith("+"):
-            n = int(key[:-1])
-            return sum(_p_exact_total(k, lh_, la_) for k in range(n))
-        return 1.0 - _p_exact_total(int(key), lh_, la_)
-    def _p_win_excl_team(key, lam_):
-        if key.endswith("+"):
-            n = int(key[:-1])
-            return sum(pois(lam_, k) for k in range(n))
-        return 1.0 - pois(lam_, int(key))
-    for _mname, _lh, _la in (("Excluded Goals", lh, la),
-                             ("Excluded Goals - Home", lh, lh),
-                             ("Excluded Goals - Away", la, la),
-                             ("Excluded Goals - 1st Half", M["h1"], M["a1"])):
+    # FIX 1 (6 Dec 2026, family-dominance bug): priced off the BOOK's
+    # de-vigged exact-total distribution, NOT the Poisson scoreline
+    # matrix. Each variant takes its partition from the corresponding
+    # totals market ('Goal Bounds' / '- Home' / '- Away' / '- 1st Half');
+    # "N+" outcomes exclude N or more: P(win) = P(goals < N).
+    # Fail-closed per variant: no complete partition -> no candidate.
+    _GB_FOR_EXCLUDED = {"Excluded Goals": "Goal Bounds",
+                        "Excluded Goals - Home": "Goal Bounds - Home",
+                        "Excluded Goals - Away": "Goal Bounds - Away",
+                        "Excluded Goals - 1st Half": "Goal Bounds - 1st Half"}
+    _gb_markets = {v: get_markets(eid, _GB_FOR_EXCLUDED[v])
+                   for v in ("Excluded Goals", "Excluded Goals - Home",
+                             "Excluded Goals - Away", "Excluded Goals - 1st Half")}
+    for _mname in ("Excluded Goals", "Excluded Goals - Home",
+                   "Excluded Goals - Away", "Excluded Goals - 1st Half"):
         _m = get_markets(eid, _mname) or get_markets(eid, _mname.replace("Excluded Goals", "Excluded Number of Goals"))
         if not _m: continue
         _keys = [k for k in _m.keys() if re.match(r'^\d+\+?$', k)]
@@ -954,12 +951,9 @@ def build_cands(eid, M):
         for _key in _keys:
             _imp = gs.margin_removed_implied_for_market(_mk, _key)
             if _imp is None: continue
-            if "Home" in _mname:
-                _p = _p_win_excl_team(_key, lh)
-            elif "Away" in _mname:
-                _p = _p_win_excl_team(_key, la)
-            else:
-                _p = _p_win_excl(_key, _lh, _la)
+            _p = gs.book_excluded_prob(_gb_markets[_mname], _key)
+            if _p is None:
+                continue
             add(cand("excluded_number_of_goals", _mname, "", _key, _m[_key], _p, _imp, False,
                      in_set=True, direction="goals"))
     # ---- Win Either Half
@@ -1073,10 +1067,12 @@ def build_cands(eid, M):
     # ---- Goal Bounds (exact-total partition de-vig)
     gb = get_markets(eid, "Goal Bounds")
     if gb:
-        tot_probs = {}
-        for k in range(0, 5):
-            tot_probs[str(k)] = pois(tot, k)
-        tot_probs["5+"] = 1 - sum(pois(tot, k) for k in range(0, 5))
+        # FIX 1 (6 Dec 2026, family-dominance bug): the range model
+        # probability is the BOOK's de-vigged exact-total probability
+        # (gs.book_range_prob), NOT the Poisson tot_probs distribution
+        # below (removed) — the thin-tailed Poisson overstates P(1-3)
+        # by ~4pts on every fixture. No complete book partition ->
+        # the range is skipped (fail closed, never Poisson).
         # de-vig using exact totals if offered
         exact_keys = [k for k in ("0", "1", "2", "3", "4", "5+") if k in gb]
         imp_map = {}
@@ -1084,13 +1080,7 @@ def build_cands(eid, M):
             t = sum(1.0 / float(gb[k]) for k in exact_keys)
             for k in exact_keys: imp_map[k] = (1.0 / float(gb[k])) / t
         def range_prob(r):
-            if r == "5+": return tot_probs["5+"]
-            if "-" in r:
-                a, b = r.split("-")
-                if b.endswith("+"):  # e.g. "1-5+" = total >= a
-                    return sum(tot_probs.get(str(k), 0.0) for k in range(int(a), 5)) + tot_probs["5+"]
-                return sum(tot_probs.get(str(k), 0.0) for k in range(int(a), int(b) + 1))
-            return tot_probs.get(r, 0.0)
+            return gs.book_range_prob(gb, r)
         def range_imp(r):
             if r in imp_map: return imp_map[r]
             if "-" in r:
@@ -1103,6 +1093,7 @@ def build_cands(eid, M):
             if k in exact_keys: continue
             if k.endswith("+"): continue  # open-ended ranges (1-5+, 2-5+, 5+) are not bookable selections
             raw = range_prob(k)
+            if raw is None: continue
             imp = range_imp(k)
             if imp <= 0: continue
             in_set = (not k.startswith("0")) and ("-" in k or k in ("1", "2", "3", "4"))
@@ -1531,7 +1522,7 @@ def rationale_text(eid, M, pick_c, pivoted, orig_under, tier):
         elo_txt = f" BeyondElo (retrieved 2026-12-02T03:57:47Z): {M['elo_h']} vs {M['elo_a']}."
     core = (f"Model λ {M['lh']:.2f}–{M['la']:.2f} from season attack/defence vs league mean (gismo "
             f"stats_season_uniqueteamstats, retrieved 2026-12-02T03:58:05Z), blended with the "
-            f"margin-removed SportyBet book λ and a 50/50 Poisson/book 1X2 "
+            f"margin-removed Bookie book λ and a 50/50 Poisson/book 1X2 "
             f"({pct(M['ph'])}/{pct(M['pd'])}/{pct(M['pa'])}). "
             f"Pick {pick_c['market']} {pick_c['outcome']} @ {pick_c['odds']}: raw probability "
             f"{pick_c['raw_pct']}% (confidence {pick_c['conf']}% after the band-gap calibration), "
@@ -1571,7 +1562,7 @@ def main():
                 confidence=None, implied_prob=None, raw_prob=None, value_edge=None,
                 raw_edge=None, edge_basis=None,
                 rationale=f"No market could be priced from the live inventory for this fixture. "
-                          f"Model λ {M['lh']:.2f}–{M['la']:.2f}; SportyBet event-odds retrieved 2026-12-02. "
+                          f"Model λ {M['lh']:.2f}–{M['la']:.2f}; Bookie event-odds retrieved 2026-12-02. "
                           f"Previews ({pv['n']} found, 5 Dec 2026): {pv['note']}.",
                 bookAs=None, flag_for_oddsportal=False,
                 evaluated_families={k: {"selected": False, "reason": "Not offered on the live book",

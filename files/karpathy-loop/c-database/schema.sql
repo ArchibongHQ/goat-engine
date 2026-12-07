@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS fixtures (
     league          TEXT,
     country         TEXT,
     kickoff_wat     TEXT,
-    source          TEXT NOT NULL DEFAULT 'sportybet_ng',
+    source          TEXT NOT NULL DEFAULT 'bookie_ng',
     is_synthetic    INTEGER NOT NULL DEFAULT 0,
     in_events_json  INTEGER NOT NULL DEFAULT 0,
     board_version   TEXT,

@@ -28,7 +28,7 @@ Steps:
      never invented.
   3. Pull /v4/historical-odds?bookmakers=pinnacle per matched fixture
      (quota-free, 1 call/5s pacing) and take the last market-101 (1X2)
-     price with createdAt STRICTLY before SportyBet's kickoff
+     price with createdAt STRICTLY before Bookie's kickoff
      (fetch_sharp_history). Only settled fixtures are pulled. Every
      history pull is guarded by a CallCounter (quota-free history is
      REFUSED once the monthly quota is used up, OddsPapi FAQ) and
@@ -37,7 +37,7 @@ Steps:
   4. Write sharp_closing.json {eventId: sharp_close} (the flat mapping
      scoring.py --sharp-history reads) and sharp_closing_stats.json.
 
-The sharp tier is an ENHANCEMENT: SportyBet's own close is the default
+The sharp tier is an ENHANCEMENT: Bookie's own close is the default
 and scoring degrades to it whenever a close is missing. A discovery or
 pull failure is therefore loud in the log but never fails the morning --
 this script exits 0 with empty closes and the stats explaining why,

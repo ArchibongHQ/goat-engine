@@ -10,7 +10,7 @@ data_void no-bets (max 2 per rule 21), of which 80 are fixtures with NO
 markets in S4 (genuine-empty, confirmed by the repair + rebuild).
 
 The S4 responses for those 80 are valid, complete fixture records with an
-empty markets list -- SportyBet offers no markets for them via S4 right now.
+empty markets list -- Bookie offers no markets for them via S4 right now.
 That is a 'no_markets' fact, not a data error, so 'no_markets' is the honest
 code. The 1 remaining data_void (sr:match:77260348, 9 prop markets only, no
 core market to analyse) is a genuine data problem and stays data_void.
@@ -40,7 +40,7 @@ def main():
             continue
         if x.get("no_bet_reason_code") == "data_void" and x.get("eventId") in ge:
             x["no_bet_reason_code"] = "no_markets"
-            x["rationale"] = ("SportyBet returned no markets for this fixture "
+            x["rationale"] = ("Bookie returned no markets for this fixture "
                               "(verified S4 response with an empty markets list); "
                               "no bet.")
             changed.append(x["eventId"])

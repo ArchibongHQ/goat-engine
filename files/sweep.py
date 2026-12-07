@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Main-pass sweep for 6 Dec 2026 (full day, WAT) — PREP sweep.
-Fresh SportyBet Nigeria S2 24h listing (todayGames=false&timeline=24),
+Fresh Bookie Nigeria S2 24h listing (todayGames=false&timeline=24),
 paginated to an empty page. Keeps fixtures kicking off 6 Dec WAT
 (2026-12-05 23:00 UTC .. 2026-12-06 22:59:59 UTC). Early-window fixtures
 (00:00-06:00 WAT) are flagged by kickoff time only (early_pass_window)

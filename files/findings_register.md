@@ -329,7 +329,7 @@
 - Date: 2026-12-01
 - Severity: CRITICAL
 - Source: gstack_review_report_2026-12-01.md §C4
-- Claim: Booking results are written only at the end of main(), after both slips are booked. A crash during the second slip leaves the first slip's code live on SportyBet with no record anywhere — an orphan code that can never be delivered or audited, and a second run would book the slip again. The run history already records this exact failure (service restart mid-run, unknown orphan codes).
+- Claim: Booking results are written only at the end of main(), after both slips are booked. A crash during the second slip leaves the first slip's code live on Bookie with no record anywhere — an orphan code that can never be delivered or audited, and a second run would book the slip again. The run history already records this exact failure (service restart mid-run, unknown orphan codes).
 - Evidence: gstack_review_report_2026-12-01.md §C4; book_v6_corrected.py:231, book_over15_3odds.py:237 (pre-fix).
 - Status: verified
 - Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Each slip's code journaled to disk immediately after its E3 success (write-through per slip, in a finally), before booking the next.
@@ -472,7 +472,7 @@
 - Date: 2026-12-01
 - Severity: MEDIUM
 - Source: gstack_review_report_2026-12-01.md §D1
-- Claim: The fragment interpolates {x['evidence']}, {x['title']} and {x['rule']} raw. Evidence carries team names, market names and drop reasons from the SportyBet API and agent-written verdicts — external, untrusted data. A <script> or </table> smuggled in a team or market string would execute when the fragment is opened in a browser. build_report.py's renderer escapes the same fields correctly, so the two renderers have already diverged.
+- Claim: The fragment interpolates {x['evidence']}, {x['title']} and {x['rule']} raw. Evidence carries team names, market names and drop reasons from the Bookie API and agent-written verdicts — external, untrusted data. A <script> or </table> smuggled in a team or market string would execute when the fragment is opened in a browser. build_report.py's renderer escapes the same fields correctly, so the two renderers have already diverged.
 - Evidence: gstack_review_report_2026-12-01.md §D1; run_checklist.py:312 (pre-fix).
 - Status: verified
 - Fix: Fix-all-45 round, 1 Dec 2026 ~16:03 WAT (gate/booking/report scripts rewritten and hardened; 114-test regression suite added). Fragment escaped with html.escape; badge colours shared via checklist.json.
@@ -858,7 +858,7 @@
 - Severity: LOW
 - Source: E9 build (plan item E9); `builds/holistic/E9/research_note.md` (draft F-073, renumbered F-075)
 - Claim: Bookmaker margin varies by league (Coventry 1.8% NG / 3.0% MSport vs Arnett Gardens 8.0% / 9.4%). Any "market average margin" quoted in reports must name the leagues it covers; per-fixture margins are the honest unit.
-- Evidence: `builds/holistic/E9/research_note.md`; Coventry v Ipswich 1.8% (SportyBet NG) / 3.0% (MSport) vs Arnett Gardens 8.0% / 9.4% (measured 1 Dec 2026).
+- Evidence: `builds/holistic/E9/research_note.md`; Coventry v Ipswich 1.8% (Bookie NG) / 3.0% (MSport) vs Arnett Gardens 8.0% / 9.4% (measured 1 Dec 2026).
 - Status: open
 - Fix: Any "market average margin" quoted in reports must name the leagues it covers; per-fixture margins are the honest unit.
 - Verifier: Unfiled at drafting (1 Dec 2026). Owner: report owner.
@@ -956,7 +956,7 @@
 - Date: 2026-12-01
 - Severity: MEDIUM
 - Source: E5 build (plan item E5); `builds/holistic/B1/findings_register_entry.md` (F-088 section) + `builds/holistic/E5/research_note.md` §4 (F-E5-1, same content)
-- Claim: Goto et al. 2026 (arXiv:2604.17194) validates OO-EPC on 1X2 books; Shin/power beat it for Bet365, power for William Hill. OO-EPC is the B1 default per Peter's P3 approval (1 Dec ~19:50 WAT) and the coordinator ruling (1 Dec ~20:08 WAT), but it is approved-but-unvalidated on SportyBet Nigeria prices until `validate_devig_default` runs on G.O.A.T.'s own scored fixtures (first scored morning 3 Dec 2026). There is no evidence for corners/totals/cards/ladders.
+- Claim: Goto et al. 2026 (arXiv:2604.17194) validates OO-EPC on 1X2 books; Shin/power beat it for Bet365, power for William Hill. OO-EPC is the B1 default per Peter's P3 approval (1 Dec ~19:50 WAT) and the coordinator ruling (1 Dec ~20:08 WAT), but it is approved-but-unvalidated on Bookie Nigeria prices until `validate_devig_default` runs on G.O.A.T.'s own scored fixtures (first scored morning 3 Dec 2026). There is no evidence for corners/totals/cards/ladders.
 - Evidence: Goto et al. 2026, arXiv:2604.17194 (verified by live search 1 Dec 2026 ~19:52 WAT); `builds/holistic/E5/research_note.md` §4; `builds/holistic/B1/story_selector.py:223` (`DEVIG_METHOD_DEFAULT = "oo_epc"`).
 - Status: open
 - Fix: OO-EPC must win on 1X2; losing families revert to the legacy mapping with the negative result recorded. Reversion is applied only by `apply_family_devig_reversions()`, never automatically. Per-family validation decides the mapping per family on scored data (`validate_devig_default`, first scored morning 3 Dec).
@@ -1308,7 +1308,7 @@
 - Date: 2026-12-01
 - Severity: MEDIUM
 - Source: E3 build (plan item E3); noted in the `goat-closing-sweep` cron body
-- Claim: The sweep reads only `verdicts.json`. The 22:00 early pass writes its 00:00–06:00 fixtures to `early_verdicts.json`, so those fixtures get no SportyBet close and fall back to the football-data consensus (~14% coverage, time-gated to the next refresh).
+- Claim: The sweep reads only `verdicts.json`. The 22:00 early pass writes its 00:00–06:00 fixtures to `early_verdicts.json`, so those fixtures get no Bookie close and fall back to the football-data consensus (~14% coverage, time-gated to the next refresh).
 - Evidence: Sweep cron body; `closing_odds.py::main` (live) loads one verdicts file only.
 - Status: fixed
 - Fix: Staged patch `03-closing-odds-family-inference-plus-extra-verdicts.patch`; cron amendment proposed in `integration_note.md` §5.
@@ -1369,12 +1369,12 @@
 - Fix: None now; adopt only on a proven multi-day gismo outage.
 - Verifier: None — future work trigger.
 
-### F-126 — handicap_3way / asian_totals show 0 offered because SportyBet NG names those lines "Handicap" / "Over/Under" — unmeasurable by name, not zero
+### F-126 — handicap_3way / asian_totals show 0 offered because Bookie NG names those lines "Handicap" / "Over/Under" — unmeasurable by name, not zero
 
 - Date: 2026-12-01
 - Severity: LOW
 - Source: A7 ratification (build finding in plan §A7, recorded only in the `shadow.py` docstring, never filed in the register)
-- Claim: The plan §A7 build finding says `handicap_3way`/`asian_totals` show 0 offered. That zero is a measurement artefact: no market on 1 Dec carried the name "3-Way Handicap" or "Asian Total" — SportyBet NG labels those lines "Handicap" and "Over/Under", so the two canonical keys are not separately measurable from market names alone. Their lines live inside the Handicap / Over-Under markets. Treating the offered rate as zero would wrongly classify both families as un-offerable and stall their shadow accrual; treating it as unmeasured is correct.
+- Claim: The plan §A7 build finding says `handicap_3way`/`asian_totals` show 0 offered. That zero is a measurement artefact: no market on 1 Dec carried the name "3-Way Handicap" or "Asian Total" — Bookie NG labels those lines "Handicap" and "Over/Under", so the two canonical keys are not separately measurable from market names alone. Their lines live inside the Handicap / Over-Under markets. Treating the offered rate as zero would wrongly classify both families as un-offerable and stall their shadow accrual; treating it as unmeasured is correct.
 - Evidence: `shadow.py` docstring (the `*` footnote under the time-to-150 table); `events.json` 1 Dec market inventory (no "3-Way Handicap" / "Asian Total" market names). The two families are in `THIN_FAMILIES_2026_12_01` on the selection-rate projection (0 selections), which is the honest basis — not the offered rate.
 - Status: open
 - Fix: (1) Record this entry. (2) When the shadow feed is built (P-A7-2), resolve these two families by market-ID/specifier mapping against the Handicap and Over/Under markets, not by market name — or record them explicitly as "offered rate unmeasured" in every promotion report until a mapping exists. (3) Do not let a 0 offered rate feed the days-to-150 projection.
@@ -1451,7 +1451,7 @@
 - Date: 2026-12-01
 - Severity: LOW
 - Source: E1 build (plan item E1); `builds/holistic/E1/artifact_spec.md` (Use 5)
-- Claim: The football-data CLV (Use 5) is measured against an independent market consensus (Avg/Max/Betfair Exchange), not against SportyBet's own prices — but NO Pinnacle columns exist in the 2026/27 files (verified live 1 Dec: E2.csv has zero PS* columns; 2025/26 had PSCH/PSCD/PSCA), so the consensus is from Avg/Max/Betfair Exchange only, never a sharp line. Research note: beating a no-vig Pinnacle close predicts profit (StatPair, 25,007 matches); the Avg consensus is softer than a Pinnacle close, so positive CLV vs this consensus is a weaker signal than sharp CLV.
+- Claim: The football-data CLV (Use 5) is measured against an independent market consensus (Avg/Max/Betfair Exchange), not against Bookie's own prices — but NO Pinnacle columns exist in the 2026/27 files (verified live 1 Dec: E2.csv has zero PS* columns; 2025/26 had PSCH/PSCD/PSCA), so the consensus is from Avg/Max/Betfair Exchange only, never a sharp line. Research note: beating a no-vig Pinnacle close predicts profit (StatPair, 25,007 matches); the Avg consensus is softer than a Pinnacle close, so positive CLV vs this consensus is a weaker signal than sharp CLV.
 - Evidence: `builds/holistic/E1/artifact_spec.md` (Use 5: closing_consensus; honest limit stated); verified live 1 Dec 2026 (E2.csv zero PS* columns).
 - Status: open
 - Fix: Report fd-consensus CLV separately (`scoring.py` already breaks `mean_clv` down `by_reference`) and never pool it with sharp CLV. Record (benchmark, not a defect). Note: E1 had no standalone draft entry file — this entry is composed from the coordinator log summary + E1 `artifact_spec.md`; coordinator to verify wording at filing.
@@ -1572,7 +1572,7 @@
 - Date: 2026-12-01
 - Severity: MEDIUM
 - Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-NEW-CLV-NOVIG)
-- Claim: `clv.py::clv_for_pick` compares against the quoted SportyBet close / vigged football-data consensus; the corroboration check confirms overround > 1 but nothing strips the margin. Research (Pinnodds, TheRundown, Verdecto; Pitcan 2026 — see `builds/holistic/A5/research_note.md` §2) is unanimous: headline CLV must be vs the no-vig/fair close; raw CLV vs a vigged close is "always more flattering" (Verdecto example: raw +6.06% vs no-vig +1.65%).
+- Claim: `clv.py::clv_for_pick` compares against the quoted Bookie close / vigged football-data consensus; the corroboration check confirms overround > 1 but nothing strips the margin. Research (Pinnodds, TheRundown, Verdecto; Pitcan 2026 — see `builds/holistic/A5/research_note.md` §2) is unanimous: headline CLV must be vs the no-vig/fair close; raw CLV vs a vigged close is "always more flattering" (Verdecto example: raw +6.06% vs no-vig +1.65%).
 - Evidence: `clv.py::clv_for_pick`; `builds/holistic/A5/research_note.md` §2 (Pinnodds, TheRundown, Verdecto, Pitcan 2026).
 - Status: open
 - Fix: Proposed — add a supplementary `clv_log_novig` field (de-vigged from the full closing trio/pair the corroboration step already verifies) alongside the existing raw log CLV; report both in `mean_clv`. The plan's log-form CLV stays the headline for comparability with the 1 Dec dry run. Needs coordinator approval before building; small E2-adjacent change (corroborating legs plumbed through `closing_entry_for_pick`), not an A5 rebuild.
@@ -1765,15 +1765,15 @@
 - Fix: Ledger `allow()` check before history pulls (§2 of PATCH_NOTES, E2-M2). Note the December baseline: the live `cost_ledger.json` is reconciled at 13 used / 237 left (not the E2 seed 8/242, not the brief's stale 12/238); `oddspapi_call_ledger.py` `SEED_DECEMBER_2026` must be 13 before first use (or the month ledger pre-seeded from the reconciled record).
 - Verifier: E2 tests `test_e2_real_shape.py` (44/44 OK); ledger summary must read mtd 13 for 2026-12.
 
-### F-162 — trueStartTime unreliable; SportyBet kickoff is the cut
+### F-162 — trueStartTime unreliable; Bookie kickoff is the cut
 
 - Date: 2026-12-01
 - Severity: LOW
 - Source: E2 build (plan item E2); `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-7)
-- Claim: OddsPapi `trueStartTime` is usually the real kickoff, but is sometimes None and was once 61s BEFORE the scheduled start (Huda Hue 1 Dec). SportyBet's kickoff stays the authoritative cut; `trueStartTime` is recorded for audit only.
+- Claim: OddsPapi `trueStartTime` is usually the real kickoff, but is sometimes None and was once 61s BEFORE the scheduled start (Huda Hue 1 Dec). Bookie's kickoff stays the authoritative cut; `trueStartTime` is recorded for audit only.
 - Evidence: `builds/holistic/E2/PATCH_NOTES.md` §7 (F-E2-7); Huda Hue 1 Dec (`trueStartTime` 61s before scheduled start).
 - Status: open
-- Fix: Record (nuance) — SportyBet's kickoff stays the authoritative cut; `trueStartTime` audit-only. No code change.
+- Fix: Record (nuance) — Bookie's kickoff stays the authoritative cut; `trueStartTime` audit-only. No code change.
 - Verifier: Unfiled at drafting (1 Dec 2026). Owner: E2 builder.
 
 ### F-163 — Outcomes objects unordered; live sharp_closing.py needs the fix
@@ -2100,10 +2100,10 @@
 - Date: 2026-12-01
 - Severity: HIGH
 - Source: A5 build (plan item A5); `builds/holistic/A5/findings_register_entries.md` (F-A5-01)
-- Claim: A 1X2 pick whose price had been pushed out of bounds (SportyBet odds moved) produced a verdict but no structured code, so downstream rule checks could not classify it. The staged build's check-queue (`builds/holistic/A5/check_queue.py`, 6 rules) flagged it as `slip-pending`.
+- Claim: A 1X2 pick whose price had been pushed out of bounds (Bookie odds moved) produced a verdict but no structured code, so downstream rule checks could not classify it. The staged build's check-queue (`builds/holistic/A5/check_queue.py`, 6 rules) flagged it as `slip-pending`.
 - Evidence: `builds/holistic/A5/check_queue.py` (6 rules, `slip-pending` flagged); `builds/holistic/A5/findings_register_entries.md` (F-A5-01).
 - Status: fixed
-- Fix: Fixed by patch 01 (A5 staging): add `rule_code: slip-pending` to verdicts where the price was pushed out of bounds by SportyBet odds movement. Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
+- Fix: Fixed by patch 01 (A5 staging): add `rule_code: slip-pending` to verdicts where the price was pushed out of bounds by Bookie odds movement. Closed-with-patch at landing (per the renumbering map, A5 F-A5-01–06 are closed-with-patch entries).
 - Verifier: `builds/holistic/A5/tests/test_a5_patch_01.py` (staged A5 tests). Status moves fixed → verified only after the coordinator's independent re-check on the landed file.
 
 ### F-193 — stamped odds_open not recorded per pick
@@ -2163,12 +2163,12 @@
 
 ---
 
-### F-198 — Booking drops legs on SportyBet bizCode 19411 (rate limit): PACE 0.15s + no bind retry
+### F-198 — Booking drops legs on Bookie bizCode 19411 (rate limit): PACE 0.15s + no bind retry
 
 - Date: 2026-12-04
 - Severity: HIGH
 - Source: 4 Dec 2026 morning board + proper re-book (Peter's order 4 Dec ~11:52 WAT)
-- Claim: The booker bound E2 event fetches at PACE = 0.15s with no retry on a 19411 body, so SportyBet's rate limit (fires after ~30-40 rapid requests) dropped legs wholesale at the BIND stage. The morning run lost 117 of 163 intended legs to `fetch_failed:bizCode_19411` (45 booked); the morning re-book lost a further 52 the same way. The limit is transient (a 3/3 E2 probe at ~11:53 WAT returned bizCode 10000) and flares under rapid pace — the midday scrape's unpaced ~60/min pace failed 192/254 the same way, and its retry passes kept 19411 hot through the re-book.
+- Claim: The booker bound E2 event fetches at PACE = 0.15s with no retry on a 19411 body, so Bookie's rate limit (fires after ~30-40 rapid requests) dropped legs wholesale at the BIND stage. The morning run lost 117 of 163 intended legs to `fetch_failed:bizCode_19411` (45 booked); the morning re-book lost a further 52 the same way. The limit is transient (a 3/3 E2 probe at ~11:53 WAT returned bizCode 10000) and flares under rapid pace — the midday scrape's unpaced ~60/min pace failed 192/254 the same way, and its retry passes kept 19411 hot through the re-book.
 - Evidence:
   - `~/workspace/daily-runs/2026-12-04/book_main_slips.py:82` — `PACE = 0.15` (pre-fix operative copy, md5 eb2680736944cb2d9f8ebdbbbd5aa714).
   - `~/workspace/daily-runs/2026-12-04/book_main_slips.py:524-531` (pre-fix) — `bind_live` fetched once via `get_json` and returned `fetch_failed:bizCode_19411` immediately; no retry, no backoff.
@@ -2180,7 +2180,7 @@
 - Fix: Landed in the LIVE booker `~/workspace/goals/daily-oracle-report-pipeline/files/book_main_slips.py` (md5 0020c0161202ff68207e18c5491e61be), rescued as the canonical copy — it did not exist in the live files dir before (GitHub migration §3 rescue gap; the operative copy lived only in run folders). Changes, all in that file: `PACE` 0.15 → 2.0 (`BIND_19411_MAX_RETRIES = 5`, `BIND_19411_BASE_BACKOFF_S = 120`); `bind_live` now retries a 19411 body — evict the cached 19411 body, back off 120s escalating (120/240/360/480/600), re-fetch, max 5 retries; any other non-10000 bizCode returns immediately (no retry). The E3 retry rule is UNCHANGED (curl 6/7 only, max 3; ambiguity never retried) — verified by test. The 4 Dec run-folder operative copy is left untouched as the record of what ran (md5 eb2680736944cb2d9f8ebdbbbd5aa714). STAGING RULE recorded in the file header: future runs sync the booker from the live files dir and re-pin RUN / JOURNAL / SLIPS_JSON_MD5 for the day; never copy it forward from a run folder.
 - Verifier: `~/workspace/goals/daily-oracle-report-pipeline/files/tests/test_book_main_slips_pace.py` — 9 tests, all pass (PACE floor, 19411 retry-then-bind, 19411 exhaustion after 5 retries with backoffs [120,240,360,480,600], other-bizCode not retried, cache fast-path preserved, E3 rule unchanged). Existing book tests green: `test_book_scripts` + `test_booking_driver` + `test_ne12_specifier` — 63 tests, 0 failures. Live-copy `--dry-run --run-dir ~/workspace/daily-runs/2026-12-04` exits 0 ("dry-run OK: 9 morning slips match slips.json leg-for-leg; Overnight preserved; nothing written"). Diff live vs 4 Dec operative shows ONLY the F-198 patch (52 changed lines).
 - Related facts recorded with this finding (same session, not the same fix):
-  - Share-READ response shape: every share-READ outcome carries `odds=None` in this session's responses (systematic, not per-leg) — verification must use count + unavailability, with the product computed from bound selections, never from share-READ odds. The live booker has no share-READ verify step (its `create_code` returns the E3 product and `journal_code` runs immediately after E3 success, before any verification), so it is not exposed to this failure; the 12:10 WAT crash was in the staging re-book script only (`verify_code` read a product from share-READ odds and raised `TypeError: float(None)` after minting a Tier 1 code whose value was never logged or journaled — that code is live on SportyBet under an UNKNOWN code and is unrecoverable; never deliverable).
+  - Share-READ response shape: every share-READ outcome carries `odds=None` in this session's responses (systematic, not per-leg) — verification must use count + unavailability, with the product computed from bound selections, never from share-READ odds. The live booker has no share-READ verify step (its `create_code` returns the E3 product and `journal_code` runs immediately after E3 success, before any verification), so it is not exposed to this failure; the 12:10 WAT crash was in the staging re-book script only (`verify_code` read a product from share-READ odds and raised `TypeError: float(None)` after minting a Tier 1 code whose value was never logged or journaled — that code is live on Bookie under an UNKNOWN code and is unrecoverable; never deliverable).
   - Record-after-E3 rule: a minted code must be logged + journaled IMMEDIATELY after E3 returns, before verification — a crash after minting must never again lose a live code's value. The live booker already follows this (`journal_code` immediately after `create_code`); the staging re-book script was fixed the same way before attempt 2.
   - Midday-retry contention: the midday worker's unpaced retry passes (passes 2-4, 0/47 ok) kept 19411 hot through the re-book window; a retry that fails wholesale should stop and back off rather than hammer the endpoint. Out of scope for this fix; noted for the midday worker.
 - Evidence doc: `~/workspace/daily-runs/2026-12-04/evidence/evidence_book_main_slips_pacing_2026-12-04.md`
@@ -2210,7 +2210,7 @@
 - Date: 2026-12-04 (early pass for 5 Dec 2026)
 - Severity: MEDIUM
 - Source: 5 Dec early pass — S4 odds step
-- Claim: `early_acquire.py` STEP 3 treats a SportyBet rate-limit response (bizCode 19411, HTTP 200, parseable JSON) as a successful fetch, recording the fixture with 0 markets and no retry. 6 of 15 early fixtures were recorded with 0 markets this way; all 6 list 10–81 markets in the sweep and returned real markets on a later re-fetch.
+- Claim: `early_acquire.py` STEP 3 treats a Bookie rate-limit response (bizCode 19411, HTTP 200, parseable JSON) as a successful fetch, recording the fixture with 0 markets and no retry. 6 of 15 early fixtures were recorded with 0 markets this way; all 6 list 10–81 markets in the sweep and returned real markets on a later re-fetch.
 - Evidence:
   - `~/workspace/daily-runs/2026-12-05/raw/early_odds_<id>.json` for sr:match:77474906, sr:match:111111114578208, sr:match:77321692, sr:match:111111114410352, sr:match:111111114387240, sr:match:111111114604190 — all `{"bizCode": 19411, "innerMsg": "Rate Limit Exceeded", ...}` with no `data.markets`.
   - `~/workspace/daily-runs/2026-12-05/early_acquire.log` — "odds 15/15", "S4 failures: 0" despite 6 empty inventories.
@@ -2295,8 +2295,8 @@
 
 - Date: 2026-12-05 (~07:36–07:48 WAT)
 - Severity: HIGH
-- Source: 5 Dec 2026 daily run — acquisition Stage 1 (SportyBet event odds) + analysis batches 4/5/6
-- Claim: `acquire.py` Stage 1 fires 720 `curl_get_json` calls to the SportyBet event endpoint (`factsCenter/event?eventId=...&productId=3`) with no pacing between fixtures and no bizCode check. SportyBet rate-limited after ~95 rapid requests; `curl_get_json` treats any HTTP 200 + valid JSON as success, so the 19411 error bodies were saved to `raw/odds/{mno}.json` as if good. Stage 1 then records `market_count: 0` + `error: no usable response (HTTP 200)` for those fixtures, and every restart reuses the poisoned cache (file exists + parses), so the failure is permanent until the cache is repaired. Batches 4/5/6 analysed fixtures with no markets: 49 selections / 305 no-bets across 354 fixtures (batch 4: 11 SEL / 107 `no_markets`; batch 5: 18 SEL / 100 `data_void`; batch 6: 20 SEL / 98 `data_void`), vs 4 Dec's 228 selections / 1 no-bet. No early-pass fixture is affected (0 of the 625 are early fixtures; JGH1NP safe).
+- Source: 5 Dec 2026 daily run — acquisition Stage 1 (Bookie event odds) + analysis batches 4/5/6
+- Claim: `acquire.py` Stage 1 fires 720 `curl_get_json` calls to the Bookie event endpoint (`factsCenter/event?eventId=...&productId=3`) with no pacing between fixtures and no bizCode check. Bookie rate-limited after ~95 rapid requests; `curl_get_json` treats any HTTP 200 + valid JSON as success, so the 19411 error bodies were saved to `raw/odds/{mno}.json` as if good. Stage 1 then records `market_count: 0` + `error: no usable response (HTTP 200)` for those fixtures, and every restart reuses the poisoned cache (file exists + parses), so the failure is permanent until the cache is repaired. Batches 4/5/6 analysed fixtures with no markets: 49 selections / 305 no-bets across 354 fixtures (batch 4: 11 SEL / 107 `no_markets`; batch 5: 18 SEL / 100 `data_void`; batch 6: 20 SEL / 98 `data_void`), vs 4 Dec's 228 selections / 1 no-bet. No early-pass fixture is affected (0 of the 625 are early fixtures; JGH1NP safe).
 - Evidence:
   - `~/workspace/daily-runs/2026-12-05/raw/odds/73555762.json` — literal `{"bizCode":19411,"innerMsg":"Rate Limit Exceeded","message":"Rate limit exceeded. Please try again later. Constantly refreshing will result in a longer timeout."}`; the matching good file `raw/odds/72221458.json` has `bizCode:10000` + `data` with 1266 markets.
   - Count over `raw/odds/` (720 files): 95 good (have `data`), 625 poisoned (no `data`), 0 unreadable.

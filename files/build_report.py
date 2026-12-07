@@ -449,7 +449,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
 
     _NA = object()
 
-    # 50-leg cap: SportyBet cannot load more than 50 legs on a slip (the E3
+    # 50-leg cap: Bookie cannot load more than 50 legs on a slip (the E3
     # API accepts larger slips, so the cap bites at load time, not creation).
     # Any slip over 50 legs is split into sequential parts of <=50 legs,
     # each part booked and coded separately.
@@ -1084,7 +1084,7 @@ def _enrichment_rows(enrich, event):
         val = "; ".join(parts) if parts else None
     ts_odds = ((event or {}).get("odds") or {}).get("retrieved_at") or "—"
     rows.append(("1st-half corner markets", val,
-                 "SportyBet Nigeria (event endpoint)", ts_odds, val is not None))
+                 "Bookie Nigeria (event endpoint)", ts_odds, val is not None))
 
     # Combined expected corners + total-corners hit rates (last-5 rates).
     ngr = enr.get("non_goal_rates") or {}
@@ -1362,8 +1362,8 @@ def raw_rows(event, verdict, msport, enrich=None):
     add("FootyMetrics league rates", fval, "FootyMetrics", ts_stats, fval is not None)
 
     # Market inventory + MSport
-    add("Market inventory", f"{odds.get('market_count', '?')} markets offered on SportyBet Nigeria",
-        "SportyBet Nigeria (event endpoint)", ts_odds, True)
+    add("Market inventory", f"{odds.get('market_count', '?')} markets offered on Bookie Nigeria",
+        "Bookie Nigeria (event endpoint)", ts_odds, True)
     if msport:
         m12 = msport.get("msport_1x2") or {}
         msel = msport.get("selected_market_price")
@@ -1643,7 +1643,7 @@ def slip_table(slips, codes):
             f"<td class='num'>{fmt_combined(s['combined_odds'])}</td>"
             f"<td class='num'>{hit}</td><td>{code_cell}</td></tr>")
     head = ("<p><b>Codes only — no stake is placed by this report.</b> "
-            "Odds are acquisition-time SportyBet Nigeria prices (~00:40 WAT); booking re-reads live odds "
+            "Odds are acquisition-time Bookie Nigeria prices (~00:40 WAT); booking re-reads live odds "
             "and books at whatever live odds for the chosen market; a leg is dropped only if its market "
             "is no longer offered or its kickoff is inside 10 minutes.</p>")
     if codes_missing:
@@ -1710,7 +1710,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
     # Market inventory dropdown
     inv = inventory_rows(event, v)
     sel_count = sum(1 for r in inv if r[3])
-    ihtml = [f"<p class='meta'>{len(inv)} markets offered on SportyBet Nigeria. "
+    ihtml = [f"<p class='meta'>{len(inv)} markets offered on Bookie Nigeria. "
              f"The highlighted row is the selected market. The other markets were not chosen because "
              f"none of them fit this fixture's story as well as the selected market at the available price.</p>"
              "<table><tr><th>Market</th><th>Line</th><th>Outcomes &amp; odds</th></tr>"]
@@ -1949,9 +1949,9 @@ def main(argv=None):
 
 <h1>G.O.A.T.</h1>
 <p class="sub">Game Outcome Analysis Technology — Daily report — {report_date_long}</p>
-<p class="sub">G.O.A.T. (Game Outcome Analysis Technology), run 2. {len(verdicts_sorted)} fixtures from SportyBet Nigeria, analysed with the
+<p class="sub">G.O.A.T. (Game Outcome Analysis Technology), run 2. {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
 calibrated engine (true implied probability, half-level Both Halves data, combined-score ranking).
-Odds are acquisition-time SportyBet Nigeria prices — booking re-reads live odds.</p>
+Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
 {postmortem_html}
 
 <h2 id="dashboard">Dashboard</h2>
@@ -1981,7 +1981,7 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 <footer>
 <p><b>Coverage.</b> {esc(cov_line)}. One gismo failure: event 77286138 has a non-numeric season id,
 so its season-level queries were skipped (match_info itself is present).</p>
-<p><b>Sources used.</b> SportyBet Nigeria (fixtures, odds, market inventory), Sportradar gismo
+<p><b>Sources used.</b> Bookie Nigeria (fixtures, odds, market inventory), Sportradar gismo
 (stats, tables, form, H2H, goals, over/under, injuries), FotMob (xG, 26.7% of fixtures),
 Open-Meteo (weather, 58.9%), beyondELO (ratings, 28.9%), FootyMetrics (league rates, 13 of 55
 leagues), Sportradar gismo match_statistics + stats_match_timeline (last-5 corner/card/shot/foul/offside rates, goal timing), MSport Nigeria API (odds comparison on new/changed picks vs v1).</p>

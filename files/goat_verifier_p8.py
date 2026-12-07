@@ -135,7 +135,7 @@ S6_VERSION = "p8-kaunitz 1.0.0"
 MAX_CONSENSUS_BYTES = 5_000_000
 MAX_SKIPPED_RETAINED = 50
 
-# Full-time 1X2-family market ids (SportyBet inventory). The consensus
+# Full-time 1X2-family market ids (Bookie inventory). The consensus
 # is a full-time 1X2 consensus: only these three ids may be screened.
 # Half-time markets ("1st Half - 1X2", id != 1), exotic markets
 # ("1X2 - Never Down") and every other family are out of scope in v1.
@@ -302,39 +302,39 @@ def _load_one_fixture(event_id, entry, min_books, fixtures, file_method=None):
     return True
 
 
-def kaunitz_screen(sportybet_odds, consensus, outcome,
+def kaunitz_screen(bookie_odds, consensus, outcome,
                    threshold=KAUNITZ_DEFAULT_THRESHOLD):
     """P8 consensus-outlier screen — PORT of D1's kaunitz_screen
     (builds/multiuser/D1/d1_board.py), same contract, same return
-    shape. ``sportybet_odds`` is SportyBet NG's OFFERED price on
-    ``outcome`` (from SportyBet's own API — never from OddsPapi);
+    shape. ``bookie_odds`` is Bookie NG's OFFERED price on
+    ``outcome`` (from Bookie's own API — never from OddsPapi);
     ``consensus`` is one fixture's entry from load_consensus()
     (a dict with "fair_odds"). edge = offered / consensus_fair - 1.
-    Returns {"outcome","sportybet_odds","consensus_fair_odds","edge",
+    Returns {"outcome","bookie_odds","consensus_fair_odds","edge",
     "threshold","flag","note"}. ``flag`` is a SCREEN for the
     verifier's swap trigger — never proof of edge, never a re-ranking.
     The threshold is unfitted until scored data exists.
     """
     if consensus is None:
-        return {"outcome": outcome, "sportybet_odds": sportybet_odds,
+        return {"outcome": outcome, "bookie_odds": bookie_odds,
                 "consensus_fair_odds": None, "edge": None,
                 "threshold": threshold, "flag": False,
                 "screen_ran": False,
                 "note": "No consensus line: screen cannot run."}
     fair = (consensus.get("fair_odds") or {}).get(outcome)
-    offered = _num(sportybet_odds)
+    offered = _num(bookie_odds)
     if fair is None or offered is None:
-        return {"outcome": outcome, "sportybet_odds": sportybet_odds,
+        return {"outcome": outcome, "bookie_odds": bookie_odds,
                 "consensus_fair_odds": fair, "edge": None,
                 "threshold": threshold, "flag": False,
                 "screen_ran": False,
                 "note": "Missing price: screen cannot run."}
     edge = round(offered / fair - 1.0, 4)
-    return {"outcome": outcome, "sportybet_odds": offered,
+    return {"outcome": outcome, "bookie_odds": offered,
             "consensus_fair_odds": fair, "edge": edge,
             "threshold": threshold, "flag": edge >= threshold,
             "screen_ran": True,
-            "note": ("Consensus-outlier SCREEN (Kaunitz P8): SportyBet "
+            "note": ("Consensus-outlier SCREEN (Kaunitz P8): Bookie "
                      "stands %.1f%% above the consensus fair price. "
                      "A screen, never proof of edge; threshold "
                      "unfitted until scored data exists."
@@ -389,7 +389,7 @@ def screen_outcome(odds, fair_probs, family, outcome,
     exotic market priced against it is a false outlier, not a find.
     """
     if market_id is not None and str(market_id) not in S6_FULLTIME_MARKET_IDS:
-        return {"outcome": outcome, "sportybet_odds": odds,
+        return {"outcome": outcome, "bookie_odds": odds,
                 "consensus_fair_odds": None, "edge": None,
                 "threshold": threshold, "flag": False,
                 "screen_ran": False,
@@ -399,7 +399,7 @@ def screen_outcome(odds, fair_probs, family, outcome,
                         % (market_id,)}
     fair = derive_fair_odds(fair_probs, family, outcome)
     if fair is None:
-        return {"outcome": outcome, "sportybet_odds": odds,
+        return {"outcome": outcome, "bookie_odds": odds,
                 "consensus_fair_odds": None, "edge": None,
                 "threshold": threshold, "flag": False,
                 "screen_ran": False,
@@ -626,7 +626,7 @@ def try_s6_swap(verdict, leg, event, record, ctx, params, rederived, base):
         "original_screen_ran": original_screen.get("screen_ran"),
         "original_odds_source": evaluation.get("original_odds_source"),
     }
-    reason = ("Kaunitz consensus-outlier screen (P8): SportyBet stands "
+    reason = ("Kaunitz consensus-outlier screen (P8): Bookie stands "
               "%.1f%% above the consensus fair price on %s %s @%.2f "
               "(consensus fair %.2f, %s book(s), %s) while the original "
               "%s %s @%s stands %.1f%% — swapped to the outlier market"

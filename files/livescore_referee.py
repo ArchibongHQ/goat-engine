@@ -14,11 +14,11 @@ Feeds (all on stats.fn.sportradar.com/sportybet, browser UA, no token):
 
 Hard rules (audit §10.3, inherited from livescore_common):
   * Host is ALWAYS stats.fn.sportradar.com/sportybet — never
-    sh.fn.sportradar.com, never alias sportybet2 on stats.fn.
+    sh.fn.sportradar.com, never alias bookie2 on stats.fn.
   * Never match_markets / unified_sport_matches_markets, never
     stats_match_head2head, never the ?_data= loader, never
     match_statistics/timelines via livescore.
-  * 19411-aware on every SportyBet response (this slice's families are
+  * 19411-aware on every Bookie response (this slice's families are
     gismo-host only, so the rule is inherited from common, not re-made).
   * Referee NAMES are join keys only, never display claims. Player
     names are quarantined under *_quarantined keys only (audit §10.5).

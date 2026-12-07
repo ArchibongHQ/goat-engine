@@ -32,7 +32,7 @@ Coverage:
     -> fail-closed.
   * Real-board regression (1 Dec corrected board): Coventry City v
     Ipswich Town and Arnett Gardens v Chapelton Maroons screen
-    negative on every 1X2-family outcome (real SportyBet prices vs
+    negative on every 1X2-family outcome (real Bookie prices vs
     the real 3-book / 2-book consensus) and evaluate_s6 returns
     no_outlier for the real Coventry leg.
   * Full gate: the s6 summary block appears in the verdict file and
@@ -93,7 +93,7 @@ assert PARAMS["s6"]["mode"] == "live", "NE3 staging: s6.mode must be live"
 def make_event(event_id, home, away, league, markets):
     """markets: list of dicts {id, name, specifier, outcomes:{outcome: odds}}.
 
-    Shape mirrors the real SportyBet sweep packet: markets live under
+    Shape mirrors the real Bookie sweep packet: markets live under
     event["odds"]["markets"; kickoff is a fixed 2026-12-02 noon WAT
     and D7 agrees because the gate runs with the frozen --fixed-timestamp
     (FIXED_TS, 04:00 WAT — NE21), not because the suite runs pre-noon."""
@@ -154,7 +154,7 @@ def consensus_for(event_id, fair_probs, n_books=3):
             "fixtures": {event_id: {
                 "home": "Alpha FC", "away": "Beta FC",
                 "method": "proportional", "n_books": n_books,
-                "books": ["sportybet_ng", "pinnacle", "msport"],
+                "books": ["bookie_ng", "pinnacle", "msport"],
                 "fair_probs": fair_probs,
                 "fair_odds": {k: round(1.0 / p, 4)
                               for k, p in fair_probs.items()}}}}
@@ -1203,8 +1203,8 @@ class TestS6RealBoard(unittest.TestCase):
         cls.consensus, cls.status = load_consensus(CONSENSUS_FIXTURE)
 
     def test_coventry_and_arnett_screen_negative_everywhere(self):
-        # Real SportyBet offered prices (events.json sweep) vs the real
-        # consensus (3 books Coventry, 2 books Arnett). SportyBet NG
+        # Real Bookie offered prices (events.json sweep) vs the real
+        # consensus (3 books Coventry, 2 books Arnett). Bookie NG
         # has the lowest margin of the books, so it stands BELOW the
         # consensus fair price on every 1X2-family outcome: no outlier,
         # no S6 swap — the screen's no-fire case on real data.

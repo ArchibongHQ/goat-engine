@@ -72,7 +72,7 @@ Same route and rules as the main slips, in its own files:
   its own journal `feeling_lucky_journal.json` (so a re-run never mints a
   duplicate code) and its own code file `feeling_lucky_code.json`.
 - At booking time each leg is re-verified: if its market no longer exists
-  on SportyBet, or its kickoff is inside 10 minutes, the leg is dropped
+  on Bookie, or its kickoff is inside 10 minutes, the leg is dropped
   and the slip books short — the WhatsApp message notes the drop.
 - Booked at whatever odds the market shows. **Codes only — never a bet,
   never stake money, never a login unless a code absolutely requires it**
@@ -114,7 +114,7 @@ dropped at booking, the message says which and why.
   untouched. The thresholds are compilation parameters the Loop may tune
   later; the slip structure is not.
 - No new credential, no new data source, no new account. Booking is on
-  Nigeria SportyBet, as always.
+  Nigeria Bookie, as always.
 
 ## 8. Report file rename (Peter's instruction, 4 Dec)
 

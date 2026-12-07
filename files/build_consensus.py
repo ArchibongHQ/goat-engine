@@ -8,7 +8,7 @@ broader board exists (OddsPapi / Pinnacle), the consensus is built
 from the two independent books the run actually captured, exactly as
 NE3 did for 2 Dec:
 
-  * SportyBet NG 1X2 (events.json, market id "1") — the book being
+  * Bookie NG 1X2 (events.json, market id "1") — the book being
     screened, included as a member exactly as the 1 Dec fixture did;
   * MSport 1X2 (msport_comparison.json, "msport_1x2") — independent book.
 
@@ -19,11 +19,11 @@ are 1/p. n_books = 2, min_books = 2.
 
 Honest limits (NE3, kept):
   * 2 books only — no Pinnacle, no OddsPapi board. The median of 2 is
-    the mean, so SportyBet's own price pulls the consensus halfway
+    the mean, so Bookie's own price pulls the consensus halfway
     toward itself: detectable edges are HALVED relative to a broad
     board. A leg that screens as an outlier here stands out even
     against a consensus that includes its own book.
-  * SportyBet sister countries are NOT counted as books: same
+  * Bookie sister countries are NOT counted as books: same
     operator, near-identical prices — not independent books.
   * Fixtures with fewer than 2 books are skipped (load_consensus
     enforces the same gate); the script reports the skip count.
@@ -85,7 +85,7 @@ def build_consensus(run_dir, date):
             ms_odds = None
         books = {}
         if ng is not None:
-            books["sportybet_ng"] = ng
+            books["bookie_ng"] = ng
         if ms_odds is not None:
             books["msport"] = ms_odds
         if len(books) < 2:
@@ -139,11 +139,11 @@ def main(argv=None):
         "date": date,
         "method": "proportional",
         "min_books": 2,
-        "source": ("GOAT Neural Engine consensus: SportyBet NG 1X2 "
+        "source": ("GOAT Neural Engine consensus: Bookie NG 1X2 "
                    "(events.json) + MSport 1X2 (msport_comparison.json), "
                    "proportional de-vig per book, median fair probs. "
                    "2 books only — no Pinnacle/OddsPapi board; "
-                   "sister SportyBet countries excluded (same operator)."),
+                   "sister Bookie countries excluded (same operator)."),
         "fixtures": fixtures,
     }
     with open(out_path, "w", encoding="utf-8") as fh:

@@ -19,7 +19,7 @@ The problem
 A ladder is a set of NESTED outcomes: Over 8.5 corners ⊃ Over 9.5 ⊃
 Over 10.5 … — each deeper rung implies every shallower one. Summing
 1/odds across the rungs therefore does NOT give a booksum in the usual
-sense: on the 1 Dec 2026 SportyBet Nigeria board the Over rungs of one
+sense: on the 1 Dec 2026 Bookie Nigeria board the Over rungs of one
 corners ladder sum to ~2.3–3.3, not ~1.06. Normalising by that sum
 (the naive de-vig) understates every rung's fair probability by roughly
 a factor of three (e.g. Over 8.5 corners: naive 0.28 vs correct 0.69).
@@ -34,7 +34,7 @@ The fix (three layers, in order)
    e.g. Corner Range bands — normal de-vig untouched), ``unknown``
    (over-rounds past 1.15 with no nested family — deliberately
    unchanged, per ORACLE) or ``not_a_ladder`` (< 2 rungs).
-2. PRICE EACH RUNG FROM ITS OWN TWO-WAY BOOK. On SportyBet Nigeria
+2. PRICE EACH RUNG FROM ITS OWN TWO-WAY BOOK. On Bookie Nigeria
    every ladder line carries its own Over/Under pair, and each pair is
    an ordinary two-way book (booksum ~1.06). The correct fair price of
    Over L is the per-line de-vig of that pair, by the default method
@@ -81,14 +81,14 @@ What is NOT in this module
   arXiv:2609.12878) caution is enforced in code: beta is never
   imported with an assumed sign — favourite-longshot bias is
   weak-to-absent in sports and sign-unstable by aggregation, so beta
-  is fitted on SportyBet Nigeria football per family or not used.
-* No SportyBet fetching. Inputs are plain odds dicts / rung lists, so
+  is fitted on Bookie Nigeria football per family or not used.
+* No Bookie fetching. Inputs are plain odds dicts / rung lists, so
   the module is pure and testable without network or live files.
 
 ORACLE deviations (deliberate, recorded here and in the interface doc)
 -----------------------------------------------------------------------
 D-E5-1  ORACLE refuses a ladder with a missing rung. G.O.A.T. does not
-        refuse the anchored path on a gap (SportyBet bookings ladders
+        refuse the anchored path on a gap (Bookie bookings ladders
         skip lines, e.g. Over 1.5/2.5/3.5/5.5): the ratio-chain needs
         no adjacency, and each rung still has its own two-way anchor.
         Exact-level masses are still only computed between adjacent
@@ -337,7 +337,7 @@ def b1_method_for(n_outcomes, k=1):
     Shin for three-way, power for many-way) is kept as
     ``legacy_b1_method_for``: it is the comparison arm of the
     per-family validation and the fallback a family reverts to if
-    power does not win on SportyBet Nigeria scored fixtures.
+    power does not win on Bookie Nigeria scored fixtures.
     """
     return "power"
 
@@ -586,13 +586,13 @@ def devig_ladder_market(group, method=None):
 
     ``group``: {"event_id": str, "market_id": str, "market_name": str,
     "lines": [{"line": float, "over_odds": float|None,
-               "under_odds": float|None}]} — the SportyBet shape, one
+               "under_odds": float|None}]} — the Bookie shape, one
     entry per line, both sides where listed.
 
     Per line:
     * both sides present -> price from its own two-way book
       (``margin_source="ladder-per-line-anchor"``). This is the
-      SportyBet-normal case and the correct fair price.
+      Bookie-normal case and the correct fair price.
     * one side only, another line anchored -> ratio-chain from the
       nearest anchored line (``"ladder-ratio-anchored"``).
     * no anchor anywhere -> refuse absolute probabilities; return the
@@ -891,7 +891,7 @@ def compare_devig_logloss(rows, methods=("oo_epc", "proportional",
 
 
 def detect_ladder_groups(markets, event_id=None):
-    """Group raw SportyBet market dicts into ladder candidates.
+    """Group raw Bookie market dicts into ladder candidates.
 
     ``markets``: the ``odds.markets`` list of one fixture (dicts with
     id/name/desc/outcomes). Groups by (id, name); a group is a ladder

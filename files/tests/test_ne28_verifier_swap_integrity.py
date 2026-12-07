@@ -63,7 +63,7 @@ def _ouchy_verdict():
         "edge_basis": "implied",
         "rationale": ("Model lambda H 1.18 / A 1.92 (total 3.10; "
                       "book-implied total 2.90 where available; league mean "
-                      "2.60) from SportyBet Nigeria 1X2 de-vigged H 33.0%/D "
+                      "2.60) from Bookie Nigeria 1X2 de-vigged H 33.0%/D "
                       "24.0%/A 43.0% and gismo season data."),
         "bookAs": {"market_name": "Both Halves Under X.5",
                    "specifier": "total=1.5", "selection_desc": "No",

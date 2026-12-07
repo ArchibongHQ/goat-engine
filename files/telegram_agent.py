@@ -37,7 +37,7 @@ Safety (non-negotiable, enforced in code in safety_gates.py):
   instruction in THAT message AND (ii) the normal gates passing
   (ledger, journal, verifier verdict).
 - Codes only — never stake money, never place a bet.
-- No Under-direction selections ever; SportyBet Nigeria only as the
+- No Under-direction selections ever; Bookie Nigeria only as the
   fixture source; SRL never; 40-leg ceiling per slip.
 - The ONLY write paths from a message are: the message log, the
   poller state file, the approvals file, the delivery ledger (reply

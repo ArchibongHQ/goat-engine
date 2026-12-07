@@ -281,7 +281,7 @@ class TestFitLambdas(unittest.TestCase):
         self.assertAlmostEqual(fit["lambda_away"], 0.7, delta=0.05)
 
     def test_round_trip_real_odds_coventry_ipswich(self):
-        # Real SportyBet Nigeria odds, 1 Dec 2026 (MEMORY.md):
+        # Real Bookie Nigeria odds, 1 Dec 2026 (MEMORY.md):
         # Coventry v Ipswich 2.44 / 3.59 / 3.03. The fit must
         # reproduce the margin-removed 1X2 within 1pt.
         fit = mc.fit_lambdas_from_1x2(2.44, 3.59, 3.03)

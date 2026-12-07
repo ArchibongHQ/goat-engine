@@ -183,11 +183,11 @@ merge (`git merge-file`, live as base), never a blind overwrite.
 8. **`build_consensus.py` (new file).** Generalisation of NE3's
    `build_consensus_2dec.py`: `--run-dir` (required), `--date`
    (default: run-dir basename), `--out` (default
-   `<run-dir>/consensus_<date>.json`). Same method: SportyBet NG 1X2 +
+   `<run-dir>/consensus_<date>.json`). Same method: Bookie NG 1X2 +
    MSport 1X2, proportional de-vig, median fair probs, `min_books` 2;
    validates with `load_consensus`; exits 1 if it cannot build (S6
    stays disabled-safe, never a block). Honest limits carried over:
-   2 books only, SportyBet's own price halves detectable edges, sister
+   2 books only, Bookie's own price halves detectable edges, sister
    countries excluded.
 
 ## 4. Full-board proof — new numbers vs NE5's stub run
@@ -223,7 +223,7 @@ on the real run: every SWAP traces to audit NOT_SUPPORTED, or a story
 edge gap ≥ 5pts, or an S6 finding (0 violations); C1 MISMATCH alone never
 swaps. Every shipped target is at or above the 1.25 floor (lowest 1.35).
 **S6 found 0 outliers** on 162 evaluated legs — consistent with NE3's
-slice-1 live result (0/40); with only 2 books and SportyBet's own price
+slice-1 live result (0/40); with only 2 books and Bookie's own price
 in the consensus, a ≥10% outlier is rare (documented limit, not a bug).
 
 **Checklist proof** (`.../integration/checklist-run/`):

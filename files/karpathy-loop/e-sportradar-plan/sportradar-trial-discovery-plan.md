@@ -7,7 +7,7 @@
 **Staging dir (this slice only):** `~/workspace/scratch/karpathy-loop-phase1-2026-12-03/e-sportradar-plan/`
 **Companion data (machine-readable, generated from the daily sweeps):**
 - `league_universe_2026-12-01_to_03.json` — all 129 (league, utid) pairs over 1–3 Dec 2026, with per-day counts and gismo season ids.
-- `league_universe_mapped.json` — the 71 pairs that resolve against the SportyBet results-tree snapshot, with country.
+- `league_universe_mapped.json` — the 71 pairs that resolve against the Bookie results-tree snapshot, with country.
 
 ---
 
@@ -40,17 +40,17 @@
 
 ---
 
-## 3. The focused league set — derived from what SportyBet actually books
+## 3. The focused league set — derived from what Bookie actually books
 
 ### 3.1 Method (evidence, not guesswork)
 
 1. **Daily sweeps, 1–3 Dec 2026** (`~/workspace/daily-runs/{2026-12-01,2026-12-02,2026-12-03}/events.json`, read-only): **484 events** — 180 + 179 + 125. Each event carries a `league` name string and, via its gismo `match_info`, a Sportradar unique-tournament id (`_utid`) and a gismo season id (`_seasonid`). Grouping by (league, `_utid`) gives **129 distinct competitions** and **113 distinct league-name strings** (the name alone is ambiguous — "Premier League" appears for England, Uganda, Israel, Nigeria, Ukraine, Rwanda, Bahrain and others; the `_utid` disambiguates).
-2. **SportyBet results catalogue snapshot** (Agent B `probe_raw/resultoption_get.json`, 30 Nov 2026): 796 tournaments across 24 sports; **311 football tournaments** in 128 categories. Joining on tournament number resolves **71 of the 129** `_utid`s to (country, tournament name, `sr:tournament:N`). The other 58 are **not** "absent from SportyBet" — the snapshot is a single-day pull and Agent B did not test whether the tree varies by date, so cups and internationals not playing in that window are simply missing from the snapshot. The frozen backfill tournament tree (Phase 1 Step 1, not yet landed at plan time — `backfill/raw/` did not exist on 3 Dec ~09:50 WAT) is the authoritative enumeration when it lands; see the refresh rule in §3.4.
+2. **Bookie results catalogue snapshot** (Agent B `probe_raw/resultoption_get.json`, 30 Nov 2026): 796 tournaments across 24 sports; **311 football tournaments** in 128 categories. Joining on tournament number resolves **71 of the 129** `_utid`s to (country, tournament name, `sr:tournament:N`). The other 58 are **not** "absent from Bookie" — the snapshot is a single-day pull and Agent B did not test whether the tree varies by date, so cups and internationals not playing in that window are simply missing from the snapshot. The frozen backfill tournament tree (Phase 1 Step 1, not yet landed at plan time — `backfill/raw/` did not exist on 3 Dec ~09:50 WAT) is the authoritative enumeration when it lands; see the refresh rule in §3.4.
 3. **Standing core (plan §8.4 mandate: "top European leagues + NPFL + the long tail"):** a 3-day midweek window is **cup-heavy and biased** — Copa del Rey (28 events) and Turkiye Kupasi (23) dominate, while Serie A and the Bundesliga have **zero** events and LaLiga only 2, because those leagues did not play 1–3 Dec. A focused set built on raw 3-day counts alone would be wrong. The standing core (Tier 1A–1B) is therefore added on the plan's mandate, with expected competition ids taken from the results-tree snapshot where present and marked **resolve from D-01** where absent (UEFA competitions and Primeira Liga are not in the 30 Nov snapshot).
 
 ### 3.2 ID mapping — read this before touching any call
 
-- **Hypothesis H1 (to be verified by call D-01):** Sportradar v4 competition id = `sr:competition:{N}` where N is the SportyBet/gismo tournament number (`_utid` / `sr:tournament:N`). The v3→v4 migration guide states `sr:tournament:` → `sr:competition:` with the same number, and the docs' own example is `sr:competition:17` for the Premier League — which matches `_utid=17` exactly. **Expected NPFL competition id under H1: `sr:competition:2112`.** If D-01 contradicts H1 for any league, H1 is discarded for that league and the D-01 value rules.
+- **Hypothesis H1 (to be verified by call D-01):** Sportradar v4 competition id = `sr:competition:{N}` where N is the Bookie/gismo tournament number (`_utid` / `sr:tournament:N`). The v3→v4 migration guide states `sr:tournament:` → `sr:competition:` with the same number, and the docs' own example is `sr:competition:17` for the Premier League — which matches `_utid=17` exactly. **Expected NPFL competition id under H1: `sr:competition:2112`.** If D-01 contradicts H1 for any league, H1 is discarded for that league and the D-01 value rules.
 - **Trap — gismo season ids are NOT Sportradar season ids.** The `_seasonid` values in the sweep data (e.g. EPL `140756`, NPFL `145338`) are gismo's internal ids. Sportradar season ids look like `sr:season:105353`. **Never use a gismo `_seasonid` as a `season_id` path parameter.** Season ids come only from the D-02 Competition Seasons responses.
 - **Trap — league names are not keys.** Always carry (country, name, `_utid`, expected `sr:competition:N`) together. "Premier League" without a country is meaningless in this set.
 
@@ -143,7 +143,7 @@
 
 ### 3.4 Refresh rule (read at execution time, before spending any Summaries call)
 
-- The backfill tournament tree (Phase 1 Step 1) had **not landed** when this plan was written. If `~/workspace/scratch/karpathy-loop-phase1-2026-12-03/backfill/raw/` exists at execution time, the executor MUST re-derive the league universe from the frozen tree + the most recent daily sweeps and diff it against §3.3 before running D-03/D-04. Rules for the diff: (a) any Tier 1/2 league whose competition id D-01 contradicts is corrected to the D-01 value; (b) a league in the frozen tree with high SportyBet recurrence that is missing from §3.3 may be **promoted into Tier 2** (never by displacing a Tier 1 league); (c) no promotion may push the planned total past the §5.5 stop rule; (d) record the diff in the run log.
+- The backfill tournament tree (Phase 1 Step 1) had **not landed** when this plan was written. If `~/workspace/scratch/karpathy-loop-phase1-2026-12-03/backfill/raw/` exists at execution time, the executor MUST re-derive the league universe from the frozen tree + the most recent daily sweeps and diff it against §3.3 before running D-03/D-04. Rules for the diff: (a) any Tier 1/2 league whose competition id D-01 contradicts is corrected to the D-01 value; (b) a league in the frozen tree with high Bookie recurrence that is missing from §3.3 may be **promoted into Tier 2** (never by displacing a Tier 1 league); (c) no promotion may push the planned total past the §5.5 stop rule; (d) record the diff in the run log.
 - The 3-day window is a **December midweek cup window**. It is not a representative sample of a full season. Tier 1A–1B exist precisely to correct for that bias; do not "fix" the set by re-sorting on 3-day counts.
 - NPFL's Tier 1 place does not depend on volume. If NPFL's December fixtures fall outside sampled days, that is expected, not a reason to demote it.
 
@@ -173,13 +173,13 @@ All figures are calls against the single Soccer API trial product (1,000 request
 
 | Do NOT call | Why |
 |---|---|
-| **Odds Comparison** (Prematch or Live) for backfill | Odds are removed from all OC endpoints **24 h after completion** (official OC FAQ, verified by Agent B). It can only capture live boards, which G.O.A.T. already captures via SportyBet itself. Zero backfill value; ~180 calls per day's slate would burn the trial for nothing. |
+| **Odds Comparison** (Prematch or Live) for backfill | Odds are removed from all OC endpoints **24 h after completion** (official OC FAQ, verified by Agent B). It can only capture live boards, which G.O.A.T. already captures via Bookie itself. Zero backfill value; ~180 calls per day's slate would burn the trial for nothing. |
 | Per-match `Sport Event Summary` / `Timeline` at scale | Tens of thousands of calls. The only part of the archive that truly needs a production quota. A couple of spot-check calls (≤5) to validate shape are fine; a bulk pull is not. |
 | `Season Probabilities` | Model probabilities, not odds; needs the Probabilities package, whose trial is **sales-only** (not self-serve). Not needed for the outcomes/stats archive. |
 | Full-catalogue `Competition Seasons` (~650) | ~650 calls to enumerate seasons for competitions G.O.A.T. will never book, leaving no room for the Summaries that matter. |
 | `Daily Summaries` for multi-year backfill | ~1,095 calls for 3 years of days, exceeds the trial alone, and duplicates Season Summaries. |
 | Any `soccer-extended` path unless the key's product is Extended | Wrong product prefix = 403s that burn quota and confuse the log. See pre-flight P-02. |
-| Anything on the `liveResult`/SportyBet side under this plan | Out of scope — Steps 1–2 (free routes) belong to other slices. This plan spends **only** Sportradar trial calls. |
+| Anything on the `liveResult`/Bookie side under this plan | Out of scope — Steps 1–2 (free routes) belong to other slices. This plan spends **only** Sportradar trial calls. |
 
 ---
 
@@ -290,7 +290,7 @@ For every call: sequence id (D-01, D-02-01…), timestamp (WAT), endpoint + para
 ### 8.1 If NPFL comes back negative (D-01 finds no Nigeria / Premier League competition)
 
 1. **Step 3's focused pull drops NPFL.** Do not spend its 1 Seasons call + 3 Summaries calls; reallocate them to the head of the Tier 3 ladder (§5.5) or leave them unspent.
-2. **NPFL history stays on the free SportyBet-results route only** (Phase 1 Step 1: `eventResultList` + E2, ~6–12 months, FT + HT scores, no odds) and the current-season gismo route (Step 2). That route already proves NPFL exists on SportyBet (tree: Nigeria `sr:category:532` → Premier League `sr:tournament:2112`; 1 event in the 2 Dec sweep).
+2. **NPFL history stays on the free Bookie-results route only** (Phase 1 Step 1: `eventResultList` + E2, ~6–12 months, FT + HT scores, no odds) and the current-season gismo route (Step 2). That route already proves NPFL exists on Bookie (tree: Nigeria `sr:category:532` → Premier League `sr:tournament:2112`; 1 event in the 2 Dec sweep).
 3. **Record the negative precisely:** whether the Competitions feed lacks a Nigeria category entirely, or has Nigeria but no Premier League, or has it under a different name/id. That distinction decides the Step 4 quote question (ask Sportradar sales, in writing, which package/tier carries NPFL — the Extended Historical package's depth/coverage is unstated, and NPFL's package placement is exactly what a quote request should pin down).
 4. **Do not** treat a negative as evidence that Sportradar lacks NPFL data altogether — consumer sportradar.com pages show NPFL fixtures/results ("Premier League 26/27", 28 Aug 2026–30 May 2027). The question is package/trial placement, not existence in Sportradar's universe.
 
@@ -305,14 +305,14 @@ Record it absent, skip its D-02/D-03 calls, and promote the head of the Tier 3 l
 - Plan §8.4 (Karpathy Loop implementation plan, 3 Dec 2026) — Step 3 shape, budget, trial terms.
 - Agent B endpoint probe (`agent-b-endpoints/endpoints.md`, 3 Dec 2026) — trial terms from primary docs, Season Summaries / Competition Seasons / Competitions paths, NPFL-unverified status, OC 24 h deletion rule, results-tree snapshot.
 - Daily sweeps (`~/workspace/daily-runs/2026-12-01|02|03/events.json`, read-only) — 484 events; league universe derivation (§3.1).
-- SportyBet results catalogue snapshot (Agent B `probe_raw/resultoption_get.json`, 30 Nov 2026) — 796 tournaments; Nigeria → Premier League `sr:tournament:2112`.
+- Bookie results catalogue snapshot (Agent B `probe_raw/resultoption_get.json`, 30 Nov 2026) — 796 tournaments; Nigeria → Premier League `sr:tournament:2112`.
 - Sportradar developer docs, re-verified 3 Dec 2026 by this slice: Soccer Overview (`developer.sportradar.com/soccer/reference/soccer-overview` — 650+ competitions; max 3 seasons per competition), Competition Seasons (`.../soccer-competition-seasons` — `https://api.sportradar.com/soccer//v4//competitions//seasons`), Season Summaries base (`.../soccer-season-summaries`) and Extended (`.../soccer-extended-season-summaries` — `https://api.sportradar.com/soccer-extended//v4//seasons//summaries`), v3→v4 Migration Guide (`sr:tournament:` → `sr:competition:`, same number; base URL `https://api.sportradar.com/soccer/{access_level}/v4/{language_code}/...`).
 
 ---
 
 ## Appendix A — Full observed universe (1–3 Dec 2026) with tier assignments
 
-Generated from `league_universe_2026-12-01_to_03.json` + `league_universe_mapped.json`. `n` = events in the 3-day window; `days` = number of distinct days the competition appeared on. `_utid` is the gismo/SportyBet tournament number; expected competition id is `sr:competition:{_utid}` under H1 (§3.2). Competitions marked **UNMAPPED** were not in the 30 Nov results-tree snapshot (see §3.1 point 2 — snapshot, not absence).
+Generated from `league_universe_2026-12-01_to_03.json` + `league_universe_mapped.json`. `n` = events in the 3-day window; `days` = number of distinct days the competition appeared on. `_utid` is the gismo/Bookie tournament number; expected competition id is `sr:competition:{_utid}` under H1 (§3.2). Competitions marked **UNMAPPED** were not in the 30 Nov results-tree snapshot (see §3.1 point 2 — snapshot, not absence).
 
 ### Tier 1 — observed in window (23 of 32; + 9 not in window: Serie A, Bundesliga, Eredivisie, Championship, Coupe de France, Primeira Liga, UCL, UEL, UECL — ids from the tree snapshot or D-01) (23)
 

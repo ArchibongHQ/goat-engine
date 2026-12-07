@@ -10,7 +10,7 @@ has no driver, so closing_prices.json -- the artifact scoring.py prefers
 WHAT THIS DOES, once per 5-min tick (same cadence as the sweep):
   - Selects SELECTION verdicts whose kickoff is 25-35 min away
     (the T-25..35 window; ORACLE worker-sweep shape).
-  - Fetches each due event once via the SportyBet factsCenter/event
+  - Fetches each due event once via the Bookie factsCenter/event
     endpoint (curl, retries -- the pipeline transport rule) and resolves
     EVERY outcome of EVERY market on the fetched book with
     closing_odds.closing_quote_for (the audited corroboration: partner
@@ -38,7 +38,7 @@ WHY A SECOND CAPTURE BESIDES THE 20-MIN SWEEP: redundancy. The sweep
 misses a fixture when its verdicts are not yet written at T-20, when a
 tick's fetch fails, or when the cron itself is down; the T-30 snapshot
 is a second, earlier capture in a different window, so a close exists
-even then. Either capture is a valid SportyBet own close (both strictly
+even then. Either capture is a valid Bookie own close (both strictly
 pre-kickoff); scoring.py prefers closing_prices.json, then the jsonl.
 A future unification could take the latest pre-kickoff price across
 both artifacts -- not needed for correctness of either.
@@ -185,8 +185,8 @@ def snapshot_event(event_id, picks, now, fetch=None):
             "odds": odds,
             "retrieved_at": seen_at,
             "kickoff_utc": ko.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "source": "sportybet:close",
-            "reference": "sportybet_close",
+            "source": "bookie:close",
+            "reference": "bookie_close",
             "usable": usable,
             "usable_why": why,
             "snapshot_window": SNAPSHOT_WINDOW_LABEL,
@@ -297,7 +297,7 @@ def _write_checkpoint(checkpoint_path, date, prices):
     """
     start = time.monotonic()
     _write_prices_doc(checkpoint_path,
-                      {"date": date, "source": "sportybet:close",
+                      {"date": date, "source": "bookie:close",
                        "prices": prices})
     return time.monotonic() - start
 
@@ -536,7 +536,7 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                 and (deadline is None
                      or time.monotonic() < deadline - 15)):
             _checkpoint_or_warn("after %d events" % n_attempted)
-    doc = {"date": date, "source": "sportybet:close", "prices": prices}
+    doc = {"date": date, "source": "bookie:close", "prices": prices}
     return doc, n_attempted, n_entries, n_absorbed
 
 

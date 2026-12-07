@@ -26,6 +26,6 @@ Total odds: 1.6 (1/1 legs)
 Every leg below is a selection the analysis backs with a clear edge (calibrated edge ≥ +8, confidence ≥ 70, combined ≥ 60, supported-only).
 
 1. Bologna v Roma — Home Team Total Corners Over 3.5 @1.6 — edge +12.4, confidence 71%
-   Model λ 1.14-2.00 (halves + season ga blended with SportyBet margin-removed 1X2/OU); Home Team Total Corners Over 3.5 @ 1.6 carries raw 85.9% vs implied...
+   Model λ 1.14-2.00 (halves + season ga blended with Bookie margin-removed 1X2/OU); Home Team Total Corners Over 3.5 @ 1.6 carries raw 85.9% vs implied...
 
-(This is the exact content of ~/workspace/daily-runs/2026-12-04/feeling_lucky_message.txt. The code VX1NYJ is already booked and share-READ verified live on SportyBet.)
+(This is the exact content of ~/workspace/daily-runs/2026-12-04/feeling_lucky_message.txt. The code VX1NYJ is already booked and share-READ verified live on Bookie.)

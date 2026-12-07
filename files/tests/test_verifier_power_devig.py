@@ -42,7 +42,7 @@ _spec = importlib.util.spec_from_file_location(
 gs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gs)
 
-# Coventry v Ipswich, 1 Dec 2026 (SportyBet NG) — the book the D2
+# Coventry v Ipswich, 1 Dec 2026 (Bookie NG) — the book the D2
 # decision was verified on. Power values from grading.devig_1x2_method
 # (test_a5_p3_ooepc.py pins the same triple).
 COVENTRY = (2.44, 3.59, 3.03)

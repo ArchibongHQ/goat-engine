@@ -4,7 +4,7 @@
 # change live behaviour. Pristine copies also live in
 # ~/workspace/daily-runs/2026-12-01/builds/item5/.
 """closing_odds_snapshot.py — odds-only T-30m re-snapshot for already-analysed
-SportyBet fixtures (PR-8a). Plain anonymous HTTP (factsCenter/event), no
+Bookie fixtures (PR-8a). Plain anonymous HTTP (factsCenter/event), no
 Playwright — reuses scrape_fixtures._sb_get + _parse_odds (the step-1 logic of
 _fetch_fixture_detail, tools/scrape_fixtures.py:1803-1814) without any of the
 stats/gismo/xg/availability calls that function also makes.
@@ -63,10 +63,10 @@ def fetch_closing_odds(event_ids: list) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Fetch a T-30m odds-only closing snapshot for given SportyBet event IDs"
+        description="Fetch a T-30m odds-only closing snapshot for given Bookie event IDs"
     )
     parser.add_argument(
-        "event_ids", nargs="+", help="SportyBet/Sportradar event IDs, e.g. sr:match:66456926"
+        "event_ids", nargs="+", help="Bookie/Sportradar event IDs, e.g. sr:match:66456926"
     )
     args = parser.parse_args()
     print(json.dumps(fetch_closing_odds(args.event_ids)))

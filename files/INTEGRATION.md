@@ -95,7 +95,7 @@ and signs off; see §4 open point).
   the 06:00 deadline) and F-VA-02 (checklist home for adjudication
   output) — full text in `research_note.md` §4.
 - **Known limitation, recorded honestly:** replay can diverge on live
-  data alone (the gate re-reads the live SportyBet inventory at D7).
+  data alone (the gate re-reads the live Bookie inventory at D7).
   The replay procedure reports this as `DIVERGED_LIVE`, never as a
   silent reproduction. A frozen-inventory snapshot mode in the gate
   would make replay byte-exact; that is a C1 change, not an agent one.

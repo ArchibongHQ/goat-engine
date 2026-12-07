@@ -8,21 +8,21 @@ Audit date: 5 Dec 2026.
 Hard rules (audit §10.3, do-not-use list):
   * Host is ALWAYS https://stats.fn.sportradar.com/sportybet — never
     sh.fn.sportradar.com (403 in every combination tried), never the
-    alias ``sportybet2`` on stats.fn (truncated invalid JSON).
+    alias ``bookie2`` on stats.fn (truncated invalid JSON).
   * Browser User-Agent only. No token, no Referer, no cookie.
   * Never call match_markets / unified_sport_matches_markets (proven
     empty), stats_match_head2head (proven empty shell), or the ?_data=
     loader route (returns HTML). Never fetch match_statistics /
     timelines via livescore — the fix round's gismo path owns them.
 
-Transport rule (pipeline rule, from closing_odds.py): SportyBet calls
+Transport rule (pipeline rule, from closing_odds.py): Bookie calls
 go through curl via subprocess, because urllib truncates/drops
 responses on this egress path. For consistency the gismo host is also
 fetched with curl here, even though urllib works for it — one
 transport, one failure mode, one log shape.
 
 Failure semantics (audit §10.3):
-  * bizCode is checked on EVERY SportyBet response body. A 19411 body
+  * bizCode is checked on EVERY Bookie response body. A 19411 body
     arrives as HTTP 200 valid JSON — it is a retry, never data, never
     cached as data.
   * An HTTP 200 with a valid-JSON empty shell is a VALID answer
@@ -55,7 +55,7 @@ from zoneinfo import ZoneInfo
 GISMO_BASE = "https://stats.fn.sportradar.com/sportybet/en/Africa:Lagos/gismo/"
 GISMO_TZ = "Africa:Lagos"
 
-SPORTYBET_EVENT_URL = (
+BOOKIE_EVENT_URL = (
     "https://www.sportybet.com/api/ng/factsCenter/event"
     "?eventId={eid}&productId=3"
 )
@@ -80,7 +80,7 @@ MIDDAY_RECHECK_CAP = 60    # midday pass: real diff is 391 ids, not the audit's 
 CROSSCHECK_WALL_CAP_S = 300  # audit §8.2: crosscheck budget 5 min (enforced)
 MIDDAY_WALL_CAP_S = 300       # midday pass budget 5 min (enforced)
 
-# bizCode values on the SportyBet event endpoint.
+# bizCode values on the Bookie event endpoint.
 BIZ_OK = 10000
 BIZ_NOT_OFFERED = 19000
 BIZ_RATE_LIMITED = 19411
@@ -287,7 +287,7 @@ def _is_empty_doc(doc):
 # ---------------------------------------------------------------- bizCode
 
 def biz_code_of(doc):
-    """bizCode from a SportyBet response body, or None if absent."""
+    """bizCode from a Bookie response body, or None if absent."""
     if not isinstance(doc, dict):
         return None
     biz = doc.get("bizCode")
@@ -297,10 +297,10 @@ def biz_code_of(doc):
         return None
 
 
-def fetch_sportybet_event(event_id, timeout=TIMEOUT_EVENT_RECHECK_S,
+def fetch_bookie_event(event_id, timeout=TIMEOUT_EVENT_RECHECK_S,
                           limiter=None, sleep_fn=time.sleep,
                           max_attempts=MAX_ATTEMPTS):
-    """One read-only SportyBet event-endpoint GET, 19411-aware.
+    """One read-only Bookie event-endpoint GET, 19411-aware.
 
     Returns (FetchResult, biz_code, data_dict_or_None). A 19411 body is
     retried (backoff 2 s / 8 s, max 3 attempts) and NEVER returned as
@@ -311,7 +311,7 @@ def fetch_sportybet_event(event_id, timeout=TIMEOUT_EVENT_RECHECK_S,
     the verdict. A 10000 body without a ``data`` dict is an error.
     """
     from urllib.parse import quote
-    url = SPORTYBET_EVENT_URL.format(eid=quote(event_id, safe=""))
+    url = BOOKIE_EVENT_URL.format(eid=quote(event_id, safe=""))
     attempts = 0
     started = time.monotonic()
     while True:

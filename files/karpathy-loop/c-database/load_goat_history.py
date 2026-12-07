@@ -672,7 +672,7 @@ def load_day_fixtures(cur, day):
         in_events = scan_event_ids(ev_path)
     except FileNotFoundError:
         pass
-    cur.execute("DELETE FROM fixtures WHERE run_date=? AND source='sportybet_ng'", (day,))
+    cur.execute("DELETE FROM fixtures WHERE run_date=? AND source='bookie_ng'", (day,))
     n = 0
     for fx in fixtures:
         eid = fx.get("eventId")
@@ -686,7 +686,7 @@ def load_day_fixtures(cur, day):
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (eid, day, fx.get("home"), fx.get("away"), fx.get("league"),
              fx.get("country"), fx.get("ko") or fx.get("kickoff_wat"),
-             "sportybet_ng", is_syn, 1 if eid in in_events else 0,
+             "bookie_ng", is_syn, 1 if eid in in_events else 0,
              None, 0, fx_path, sha256_file(fx_path)),
         )
         n += 1
@@ -701,7 +701,7 @@ def load_day_fixtures(cur, day):
 
 
 def load_day_offered_odds(cur, day):
-    """Full SportyBet odds dump -> offered_odds (one row / outcome).
+    """Full Bookie odds dump -> offered_odds (one row / outcome).
 
     Pointer discipline: the source events.json sha256 is stored per row;
     the 90 MB-1.23 GB blob itself is NOT copied into the DB. The file is
@@ -995,7 +995,7 @@ def load_day_results(cur, day):
         return 0
     d = load_json(rp)
     # Delete ONLY the daily (gismo) rows for this date — backfill rows for
-    # the same date (sportybet:eventResultList) must survive a re-run.
+    # the same date (bookie:eventResultList) must survive a re-run.
     cur.execute("DELETE FROM results WHERE run_date=? AND source=?", (day, d.get("source")))
     n = 0
     for r in d.get("results", []):
@@ -1142,7 +1142,7 @@ def load_day_outcome_rows(cur, day):
 
 
 def load_day_closing(cur, day):
-    """closing_prices.json + closing_odds/*.jsonl (SportyBet close snapshots)
+    """closing_prices.json + closing_odds/*.jsonl (Bookie close snapshots)
     + sharp_closing.json (Pinnacle-via-OddsPapi 1X2 closes). Latest snapshot
     wins per (fixture, source, market, outcome)."""
     run = os.path.join(RUNS, day)
@@ -1168,13 +1168,13 @@ def load_day_closing(cur, day):
                 if not line:
                     continue
                 r = json.loads(line)
-                key = (r.get("eventId"), "sportybet:close", r.get("market"),
+                key = (r.get("eventId"), "bookie:close", r.get("market"),
                        r.get("market_id"), r.get("specifier") or "", r.get("outcome"))
                 put(key, (r.get("eventId"), day, r.get("market"),
                           r.get("market_family"), str(r.get("market_id")) if r.get("market_id") is not None else None,
                           r.get("specifier") or "", r.get("outcome"),
                           fnum(r.get("odds_closing")), fnum(r.get("odds_taken")),
-                          "sportybet:close", r.get("seen_at"), r.get("kickoff_utc"),
+                          "bookie:close", r.get("seen_at"), r.get("kickoff_utc"),
                           1 if r.get("usable") else 0, r.get("usable_why"),
                           None, None, jl))
                 n_jsonl += 1
@@ -1184,13 +1184,13 @@ def load_day_closing(cur, day):
         d = load_json(cp_path)
         for eid, plist in (d.get("prices") or {}).items():
             for r in plist:
-                key = (eid, "sportybet:close", r.get("market"),
+                key = (eid, "bookie:close", r.get("market"),
                        r.get("market_id"), r.get("specifier") or "", r.get("outcome"))
                 put(key, (eid, day, r.get("market"), r.get("market_family"),
                           str(r.get("market_id")) if r.get("market_id") is not None else None,
                           r.get("specifier") or "", r.get("outcome"),
                           fnum(r.get("odds")), fnum(r.get("odds_taken")),
-                          "sportybet:close", r.get("retrieved_at"), r.get("kickoff_utc"),
+                          "bookie:close", r.get("retrieved_at"), r.get("kickoff_utc"),
                           None, None, None, None, cp_path))
                 n_cp += 1
     sc_path = os.path.join(run, "sharp_closing.json")
@@ -1710,7 +1710,7 @@ def _parse_score_pair(txt):
 
 
 def parse_backfill_event(e):
-    """Parse one SportyBet eventResultList / E2 event into 90-minute scores.
+    """Parse one Bookie eventResultList / E2 event into 90-minute scores.
 
     Field semantics (verified against gismo results.json on 344 overlapping
     1-2 Dec fixtures: 274 exact agree, 26 agree-on-FT with gismo HT missing):
@@ -1814,7 +1814,7 @@ def _backfill_upsert_result(cur, eid, day, ft_h, ft_a, ht_h, ht_a, status,
         # If the stored row came from the SAME raw event (identical
         # setScore + gameScore in stats_json) and the new parse is the 90'
         # score derived from the periods, correct it to 90'.
-        if (esrc or "").startswith("sportybet:"):
+        if (esrc or "").startswith("bookie:"):
             old_stats = {}
             try:
                 old_stats = json.loads(cur.execute(
@@ -1842,7 +1842,7 @@ def _backfill_upsert_result(cur, eid, day, ft_h, ft_a, ht_h, ht_a, status,
 
 def load_backfill(cur):
     """Backfill raw data in STAGING/backfill/raw/ (read-only here).
-    Slice A (Step 1) lands SportyBet eventResultList pages
+    Slice A (Step 1) lands Bookie eventResultList pages
     (resultlist_<date>_pNN.json) + per-fixture E2 payloads (e2/<date>/*.json).
     Re-run idempotently as Slice A adds days: resultlist pages are keyed by
     (eventId, date); e2 files dedupe against resultlist via the same upsert.
@@ -1875,12 +1875,12 @@ def load_backfill(cur):
             if not events:
                 counts["empty_pages"] += 1
                 continue
-            src = "sportybet:eventResultList"
+            src = "bookie:eventResultList"
         elif m2:
             day = m2.group(1)
             d = load_json(path)
             events = [d.get("data") or {}]
-            src = "sportybet:e2_gameScore"
+            src = "bookie:e2_gameScore"
         else:
             counts["unknown_files"] += 1
             continue
@@ -1905,7 +1905,7 @@ def load_backfill(cur):
                 " board_version, early_pass, source_file, source_sha256)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (eid, day, e.get("homeTeamName"), e.get("awayTeamName"), league,
-                 country, ko_wat, "sportybet_backfill", is_syn, 0, "backfill", 0,
+                 country, ko_wat, "bookie_backfill", is_syn, 0, "backfill", 0,
                  path, fsha))
             if cur.rowcount == 1:
                 counts["fixtures_new"] += 1
@@ -1918,7 +1918,7 @@ def load_backfill(cur):
             stats = {"setScore": e.get("setScore"), "gameScore": e.get("gameScore"),
                      "regularTimeScore": e.get("regularTimeScore"),
                      "matchStatus": e.get("matchStatus"),
-                     "sportybet_status": e.get("status"),
+                     "bookie_status": e.get("status"),
                      "tournament": league,
                      "ft_ht_inconsistent": incons,
                      "cup_no_periods": cup_noperiods,

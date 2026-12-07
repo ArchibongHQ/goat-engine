@@ -44,11 +44,11 @@ class _Base(unittest.TestCase):
 class TestRecordAndSummary(_Base):
     def test_counts_by_provider(self):
         c = self.counter()
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  event_id="sr:match:111", status="ok")
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  event_id="sr:match:222", status="ok")
-        c.record("sportybet", "orders/share", status="ok",
+        c.record("bookie", "orders/share", status="ok",
                  note="code minted")
         c.record("msport", "facts-center/match/detail",
                  event_id="sr:match:111", status="ok")
@@ -58,7 +58,7 @@ class TestRecordAndSummary(_Base):
         s = c.summary()
         self.assertEqual(s["total_calls"], 6)
         by = s["calls_by_provider"]
-        self.assertEqual(by["sportybet"]["total"], 3)
+        self.assertEqual(by["bookie"]["total"], 3)
         self.assertEqual(by["msport"]["total"], 1)
         self.assertEqual(by["oddspapi"]["total"], 2)
         self.assertEqual(by["oddspapi"]["quota_consumed"], 1)
@@ -80,17 +80,17 @@ class TestRecordAndSummary(_Base):
 
     def test_e3_ambiguous_recorded_never_retried(self):
         c = self.counter()
-        rec = c.record("sportybet", "orders/share", status="ambiguous",
+        rec = c.record("bookie", "orders/share", status="ambiguous",
                        note="POST timed out after send; may have minted")
         self.assertEqual(rec["status"], "ambiguous")
         # The record carries the outcome, never a code value. The
         # canonical "code minted" note is allowed (it names the
         # outcome, not the code); a code-shaped token is not.
         self.assertFalse(cc._contains_share_code(json.dumps(rec)))
-        rec2 = c.record("sportybet", "orders/share", status="ok",
+        rec2 = c.record("bookie", "orders/share", status="ok",
                         note="code minted")
         self.assertFalse(cc._contains_share_code(json.dumps(rec2)))
-        self.assertEqual(c.summary()["calls_by_provider"]["sportybet"]
+        self.assertEqual(c.summary()["calls_by_provider"]["bookie"]
                          ["ambiguous"], 1)
 
     def test_unknown_provider_rejected(self):
@@ -172,7 +172,7 @@ class TestQuotaGuard(_Base):
         # Unmetered providers are unaffected by an unknown OddsPapi
         # baseline.
         self.assertIsNone(c.check_before_quota_call(
-            "sportybet", "factsCenter/event"))
+            "bookie", "factsCenter/event"))
 
     def test_account_endpoint_refused_and_logged(self):
         c = self.counter()
@@ -202,7 +202,7 @@ class TestQuotaGuard(_Base):
 class TestCallLogFile(_Base):
     def test_write_and_reload_roundtrip(self):
         c = self.counter(mtd=13)
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  event_id="sr:match:111", status="ok")
         c.record("oddspapi", "/v4/fixtures", status="ok")
         path = c.write_call_log()
@@ -225,7 +225,7 @@ class TestCallLogFile(_Base):
         # same run date must MERGE, not clobber the first writer's
         # records (capture at 04:15, history pull after settlement).
         c1 = self.counter(mtd=13)
-        c1.record("sportybet", "factsCenter/event",
+        c1.record("bookie", "factsCenter/event",
                   event_id="sr:match:111", status="ok")
         c1.record("oddspapi", "/v4/fixtures", status="ok")
         c1.write_call_log()
@@ -245,7 +245,7 @@ class TestCallLogFile(_Base):
         # A counter loaded from the log (the CLI path) and written
         # again must not duplicate its own records.
         c1 = self.counter(mtd=13)
-        c1.record("sportybet", "factsCenter/event",
+        c1.record("bookie", "factsCenter/event",
                   event_id="sr:match:111", status="ok")
         path = c1.write_call_log()
         c2 = cc.CallCounter.from_call_log(path, run_dir=self.run_dir)
@@ -262,7 +262,7 @@ class TestCallLogFile(_Base):
         with open(path, "w") as f:
             f.write("{not json")
         c = self.counter(mtd=13)
-        c.record("sportybet", "factsCenter/event", status="ok")
+        c.record("bookie", "factsCenter/event", status="ok")
         with self.assertRaises(ValueError):
             c.write_call_log()
         with open(path) as f:
@@ -270,7 +270,7 @@ class TestCallLogFile(_Base):
 
     def test_call_log_rejects_bad_schema(self):
         c = self.counter()
-        c.record("sportybet", "factsCenter/event", status="ok")
+        c.record("bookie", "factsCenter/event", status="ok")
         doc = c.build_call_log()
         doc["schema_version"] = 99
         self.assertTrue(cc.validate_call_log(doc))
@@ -278,15 +278,15 @@ class TestCallLogFile(_Base):
     def test_cost_json_feeds_real_manifest(self):
         import run_manifest
         c = self.counter(mtd=13)
-        c.record("sportybet", "factsCenter/event", status="ok")
-        c.record("sportybet", "factsCenter/event", status="ok")
+        c.record("bookie", "factsCenter/event", status="ok")
+        c.record("bookie", "factsCenter/event", status="ok")
         c.record("msport", "facts-center/match/detail", status="ok")
         c.record("oddspapi", "/v4/fixtures", status="ok")
         c.record("oddspapi", "/v4/historical-odds", status="ok")
         cost = c.cost_json()
         self.assertEqual(cost["oddspapi_calls"], 1)
         self.assertEqual(cost["oddspapi_calls_month_to_date"], 13)
-        self.assertEqual(cost["sportybet_calls"], 2)
+        self.assertEqual(cost["bookie_calls"], 2)
         self.assertEqual(cost["msport_calls"], 1)
         block = run_manifest.build_cost_block(cost)
         self.assertEqual(block["oddspapi"]["status"], "ok")
@@ -388,7 +388,7 @@ class TestCLI(_Base):
             "record", "--provider", "oddspapi", "--endpoint", "/v4/fixtures",
             "--status", "ok"), 0)
         self.assertEqual(self._run_cli(
-            "record", "--provider", "sportybet",
+            "record", "--provider", "bookie",
             "--endpoint", "factsCenter/event",
             "--event-id", "sr:match:111", "--status", "ok"), 0)
         self.assertEqual(self._run_cli("summary"), 0)
@@ -398,7 +398,7 @@ class TestCLI(_Base):
             cost = json.load(f)
         self.assertEqual(cost["oddspapi_calls"], 1)
         self.assertEqual(cost["oddspapi_calls_month_to_date"], 13)
-        self.assertEqual(cost["sportybet_calls"], 1)
+        self.assertEqual(cost["bookie_calls"], 1)
 
     def test_cli_check_refuses_over_cap(self):
         rc = cc.main(["--run-dir", self.run_dir, "--run-date", "2026-12-02",
@@ -427,45 +427,45 @@ class TestFreeTextScrub(_Base):
         c = self.counter()
         # Digit-bearing code and all-letters code alike.
         with self.assertRaises(ValueError):
-            c.record("sportybet", "orders/share", status="ok",
+            c.record("bookie", "orders/share", status="ok",
                      note="code minted QV2EF0")
         with self.assertRaises(ValueError):
-            c.record("sportybet", "orders/share", status="ok",
+            c.record("bookie", "orders/share", status="ok",
                      note="code minted KWTDBC")
         with self.assertRaises(ValueError):
-            c.record("sportybet", "orders/share", status="ok",
+            c.record("bookie", "orders/share", status="ok",
                      note="QV2EF0")
         self.assertEqual(len(c.records), 0)
 
     def test_note_with_credential_fragment_or_long_token_rejected(self):
         c = self.counter()
         with self.assertRaises(ValueError):
-            c.record("sportybet", "orders/share", status="ok",
+            c.record("bookie", "orders/share", status="ok",
                      note="apiKey=SECRETKEY123")
         with self.assertRaises(ValueError):
-            c.record("sportybet", "orders/share", status="ok",
+            c.record("bookie", "orders/share", status="ok",
                      note="x" * 201)
         with self.assertRaises(ValueError):
-            c.record("sportybet", "orders/share", status="ok",
+            c.record("bookie", "orders/share", status="ok",
                      note="A" * 32)
         # The canonical short phrases still pass.
-        c.record("sportybet", "orders/share", status="ok",
+        c.record("bookie", "orders/share", status="ok",
                  note="code minted")
-        c.record("sportybet", "orders/share", status="ambiguous",
+        c.record("bookie", "orders/share", status="ambiguous",
                  note="POST timed out after send; may have minted")
 
     def test_event_id_fixture_id_kind_validated(self):
         c = self.counter()
         with self.assertRaises(ValueError):
-            c.record("sportybet", "factsCenter/event",
+            c.record("bookie", "factsCenter/event",
                      event_id="Coventry", status="ok")
         with self.assertRaises(ValueError):
             c.record("oddspapi", "/v4/historical-odds",
                      fixture_id="QV2EF0", status="ok")
         with self.assertRaises(ValueError):
-            c.record("sportybet", "factsCenter/event",
+            c.record("bookie", "factsCenter/event",
                      kind="QV2EF0", status="ok")
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  event_id="sr:match:123456", status="ok")
         c.record("oddspapi", "/v4/historical-odds",
                  fixture_id="id1000002371945434", status="ok")
@@ -473,12 +473,12 @@ class TestFreeTextScrub(_Base):
     def test_http_status_and_duration_must_be_ints(self):
         c = self.counter()
         with self.assertRaises(ValueError):
-            c.record("sportybet", "factsCenter/event", status="ok",
+            c.record("bookie", "factsCenter/event", status="ok",
                      http_status="200")
         with self.assertRaises(ValueError):
-            c.record("sportybet", "factsCenter/event", status="ok",
+            c.record("bookie", "factsCenter/event", status="ok",
                      duration_ms=1.5)
-        c.record("sportybet", "factsCenter/event", status="ok",
+        c.record("bookie", "factsCenter/event", status="ok",
                  http_status=200, duration_ms=123)
 
 
@@ -495,7 +495,7 @@ class TestAccountRefusalVariants(_Base):
 
     def test_variants_refused_on_record(self):
         for variant in self.VARIANTS:
-            for provider in ("oddspapi", "sportybet"):
+            for provider in ("oddspapi", "bookie"):
                 c = self.counter()
                 with self.assertRaises(cc.RefusedEndpointError,
                                        msg=f"{provider} {variant}"):
@@ -528,10 +528,10 @@ class TestRedactor(_Base):
 
     def test_share_code_in_path_redacted(self):
         c = self.counter()
-        rec = c.record("sportybet", "orders/share/QV2EF0", status="ok")
+        rec = c.record("bookie", "orders/share/QV2EF0", status="ok")
         self.assertNotIn("QV2EF0", rec["endpoint"])
         self.assertEqual(rec["endpoint"], "orders/share/<redacted>")
-        rec2 = c.record("sportybet", "factsCenter/event/QV2EF0",
+        rec2 = c.record("bookie", "factsCenter/event/QV2EF0",
                         status="ok")
         self.assertNotIn("QV2EF0", rec2["endpoint"])
 
@@ -723,7 +723,7 @@ class TestValidatorRecompute(_Base):
 
     def _valid_doc(self):
         c = self.counter(mtd=13)
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  event_id="sr:match:111", status="ok")
         c.record("oddspapi", "/v4/fixtures", status="ok")
         return c.build_call_log()
@@ -744,7 +744,7 @@ class TestValidatorRecompute(_Base):
         doc["summary"]["failures"].append({"seq": 99})
         self.assertTrue(cc.validate_call_log(doc))
         doc = self._valid_doc()
-        doc["summary"]["calls_by_provider"]["sportybet"]["total"] += 1
+        doc["summary"]["calls_by_provider"]["bookie"]["total"] += 1
         self.assertTrue(cc.validate_call_log(doc))
 
     def test_unredacted_second_param_is_a_problem(self):
@@ -818,10 +818,10 @@ class TestPacingMalformed(_Base):
 class TestCostJsonZeros(_Base):
     """Correctness L4 / integration M4: zero calls is 0, not unknown."""
 
-    def test_cost_json_always_emits_sportybet_msport(self):
+    def test_cost_json_always_emits_bookie_msport(self):
         c = self.counter(mtd=13)
         cost = c.cost_json()
-        self.assertEqual(cost["sportybet_calls"], 0)
+        self.assertEqual(cost["bookie_calls"], 0)
         self.assertEqual(cost["msport_calls"], 0)
         self.assertEqual(cost["oddspapi_calls"], 0)
 
@@ -858,7 +858,7 @@ class TestNoneBaselineCostJson(_Base):
                            jsonl_ledger_path=None)
         cost = c.cost_json()
         self.assertIsNone(cost["oddspapi_calls_month_to_date"])
-        self.assertEqual(cost["sportybet_calls"], 0)
+        self.assertEqual(cost["bookie_calls"], 0)
         block = run_manifest.build_cost_block(cost)
         self.assertEqual(block["oddspapi"]["status"], "not_available")
         self.assertIsNone(run_manifest.check_cost_cap(cost))
@@ -940,7 +940,7 @@ class TestCLIExtra(_Base):
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = self._run_cli(
-                "check", "--provider", "sportybet",
+                "check", "--provider", "bookie",
                 "--endpoint", "factsCenter/event")
         self.assertEqual(rc, 0)
         self.assertIn("unmetered", buf.getvalue())
@@ -993,7 +993,7 @@ class TestCorrectnessRereview(_Base):
     def test_validator_returns_problems_not_keyerror(self):
         import copy
         c = self.counter(mtd=13)
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  event_id="sr:match:111", status="ok")
         c.record("oddspapi", "/v4/fixtures", status="ok")
         c.record("oddspapi", "/v4/historical-odds",
@@ -1085,12 +1085,12 @@ class TestSecurityRereview(_Base):
         c = self.counter()
         for note in ("see_QV2EF0", "xQV2EF0y", "code QV2EF0 here"):
             with self.assertRaises(ValueError, msg=note):
-                c.record("sportybet", "orders/share", status="ok",
+                c.record("bookie", "orders/share", status="ok",
                          note=note)
         # Legitimate phrases still pass.
-        c.record("sportybet", "orders/share", status="ok",
+        c.record("bookie", "orders/share", status="ok",
                  note="code minted")
-        c.record("sportybet", "orders/share", status="ok",
+        c.record("bookie", "orders/share", status="ok",
                  note="authentication failed")
 
     def test_share_code_substring_in_query_value_redacted(self):
@@ -1110,14 +1110,14 @@ class TestSecurityRereview(_Base):
                      fixture_id="sk_live_AAAAAAAAAAAAAAAAAAAA",
                      status="ok")
         with self.assertRaises(ValueError):
-            c.record("sportybet", "factsCenter/event",
+            c.record("bookie", "factsCenter/event",
                      kind="A" * 32, status="ok")
         with self.assertRaises(ValueError):
-            c.record("sportybet", "factsCenter/event",
+            c.record("bookie", "factsCenter/event",
                      kind="E2", status="ok")
         c.record("oddspapi", "/v4/historical-odds",
                  fixture_id="id100", status="ok")
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  kind="live", status="ok")
 
     def test_credential_fragments_with_colon_or_space_rejected(self):
@@ -1125,13 +1125,13 @@ class TestSecurityRereview(_Base):
         for note in ("apiKey: hunter2", "apiKey hunter2",
                      "token is hunter2", "password=hunter2"):
             with self.assertRaises(ValueError, msg=note):
-                c.record("sportybet", "orders/share", status="ok",
+                c.record("bookie", "orders/share", status="ok",
                          note=note)
 
     def test_dotted_long_token_in_note_rejected(self):
         c = self.counter()
         with self.assertRaises(ValueError):
-            c.record("sportybet", "orders/share", status="ok",
+            c.record("bookie", "orders/share", status="ok",
                      note="A" * 20 + "." + "B" * 20)
 
     def test_dot_segment_account_variants_refused(self):
@@ -1139,7 +1139,7 @@ class TestSecurityRereview(_Base):
                     "/v4/../v4/account", "/v4/account;foo",
                     "/v4\\account", "/v4%5caccount")
         for variant in variants:
-            for provider in ("oddspapi", "sportybet"):
+            for provider in ("oddspapi", "bookie"):
                 c = self.counter()
                 with self.assertRaises(cc.RefusedEndpointError,
                                        msg=f"{provider} {variant}"):
@@ -1156,16 +1156,16 @@ class TestSecurityRereview(_Base):
         rec = c.record("oddspapi",
                        "/v4/fixtures?debug=" + "A" * 40, status="ok")
         self.assertNotIn("A" * 40, rec["endpoint"])
-        rec = c.record("sportybet",
+        rec = c.record("bookie",
                        "factsCenter/event/SECRETKEY123", status="ok")
         self.assertNotIn("SECRETKEY123", rec["endpoint"])
-        rec = c.record("sportybet",
+        rec = c.record("bookie",
                        "factsCenter/event/" + "A" * 40, status="ok")
         self.assertNotIn("A" * 40, rec["endpoint"])
 
     def test_encoded_slash_share_code_redacted(self):
         c = self.counter()
-        rec = c.record("sportybet", "orders%2Fshare%2FQV2EF0",
+        rec = c.record("bookie", "orders%2Fshare%2FQV2EF0",
                        status="ok")
         self.assertNotIn("QV2EF0", rec["endpoint"])
         self.assertEqual(rec["endpoint"], "orders/share/<redacted>")
@@ -1201,7 +1201,7 @@ class TestSecurityRereview(_Base):
                               "2026-12-02", "--mtd", "13",
                               "--root-ledger",
                               os.path.join(self.tmp, "nope.json"),
-                              "record", "--provider", "sportybet",
+                              "record", "--provider", "bookie",
                               "--endpoint", "factsCenter/event",
                               field, value, "--status", "ok"])
             self.assertEqual(rc, 2, msg=field)
@@ -1209,7 +1209,7 @@ class TestSecurityRereview(_Base):
 
     def test_validator_flags_userinfo_fragment_and_bad_types(self):
         c = self.counter(mtd=13)
-        c.record("sportybet", "factsCenter/event",
+        c.record("bookie", "factsCenter/event",
                  event_id="sr:match:111", status="ok")
         c.record("oddspapi", "/v4/fixtures", status="ok")
 

@@ -97,7 +97,7 @@ def slugify(name):
 
 # ---------------------------------------------------------------- aliases
 # Conservative extra match phrases for teams whose common name differs
-# from the SportyBet name. Only unambiguous forms: no bare "forest",
+# from the Bookie name. Only unambiguous forms: no bare "forest",
 # "milan", "inter" or "real" (too many false positives). Keys are slugs.
 ALIASES = {
     "manchester_united": ["man utd", "man united"],

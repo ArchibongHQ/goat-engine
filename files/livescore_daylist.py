@@ -11,7 +11,7 @@ Pipeline (audit §8.1, steps C1–C6):
   C3  Diff vs fixtures.json by sr:match: id + kickoff instant. NEVER by
       team/league name ("Premier League" labels 39 fixtures on 5 Dec,
       only 7 of them England's PL) and never by the SSR date label.
-  C4  One read-only SportyBet event GET per livescore-only id.
+  C4  One read-only Bookie event GET per livescore-only id.
   C5  Sweep-only ids recorded, no re-check call (sweep is authoritative).
   C6  Gate: pass | diff_flagged | daylist_failed_proceed.
 
@@ -46,7 +46,7 @@ from livescore_common import (
     MIDDAY_WALL_CAP_S, RECHECK_CAP, TIMEOUT_DAYLIST_S,
     TIMEOUT_EVENT_RECHECK_S,
     RateLimiter, biz_code_of, curl_json, daylist_cache_path,
-    fetch_sportybet_event, load_cached_daylist, now_wat_iso,
+    fetch_bookie_event, load_cached_daylist, now_wat_iso,
     uts_to_wat_iso, wat_day_bounds, write_fetch_log, WAT,
     atomic_write_json,
 )
@@ -328,7 +328,7 @@ def diff_daylist_vs_sweep(matches, fixtures):
         if eid not in by_id:
             rec = dict(fx)
             if eid.startswith("sr:match:11111111"):
-                rec["implication"] = "sportybet_internal_id"
+                rec["implication"] = "bookie_internal_id"
             else:
                 rec["implication"] = "livescore_coverage_gap"
             sweep_only.append(rec)
@@ -364,7 +364,7 @@ def classify_recheck(event_id, daylist_record, wat_date, biz, data,
                      result, attempts):
     """Verdict for one re-checked livescore-only id.
 
-    ``biz``/``data`` come from fetch_sportybet_event; ``result`` is
+    ``biz``/``data`` come from fetch_bookie_event; ``result`` is
     its FetchResult (outcome "error"/"timeout" means the call itself
     failed). Exactly one of the five verdicts is returned.
     """
@@ -451,7 +451,7 @@ def recheck_event(event_id, daylist_record, wat_date, limiter=None,
 
     ``event_transport`` is an injectable callable
     (event_id) -> (result, biz, data) for tests; the live default is
-    fetch_sportybet_event (curl, 19411-aware, max 3 attempts).
+    fetch_bookie_event (curl, 19411-aware, max 3 attempts).
     """
     import time as _time
     sleep_fn = sleep_fn or _time.sleep
@@ -460,7 +460,7 @@ def recheck_event(event_id, daylist_record, wat_date, limiter=None,
         attempts = getattr(result, "attempts", 1)
         return classify_recheck(event_id, daylist_record, wat_date, biz, data,
                                 result, attempts)
-    result, biz, data = fetch_sportybet_event(
+    result, biz, data = fetch_bookie_event(
         event_id, timeout=TIMEOUT_EVENT_RECHECK_S, limiter=limiter,
         sleep_fn=sleep_fn)
     return classify_recheck(event_id, daylist_record, wat_date, biz, data,
@@ -687,7 +687,7 @@ def run_crosscheck(date, run_dir, fixtures_path, limiter=None,
                                 sleep_fn=sleep_fn,
                                 event_transport=event_transport)
         checks = verdict.pop("checks")
-        log_entries.append({"feed": "sportybet_event_recheck",
+        log_entries.append({"feed": "bookie_event_recheck",
                             "ref": rec["event_id"],
                             "outcome": ("ok" if verdict["verdict"] in
                                         ("sweep_miss_bookable",
@@ -867,7 +867,7 @@ def run_midday(date, run_dir, fixtures_path, limiter=None, sleep_fn=None,
             None if morning_read_ok is False
             else rec["event_id"] not in morning_only_ids)
         checks = verdict.pop("checks")
-        log_entries.append({"feed": "sportybet_event_recheck",
+        log_entries.append({"feed": "bookie_event_recheck",
                             "ref": rec["event_id"],
                             "outcome": ("ok" if verdict["verdict"] in
                                         ("sweep_miss_bookable",

@@ -13,7 +13,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goat_pricing as g
 
-# Coventry v Ipswich, 1 Dec 2026, SportyBet NG (from the live probe).
+# Coventry v Ipswich, 1 Dec 2026, Bookie NG (from the live probe).
 COVENTRY = [2.44, 3.59, 3.03]
 
 

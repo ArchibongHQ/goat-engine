@@ -37,7 +37,7 @@ panel_values           Latest 7-day CLV mean, % beating the close, Brier skill v
                        -0.5..+0.5 = WARN "suspicious" (almost always a data bug, not luck).
 worker_log             .tmp/servy_worker_stdout.log: `learning-loop@10:20-WAT` start/ok/FAILED
                        and `closing-odds-sweep` ok/failed counts and capture misses for <date>.
-sidecar_fresh          .tmp/fixtures/sportybet_today.json scraped_at/date is recent enough to
+sidecar_fresh          .tmp/fixtures/bookie_today.json scraped_at/date is recent enough to
                        carry the final scores the learning job reads.
 """
 from __future__ import annotations
@@ -269,7 +269,7 @@ def check_outcomes(day: str, now: datetime, fixtures: Optional[dict], rows: Opti
     if st != "OK":
         fix = ("Missing fixtures have no final score yet in the sidecar (recentMatchDetails) or the settle step "
                "failed. Re-run: python tools/settle_daily.py --method .tmp/oracle_engine/method_<date>.json "
-               "--date <date> --learning --sidecar-results .tmp/fixtures/sportybet_today.json")
+               "--date <date> --learning --sidecar-results .tmp/fixtures/bookie_today.json")
     return check(name, st, detail, fix)
 
 
@@ -441,7 +441,7 @@ def check_worker_log(root: Path, day: str, now: datetime, fixtures: Optional[dic
                f"{sw['sweep_failed']} failed{miss}.")
         fix = "" if st == "OK" else "Read the FAILED lines in .tmp/servy_worker_stderr.log for the cause."
         if st == "OK" and sw["due"] and sw["missed"] / sw["due"] > 0.2:
-            st, fix = "WARN", "Many due fixtures could not be fetched; the SportyBet event endpoint may be rate-limiting."
+            st, fix = "WARN", "Many due fixtures could not be fetched; the Bookie event endpoint may be rate-limiting."
     out.append(check("closing_odds_sweep_log", st, det, fix))
     # learning-loop
     due_at = learning_due_at(day)
@@ -495,15 +495,15 @@ def check_worker_log(root: Path, day: str, now: datetime, fixtures: Optional[dic
 
 def check_sidecar(root: Path, day: str, now: datetime) -> dict:
     name = "sidecar_fresh"
-    path = root / ".tmp" / "fixtures" / "sportybet_today.json"
+    path = root / ".tmp" / "fixtures" / "bookie_today.json"
     if not path.exists():
-        return check(name, "FAIL", "sportybet_today.json is missing; the learning job reads final scores from it.",
+        return check(name, "FAIL", "bookie_today.json is missing; the learning job reads final scores from it.",
                      "Run the 09:30 WAT acquire-daily job (tools/acquire_daily.py).")
     try:
         with path.open("rb") as fh:
             head = fh.read(4096).decode("utf-8", errors="replace")
     except OSError as exc:
-        return check(name, "FAIL", f"Cannot read sportybet_today.json ({exc}).", "Check file permissions.")
+        return check(name, "FAIL", f"Cannot read bookie_today.json ({exc}).", "Check file permissions.")
     sa = re.search(r'"scraped_at"\s*:\s*"([^"]+)"', head)
     dd = re.search(r'"date"\s*:\s*"(\d{4}-\d{2}-\d{2})"', head)
     scraped = parse_iso(sa.group(1)) if sa else None
@@ -527,7 +527,7 @@ def check_sidecar(root: Path, day: str, now: datetime) -> dict:
 
 
 def check_sidecar_archive(root: Path, day: str) -> Optional[dict]:
-    """[2026-10-17 L1a] Is board ``day`` replayable? ``.tmp/fixtures/archive/sportybet_<day>.json.gz``
+    """[2026-10-17 L1a] Is board ``day`` replayable? ``.tmp/fixtures/archive/bookie_<day>.json.gz``
     must exist and hash to the ``sidecarSha256`` the engine recorded in ``inputs_<day>.json``.
     ``None`` (no check) until the archive folder exists, i.e. before the archiver is deployed.
     WARN only: a missing archive costs a future replay, never a board."""
@@ -535,11 +535,11 @@ def check_sidecar_archive(root: Path, day: str) -> Optional[dict]:
     arch = root / ".tmp" / "fixtures" / "archive"
     if not arch.is_dir():
         return None
-    gz = arch / f"sportybet_{day}.json.gz"
+    gz = arch / f"bookie_{day}.json.gz"
     if not gz.exists():
         return check(name, "WARN", f"No archived sidecar for {day}; that board cannot be replayed exactly.",
                      "Check the worker log for '[pipeline] sidecar archive FAILED'.")
-    side = arch / f"sportybet_{day}.sha256"
+    side = arch / f"bookie_{day}.sha256"
     want = _read_json(root / ".tmp" / "oracle_engine" / f"inputs_{day}.json")
     want = want.get("sidecarSha256") if isinstance(want, dict) else None
     try:

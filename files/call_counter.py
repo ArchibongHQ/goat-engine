@@ -5,7 +5,7 @@ STAGED build (1 Dec 2026) — do NOT copy into the live files dir until the
 integration coordinator lands it. Live files are NOT edited by this module.
 
 Closes the known gap "per-run call-counting not built" (8-imports build):
-the pipeline makes metered calls — SportyBet E2 reads + E3 share-code
+the pipeline makes metered calls — Bookie E2 reads + E3 share-code
 POSTs, MSport, OddsPapi on a 250/month free quota (reconciled truth for
 December 2026: 13 used / 237 left, root ledger
 ~/workspace/daily-runs/cost_ledger.json) — and until now nothing counted
@@ -101,10 +101,10 @@ Quota table (verified live 1 Dec 2026)
   rate-limited to 1 call / 5 s (pacing is audited from the recorded
   timestamps, not enforced here — the puller already sleeps).
   Unknown /v4/* paths are assumed quota-consuming (fail-closed).
-* sportybet  no monthly cap. E2 reads + E3 POSTs are counted for the
+* bookie  no monthly cap. E2 reads + E3 POSTs are counted for the
   record, not for a cap.
 * msport     no monthly cap. Counted for the record.
-* gismo      no monthly cap (Sportradar gismo via SportyBet, keyless).
+* gismo      no monthly cap (Sportradar gismo via Bookie, keyless).
   Counted for the record.
 * football_data  no monthly cap (CSV refresh). Counted for the record.
 * odds_api   20,000 credits/month (The Odds API, fallback-only). Quota
@@ -116,9 +116,9 @@ Usage (library — the intended integration):
     counter = CallCounter(run_date="2026-12-02",
                           run_dir="~/workspace/daily-runs/2026-12-02")
     counter.record_checked("oddspapi", "/v4/fixtures")  # check + record
-    counter.record("sportybet", "factsCenter/event", event_id="sr:match:123",
+    counter.record("bookie", "factsCenter/event", event_id="sr:match:123",
                    status="ok")
-    counter.record("sportybet", "orders/share", status="ok",
+    counter.record("bookie", "orders/share", status="ok",
                    note="code minted")  # never the code value
     counter.write_call_log()             # call_log_2026-12-02.json
     counter.print_summary()              # per-run summary to stdout
@@ -128,7 +128,7 @@ Usage (CLI — for shell call sites, e.g. curl wrappers):
     python3 call_counter.py --run-dir <dir> --run-date 2026-12-02 \\
         check --provider oddspapi --endpoint /v4/fixtures
     python3 call_counter.py --run-dir <dir> --run-date 2026-12-02 \\
-        record --provider sportybet --endpoint factsCenter/event \\
+        record --provider bookie --endpoint factsCenter/event \\
         --event-id sr:match:123 --status ok
     python3 call_counter.py --run-dir <dir> --run-date 2026-12-02 summary
     python3 call_counter.py --run-dir <dir> --run-date 2026-12-02 \\
@@ -174,7 +174,7 @@ DEFAULT_ROOT_LEDGER = os.path.expanduser(
 # Provider table: monthly cap (None = unmetered) and the quota unit the
 # summary reports. Register new providers with register_provider().
 PROVIDERS = {
-    "sportybet": {"cap": None, "unit": "calls"},
+    "bookie": {"cap": None, "unit": "calls"},
     "msport": {"cap": None, "unit": "calls"},
     "gismo": {"cap": None, "unit": "calls"},
     "football_data": {"cap": None, "unit": "calls"},
@@ -221,7 +221,7 @@ def _is_sensitive_param_name(name):
     return any(sub in n for sub in _SENSITIVE_PARAM_SUBSTRINGS)
 
 
-# A SportyBet share code is exactly 6 uppercase alphanumerics with at
+# A Bookie share code is exactly 6 uppercase alphanumerics with at
 # least one letter (QV2EF0, KWTDBC). The check is a SUBSTRING search,
 # deliberately without word boundaries: "see_QV2EF0" and "xQV2EF0y"
 # carry an extractable code just as surely as a standalone one.
@@ -1385,7 +1385,7 @@ class CallCounter:
         # their absence used to mean "unknown" — the manifest must
         # never conflate the two.
         by_provider = self.calls_by_provider()
-        out["sportybet_calls"] = by_provider.get("sportybet", {}).get(
+        out["bookie_calls"] = by_provider.get("bookie", {}).get(
             "total", 0)
         out["msport_calls"] = by_provider.get("msport", {}).get("total", 0)
         return out

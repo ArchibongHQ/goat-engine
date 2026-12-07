@@ -110,7 +110,7 @@ def implied_pct(odds):
 # --- Pick parsing ------------------------------------------------------------
 
 def parse_pick(pick_39b, home, away):
-    """Parse a SportyBet pick string into (family, side, line, identity).
+    """Parse a Bookie pick string into (family, side, line, identity).
 
     Identity is (family, side-or-outcome, line) — market name + outcome, never
     the sign in the description (methodology section 4.3).
@@ -169,7 +169,7 @@ def parse_pick(pick_39b, home, away):
 # --- Prices ------------------------------------------------------------------
 
 def ref_price(ref_odds, identity):
-    """SportyBet price for a market identity from the frozen ref_odds map."""
+    """Bookie price for a market identity from the frozen ref_odds map."""
     if not ref_odds:
         return None
     fam, side, line = identity
@@ -192,7 +192,7 @@ def ref_price(ref_odds, identity):
         return ref_odds.get("HomeWinEitherHalf_Yes" if side == "home_win_either_half"
                             else "AwayWinEitherHalf_Yes")
     if fam == "asian_handicap":
-        return None  # AH prices are looked up by the caller via sportybet_exact
+        return None  # AH prices are looked up by the caller via bookie_exact
     return None
 
 
@@ -212,10 +212,10 @@ def consensus_price(web, identity):
 
 
 def price_for(pick_rec, web, identity):
-    """Best available price for a market: SportyBet ref odds, else consensus."""
+    """Best available price for a market: Bookie ref odds, else consensus."""
     p = ref_price(pick_rec.get("ref_odds"), identity)
     if p is not None:
-        return float(p), "sportybet"
+        return float(p), "bookie"
     p = consensus_price(web, identity)
     if p is not None:
         return float(p), "web_consensus"
@@ -368,18 +368,18 @@ def adjudicate(pick_rec, web):
     """Adjudicate one pick. Returns a dict with verdict, market, evidence.
 
     pick_rec: {n, eventId, home, away, pick_39b, quoted_odds,
-               sportybet_odds (or None), ref_odds}
+               bookie_odds (or None), ref_odds}
     web: one record from web_inputs.json.
     """
     pick = parse_pick(pick_rec["pick_39b"], pick_rec["home"], pick_rec["away"])
     trace = []
-    # Price verification (section 1b): SportyBet's own odds first, else the
+    # Price verification (section 1b): Bookie's own odds first, else the
     # quoted price web-checked. The verified price is the one judged.
-    verified = pick_rec.get("sportybet_odds")
+    verified = pick_rec.get("bookie_odds")
     price = float(verified) if verified is not None else float(pick_rec["quoted_odds"])
-    price_status = "sportybet_verified" if verified is not None else "web_checked"
+    price_status = "bookie_verified" if verified is not None else "web_checked"
     if verified is not None and abs(float(verified) - float(pick_rec["quoted_odds"])) >= 0.02:
-        trace.append("price_drift: quoted %s vs SportyBet %s"
+        trace.append("price_drift: quoted %s vs Bookie %s"
                      % (pick_rec["quoted_odds"], verified))
     base = {"n": pick_rec["n"], "eventId": pick_rec["eventId"],
             "home": pick_rec["home"], "away": pick_rec["away"],
@@ -540,7 +540,7 @@ def best_value_substitute(pick_rec, web, pick):
     """Best whitelisted candidate by (model_prob - implied_prob) margin.
 
     Only candidates with BOTH an independent model probability and a price
-    (SportyBet ref odds or web consensus) are considered. Returns
+    (Bookie ref odds or web consensus) are considered. Returns
     (identity, odds, model_pct, implied_pct) or None.
     """
     m = web.get("model") or {}

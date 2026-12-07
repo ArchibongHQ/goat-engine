@@ -6,7 +6,7 @@ met, and only by the steps below, in order.
 
 **Governing objective (approved by Peter 1 Dec 2026 ~19:39 WAT, Option 1,
 accuracy first):** G.O.A.T. exists to produce, every morning, the most
-accurate possible assessment of every SportyBet Nigeria fixture — and to
+accurate possible assessment of every Bookie Nigeria fixture — and to
 select, for each fixture, the market most likely to win at honest odds.
 Success is measured first by hit rate against claimed confidence
 (calibration), second by closing-line value, with expected value as a
@@ -21,7 +21,7 @@ prerequisite is unmet, the fit waits — the gate is a floor, not a deadline.
 
 **Non-negotiables:** no Under-direction selections ever (rule 17 —
 P(Under 2.5) stays model-internal only); codes only, never stake money,
-never place a bet; SportyBet Nigeria only as fixture source; SRL never;
+never place a bet; Bookie Nigeria only as fixture source; SRL never;
 40-leg ceiling per slip; no Kelly/staking anywhere in the fit or its
 evaluation.
 
@@ -57,7 +57,7 @@ promotion (A7) before any live use.
    selection-biased winners only. Verify the picked/unpicked counts
    before proceeding; a day with only picked rows is a data defect, not a
    training set.
-3. **Closing prices** are present per A5/E2 priority (SportyBet own close
+3. **Closing prices** are present per A5/E2 priority (Bookie own close
    → Pinnacle via OddsPapi history → Pinnacle live sampling → The Odds API
    fallback-only). The market benchmark is the **de-vigged** price; the
    de-vig method in force at fit time is the E5 method (OO-EPC now, FL-GLM

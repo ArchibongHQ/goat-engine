@@ -60,6 +60,8 @@ def no_bet_families():
         "goal_bounds": "No Goal Bounds market offered on this fixture.",
         "to_qualify": "No To Qualify market offered on this fixture.",
         "corners": "No corner markets offered on this fixture.",
+        "second_half_goals": "No second-half goals market offered on this fixture.",
+        "excluded_number_of_goals": "No Excluded Number of Goals market offered on this fixture.",
         "cards_shots_fouls_offsides": "No shots/fouls/offsides/cards markets offered on this fixture.",
     }
     return {k: {"best_line": None, "combined_score": 0.0,
@@ -106,7 +108,7 @@ def main():
             "outcome": None, "specifier": "", "odds": None, "confidence": None,
             "implied_prob": None, "raw_prob": None, "raw_edge": None,
             "value_edge": None, "edge_basis": None,
-            "rationale": ("SportyBet offers only Odd/Even and Win-to-Nil prop markets for this "
+            "rationale": ("Bookie offers only Odd/Even and Win-to-Nil prop markets for this "
                           "U20 cup fixture (9 markets; no 1X2, Double Chance, Draw No Bet, Handicap "
                           "or Over/Under) — no priceable market under the 16-family driver (data_void). "
                           "U20 Copa do Brasil FINAL, single match at Arena Barueri; Palmeiras 5-0 last 5 "

@@ -39,12 +39,12 @@ that were priced; it does not excuse a market that was never priced.
 
 | # | Rule | Source |
 |---|---|---|
-| R1 | SportyBet Nigeria is the only fixture source. Other sources enrich only and never add fixtures. Booking is done on Nigeria SportyBet. | Peter, 1 Dec |
+| R1 | Bookie Nigeria is the only fixture source. Other sources enrich only and never add fixtures. Booking is done on Nigeria Bookie. | Peter, 1 Dec |
 | R2 | SRL (simulated) fixtures are NEVER acquired, analysed or booked. | Peter, 1 Dec |
 | R3 | Rule 17: no Under markets. A would-be Under pick is pivoted to an Asian Handicap pick. | Plan §6 rule 13 / standing rules |
 | R4 | Supported-only slips. A slip books short rather than padding with unsupported legs. | Standing rules |
 | R5 | Flat 1-unit stakes. No Kelly, no confidence-weighted stakes until the 30-day fitted calibration exists. | Standing rules |
-| R6 | Slip ceiling: 40 legs per slip (SportyBet allows 50; the pipeline ceiling is 40, a maximum never a quota). | Standing rules |
+| R6 | Slip ceiling: 40 legs per slip (Bookie allows 50; the pipeline ceiling is 40, a maximum never a quota). | Standing rules |
 | R7 | No diversity cap. The loop must never optimise for market diversity. | Peter, market-concentration fix, 3 Dec |
 | R8 | No AGREE / MODIFY / REJECT labels. Plain selections or No bet with the reason. | Peter, 1 Dec |
 | R9 | Unavailable data is recorded as "Not publicly available", never invented. | Standing rules |

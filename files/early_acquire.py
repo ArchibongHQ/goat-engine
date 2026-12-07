@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Early-pass acquisition for 3 Dec 2026 (00:00-06:00 WAT kickoffs).
-Sweep SportyBet Nigeria S2 listing, filter to the early window, SRL guard,
+Sweep Bookie Nigeria S2 listing, filter to the early window, SRL guard,
 S4 odds per kept event, sportList validation. curl transport, retries <=5
 with growing backoff. Writes early_events.json, early_coverage.json,
 early_acquire.log into /home/hatch/workspace/daily-runs/2026-12-06/."""
@@ -149,7 +149,7 @@ for i, k in enumerate(kept, 1):
         flat.append({"id": m.get("id"), "name": m.get("name"), "desc": m.get("desc"),
                      "group": m.get("group"), "status": m.get("status"), "outcomes": outs})
     rec = dict(k)
-    rec["odds"] = {"retrieved_at": TS(), "source": "sportybet:event",
+    rec["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                    "market_count": len(flat), "markets": flat}
     events.append(rec)
     if i % 10 == 0 or i == len(kept):

@@ -84,7 +84,7 @@ def rebuild_odds(ev):
         return None, False
     flat = flatten(js["data"])
     return ({"retrieved_at": ts_from_mtime(raw_path),
-             "source": "sportybet:event",
+             "source": "bookie:event",
              "market_count": len(flat), "markets": flat,
              "market_names": [m["name"] for m in flat]},
             len(flat) == 0)

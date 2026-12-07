@@ -4,7 +4,7 @@
 # (files/, including the §3.1-rescued run-folder scripts). Result: the
 # pipeline is stdlib-only EXCEPT `requests`, which acquire.py,
 # enrich_v2.py, early_acquire_stats.py and early_enrich_v2.py import
-# unguarded (requests.Session for the SportyBet/gismo reads).
+# unguarded (requests.Session for the Bookie/gismo reads).
 # Pinned to the version installed on the live VM (2.31.0).
 #
 # NOT listed here (deliberate):

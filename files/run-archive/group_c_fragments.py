@@ -42,7 +42,7 @@ PICK_META_FRAG = {
       "cross-verified by Futbol24). Caveat: 1.15 short price, calibrated value edge -9.8 — a "
       "combined-score pick (55.87) in a near-tie with Over 1.5 (55.75) and 2H Over 0.5 (55.38); "
       "Home Team Total Over 0.5 scored higher (63.49) but its 1.56 odds exceed the 1.55 "
-      "eligibility cap. MSport 1X2 (5.10/3.96/1.66) agrees with SportyBet's away lean.")),
+      "eligibility cap. MSport 1X2 (5.10/3.96/1.66) agrees with Bookie's away lean.")),
  "sr:match:72665130": dict(market="Double Chance", specifier="",
     outcome="Draw or Away", edge_basis="EV",
     rationale=("Briobecca 11th (1.29ppg, form WWLWL) over Iwate 14th (1.07ppg, form DWDLL) "

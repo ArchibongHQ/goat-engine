@@ -20,7 +20,7 @@ G.O.A.T. — Saturday 5 Dec 2026 (LATE BOARD — delivered 19:07 WAT)
 
 Most of the day's fixtures have already kicked off, so only a few evening legs could still be booked. The codes below are for those legs only.
 
-Slip codes — SportyBet Nigeria (load via share code)
+Slip codes — Bookie Nigeria (load via share code)
 100 odds — Y1W4XM — 5/37 legs @1.68
 1000 odds — NTCF2Q — 6/40 legs @3.50
 Lottery ticket — Y1W4XM — 5/40 legs @1.68 (same legs as 100 odds)

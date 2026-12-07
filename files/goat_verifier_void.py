@@ -8,7 +8,7 @@ push, letter P). This module defines G.O.A.T.'s void rule from scratch:
   market is void only when a feed SAYS so: postponed, abandoned,
   cancelled, awarded, or the market's line withdrawn with a voided
   status — from either score source (gismo or BetExplorer) or from the
-  live SportyBet inventory. Absence of a score is NOT void; it is
+  live Bookie inventory. Absence of a score is NOT void; it is
   `unplayed` / `unsettled`, retried next run, never scored.
 - Void BEFORE analysis: the fixture is excluded from the analysis
   universe (like SRL — it is not analyzable), noted in the acquisition

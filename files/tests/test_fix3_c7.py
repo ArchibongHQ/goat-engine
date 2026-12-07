@@ -409,7 +409,7 @@ class TestFullBookCapture(unittest.TestCase):
                 "usable": True, "usable_why": "corroborated",
                 "seen_at": "2026-12-02T11:35:00Z",
                 "kickoff_utc": "2026-12-02T12:00:00Z", "minutes_to_ko": 25.0,
-                "source": "sportybet:close"}) + "\n")
+                "source": "bookie:close"}) + "\n")
         rows = co_mod.capture_due(
             self._due(), datetime(2026, 12, 2, 11, 40, tzinfo=timezone.utc),
             fetch=lambda eid: full_payload())

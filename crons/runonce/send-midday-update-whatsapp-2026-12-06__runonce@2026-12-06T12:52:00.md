@@ -19,7 +19,7 @@ Send the user today's G.O.A.T. midday update on WhatsApp. In your final reply, w
 
 G.O.A.T. midday update — Sun 6 Dec, ~12:50 WAT (corrected: the first version said "no drops" — that was the 12:40 gate; the 12:47 gate found one real drop)
 
-Morning booker died — the 10 morning slips have NO codes. The booker (started 11:23) died around 12:08–12:11 with 0 slips booked and no codes file. The board delivered this morning has no codes. I did not re-run it — re-booking is for you/the main agent to decide. Recommendation: re-run once the test load clears and the SportyBet 19411 storm eases.
+Morning booker died — the 10 morning slips have NO codes. The booker (started 11:23) died around 12:08–12:11 with 0 slips booked and no codes file. The board delivered this morning has no codes. I did not re-run it — re-booking is for you/the main agent to decide. Recommendation: re-run once the test load clears and the Bookie 19411 storm eases.
 
 Correction — the Overnight code note on the board is wrong. The board says the Overnight slip is "already booked (code KWTDBC)". KWTDBC is live but loads 6 selections that are NOT today's Overnight legs. The real Overnight legs are all inside the early-pass code NKE3Y8 (19 legs, total odds 3759.04). KWTDBC is a stale hardcoded note in the report builder — it needs fixing there.
 

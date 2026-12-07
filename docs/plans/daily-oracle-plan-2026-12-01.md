@@ -16,32 +16,32 @@ Replace the ORACLE board with a daily report built by me, every morning at **06:
 |---|---|---|
 | Health checks | 04:15 | Ping every source; abort-and-retry rules if a primary source is down. |
 | Fixture discovery | 04:20 | Pull the day's fixtures (FotMob API primary; ESPN + LiveScore cross-check). |
-| Market inventory + odds | 04:30–05:15 | Live browser on SportyBet Mexico reads every market per fixture; OddsPortal/BetExplorer for movement. |
+| Market inventory + odds | 04:30–05:15 | Live browser on Bookie Mexico reads every market per fixture; OddsPortal/BetExplorer for movement. |
 | Enrichment | 04:30–05:30 | Stats, xG, rates, weather, Elo, injuries, referee — in parallel batches. |
 | Analysis + slips | 05:30–05:50 | Verdicts, value gate, slip construction, booking codes via browser. |
 | Report build + delivery | 05:50–06:00 | HTML report built; delivered here at 06:00 with the codes in the message. |
 
 - **First live delivery:** the morning after approval (target 2 December 06:00 WAT), preceded by a **daytime dry run on 1 December** using that day's fixtures to prove the pipeline end to end (including booking codes — codes cost nothing to generate).
-- **Run starts today (1 Dec):** the fixture list for 1 Dec is already acquired from SportyBet (180 fixtures) and the dry run is underway the same day. The 06:00 WAT daily delivery begins 2 Dec.
-- **SportyBet-first rule (added 1 Dec):** SportyBet is the first and primary source of acquisition, before any fallback. Only fixtures available on SportyBet are analysed. Fallback sources enrich SportyBet fixtures; they never add fixtures of their own.
+- **Run starts today (1 Dec):** the fixture list for 1 Dec is already acquired from Bookie (180 fixtures) and the dry run is underway the same day. The 06:00 WAT daily delivery begins 2 Dec.
+- **Bookie-first rule (added 1 Dec):** Bookie is the first and primary source of acquisition, before any fallback. Only fixtures available on Bookie are analysed. Fallback sources enrich Bookie fixtures; they never add fixtures of their own.
 - **If the run overruns:** the report is still sent at 06:00 and any outstanding codes follow as soon as they are ready, before the first kickoffs (usually ~09:30 WAT). Proposed default — see Q9.
 - Daily outputs are archived under `out/YYYY-MM-DD/` (`fixtures.json`, `events.json`, `coverage.json`, `report.html`, `codes.txt`). A failed run never deletes a previous good run.
 
 ## 3. Pipeline (adapted from `daily-fixture-acquisition.md`, after probing it twice)
-**Re-probed 1 Dec ~01:00 WAT — the first probe was wrong on the key point. SportyBet's own API DOES work from this environment, and it is the primary source:**
+**Re-probed 1 Dec ~01:00 WAT — the first probe was wrong on the key point. Bookie's own API DOES work from this environment, and it is the primary source:**
 - **S2 listing sweep (`todayGames=false&timeline=24`) works:** 183 unique events returned, 180 kicking off 1 Dec 2026 (WAT). The `todayGames=true&timeline=1.4` variant (S1) returns an empty result — a boundary quirk, not a block — so S2 is the primary sweep, with a second S2 sweep at midday to catch late additions. The S3 three-day sweep (`timeline=3`) returns only 1 event and is not trusted; it is not used.
 - **S4 event endpoint works with a real eventId:** 181 KB of odds/market data for a real match (tested on `sr:match:74695564`). Market inventory comes from S4, per event.
 - **Sportradar gismo (S5) works with a real match number:** `match_info` returned a full record (season id, team ids, `uid` values). The full gismo query list in the guide is usable, with the guide's `uid` vs `_id` rules.
-- **Mexico catalogue is a subset of Nigeria's (verified by live browser check 1 Dec 01:05 WAT):** the Mexico site's Daily view defaults to a popularity sort showing only popular fixtures — the full catalogue appears when the sort is switched to kickoff time, and "Futuras" is season outrights only. Kenya and Ethiopia leagues are **not offered on SportyBet Mexico at all** (searches return nothing; neither country is in the league filter). Jamaica and Romania Cup are offered.
-- **Booking source changed 1 Dec (Peter's decision): acquire, analyse and book from Nigeria SportyBet, not Mexico.** Verified 1 Dec 01:13 WAT: the live browser opens sportybet.com and lands on the Nigeria site (/ng/, header "Nigeria" with flag, GMT+01:00, +234 login field, footer "SportyBet Nigeria", NLRC licence); Football and the Today Games page load, showing 1 Dec fixtures (Coventry v Ipswich 21:00 at Nigeria odds 2.44 / 3.59 / 3.03 — different from Mexico's 2.42 / 3.42 / 2.90, so Nigeria odds are used throughout). Booking codes are therefore generated on Nigeria itself, and the Mexico subset problem disappears for booking.
+- **Mexico catalogue is a subset of Nigeria's (verified by live browser check 1 Dec 01:05 WAT):** the Mexico site's Daily view defaults to a popularity sort showing only popular fixtures — the full catalogue appears when the sort is switched to kickoff time, and "Futuras" is season outrights only. Kenya and Ethiopia leagues are **not offered on Bookie Mexico at all** (searches return nothing; neither country is in the league filter). Jamaica and Romania Cup are offered.
+- **Booking source changed 1 Dec (Peter's decision): acquire, analyse and book from Nigeria Bookie, not Mexico.** Verified 1 Dec 01:13 WAT: the live browser opens sportybet.com and lands on the Nigeria site (/ng/, header "Nigeria" with flag, GMT+01:00, +234 login field, footer "Bookie Nigeria", NLRC licence); Football and the Today Games page load, showing 1 Dec fixtures (Coventry v Ipswich 21:00 at Nigeria odds 2.44 / 3.59 / 3.03 — different from Mexico's 2.42 / 3.42 / 2.90, so Nigeria odds are used throughout). Booking codes are therefore generated on Nigeria itself, and the Mexico subset problem disappears for booking.
 - **Other probe results (1 Dec ~01:00):** FotMob matches API works (65 KB of fixtures for 20261201); ESPN scoreboard API works; **LiveScore API is dead (HTTP 410)** — dropped; **ClubElo is unreachable (connection fails)** — beyondELO becomes the Elo primary; football-data.co.uk CSVs work (58 KB); Open-Meteo forecast + elevation work; BetExplorer page loads; Sky, FootyMetrics, OddAlerts, APWin all load (after redirects); **Sofascore, SoccerStats, FootyStats, worldfootball and FBref are bot-walled on plain requests (403/captcha)** — browser-only; **Understat's `getLeagueData` path returns HTML, not JSON** — needs verification in the build phase, not assumed.
 
 ## 4. Sources — researched 1 Dec 2026 (free, public; keys only where noted)
 | Data family | Primary (free) | Fallback / cross-check | Status |
 |---|---|---|---|
-| **Fixtures — SportyBet is FIRST and PRIMARY** | **SportyBet Nigeria API: S2 listing sweep (`todayGames=false&timeline=24`), paginated to empty page — probed working 1 Dec, 183 events, 180 on 1 Dec WAT. Only fixtures on SportyBet are analysed.** | S1 `todayGames=true` sweep as a supplementary check (returns empty at 01:00 WAT — boundary quirk, re-checked at midday). FotMob / ESPN are cross-checks for identity only — they never add fixtures. | Working |
-| **Odds + market inventory** | **SportyBet S4 event endpoint per eventId — probed working with a real event (181 KB). This is the authoritative market list.** | OddsPortal, BetExplorer (movement, opening/closing) | Working |
-| **Stats (tables, form, H2H, goals, over/under)** | **Sportradar gismo (S5) via SportyBet — probed working (`match_info` returns full record).** Follow the guide's `uid` vs `_id` rules exactly. | FotMob, Flashscore / Soccerway (web) | Working |
+| **Fixtures — Bookie is FIRST and PRIMARY** | **Bookie Nigeria API: S2 listing sweep (`todayGames=false&timeline=24`), paginated to empty page — probed working 1 Dec, 183 events, 180 on 1 Dec WAT. Only fixtures on Bookie are analysed.** | S1 `todayGames=true` sweep as a supplementary check (returns empty at 01:00 WAT — boundary quirk, re-checked at midday). FotMob / ESPN are cross-checks for identity only — they never add fixtures. | Working |
+| **Odds + market inventory** | **Bookie S4 event endpoint per eventId — probed working with a real event (181 KB). This is the authoritative market list.** | OddsPortal, BetExplorer (movement, opening/closing) | Working |
+| **Stats (tables, form, H2H, goals, over/under)** | **Sportradar gismo (S5) via Bookie — probed working (`match_info` returns full record).** Follow the guide's `uid` vs `_id` rules exactly. | FotMob, Flashscore / Soccerway (web) | Working |
 | Fixtures (cross-check only) | FotMob unofficial API (500+ leagues, no key) | ESPN site API | Well covered — cross-check only |
 | Tables, PPG, last-5 form, home/away splits | FotMob leagues endpoint | Flashscore / Soccerway / worldfootball.net / FootyStats web | Well covered |
 | Head-to-head | FotMob matchDetails | Flashscore / Soccerway / BetExplorer (always 2 sources — 30 Nov audit found corrupted H2H) | Well covered |
@@ -56,19 +56,19 @@ Replace the ORACLE board with a daily report built by me, every morning at **06:
 | Formations, possession, passing | FotMob / Sofascore match centres | WhoScored (top ~15 leagues), PitchAPI where covered | Partial — deep tactical data only top leagues |
 | Weather + altitude | Open-Meteo (free, no key, 10,000 calls/day: forecast + elevation + geocoding) | — | Well covered |
 | Team strength (Elo) | ClubElo (free CSV — 502 errors reported late 2026, health-check each run) | beyondELO (free key) | Well covered, with fallback |
-| Odds + movement + market inventory | **SportyBet Mexico via live browser (authoritative for market existence)** | OddsPortal, BetExplorer (movement, opening/closing) | Well covered |
+| Odds + movement + market inventory | **Bookie Mexico via live browser (authoritative for market existence)** | OddsPortal, BetExplorer (movement, opening/closing) | Well covered |
 | Historical results + closing odds | football-data.co.uk CSVs | OddsPortal | Well covered — caveat: Pinnacle columns unreliable since Jul 2025 and absent from 2026/27 files; private-use terms, no bots |
 
 **Honest gaps (recorded as "Not publicly available" per fixture, never invented):** PPDA, field tilt, progressive passes/carries, set-piece xG, xGChain (only where PitchAPI covers the league); injuries/suspensions in lower leagues; referee appointments outside the Premier League; pitch dimensions (no public database). **FBref is no longer an xG source** — Stats Perform ended its Opta feed on 20 Jan 2026; any guide listing it for xG is out of date. **The Odds API free tier (500 credits/month) is too small for a daily ~100-fixture job — not used.** API-Football free (100/day) is used only as an injuries top-up.
 
 ## 4b. Odds comparison stack (probed 1 Dec ~01:20 WAT)
-SportyBet Nigeria odds are compared against these, per fixture:
-1. **Primary — SportyBet sister countries (KE/GH/ZM) via the same S4 endpoint.** Free, no key, bulk, same fixtures and markets. Detects margin differences and confirms market existence. Limitation: prices are near-identical (same feed), so this cannot validate value against the wider market. Probed: Coventry 2.45/3.60/3.00 on Kenya vs 2.44/3.59/3.03 on Nigeria.
+Bookie Nigeria odds are compared against these, per fixture:
+1. **Primary — Bookie sister countries (KE/GH/ZM) via the same S4 endpoint.** Free, no key, bulk, same fixtures and markets. Detects margin differences and confirms market existence. Limitation: prices are near-identical (same feed), so this cannot validate value against the wider market. Probed: Coventry 2.45/3.60/3.00 on Kenya vs 2.44/3.59/3.03 on Nigeria.
 2. **Primary comparison — OddsPortal via browser read.** Best opening/current/closing odds and movement charts across hundreds of books and all leagues. Sampled only (top ~20 fixtures by confidence plus any fixture whose price disagrees widely with the model) — one match page per fixture, so it cannot cover all 180 in the morning window.
 3. **Fallback — OddsPapi (free key, 250 requests/month).** One call per fixture returns 300+ books including Pinnacle, Betfair Exchange, 1xBet and bet365, with history. Used for the day's Strongest 5 / Top 10 singles only (~8 fixtures/day). **Needs a free signup key from Peter.**
 4. **Fallback — The Odds API (free key, 500 credits/month) and TheRundown (free key, 20,000 points/day).** Top leagues only; spot-checks on EPL/top-5 fixtures.
-5. **Spot-check consensus — Legalbet.uk / Betwatch.io / TheOddsGap via search.** Zero setup; used when a single fixture's price looks anomalous. Probed: Coventry market average 2.25/3.60/3.05 (margin ~5.0%) vs SportyBet NG 2.44/3.59/3.03 (margin ~1.8%) — SportyBet was notably generous on Coventry, a real, checkable disagreement.
-- **Not used:** Betfair/Pinnacle direct (account-gated), 1xBet (geo-blocked here), The Odds API / OddsPapi / API-Football free tiers alone (quotas cover 8–90 fixtures a day against a 180-fixture slate). For lower-league fixtures (Jamaica, Kenya, Ethiopia, Bangladesh, Saudi U21, Brazil state cups) no independent comparison source exists — the honest record is "SportyBet cross-country only — no independent market found" (probed: no source returned Arnett Gardens odds).
+5. **Spot-check consensus — Legalbet.uk / Betwatch.io / TheOddsGap via search.** Zero setup; used when a single fixture's price looks anomalous. Probed: Coventry market average 2.25/3.60/3.05 (margin ~5.0%) vs Bookie NG 2.44/3.59/3.03 (margin ~1.8%) — Bookie was notably generous on Coventry, a real, checkable disagreement.
+- **Not used:** Betfair/Pinnacle direct (account-gated), 1xBet (geo-blocked here), The Odds API / OddsPapi / API-Football free tiers alone (quotas cover 8–90 fixtures a day against a 180-fixture slate). For lower-league fixtures (Jamaica, Kenya, Ethiopia, Bangladesh, Saudi U21, Brazil state cups) no independent comparison source exists — the honest record is "Bookie cross-country only — no independent market found" (probed: no source returned Arnett Gardens odds).
 
 ## 5. Yesterday's recommendations — applied in the new engine
 Every fix from the 30 Nov audit (20 issues) and post-mortem (10 changes) is built into the pipeline, not bolted on:
@@ -113,7 +113,7 @@ Yesterday's categories had three defects: Top 20 and the "1000 odds" slip shared
 18. **Evening kickoffs** — 14:00 WAT onwards
 - **Retired:** "100 odds" and "1000 odds" as named targets — replaced by one **High-odds acca** built to the nearest achievable total and labelled with its real combined odds (no invented target).
 - **Retired:** "Ladder Either team win a half" as a separate category — folded into Halves (it duplicated it).
-- Every code is generated on SportyBet Mexico via the live browser and verified to load; codes also work on SportyBet Nigeria (confirmed 30 Nov). No money is ever staked.
+- Every code is generated on Bookie Mexico via the live browser and verified to load; codes also work on Bookie Nigeria (confirmed 30 Nov). No money is ever staked.
 
 ## 8. HTML report design (improved over ORACLE's)
 - **Header:** date, fixture count, coverage summary (how many fixtures fully enriched, how many with gaps), and yesterday's post-mortem strip (hit rate, ROI, calibration).
@@ -136,7 +136,7 @@ Yesterday's categories had three defects: Top 20 and the "1000 odds" slip shared
 | Risk | Mitigation |
 |---|---|
 | Unofficial APIs change or block (FotMob, ESPN, gismo) | Health checks at 04:15; two independent sources per fact; fallback chain per family (§4); never invent a value. |
-| SportyBet Mexico geo-block / browser failure at 04:30 | Retry once on the second cloud environment; if both fail, deliver the report at 06:00 with analysis and re-attempt codes before first kickoffs; never fake a code. |
+| Bookie Mexico geo-block / browser failure at 04:30 | Retry once on the second cloud environment; if both fail, deliver the report at 06:00 with analysis and re-attempt codes before first kickoffs; never fake a code. |
 | Fixture volume (~100–120) exceeds the morning window | Parallel research batches; season-level queries cached once per league; report at 06:00 even if a few late fixtures are marked "pending enrichment". |
 | Lower-league data gaps | Record "Not publicly available" with the reason; lower the confidence instead of inventing data (as on 30 Nov). |
 | Odds move between 05:30 and kickoff | Re-scrape at the midday pass (if approved); legs that moved past the gate are flagged in the midday update. |
@@ -145,7 +145,7 @@ Yesterday's categories had three defects: Top 20 and the "1000 odds" slip shared
 ## 11. Questions needing your answers
 - **Q1 — Scope:** same breadth as ORACLE (~100–120 fixtures a day including lower tiers, U21, women's) or a defined league list? *Recommended: same breadth, identity verified per fixture.*
 - **Q2 — Kickoff window:** fixtures kicking off 00:00–23:59 WAT on the day? *Recommended: yes.*
-- **Q3 — Codes:** generate booking codes only, never stake money, via SportyBet Mexico browser (codes work on Nigeria)? *Recommended: yes.*
+- **Q3 — Codes:** generate booking codes only, never stake money, via Bookie Mexico browser (codes work on Nigeria)? *Recommended: yes.*
 - **Q4 — Slip categories:** approve the 18-category list in §7 (with "100 odds"/"1000 odds" retired and "Either team win a half" folded into Halves)? *Recommended: yes.*
 - **Q5 — First run:** daytime dry run on 1 Dec, first live delivery 2 Dec 06:00 WAT? *Recommended: yes.*
 - **Q6 — Keys:** set up the free PitchAPI key (and API-Football as injuries top-up), or run keyless first? *Recommended: keyless first; add PitchAPI only if its league list covers our leagues.*

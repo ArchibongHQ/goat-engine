@@ -54,7 +54,7 @@ STAGING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def make_event(event_id, home, away, league, markets):
     """markets: list of dicts {id, name, specifier, outcomes:{outcome: odds}}.
 
-    Shape mirrors the real SportyBet sweep packet: markets live under
+    Shape mirrors the real Bookie sweep packet: markets live under
     event["odds"]["markets"]."""
     return {"eventId": event_id, "home": home, "away": away, "league": league,
             "odds": {"markets": markets},

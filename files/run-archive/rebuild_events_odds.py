@@ -14,7 +14,7 @@ It mirrors acquire.py Stage 1 (lines 236-275) EXACTLY for the flattening:
     a `data` dict (the same verified-good test repair_s4.py uses).
   - flattening: for each market in data.markets, outcomes {desc: float(odds)
     or None}; flat entry {id, name, desc, group, status, outcomes}.
-  - odds block: {retrieved_at, source "sportybet:event", market_count,
+  - odds block: {retrieved_at, source "bookie:event", market_count,
     markets, market_names} -- retrieved_at is the cache file's mtime in
     TS() format (UTC ISO, Z suffix), i.e. when the good response was
     actually fetched. No `error` key on a rebuilt block.
@@ -107,7 +107,7 @@ def main():
             continue
         flat = flatten(js["data"])
         ev["odds"] = {"retrieved_at": ts_from_mtime(raw_path),
-                      "source": "sportybet:event",
+                      "source": "bookie:event",
                       "market_count": len(flat), "markets": flat,
                       "market_names": [m["name"] for m in flat]}
         rebuilt.append(ev["eventId"])

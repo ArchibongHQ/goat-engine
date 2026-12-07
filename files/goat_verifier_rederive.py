@@ -98,7 +98,7 @@ def parse_line(text):
 # only in the outcome names ("Over 3.5") or the entry desc ("Asian
 # Handicap -2", "Both Halves Under 1.5"). find_market() required exact
 # specifier equality, so every lined leg looked absent from the live
-# inventory and D7/S4 fired on 35/40 slice-1 legs. (The live SportyBet
+# inventory and D7/S4 fired on 35/40 slice-1 legs. (The live Bookie
 # API does carry the specifier — the 2 Dec booking bound total=/hcp=
 # legs — so the capture shape, not the site, is what drops it.)
 #
@@ -180,7 +180,7 @@ def entry_specifier_line(market, outcome=None):
     """(kind, line) for one inventory entry, or (None, None).
 
     Sources, in order: the entry's own specifier field when present
-    (the live SportyBet API shape — "total=3.5" / "hcp=-2" / "2.5");
+    (the live Bookie API shape — "total=3.5" / "hcp=-2" / "2.5");
     the entry's OWN outcome keys (a per-line entry's outcomes all
     carry the same line: "Over 3.5"/"Under 3.5" -> 3.5 — the line is
     read off the entry, never off the verdict's outcome string, so a
@@ -459,6 +459,96 @@ def _goal_bounds_range_keys(outcome):
     return (oc,)
 
 
+def _book_partition_keys(outcomes):
+    """The exact-total partition a Goal Bounds-style market offers,
+    as a tuple of keys in ascending order (match totals:
+    ("0","1","2","3","4","5+"); team totals: ("0","1","2","3+")),
+    or None when no complete partition is offered.
+
+    Independent re-implementation (D20) of the analysis path's
+    partition rule (Fix 1): exact singles contiguous from "0" plus
+    exactly one open tail ("N+") whose lower bound is one past the
+    largest single. A test pins agreement with the analysis helper
+    on real markets."""
+    if not isinstance(outcomes, dict):
+        return None
+    singles = []
+    tails = []
+    for key in outcomes:
+        k = str(key).strip()
+        if k.isdigit():
+            singles.append(int(k))
+        elif k.endswith("+") and "-" not in k and k[:-1].isdigit():
+            tails.append((int(k[:-1]), k))
+    if not singles:
+        return None
+    singles = sorted(set(singles))
+    if singles[0] != 0 or singles != list(range(singles[-1] + 1)):
+        return None
+    # The tail is the bare "N+" with N exactly one past the largest
+    # single; any OTHER bare "N+" outcome is a range outcome, not a
+    # partition key (same rule as the analysis path).
+    tail_key = None
+    for tail_lo, key in tails:
+        if tail_lo == singles[-1] + 1:
+            tail_key = key
+    if tail_key is None:
+        return None
+    return tuple(str(x) for x in singles) + (tail_key,)
+
+
+def _book_range_keys(outcome, partition_keys):
+    """Exact-total keys of `partition_keys` fully covered by a Goal
+    Bounds range outcome, or None when the range cannot be resolved
+    exactly off that partition (a range cutting through the open
+    tail, e.g. "1-3" against ("0","1","2","3+")). Independent
+    re-implementation (D20) of the analysis path's rule; on the match
+    partition it agrees exactly with _goal_bounds_range_keys (pinned
+    by test). The "+" reading here is OPEN-ended ("1-3+" = [1, inf)),
+    matching the engine and the book's own prices (team "1-3+" @1.18
+    is P(>=1), not P(1..3)) — NOT the closed reading _parse_goal_bounds
+    gives, which the old Poisson branch used."""
+    oc = str(outcome).strip()
+    if oc.endswith("+") and "-" not in oc:
+        if not oc[:-1].isdigit():
+            return None
+        lo, hi = int(oc[:-1]), None
+    elif "-" in oc:
+        a, b = oc.split("-", 1)
+        if not a.isdigit():
+            return None
+        lo = int(a)
+        if b.endswith("+"):
+            if not b[:-1].isdigit():
+                return None
+            hi = None
+        else:
+            if not b.isdigit():
+                return None
+            hi = int(b)
+    elif oc.isdigit():
+        lo = hi = int(oc)
+    else:
+        return None
+    covered = []
+    for k in partition_keys:
+        k = str(k).strip()
+        if k.endswith("+") and "-" not in k and k[:-1].isdigit():
+            klo, khi = int(k[:-1]), None
+        elif k.isdigit():
+            klo = khi = int(k)
+        else:
+            return None
+        if klo >= lo and (hi is None or (khi is not None and khi <= hi)):
+            covered.append(k)
+            continue
+        if (hi is None or klo <= hi) and (khi is None or khi >= lo):
+            return None
+    if not covered:
+        return None
+    return tuple(covered)
+
+
 def _margin_removed_implied_for_market(market, outcome):
     """Margin-removed implied probability (fraction) of one outcome in
     a live market entry. Independent re-implementation (D20) — same
@@ -476,6 +566,12 @@ def _margin_removed_implied_for_market(market, outcome):
     aborting the leg. Returns None when it cannot be derived. A test
     pins that this agrees with goat_scoring.
     margin_removed_implied_for_market on sample markets.
+
+    FIX 1 (6 Dec 2026): the Goal Bounds partition is read off the
+    market itself (_book_partition_keys) instead of the hardcoded
+    6-key match partition, so team markets ("Goal Bounds - Home" /
+    "- Away", partition 0,1,2,3+) de-vig over their own partition
+    instead of returning None.
     """
     if not isinstance(market, dict):
         return None
@@ -493,12 +589,20 @@ def _margin_removed_implied_for_market(market, outcome):
         return None
     name = str(market.get("name") or "")
     if name.startswith("Goal Bounds"):
-        exact_keys = ("0", "1", "2", "3", "4", "5+")
-        if not all(k in outcomes for k in exact_keys):
+        part = _book_partition_keys(outcomes)
+        if part is None:
             return None
-        inv = sum(1.0 / float(outcomes[k]) for k in exact_keys)
-        exact = {k: (1.0 / float(outcomes[k])) / inv for k in exact_keys}
-        return sum(exact[k] for k in _goal_bounds_range_keys(outcome))
+        try:
+            inv = sum(1.0 / float(outcomes[k]) for k in part)
+        except (TypeError, ValueError):
+            return None
+        if any(float(outcomes[k]) <= 1.0 for k in part):
+            return None
+        exact = {k: (1.0 / float(outcomes[k])) / inv for k in part}
+        keys = _book_range_keys(outcome, part)
+        if keys is None:
+            return None
+        return sum(exact[k] for k in keys)
     keys = list(outcomes.keys())
     if "Excluded" in name:
         # Overlapping outcomes: fair probs sum to K-1, not 1.
@@ -981,53 +1085,43 @@ def rederive_probability(family, market, outcome, specifier, event, record,
         return 1.0 - p_both, desc
 
     if family == "goal_bounds":
-        totals = total_lambdas(record, league_means)
-        if totals is None:
-            return None, "no cached goals data (halves absent, xG absent)"
-        lam_home, lam_away, source, n = totals
-        # NE5 (Goal Verifier): the book's Goal Bounds outcomes include
-        # exact totals ("0", "3"), closed ranges ("1-3"), top-rung
-        # ranges with a trailing "+" ("1-3+", "2-5+") and open tails
-        # ("3+", "5+"). The old regex only accepted "N-M", so every
-        # "+" outcome (3 legs on the 2 Dec board) and every exact total
-        # was unparseable. The "+" marks the ladder's top rung, not an
-        # open bound: outcomes in one market are mutually exclusive, so
-        # "1-3+" cannot mean [1, inf) — it would overlap "3+". "N-M+"
-        # is the closed range [N, M]; "N+" is [N, inf).
-        # Lambda selection (NE5): team Goal Bounds use the team's
-        # lambda and half Goal Bounds the half's total lambda — the old
-        # code used the match total for every variant, which mis-prices
-        # every team Goal Bounds pick.
-        parsed = _parse_goal_bounds(str(outcome))
-        if parsed is None:
-            return None, "cannot parse the Goal Bounds range %r" % outcome
-        lo, hi = parsed
-        low_market = (market or "").lower()
-        if "1st half" in low_market:
-            halves = half_lambdas(record, league_means)
-            if halves is None:
-                return None, "no cached half-level data (gismo halves absent)"
-            lambdas, n = halves
-            lam = lambdas["h1"][0] + lambdas["h1"][1]
-            who = "1st-half total"
-        elif "2nd half" in low_market:
-            halves = half_lambdas(record, league_means)
-            if halves is None:
-                return None, "no cached half-level data (gismo halves absent)"
-            lambdas, n = halves
-            lam = lambdas["h2"][0] + lambdas["h2"][1]
-            who = "2nd-half total"
-        elif "home" in low_market:
-            lam, who = lam_home, "home"
-        elif "away" in low_market:
-            lam, who = lam_away, "away"
-        else:
-            lam, who = lam_home + lam_away, "match"
-        if hi is None:
-            val = 1.0 - sum(poisson_pmf(k, lam) for k in range(lo))
-        else:
-            val = sum(poisson_pmf(k, lam) for k in range(lo, hi + 1))
-        return val, "%s %s lambda=%.2f (n=%d), range=%s" % (source, who, lam, n, outcome)
+        # FIX 1 (6 Dec 2026, family-dominance bug): the re-derived
+        # probability is the BOOK's de-vigged exact-total probability
+        # for the range, read off the live inventory — the same number
+        # the engine now records as raw_prob — NOT the thin-tailed
+        # Poisson lambda sum (removed). Poisson overstates P(1-3) by
+        # ~4pts, so a Poisson re-derivation would flag every Goal
+        # Bounds leg as a D4 disagreement after the engine fix. No
+        # live inventory, no such market, or no complete partition ->
+        # abstain (None), never Poisson: the re-derivation cannot be
+        # made without the book's own distribution.
+        # Range semantics: "+" is OPEN-ended ("1-3+" = [1, inf)),
+        # via _margin_removed_implied_for_market / _book_range_keys —
+        # the engine's reading, confirmed by the book's own prices
+        # (team "1-3+" @1.18 is P(>=1) ~80%, not P(1..3) ~69%).
+        # The NE5 closed reading ("N-M+" = [N, M]) assumed the
+        # market's outcomes are mutually exclusive; they are not —
+        # Goal Bounds ranges overlap by design (a total of 2 wins
+        # "2", "0-2", "1-2", "2-3", "1-3", ...), which is exactly
+        # why the de-vig goes over the exact-total partition. The
+        # closed reading survives only in _parse_goal_bounds and its
+        # unit test; it is no longer used on this path. (For match
+        # "N-5+" ranges the two readings coincide, since the top exact
+        # key "5+" is itself the [5, inf) bucket.)
+        if event is None:
+            return None, "no live inventory — Goal Bounds is priced off the book's exact-total partition"
+        live = None
+        for m in ((event or {}).get("odds") or {}).get("markets") or []:
+            if isinstance(m, dict) and (m.get("name") or "") == (market or ""):
+                live = m
+                break
+        if live is None:
+            return None, "no %r market in the live inventory" % (market,)
+        val = _margin_removed_implied_for_market(live, outcome)
+        if val is None:
+            return None, ("Goal Bounds range %r cannot be resolved off "
+                           "the live exact-total partition" % (outcome,))
+        return val, "book exact-total partition (%s %s)" % (market, outcome)
 
     if family == "result_and_totals":
         totals = total_lambdas(record, league_means)

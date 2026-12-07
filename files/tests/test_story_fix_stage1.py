@@ -296,7 +296,7 @@ class TestRestoredFamilies(unittest.TestCase):
         self.assertEqual(leg["odds"], 1.80)
         self.assertEqual(ss.book_odds_for_leg(event, leg), 1.80)
         # FIX (review F5, 5 Dec 2026): the story's "BTTS" maps to the
-        # engine's "GG/NG" (SportyBet's market name), so the story pick
+        # engine's "GG/NG" (Bookie's market name), so the story pick
         # can match the engine's GG/NG candidate.
         self.assertEqual(ss.engine_market_for_leg(leg), "GG/NG")
         self.assertEqual(ss.outcome_for_leg(leg), "Yes")

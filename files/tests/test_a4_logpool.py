@@ -61,7 +61,7 @@ class TestLogpoolGate(unittest.TestCase):
         # Pooling toward flat can only worsen log-loss: w must be 0.
         rows = _rows(400, lambda i: (1 / 3, 1 / 3, 1 / 3),
                      lambda i: (0.6, 0.2, 0.2), _outcome_60_20_20)
-        result = gate_for_rows(rows, market_source="sportybet-ng proportional")
+        result = gate_for_rows(rows, market_source="bookie-ng proportional")
         self.assertFalse(result["accept"])
         self.assertEqual(result["w"], 0.0)
         self.assertIn("w = 0.000", result["reason"])
@@ -73,7 +73,7 @@ class TestLogpoolGate(unittest.TestCase):
         # on the improvement must exclude zero at n=400.
         rows = _rows(400, lambda i: (0.75, 0.125, 0.125),
                      lambda i: (0.45, 0.275, 0.275), _outcome_70_15_15)
-        result = gate_for_rows(rows, market_source="sportybet-ng proportional")
+        result = gate_for_rows(rows, market_source="bookie-ng proportional")
         self.assertTrue(result["accept"], result)
         self.assertGreater(result["w"], 0.0)
         self.assertGreater(result["ci_lower"], 0.0)
@@ -107,7 +107,7 @@ class TestLogpoolGate(unittest.TestCase):
                 market_acc += 1
         self.assertEqual(model_acc, market_acc)  # looks just as good
         self.assertGreaterEqual(model_acc / 400, 0.6)
-        result = gate_for_rows(rows, market_source="sportybet-ng proportional")
+        result = gate_for_rows(rows, market_source="bookie-ng proportional")
         self.assertFalse(result["accept"], result)
         self.assertEqual(result["w"], 0.0)
         self.assertIn("w = 0.000", result["reason"])
@@ -115,7 +115,7 @@ class TestLogpoolGate(unittest.TestCase):
     def test_fails_below_minn_even_with_informative_model(self):
         rows = _rows(263, lambda i: (0.75, 0.125, 0.125),
                      lambda i: (0.45, 0.275, 0.275), _outcome_70_15_15)
-        result = gate_for_rows(rows, market_source="sportybet-ng proportional")
+        result = gate_for_rows(rows, market_source="bookie-ng proportional")
         self.assertFalse(result["accept"])
         self.assertIn("INSUFFICIENT_SAMPLES", result["reason"])
         self.assertEqual(result["n"], 263)
@@ -142,8 +142,8 @@ class TestLogpoolGate(unittest.TestCase):
     def test_fit_is_deterministic(self):
         rows = _rows(400, lambda i: (0.75, 0.125, 0.125),
                      lambda i: (0.45, 0.275, 0.275), _outcome_70_15_15)
-        a = gate_for_rows(rows, market_source="sportybet-ng proportional")
-        b = gate_for_rows(rows, market_source="sportybet-ng proportional")
+        a = gate_for_rows(rows, market_source="bookie-ng proportional")
+        b = gate_for_rows(rows, market_source="bookie-ng proportional")
         self.assertEqual(a, b)
 
     def test_review_block_reports_slope_and_sharpness_separately(self):
@@ -156,7 +156,7 @@ class TestLogpoolGate(unittest.TestCase):
                      lambda i: (0.8, 0.1, 0.1) if i % 2 else (0.6, 0.2, 0.2),
                      lambda i: (0.5, 0.25, 0.25) if i % 2 else (0.4, 0.3, 0.3),
                      _outcome_70_15_15)
-        result = gate_for_rows(rows, market_source="sportybet-ng proportional")
+        result = gate_for_rows(rows, market_source="bookie-ng proportional")
         rb = result["review_block"]
         self.assertEqual(rb["rows_scored"], 400)
         self.assertEqual(rb["rows_skipped"], 0)
@@ -170,7 +170,7 @@ class TestLogpoolGate(unittest.TestCase):
         rows = _rows(400, lambda i: (0.75, 0.125, 0.125),
                      lambda i: (0.45, 0.275, 0.275), _outcome_70_15_15)
         result = gate_for_rows(rows, family="corners",
-                               market_source="sportybet-ng proportional")
+                               market_source="bookie-ng proportional")
         self.assertEqual(result["family"], "corners")
 
     def test_rows_missing_market_triple_are_skipped_not_scored(self):
@@ -178,7 +178,7 @@ class TestLogpoolGate(unittest.TestCase):
                      lambda i: (0.45, 0.275, 0.275), _outcome_70_15_15)
         for r in rows[:50]:
             del r["market_probabilities"]
-        result = gate_for_rows(rows, market_source="sportybet-ng proportional")
+        result = gate_for_rows(rows, market_source="bookie-ng proportional")
         self.assertEqual(result["review_block"]["rows_skipped"], 50)
         self.assertEqual(result["n"], 350)
 

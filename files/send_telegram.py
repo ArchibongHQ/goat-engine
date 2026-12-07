@@ -17,7 +17,7 @@ Commands:
 The chat id comes from --chat-id, from hidden_files/telegram.json,
 or from TELEGRAM_CHAT_ID in the .env — in that order. It is never invented.
 
-Transport is curl, the same style as the SportyBet scripts (E2/E3),
+Transport is curl, the same style as the Bookie scripts (E2/E3),
 because urllib truncates responses on this egress path and curl handles
 the multipart upload for sendDocument. Text is sent with NO parse mode,
 so no markup escaping can fail a send. A 429 waits the returned
@@ -76,7 +76,7 @@ def build_url(method, token_override=None):
 
 
 def curl_call(args, timeout):
-    """Run curl the way the SportyBet scripts do. Returns (rc, stdout)."""
+    """Run curl the way the Bookie scripts do. Returns (rc, stdout)."""
     try:
         out = subprocess.run(
             ["curl", "-s", "-m", str(timeout)] + args,

@@ -44,7 +44,7 @@ python3 <pipeline-dir>/build_consensus.py --run-dir <run-dir> --date <date>
 ```
 
 Generalised from NE3's `build_consensus_2dec.py`. Builds
-`consensus_<date>.json` from the run's own SportyBet NG 1X2
+`consensus_<date>.json` from the run's own Bookie NG 1X2
 (`events.json`, market id `"1"`) + MSport 1X2
 (`msport_comparison.json`, `msport_1x2`): proportional de-vig per book,
 median fair probs (mean of 2), `min_books` 2. On 2 Dec: 168 fixtures
@@ -52,7 +52,7 @@ built, 16 skipped (< 2 books — including 4 of the 5 `11111111`
 phantoms). **If consensus cannot be built, S6 stays disabled-safe
 (never a block) and the fact is logged**; the Goal Verifier still runs
 clauses (A)/(B) without it. Honest limits (NE3): 2 books only;
-SportyBet's own price is in the consensus, which halves detectable
+Bookie's own price is in the consensus, which halves detectable
 edges; sister countries excluded.
 
 ### Slip-build — `build_report.py --slips-only` (new step, between §1b and §1c)

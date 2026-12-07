@@ -18,8 +18,8 @@ value; expected value is a ranking input, never a filter.
 ## What this is not
 
 - Not a web app, not a hosted service. No server, no login, no accounts.
-- No money is ever staked. Booking = SportyBet share-code generation only.
-- SportyBet Nigeria is the only fixture source; other sources enrich only.
+- No money is ever staked. Booking = Bookie share-code generation only.
+- Bookie Nigeria is the only fixture source; other sources enrich only.
 - Not a multi-user or paid product. The multi-user layer is a separate
   codebase and a separate decision; nothing in this repo launches it.
 
@@ -49,7 +49,7 @@ Corners 10, Overnight). Supported legs only; slips book short, never pad.
 - SRL (simulated) fixtures are NEVER acquired, analysed or booked.
 - No Under-direction selections, ever (pivot to Asian Handicap instead).
 - Every fixture gets a selection; the value gate ranks, it never filters.
-- SportyBet allows at most 50 legs per slip; the pipeline ceiling is 40.
+- Bookie allows at most 50 legs per slip; the pipeline ceiling is 40.
 - Booking codes only — never place a bet, never stake money, never log in.
 
 ## Layout
@@ -98,3 +98,15 @@ Confidence is agent judgement synthesised from the data under the plan's
 rules, not a fitted statistical model, until 30 scored days exist. Big
 accas are labelled lottery tickets with real hit rates. Unavailable data
 is recorded as "Not publicly available", never invented.
+
+## Licence
+
+Dual-licensed. The code is available under the GNU Affero General Public
+License v3.0 (see LICENSE) — use it, change it, share it, but share your
+changes back under the same terms, including when you run it as a service.
+If you want to use it without the share-back obligations, a commercial
+licence is available (see COMMERCIAL-LICENSE.md): Indie $500/year per
+project (revenue under $100,000), Scale $10,000/year flat per
+organisation (revenue $100,000 or more), or a 10%-of-revenue-above-$10,000
+revenue-share alternative paid quarterly.
+Copyright (c) 2026 Peter Archibong (ArchibongHQ).

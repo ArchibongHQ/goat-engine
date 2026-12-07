@@ -8,7 +8,7 @@ The tests run the CLI against a STUB goat_verifier.py (same stub as
 test_verifier_agent.py) except test_end_to_end_over_2dec_board_dry_run,
 which drives the REAL gate over a scratch copy of the real 2 Dec board
 (dry-run: the live run folder is hashed before/after and must be
-untouched). That test takes ~3 minutes and needs the live SportyBet
+untouched). That test takes ~3 minutes and needs the live Bookie
 inventory for D7; it asserts the CLI behaved correctly (exit 0/1, run
 record, valid JSONL, live untouched) rather than a specific verdict,
 because the gate's S4 triggers depend on the live inventory at run time.

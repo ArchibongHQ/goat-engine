@@ -147,7 +147,7 @@ def build_manifest(corpus, live_files):
                   "(ENGINE_MISMATCH 23/14/3/0). See upgrade_path.md.",
         "governing_objective": "Accuracy first (Peter, 1 Dec 2026 ~19:39 WAT, "
                                "Option 1): the most accurate possible assessment "
-                               "of every SportyBet Nigeria fixture; success "
+                               "of every Bookie Nigeria fixture; success "
                                "measured first by hit rate against claimed "
                                "confidence (calibration), second by closing-line "
                                "value; EV is a ranking input, never a filter. "

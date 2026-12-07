@@ -204,12 +204,12 @@ class TestClv(unittest.TestCase):
     def test_clv_arithmetic(self):
         pick = {"eventId": "sr:match:1", "market_id": "1", "specifier": "",
                 "outcome": "Home", "odds": 2.50}
-        entry = {"odds": 2.00, "source": "sportybet:close", "reference": "sportybet_close"}
+        entry = {"odds": 2.00, "source": "bookie:close", "reference": "bookie_close"}
         row = clv_mod.clv_for_pick(pick, entry)
         self.assertEqual(row["clv"], "available")
         # 100*(1/2.00 - 1/2.50) = 100*(0.5-0.4) = +10pp (price shortened).
         self.assertAlmostEqual(row["clv_pp"], 10.0)
-        self.assertEqual(row["reference"], "sportybet_close")
+        self.assertEqual(row["reference"], "bookie_close")
         # Log form is the primary metric: log(2.50/2.00) = +0.2231.
         self.assertAlmostEqual(row["clv_log"], 0.2231, places=4)
 
