@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Tests for the xG 10 slip (Peter-ordered 5 Dec 2026 ~23:58 WAT,
+issue #12).
+
+Design: the top best legs (by combined score, the same rank key as
+Defensible 10) among legs whose fixture carries xG data (any source —
+PREV_XG, Football Charts, APWin). Cap 10 (matches the Tier 5 family
+slips). Eligibility = supported-only + calibrated edge >= -5.0 (the
+global contract, unchanged) + has-xG-data (the new require_xg filter).
+Books short, never pads.
+
+The xG field on the verdict is {"home": float, "away": float,
+"source": str}, written by the analysis when it records xG on the
+packet. The proof test enriches the 5 Dec verdicts with the run
+folder's PREV_XG dict (78 entries, all matching 5 Dec fixtures) —
+the same data the analysis used — because the 5 Dec verdicts carry
+no xG field yet (the analysis does not record it; that wiring is
+issue #2, and until it lands the slip builds empty every day).
+
+Run from the files dir:
+    python3 -m unittest tests.test_xg_slip -v
+"""
+import ast
+import gzip
+import json
+import os
+import sys
+import unittest
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, STAGE)
+
+import slip_builder  # noqa: E402
+
+CONFIG = os.path.join(STAGE, "slips_config.json")
+RUNS = "/home/hatch/workspace/daily-runs"
+
+
+def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
+                 combined=60.0, edge=5.0, xg=None, action="KEEP",
+                 audit="SUPPORTED"):
+    """One synthetic verdict. Top-level fields are the FINAL selection;
+    the goal_verifier block carries the Q1/Q2 evidence."""
+    gv = {
+        "action": action,
+        "agreement": {"agree": True, "distance_pts": 1.0,
+                      "evidence": "synthetic", "story_pick": None},
+        "evidence_audit": {"verdict": audit, "delta_pts": 0.5,
+                           "evidence": "synthetic", "flags": [],
+                           "recomputed_prob": 70.0},
+        "reason": {"KEEP": "no strong disagreement",
+                   "KEEP_LABELLED": "GOAL_STORY: synthetic label",
+                   "SWAP": "GOAL_STORY: synthetic swap"}[action],
+        "swap": None,
+    }
+    v = {
+        "eventId": f"sr:match:910000{i:02d}",
+        "home": f"Home {i}", "away": f"Away {i}",
+        "league": "Synthetic League", "level": "Senior",
+        "kickoff_wat": "2026-12-02 12:00:00+01:00",
+        "verdict": "SELECTION", "market": market, "outcome": outcome,
+        "odds": odds, "raw_prob": 70.0, "combined_score": combined,
+        "confidence": 65, "implied_prob": 100.0 / odds,
+        "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
+                            "lowvar": 85, "news": 70, "total": combined},
+        "value_edge": edge, "thin_data": False, "early_pass_done": False,
+        "pivoted": False, "specifier": "total=1.5",
+        "goal_verifier": gv,
+    }
+    if xg is not None:
+        v["xg"] = xg
+    return v
+
+
+def xg(home=1.73, away=0.83, source="PREV_XG"):
+    return {"home": home, "away": away, "source": source}
+
+
+def load_prev_xg(run_folder):
+    """PREV_XG from a run folder's analyse_batch4.py — parsed via ast,
+    never imported (the driver has no __main__ guard; importing it
+    executes the analysis)."""
+    with open(os.path.join(RUNS, run_folder, "analyse_batch4.py")) as f:
+        src = f.read()
+    tree = ast.parse(src)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and getattr(
+                node.targets[0], "id", "") == "PREV_XG":
+            return ast.literal_eval(node.value)
+    return {}
+
+
+def enrich_with_xg(verdicts, prev_xg, source="PREV_XG"):
+    """Attach the xG field the analysis will record once the xG
+    fetchers land (the landing change in analyse_batch4.py)."""
+    out = []
+    for v in verdicts:
+        w = dict(v)
+        pxg = prev_xg.get(v["eventId"])
+        if pxg is not None:
+            w["xg"] = {"home": pxg[0], "away": pxg[1], "source": source}
+        out.append(w)
+    return out
+
+
+class TestHasXg(unittest.TestCase):
+    def test_both_teams_present(self):
+        self.assertTrue(slip_builder.has_xg({"xg": xg()}))
+
+    def test_football_charts_source_counts(self):
+        self.assertTrue(slip_builder.has_xg(
+            {"xg": xg(1.34, 1.58, "Football Charts")}))
+
+    def test_apwin_source_counts(self):
+        self.assertTrue(slip_builder.has_xg(
+            {"xg": xg(1.69, 0.91, "APWin (method unknown)")}))
+
+    def test_no_xg_field(self):
+        self.assertFalse(slip_builder.has_xg({}))
+
+    def test_one_team_missing(self):
+        self.assertFalse(slip_builder.has_xg(
+            {"xg": {"home": 1.73, "away": None, "source": "PREV_XG"}}))
+        self.assertFalse(slip_builder.has_xg(
+            {"xg": {"home": 1.73, "source": "PREV_XG"}}))
+
+    def test_non_numeric(self):
+        self.assertFalse(slip_builder.has_xg(
+            {"xg": {"home": "1.73", "away": 0.83, "source": "PREV_XG"}}))
+
+    def test_bool_is_not_a_number(self):
+        self.assertFalse(slip_builder.has_xg(
+            {"xg": {"home": True, "away": 0.83, "source": "PREV_XG"}}))
+
+    def test_missing_or_empty_source(self):
+        self.assertFalse(slip_builder.has_xg(
+            {"xg": {"home": 1.73, "away": 0.83}}))
+        self.assertFalse(slip_builder.has_xg(
+            {"xg": {"home": 1.73, "away": 0.83, "source": "  "}}))
+
+    def test_integer_xg_counts(self):
+        # APWin can render xGA as an integer (1, not 1.00).
+        self.assertTrue(slip_builder.has_xg(
+            {"xg": {"home": 2, "away": 1,
+                    "source": "APWin (method unknown)"}}))
+
+
+class TestXgConfig(unittest.TestCase):
+    def setUp(self):
+        self.cfg = slip_builder.load_config(CONFIG)
+
+    def test_config_loads_and_has_11_slips(self):
+        self.assertEqual(len(self.cfg["approved_slips"]), 11)
+        self.assertIn("xg_10", self.cfg["approved_slips"])
+        self.assertEqual(self.cfg["global"]["board_order"],
+                         self.cfg["approved_slips"])
+        self.assertEqual(sorted(self.cfg["global"]["build_order"]),
+                         sorted(self.cfg["approved_slips"]))
+        self.assertEqual([c["name"] for c in self.cfg["categories"]],
+                         self.cfg["approved_slips"])
+
+    def test_xg_10_category(self):
+        cat = [c for c in self.cfg["categories"]
+               if c["name"] == "xg_10"][0]
+        self.assertEqual(cat["build"]["kind"], "top_n")
+        self.assertEqual(cat["build"]["n"], 10)
+        self.assertEqual(cat["build"]["pool"], "eligible")
+        self.assertTrue(cat["build"]["require_xg"])
+        self.assertEqual(cat["rank_key"], "combined_score")
+        self.assertEqual(cat["max_legs"], 10)
+        self.assertEqual(cat["tier"], 5)
+        # Board position: after corners_10, before overnight.
+        self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
+                         self.cfg["approved_slips"].index("corners_10") + 1)
+        self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
+                         self.cfg["approved_slips"].index("overnight") - 1)
+
+    def test_build_order_matches_board_position(self):
+        # xg_10 builds 7th of 11 (after corners_10, before overnight),
+        # so its legs claim nesting counts before the lottery, the
+        # 100-odds slip and the composite build.
+        order = self.cfg["global"]["build_order"]
+        self.assertEqual(order.index("xg_10"),
+                         order.index("corners_10") + 1)
+        self.assertEqual(order.index("xg_10"),
+                         order.index("overnight") - 1)
+
+
+class TestXgSlipSynthetic(unittest.TestCase):
+    def setUp(self):
+        self.cfg = slip_builder.load_config(CONFIG)
+
+    def test_top_10_by_combined_score_among_xg_legs(self):
+        # 12 xG legs (mixed markets — the slip is family-blind),
+        # combined 90..79, plus 3 no-xG legs with higher scores
+        # (99/98/97) that must stay out.
+        vs = []
+        for i in range(12):
+            market, outcome = (("1X2", "Home") if i % 2 else
+                               ("Over/Under", "Over 1.5"))
+            vs.append(make_verdict(i, market=market, outcome=outcome,
+                                   combined=90.0 - i, xg=xg()))
+        vs += [make_verdict(100 + i, combined=99.0 - i) for i in range(3)]
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        slip = out["xg_10"]
+        scores = [v["combined_score"] for v in slip["legs"]]
+        self.assertEqual(len(slip["legs"]), 10)
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertEqual(scores, [90.0 - i for i in range(10)])
+        # Every leg has xG data from a named source; one leg per
+        # fixture; every leg slip-eligible.
+        for v in slip["legs"]:
+            self.assertTrue(slip_builder.has_xg(v), v["eventId"])
+            ok, reason = slip_builder.eligibility(v, self.cfg)
+            self.assertTrue(ok, f"{v['eventId']}: {reason}")
+        self.assertEqual(len({v["eventId"] for v in slip["legs"]}), 10)
+
+    def test_books_short_never_pads(self):
+        # 6 xG legs: the slip fills 6 of 10 and says so.
+        vs = [make_verdict(i, combined=90.0 - i, xg=xg())
+              for i in range(6)]
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        slip = out["xg_10"]
+        self.assertEqual(len(slip["legs"]), 6)
+        self.assertIsNotNone(slip["shortfall"])
+        self.assertIn("books short", slip["shortfall"])
+        self.assertIn("6 of 10", slip["shortfall"])
+        self.assertIn("with xG data", slip["shortfall"])
+
+    def test_ineligible_xg_legs_stay_out(self):
+        # An xG leg that fails the global contract must not enter:
+        # audit NOT_SUPPORTED, KEEP_LABELLED, and a calibrated edge
+        # below the -5.0 floor.
+        vs = [make_verdict(i, combined=90.0 - i, xg=xg())
+              for i in range(3)]
+        vs.append(make_verdict(10, combined=99.0, xg=xg(),
+                               audit="NOT_SUPPORTED"))
+        vs.append(make_verdict(11, combined=98.0, xg=xg(),
+                               action="KEEP_LABELLED", audit="SUPPORTED"))
+        vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        slip = out["xg_10"]
+        self.assertEqual([v["eventId"] for v in slip["legs"]],
+                         ["sr:match:91000000", "sr:match:91000001",
+                          "sr:match:91000002"])
+
+    def test_empty_when_no_verdict_carries_xg(self):
+        # Until the analysis writes verdict["xg"] (issue #2), the slip
+        # builds empty every day — and says so, never guessing.
+        vs = [make_verdict(i, combined=90.0 - i) for i in range(10)]
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        slip = out["xg_10"]
+        self.assertEqual(slip["legs"], [])
+        self.assertIsNone(slip["combined_odds"])
+        self.assertIsNotNone(slip["shortfall"])
+
+
+class TestXgSlipProof(unittest.TestCase):
+    """Proof on the real 5 Dec board (read-only): the recorded verdicts
+    carry no xG field, so the test enriches them with the run folder's
+    PREV_XG dict — the same data the analysis used."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cfg = slip_builder.load_config(CONFIG)
+        with gzip.open(os.path.join(RUNS, "2026-12-05",
+                                    "verdicts.json.gz"), "rt") as f:
+            verdicts = json.load(f)["verdicts"]
+        cls.verdicts = enrich_with_xg(
+            verdicts, load_prev_xg("2026-12-05"))
+        cls.built = slip_builder.build_slips(cls.verdicts, cfg=cls.cfg)
+
+    def test_xg_slip_fills_6_of_10_on_5_dec(self):
+        xg_slip = self.built["xg_10"]
+        eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
+        with_xg = [v for v in eligible if slip_builder.has_xg(v)]
+        # The slip holds exactly the top min(10, pool) eligible xG legs.
+        self.assertEqual(len(with_xg), 6,
+                         "5 Dec board: 6 eligible legs carry PREV_XG")
+        self.assertEqual(len(xg_slip["legs"]), 6)
+        self.assertIsNotNone(xg_slip["shortfall"])
+        self.assertIn("books short", xg_slip["shortfall"])
+        self.assertIn("6 of 10", xg_slip["shortfall"])
+        expected = sorted(with_xg, key=lambda v: v["combined_score"],
+                          reverse=True)[:6]
+        self.assertEqual([v["eventId"] for v in xg_slip["legs"]],
+                         [v["eventId"] for v in expected])
+        self.assertAlmostEqual(xg_slip["combined_odds"], 4.38, places=2)
+        self.assertEqual(
+            [v["eventId"] for v in xg_slip["legs"]],
+            ["sr:match:73018778", "sr:match:72758398", "sr:match:72204356",
+             "sr:match:72740902", "sr:match:72203998", "sr:match:72758392"])
+
+    def test_board_has_11_slips_in_board_order(self):
+        self.assertEqual(list(self.built), self.cfg["approved_slips"])
+        self.assertEqual(len(self.built), 11)
+
+
+if __name__ == "__main__":
+    unittest.main()

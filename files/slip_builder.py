@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Config-driven slip construction for the GOAT Neural Engine (NE14).
 
-Builds the APPROVED 10-slip structure (Peter, 2 Dec 2026 ~08:47 WAT,
-"Yes, build it as defined"), which replaces plan section 14's 22
-categories. All slip-construction parameters live in slips_config.json —
-tiers, caps, bands, the Tier 4 quota rule, family definitions,
-eligibility thresholds, pools, build order and board order. This module
-contains NO category lists, market lists, time windows, leg caps or odds
-bands of its own; it reads them from the config.
+Builds the APPROVED 11-slip structure — the 10 slips (Peter, 2 Dec 2026
+~08:47 WAT, "Yes, build it as defined"), which replace plan section 14's
+22 categories, plus the 11th slip, xg_10 (Peter-ordered 5 Dec 2026
+~23:58 WAT, issue #12: the top 10 legs by combined score among legs
+whose fixture carries xG data). All slip-construction parameters live in
+slips_config.json — tiers, caps, bands, the Tier 4 quota rule, family
+definitions, eligibility thresholds, pools, build order and board order.
+This module contains NO category lists, market lists, time windows, leg
+caps or odds bands of its own; it reads them from the config.
 
 Slip-eligibility contract (coordinator's decision, implemented exactly):
 a leg is slip-eligible iff its FINAL selection (post-swap) passes BOTH
@@ -265,7 +267,7 @@ class SlipConfigError(ValueError):
 # ---------------------------------------------------------------- config
 
 def load_config(path=None):
-    """Load and validate a slips config (v2.0, 10-slip structure).
+    """Load and validate a slips config (v2.1, 11-slip structure).
 
     Validation is fail-closed: the category list must be exactly the
     approved slips in board order, no category may be a retired name,
@@ -547,7 +549,7 @@ def display_map(cfg):
 
 
 def singles_categories(cfg):
-    # The 10-slip structure has no singles categories (Top 10 singles is
+    # The 11-slip structure has no singles categories (Top 10 singles is
     # a pool inside the 20,000-odds slip, not separate codes). Kept so the
     # booking driver keeps working unchanged.
     return [c["name"] for c in cfg["categories"] if c.get("singles")]
@@ -1068,6 +1070,33 @@ def _nest_cap_note(n_skipped, cap):
             f"skipped; took the next eligible leg(s) instead")
 
 
+def has_xg(v):
+    """True iff the verdict carries xG data for the fixture.
+
+    The verdict's ``xg`` field is a dict {home, away, source} written by
+    the analysis when it records xG on the packet (PREV_XG, Football
+    Charts, APWin). Both teams' xG must be present as numbers and the
+    source must be a non-empty string — an xG number with no named
+    source is rejected. The source is recorded, not gated: any source
+    counts. APWin and Football Charts values are never blended
+    (different methods); the slip only checks presence, it never reads
+    the numbers. (5 Dec 2026, Peter-ordered, issue #12.)
+    """
+    xg = v.get("xg")
+    if not isinstance(xg, dict):
+        return False
+    home = xg.get("home")
+    away = xg.get("away")
+    if isinstance(home, bool) or isinstance(away, bool):
+        return False
+    if not isinstance(home, (int, float)):
+        return False
+    if not isinstance(away, (int, float)):
+        return False
+    source = xg.get("source")
+    return isinstance(source, str) and bool(source.strip())
+
+
 def _filtered_pool(cat, eligible, cfg):
     """The shared pool filter for top_n and accumulate: pool split,
     family, low-variance, Over 1.5-only, story agreement, thin-data
@@ -1100,6 +1129,11 @@ def _filtered_pool(cat, eligible, cfg):
                     ).get("agree") is True]
     if build.get("exclude_thin_data"):
         pool = [v for v in pool if not v.get("thin_data")]
+    if build.get("require_xg"):
+        # xG slip (5 Dec 2026, Peter-ordered, issue #12): only legs
+        # whose fixture carries xG data (any source — PREV_XG,
+        # Football Charts, APWin).
+        pool = [v for v in pool if has_xg(v)]
     return pool
 
 
@@ -1117,6 +1151,13 @@ def _build_top_n(cat, eligible, cfg, nest_counts=None, nest_cap=5):
         shortfall = (f"books short: {len(legs)} of {build['n']} — only "
                      f"{qualified} eligible leg(s) in the pool; "
                      f"supported-only wins, never pads with a weak leg")
+    elif build.get("require_xg") and 0 < len(legs) < build["n"]:
+        # xG slip: the pool is small by construction (xG coverage is
+        # partial until the fetchers land), so booking short is the
+        # expected outcome, not a failure — say so on the board.
+        shortfall = (f"books short: {len(legs)} of {build['n']} — only "
+                     f"{qualified} eligible leg(s) with xG data; "
+                     f"books short, never pads")
     elif not legs:
         shortfall = ("empty: no eligible leg in the pool"
                      + (" (early fixtures kicked off)" if build["pool"] ==
@@ -2406,7 +2447,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 enrichment=None, league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None):
-    """Build the 10 approved slips from verdicts carrying goal_verifier
+    """Build the 11 approved slips from verdicts carrying goal_verifier
     blocks. board_lists is accepted and IGNORED (the old merge board
     lists no longer exist; pools are computed here among eligible legs
     only) — kept so existing callers keep working.
@@ -2445,7 +2486,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     "shortfall": str | None, "notes": [str, ...], "honesty": {...},
     "joint_rates": {...}}.
     "qualified" is the pre-cap pool size. The output slip list is
-    asserted to be exactly the 10 approved slips; no retired category
+    asserted to be exactly the 11 approved slips; no retired category
     can be built. "honesty" is the D8 diagnostics dict (report-only:
     it never removes or re-orders a leg). "joint_rates" is the §9.1
     shared printing (joint hit rate, joint c_hat, market-implied
@@ -2575,7 +2616,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         else:  # pragma: no cover - load_config rejects unknown kinds
             raise SlipConfigError(f"unknown build kind {kind!r}")
     out = {name: built[name] for name in approved}
-    # The output slip list is exactly the 10 approved slips, in board
+    # The output slip list is exactly the 11 approved slips, in board
     # order; no retired category may be built.
     assert list(out) == approved, (
         f"slip list {list(out)} != approved {approved}")
