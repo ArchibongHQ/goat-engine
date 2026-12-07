@@ -2282,11 +2282,18 @@ def _confidence_recompute(raw_prob, implied_pct, is_corners, thin):
     engine's single confidence path (goat_scoring.confidence_from_raw)
     always applies it. The without-thin value is returned only so the
     flag can name which variant the pick actually matches.
+    Weekly review 1–5 Dec 2026 (item 6, Peter-approved 6 Dec 2026):
+    the thin-data discount is dropped, so the with-thin variant uses
+    the engine's THIN_DISCOUNT (0.0) instead of a hardcoded -5.0 —
+    the two variants are now identical, and the
+    THIN_DISCOUNT_INCONSISTENT flag cannot fire on a new board.
+    The flag and its plumbing stay (the flag is kept, the discount
+    is 0), so a future re-introduction only changes the constant.
     """
     band = _band_discount(implied_pct)
     corners = 4.0 if is_corners else 0.0
     base = raw_prob - band - corners
-    return base - 5.0, base
+    return base - goat_scoring.THIN_DISCOUNT, base
 
 
 def _fnum(value):
@@ -2587,7 +2594,10 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
     # the -5 discount exactly once, in goat_scoring.confidence_from_raw.
     # A thin pick matching only the no-thin variant is flagged
     # THIN_DISCOUNT_INCONSISTENT (WEAKLY-forcing: its confidence is
-    # misstated by 5pts, so it can be at most WEAKLY_SUPPORTED).
+    # misstated by the thin discount, so it can be at most
+    # WEAKLY_SUPPORTED). Weekly review item 6 (6 Dec 2026): the thin
+    # discount is 0.0, so with_thin == without_thin and this flag
+    # cannot fire on a new board — the check stays as plumbing.
     if conf is not None and implied is not None:
         with_thin, without_thin = _confidence_recompute(raw, implied, is_corners, thin)
         best = min(abs(with_thin - float(conf)), abs(without_thin - float(conf)))
@@ -2597,7 +2607,7 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
                          % (conf, with_thin, without_thin))
         elif thin and abs(with_thin - float(conf)) > ARITH_TOL:
             flags.append("THIN_DISCOUNT_INCONSISTENT")
-            notes.append("thin-data -5 discount not applied (confidence %.1f matches "
+            notes.append("thin-data discount not applied (confidence %.1f matches "
                          "the no-thin variant %.1f, not the with-thin %.1f)"
                          % (conf, without_thin, with_thin))
 

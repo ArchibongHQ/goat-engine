@@ -113,9 +113,15 @@ EDGE_CLIP = 20.0            # Edge component half-range: calibrated edge
                             # in [-20, +20] maps linearly to [0, 100]
                             # (FIX 5 Dec 2026 D-c/C1, signed — was [0, 20] x5)
 CORNER_DISCOUNT = 4.0       # corner picks: a further -4 on confidence
-THIN_DISCOUNT = 5.0         # NE28 (F4): data-thin fixtures take a further
-                            # -5 on confidence, applied ONLY via
-                            # confidence_from_raw(thin=True) — never inline.
+THIN_DISCOUNT = 0.0         # NE28 (F4): data-thin fixtures USED to take
+                            # a further -5 on confidence. Weekly review
+                            # 1–5 Dec 2026 (item 6, Peter-approved
+                            # 6 Dec 2026): thin and rich picks perform
+                            # the same (ROI -4.8% vs -4.3%), so the
+                            # discount is dropped — set to 0.0, term
+                            # kept so every call site and the verifier's
+                            # recompute stay in sync. The thin_data
+                            # FLAG and all flag plumbing stay intact.
 CUP_DISCOUNT = 5.0          # Weekly review item 4 (6 Dec 2026):
                             # -5 confidence on team-total and
                             # double-chance banker picks (odds < 1.30)
@@ -1037,9 +1043,17 @@ def lowvar_component(raw_pct=None, *, engine_lam=None, story_lam=None,
              than 2 lambdas are available)
       penalty = min(60.0, 100.0 * spread)   # a 10% lambda spread
              costs 10 points; the penalty is capped at 60
-      thin_penalty = 5.0 if thin else 0.0   # the existing thin-data
-             penalty, same -5 as the confidence thin discount
-      LowVar = clamp(100 - penalty - thin_penalty, 0, 100)
+      LowVar = clamp(100 - penalty, 0, 100)
+
+    Fix round (6 Dec 2026, review M4): the thin-data penalty is
+    DROPPED here too — item 6 dropped the thin CONFIDENCE discount,
+    and keeping a -5 LowVar penalty for thin picks (0.75 combined-
+    score points) was the same discount by another name. The thin=
+    parameter stays so every call site keeps passing it, but it
+    subtracts nothing. PENDING Peter's decision 4: if he rules the
+    0.75pt residual an approved exception to item 6 instead, restore
+    it with a one-line revert (re-add "- (5.0 if thin else 0.0)" to
+    both returns below).
 
     A line the sources agree on scores high; a line they disagree on
     scores low, whatever its probability. Two honest limits, stated
@@ -1059,13 +1073,12 @@ def lowvar_component(raw_pct=None, *, engine_lam=None, story_lam=None,
             if x is not None and float(x) > 0]
     if len(lams) < 2:
         if raw_pct is None:
-            return 100.0 - (5.0 if thin else 0.0)
+            return 100.0
         return float(_lowvar_legacy(raw_pct))
     mean = sum(lams) / len(lams)
     spread = (max(lams) - min(lams)) / mean if mean > 0 else 0.0
     penalty = min(60.0, 100.0 * spread)
-    return round(max(0.0, min(100.0, 100.0 - penalty
-                               - (5.0 if thin else 0.0))), 1)
+    return round(max(0.0, min(100.0, 100.0 - penalty)), 1)
 
 
 def combined_score(calibrated_edge_pts, confidence_pct, data, lowvar,
