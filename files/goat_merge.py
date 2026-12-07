@@ -142,9 +142,10 @@ TOL_EDGE = 1.0            # points; absorbs 1dp rounding of the inputs
 BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 
 # Whitelist (FIX_PLAN §6, Peter-approved 5 Dec 2026, D-b B2 market-level):
-# the 17 canonical market families a board may select (D-b B2 as
-# amended A2/A3, plus draw_or_btts as the 18th family, issue #3,
-# 7 Dec 2026). The 2 cut keys (asian_totals,
+# the 18 canonical keys (19 families — the halves key covers Win Either
+# Half + 2nd Half Double Chance) a board may select: D-b B2 as amended
+# A2/A3, plus draw_or_btts as the 18th family (issue #3, 7 Dec 2026),
+# plus player_goalscorer M1 as the 19th (7 Dec 2026). The 2 cut keys (asian_totals,
 # cards_shots_fouls_offsides) may never be SELECTED and may never be
 # recorded as a verdict's market_family — but F-228 (7 Dec 2026,
 # decisions slice, PR #32) requires them RECORDED in evaluated_families
@@ -162,6 +163,7 @@ WHITELIST_FAMILIES = frozenset({
     "result_and_totals", "halves", "both_halves", "to_qualify",
     "goal_bounds", "corners", "team_totals", "btts", "handicap_3way",
     "second_half_goals", "excluded_number_of_goals", "draw_or_btts",
+    "player_goalscorer",
 })
 CUT_FAMILIES = frozenset({
     "asian_totals", "cards_shots_fouls_offsides",
@@ -293,6 +295,14 @@ def _infer_family(market, outcome):
         return "totals"
     if "& over" in m or "& under" in m or " and over" in m or "result &" in m:
         return "result_and_totals"
+    # M1 (7 Dec 2026): 'Anytime Goalscorer' is player_goalscorer. This
+    # arm MUST sit before the trailing stat arm below, whose "player "
+    # keyword would otherwise map it to the cards cut family. (The hook
+    # only searches the Anytime Goalscorer market, so one arm suffices;
+    # 'Player Not to Score' is the complement outcome, never a pick
+    # market of its own.)
+    if "anytime goalscorer" in m:
+        return "player_goalscorer"
     if any(k in m for k in _STAT_KEYWORDS):
         return "cards_shots_fouls_offsides"
     return None
@@ -549,6 +559,17 @@ def _market_aware_implied(market, verdict, odds, outcomes):
             _o = _num(odds)
             if _o is not None and _o > 1:
                 return 100.0 * 2.0 * (1.0 / _o) / sum(_inv)
+    # M1 (7 Dec 2026): Anytime Goalscorer "Yes" outcomes are NOT a
+    # partition (many players can score), so there is no de-vig to do —
+    # the implied probability is raw 1/odds. De-vigging over all
+    # players' Yes odds (sum of 1/odds >> 1) would rewrite an M1 pick's
+    # implied_prob far below its true value. Same class as the local
+    # branches above; the engine hook records imp = 1/odds likewise.
+    if _mname in ("Anytime Goalscorer", "Player Not to Score"):
+        _o = _num(odds)
+        if _o is not None and _o > 1:
+            return 100.0 / _o
+        return None
     # FIX-FIRST (review F7): for the two new families the local branches
     # above are the ONLY correct de-vig (Excluded /5 partition, 2H DC
     # sum-to-2 overlap). When the partition is incomplete or a leg is

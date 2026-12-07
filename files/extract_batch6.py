@@ -35,6 +35,10 @@ KEEP = {
  # family needs its market in the packet -- without it the engine can
  # never price draw_or_btts (the 2/6/7 Dec packets all carried 0).
  "Draw Or GG/NG",
+ # 7 Dec 2026 (closeout/market-unlock, M1): the Anytime Goalscorer
+ # market likewise never reached the packet (0 on 2/6/7 Dec) — without
+ # it the M1 hook can never bind a candidate.
+ "Anytime Goalscorer",
 }
 
 def val(d, *keys):

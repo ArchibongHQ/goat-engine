@@ -64,6 +64,7 @@ SUPPORTED_FAMILIES = {
     "1x2", "draw_no_bet", "double_chance", "totals", "asian_totals",
     "team_totals", "asian_handicap", "btts", "halves", "both_halves",
     "corners", "goal_bounds", "result_and_totals", "draw_or_btts",
+    "player_goalscorer",
 }
 
 
@@ -376,6 +377,12 @@ def infer_family(market, outcome=""):
     # would otherwise map it to result_and_totals.
     if n == "Draw Or GG/NG":
         return "draw_or_btts"
+    # M1 (7 Dec 2026): 'Anytime Goalscorer' is player_goalscorer.
+    # Before the trailing stat arm below, whose "shot" keyword would
+    # otherwise claim player-shots names — and before "Total", which
+    # would claim nothing here but keeps the new-family arms together.
+    if n == "Anytime Goalscorer" or "Goalscorer" in n:
+        return "player_goalscorer"
     # D5 fix (3 Dec 2026): the OR-markets ("Home/Away/Draw Team Or
     # Over/Under X.5", "Or GG", "Or Any Clean Sheet") are result-or-X
     # combos — they map to result_and_totals, never None.
@@ -1118,6 +1125,60 @@ def rederive_probability(family, market, outcome, specifier, event, record,
         if str(outcome).strip().lower() in ("no", "n"):
             return 1.0 - p_yes, desc
         return None, "Draw Or GG/NG outcome %r is not Yes/No" % outcome
+
+    if family == "player_goalscorer":
+        # M1 (7 Dec 2026): re-derive P(anytime) from the RAW inputs
+        # (topgoals row + position + team factor) via player_markets —
+        # the same rate the engine priced, recomputed here. The record
+        # must carry player_inputs (built by
+        # player_markets.build_player_inputs); absent -> CANNOT_DERIVE.
+        # The outcome is the player NAME (Anytime Goalscorer Yes); the
+        # complement (Player Not to Score) is never a pick.
+        try:
+            import player_markets as _pm
+        except ImportError:
+            return None, "player_markets module unavailable"
+        inputs = (record or {}).get("player_inputs") or []
+        player = None
+        for cand in inputs:
+            if not isinstance(cand, dict):
+                continue
+            if _pm.normalize_name(cand.get("name")) == \
+                    _pm.normalize_name(outcome):
+                player = cand
+                break
+        if player is None:
+            return None, "no verified player input for %r" % (outcome,)
+        if not player.get("name_verified"):
+            return None, ("player %r is not name-verified (%s)"
+                          % (outcome, player.get("verify_reason")))
+        # Team factor, recomputed the way the engine does
+        # (_player_team_factor in analyze_batch6.py): engine lambda /
+        # team season goals-per-match; 1.0 (neutral) when unavailable.
+        # The verifier's match lambdas stand in for the engine's.
+        totals = total_lambdas(record, league_means)
+        tf = 1.0
+        if totals is not None:
+            try:
+                stats = (record or {}).get("livescore_seasonstats") or {}
+                side = player.get("side") or "home"
+                lam_team = totals[0] if side == "home" else totals[1]
+                gpm = ((stats.get(side) or {}).get("scoring") or {}).get(
+                    "goalsscoredaverage")
+                if isinstance(gpm, dict):
+                    gpm = gpm.get("value")
+                if gpm and float(gpm) > 0:
+                    tf = lam_team / float(gpm)
+            except (TypeError, ValueError, AttributeError):
+                tf = 1.0
+        lam, _detail = _pm.rate_goalscorer(
+            player.get("topgoals_team_row"), player.get("position"),
+            90.0, tf)
+        if lam is None:
+            return None, ("cannot rate %r: %s" % (outcome, _detail))
+        p = 1.0 - math.exp(-lam)
+        return p, ("player_goalscorer lambda %.4f (team factor %.2f), "
+                   "P(anytime) from topgoals row" % (lam, tf))
 
     if family == "goal_bounds":
         # FIX 1 (6 Dec 2026, family-dominance bug): the re-derived

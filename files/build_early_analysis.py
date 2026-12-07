@@ -1215,6 +1215,16 @@ def build_families(eid):
             "Offered by the book but not priced in this driver — priced by the wide engine (batch 6) only; evaluated, not selected.")
     else:
         F["draw_or_btts"] = fam("draw_or_btts", False, "Not offered by the book.")
+    # player_goalscorer — M1 Anytime Goalscorer (7 Dec 2026): priced by
+    # the wide engine (batch 6) only. Recorded here so every driver
+    # emits the same key set; combined_score 0.0 is set by the score
+    # loop below (no candidates — family_of_label never returns
+    # player_goalscorer).
+    if has_market(eid, "Anytime Goalscorer"):
+        F["player_goalscorer"] = fam("player_goalscorer", False,
+            "Offered by the book but not priced in this driver — priced by the wide engine (batch 6) only; evaluated, not selected.")
+    else:
+        F["player_goalscorer"] = fam("player_goalscorer", False, "Not offered by the book.")
     # cards_shots_fouls_offsides: CUT 5 Dec 2026 (§6 step 3, D-b/B2) —
     # no family entry any more.
     # NE13 (fix 9): record a numeric combined_score on every family and
@@ -1245,7 +1255,7 @@ def build_families(eid):
                            "totals", "team_totals", "btts", "both_halves", "halves",
                            "result_and_totals", "goal_bounds", "to_qualify", "corners",
                            "second_half_goals", "excluded_number_of_goals", "asian_totals",
-                           "draw_or_btts")}
+                           "draw_or_btts", "player_goalscorer")}
 
 ORDER = (["sr:match:76990444", "sr:match:77233898", "sr:match:76244862",
          "sr:match:75449126", "sr:match:76990446", "sr:match:77253748"]
@@ -1353,13 +1363,14 @@ for v in verdicts:
         errs.append(f"{eid}: specifier is null")
     if v["bookAs"].get("specifier") is None:
         errs.append(f"{eid}: bookAs specifier is null")
-    # 18 canonical family keys (NE13: evaluated_families is a dict now,
+    # 19 canonical family keys (NE13: evaluated_families is a dict now,
     # not the old list of {family, selected, reason} entries).
     keys = list(v["evaluated_families"])
     want = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "team_totals", "btts", "both_halves", "halves", "result_and_totals",
             "goal_bounds", "to_qualify", "corners", "second_half_goals",
-            "excluded_number_of_goals", "asian_totals", "draw_or_btts"]
+            "excluded_number_of_goals", "asian_totals", "draw_or_btts",
+            "player_goalscorer"]
     if keys != want:
         errs.append(f"{eid}: family keys mismatch: {keys}")
     # no Under-direction selection (rule 17)

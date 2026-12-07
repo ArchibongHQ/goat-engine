@@ -243,7 +243,7 @@ FAMS = ['1x2','double_chance','draw_no_bet','asian_handicap','handicap_3way','to
         'team_totals','btts','both_halves','halves','result_and_totals',
         'goal_bounds','to_qualify','corners','second_half_goals',
         'excluded_number_of_goals','asian_totals','draw_or_btts',
-        'cards_shots_fouls_offsides']
+        'cards_shots_fouls_offsides','player_goalscorer']
 
 # Cut families (5 Dec 2026 whitelist, D-b B2). They are never selected
 # and never a selection's market_family — but F-228 (7 Dec 2026)
@@ -341,6 +341,16 @@ def fam_of(m):
     if n.startswith('Goal Bounds'): return 'goal_bounds'
     if n == 'To Qualify': return 'to_qualify'
     if 'Corner' in n: return 'corners'
+    # PLAYER MARKETS (M1, landed 7 Dec 2026): player-named markets must
+    # be caught BEFORE the generic 'Shots' catch-all below — that branch
+    # maps half-scoped player/card markets to the CUT family
+    # cards_shots_fouls_offsides. Exact-name match for the priced M1
+    # markets; any other 'Goalscorer' name is also a player_goalscorer
+    # market (it is priced only if it is Anytime Goalscorer — the hook
+    # binds that market only; other variants are recorded, not priced).
+    if n == 'Anytime Goalscorer' or n == 'Player Not to Score' \
+            or 'Goalscorer' in n:
+        return 'player_goalscorer'
     # UNLOCK (7 Dec 2026, closeout/market-unlock, issue #3): 'Draw Or
     # GG/NG' is the 18th whitelist family (draw_or_btts). This arm MUST
     # sit before the ' Or ' branch below, which would otherwise map it
@@ -479,6 +489,108 @@ def rss_adjust_news(preview_news, rss_block):
     if (home.get("supports_recommendation") or away.get("supports_recommendation")) and preview_news == 50:
         return 70, "RSS news supports recommendation (2+ fresh rows, no conflict)"
     return preview_news, None
+
+
+# PLAYER MARKETS (M1) — landed 7 Dec 2026 (closeout/market-unlock).
+# M1 Anytime Goalscorer only (player_goalscorer family); M2 player
+# shots is NOT landed (bank holds zero qualifying players) and no M2
+# code lives here. Pricing lives in player_markets.py; this block only
+# wires the candidates in.
+#
+# Integration contract:
+#   * The enrich join must attach rec["player_inputs"] (built by
+#     player_markets.build_player_inputs from the Phase B packet +
+#     topgoals cache) to the enrichment record. Absent -> zero player
+#     candidates (fail-closed, never invented). This driver reads
+#     ENR[eid] for them; it never fetches. The enrich does NOT produce
+#     player_inputs today, so the hook returns 0 candidates until it
+#     does — the family is priced, not yet live.
+#   * Player candidates BYPASS add(): add() de-vigs over the market's
+#     outcomes, which assumes a partition. Anytime Goalscorer "Yes"
+#     outcomes are NOT a partition (many players can score), so the
+#     implied probability for a single Yes is raw 1/odds — no de-vig.
+#     Candidates are built in the exact cands shape score_cand expects.
+#   * Booking binding is by normalised player name against the market's
+#     outcome keys (Anytime Goalscorer). Only Anytime Goalscorer is
+#     priced; Last/First/Xth/half/method variants have no timing or
+#     method rate behind them and are NOT priced (see M1_UNPRICED).
+#   * D8 story gate: a player_goalscorer leg cannot book until story
+#     coverage exists for the family — no booking risk from landing
+#     the pricing (same pattern as the 6 Dec decision #1).
+# ---------------------------------------------------------------------------
+def _player_team_factor(lam, enr_rec, side):
+    """Team factor = engine lambda / team season goals-per-match from
+    the H seasonstats block; 1.0 (neutral, recorded) when unavailable."""
+    try:
+        stats = (enr_rec or {}).get("livescore_seasonstats") or {}
+        gpm = ((stats.get(side) or {}).get("scoring") or {}).get(
+            "goalsscoredaverage")
+        if isinstance(gpm, dict):
+            gpm = gpm.get("value")
+        if gpm and float(gpm) > 0:
+            return lam / float(gpm)
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return 1.0
+
+
+def price_player_cands(p, enr_rec, lh, la):
+    """Build M1 player-market candidates for one fixture. Returns
+    (candidates, notes): candidates are cands-shaped dicts; notes is a
+    list of human-readable strings (why the family returned none) for
+    the verdict rationale. Never raises: any failure returns ([], [note]).
+    """
+    notes = []
+    try:
+        import player_markets as _pm
+    except ImportError as exc:  # pragma: no cover - staging path only
+        return [], ["player_markets module unavailable (%s)" % exc]
+    inputs = (enr_rec or {}).get("player_inputs")
+    if not inputs:
+        return [], ["no player_inputs on enrichment record "
+                    "(not yet joined / no verified players)"]
+    cands = []
+    ag_markets = find_markets(p, "Anytime Goalscorer")
+    for player in inputs:
+        if not isinstance(player, dict):
+            continue
+        side = player.get("side") or "home"
+        lam_team = lh if side == "home" else la
+        tf = _player_team_factor(lam_team, enr_rec, side)
+        # ---- M1 ----
+        leg = _pm.price_anytime_goalscorer(player, team_factor=tf)
+        if leg.get("priced"):
+            ok, proof = _pm.prove_priced_leg(
+                leg, player.get("verification"))
+            if not ok:
+                notes.append("M1 leg for %s refused: %s"
+                             % (player.get("player_id"), proof))
+            else:
+                for m in ag_markets:
+                    for outcome, odds in (m.get("outcomes") or {}).items():
+                        if _pm.normalize_name(outcome) != \
+                                _pm.normalize_name(player.get("name")):
+                            continue
+                        if not _is_live(odds):
+                            continue
+                        imp = 1.0 / odds
+                        raw = leg["p_anytime"]
+                        cands.append({
+                            "family": "player_goalscorer",
+                            "market": m["name"], "market_id": m.get("id"),
+                            "specifier": "",
+                            "outcome": outcome, "odds": odds,
+                            "imp": imp, "raw": raw * 100.0,
+                            "edge": (raw - imp) * 100.0,
+                            "ev": False, "under": False, "inset": True,
+                            "player_id": player["player_id"],
+                            "name_verified": True,
+                            "p_not_to_score": leg["p_not_to_score"],
+                            "lambda_player": leg["lambda_player"]})
+        elif leg.get("reason", "").startswith("name_not_verified"):
+            notes.append("M1 not priced for %s: %s"
+                         % (player.get("player_id"), leg["reason"]))
+    return cands, notes
 
 
 ALL_CANDS = {}
@@ -1216,6 +1328,16 @@ for eid in ORDER:
                          'lam total %.2f; %d lines) — book-side elevation proven, Overs negative-value '
                          'at book lines; cut family, evaluated, not selected (F-228).'
                          % (_th + _ta, _n_shots))
+    # ---- PLAYER MARKETS (M1, landed 7 Dec 2026) ----
+    # Candidates are appended BEFORE scoring so score_cand prices them
+    # like any other family. Fail-closed: no player_inputs on the
+    # enrichment record -> no candidates. player_notes carries the
+    # per-family refusal reasons; wiring it into the verdict rationale
+    # is a follow-on (today the notes are local only — no pick is ever
+    # made from an unnoted leg, and no candidate is built without a
+    # verified name + proof).
+    _pc, player_notes = price_player_cands(p, ENR.get(eid) or {}, lh, la)
+    cands.extend(_pc)
     # ---- score all candidates ----
     for c in cands: score_cand(c)
     ALL_CANDS[eid] = {'lam': (round(lh,2), round(la,2)), 'ph': round(ph,3), 'pd': round(pd,3),
