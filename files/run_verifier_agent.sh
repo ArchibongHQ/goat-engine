@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_verifier_agent.sh — cron wrapper: cron step -> goat_verify (Jarvis CLI)
+# run_verifier_agent.sh — cron wrapper: cron step -> goat_verify (Goal Verifier CLI)
 # -> verifier agent -> deterministic gate. NE8, 2 Dec 2026.
 # Staged (not wired into any live cron by this build).
 #
@@ -35,7 +35,7 @@ if [ -z "$DATE" ] || [ -z "$RUN_DIR" ]; then
   exit 2
 fi
 
-# NE8: the wrapper now calls the Jarvis CLI (goat_verify), which owns the
+# NE8: the wrapper now calls the Goal Verifier CLI (goat_verify), which owns the
 # JSONL audit log, the guardrail re-check, the checklist recording, the
 # correction note, and the run record. The CLI invokes the agent, which
 # invokes the deterministic gate. No step in this chain decides a market.

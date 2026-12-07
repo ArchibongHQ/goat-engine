@@ -1,6 +1,6 @@
 """LLM reader — model client interface (C2 pattern, reader-shaped).
 
-Reuses the C2 Jarvis Q&A pattern (``builds/multiuser/C2/model.py``):
+Reuses the C2 coding-agent Q&A pattern (``builds/multiuser/C2/model.py``):
 a :class:`ModelClient` interface, an env-gated live client shell that
 raises instead of inventing, and a deterministic :class:`FakeModel`
 with grounded / hallucinating / echo modes. Nothing here is

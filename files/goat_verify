@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""goat_verify — the Jarvis CLI for the Goal Verifier (NE8, 2 Dec 2026).
+"""goat_verify — the Goal Verifier CLI (NE8, 2 Dec 2026).
 
 The verifier-agent operator, as a command-line entry point. It operates
 the Goal Verifier end-to-end over one run folder and signs off with a
@@ -525,7 +525,7 @@ class GoatVerify:
                    "run_dir": self.run_dir,
                    "effective_dir": self.effective_dir,
                    "verifier_dir": a["verifier_dir"]},
-                  "Jarvis CLI starting the Goal Verifier over %s "
+                  "Goal Verifier CLI starting over %s "
                   "(dry run: %s)." % (self.run_dir, self.dry_run),
                   "STARTED")
         if not self.self_check(agent_dir):
