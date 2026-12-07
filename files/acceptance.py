@@ -535,6 +535,9 @@ def main():
     ap.add_argument("--slips", default="slips.json")
     ap.add_argument("--booking", default="booking.json")
     ap.add_argument("--codes", default="codes.json")
+    ap.add_argument("--verifier", default=None,
+                    help="Goal Verifier verdict file, e.g. "
+                    "verifier_result_<date>.json")
     ap.add_argument("--register", default=None)
     args = ap.parse_args()
 
@@ -736,19 +739,55 @@ def main():
                     run_date = datetime.date.today().isoformat()
                 cdir = os.path.join(td, run_date)
                 os.makedirs(cdir)
-                for name in (args.verdicts, args.slips, args.booking,
-                             args.codes, "events.json", "fixtures.json",
-                             "coverage.json", "report.html"):
+                # F-231 mode 3: resolve the REAL booking/verifier
+                # filenames before copying. The run folder's files are
+                # booking_<date>.json / verifier_result_<date>.json, not
+                # the --booking default booking.json; without them the
+                # temp-copy checklist runs without book-verify and
+                # verifier-dependent checks and false-FAILs. An explicit
+                # --booking/--verifier wins when that file exists; else
+                # fall back to the dated names. If no verifier file
+                # exists at all, pass nothing and record it — the live
+                # checklist would FAIL an-verifier the same way, so that
+                # is a real defect, not a false FAIL, and must not be
+                # masked.
+                if os.path.exists(os.path.join(run, args.booking)):
+                    booking_name = args.booking
+                elif os.path.exists(os.path.join(
+                        run, "booking_%s.json" % run_date)):
+                    booking_name = "booking_%s.json" % run_date
+                else:
+                    booking_name = None
+                if args.verifier and os.path.exists(
+                        os.path.join(run, args.verifier)):
+                    verifier_name = args.verifier
+                elif os.path.exists(os.path.join(
+                        run, "verifier_result_%s.json" % run_date)):
+                    verifier_name = "verifier_result_%s.json" % run_date
+                else:
+                    verifier_name = None
+                copy_names = [args.verdicts, args.slips, args.codes,
+                              "events.json", "fixtures.json",
+                              "coverage.json", "report.html"]
+                if booking_name:
+                    copy_names.append(booking_name)
+                if verifier_name:
+                    copy_names.append(verifier_name)
+                for name in copy_names:
                     src = os.path.join(run, name)
                     if os.path.exists(src):
                         shutil.copyfile(src, os.path.join(cdir, name))
                 cmd = [sys.executable, checklist, cdir,
                        "--verdicts", args.verdicts,
                        "--slips", args.slips, "--final"]
-                if os.path.exists(os.path.join(cdir, args.booking)):
-                    cmd += ["--booking", args.booking]
+                if booking_name and os.path.exists(
+                        os.path.join(cdir, booking_name)):
+                    cmd += ["--booking", booking_name]
                 if os.path.exists(os.path.join(cdir, args.codes)):
                     cmd += ["--codes", args.codes]
+                if verifier_name and os.path.exists(
+                        os.path.join(cdir, verifier_name)):
+                    cmd += ["--verifier", verifier_name]
                 rc, out, err = run_cmd(cmd, timeout=300)
                 counts = None
                 cpath = os.path.join(cdir, "checklist.json")
@@ -765,6 +804,8 @@ def main():
                         counts = f"unparseable: {e}"
                 ev = [f"command: {' '.join(cmd)}",
                       "note: run against a temp copy; the run folder is untouched",
+                      f"booking file: {(booking_name or 'none found')}",
+                      f"verifier file: {(verifier_name or 'none found')}",
                       f"exit: {rc} (expected 0)",
                       f"checklist.json counts: {counts}"]
                 results["checklist-final"] = step(
