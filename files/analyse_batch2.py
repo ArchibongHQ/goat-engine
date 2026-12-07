@@ -979,6 +979,20 @@ def news_for(c):
     if c["eid"] in NEWS_RESULT_MIXED and c["family"] in RESULT_FAMS:
         return 40  # winner mixed across previews; goals agree, result does not
     return n
+def _gate_corners(pool):
+    """Weekly review item 1 (6 Dec 2026) on the batch 1-3 pick paths
+    (fix round, review C4): these drivers pick by combined score, not
+    by goat_scoring.decide_pick, so the corners lean-only gate is
+    applied here to the same pools decide_pick gates — the eligible
+    pool and the rule-21 fallback pools. A corners candidate carries
+    its RAW edge as c["edge"] (non-EV: raw - implied), so it is passed
+    to gs._corners_gate as raw_edge with the candidate as ref."""
+    gated = gs._corners_gate(
+        [dict(market=c.get("market_name"), label=c.get("label"),
+              raw_edge=c.get("edge"), ref=c) for c in pool])
+    return [w["ref"] for w in gated]
+
+
 def score_cand(c, md):
     raw_pct = c["not_lose"] * 100
     # NE28 (F4): the thin-data -5 lives in exactly one place —
@@ -1200,7 +1214,7 @@ for eid in IDS:
         elig = c["in_set"]
         c["eligible"] = elig
         scored.append(c)
-    elig = [c for c in scored if c["eligible"]]
+    elig = _gate_corners([c for c in scored if c["eligible"]])
     # NE31: the NE28 F5 halves-shippable exclusion is gone with the
     # 65% bar (a halves candidate on a small sample no longer needs
     # a shrunk rate >= 65% to ship; the shrinkage itself stays).
@@ -1260,8 +1274,8 @@ for eid in IDS:
                 # landed every pivot on the highest-probability short
                 # line (1H/2H Over 0.5, team Over 0.5, DC) even when
                 # another market outscored it.
-                alt = [c for c in scored
-                       if c["in_set"] and c["family"] != "asian_handicap"]
+                alt = _gate_corners([c for c in scored
+                       if c["in_set"] and c["family"] != "asian_handicap"])
                 if alt:
                     alt.sort(key=lambda c: c["score"]["total"], reverse=True)
                     pick = alt[0]
@@ -1280,24 +1294,40 @@ for eid in IDS:
         # score (rule 21: every fixture gets a selection) — D4 fix: the old
         # (not_lose, total) key picked the shortest line first, same defect
         # as the pivot fallback.
-        inset = [c for c in scored if c["in_set"]]
+        inset = _gate_corners([c for c in scored if c["in_set"]])
         if inset:
             pick = max(inset, key=lambda c: (c["score"]["total"], c["not_lose"]))
         elif scored:
-            pool = scored
-            pick = max(pool, key=lambda c: (c["score"]["total"], c["not_lose"]))
+            pool = _gate_corners(scored)
+            if pool:
+                pick = max(pool, key=lambda c: (c["score"]["total"], c["not_lose"]))
     if pick is None:
+        # Fix round (6 Dec 2026, review M6): when the pick is None
+        # because the corners lean-only gate emptied every pool,
+        # the fixture is NOT a no-markets fixture — record it
+        # distinctly (corners_lean_only) instead of no_markets.
+        _all_corners_gated = bool(scored) and all(
+            c.get("family") == "corners"
+            and (c.get("edge") or 0) < gs.CORNERS_MIN_RAW_EDGE
+            for c in scored)
+        _nb_code = ("corners_lean_only" if _all_corners_gated
+                    else "no_markets")
+        _nb_rat = ("Every priced candidate was a corners line with "
+                   "raw edge below +8, so the corners lean-only gate "
+                   "left no pick (corners_lean_only)." if _all_corners_gated
+                   else "No market could be priced on the live book "
+                   "for this fixture (no_markets).")
         verdicts.append(dict(eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
             kickoff_wat=fx["kickoff_wat"], verdict="NO_BET", market=None, market_id=None,
             specifier="", outcome=None, odds=None, confidence=None, implied_prob=None,
             raw_prob=None, value_edge=None, raw_edge=None, edge_basis=None,
-            rationale="No market could be priced on the live book for this fixture (no_markets).",
+            rationale=_nb_rat,
             bookAs=None, flag_for_oddsportal=False,
             evaluated_families=build_families(eid, md, cands, None),
             score_breakdown=None, combined_score=None, p_win=round(md["ph"], 3), p_draw=round(md["pd"], 3),
             pivoted=False, thin_data=md["thin"], previews_found=PREV[eid]["n"],
             level=level_of(fx["league"], fx["home"], fx["away"]), market_family=None, original_under_market=None,
-            no_bet_reason_code="no_markets"))
+            no_bet_reason_code=_nb_code))
         print(f"{eid} {fx['home']} v {fx['away']}: NO_BET no_markets")
         continue
     s = pick["score"]

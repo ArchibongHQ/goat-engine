@@ -117,6 +117,9 @@ CONFIDENCE_CAP = 80.0       # Weekly review item 5 (6 Dec 2026): stated
                             # confidence is capped at 80% until the
                             # fitted model lands — the 80%+ band
                             # over-claims by 10 points (ROI -10.7%).
+CORNERS_MIN_RAW_EDGE = 8.0  # Weekly review item 1 (6 Dec 2026):
+                            # corners lean-only — no corners pick is
+                            # selected unless its RAW edge is >= +8.
 
 # ── corner model (3 Dec 2026 corners fix; probe
 # ~/workspace/scratch/corners-selection-probe-2026-12-03/PROBE_REPORT.md)
@@ -1121,13 +1124,96 @@ def _story_abstains(pick, story_verdict):
     return story_fam != "corners"
 
 
+def _candidate_raw_edge(cand):
+    """A decide_pick candidate's RAW edge in points, or None when it
+    cannot be determined. The candidate contract carries the
+    calibrated edge as ``edge``; the raw edge arrives either as an
+    explicit ``raw_edge`` key (preferred — drivers should pass it)
+    or via ref, the driver's own candidate dict: batch1–4 / batch6 /
+    early drivers record the raw edge as ref["edge"], batch5 as
+    ref["raw_edge"]."""
+    if cand.get("raw_edge") is not None:
+        try:
+            return float(cand["raw_edge"])
+        except (TypeError, ValueError):
+            return None
+    ref = cand.get("ref")
+    if isinstance(ref, dict):
+        for key in ("raw_edge", "edge"):
+            if ref.get(key) is not None:
+                try:
+                    return float(ref[key])
+                except (TypeError, ValueError):
+                    return None
+    return None
+
+
+def _is_corners_candidate(cand):
+    """True when a decide_pick candidate is a corners pick. Checked
+    on the candidate's market and label, and on ref's family/market
+    (the early driver passes market=None, so the label is the only
+    signal there)."""
+    for text in (cand.get("market"), cand.get("label")):
+        if text and "corner" in str(text).lower():
+            return True
+    ref = cand.get("ref")
+    if isinstance(ref, dict):
+        if str(ref.get("family") or "").strip().lower() == "corners":
+            return True
+        for text in (ref.get("market"), ref.get("market_name")):
+            if text and "corner" in str(text).lower():
+                return True
+    return False
+
+
+def _corners_gate(cands, reasons=None):
+    """Weekly review item 1 (6 Dec 2026): corners lean-only. A corners
+    candidate survives only when its RAW edge is >= +8
+    (CORNERS_MIN_RAW_EDGE). Fix round (6 Dec 2026, review I9): a
+    corners candidate with no determinable raw edge is GATED OUT, not
+    kept — the old fail-open keep was silent (no reason recorded when
+    an unknown-raw-edge corners pick won). Every gated-out candidate
+    appends one line to `reasons` when the caller passes a list, so
+    the drop is visible, never silent. `reasons` is None by default
+    so existing callers keep working; decide_pick always passes one.
+    Non-corners candidates are never touched by this gate."""
+    kept = []
+    for cand in cands:
+        if not _is_corners_candidate(cand):
+            kept.append(cand)
+            continue
+        raw_edge = _candidate_raw_edge(cand)
+        label = (cand.get("label") or cand.get("market") or "corners")
+        if raw_edge is None:
+            if reasons is not None:
+                reasons.append(
+                    "corners pick %s gated out: raw edge unknown, "
+                    "lean-only gate cannot verify >= +8" % label)
+            continue
+        if raw_edge >= CORNERS_MIN_RAW_EDGE:
+            kept.append(cand)
+        elif reasons is not None:
+            reasons.append(
+                "corners pick %s gated out: raw edge %+.1f < +8"
+                % (label, raw_edge))
+    return kept
+
+
 def decide_pick(cands, story_verdict=None):
     """Final engine decision (A1). cands: scored candidates, each a
     dict with edge (calibrated edge, points), raw_prob (percent),
     eligible (bool: raw_prob >= 50% and non-Under-direction and not
     an OR-market "No" complement), plus market/outcome/label for
     story matching, and ref (the driver's own candidate dict, carried
-    through untouched). story_verdict: the A1 handoff dict or None.
+    through untouched). A candidate may also carry raw_edge (its raw
+    edge in points; the corners lean-only gate reads it, falling back
+    to ref — see _candidate_raw_edge). story_verdict: the A1 handoff
+    dict or None.
+    Weekly review item 1 (6 Dec 2026): corners are lean-only — a
+    corners candidate is selected only when its raw edge is >= +8.
+    The gate applies to the eligible pool AND to the rule-21 fallback
+    pool; when every candidate is a gated-out corners line the pick
+    is None (the driver records NO_BET), never a weak corners pick.
     Returns a dict: pick (the winning candidate dict), pre_story_pick
     (the max-EDGE eligible candidate before the story input),
     pre_story_edge, final_edge, story_applied (the story changed the
@@ -1138,7 +1224,12 @@ def decide_pick(cands, story_verdict=None):
     and the story market is not corners — the story has no view on
     corners, so there is no disagreement to record), fallback_used
     (no candidate cleared the 50% floor, so the pick is the max-EDGE
-    line over all candidates — rule 21), reason (one line, auditable).
+    line over all candidates — rule 21), reason (one line, auditable),
+    corners_gated_out (the gate's reason lines, one per gated-out
+    corners candidate — fix round, review I9/M6), corners_gate_emptied_pool
+    (True when the pick is None BECAUSE the gate emptied the pool, so
+    the driver can record no_bet_reason_code corners_lean_only instead
+    of no_markets/data_void — fix round, review M6).
     The combined score plays no part here: it is kept for reporting,
     slip ranking and the Best Value 5 pool only."""
     if not cands:
@@ -1146,12 +1237,29 @@ def decide_pick(cands, story_verdict=None):
                 "final_edge": None, "story_applied": False,
                 "story_candidate_found": False, "story_disagrees": False,
                 "story_abstains": False,
-                "fallback_used": False, "reason": "no candidates priced"}
-    pool = [c for c in cands if c.get("eligible")]
+                "fallback_used": False, "reason": "no candidates priced",
+                "corners_gated_out": [],
+                "corners_gate_emptied_pool": False}
+    gate_reasons = []
+    pool = _corners_gate([c for c in cands if c.get("eligible")],
+                         reasons=gate_reasons)
     fallback_used = False
     if not pool:
-        pool = list(cands)
+        fb_reasons = []
+        pool = _corners_gate(list(cands), reasons=fb_reasons)
+        gate_reasons.extend(r for r in fb_reasons
+                            if r not in gate_reasons)
         fallback_used = True
+    if not pool:
+        return {"pick": None, "pre_story_pick": None,
+                "pre_story_edge": None, "final_edge": None,
+                "story_applied": False, "story_candidate_found": False,
+                "story_disagrees": False, "story_abstains": False,
+                "fallback_used": fallback_used,
+                "reason": ("no candidate survives the corners lean-only "
+                           "gate (raw edge < +8); no pick"),
+                "corners_gated_out": gate_reasons,
+                "corners_gate_emptied_pool": bool(gate_reasons)}
     pre = max(pool, key=lambda c: (float(c["edge"]), float(c["raw_prob"])))
     pick = pre
     story_candidate = None
@@ -1199,7 +1307,9 @@ def decide_pick(cands, story_verdict=None):
             "story_candidate_found": story_candidate is not None,
             "story_disagrees": story_disagrees,
             "story_abstains": story_abstains,
-            "fallback_used": fallback_used, "reason": reason}
+            "fallback_used": fallback_used, "reason": reason,
+            "corners_gated_out": gate_reasons,
+            "corners_gate_emptied_pool": False}
 
 
 def final_story_flags(pick, story_verdict, story_applied_before=False,

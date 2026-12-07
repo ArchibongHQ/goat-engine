@@ -971,6 +971,20 @@ def news_for(c):
     if c["eid"] in NEWS_RESULT_MIXED and c["family"] in RESULT_FAMS:
         return 40  # winner mixed across previews; goals agree, result does not
     return n
+def _gate_corners(pool):
+    """Weekly review item 1 (6 Dec 2026) on the batch 1-3 pick paths
+    (fix round, review C4): these drivers pick by combined score, not
+    by goat_scoring.decide_pick, so the corners lean-only gate is
+    applied here to the same pools decide_pick gates — the eligible
+    pool and the rule-21 fallback pools. A corners candidate carries
+    its RAW edge as c["edge"] (non-EV: raw - implied), so it is passed
+    to gs._corners_gate as raw_edge with the candidate as ref."""
+    gated = gs._corners_gate(
+        [dict(market=c.get("market_name"), label=c.get("label"),
+              raw_edge=c.get("edge"), ref=c) for c in pool])
+    return [w["ref"] for w in gated]
+
+
 def score_cand(c, md):
     raw_pct = c["not_lose"] * 100
     # NE28 (F4): the thin-data -5 lives in exactly one place —
@@ -1192,7 +1206,7 @@ for eid in IDS:
         elig = c["in_set"]
         c["eligible"] = elig
         scored.append(c)
-    elig = [c for c in scored if c["eligible"]]
+    elig = _gate_corners([c for c in scored if c["eligible"]])
     # NE31: the NE28 F5 halves-shippable exclusion is gone with the
     # 65% bar (a halves candidate on a small sample no longer needs
     # a shrunk rate >= 65% to ship; the shrinkage itself stays).
@@ -1252,8 +1266,8 @@ for eid in IDS:
                 # landed every pivot on the highest-probability short
                 # line (1H/2H Over 0.5, team Over 0.5, DC) even when
                 # another market outscored it.
-                alt = [c for c in scored
-                       if c["in_set"] and c["family"] != "asian_handicap"]
+                alt = _gate_corners([c for c in scored
+                       if c["in_set"] and c["family"] != "asian_handicap"])
                 if alt:
                     alt.sort(key=lambda c: c["score"]["total"], reverse=True)
                     pick = alt[0]
@@ -1272,12 +1286,13 @@ for eid in IDS:
         # score (rule 21: every fixture gets a selection) — D4 fix: the old
         # (not_lose, total) key picked the shortest line first, same defect
         # as the pivot fallback.
-        inset = [c for c in scored if c["in_set"]]
+        inset = _gate_corners([c for c in scored if c["in_set"]])
         if inset:
             pick = max(inset, key=lambda c: (c["score"]["total"], c["not_lose"]))
         elif scored:
-            pool = scored
-            pick = max(pool, key=lambda c: (c["score"]["total"], c["not_lose"]))
+            pool = _gate_corners(scored)
+            if pool:
+                pick = max(pool, key=lambda c: (c["score"]["total"], c["not_lose"]))
     if pick is None:
         # R21 fix (5 Dec 2026): 'no_markets' is only honest when the
         # listing itself offers no markets. When the S4 odds payload is
@@ -1286,7 +1301,20 @@ for eid in IDS:
         # R21, max 2 per board) instead of the contradicted 'no_markets'.
         _odds_markets = (ev.get("odds") or {}).get("markets") or []
         _listing = ev.get("marketCount_listing") or 0
-        if not _odds_markets and _listing > 0:
+        # Fix round (6 Dec 2026, review M6): when the pick is None
+        # because the corners lean-only gate emptied every pool,
+        # the fixture is NOT a no-markets fixture — record it
+        # distinctly (corners_lean_only) instead of no_markets.
+        _all_corners_gated = bool(scored) and all(
+            c.get("family") == "corners"
+            and (c.get("edge") or 0) < gs.CORNERS_MIN_RAW_EDGE
+            for c in scored)
+        if _all_corners_gated:
+            _nb_code = "corners_lean_only"
+            _nb_rat = ("Every priced candidate was a corners line with "
+                       "raw edge below +8, so the corners lean-only gate "
+                       "left no pick (corners_lean_only).")
+        elif not _odds_markets and _listing > 0:
             _nb_code = "data_void"
             _nb_rat = (f"No usable odds data was returned for this fixture "
                        f"despite the listing advertising {_listing} markets (data_void).")
