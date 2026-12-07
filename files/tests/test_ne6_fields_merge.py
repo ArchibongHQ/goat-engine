@@ -310,13 +310,16 @@ class TestFix8Phantoms(unittest.TestCase):
                           "sr:match:111111114714242"])
 
     def test_acquire_diff_carries_the_guard(self):
-        # acquire.py cannot be imported (module-level network code), so
-        # the staged diff is the landing artifact: it must contain the
+        # The guard landed in the canonical acquire.py (the staged diff
+        # was only the landing artifact; run-folder/ is excluded from
+        # the repo as stale). acquire.py cannot be imported (module-level
+        # network code), so read its source: it must contain the
         # filter-loop guard and the hard verification.
-        diff = open(os.path.join(STAGE, "run-folder", "acquire.diff")).read()
-        self.assertIn('^sr:match:11111111', diff)
-        self.assertIn('phantom_11111111', diff)
-        self.assertIn('GUARD FAILURE: %d phantom 11111111', diff)
+        with open(os.path.join(STAGE, "acquire.py")) as f:
+            src = f.read()
+        self.assertIn('^sr:match:11111111', src)
+        self.assertIn('phantom_11111111', src)
+        self.assertIn('GUARD FAILURE: %d phantom 11111111', src)
 
     def test_phantom_verdict_is_a_merge_problem(self):
         v = _verdict(eventId="sr:match:111111114752459")
@@ -566,7 +569,7 @@ class TestMergeMainWiring(unittest.TestCase):
             env = dict(os.environ, GOAT_RUN_DIR=td,
                        TMPDIR=os.environ.get("TMPDIR", "/tmp"))
             proc = subprocess.run(
-                [sys.executable, os.path.join(STAGE, "run-folder", "merge_main.py")],
+                [sys.executable, os.path.join(STAGE, "merge_main.py")],
                 capture_output=True, text=True, env=env, cwd=td)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             out = _read(os.path.join(td, "verdicts.json"))
@@ -583,7 +586,7 @@ class TestMergeMainWiring(unittest.TestCase):
             env = dict(os.environ, GOAT_RUN_DIR=td,
                        TMPDIR=os.environ.get("TMPDIR", "/tmp"))
             proc = subprocess.run(
-                [sys.executable, os.path.join(STAGE, "run-folder", "merge_main.py")],
+                [sys.executable, os.path.join(STAGE, "merge_main.py")],
                 capture_output=True, text=True, env=env, cwd=td)
             self.assertEqual(proc.returncode, 1)
             self.assertIn("phantom", proc.stdout)
