@@ -1196,15 +1196,19 @@ def run_prep(date, run_dir, fixtures_path, limiter=None, sleep_fn=None,
         log_entries.append({"feed": "unified_sport_matches",
                             "ref": date, "outcome": "error",
                             "error": _daylist_error})
+    gate = ("prep_partial" if (packet["counts"]["fetch_errors"]
+                             or packet["counts"].get("daylist_fallback_failed"))
+            else "prep_ok")
+    # Issue #6: the gate lives ON the prep file (livescore_prep.gate),
+    # not just in the return value / stdout — the starter polls the
+    # file for it, and Phase B combines its own gate with this one.
+    packet["gate"] = gate
     packet_path = os.path.join(run_dir, "livescore_prep_%s.json" % date)
     from livescore_common import atomic_write_json
     atomic_write_json(packet_path, packet)
     log_path = os.path.join(run_dir,
                             "livescore_fetch_log_%s_prep.json" % date)
     write_fetch_log(log_path, log_entries)
-    gate = ("prep_partial" if (packet["counts"]["fetch_errors"]
-                             or packet["counts"].get("daylist_fallback_failed"))
-            else "prep_ok")
     return packet, gate, packet_path
 
 
