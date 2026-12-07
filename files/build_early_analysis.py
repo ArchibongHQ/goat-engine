@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
+import goat_pricing as gp  # F-225: resolve_blended_lambdas (AH blended basis)
 
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
@@ -263,11 +264,27 @@ results = {}
 for eid, md in MODEL.items():
     lam = md["lh"] + md["la"]
     ph0, pd0, pa0 = p_1x2(md["lh"], md["la"])
-    mdg = margin_dist(md["lh"], md["la"])
+    # F-225: the AH margin distribution is built from the blended-basis
+    # re-solve (MODEL ph/pd/pa), never the pure grid — the pure grid is
+    # what let Al Sadd claim P(home win) 53.6% + P(away not-lose)
+    # 62.7% = 116.3%. The ±0.5 AH lines already read the blend
+    # directly; only the ±1.0/±1.5 lines (and their push probs) read
+    # this margin, so the re-solve changes exactly those lines. When
+    # the blend cannot be inverted within tolerance, the margin-based
+    # lines are not priced at all (see the AH blocks below).
+    ah_lh, ah_la, ah_dev = gp.resolve_blended_lambdas(md["ph"], md["pd"], md["pa"], lam)
+    ah_ok = ah_dev <= gp.AH_BLEND_TOLERANCE
+    ah_note = ("AH ±1.0/±1.5 priced off the blended-basis re-solve (λ %.2f–%.2f, invariant dev %.1f pts)."
+               % (ah_lh, ah_la, ah_dev * 100) if ah_ok else
+               "AH ±1.0/±1.5 NOT priced: blended 1X2 cannot be inverted to a Poisson grid within %.0f pts "
+               "(dev %.1f pts) — ±0.5 lines still read the blend directly."
+               % (gp.AH_BLEND_TOLERANCE * 100, ah_dev * 100))
+    mdg = margin_dist(ah_lh, ah_la)
     l1 = H1_LAM.get(eid, md["h1f"] + md["a1f"])
     l2 = H2_LAM.get(eid, md["h2f"] + md["a2f"])
     h = dict(
         lam=lam, poisson_1x2=(ph0, pd0, pa0), margin=mdg,
+        ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note,
         p_over15=p_over(lam, 1.5)[0], p_over25=p_over(lam, 2.5)[0],
         p_over35=p_over(lam, 3.5)[0], p_btts=(1 - pois(md["lh"], 0)) * (1 - pois(md["la"], 0)),
         l1=l1, l2=l2, p1h_o05=1 - pois(l1, 0), p2h_o05=1 - pois(l2, 0),
@@ -473,6 +490,11 @@ for eid, md in MODEL.items():
             ("AH Away +0.5", md["pd"] + md["pa"], "Away (+0.5)", "Away", "+0.5"),
             ("AH Home +0.5", md["ph"] + md["pd"], "Home (+0.5)", "Home", "+0.5"),
         ):
+            # F-225: margin-based lines (±1.5) are not priced when the
+            # blend cannot be inverted within tolerance; the ±0.5
+            # lines read the blend directly and are unaffected.
+            if line in ("+1.5", "-1.5") and not r.get("ah_ok", True):
+                continue
             in_set = _ah_in(side, line)
             _opp = {"Home (+1.5)": "Away (-1.5)", "Away (+1.5)": "Home (-1.5)",
                     "Home (-0.5)": "Away (+0.5)", "Away (-0.5)": "Home (+0.5)",
@@ -486,7 +508,9 @@ for eid, md in MODEL.items():
                 cands.append(c)
     # AH +1.0 push lines (underdog side is in the rule-19 set; EV method, rule 25)
     # plus AH -1.0 push lines (dominant-team rule-18 lines).
-    if ah:
+    # F-225: all four are margin-based — not priced when the blend
+    # cannot be inverted within tolerance.
+    if ah and r.get("ah_ok", True):
         for lbl, pwin, ppush, key, side, line in (
             ("AH Away +1.0", md["pd"] + md["pa"], r["margin"].get(1, 0.0), "Away (+1.0)", "Away", "+1.0"),
             ("AH Home +1.0", md["ph"] + md["pd"], r["margin"].get(-1, 0.0), "Home (+1.0)", "Home", "+1.0"),
@@ -861,7 +885,12 @@ def build_families(eid):
                    ("Home (-0.5)", md["ph"]), ("Away (-0.5)", md["pa"]),
                    ("Home (-1.5)", r["p_marg_ge2_h"]), ("Away (-1.5)", r["p_marg_ge2_a"]),
                    ("Away (+0.5)", md["pd"] + md["pa"]),
-                   ("Home (+0.5)", md["ph"] + md["pd"])): 
+                   ("Home (+0.5)", md["ph"] + md["pd"])):
+        # F-225: margin-based lines (±1.5) are not priced when the blend
+        # cannot be inverted within tolerance — keep them out of the
+        # family text too, so the reason never lists an unpriced line.
+        if ("+1.5" in key or "-1.5" in key) and not r.get("ah_ok", True):
+            continue
         _opp = {"Home (+1.5)": "Away (-1.5)", "Away (+1.5)": "Home (-1.5)",
                 "Home (-0.5)": "Away (+0.5)", "Away (-0.5)": "Home (+0.5)",
                 "Home (-1.5)": "Away (+1.5)", "Away (-1.5)": "Home (+1.5)",
@@ -875,13 +904,17 @@ def build_families(eid):
                           ("Home (+1.0)", md["ph"] + md["pd"], r["margin"].get(-1, 0.0)),
                           ("Home (-1.0)", r["p_marg_ge2_h"], r["margin"].get(1, 0.0)),
                           ("Away (-1.0)", r["p_marg_ge2_a"], r["margin"].get(-1, 0.0))):
+        # F-225: ±1.0 lines are margin-based — same skip as above.
+        if not r.get("ah_ok", True):
+            continue
         if _k in ah:
             _val = _pw + 0.5 * _pp
             ah_lines.append(f"{_k} @{ah[_k]} value {pct(_val)}% (push line, EV method)")
     F["asian_handicap"] = fam("asian_handicap", False,
         "Priced from the goals distribution: " + "; ".join(ah_lines) + ". "
         "Favourite-side +1.5/+0.5 lines are NOT in the rule-19 low-variance set (underdog side only, plus rule-18 "
-        "dominant-team lines); no pivot applies here, so they are evaluated, not selected.")
+        "dominant-team lines); no pivot applies here, so they are evaluated, not selected. "
+        + r.get("ah_note", ""))
     # handicap_3way (the (X:Y) outcomes inside the same "Handicap" market)
     h3 = []
     for hc, p in (("(1:0)", md["ph"] + md["pd"]), ("(0:1)", md["pd"] + md["pa"])):

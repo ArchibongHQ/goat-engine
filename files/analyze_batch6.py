@@ -565,6 +565,20 @@ for eid in ORDER:
         # no book blend. Only reachable when m1 is None.
         ph, pd, pa = ph_p, pd_p, pa_p
     s = ph+pd+pa; ph, pd, pa = ph/s, pd/s, pa/s
+    # F-225: AH is priced off the BLENDED basis, not the pure grid.
+    # Re-solve the Poisson split whose 1X2 best matches the blended
+    # triple at the same total; the AH margin distribution below is
+    # built from these lambdas. When no grid reproduces the blend
+    # within tolerance, AH is not priced on this fixture at all (the
+    # pure grid is what let Al Sadd claim P(home win) 53.6% +
+    # P(away not-lose) 62.7% = 116.3%).
+    ah_lh, ah_la, ah_dev = gp.resolve_blended_lambdas(ph, pd, pa, lam_tot)
+    ah_ok = ah_dev <= gp.AH_BLEND_TOLERANCE
+    ah_note = ("AH priced off the blended-basis re-solve (λ %.2f–%.2f, invariant dev %.1f pts)."
+               % (ah_lh, ah_la, ah_dev * 100) if ah_ok else
+               "AH NOT priced: blended 1X2 cannot be inverted to a Poisson grid within %.0f pts "
+               "(dev %.1f pts) — no AH line on this fixture."
+               % (gp.AH_BLEND_TOLERANCE * 100, ah_dev * 100))
     # ---- weather penalty ----
     w = p.get('weather') or {}
     wx_pen = 0
@@ -744,9 +758,11 @@ for eid in ORDER:
                 fair = (1-pd)/pw
                 add('draw_no_bet', m, oc, pr, pw*(m['outcomes'][oc]-fair)*100, ev=True,
                     extra={'p_win': pw, 'p_draw': pd})
-    # AH
-    md = margin_dist(lh, la)
-    for m in find_markets(p, 'Handicap'):
+    # AH (F-225: priced off the blended-basis margin distribution;
+    # md_ah is None when the blend cannot be inverted within tolerance,
+    # and then no AH line is priced on this fixture at all).
+    md_ah = margin_dist(ah_lh, ah_la) if ah_ok else None
+    for m in (find_markets(p, 'Handicap') if md_ah is not None else []):
         if 'Asian Handicap' not in m['desc']: continue
         try: hcp = float(m['desc'].split('Asian Handicap', 1)[1].strip())
         except ValueError: continue
@@ -764,12 +780,12 @@ for eid in ORDER:
             elif oc.startswith('Away'): side = 'Away'
             else: continue
             if side == 'Home':
-                pw = sum(v for m_, v in md.items() if m_ + hcp > 0)
+                pw = sum(v for m_, v in md_ah.items() if m_ + hcp > 0)
                 side_fav = ph >= pa
             else:
-                pw = sum(v for m_, v in md.items() if m_ + hcp < 0)
+                pw = sum(v for m_, v in md_ah.items() if m_ + hcp < 0)
                 side_fav = pa > ph
-            pp = sum(v for m_, v in md.items() if abs(m_ + hcp) < 1e-9)
+            pp = sum(v for m_, v in md_ah.items() if abs(m_ + hcp) < 1e-9)
             val = pw + 0.5 * pp
             fair = 1.0 / val if val > 0 else 999
             edge = pw * (m['outcomes'][oc] - fair) * 100
@@ -1314,6 +1330,11 @@ for eid in ORDER:
         fams['result_and_totals']['reason'] += (' Or-GG / Or-Clean-Sheet markets offered but '
                                                 'not priced (no joint model for clean-sheet/BTTS '
                                                 'OR combos) — evaluated, not selected.')
+    # F-225: the AH basis is recorded on the family so the audit trail
+    # shows whether AH was priced off the blended re-solve or skipped
+    # for an un-invertible blend.
+    if 'asian_handicap' in fams:
+        fams['asian_handicap']['reason'] += ' ' + ah_note
     # ---- level ----
     lg = NAMES[eid]['league']
     level = "Women's" if ('Women' in lg or 'women' in lg) else ('U21' if 'U21' in lg else ('U23' if 'U23' in lg else 'Senior'))
@@ -1357,6 +1378,7 @@ for eid in ORDER:
         r3 = f" Pivot (rule 18): the best market was Under-direction ({orig_under}), banned by rule 17, so pivoted to {_pt_txt}."
     if thin:
         r3 += " Data-thin fixture (data score %d/100) — confidence discounted, best low-variance market taken." % data
+    r3 += " " + ah_note  # F-225: AH basis (blended re-solve, or the skip)
     if story_applied:
         r3 += (" The story selector's market (%s %s) was within 5 "
                "calibrated-edge points of the max-Edge line, so it won "

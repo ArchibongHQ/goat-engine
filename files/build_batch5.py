@@ -460,6 +460,20 @@ def build_model(eid):
         pa = 0.5 * pa_p + 0.5 * book1x2[2]
     else:
         ph, pd, pa = ph_p, pd_p, pa_p
+    # F-225: AH is priced off the BLENDED basis, not the pure grid.
+    # Re-solve the Poisson split whose 1X2 best matches the blended
+    # triple at the same total; build_cands builds the AH margin
+    # distribution from these lambdas. When no grid reproduces the
+    # blend within tolerance, AH is not priced on this fixture at all
+    # (the pure grid is what let Al Sadd claim P(home win) 53.6% +
+    # P(away not-lose) 62.7% = 116.3%).
+    ah_lh, ah_la, ah_dev = gp.resolve_blended_lambdas(ph, pd, pa, lh + la)
+    ah_ok = ah_dev <= gp.AH_BLEND_TOLERANCE
+    ah_note = ("AH priced off the blended-basis re-solve (λ %.2f–%.2f, invariant dev %.1f pts)."
+               % (ah_lh, ah_la, ah_dev * 100) if ah_ok else
+               "AH NOT priced: blended 1X2 cannot be inverted to a Poisson grid within %.0f pts "
+               "(dev %.1f pts) — no AH line on this fixture."
+               % (gp.AH_BLEND_TOLERANCE * 100, ah_dev * 100))
     # halves (shrink toward league half rates; weight by halves sample size)
     # D25/A-fix (3 Dec 2026): the shrinkage is goat_pricing.halves_rate_shrunk
     # (k=6 prior, n<3 quarantined to the season rate) — the old hand-rolled
@@ -524,6 +538,7 @@ def build_model(eid):
     return dict(eid=eid, lh=lh, la=la, ph=ph, pd=pd, pa=pa, book1x2=book1x2,
                 book_lam=book_lam, lg_total=lg_total, lg_hx=lg_hx, lg_ax=lg_ax,
                 halves_n=halves_n, halves_quarantined=halves_quarantined,
+                ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note,
                 h1=h1s, h2=h2s, a1=a1s, a2=a2s, ch=ch, ca=ca,
                 precip=precip, wind=wind, bad_weather=bad_weather,
                 elo_h=elo_h, elo_a=elo_a, covered=covered, adequate=adequate,
@@ -606,6 +621,15 @@ def cand(family, market, spec, outcome, odds, raw, imp, is_ev, conf_basis=None,
 def build_cands(eid, M):
     lh, la, ph, pd, pa = M["lh"], M["la"], M["ph"], M["pd"], M["pa"]
     md = margin_dist(lh, la)
+    # F-225: the AH margin distribution is built from the blended-basis
+    # lambdas (build_model), never the pure grid. md_ah is None when the
+    # blend cannot be inverted within tolerance — then no AH line is
+    # priced on this fixture at all. Other families keep the pure grid
+    # (totals/BTTS price goal counts, not the 1X2 split).
+    if M.get("ah_ok", True) and "ah_lh" in M and "ah_la" in M:
+        md_ah = margin_dist(M["ah_lh"], M["ah_la"])
+    else:
+        md_ah = None
     tot = lh + la
     # NE28 (F4): the thin flag is computed once here and threaded into
     # every cand() call via the local wrapper below, so no call site
@@ -678,8 +702,11 @@ def build_cands(eid, M):
         add(cand("double_chance", "Double Chance", "", "Draw or Away", m["Draw or Away"], pa + pd, imp[2], True,
                  conf_basis=pa * 100, in_set=True, direction="away", fair_odds=1.0 / max(pa + pd, 1e-6)))
     # ---- Asian Handicap (rule 25: whole-line refund value)
+    # F-225: priced off the blended-basis margin distribution (md_ah);
+    # when md_ah is None the blend could not be inverted within
+    # tolerance and no AH line is priced on this fixture.
     dom = "home" if ph >= pa else "away"
-    for me in market_entries(eid, "Handicap"):
+    for me in (market_entries(eid, "Handicap") if md_ah is not None else []):
         desc = me.get("desc", "")
         if not desc.startswith("Asian Handicap"): continue
         try: hcp = float(desc.split()[-1])
@@ -696,10 +723,10 @@ def build_cands(eid, M):
             # (home -2.5 needs margin >= 3); away wins if margin < -hcp.
             t = -hcp
             if side == "home":
-                p_win = sum(p for d, p in md.items() if d > t)
+                p_win = sum(p for d, p in md_ah.items() if d > t)
             else:
-                p_win = sum(p for d, p in md.items() if d < t)
-            p_push = md.get(int(t), 0.0) if float(t) == int(float(t)) else 0.0
+                p_win = sum(p for d, p in md_ah.items() if d < t)
+            p_push = md_ah.get(int(t), 0.0) if float(t) == int(float(t)) else 0.0
             raw = p_win + 0.5 * p_push
             # margin-removed implied: use the pair (home/away odds of this line)
             other = "Away" if side == "home" else "Home"
@@ -1408,7 +1435,7 @@ FAM_MARKETS = {
     "corners": ["Home Team Total Corners", "Away Team Total Corners", "Corners - Over/Under"],
 }
 
-def build_families(eid, scored, pick_c, halves_quarantined=False):
+def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
     fams = {}
     for k in FAM_KEYS:
         cs = [c for c in scored if c["family"] == k]
@@ -1485,6 +1512,11 @@ def build_families(eid, scored, pick_c, halves_quarantined=False):
     if halves_quarantined and "halves" in fams:
         fams["halves"]["reason"] += (" Halves quarantined — n<3, rates are "
                                      "the 45/55 season split, no halves signal.")
+    # F-225: the AH basis is recorded on the family so the audit trail
+    # shows whether AH was priced off the blended re-solve or skipped
+    # for an un-invertible blend.
+    if ah_note and "asian_handicap" in fams:
+        fams["asian_handicap"]["reason"] += " " + ah_note
     or_unpriced = [nm for nm in ("Home Team Or GG/NG", "Draw Or GG/NG", "Away Team Or GG/NG",
                                  "Home Or Any Clean Sheet", "Draw Or Any Clean Sheet",
                                  "Away Or Any Clean Sheet") if has_market(eid, nm)]
@@ -1535,6 +1567,8 @@ def rationale_text(eid, M, pick_c, pivoted, orig_under, tier):
             core += (f" PIVOT (rule 18): the best market was {orig_under}, banned by rule 17, so the pick "
                      f"pivots to the next strongly-supported low-variance market by combined score.")
     core += (f" Previews ({pv['n']} found, 5 Dec 2026): {pv['note']}.{fd_txt}{elo_txt}{w_txt}{ms_txt}")
+    if M.get("ah_note"):
+        core += " " + M["ah_note"]
     _rss_note = pick_c.get("rss_news_note")
     if _rss_note:
         core += " RSS news: %s." % _rss_note
@@ -1592,7 +1626,8 @@ def main():
                     "selection_desc": pick_c["outcome"],
                     "market_id": live_market_id(eid, pick_c["market"], pick_c["outcome"])},
             flag_for_oddsportal=bool(abs(pick_c["value_edge"]) > 10),
-            evaluated_families=build_families(eid, scored, pick_c, M.get("halves_quarantined", False)),
+            evaluated_families=build_families(eid, scored, pick_c, M.get("halves_quarantined", False),
+                                              ah_note=M.get("ah_note")),
             score_breakdown=sb, combined_score=pick_c["combined_score"],
             p_win=p_win_for_pick(pick_c, M), p_draw=round(M["pd"], 3),
             pivoted=pivoted, thin_data=thin, previews_found=pv["n"],

@@ -343,6 +343,84 @@ def ah_cover_prob(lam_h, lam_a, line, side):
     raise ValueError("line must be a whole, half or quarter line, got %r" % (line,))
 
 
+# The AH blended-basis invariant (F-225): P(home win) + P(away not-lose)
+# must equal 100% per fixture. No Poisson grid at the match total can
+# reproduce every blended triple exactly (the draw probability absorbs
+# the residual), so the gate below is on the worst marginal deviation,
+# not on zero — 2 pts, grounded on a 504-case realistic-blend sweep
+# (worst 2.51 pts at an extreme 0.6/2.0 split; 6/504 over 2 pts).
+AH_BLEND_TOLERANCE = 0.02
+
+
+def _poisson_1x2(lam_h, lam_a):
+    """(P(home win), P(draw), P(away win)) for independent Poissons,
+    over the full pmf tails. Same grid the batch builders' local
+    p_1x2 computes over 0..12 (tail mass beyond 12 goals is <1e-5 for
+    any sane lambda, so the two agree to far below the AH tolerance)."""
+    pmf_h = _poisson_pmf_list(lam_h)
+    pmf_a = _poisson_pmf_list(lam_a)
+    ph = pd = pa = 0.0
+    for h, p_h in enumerate(pmf_h):
+        for a, p_a in enumerate(pmf_a):
+            p = p_h * p_a
+            if h > a:
+                ph += p
+            elif h == a:
+                pd += p
+            else:
+                pa += p
+    return ph, pd, pa
+
+
+def resolve_blended_lambdas(ph, pd, pa, lam_tot):
+    """Re-solve the Poisson split (lh, la) whose 1X2 best matches the
+    blended (ph, pd, pa) at fixed total lam_tot (F-225).
+
+    The 1X2 family is priced off the blended 1X2 (Poisson + book) while
+    Asian Handicap was priced off the pure, unblended Poisson grid — so
+    one fixture could claim P(home win) 53.6% and P(away not-lose)
+    62.7% at once (Al Sadd, 7 Dec: claimed raw edge +94.5, true edge
+    about -13). AH must be priced off the same blended basis: invert
+    the blended triple back to lambdas at the same total, then price
+    the margin distribution from those lambdas.
+
+    Search: home share sh in [0.05, 0.95], 200 steps, minimising
+    |ph_grid - ph| + |pa_grid - pa| — the same grid-search inversion
+    the batch builders already use for the thin-halves book calibration.
+    Returns (lh, la, dev) where dev = |ph_grid - ph| is the invariant
+    deviation |P(home win) + P(away not-lose) - 1| on the re-solved
+    grid (P(away not-lose) = 1 - ph_grid there). Callers gate AH
+    pricing on dev <= AH_BLEND_TOLERANCE and skip the family (never
+    silently price it off the pure grid) when the grid cannot
+    reproduce the blend.
+    """
+    ph = _check_prob(ph, "ph")
+    pd = _check_prob(pd, "pd")
+    pa = _check_prob(pa, "pa")
+    lam_tot = _check_lambda(lam_tot, "lam_tot")
+    if lam_tot <= 0:
+        raise ValueError("lam_tot must be > 0, got %r" % (lam_tot,))
+    if abs(ph + pd + pa - 1.0) > 0.01:
+        raise ValueError("blended 1X2 must sum to 1.0, got %.4f" % (ph + pd + pa))
+    best = None
+    for i in range(201):
+        sh = 0.05 + 0.90 * i / 200.0
+        lh, la = lam_tot * sh, lam_tot * (1.0 - sh)
+        g = _poisson_1x2(lh, la)
+        err = abs(g[0] - ph) + abs(g[2] - pa)
+        if best is None or err < best[0]:
+            best = (err, lh, la, g)
+    _err, lh, la, g = best
+    # dev is the INVARIANT deviation |P(home win) + P(away not-lose) - 1|
+    # on the re-solved grid: P(away not-lose) = 1 - ph_grid there, so it
+    # is exactly |ph_grid - ph|. (The away-win deviation |pa_grid - pa|
+    # is not part of the invariant — the draw probability absorbs the
+    # residual when no grid reproduces all three blended numbers — so
+    # it is not gated here.)
+    dev = abs(g[0] - ph)
+    return lh, la, dev
+
+
 # ------------------------------------------------------------------ halves
 
 def halves_rate_shrunk(observed_rate, n, season_rate, k=6):
