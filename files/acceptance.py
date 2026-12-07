@@ -292,7 +292,8 @@ def slip_ids(slips_path):
 
 def build_mutant_board(verdicts_path, slips_path, out_dir):
     """Build the mutant board: copies of verdicts + slips with two deliberate
-    breaks. Returns {"dnb": {...}, "under": {...}} describing the mutations.
+    breaks. Returns {"dnb": {...} or None, "under": {...} or None} describing
+    the mutations.
 
     DNB mutant: the first in-slip Draw No Bet SELECTION has its raw_edge
     replaced by the banned not-lose edge ((p_win + p_draw) * odds - 1, in
@@ -300,6 +301,12 @@ def build_mutant_board(verdicts_path, slips_path, out_dir):
     recomputes (R25) then disagrees by far more than its +/-1.5 pt tolerance.
     Under mutant: the first in-slip SELECTION with an Over outcome is turned
     into an Over/Under totals selection with outcome "Under 2.5" (R17).
+
+    F-231 (7 Dec 2026): a mutant whose shape the board does not supply is
+    UNCOVERED, never a construction failure — info["dnb"] (or ["under"]) is
+    None and the other mutant is still built. Only when NEITHER shape
+    exists does the build raise. The caller must require the kill only
+    for the mutants that were built.
     """
     vs = load_verdicts(verdicts_path)
     ids = slip_ids(slips_path)
@@ -341,15 +348,33 @@ def build_mutant_board(verdicts_path, slips_path, out_dir):
             x["outcome"] = "Under 2.5"
         if info["dnb"] and info["under"]:
             break
-    if not info["dnb"]:
-        raise ValueError("mutant: no in-slip Draw No Bet SELECTION found")
-    if not info["under"]:
-        raise ValueError("mutant: no in-slip SELECTION with an Over outcome found")
+    if not info["dnb"] and not info["under"]:
+        raise ValueError(
+            "mutant: no in-slip Draw No Bet SELECTION and no in-slip "
+            "SELECTION with an Over outcome found")
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "verdicts_mutant.json"), "w",
               encoding="utf-8") as f:
         json.dump(vs, f, indent=1)
     shutil.copyfile(slips_path, os.path.join(out_dir, "slips_mutant.json"))
+    if info["dnb"]:
+        dnb_lines = (f"DNB mutant: {info['dnb']['fixture']} "
+                     f"({info['dnb']['eventId']}): "
+                     f"raw_edge {info['dnb']['old_raw_edge']} -> "
+                     f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
+                     f"EV edge is {info['dnb']['ev_edge']}).\n")
+    else:
+        dnb_lines = ("DNB mutant: UNCOVERED — no in-slip Draw No Bet "
+                     "SELECTION on this board.\n")
+    if info["under"]:
+        under_lines = (f"Under mutant: {info['under']['fixture']} "
+                       f"({info['under']['eventId']}): "
+                       f"{info['under']['old_market']} "
+                       f"{info['under']['old_outcome']} -> "
+                       "Over/Under Under 2.5.\n")
+    else:
+        under_lines = ("Under mutant: UNCOVERED — no in-slip SELECTION "
+                       "with an Over outcome on this board.\n")
     with open(os.path.join(out_dir, "MUTANT_README.txt"), "w",
               encoding="utf-8") as f:
         f.write("SYNTHETIC TEST FIXTURE — NOT A REAL BOARD\n"
@@ -357,14 +382,7 @@ def build_mutant_board(verdicts_path, slips_path, out_dir):
                 "built by acceptance.py step 4 (mutant-red) to prove the validator "
                 "can go red. It must never be booked, delivered, or presented as "
                 "analysis.\n"
-                f"DNB mutant: {info['dnb']['fixture']} ({info['dnb']['eventId']}): "
-                f"raw_edge {info['dnb']['old_raw_edge']} -> "
-                f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
-                f"EV edge is {info['dnb']['ev_edge']}).\n"
-                f"Under mutant: {info['under']['fixture']} "
-                f"({info['under']['eventId']}): "
-                f"{info['under']['old_market']} {info['under']['old_outcome']} -> "
-                "Over/Under Under 2.5.\n")
+                + dnb_lines + under_lines)
     return info
 
 
@@ -623,21 +641,38 @@ def main():
                              if ln.startswith("RESULT:")]
                 has_r25 = "R25" in out
                 has_r17 = "R17" in out
+                # F-231: a mutant whose shape the board does not supply
+                # is UNCOVERED, not a failure — require its kill only
+                # when it was built.
+                if info["dnb"] is None:
+                    dnb_ev = ["DNB mutant: UNCOVERED — no in-slip Draw No "
+                              "Bet SELECTION on this board"]
+                    dnb_ok = True
+                else:
+                    dnb_ev = [f"DNB mutant: {info['dnb']['fixture']} — raw_edge "
+                              f"{info['dnb']['old_raw_edge']} -> "
+                              f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
+                              f"EV edge {info['dnb']['ev_edge']})"]
+                    dnb_ok = has_r25
+                if info["under"] is None:
+                    under_ev = ["Under mutant: UNCOVERED — no in-slip "
+                                "SELECTION with an Over outcome on this board"]
+                    under_ok = True
+                else:
+                    under_ev = [f"Under mutant: {info['under']['fixture']} — "
+                                f"{info['under']['old_market']} "
+                                f"{info['under']['old_outcome']} -> Over/Under Under 2.5"]
+                    under_ok = has_r17
                 ev = ["mutant board built in a temp dir (synthetic fixture; "
-                      "run folder untouched)",
-                      f"DNB mutant: {info['dnb']['fixture']} — raw_edge "
-                      f"{info['dnb']['old_raw_edge']} -> "
-                      f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
-                      f"EV edge {info['dnb']['ev_edge']})",
-                      f"Under mutant: {info['under']['fixture']} — "
-                      f"{info['under']['old_market']} "
-                      f"{info['under']['old_outcome']} -> Over/Under Under 2.5",
+                      "run folder untouched)"] + dnb_ev + under_ev + [
                       f"validator exit: {rc} (required: 1)",
                       f"observed: {(summary[0] if summary else '(no summary line)')}",
                       f"result: {(result_ln[0] if result_ln else '(no RESULT line)')} "
                       "(required: RESULT: FAIL)",
-                      f"R25 finding present: {has_r25} (required: True)",
-                      f"R17 finding present: {has_r17} (required: True)"]
+                      f"R25 finding present: {has_r25} "
+                      f"(required: {'True' if info['dnb'] else 'n/a — DNB UNCOVERED'})",
+                      f"R17 finding present: {has_r17} "
+                      f"(required: {'True' if info['under'] else 'n/a — Under UNCOVERED'})"]
                 # Patch A3-3: restriction mutants, opportunistic.
                 _events = events_p if os.path.exists(events_p) else None
                 extra_ok = True
@@ -676,7 +711,7 @@ def main():
                     ev.append(f"R21 mutant: construction failed: {e}")
                     extra_ok = False
                 ok = rc == 1 and result_ln and "FAIL" in result_ln[0] \
-                    and has_r25 and has_r17 and extra_ok
+                    and dnb_ok and under_ok and extra_ok
                 results["mutant-red"] = step(
                     "4/7 mutant-red", "PASS" if ok else "FAIL", ev)
         except Exception as e:
