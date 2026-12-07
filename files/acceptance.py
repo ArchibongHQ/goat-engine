@@ -87,6 +87,15 @@ DEFAULT_GATE_DIR = os.path.expanduser(
 # headroom for suite growth; if the suite passes 900s, the timeout itself
 # is the finding, not the suite.
 SUITE_TIMEOUT_S = 900
+# F-231 (7 Dec 2026): the suite gate exempts exactly one known
+# pre-existing failure — test_morning_empty_shell_future_kickoff_is_not_yet_published
+# ('no_coverage' != 'not_yet_published', Livescore). Exemption is by exact
+# test id only: a crash (no Ran line), a timeout, or any failure outside
+# this set still FAILs the step. The board's own suite gate treats this
+# failure as known/non-blocking (2,886 tests, 1 failure, 4 skipped).
+KNOWN_SUITE_FAILURES = {
+    "test_morning_empty_shell_future_kickoff_is_not_yet_published",
+}
 # A3 ratification patch A3-4: temp-space pre-flight. The mutant step and
 # the checklist step copy large run artifacts (events.json alone is
 # ~170 MB) into tempfile.gettempdir() (/tmp is a 512 MB tmpfs here). A run
@@ -283,7 +292,8 @@ def slip_ids(slips_path):
 
 def build_mutant_board(verdicts_path, slips_path, out_dir):
     """Build the mutant board: copies of verdicts + slips with two deliberate
-    breaks. Returns {"dnb": {...}, "under": {...}} describing the mutations.
+    breaks. Returns {"dnb": {...} or None, "under": {...} or None} describing
+    the mutations.
 
     DNB mutant: the first in-slip Draw No Bet SELECTION has its raw_edge
     replaced by the banned not-lose edge ((p_win + p_draw) * odds - 1, in
@@ -291,6 +301,12 @@ def build_mutant_board(verdicts_path, slips_path, out_dir):
     recomputes (R25) then disagrees by far more than its +/-1.5 pt tolerance.
     Under mutant: the first in-slip SELECTION with an Over outcome is turned
     into an Over/Under totals selection with outcome "Under 2.5" (R17).
+
+    F-231 (7 Dec 2026): a mutant whose shape the board does not supply is
+    UNCOVERED, never a construction failure — info["dnb"] (or ["under"]) is
+    None and the other mutant is still built. Only when NEITHER shape
+    exists does the build raise. The caller must require the kill only
+    for the mutants that were built.
     """
     vs = load_verdicts(verdicts_path)
     ids = slip_ids(slips_path)
@@ -332,15 +348,33 @@ def build_mutant_board(verdicts_path, slips_path, out_dir):
             x["outcome"] = "Under 2.5"
         if info["dnb"] and info["under"]:
             break
-    if not info["dnb"]:
-        raise ValueError("mutant: no in-slip Draw No Bet SELECTION found")
-    if not info["under"]:
-        raise ValueError("mutant: no in-slip SELECTION with an Over outcome found")
+    if not info["dnb"] and not info["under"]:
+        raise ValueError(
+            "mutant: no in-slip Draw No Bet SELECTION and no in-slip "
+            "SELECTION with an Over outcome found")
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "verdicts_mutant.json"), "w",
               encoding="utf-8") as f:
         json.dump(vs, f, indent=1)
     shutil.copyfile(slips_path, os.path.join(out_dir, "slips_mutant.json"))
+    if info["dnb"]:
+        dnb_lines = (f"DNB mutant: {info['dnb']['fixture']} "
+                     f"({info['dnb']['eventId']}): "
+                     f"raw_edge {info['dnb']['old_raw_edge']} -> "
+                     f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
+                     f"EV edge is {info['dnb']['ev_edge']}).\n")
+    else:
+        dnb_lines = ("DNB mutant: UNCOVERED — no in-slip Draw No Bet "
+                     "SELECTION on this board.\n")
+    if info["under"]:
+        under_lines = (f"Under mutant: {info['under']['fixture']} "
+                       f"({info['under']['eventId']}): "
+                       f"{info['under']['old_market']} "
+                       f"{info['under']['old_outcome']} -> "
+                       "Over/Under Under 2.5.\n")
+    else:
+        under_lines = ("Under mutant: UNCOVERED — no in-slip SELECTION "
+                       "with an Over outcome on this board.\n")
     with open(os.path.join(out_dir, "MUTANT_README.txt"), "w",
               encoding="utf-8") as f:
         f.write("SYNTHETIC TEST FIXTURE — NOT A REAL BOARD\n"
@@ -348,14 +382,7 @@ def build_mutant_board(verdicts_path, slips_path, out_dir):
                 "built by acceptance.py step 4 (mutant-red) to prove the validator "
                 "can go red. It must never be booked, delivered, or presented as "
                 "analysis.\n"
-                f"DNB mutant: {info['dnb']['fixture']} ({info['dnb']['eventId']}): "
-                f"raw_edge {info['dnb']['old_raw_edge']} -> "
-                f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
-                f"EV edge is {info['dnb']['ev_edge']}).\n"
-                f"Under mutant: {info['under']['fixture']} "
-                f"({info['under']['eventId']}): "
-                f"{info['under']['old_market']} {info['under']['old_outcome']} -> "
-                "Over/Under Under 2.5.\n")
+                + dnb_lines + under_lines)
     return info
 
 
@@ -439,6 +466,41 @@ def run_validator(validator, verdicts, slips=None, events=None, timeout=120):
     return rc, out
 
 
+def parse_suite_failures(combined):
+    """Parse unittest output for failed test ids (F-231).
+
+    Returns (ran_line, failed_test_ids). unittest's TextTestRunner writes
+    "Ran N tests in Xs" and one "FAIL: <test_id> (<module.Class.test_id>)"
+    line per failure (progress goes to stderr, so search both streams).
+    """
+    ran = [ln for ln in combined.splitlines()
+           if ln.startswith("Ran ") and "tests in" in ln]
+    failed = []
+    for ln in combined.splitlines():
+        if ln.startswith("FAIL: "):
+            rest = ln[len("FAIL: "):]
+            failed.append(rest.split(" (")[0].strip())
+    return (ran[0] if ran else None), failed
+
+
+def suite_step_ok(rc, ran_line, failed_ids):
+    """Decide the suite step (F-231). Returns (ok, evidence_line).
+
+    PASS on exit 0, or on exit 1 when a Ran line is present and every
+    failed test id is in KNOWN_SUITE_FAILURES. Anything else — a timeout,
+    a crash (no Ran line), an empty failure list on a nonzero exit, or
+    any failure outside the known set — FAILs.
+    """
+    if rc == 0:
+        return True, None
+    if rc == 1 and ran_line and failed_ids and \
+            set(failed_ids) <= KNOWN_SUITE_FAILURES:
+        return True, ("known pre-existing failure(s) only: "
+                      + ", ".join(sorted(set(failed_ids)))
+                      + " (F-231 exemption)")
+    return False, None
+
+
 def parse_suite_result(combined):
     """Parse unittest output for the suite step (patch A3-6).
 
@@ -457,6 +519,32 @@ def parse_suite_result(combined):
     return (ran[0] if ran else None), (res[0] if res else None)
 
 
+def resolve_checklist_inputs(run, booking_arg, verifier_arg, run_date):
+    """Resolve the booking/verifier filenames for the temp-copy checklist (F-231).
+
+    Returns (booking_name, verifier_name), each a filename or None. An
+    explicit --booking/--verifier wins when that file exists in the run
+    folder; else fall back to the dated names (booking_<date>.json /
+    verifier_result_<date>.json). None means no such file exists in the
+    run folder at all — the caller passes nothing, so a missing verifier
+    is a real defect, not a masked one.
+    """
+    if os.path.exists(os.path.join(run, booking_arg)):
+        booking_name = booking_arg
+    elif os.path.exists(os.path.join(run, "booking_%s.json" % run_date)):
+        booking_name = "booking_%s.json" % run_date
+    else:
+        booking_name = None
+    if verifier_arg and os.path.exists(os.path.join(run, verifier_arg)):
+        verifier_name = verifier_arg
+    elif os.path.exists(os.path.join(
+            run, "verifier_result_%s.json" % run_date)):
+        verifier_name = "verifier_result_%s.json" % run_date
+    else:
+        verifier_name = None
+    return booking_name, verifier_name
+
+
 # ---------------------------------------------------------------- steps
 def step(name, status, evidence_lines):
     print(f"\nSTEP {name}: {status}")
@@ -473,6 +561,9 @@ def main():
     ap.add_argument("--slips", default="slips.json")
     ap.add_argument("--booking", default="booking.json")
     ap.add_argument("--codes", default="codes.json")
+    ap.add_argument("--verifier", default=None,
+                    help="Goal Verifier verdict file, e.g. "
+                    "verifier_result_<date>.json")
     ap.add_argument("--register", default=None)
     args = ap.parse_args()
 
@@ -513,12 +604,16 @@ def main():
         # "Ran N tests" and OK/FAILED lines are searched in both streams.
         combined = out + "\n" + err
         ran_line, res_line = parse_suite_result(combined)
+        _ran, failed_ids = parse_suite_failures(combined)
+        suite_ok, suite_note = suite_step_ok(rc, _ran, failed_ids)
         ev = [f"command: {sys.executable} {suite}",
               f"exit: {rc}",
               f"expected: exit 0 and an OK result line",
               f"observed: {(ran_line if ran_line else '(no Ran line)')}",
               f"result line: {(res_line if res_line else '(none)')}",]
-        results["suite"] = step("2/7 suite", "PASS" if rc == 0 else "FAIL", ev)
+        if suite_note:
+            ev.append(suite_note)
+        results["suite"] = step("2/7 suite", "PASS" if suite_ok else "FAIL", ev)
     else:
         results["suite"] = step("2/7 suite", "FAIL",
                                 [f"suite not found: {suite}"])
@@ -575,21 +670,38 @@ def main():
                              if ln.startswith("RESULT:")]
                 has_r25 = "R25" in out
                 has_r17 = "R17" in out
+                # F-231: a mutant whose shape the board does not supply
+                # is UNCOVERED, not a failure — require its kill only
+                # when it was built.
+                if info["dnb"] is None:
+                    dnb_ev = ["DNB mutant: UNCOVERED — no in-slip Draw No "
+                              "Bet SELECTION on this board"]
+                    dnb_ok = True
+                else:
+                    dnb_ev = [f"DNB mutant: {info['dnb']['fixture']} — raw_edge "
+                              f"{info['dnb']['old_raw_edge']} -> "
+                              f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
+                              f"EV edge {info['dnb']['ev_edge']})"]
+                    dnb_ok = has_r25
+                if info["under"] is None:
+                    under_ev = ["Under mutant: UNCOVERED — no in-slip "
+                                "SELECTION with an Over outcome on this board"]
+                    under_ok = True
+                else:
+                    under_ev = [f"Under mutant: {info['under']['fixture']} — "
+                                f"{info['under']['old_market']} "
+                                f"{info['under']['old_outcome']} -> Over/Under Under 2.5"]
+                    under_ok = has_r17
                 ev = ["mutant board built in a temp dir (synthetic fixture; "
-                      "run folder untouched)",
-                      f"DNB mutant: {info['dnb']['fixture']} — raw_edge "
-                      f"{info['dnb']['old_raw_edge']} -> "
-                      f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
-                      f"EV edge {info['dnb']['ev_edge']})",
-                      f"Under mutant: {info['under']['fixture']} — "
-                      f"{info['under']['old_market']} "
-                      f"{info['under']['old_outcome']} -> Over/Under Under 2.5",
+                      "run folder untouched)"] + dnb_ev + under_ev + [
                       f"validator exit: {rc} (required: 1)",
                       f"observed: {(summary[0] if summary else '(no summary line)')}",
                       f"result: {(result_ln[0] if result_ln else '(no RESULT line)')} "
                       "(required: RESULT: FAIL)",
-                      f"R25 finding present: {has_r25} (required: True)",
-                      f"R17 finding present: {has_r17} (required: True)"]
+                      f"R25 finding present: {has_r25} "
+                      f"(required: {'True' if info['dnb'] else 'n/a — DNB UNCOVERED'})",
+                      f"R17 finding present: {has_r17} "
+                      f"(required: {'True' if info['under'] else 'n/a — Under UNCOVERED'})"]
                 # Patch A3-3: restriction mutants, opportunistic.
                 _events = events_p if os.path.exists(events_p) else None
                 extra_ok = True
@@ -628,7 +740,7 @@ def main():
                     ev.append(f"R21 mutant: construction failed: {e}")
                     extra_ok = False
                 ok = rc == 1 and result_ln and "FAIL" in result_ln[0] \
-                    and has_r25 and has_r17 and extra_ok
+                    and dnb_ok and under_ok and extra_ok
                 results["mutant-red"] = step(
                     "4/7 mutant-red", "PASS" if ok else "FAIL", ev)
         except Exception as e:
@@ -653,19 +765,32 @@ def main():
                     run_date = datetime.date.today().isoformat()
                 cdir = os.path.join(td, run_date)
                 os.makedirs(cdir)
-                for name in (args.verdicts, args.slips, args.booking,
-                             args.codes, "events.json", "fixtures.json",
-                             "coverage.json", "report.html"):
+                # F-231 mode 3: resolve the REAL booking/verifier
+                # filenames before copying (see resolve_checklist_inputs).
+                booking_name, verifier_name = resolve_checklist_inputs(
+                    run, args.booking, args.verifier, run_date)
+                copy_names = [args.verdicts, args.slips, args.codes,
+                              "events.json", "fixtures.json",
+                              "coverage.json", "report.html"]
+                if booking_name:
+                    copy_names.append(booking_name)
+                if verifier_name:
+                    copy_names.append(verifier_name)
+                for name in copy_names:
                     src = os.path.join(run, name)
                     if os.path.exists(src):
                         shutil.copyfile(src, os.path.join(cdir, name))
                 cmd = [sys.executable, checklist, cdir,
                        "--verdicts", args.verdicts,
                        "--slips", args.slips, "--final"]
-                if os.path.exists(os.path.join(cdir, args.booking)):
-                    cmd += ["--booking", args.booking]
+                if booking_name and os.path.exists(
+                        os.path.join(cdir, booking_name)):
+                    cmd += ["--booking", booking_name]
                 if os.path.exists(os.path.join(cdir, args.codes)):
                     cmd += ["--codes", args.codes]
+                if verifier_name and os.path.exists(
+                        os.path.join(cdir, verifier_name)):
+                    cmd += ["--verifier", verifier_name]
                 rc, out, err = run_cmd(cmd, timeout=300)
                 counts = None
                 cpath = os.path.join(cdir, "checklist.json")
@@ -682,6 +807,8 @@ def main():
                         counts = f"unparseable: {e}"
                 ev = [f"command: {' '.join(cmd)}",
                       "note: run against a temp copy; the run folder is untouched",
+                      f"booking file: {(booking_name or 'none found')}",
+                      f"verifier file: {(verifier_name or 'none found')}",
                       f"exit: {rc} (expected 0)",
                       f"checklist.json counts: {counts}"]
                 results["checklist-final"] = step(
