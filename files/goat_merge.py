@@ -144,11 +144,18 @@ BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 # Whitelist (FIX_PLAN §6, Peter-approved 5 Dec 2026, D-b B2 market-level):
 # the 16 canonical market families a board may select (D-b B2 as
 # amended A2/A3). The 2 cut keys (asian_totals,
-# cards_shots_fouls_offsides) may not be recorded on a verdict at all —
-# a cut family recorded in evaluated_families or as market_family is a
-# merge problem, and a missing market_family is derived from the
+# cards_shots_fouls_offsides) may never be SELECTED and may never be
+# recorded as a verdict's market_family — but F-228 (7 Dec 2026,
+# decisions slice, PR #32) requires them RECORDED in evaluated_families
+# as evaluated-not-selected (selected false, combined_score 0.0, reason
+# recorded) whenever the book offers them; a cut family recorded in
+# evaluated_families is accepted, a cut family as market_family is a
+# merge problem. A missing market_family is derived from the
 # market/outcome here (the 3 Dec v2 defect: 26 selections shipped with
-# market_family null) or the verdict is a problem.
+# market_family null) or the verdict is a problem. A selection whose
+# market/outcome derives to asian_totals (D6 whole-line Over/Under
+# subset) is recorded as market_family "totals" — the D6 label lives
+# in evaluated_families only, never as the selection's family.
 WHITELIST_FAMILIES = frozenset({
     "1x2", "double_chance", "draw_no_bet", "totals", "asian_handicap",
     "result_and_totals", "halves", "both_halves", "to_qualify",
@@ -160,11 +167,37 @@ CUT_FAMILIES = frozenset({
 })
 
 
+# H merge-mapping fix (5 Dec 2026, Peter-approved scope expansion):
+# stat/player keywords, as singular stems so both "Booking" and
+# "Bookings" match. The set is shared by the pre-halves check and the
+# trailing fallback in _infer_family so the two arms cannot drift.
+# Aligned with the markets mapper (map_inventory.py canon_fams) and the
+# verifier's infer_family, which both use these stems — the merge's old
+# plural-only set ("bookings", "offsides", ...) missed singular names
+# such as "1st Half - Xth Booking" and "Sending Off" entirely.
+_STAT_KEYWORDS = ("card", "booking", "sending off", "shot", "foul",
+                  "offside", "player ")
+
+_WHOLE_LINE_RE = re.compile(r"^(over|under)\s+\d+(?:\.0)?$")
+
+
+def _is_whole_line_outcome(outcome):
+    """True for a whole-number totals outcome ("Over 2", "Under 3").
+
+    D6 (5 Dec 2026, Peter-approved): the whole-line subset of the match
+    Over/Under market is reported as asian_totals (labelling only).
+    A ".5" line ("Over 2.5") is not whole; anything else is not a
+    totals outcome at all."""
+    return bool(_WHOLE_LINE_RE.match(_norm(outcome)))
+
+
 def _infer_family(market, outcome):
     """Canonical family key for a market/outcome pair, or None when the
     pair cannot be mapped. Returns cut keys too (the caller errors on
-    them); a cut family recorded on a verdict is a problem, never a
-    silent pass. Name-based, mirroring the engine's family map."""
+    them as a selection's market_family); a cut family recorded in
+    evaluated_families is accepted per F-228 (7 Dec 2026) — recorded
+    evaluated-not-selected, never selected. Name-based, mirroring the
+    engine's family map."""
     m = _norm(market)
     o = _norm(outcome)
     if not m:
@@ -198,7 +231,7 @@ def _infer_family(market, outcome):
     if "3way" in m or "3 way" in m or "3-way" in m:
         return "handicap_3way"
     if "handicap" in m and "booking" not in m and "card" not in m:
-        # Bookie's "Handicap" market carries BOTH families: 3-way
+        # SportyBet's "Handicap" market carries BOTH families: 3-way
         # lines have (X:Y) outcomes ("Home (0:1)", "Draw (0:1)"),
         # Asian lines have (+N) outcomes ("Home (+1.5)") with an
         # hcp= specifier. The outcome — not the name — distinguishes
@@ -208,6 +241,16 @@ def _infer_family(market, outcome):
         if re.search(r"\(\d+:\d+\)", o):
             return "handicap_3way"
         return "asian_handicap"
+    # H merge-mapping fix (5 Dec 2026): stat/player keywords BEFORE the
+    # halves branch. The halves branch used to run first, so half-scoped
+    # player/card markets (21 names dual-mapped cards_shots_fouls_offsides
+    # + halves in mapped.json, plus "Match Cards 1st/2nd Half", "Team 2nd
+    # half shots on target" and the half-scoped player props) mapped to
+    # "halves" — a player prop priced as a halves market. They are stat
+    # markets first; the cut family is their fail-closed home (never
+    # selected), never a halves price.
+    if any(k in m for k in _STAT_KEYWORDS):
+        return "cards_shots_fouls_offsides"
     if ("1st half" in m or "2nd half" in m or m.startswith("h1 ")
             or m.startswith("h2 ") or "win either half" in m
             or "either half" in m):
@@ -231,12 +274,20 @@ def _infer_family(market, outcome):
         return "asian_totals"
     if "home o/u" in m or "away o/u" in m or "team total" in m:
         return "team_totals"
+    if m == "over/under" and _is_whole_line_outcome(o):
+        # D6 (5 Dec 2026, Peter-approved): the whole-line subset of the
+        # match Over/Under market is reported as asian_totals (labelling
+        # only — the lines are already priced under totals with push
+        # handling; no new model). Half totals never reach this arm (the
+        # halves branch above returns first), team totals return above,
+        # and the "Over/Under - Early Goals" variant keeps "totals"
+        # (the arm requires the exact market name "Over/Under").
+        return "asian_totals"
     if "over/under" in m or m == "total" or "total goals" in m:
         return "totals"
     if "& over" in m or "& under" in m or " and over" in m or "result &" in m:
         return "result_and_totals"
-    if any(k in m for k in ("cards", "shots", "fouls", "offsides",
-                            "bookings", "player ")):
+    if any(k in m for k in _STAT_KEYWORDS):
         return "cards_shots_fouls_offsides"
     return None
 
@@ -841,9 +892,25 @@ def normalise_verdict(v, event=None, enrichment=None):
                             "derived from market %r outcome %r"
                             % (tag, v.get("market"), v.get("outcome")))
         elif derived in CUT_FAMILIES:
-            problems.append("%s: market %r outcome %r maps to cut family "
-                            "%r (5 Dec 2026 whitelist)"
-                            % (tag, v.get("market"), v.get("outcome"), derived))
+            if derived == "asian_totals":
+                # D6 (5 Dec 2026, Peter-approved) + F-228 (7 Dec 2026):
+                # _infer_family returns asian_totals only for the
+                # whole-line Over/Under subset (or an "Asian Total"
+                # market) — the approved label, but it lives in
+                # evaluated_families only, never as the selection's
+                # family. The selection itself is recorded as "totals"
+                # (the lines are priced under totals with push
+                # handling); the D6 label is kept in the correction
+                # note so the mapping is auditable.
+                corrections.append("%s: market_family None -> totals "
+                                   "(derived whole-line Over/Under subset; "
+                                   "D6 label asian_totals lives in "
+                                   "evaluated_families, F-228)" % tag)
+                v["market_family"] = "totals"
+            else:
+                problems.append("%s: market %r outcome %r maps to cut family "
+                                "%r (5 Dec 2026 whitelist)"
+                                % (tag, v.get("market"), v.get("outcome"), derived))
         else:
             corrections.append("%s: market_family None -> %s (derived "
                                "from market/outcome)" % (tag, derived))
