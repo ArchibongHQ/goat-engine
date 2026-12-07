@@ -842,8 +842,11 @@ class TestDecideGoalAction(unittest.TestCase):
     def test_audit_fail_with_only_bad_targets_labels(self):
         # NE32: the 1.20 target fails clause (C) on ĉ, not on any odds
         # floor (NE31 removed the 1.25 floor): totals Over 1.5 @1.20
-        # at 60% raw, implied 79.2 -> ĉ 48.0, gain -2.0 <= 2.
-        bad = [make_target(odds=1.20, probability=0.60, implied_prob=79.2),
+        # at 55% raw, implied 79.2 -> ĉ 48.0, gain -2.0 <= 2.
+        # (Weekly review item 5, 6 Dec 2026: the 70–80% band gap
+        # moved 12 -> 7, so the fixture raw is 55% — 60% would now
+        # give ĉ 53.0, gain +3.0, and the target would swap.)
+        bad = [make_target(odds=1.20, probability=0.55, implied_prob=79.2),
                make_target(outcome="Under 2.5")]  # Under-direction
         action, got, _, _ = decide_goal_action(
             self.verdict, self.audit_bad, None, bad, event=self.event)
@@ -906,7 +909,10 @@ class TestDecideGoalAction(unittest.TestCase):
         # NE32: REPLACED — the edge bar is gone. The new boundary is
         # ĉ-gain > 2 pts: a target with ĉ-gain exactly +2.0 does NOT
         # swap, even at excellent EV (here EV +56 pts: ĉ 52.0 @3.00).
-        target = make_target(odds=3.00, probability=0.67, implied_prob=33.0)
+        # (Weekly review item 5, 6 Dec 2026: the 30–40% band gap
+        # moved 15 -> 20, so the fixture raw is 72% — 67% would now
+        # give ĉ 47.0, gain -3.0, off the boundary.)
+        target = make_target(odds=3.00, probability=0.72, implied_prob=33.0)
         self.assertAlmostEqual(
             chat_for_candidate(target, self.verdict, self.event)
             - chat_for_selected(self.verdict), 2.0)
@@ -919,12 +925,15 @@ class TestDecideGoalAction(unittest.TestCase):
     def test_target_with_chat_gain_swaps_despite_terrible_ev(self):
         # NE32 (Peter's decision 2 Dec 2026 ~17:58 WAT): there is NO
         # EV/price condition on the target — a target with ĉ-gain > 2
-        # swaps whatever the odds. Here a 1.02 target (ĉ 87.0, gain
-        # +37.0) swaps even though its EV is −11.3 pts.
+        # swaps whatever the odds. Here a 1.02 target (ĉ 80.0, gain
+        # +30.0) swaps even though its EV is −18.4 pts.
+        # (Weekly review item 5, 6 Dec 2026: the 80 cap binds — the
+        # uncapped ĉ would be 87.0, and the EV is recomputed at the
+        # capped 80.0.)
         target = make_target(odds=1.02, probability=0.99, implied_prob=95.0)
         self.assertAlmostEqual(
-            chat_for_candidate(target, self.verdict, self.event), 87.0)
-        self.assertLess(calibrated_edge(0.87, 1.02), 0.0)
+            chat_for_candidate(target, self.verdict, self.event), 80.0)
+        self.assertLess(calibrated_edge(0.80, 1.02), 0.0)
         action, got, trigger, _ = decide_goal_action(
             self.verdict, self.audit_bad, None, [target], event=self.event)
         self.assertEqual(action, "SWAP")
@@ -935,13 +944,15 @@ class TestDecideGoalAction(unittest.TestCase):
         # NE32: a target with a huge edge gain but LOWER ĉ than the
         # selected market does NOT swap. The old edge rule would have
         # swapped this (edge gain +65.7 pts); the ĉ rule refuses it
-        # (ĉ 20.8 vs engine 50.0, gain −29.2) — this is the 2 Dec GG/NG
+        # (ĉ 15.8 vs engine 50.0, gain −34.2) — this is the 2 Dec GG/NG
         # pattern that shipped on a fabricated 94.8%.
+        # (Weekly review item 5, 6 Dec 2026: the 20–30% band gap
+        # moved 18 -> 23, so the fixture ĉ is 15.8, not 20.8.)
         target = make_target(market="GG/NG 2+", outcome="Yes", odds=4.27,
                              specifier="", probability=0.388, family="btts",
                              implied_prob=21.7)
         self.assertAlmostEqual(
-            chat_for_candidate(target, self.verdict, self.event), 20.8)
+            chat_for_candidate(target, self.verdict, self.event), 15.8)
         self.assertGreater(
             calibrated_edge(0.388, 4.27)
             - engine_calibrated_edge(self.verdict), 50.0)
