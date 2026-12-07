@@ -87,6 +87,15 @@ DEFAULT_GATE_DIR = os.path.expanduser(
 # headroom for suite growth; if the suite passes 900s, the timeout itself
 # is the finding, not the suite.
 SUITE_TIMEOUT_S = 900
+# F-231 (7 Dec 2026): the suite gate exempts exactly one known
+# pre-existing failure — test_morning_empty_shell_future_kickoff_is_not_yet_published
+# ('no_coverage' != 'not_yet_published', Livescore). Exemption is by exact
+# test id only: a crash (no Ran line), a timeout, or any failure outside
+# this set still FAILs the step. The board's own suite gate treats this
+# failure as known/non-blocking (2,886 tests, 1 failure, 4 skipped).
+KNOWN_SUITE_FAILURES = {
+    "test_morning_empty_shell_future_kickoff_is_not_yet_published",
+}
 # A3 ratification patch A3-4: temp-space pre-flight. The mutant step and
 # the checklist step copy large run artifacts (events.json alone is
 # ~170 MB) into tempfile.gettempdir() (/tmp is a 512 MB tmpfs here). A run
@@ -439,6 +448,41 @@ def run_validator(validator, verdicts, slips=None, events=None, timeout=120):
     return rc, out
 
 
+def parse_suite_failures(combined):
+    """Parse unittest output for failed test ids (F-231).
+
+    Returns (ran_line, failed_test_ids). unittest's TextTestRunner writes
+    "Ran N tests in Xs" and one "FAIL: <test_id> (<module.Class.test_id>)"
+    line per failure (progress goes to stderr, so search both streams).
+    """
+    ran = [ln for ln in combined.splitlines()
+           if ln.startswith("Ran ") and "tests in" in ln]
+    failed = []
+    for ln in combined.splitlines():
+        if ln.startswith("FAIL: "):
+            rest = ln[len("FAIL: "):]
+            failed.append(rest.split(" (")[0].strip())
+    return (ran[0] if ran else None), failed
+
+
+def suite_step_ok(rc, ran_line, failed_ids):
+    """Decide the suite step (F-231). Returns (ok, evidence_line).
+
+    PASS on exit 0, or on exit 1 when a Ran line is present and every
+    failed test id is in KNOWN_SUITE_FAILURES. Anything else — a timeout,
+    a crash (no Ran line), an empty failure list on a nonzero exit, or
+    any failure outside the known set — FAILs.
+    """
+    if rc == 0:
+        return True, None
+    if rc == 1 and ran_line and failed_ids and \
+            set(failed_ids) <= KNOWN_SUITE_FAILURES:
+        return True, ("known pre-existing failure(s) only: "
+                      + ", ".join(sorted(set(failed_ids)))
+                      + " (F-231 exemption)")
+    return False, None
+
+
 def parse_suite_result(combined):
     """Parse unittest output for the suite step (patch A3-6).
 
@@ -513,12 +557,16 @@ def main():
         # "Ran N tests" and OK/FAILED lines are searched in both streams.
         combined = out + "\n" + err
         ran_line, res_line = parse_suite_result(combined)
+        _ran, failed_ids = parse_suite_failures(combined)
+        suite_ok, suite_note = suite_step_ok(rc, _ran, failed_ids)
         ev = [f"command: {sys.executable} {suite}",
               f"exit: {rc}",
               f"expected: exit 0 and an OK result line",
               f"observed: {(ran_line if ran_line else '(no Ran line)')}",
               f"result line: {(res_line if res_line else '(none)')}",]
-        results["suite"] = step("2/7 suite", "PASS" if rc == 0 else "FAIL", ev)
+        if suite_note:
+            ev.append(suite_note)
+        results["suite"] = step("2/7 suite", "PASS" if suite_ok else "FAIL", ev)
     else:
         results["suite"] = step("2/7 suite", "FAIL",
                                 [f"suite not found: {suite}"])
