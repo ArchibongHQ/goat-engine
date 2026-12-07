@@ -1729,6 +1729,105 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
             f"{esc(v['eventId'])}</div>{flag_html}{body}{raw_html}{inv_html}</section>")
 
 
+def _load_gated_slips():
+    """Load the gated slips.json as the report's slip table.
+
+    --use-existing-slips mode (7 Dec 2026 board fix, staged as a live
+    mode): the slips.json on disk is the board of record. It was gated
+    by hand after the builder ran -- Tier 1 re-ranked by combined_score
+    (the builder ranks Tier 1 by ĉ, which the checklist's slip-build
+    item rejects), junior legs removed and their pools re-filled (the
+    builder has no senior filter), and the Overnight slip restored to
+    its early-pass form (the two 00:30 fixtures are KEEP_LABELLED /
+    NOT_SUPPORTED in the promoted verdicts, so the builder cannot emit
+    them). Calling build_slips() here would regenerate slips.json from
+    the verdicts and reintroduce those defects, and re-serialising the
+    file would change its bytes and make the checklist's recorded board
+    fingerprint read stale (D3). So the report renders from the gated
+    file, and main() never writes slips.json in this mode.
+
+    Fail closed, never fail open: a missing, unreadable, corrupt, or
+    misshapen gated file raises ValueError and the build stops before
+    any output is written -- a half-rendered report must never stand
+    in for the gated board. (The module-level load() is fail-open by
+    design, so this loader reads the file directly instead of using
+    it.) A slip with no legs is allowed -- it renders as a visible
+    row -- but the file itself must carry a non-empty 'slips' list.
+
+    leg_summaries use the same format build_slips() uses; no category
+    sets mark_ladder, so no ladder suffix applies.
+    """
+    path = os.path.join(BASE, "slips.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except OSError as e:
+        raise ValueError(
+            "--use-existing-slips: cannot read gated slips file %s: %s"
+            % (path, e)) from e
+    except json.JSONDecodeError as e:
+        raise ValueError(
+            "--use-existing-slips: gated slips file %s is not valid JSON: %s"
+            % (path, e)) from e
+    if not isinstance(doc, dict) or not isinstance(doc.get("slips"), list):
+        raise ValueError(
+            "--use-existing-slips: gated slips file %s must be an object "
+            "with a 'slips' list" % path)
+    if not doc["slips"]:
+        raise ValueError(
+            "--use-existing-slips: gated slips file %s has an empty "
+            "'slips' list -- nothing to render" % path)
+    slips = []
+    for s in doc["slips"]:
+        if not isinstance(s, dict) or not isinstance(s.get("name"), str) \
+                or not s["name"]:
+            raise ValueError(
+                "--use-existing-slips: every slip in %s needs a non-empty "
+                "string 'name'" % path)
+        legs = s.get("legs")
+        if not isinstance(legs, list):
+            raise ValueError(
+                "--use-existing-slips: slip %r in %s needs a 'legs' list"
+                % (s.get("name"), path))
+        for v in legs:
+            if not isinstance(v, dict):
+                raise ValueError(
+                    "--use-existing-slips: slip %r in %s has a leg that "
+                    "is not an object" % (s.get("name"), path))
+            for k in ("home", "away", "market", "outcome"):
+                if not isinstance(v.get(k), str) or not v[k]:
+                    raise ValueError(
+                        "--use-existing-slips: slip %r in %s has a leg "
+                        "missing a non-empty string %r"
+                        % (s.get("name"), path, k))
+            for k in ("odds", "confidence"):
+                if not isinstance(v.get(k), (int, float)) \
+                        or isinstance(v.get(k), bool):
+                    raise ValueError(
+                        "--use-existing-slips: slip %r in %s has a leg "
+                        "with a non-numeric %r"
+                        % (s.get("name"), path, k))
+        for k in ("combined_odds", "hit_rate"):
+            val = s.get(k)
+            if val is not None and (not isinstance(val, (int, float))
+                                    or isinstance(val, bool)):
+                raise ValueError(
+                    "--use-existing-slips: slip %r in %s has a non-numeric "
+                    "%r" % (s.get("name"), path, k))
+        slips.append({
+            "name": s["name"],
+            "note": s.get("note") or "",
+            "legs": legs,
+            "leg_summaries": [
+                f"{v['home']} v {v['away']} — {v['market']} {v['outcome']} @ {fmt_odds(v['odds'])} ({v['confidence']}%)"
+                for v in legs
+            ],
+            "combined_odds": s.get("combined_odds"),
+            "hit_rate": s.get("hit_rate"),
+        })
+    return slips
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -1740,11 +1839,23 @@ def main(argv=None):
     stale file). The slip build itself is identical either way
     (build_slips + the same envelope); only the report render is
     skipped.
+
+    --use-existing-slips (7 Dec 2026): render the report from the
+    gated slips.json on disk instead of rebuilding it -- see
+    _load_gated_slips(). The file is validated (fail closed) and is
+    never rewritten by this build, so a hand-gated board survives the
+    report render byte-for-byte. Mutually exclusive with --slips-only:
+    rebuilding slips.json and rendering from the existing file are
+    opposite operations.
     """
     import argparse
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--slips-only", action="store_true",
-                    help="rebuild slips.json only; skip the report render")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--slips-only", action="store_true",
+                      help="rebuild slips.json only; skip the report render")
+    mode.add_argument("--use-existing-slips", action="store_true",
+                      help="render from the gated slips.json on disk; "
+                           "never rebuild or rewrite it")
     args = ap.parse_args(argv)
     verdicts_data = load("verdicts.json")
     verdicts = verdicts_data["verdicts"]
@@ -1777,8 +1888,9 @@ def main(argv=None):
     tally = Counter(v["verdict"] for v in verdicts_sorted)
     byid = {v["eventId"]: v for v in verdicts_sorted}
 
-    slips = build_slips(verdicts_sorted, verdicts_data, codes=codes,
-                        events=events)
+    slips = _load_gated_slips() if args.use_existing_slips \
+        else build_slips(verdicts_sorted, verdicts_data, codes=codes,
+                         events=events)
     # Overnight code comes from the early pass's early_codes.json, never
     # hardcoded: a stale literal here once named a superseded code
     # (KWTDBC) instead of the real early-pass code. Fall back to the
@@ -1797,16 +1909,21 @@ def main(argv=None):
         if overnight_code else
         "Overnight legs are the 22:00 early-pass selections, already booked — never re-booked."
     )
-    with open(os.path.join(BASE, "slips.json"), "w", encoding="utf-8") as f:
-        # NE27: standing-code rows (empty pool, already booked) are a
-        # report concern only — the verifier and checklist consume
-        # slips.json, and a 0-leg slip there would read as a booking
-        # entry with no code. Filter them out of the written file.
-        json.dump({"date": "2026-12-02", "generated_at": "2026-12-02",
-                   "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
-                           + overnight_note,
-                   "slips": [{k: s[k] for k in ("name", "note", "legs", "combined_odds", "hit_rate")}
-                             for s in slips if not s.get("standing_code")]}, f, indent=2)
+    # --use-existing-slips: the gated file on disk IS the board of
+    # record -- do not rewrite it (re-serialising would change its
+    # bytes and make the checklist's recorded board fingerprint read
+    # stale under D3).
+    if not args.use_existing_slips:
+        with open(os.path.join(BASE, "slips.json"), "w", encoding="utf-8") as f:
+            # NE27: standing-code rows (empty pool, already booked) are a
+            # report concern only — the verifier and checklist consume
+            # slips.json, and a 0-leg slip there would read as a booking
+            # entry with no code. Filter them out of the written file.
+            json.dump({"date": "2026-12-02", "generated_at": "2026-12-02",
+                       "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
+                               + overnight_note,
+                       "slips": [{k: s[k] for k in ("name", "note", "legs", "combined_odds", "hit_rate")}
+                                 for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
               f"({len(slips)} slips) — report render skipped (--slips-only)")

@@ -1,9 +1,12 @@
 """Regression tests for build_report.py's checklist section (D2, D3, D5):
 the stale-fingerprint check, the corrupt-checklist fallback, the escaped
-rendering and the unknown-status colour fallback.
+rendering and the unknown-status colour fallback; main()'s no-bet
+tolerance; and the --use-existing-slips mode (7 Dec 2026).
 
 The checklist_section() logic is exercised through the real module loaded
-from the 1 Dec run folder, with synthetic verdicts/slips/checklist files.
+from the repo copy (files/build_report.py, resolved from this file's
+location -- never a run-folder copy), with synthetic verdicts/slips/
+checklist files.
 
 Run: python3 -m unittest discover -s tests -v
 (or: python3 tests/run_tests.py)
@@ -12,12 +15,16 @@ import hashlib
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 
-RUN = "/home/hatch/workspace/daily-runs/2026-12-01"
+REPO_FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_FILES not in sys.path:
+    # build_report.py does `import slip_builder` at module level.
+    sys.path.insert(0, REPO_FILES)
 spec = importlib.util.spec_from_file_location(
-    "build_report", os.path.join(RUN, "build_report.py"))
+    "build_report", os.path.join(REPO_FILES, "build_report.py"))
 br = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(br)
 
@@ -198,7 +205,7 @@ class TestMainNoBetNone(unittest.TestCase):
 
     def test_main_completes_with_none_no_bet(self):
         self._write_board()
-        br.main()
+        br.main([])  # explicit argv: None would parse the test runner's sys.argv
         report = open(os.path.join(self.dir, "report.html")).read()
         self.assertIn("No bet — no market could be priced", report)
         self.assertNotIn("None%", report)
@@ -214,10 +221,152 @@ class TestMainNoBetNone(unittest.TestCase):
         # render "no selections" for best value instead of crashing on
         # max() of an empty sequence or float(None).
         self._write_board(selections=0)
-        br.main()
+        br.main([])  # explicit argv: None would parse the test runner's sys.argv
         report = open(os.path.join(self.dir, "report.html")).read()
         self.assertIn("no selections on this board", report)
         self.assertNotIn("None%", report)
+
+
+class TestUseExistingSlips(unittest.TestCase):
+    """--use-existing-slips (7 Dec 2026 board fix): the report renders
+    from the gated slips.json on disk -- the builder never runs, the
+    gated file is never rewritten, and a missing / corrupt / misshapen
+    gated file stops the build before any output is written."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self._orig_base = br.BASE
+        br.BASE = self.dir  # main() reads the module-level BASE
+
+    def tearDown(self):
+        br.BASE = self._orig_base
+
+    def _selection(self):
+        return {"eventId": "sr:match:100", "home": "Home FC", "away": "Away FC",
+                "league": "Premier League", "level": "Senior",
+                "kickoff_wat": "2026-12-01 18:00:00+01:00",
+                "verdict": "SELECTION", "market": "Over/Under",
+                "market_family": "totals", "market_id": "5", "specifier": "",
+                "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 80,
+                "raw_edge": 5.0, "confidence": 70, "implied_prob": 76.9,
+                "value_edge": 3.0, "combined_score": 70.0,
+                "rationale": "Test selection."}
+
+    def _no_bet(self):
+        # The gated Overnight leg below is for this fixture even though
+        # its verdict is NO_BET -- the builder could never emit it, so
+        # its presence in the report proves the render came from the
+        # gated file, not from a rebuild.
+        return {"eventId": "sr:match:200", "home": "Morocco",
+                "away": "Venezuela", "league": "Women's International",
+                "level": "Women's",
+                "kickoff_wat": "2026-12-01 00:30:00+01:00",
+                "verdict": "NO_BET", "market": None, "market_family": None,
+                "market_id": None, "specifier": None, "outcome": None,
+                "odds": None, "raw_prob": None, "raw_edge": None,
+                "confidence": None, "implied_prob": None, "value_edge": None,
+                "combined_score": None,
+                "rationale": "Data void: nothing here can be priced, so no bet.",
+                "no_bet_reason": "Data void."}
+
+    def _gated_slips(self):
+        leg = {"eventId": "sr:match:200", "home": "Morocco",
+               "away": "Venezuela", "league": "Women's International",
+               "kickoff_wat": "2026-12-01 00:30:00+01:00",
+               "market": "Over/Under", "market_family": "totals",
+               "market_id": "5", "specifier": "", "outcome": "Over 1.5",
+               "odds": 1.62, "confidence": 67, "combined_score": 67.24}
+        return {"date": "2026-12-01", "generated_at": "2026-12-01",
+                "slips": [{"name": "Overnight", "note": "Early-pass legs.",
+                           "legs": [leg], "combined_odds": 1.62,
+                           "hit_rate": 0.67}]}
+
+    def _write_board(self, slips_doc=None, codes=None):
+        with open(os.path.join(self.dir, "verdicts.json"), "w") as f:
+            json.dump({"date": "2026-12-01",
+                       "verdicts": [self._selection(), self._no_bet()],
+                       "strongest_5": ["sr:match:100"], "notes": []}, f)
+        with open(os.path.join(self.dir, "events.json"), "w") as f:
+            json.dump([{"eventId": "sr:match:100", "home": "Home FC",
+                        "away": "Away FC", "odds": {"markets": []}},
+                       {"eventId": "sr:match:200", "home": "Morocco",
+                        "away": "Venezuela", "odds": {"markets": []}}], f)
+        with open(os.path.join(self.dir, "coverage.json"), "w") as f:
+            json.dump({}, f)
+        if slips_doc is not None:
+            with open(os.path.join(self.dir, "slips.json"), "w") as f:
+                json.dump(slips_doc, f)
+        if codes is not None:
+            with open(os.path.join(self.dir, "codes.json"), "w") as f:
+                json.dump(codes, f)
+
+    def _report(self):
+        with open(os.path.join(self.dir, "report.html")) as f:
+            return f.read()
+
+    def test_renders_gated_slip_and_leaves_file_untouched(self):
+        self._write_board(slips_doc=self._gated_slips(),
+                          codes={"Overnight": "TEST01"})
+        before = sha_file(os.path.join(self.dir, "slips.json"))
+        br.main(["--use-existing-slips"])
+        report = self._report()
+        # The gated leg's summary (builder's format) is in the slip table.
+        self.assertIn("Morocco v Venezuela — Over/Under Over 1.5 @ 1.62 (67%)",
+                      report)
+        self.assertIn("TEST01", report)
+        # The gated file is byte-identical: the build never rewrote it.
+        self.assertEqual(before, sha_file(os.path.join(self.dir, "slips.json")))
+
+    def test_default_mode_rebuilds_slips_file(self):
+        # Same gated file, default mode: the builder runs, so the file
+        # is rewritten and the NO_BET leg drops out of the slip table.
+        self._write_board(slips_doc=self._gated_slips())
+        before = sha_file(os.path.join(self.dir, "slips.json"))
+        br.main([])  # explicit argv: None would parse the test runner's sys.argv
+        self.assertNotEqual(before, sha_file(os.path.join(self.dir, "slips.json")))
+        self.assertNotIn("Morocco v Venezuela — Over/Under Over 1.5 @ 1.62 (67%)",
+                         self._report())
+
+    def test_missing_gated_file_fails_closed(self):
+        self._write_board(slips_doc=None)
+        with self.assertRaises(ValueError):
+            br.main(["--use-existing-slips"])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "report.html")))
+
+    def test_corrupt_gated_file_fails_closed(self):
+        self._write_board(slips_doc=None)
+        with open(os.path.join(self.dir, "slips.json"), "w") as f:
+            f.write('{"slips": [{"name": "Overnight", "legs": [broken')
+        with self.assertRaises(ValueError):
+            br.main(["--use-existing-slips"])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "report.html")))
+
+    def test_misshapen_gated_file_fails_closed(self):
+        bad_docs = [
+            {"no_slips_key": []},
+            {"slips": []},
+            {"slips": [{"legs": []}]},  # slip with no name
+            {"slips": [{"name": "Overnight"}]},  # slip with no legs list
+            {"slips": [{"name": "Overnight", "legs": [
+                {"home": "Morocco"}]}]},  # leg missing summary fields
+            {"slips": [{"name": "Overnight", "legs": [],
+                        "combined_odds": "high"}]},  # non-numeric odds
+        ]
+        for doc in bad_docs:
+            with self.subTest(doc=doc):
+                self._write_board(slips_doc=doc)
+                with self.assertRaises(ValueError):
+                    br.main(["--use-existing-slips"])
+                self.assertFalse(
+                    os.path.exists(os.path.join(self.dir, "report.html")))
+
+    def test_use_existing_slips_and_slips_only_conflict(self):
+        # Rebuilding slips.json and rendering from the existing file are
+        # opposite operations: argparse rejects the combination (exit 2).
+        self._write_board(slips_doc=self._gated_slips())
+        with self.assertRaises(SystemExit) as cm:
+            br.main(["--use-existing-slips", "--slips-only"])
+        self.assertEqual(cm.exception.code, 2)
 
 
 if __name__ == "__main__":
