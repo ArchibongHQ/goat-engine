@@ -119,10 +119,25 @@ def parse_odds_snapshot(data):
         if not isinstance(m, dict):
             continue
         outs = {}
-        for desc, odds in (m.get("outcomes") or {}).items():
-            v = _num(odds)
-            if v is not None:
-                outs[str(desc)] = v
+        outcomes = m.get("outcomes")
+        if isinstance(outcomes, list):
+            # Live payload shape: [{desc, odds, isActive}]. Inactive
+            # legs are dropped (int 0 is inactive too -- `0 is False`
+            # is False in CPython, so `is False` never matches it).
+            for o in outcomes:
+                if not isinstance(o, dict):
+                    continue
+                if o.get("isActive") in (False, 0, "0", "false", "False"):
+                    continue
+                v = _num(o.get("odds"))
+                if v is not None and o.get("desc") is not None:
+                    outs[str(o["desc"])] = v
+        elif isinstance(outcomes, dict):
+            # events.json shape: {desc: odds}.
+            for desc, odds in outcomes.items():
+                v = _num(odds)
+                if v is not None:
+                    outs[str(desc)] = v
         if not outs:
             continue
         if m.get("id") is not None:
@@ -176,7 +191,9 @@ def parse_odds_snapshot(data):
         "ou35": ou("3.5"),
         "btts": pick("GG/NG", "Both Teams To Score", market_id="29"),
         "dc": pick("Double Chance", market_id="10"),
-        "dnb": pick("Draw No Bet", market_id="20"),
+        # DNB is market id "11" live (not "20" -- "20" is Away O/U; the
+        # old id resolved DNB picks to the Away team-total block).
+        "dnb": pick("Draw No Bet", market_id="11"),
         "ah": ah_ladder or None,
         "ahLadder": ah_ladder or None,
         "tt_home_05": None,

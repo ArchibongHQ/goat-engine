@@ -360,38 +360,268 @@ def load_closing_rows(run_dir, date):
     return rows
 
 
-def closing_entry_for_pick(pick, closing_prices, closing_rows):
-    """Closing entry for one pick. Precedence: Bookie re-read
-    (closing_prices.json) first, then the closing-capture jsonl, then
-    (in score_board) the football-data consensus. Returns (entry, kind)
-    where kind is 'bookie_close' or None."""
+def load_snapshot_books(run_dir):
+    """Fixture-level snapshot books (<run-dir>/closing_snapshots/*.json).
+
+    Written by t30m_snapshot_driver.py --fixtures (one file per tick,
+    {"snapshots": [{eventId, retrieved_at, kickoff_utc, book, ...}]}).
+    A corrupt file or entry degrades to "no book" (never a crash, never
+    a guessed price): a missing book only loses a fallback source.
+    Returns a list of snapshot dicts.
+    """
+    snap_dir = os.path.join(run_dir, "closing_snapshots")
+    books = []
+    if not os.path.isdir(snap_dir):
+        return books
+    for fn in sorted(os.listdir(snap_dir)):
+        if not (fn.startswith("snapshot_") and fn.endswith(".json")):
+            continue
+        try:
+            with open(os.path.join(snap_dir, fn)) as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for snap in doc.get("snapshots") or []:
+            if isinstance(snap, dict) and isinstance(snap.get("book"), list):
+                books.append(snap)
+    return books
+
+
+def _event_book_rows(closing_prices, closing_rows, event_id, kickoff):
+    """Latest pre-kickoff price per (market, specifier, outcome) for one
+    event, pooled across closing_prices.json entries and jsonl rows.
+
+    The 2-5 Dec artifacts were stamped by the PRE-slice-C corroboration
+    code, so a pick whose stored entry says unusable may in fact be
+    corroborated under the current rules -- but only a book can prove
+    it, and the pick-only captures stored no book. This pools whatever
+    book rows exist (full-book ticks carry them); where no book exists
+    the caller falls through to the next source instead of guessing.
+    Returns a list of {market, market_id, spec, outcome, odds, seen_at}
+    (undated and at/after-kickoff rows dropped, never assumed).
+    """
+    by_key = {}
+
+    def _add(market, market_id, spec, outcome, odds, seen_at):
+        seen = clv_mod.parse_utc(seen_at)
+        if seen is None or kickoff is None or seen >= kickoff:
+            return
+        if odds is None:
+            return
+        try:
+            odds = float(odds)
+        except (TypeError, ValueError):
+            return
+        if odds <= 1.0:
+            return
+        key = (str(market or ("id:" + str(market_id))) if (market or market_id is not None) else "",
+               str(spec or ""), str(outcome or "").strip())
+        prev = by_key.get(key)
+        if prev is None or seen > prev["_seen_dt"]:
+            by_key[key] = {"market": market, "market_id": market_id,
+                           "spec": str(spec or ""),
+                           "outcome": str(outcome or "").strip(),
+                           "odds": odds, "seen_at": seen_at, "_seen_dt": seen}
+
+    for entry in (closing_prices or {}).get(event_id) or []:
+        if isinstance(entry, dict):
+            _add(entry.get("market"), entry.get("market_id"),
+                 entry.get("specifier"), entry.get("outcome"),
+                 entry.get("odds"),
+                 entry.get("retrieved_at") or entry.get("seen_at"))
+    for row in closing_rows or []:
+        if isinstance(row, dict) and row.get("eventId") == event_id:
+            _add(row.get("market"), row.get("market_id"),
+                 row.get("specifier"), row.get("outcome"),
+                 row.get("odds_closing"), row.get("seen_at"))
+    return [{k: v for k, v in r.items() if k != "_seen_dt"}
+            for r in by_key.values()]
+
+
+def _rederive_usable(pick, book_rows):
+    """Re-run the CURRENT corroboration rules over a reconstructed book.
+
+    Returns a closing-entry dict with usable=True, or None when the
+    book cannot corroborate the pick (or there is no book). The odds
+    come from the book itself, never from the pick; AH picks are
+    corroborated on their line pair (Decision 1, 6 Dec 2026 -- see
+    closing_odds.py), so an AH pick IS rescued here when its line
+    pair is complete at the same tick. Fix-round M9: only rows stamped at the same tick
+    (seen_at) as the pick's own row are used — pair legs must have
+    coexisted at those prices. The entry carries retrieved_at from the matched
+    book row (the latest pre-kickoff price of that outcome).
+    """
+    if not book_rows:
+        return None
+    def _own(row):
+        if pick.get("market") and row.get("market") == pick.get("market"):
+            return 0
+        if (pick.get("market_id") is not None
+                and str(row.get("market_id") or "") == str(pick.get("market_id"))):
+            return 0
+        return 1
+
+    # Fix-round M9: pair legs must share a tick. _event_book_rows pools
+    # latest-per-key prices across ticks, so a partner leg could come
+    # from a different tick than the pick's own price and the two prices
+    # may never have coexisted. Corroborate only over rows stamped at
+    # the same tick (seen_at) as the pick's own row (own market first);
+    # without an own row at a known tick there is nothing to
+    # corroborate against.
+    own_tick = None
+    for row in sorted(book_rows, key=_own):
+        if (str(row.get("spec") or "") == str(pick.get("specifier") or "")
+                and str(row.get("outcome") or "").strip()
+                == str(pick.get("outcome") or "").strip()):
+            own_tick = clv_mod.parse_utc(row.get("seen_at"))
+            if own_tick is not None:
+                break
+    if own_tick is None:
+        return None
+    book_rows = [row for row in book_rows
+                 if clv_mod.parse_utc(row.get("seen_at")) == own_tick]
+
+    prices = {}
+    for row in sorted(book_rows, key=_own):
+        key = (str(row.get("market") or ("id:" + str(row.get("market_id")))),
+               str(row.get("spec") or ""))
+        prices.setdefault(key, {})[row["outcome"]] = row["odds"]
+    odds, usable, why = co_mod.closing_quote_for(pick, prices)
+    if odds is None or not usable:
+        return None
+    seen_at = None
+    for row in book_rows:
+        if (str(row.get("spec") or "") == str(pick.get("specifier") or "")
+                and str(row.get("outcome") or "").strip() == str(pick.get("outcome") or "").strip()
+                and float(row["odds"]) == float(odds)):
+            if seen_at is None or (row.get("seen_at") or "") > seen_at:
+                seen_at = row.get("seen_at")
+    return {"odds": odds, "reference": "bookie_close",
+            "source": "bookie:close", "retrieved_at": seen_at,
+            "usable": True, "usable_why": "re-derived at scoring time: " + why}
+
+
+def _snapshot_entry_for_pick(pick, snapshot_books):
+    """Closing entry for one pick from fixture-level snapshot books.
+
+    The snapshot book is the full normalized book (t30m driver), so the
+    pick is resolved against its OWN market only, with the audited
+    corroboration. A snapshot stamped at/after the pick's kickoff is
+    never used. Returns an entry dict (usable or not) or None.
+    """
+    kickoff = clv_mod.parse_utc(pick.get("kickoff_wat") or pick.get("kickoff_utc"))
+    if kickoff is None:
+        return None
+    best = None
+    best_seen = None
+    for snap in snapshot_books or []:
+        if snap.get("eventId") != pick.get("eventId"):
+            continue
+        seen = clv_mod.parse_utc(snap.get("retrieved_at"))
+        snap_ko = clv_mod.parse_utc(snap.get("kickoff_utc"))
+        if seen is None or snap_ko is None or seen >= min(kickoff, snap_ko):
+            continue
+        book = snap.get("book") or []
+        prices = {}
+        for m in book:
+            if not isinstance(m, dict):
+                continue
+            outs = m.get("outcomes") or {}
+            if not isinstance(outs, dict) or not outs:
+                continue
+            nm = m.get("name") or m.get("desc")
+            if not nm:
+                continue
+            prices[(str(nm), str(m.get("specifier") or ""))] = dict(outs)
+        odds, usable, why = co_mod.closing_quote_for(pick, prices)
+        if odds is None:
+            continue
+        if best_seen is None or seen > best_seen:
+            best_seen = seen
+            best = {"odds": odds, "reference": "bookie_close",
+                    "source": "bookie:close",
+                    "retrieved_at": snap.get("retrieved_at"),
+                    "usable": usable, "usable_why": why}
+    return best
+
+
+def closing_entry_for_pick(pick, closing_prices, closing_rows, snapshot_books=None):
+    """Closing entry for one pick.
+
+    Precedence (weekly-review fix item 8): the FIRST USABLE Bookie
+    close wins -- closing_prices.json, then the jsonl, then the
+    fixture-level snapshot books. A stored entry that says unusable
+    (stamped by pre-slice-C code) is re-derived against the
+    reconstructed book before it is believed; when no usable close
+    exists anywhere, the first unusable entry is returned (the caller
+    then tries the football-data consensus, and only falls back to the
+    unusable price for the audit trail when the consensus also fails).
+    The old behaviour -- an unusable closing_prices.json entry blocking
+    both the jsonl and the consensus -- is the bug this fixes: on
+    5 Dec it stranded 150 picks that HAD a price.
+    Returns (entry, kind) where kind is 'bookie_close' or None.
+    """
     entry = clv_mod.match_closing_price(closing_prices, pick)
+    unusable = None
     if entry is not None:
         entry = dict(entry)
         entry.setdefault("reference", "bookie_close")
         entry.setdefault("usable", True)
-        return entry, "bookie_close"
+        if entry.get("usable"):
+            return entry, "bookie_close"
+        unusable = entry
+    kickoff = clv_mod.parse_utc(pick.get("kickoff_wat") or pick.get("kickoff_utc"))
+    book_rows = _event_book_rows(closing_prices, closing_rows,
+                                 pick.get("eventId"), kickoff)
+    if unusable is not None:
+        red = _rederive_usable(pick, book_rows)
+        if red is not None:
+            return red, "bookie_close"
     row = co_mod.latest_closing(closing_rows, pick.get("eventId"),
                                 market_id=pick.get("market_id"),
                                 specifier=pick.get("specifier"),
                                 outcome=pick.get("outcome"))
     if row is not None:
-        return {"odds": row["odds_closing"], "reference": "bookie_close",
-                "source": "bookie:close",
-                "retrieved_at": row.get("seen_at"),
-                "usable": bool(row.get("usable", True)),
-                "usable_why": row.get("usable_why")}, "bookie_close"
+        jl_entry = {"odds": row["odds_closing"], "reference": "bookie_close",
+                    "source": "bookie:close",
+                    "retrieved_at": row.get("seen_at"),
+                    "usable": bool(row.get("usable", True)),
+                    "usable_why": row.get("usable_why")}
+        if jl_entry["usable"]:
+            return jl_entry, "bookie_close"
+        if unusable is None:
+            unusable = jl_entry
+        red = _rederive_usable(pick, book_rows)
+        if red is not None:
+            return red, "bookie_close"
+    if snapshot_books:
+        snap = _snapshot_entry_for_pick(pick, snapshot_books)
+        if snap is not None:
+            if snap.get("usable"):
+                return snap, "bookie_close"
+            if unusable is None:
+                unusable = snap
+    if unusable is not None:
+        return unusable, "bookie_close"
     return None, None
 
 
 def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=None,
-                sharp_config=None, sharp_fetch=None, sharp_history=None):
+                sharp_config=None, sharp_fetch=None, sharp_history=None,
+                snapshot_books=None):
     """Score every SELECTION verdict. Returns (pick_rows, summary).
 
     CLV is computed BEFORE the result is consulted (ORACLE settle_leg):
     a postponed fixture still yields CLV.
     fd: optional tuple (fd_index, fd_meta, fd_blocks, date_iso) from
-    clv.load_fd_* -- tried only when no Bookie closing price matches.
+    clv.load_fd_* -- tried only when no USABLE Bookie closing price
+    matches (weekly-review fix item 8: an unusable Bookie price no
+    longer blocks the consensus -- it only survives as the audit trail
+    when the consensus also fails). snapshot_books: fixture-level
+    snapshot books from load_snapshot_books() (the t30m fixture path);
+    tried after closing_prices.json and the jsonl, before fd.
     sharp_config: load_sharp_config() output ({} = tier inert). When
     active, each 1X2 pick also gets a separate `sharp_clv` row (Pinnacle
     -- never replacing the Bookie-own CLV). sharp_history: an optional
@@ -407,8 +637,9 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
         if v.get("verdict") != "SELECTION":
             continue
         # CLV first, independent of the result.
-        closing, _kind = closing_entry_for_pick(v, closing_prices, closing_rows)
-        if closing is not None:
+        closing, _kind = closing_entry_for_pick(v, closing_prices, closing_rows,
+                                                snapshot_books=snapshot_books)
+        if closing is not None and closing.get("usable", True):
             clv_row = clv_mod.clv_for_pick(v, closing)
         elif fd is not None:
             fd_index, fd_meta, fd_blocks, date_iso = fd
@@ -416,8 +647,15 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
                 v, fd_index, fd_meta, fd_blocks.get(v.get("eventId")), date_iso)
             if fd_entry is not None:
                 clv_row = clv_mod.clv_for_pick(v, fd_entry)
+            elif closing is not None:
+                # No usable close anywhere and no consensus: keep the
+                # unusable Bookie price as the audit trail (it is
+                # counted in n_available_but_unusable, never in the mean).
+                clv_row = clv_mod.clv_for_pick(v, closing)
             else:
                 clv_row = {"clv": clv_mod.NOT_AVAILABLE, "reason": fd_reason}
+        elif closing is not None:
+            clv_row = clv_mod.clv_for_pick(v, closing)
         else:
             clv_row = clv_mod.clv_for_pick(v, None)
         # Sharp CLV (separate field, Pinnacle only, 1X2 only). Inert
@@ -825,7 +1063,8 @@ def main(argv=None):
                                 sharp_config=sharp_cfg,
                                 sharp_history=(json.load(open(args.sharp_history))
                                                if args.sharp_history and os.path.exists(args.sharp_history)
-                                               else None))
+                                               else None),
+                                snapshot_books=load_snapshot_books(args.run_dir))
     slips_out = {}
     verdicts_by_id = {v.get("eventId"): v for v in verdicts
                       if isinstance(v, dict) and v.get("eventId")}
