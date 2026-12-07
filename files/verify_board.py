@@ -313,8 +313,57 @@ def parse_line(text):
     return float(m.group(1)) if m else None
 
 
+def _devig_power_1x2(inv):
+    """Power de-vig of 1X2 inverse odds (local implementation).
+
+    p_i = pi_i ** e, e solved so sum(p_i) == 1 by bisection (100-iteration
+    cap). e > 1 shrinks small probabilities proportionally more
+    (favourite-longshot bias correction). Falls back to proportional
+    when no root brackets, exactly as the market-model verifier's
+    devig_power does. Kept local — this file shares zero imports with
+    any analysis/verification module (independence, review H3)."""
+    if sum(inv.values()) <= 1.0:
+        s = sum(inv.values())
+        return {key: val / s for key, val in inv.items()}
+
+    def total(e):
+        return sum(v ** e for v in inv.values())
+
+    lo, hi = 1.0, 2.0
+    while total(hi) > 1.0 and hi < 64.0:
+        hi *= 2.0
+    if total(hi) > 1.0:
+        s = sum(inv.values())
+        return {key: val / s for key, val in inv.items()}
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if total(mid) > 1.0:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-12:
+            break
+    e = 0.5 * (lo + hi)
+    out = {key: v ** e for key, v in inv.items()}
+    s = sum(out.values())
+    return {key: v / s for key, v in out.items()}
+
+
 def devig_1x2(outcomes):
-    """Margin-removed 1X2 probabilities from Home/Draw/Away odds."""
+    """Margin-removed 1X2 probabilities from Home/Draw/Away odds.
+
+    Power de-vig (D2 live method, 3 Dec 2026, Peter-approved, re-pinned
+    6 Dec Option A) — the same method the engine grading/CLV path, the
+    market-model verifier, the re-derivation and the swap path all use.
+    This layer used to be proportional, the one remaining proportional
+    holdout in the verifier family (the 6 Dec price-alignment switch
+    covered the market-model side but not this file). Proportional and
+    power disagree beyond this file's own +/-1.5pt DNB/DC tolerance on
+    about half the 7 Dec DNB legs (median DNB edge gap 1.46pp, max
+    7.48pp), so the two methods cannot both be right about the same
+    leg. Proportional survives only as the no-root fallback inside
+    _devig_power_1x2. Local implementation, stdlib only — the file's
+    zero-shared-import independence rule is unchanged."""
     if not isinstance(outcomes, dict):
         return None
     inv = {}
@@ -326,7 +375,7 @@ def devig_1x2(outcomes):
     total = sum(inv.values())
     if total <= 0:
         return None
-    return {key: inv[key] / total for key in inv}
+    return _devig_power_1x2(inv)
 
 
 def board_hash(verdicts, slips):
