@@ -26,11 +26,19 @@ vetoes apply to every audit-passing leg, uniformly across all slips
 including the lottery quota (a slip books short rather than padding
 with a vetoed leg):
   (V1) calibrated-edge floor (D-a A2): the recorded calibrated edge
-       (verdict ``value_edge``) must be >= -5. This is an EDGE floor,
-       not an odds floor: a 1.01 line with genuinely positive calibrated
-       edge could still book, and a 2.50 line with negative edge could
-       not. It explicitly reverses the NE31 no-gate principle for value
+       (verdict ``value_edge``) must be >= 0. Weekly review 1–5 Dec
+       2026 (item 2, Peter-approved 6 Dec 2026): the floor tightened
+       from -5 to 0 — no leg with negative calibrated edge goes on
+       any slip. Board selections are UNCHANGED (EV is a ranking
+       input, never a filter, for the board); only slip eligibility
+       tightens. This is an EDGE floor, not an odds floor: a 1.01
+       line with genuinely positive calibrated edge could still
+       book, and a 2.50 line with negative edge could not. It
+       explicitly reverses the NE31 no-gate principle for value
        only; no odds ceiling/floor may decide a selection.
+       Weekly review item 3 (same approval): a leg at odds >= 2.00
+       additionally needs calibrated edge >= +5 for slip
+       eligibility (on top of the 0 floor).
   (V2) market-level whitelist (D-b B2, Amendments A2/A3 5 Dec 2026):
        a leg in a cut family (asian_totals,
        cards_shots_fouls_offsides) is ineligible, and H1 Over 0.5
@@ -220,7 +228,14 @@ VALID_POOLS = ("eligible", "eligible_early")
 # D-d Dd1). The floor and cut list are read from the config when present
 # (global.eligibility.value_floor / .cut_families); the defaults below
 # are the approved values, used when the config does not name them.
-VALUE_FLOOR_DEFAULT = -5.0
+# Weekly review 1–5 Dec 2026 (items 2–3, Peter-approved 6 Dec 2026):
+# the slip floor moved -5 -> 0, and legs at odds >= 2.00 need
+# calibrated edge >= +5 (long_odds_min_edge, read from the config when
+# present). The pivot fallback floor in goat_scoring.py stays -5.0 —
+# it is part of the pivot rule (item 12), not slip eligibility.
+VALUE_FLOOR_DEFAULT = 0.0
+LONG_ODDS_THRESHOLD_DEFAULT = 2.00
+LONG_ODDS_MIN_EDGE_DEFAULT = 5.0
 CUT_FAMILIES = frozenset((
     "asian_totals", "cards_shots_fouls_offsides"))
 # H1 Over 0.5 under the market-level whitelist (D-b B2, Amendment A2):
@@ -699,6 +714,28 @@ def in_family(v, family_name, cfg):
                for clause in fam.get("clauses") or [])
 
 
+def _is_corners_leg(v, cfg):
+    """True when a leg is a corners leg (weekly review item 1:
+    corners lean-only — no corners leg in Tier 1 or Tier 2 slips).
+    The config corners family (market contains "Corner") is the
+    primary test; a recorded market_family of "corners" also counts,
+    so a leg is caught even when the config lacks the family."""
+    if (v.get("market_family") or "").strip().lower() == "corners":
+        return True
+    try:
+        return in_family(v, "corners", cfg)
+    except Exception:  # pragma: no cover - defensive
+        return False
+
+
+def _drop_corners_legs(legs, cfg):
+    """(Weekly review item 1.) Split legs into (kept, n_dropped)
+    with corners legs removed. Tier 1 and Tier 2 builds call this;
+    Tier 4/5 keep corners legs (Corners 10 is a Tier 5 slip)."""
+    kept = [v for v in legs if not _is_corners_leg(v, cfg)]
+    return kept, len(legs) - len(kept)
+
+
 # NE31 (2 Dec 2026, Peter: remove ALL odds bounds + the 65% bar): the
 # old is_low_variance() lived here — raw_prob >= 65 AND odds <= 1.55.
 # Both halves are removed entirely, so the function has no content
@@ -729,11 +766,22 @@ def is_over_1_5(v, cfg):
 # on what the floor or the whitelist means.
 
 def _value_floor_of(cfg):
-    """The approved calibrated-edge floor (D-a A2): config
-    global.eligibility.value_floor when present, else -5.0."""
+    """The approved calibrated-edge floor (D-a A2, weekly-review item
+    2): config global.eligibility.value_floor when present, else 0.0."""
     elig_cfg = ((cfg or {}).get("global") or {}).get("eligibility") or {}
     floor = _num(elig_cfg.get("value_floor"))
     return VALUE_FLOOR_DEFAULT if floor is None else floor
+
+
+def _long_odds_rule_of(cfg):
+    """The weekly-review item-3 long-odds rule: (threshold, min_edge)
+    from config global.eligibility.long_odds_threshold /
+    .long_odds_min_edge when present, else (2.00, +5.0)."""
+    elig_cfg = ((cfg or {}).get("global") or {}).get("eligibility") or {}
+    threshold = _num(elig_cfg.get("long_odds_threshold"))
+    min_edge = _num(elig_cfg.get("long_odds_min_edge"))
+    return (LONG_ODDS_THRESHOLD_DEFAULT if threshold is None else threshold,
+            LONG_ODDS_MIN_EDGE_DEFAULT if min_edge is None else min_edge)
 
 
 def _cut_families_of(cfg):
@@ -802,17 +850,24 @@ def calibrated_edge_of(v):
 
 
 def value_floor_check(v, cfg):
-    """(V1) D-a A2 floor: calibrated edge >= floor. Returns
-    (True, None) or (False, reason). A leg with no determinable
-    calibrated edge fails closed — it cannot be shown to clear the
-    floor. Raw edge is never consulted: it is miscalibrated on short
-    prices, which is why the old F7 raw-edge gate was removed."""
+    """(V1) D-a A2 floor, weekly-review items 2–3: calibrated edge >=
+    floor (0.0), and a leg at odds >= 2.00 additionally needs
+    calibrated edge >= +5.0. Returns (True, None) or (False, reason).
+    A leg with no determinable calibrated edge fails closed — it
+    cannot be shown to clear the floor. Raw edge is never consulted:
+    it is miscalibrated on short prices, which is why the old F7
+    raw-edge gate was removed."""
     floor = _value_floor_of(cfg)
     edge = calibrated_edge_of(v)
     if edge is None:
         return False, "no_calibrated_edge"
     if edge < floor:
         return False, "value_floor:%.1f<%.1f" % (edge, floor)
+    threshold, min_edge = _long_odds_rule_of(cfg)
+    odds = _num(v.get("odds"))
+    if odds is not None and odds >= threshold and edge < min_edge:
+        return False, ("long_odds_edge:%.1f<%.1f@%.2f"
+                       % (edge, min_edge, odds))
     return True, None
 
 
@@ -900,8 +955,9 @@ def eligibility(v, cfg):
     ORIGINAL pick for SWAP legs, so it is never used to judge a swap.
     After the audit dispatch, the 5 Dec 2026 value-fix vetoes apply
     (_post_audit_vetoes): story-disagreement block (D-d), market-level
-    whitelist (D-b), calibrated-edge floor >= -5 (D-a). A leg that fails
-    Q2/Q1 keeps its audit reason; only an audit-passing leg is vetoed.
+    whitelist (D-b), calibrated-edge floor >= 0 (D-a, weekly-review
+    item 2) plus the long-odds rule (item 3: odds >= 2.00 need edge
+    >= +5). A leg that fails Q2/Q1 keeps its audit reason; only an audit-passing leg is vetoed.
     """
     elig_cfg = ((cfg.get("global") or {}).get("eligibility") or {})
     supported = elig_cfg.get("audit_supported_verdict", "SUPPORTED")
@@ -929,9 +985,11 @@ def eligibility(v, cfg):
     # 5 Dec 2026 value fix (FIX_PLAN §5, Peter-approved D-a A2): the
     # gate returns in a NEW form — an EDGE gate, not the old raw-edge
     # gate. A leg is slip-eligible only if its CALIBRATED edge
-    # (verdict ``value_edge``) is >= -5 (tolerance floor; the WEAKLY
-    # tripwire at <= -10 is the verifier's, §4). The old raw-edge < +3
-    # gate is NOT restored. The gate is enforced by _post_audit_vetoes()
+    # (verdict ``value_edge``) is >= 0 (weekly review item 2, 6 Dec
+    # 2026: the floor tightened from -5 to 0; the WEAKLY tripwire at
+    # <= -10 is the verifier's, §4), and a leg at odds >= 2.00 needs
+    # calibrated edge >= +5 (item 3). The old raw-edge < +3 gate is
+    # NOT restored. The gate is enforced by _post_audit_vetoes()
     # on every audit-passing leg below (KEEP and SWAP alike), alongside
     # the D-b whitelist veto and the D-d story-disagreement block, so it
     # applies to every slip uniformly, including the lottery quota —
@@ -2321,7 +2379,10 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
     2026): a base or rest leg whose fixture is already in nest_cap
     slips is skipped — the base then accumulates further rest legs to
     reach the floor instead, or books short when the rest pool
-    exhausts."""
+    exhausts. Decision 6 (6 Dec 2026, review I1): corners lean-only
+    applies to the rest pool — a corners leg enters only when its RAW
+    edge is >= +8 (a corners leg with no determinable raw edge is
+    excluded, fail-closed)."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
     counts = nest_counts or {}
@@ -2349,6 +2410,7 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
     # times and the running product is inflated.
     rest_pool, seen_rest = [], set()
     n_skipped_rest = 0
+    n_corners_gated_rest = 0
     for v in tier5_legs:
         # A rest leg already in nest_cap slips is skipped (a base leg
         # skipped above is blocked here too — it is already at the cap —
@@ -2362,6 +2424,19 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
             continue  # already in the base, already seen, or Overnight:
             # Overnight legs never enter the composite; they belong to
             # the early pass
+        # Decision 6 (6 Dec 2026, review I1): corners lean-only
+        # extends to the Tier 3 rest pool. A corners leg enters only
+        # when its RAW edge is >= +8 -- the same threshold as the
+        # pick-level gate (goat_scoring.CORNERS_MIN_RAW_EDGE,
+        # weekly review item 1). A corners leg with no determinable
+        # raw edge is excluded (fail-closed, review I9: it cannot be
+        # shown to clear +8). Non-corners legs are unaffected; the
+        # base (Tier 1 + Tier 2 legs) already carries no corners.
+        if _is_corners_leg(v, cfg):
+            raw_edge = _num(v.get("raw_edge"))
+            if raw_edge is None or raw_edge < 8.0:
+                n_corners_gated_rest += 1
+                continue
         # NE31: the low-variance filter is gone (rule-19 odds ceiling +
         # 65% bar removed). The rest pool takes every Tier 5 leg.
         seen_rest.add(key)
@@ -2377,6 +2452,11 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
         prod *= float(v["odds"])
     shortfall = None
     notes = list(excluded_notes)
+    if n_corners_gated_rest:
+        notes.append(
+            "corners lean-only (Decision 6, review I1): "
+            "%d corners rest leg(s) with raw edge < +8 (or unknown) "
+            "excluded from the Tier 3 rest pool" % n_corners_gated_rest)
     if n_skipped_base or n_skipped_rest:
         notes.append(
             f"nesting cap: {n_skipped_base} base leg(s) and "
@@ -2556,9 +2636,27 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _record(name, legs, qualified, shortfall, notes)
         elif kind == "first_reach":
             source = built[cat["build"]["source_slip"]]["legs"]
+            # Weekly review item 1 (6 Dec 2026): corners lean-only —
+            # no corners leg in Tier 1 or Tier 2 slips. Tier 2 builds
+            # from another slip's legs, so the corners legs are
+            # dropped from the source here (the source slip itself
+            # keeps them; only this Tier 2 slip excludes them). Tier 1
+            # needs no filter: three_odds legs are synthetic FT
+            # Over 1.5 legs by construction (see
+            # _build_tier1_calibrated_pool), so no corners leg can
+            # enter it — the slice test proves both tiers corners-free.
+            notes_extra = []
+            if cat.get("tier") in (1, 2):
+                source, n_dropped = _drop_corners_legs(source, cfg)
+                if n_dropped:
+                    notes_extra.append(
+                        "corners lean-only (weekly review item 1): "
+                        "%d corners leg(s) excluded from this Tier %s "
+                        "slip" % (n_dropped, cat.get("tier")))
             legs, qualified, shortfall, notes = _build_first_reach(
                 cat, source, nest_counts=nest_counts, nest_cap=nest_cap)
-            _record(name, legs, qualified, shortfall, notes)
+            _record(name, legs, qualified, shortfall,
+                    list(notes or []) + notes_extra)
         elif kind == "composite_first_reach":
             # The rest pool is the union of the Tier 5 slips' legs —
             # Tier 5 membership comes from the config (tier == 5), not

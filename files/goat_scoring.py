@@ -102,10 +102,13 @@ VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see
 # value_gate_passes() for the deliberate exception.
 PIVOT_FALLBACK_VALUE_FLOOR = -5.0  # rule-18 pivot fallback landing must
-# clear this CALIBRATED value edge (FIX G1a, 5 Dec 2026): the D-a slip
-# value floor, already approved — a fallback landing below it is refused
-# and the decide_pick pick stands. Same -5.0 the slips use
-# (slips_config global.eligibility.value_floor).
+# clear this CALIBRATED value edge (FIX G1a, 5 Dec 2026): a fallback
+# landing below it is refused and the decide_pick pick stands. This
+# floor is part of the PIVOT rule, NOT slip eligibility — the weekly
+# review (6 Dec 2026, item 2) moved the SLIP floor to 0.0 while this
+# stays at -5.0 (item 12: pivot rule unchanged). Do not "align" the
+# two floors; they are different rules that happen to have shared a
+# value before 6 Dec 2026.
 EDGE_CLIP = 20.0            # Edge component half-range: calibrated edge
                             # in [-20, +20] maps linearly to [0, 100]
                             # (FIX 5 Dec 2026 D-c/C1, signed — was [0, 20] x5)
