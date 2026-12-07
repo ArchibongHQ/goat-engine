@@ -1406,6 +1406,15 @@ def main():
     result = {"run_dir": run, "version": tpl.get("version"),
               "generated_at_utc": datetime.now(timezone.utc).isoformat(),
               "validator_exit": val_exit,
+              # Weekly-review fix 10 (6 Dec 2026): machine-readable
+              # validator-completion signal for delivery_gate.py. The
+              # exit code alone cannot tell "ran and passed" from "ran
+              # and failed" vs "never produced a RESULT line" — the
+              # 5 Dec OOM kill (exit -9, no RESULT line) and a clean
+              # exit 0 must be distinguishable without parsing evidence
+              # strings. Absent on checklists written before this fix;
+              # the gate falls back to the evidence markers there.
+              "validator_complete": val_complete,
               "verifier_exit": verifier_exit,
               "verifier_result": (verifier.get("verdict") if isinstance(verifier, dict) else None),
               "verifier_blocking": verifier_blocking,

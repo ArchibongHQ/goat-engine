@@ -212,6 +212,107 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     return 0
 
 
+def cmd_emit_generic(run_dir, run_date, artifact, reasons,
+                     ledger_path=None, chat_id="chat"):
+    """Emit a WITHHELD event + page from gate reasons alone (fix-round M3).
+
+    Used when the checklist carries no failing items (or there is no
+    checklist at all) but the delivery gate still says WITHHELD — e.g.
+    a missing checklist.json, or all-PASS items with validator_exit
+    null. cmd_emit returns 1/2 in those cases and emits nothing; without
+    this the gate exits 3 but no withheld.html exists and the delivery
+    step has nothing to send. The page names the gate's own reasons
+    (never invented checks) and carries no selections, codes or prices.
+    Returns 0 on emit, 1 on error, 3 if the page fails its code-free
+    self-check (same escalation shape as cmd_emit).
+    """
+    from withheld_page import build_withheld_html
+    reasons = list(reasons or ["delivery gate withheld the board"])
+    failing = [{"id": "delivery-gate",
+                "title": "Delivery gate withheld the board",
+                "rule": "", "blocking": True, "status": "FAIL",
+                "evidence": r} for r in reasons]
+    event_file = _event_path(run_dir, run_date)
+    attempts = []
+    previously_fixed = False
+    if os.path.exists(event_file):
+        try:
+            old = _load_event(event_file)
+            attempts = old.get("fix_attempts", []) or []
+            previously_fixed = old.get("status") == "fixed"
+        except (ValueError, OSError):
+            attempts = []
+    if previously_fixed:
+        attempts.append({"at_utc": _now_iso(),
+                         "note": "gate failed again after a fix; "
+                                 "WITHHELD re-issued"})
+    event = {
+        "run_date": run_date,
+        "run_id": os.path.basename(os.path.abspath(run_dir)),
+        "generated_at_utc": _now_iso(),
+        "status": "withheld",
+        "event_type": "WITHHELD",
+        "verdict_file": "checklist.json",
+        "artifact": artifact,
+        "failing_checks": [
+            {"id": it.get("id"), "title": it.get("title"),
+             "rule": it.get("rule"), "blocking": bool(it.get("blocking")),
+             "status": it.get("status"), "evidence": it.get("evidence")}
+            for it in failing],
+        "checklist_summary": None,
+        "fix_attempts": attempts,
+        "fixed": False,
+        "fixed_at_utc": None,
+        "superseded_by": None,
+        "ledger_notice": None,
+    }
+    _atomic_write_json(event_file, event)
+    try:
+        page = build_withheld_html(
+            run_date=run_date,
+            run_dir_name=os.path.basename(os.path.abspath(run_dir)),
+            artifact=artifact, failing=failing, summary=None,
+            checklist_path="checklist.json")
+    except WithheldPageUnsafeError as exc:
+        event["event_type"] = "WITHHELD_PAGE_UNSAFE"
+        event["unsafe_tokens"] = exc.tokens
+        event["page"] = None
+        event["ledger_notice"] = _record_notice_best_effort(
+            ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
+            "WITHHELD_PAGE_UNSAFE — page NOT sent (code-like tokens: %s)"
+            % ", ".join(exc.tokens), chat_id=chat_id)
+        _atomic_write_json(event_file, event)
+        print("ESCALATION: WITHHELD_PAGE_UNSAFE — the generic WITHHELD "
+              "page for %s failed its code-free self-check (tokens: %s) "
+              "and was NOT sent. Event %s updated."
+              % (run_date, ", ".join(exc.tokens),
+                 os.path.basename(event_file)), file=sys.stderr)
+        return 3
+    page_path = os.path.join(run_dir, "withheld.html")
+    try:
+        with open(page_path, "w", encoding="utf-8") as f:
+            f.write(page)
+    except OSError as exc:
+        print("ERROR: could not write withheld page: %s" % exc,
+              file=sys.stderr)
+        return 1
+    event["ledger_notice"] = _record_notice_best_effort(
+        ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
+        "WITHHELD page emitted for delivery (gate reasons, no failing "
+        "checklist items)", chat_id=chat_id)
+    _atomic_write_json(event_file, event)
+    print("WITHHELD — %s board: gate withheld with no failing checklist "
+          "items (%d gate reason%s)"
+          % (run_date, len(reasons), "" if len(reasons) == 1 else "s"))
+    for r in reasons:
+        print("  - %s" % r)
+    print("Artifact withheld: %s (no selections, no slip codes in this "
+          "message)." % artifact)
+    print("Event: %s · Page: %s"
+          % (os.path.basename(event_file), os.path.basename(page_path)))
+    return 0
+
+
 def cmd_resolve(run_dir, run_date, superseded_by):
     event_file = _event_path(run_dir, run_date)
     if not os.path.exists(event_file):
