@@ -16,6 +16,15 @@ Policy (approved 6 Dec 2026, Gap A of the storage fix):
     scores.json, booking logs, codes.json, checklist.json, report.html
     under ~1 MiB) are never touched, so the weekly review, the scorecard
     and the history loader keep working on raw files.
+  * Regression-suite fixtures (F-219) are never touched either. The
+    suite reads run-folder files from 2026-12-01/02/03 as golden
+    fixtures (events.json, enrichment_v2.json, story_verdicts.json,
+    the builds/ trees, ...); the 6 Dec 08:35 pass deleted several of
+    their originals and broke 12+ tests. They are listed in
+    SUITE_FIXTURE_FILES / SUITE_FIXTURE_DIRS below and skipped by
+    is_suite_fixture(), whatever their size. The drift-guard test in
+    tests/test_compress_old_runs.py fails the suite if a test ever
+    references a run-folder file the lists do not cover.
   * Nothing is deleted on a failed check: the original is removed only
     AFTER a round-trip verify (decompress the .gz to a temp stream and
     compare byte count + sha256 with the original). A failed check keeps
@@ -79,6 +88,79 @@ CHUNK = 1024 * 1024
 # be touched.
 TEXT_EXTS = {".json", ".jsonl", ".html", ".csv", ".log", ".txt", ".md"}
 SKIP_DIR_PARTS = {".venv", "__pycache__", "site-packages", ".git"}
+
+# F-219 (6 Dec 2026): the regression suite (tests/run_tests.py) reads
+# run-folder files as golden fixtures. The 6 Dec 08:35 compression pass
+# deleted the originals of several of them (they survived only as .gz)
+# and broke 12+ tests with FileNotFoundError. These paths are NEVER
+# compressed, whatever their size: the suite opens them by plain path
+# and cannot read .gz. Keep both lists in sync with the suite -- the
+# drift-guard test in tests/test_compress_old_runs.py fails if any test
+# references a run-folder file these lists do not cover.
+# Paths are relative to the runs root (~/workspace/daily-runs).
+SUITE_FIXTURE_FILES = frozenset({
+    # 2026-12-01 -- golden board + football-data inputs.
+    "2026-12-01/events.json",
+    "2026-12-01/enrichment_v2.json",
+    "2026-12-01/verdicts.json",
+    "2026-12-01/slips.json",
+    "2026-12-01/verdicts_v3.json",
+    "2026-12-01/slips_v3.json",
+    "2026-12-01/verdicts_v6_corrected.json",
+    "2026-12-01/slips_v6_corrected.json",
+    "2026-12-01/booking_v6_corrected.json",
+    "2026-12-01/coverage.json",
+    "2026-12-01/checklist_v6_corrected_fixed2.json",
+    "2026-12-01/manifest.json",
+    "2026-12-01/results_v3v4_review.json",
+    "2026-12-01/build_report.py",
+    "2026-12-01/book_over15_3odds.py",
+    "2026-12-01/codes_v6_corrected.json",
+    # 2026-12-02 -- golden board, early pass, story verdicts.
+    "2026-12-02/events.json",
+    "2026-12-02/enrichment_v2.json",
+    "2026-12-02/verdicts.json",
+    "2026-12-02/slips.json",
+    "2026-12-02/early_events.json",
+    "2026-12-02/early_analysis.json",
+    "2026-12-02/early_verdicts.json",
+    "2026-12-02/early_enrichment_v2.json",
+    "2026-12-02/early_slips.json",
+    "2026-12-02/early_verify_board_report.json",
+    "2026-12-02/story_verdicts.json",
+    "2026-12-02/football_data.json",
+    "2026-12-02/msport_comparison.json",
+    "2026-12-02/coverage.json",
+    "2026-12-02/codes.json",
+    "2026-12-02/early_codes.json",
+    "2026-12-02/swapped_verdicts_2026-12-02.json",
+    "2026-12-02/story_benchmark.json",
+    # 2026-12-03 -- regen fixtures.
+    "2026-12-03/events.json",
+})
+SUITE_FIXTURE_DIRS = (
+    # Any file under one of these trees is a suite fixture.
+    "2026-12-01/builds/",
+    "2026-12-01/football_data/",
+    "2026-12-01/v6_work/",
+    "2026-12-02/analysis_results/",
+    "2026-12-02/builds/",
+    "2026-12-03/regen_phase1_v2/",
+)
+
+
+def is_suite_fixture(rel_path):
+    """True if a runs-root-relative path is a regression-suite fixture.
+
+    rel_path uses "/" separators (see the main() candidate loop, which
+    builds it with Path.relative_to). Exact files match by name;
+    directories match by prefix, so a new file the suite reads under
+    an already-covered tree is protected without a list edit.
+    """
+    rel = str(rel_path).replace(os.sep, "/")
+    if rel in SUITE_FIXTURE_FILES:
+        return True
+    return any(rel.startswith(d) for d in SUITE_FIXTURE_DIRS)
 
 
 def log(msg, log_fh=None):
@@ -365,6 +447,19 @@ def main(argv=None):
         for _d, folder in folders:
             for path in sorted(folder.rglob("*")):
                 if not is_candidate(path):
+                    continue
+                # F-219: never compress a file the regression suite reads
+                # as a golden fixture -- the suite opens it by plain path
+                # and cannot read .gz. The leftover .gz files from the
+                # 6 Dec pass are harmless and are left in place; a later
+                # --restore would delete a .gz, and this skip is what
+                # keeps the restored original safe at the next 10:00 run.
+                try:
+                    rel = str(path.relative_to(root))
+                except ValueError:
+                    rel = None
+                if rel is not None and is_suite_fixture(rel):
+                    log("SKIP %s: suite fixture (F-219)" % path, log_fh)
                     continue
                 # A file touched in the last 24h inside an old folder is
                 # suspicious (some job writing late) — leave it alone.
