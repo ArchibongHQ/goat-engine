@@ -670,16 +670,38 @@ def _enrichment_is_empty(verdict, enrichment):
 def resolve_lambdas(verdict):
     """Resolve (lam_h, lam_a, lambda_total, source, flags).
 
-    Sources, in order: the rationale's cited lambda pair; the totals
-    family's lambda_total plus a Skellam inversion of the recorded
-    1X2 model probabilities; the lambda_total alone (split unknown).
+    Sources, in order: the totals family's lambda_total plus a
+    Skellam inversion of the recorded blended 1X2 model
+    probabilities; the rationale's cited lambda pair; the
+    lambda_total alone (split unknown).
+
+    The inversion is preferred (F-229): the rationale pair is the
+    input the engine priced from, so recomputing from it can only
+    reproduce the engine's own error -- on the Al Sadd leg it
+    recomputed the same 62.7% (delta 0.0, SUPPORTED) while the
+    blended 1X2 said P(home win) 53.6% and the book said ~28%.
+    The inversion derives the split from the recorded blended
+    model probabilities instead, so a wrong cited pair is
+    interrogated rather than rubber-stamped. When the inversion
+    fails (no lambda_total, or the Skellam draw sanity check
+    fails), the rationale pair is still used as the fallback.
     """
     flags = []
     rationale = verdict.get("rationale") or ""
     fams = verdict.get("evaluated_families") or {}
     totals_reason = (fams.get("totals") or {}).get("reason") or ""
-    pair = parse_lambda_pair(rationale) or parse_lambda_pair(totals_reason)
     lam_total = parse_lambda_total(totals_reason) or parse_lambda_total(rationale)
+    if lam_total is not None:
+        split = _solve_split_from_model(verdict, lam_total)
+        if split is not None:
+            lam_h, lam_a = split
+            pair = (parse_lambda_pair(rationale)
+                    or parse_lambda_pair(totals_reason))
+            if (pair is not None
+                    and abs((pair[0] + pair[1]) - lam_total) > 0.05):
+                flags.append("LAMBDA_TOTAL_MISMATCH")
+            return lam_h, lam_a, lam_total, "lambda_total + Skellam inversion", flags
+    pair = parse_lambda_pair(rationale) or parse_lambda_pair(totals_reason)
     if pair is not None:
         lam_h, lam_a = pair
         total = lam_h + lam_a
@@ -687,10 +709,6 @@ def resolve_lambdas(verdict):
             flags.append("LAMBDA_TOTAL_MISMATCH")
         return lam_h, lam_a, total, "rationale lambda pair", flags
     if lam_total is not None:
-        split = _solve_split_from_model(verdict, lam_total)
-        if split is not None:
-            lam_h, lam_a = split
-            return lam_h, lam_a, lam_total, "lambda_total + Skellam inversion", flags
         return None, None, lam_total, "lambda_total only (split unknown)", flags
     return None, None, None, "no lambda cited", flags
 
@@ -698,18 +716,39 @@ def resolve_lambdas(verdict):
 def _solve_split_from_model(verdict, lam_total):
     """Invert the split from the recorded 1X2 model probabilities.
 
-    p_win is the selected side's win probability (NE7 convention), so
-    P(home win) is p_win for a home-oriented pick and
-    1 - p_win - p_draw for an away-oriented one. The orientation is
-    taken from the pick's side for result picks (1X2/DNB/DC/AH); for
-    other families it is read off the 1X2 family's stated
-    margin-removed book implieds when parseable, else p_win is taken
-    as the home-win probability. The Skellam draw is symmetric under
-    swapping the lambdas, so it cannot orient the split on its own
-    (a naive draw-error tie-break picks the wrong orientation about
-    half the time); it is used only as a sanity check (< 5pts).
+    The recorded blended 1X2 triple (from the 1x2 family reason)
+    is preferred: it names all three outcomes explicitly, so no
+    orientation guess is needed. That matters because the verdict's
+    p_win field changed meaning: pre-D3 boards record the home-win
+    probability for every pick, while post-D3 boards record the
+    selected side's win probability (D3 fix, 3 Dec 2026) -- orienting
+    from p_win alone inverts the split on pre-D3 away-side picks
+    (F-229: the Antalyaspor/Bodrum/Montenegro +2.0 legs inverted to
+    a 96.6% recompute). When no triple is in the record, p_win /
+    p_draw are oriented as before: p_win is the selected side's win
+    probability (NE7 convention), so P(home win) is p_win for a
+    home-oriented pick and 1 - p_win - p_draw for an away-oriented
+    one. The orientation is taken from the pick's side for result
+    picks (1X2/DNB/DC/AH); for other families it is read off the
+    1X2 family's stated margin-removed book implieds when
+    parseable, else p_win is taken as the home-win probability.
+    The Skellam draw is symmetric under swapping the lambdas, so it
+    cannot orient the split on its own (a naive draw-error
+    tie-break picks the wrong orientation about half the time); it
+    is used only as a sanity check (< 5pts).
     Returns (lam_h, lam_a) or None.
     """
+    triple = _parse_1x2_triple(verdict)
+    if triple is not None:
+        p_home, p_draw = triple[0], triple[1]
+        if not 0.0 < p_home < 1.0:
+            return None
+        split = solve_lambda_split(lam_total, p_home)
+        if split is None:
+            return None
+        if abs(_skellam_draw(split[0], split[1]) - p_draw) * 100.0 > 5.0:
+            return None
+        return split
     p_win = verdict.get("p_win")
     p_draw = verdict.get("p_draw")
     if p_win is None or p_draw is None:
