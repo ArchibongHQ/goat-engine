@@ -29,6 +29,20 @@ sys.path.insert(0, os.path.join(
 import goat_scoring as gs
 
 
+def _staged_gs():
+    # Load the STAGED goat_scoring by file path: a plain import
+    # resolves to the live copy (see
+    # TestRederiveIndependenceCrossCheck._staged_rederive), so a test
+    # of a staged engine change must load the staged file.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "goat_scoring_staged",
+        os.path.join(os.path.dirname(HERE), "goat_scoring.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class TestV4GateIsRaw(unittest.TestCase):
     def test_a_raw_edge_plus7_calibrated_minus2_passes_gate_ranks_low(self):
         # raw 74% vs margin-removed implied 67%: raw edge +7 -> gate PASSES.
@@ -178,6 +192,33 @@ class TestMarginRemovalShared(unittest.TestCase):
         total = sum(gs.margin_removed_implied_for_market(market, k)
                     for k in market["outcomes"])
         self.assertAlmostEqual(total, 5.0, 2)
+
+    def test_c_excluded_corners_does_not_inherit_k_minus_one(self):
+        # A future "Excluded Corners" market must NOT inherit the
+        # K-1 overlapping-outcome de-vig: its outcomes do not
+        # partition the exact totals, so it de-vigs over its own
+        # outcomes like any other market (fair probs sum to 1).
+        # "Excluded Goalscorer" is not the family either.
+        staged = _staged_gs()
+        for name in ("Excluded Corners", "Excluded Number of Corners",
+                     "Excluded Goalscorer"):
+            market = {"name": name,
+                      "outcomes": {"0": 1.06, "1": 1.19, "2": 1.29,
+                                   "3": 1.21, "4": 1.11, "5+": 1.08}}
+            total = sum(staged.margin_removed_implied_for_market(market, k)
+                        for k in market["outcomes"])
+            self.assertAlmostEqual(total, 1.0, 2, msg=name)
+        # And the real family keeps K-1, variants included.
+        for name in ("Excluded Goals", "Excluded Number of Goals",
+                     "Excluded Goals - Home", "Excluded Goals - Away",
+                     "Excluded Goals - 1st Half",
+                     "Excluded Number of Goals - Home"):
+            market = {"name": name,
+                      "outcomes": {"0": 1.06, "1": 1.19, "2": 1.29,
+                                   "3": 1.21, "4": 1.11, "5+": 1.08}}
+            total = sum(staged.margin_removed_implied_for_market(market, k)
+                        for k in market["outcomes"])
+            self.assertAlmostEqual(total, 5.0, 2, msg=name)
 
     def test_c_dead_odds_return_none_not_raise(self):
         # Live inventory carries suspended outcomes at 0.0 (e.g.
@@ -463,6 +504,28 @@ class TestRederiveIndependenceCrossCheck(unittest.TestCase):
         for outcome in ("1-3", "2-4", "5+", "0", "1-3+", "0-1"):
             self.assertEqual(rd._goal_bounds_range_keys(outcome),
                              gs.goal_bounds_range_keys(outcome), outcome)
+
+    def test_rederive_excluded_predicate_agrees_with_gs(self):
+        # The K-1 de-vig applies only to the Excluded Number of Goals
+        # family on BOTH sides: a future "Excluded Corners" market
+        # partition-de-vigs (fair probs sum to 1) in the engine and
+        # in the verifier's independent copy alike.
+        rd = self._staged_rederive()
+        staged = _staged_gs()
+        outcomes = {"0": 1.06, "1": 1.19, "2": 1.29,
+                    "3": 1.21, "4": 1.11, "5+": 1.08}
+        for name, want_total in (
+                ("Excluded Corners", 1.0),
+                ("Excluded Number of Corners", 1.0),
+                ("Excluded Goals", 5.0),
+                ("Excluded Number of Goals", 5.0),
+                ("Excluded Goals - Home", 5.0)):
+            market = {"name": name, "outcomes": dict(outcomes)}
+            for fn in (staged.margin_removed_implied_for_market,
+                       rd._margin_removed_implied_for_market):
+                total = sum(fn(market, k) for k in outcomes)
+                self.assertAlmostEqual(total, want_total, 2,
+                                       msg=(name, fn))
 
 
 if __name__ == "__main__":

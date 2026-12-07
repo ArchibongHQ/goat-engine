@@ -71,6 +71,15 @@ def is_under_direction(v):
         return 'Under' in out
     if fam == 'goal_bounds':
         return bool(re.match(r'^\s*0\s*[-–]', out))
+    if fam == 'excluded_number_of_goals':
+        # 'N+' wins when the total is below N (P(win) = P(goals < N))
+        # — a low-goals, Under-direction outcome (rule 17). The plain
+        # 'N' outcomes win when the total is anything but N, including
+        # high totals, so they are not Under-direction. Candidate-level
+        # exclusion (book_excluded_prob returns None for 'N+') means no
+        # pick can carry one today; this gate is the defence in depth
+        # that would catch one if a future batch ever emitted it.
+        return bool(re.fullmatch(r'\d+\+', out.strip()))
     return False
 
 def main():

@@ -496,6 +496,23 @@ def book_excluded_prob(outcomes, outcome):
     return None
 
 
+def _is_excluded_goals_market(name):
+    """True only for the Excluded Number of Goals family.
+
+    The live market names are "Excluded Goals" and its alias
+    "Excluded Number of Goals", each with " - Home" / " - Away" /
+    " - 1st Half" variants. A bare "Excluded" substring match would
+    also catch a future "Excluded Corners" market and hand it the
+    K-1 overlapping-outcome de-vig, which is wrong for a market
+    whose outcomes do not partition the exact totals.
+    """
+    n = str(name or "")
+    for stem in ("Excluded Goals", "Excluded Number of Goals"):
+        if n == stem or n.startswith(stem + " ") or n.startswith(stem + "-"):
+            return True
+    return False
+
+
 def margin_removed_implied_for_market(market, outcome):
     """Margin-removed implied probability (fraction) of one outcome in
     a live market entry ({name, outcomes: {outcome: odds}}), or None
@@ -504,15 +521,18 @@ def margin_removed_implied_for_market(market, outcome):
     The market GROUP is chosen by the market name: Double Chance
     markets (any name containing 'Double Chance') de-vig by sum/2
     (their outcomes overlap); Goal Bounds ranges de-vig over the
-    exact-total partition in the same market; Excluded Goals markets
-    (any name containing 'Excluded') de-vig by sum/(K-1) — each
-    outcome is "total goals will NOT be exactly N", and the N's
-    partition the exact totals, so the fair probabilities sum to
-    K-1, not 1 (the same overlapping-outcome treatment as Double
-    Chance, generalised); everything else de-vigs over the market's
-    own outcomes. This is the one market-level margin-removal path —
-    batch scripts and verifier both call it, so a pick's implied
-    probability is the same number wherever it is computed.
+    exact-total partition in the same market; Excluded Number of
+    Goals markets (only the 'Excluded Goals' / 'Excluded Number of
+    Goals' names and their variants — see _is_excluded_goals_market;
+    a future 'Excluded Corners' market must NOT inherit this) de-vig
+    by sum/(K-1) — each outcome is "total goals will NOT be exactly
+    N", and the N's partition the exact totals, so the fair
+    probabilities sum to K-1, not 1 (the same overlapping-outcome
+    treatment as Double Chance, generalised); everything else
+    de-vigs over the market's own outcomes. This is the one
+    market-level margin-removal path — batch scripts and verifier
+    both call it, so a pick's implied probability is the same number
+    wherever it is computed.
 
     FIX 5 Dec 2026 (Slice 5 Part A, applied here in gs): Excluded
     used to partition-de-vig (divide by the full sum ~5.2), so a
@@ -546,7 +566,7 @@ def margin_removed_implied_for_market(market, outcome):
                 {outcome: goal_bounds_range_keys(outcome)})[outcome]
         return None
     keys = list(outcomes.keys())
-    if "Excluded" in name:
+    if _is_excluded_goals_market(name):
         # Overlapping outcomes: fair probs sum to K-1, not 1.
         if len(keys) < 2:
             return None

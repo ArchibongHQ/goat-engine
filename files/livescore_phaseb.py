@@ -813,6 +813,26 @@ def bank_append(bank_dir, player_rows, match_id, date):
 
 # ---------------------------------------------------------------- prep extension (ranks 6 + 8)
 
+def _phase_a_gate(packet):
+    """Phase A prep gate recorded in a prep packet (issue #6).
+
+    The "gate" field when Phase A wrote it; derived from the packet's
+    counts the way run_prep computes it for a pre-fix packet (Phase A
+    families present, no gate field); None when the packet carries no
+    Phase A run at all.
+    """
+    gate = (packet or {}).get("gate")
+    if gate in ("prep_ok", "prep_partial"):
+        return gate
+    fams = (packet or {}).get("families") or []
+    if "referee" not in fams and "topcards" not in fams:
+        return None
+    counts = (packet or {}).get("counts") or {}
+    return ("prep_partial" if (counts.get("fetch_errors")
+                               or counts.get("daylist_fallback_failed"))
+            else "prep_ok")
+
+
 def run_prep_phaseb(date, run_dir, fixtures_path, limiter=None,
                     sleep_fn=None, fetcher=None, daylist_fetcher=None,
                     wall_cap_s=None):
@@ -825,7 +845,10 @@ def run_prep_phaseb(date, run_dir, fixtures_path, limiter=None,
     fallback). If no prep file exists, writes a standalone packet with
     families ["h2h", "match_get"] and a note. Never raises: failures
     are recorded per fixture and in the log; the gate is prep_ok or
-    prep_partial. Returns (packet, gate, packet_path).
+    prep_partial. Returns (packet, gate, packet_path) — the returned
+    gate is the Phase B gate; the packet's "gate" field is the
+    COMBINED Phase A + Phase B gate (issue #6), which is what the
+    starter polls.
     """
     import time as _time
     sleep_fn = sleep_fn or _time.sleep
@@ -955,17 +978,31 @@ def run_prep_phaseb(date, run_dir, fixtures_path, limiter=None,
         packet["notes"].append(
             "Phase B prep wall-clock cap (%ds) reached; %d fixture(s) "
             "deferred." % (cap_s, counts["phaseb_deferred_wall_cap"]))
+    gate = ("prep_partial" if (counts["phaseb_fetch_errors"]
+                               or counts.get("daylist_uid_fetch_failed"))
+            else "prep_ok")
+    # Issue #6: write the COMBINED gate onto the prep file — the
+    # starter polls livescore_prep.gate, and neither phase's gate
+    # alone describes the file. Partial if either phase is partial;
+    # a packet with no Phase A run at all is partial by construction.
+    # The return value stays the Phase B gate (unchanged contract).
+    phase_a_gate = _phase_a_gate(packet)
+    combined = ("prep_partial" if (phase_a_gate is None
+                                   or phase_a_gate == "prep_partial"
+                                   or gate == "prep_partial")
+                else "prep_ok")
+    packet["gate"] = combined
     packet["notes"].append(
         "Phase B prep: H2H venue-split + versus totals and match-get "
         "prev/next ids merged into this prep file (audit §10.1 ranks "
         "6 + 8). Player/manager/scorer names are quarantined (§10.5).")
+    packet["notes"].append(
+        "Combined prep gate %s (phase A %s, phase B %s)."
+        % (combined, phase_a_gate or "absent", gate))
     atomic_write_json(prep_path, packet)
     log_path = os.path.join(run_dir,
                             "livescore_fetch_log_%s_prep_phaseb.json" % date)
     write_fetch_log(log_path, log_entries)
-    gate = ("prep_partial" if (counts["phaseb_fetch_errors"]
-                               or counts.get("daylist_uid_fetch_failed"))
-            else "prep_ok")
     return packet, gate, prep_path
 
 
