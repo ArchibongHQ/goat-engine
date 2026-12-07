@@ -52,6 +52,35 @@ def p_win_half(lam_for, lam_against):
     return total
 
 
+def power_devig_1x2(odds):
+    """Independent power de-vig (test-side only): p_i = pi_i ** e, e
+    solved so sum(p_i) == 1. Written here, never imported from the
+    module under test — same convention as the Poisson helpers above."""
+    inv = [1.0 / o for o in odds]
+    if sum(inv) <= 1.0:
+        total = sum(inv)
+        return [v / total for v in inv]
+
+    def _total(e):
+        return sum(v ** e for v in inv)
+
+    lo, hi = 1.0, 2.0
+    while _total(hi) > 1.0 and hi < 64.0:
+        hi *= 2.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if _total(mid) > 1.0:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-12:
+            break
+    e = 0.5 * (lo + hi)
+    out = [v ** e for v in inv]
+    s = sum(out)
+    return [v / s for v in out]
+
+
 # --- fixture builders ------------------------------------------------------
 
 def halves_record(home_for, home_against, away_for, away_against, matches=200):
@@ -660,6 +689,35 @@ class TestVerifier(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("NO_VERIFIABLE_LEGS", out)
 
+    # (q) De-vig ruling (7 Dec 2026): this layer uses the live POWER
+    # de-vig, not proportional. 1X2 1.20/5.90/10.00 separates the two:
+    # power gives p_home 0.8077 / p_draw 0.1250, DNB Home fair 1.0834,
+    # edge +1.3 at 1.10; proportional gives p_home 0.7556 /
+    # p_draw 0.1537, edge -1.5 — a 5.2pp field gap (tolerance 5.0) and
+    # a 2.9pp edge gap (tolerance 1.5), so the leg recorded on the
+    # power basis AGREEs here and would MISMATCH under proportional.
+    def test_q_dnb_uses_power_devig(self):
+        p_home, p_draw, _p_away = power_devig_1x2([1.20, 5.90, 10.00])
+        fair = (1.0 - p_draw) / p_home
+        edge = p_home * (1.10 - fair) * 100
+        leg = verdict("sr:match:40006", "Home 06", "Away 06",
+                      "Draw No Bet", "Home", 1.10, 80.8,
+                      family="draw_no_bet", specifier="",
+                      p_win=round(p_home, 4), p_draw=round(p_draw, 4),
+                      raw_edge=round(edge, 1))
+        events = [{"eventId": "sr:match:40006",
+                   "odds": {"markets": [{"id": "1", "name": "1X2",
+                                         "outcomes": {"Home": 1.20,
+                                                      "Draw": 5.90,
+                                                      "Away": 10.00}}]}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = one_leg_board(tmp, [leg], events=events)
+        self.assertEqual(code, 0, out)
+        self.assertIn("RESULT: AGREE", out)
+        leg_lines = [ln for ln in out.splitlines() if ln.startswith("[")]
+        self.assertTrue(leg_lines, out)
+        self.assertTrue(all(ln.startswith("[AGREE]") for ln in leg_lines), out)
+
 
 # --- slip_legs alias resolution (F-A6-04) ---------------------------------
 # Loaded directly (import is safe: verify_board.py only runs main() under
@@ -706,6 +764,54 @@ class TestSlipLegsAliases(unittest.TestCase):
                 "40 best": {"legs": [{"eventId": "sr:match:2"}]}}
         out = verify_board.slip_legs(data, ["top_10", "top_40"])
         self.assertEqual(sorted(out), ["top_10", "top_40"])
+
+
+# --- power de-vig (D2 live method; ruling 7 Dec 2026) ----------------------
+# Direct unit checks on verify_board.devig_1x2, using the module import
+# this file already performs above for the alias tests. Expected values
+# come from the independent power_devig_1x2 helper at the top of this
+# file, never from the module under test.
+
+class TestDevigPower(unittest.TestCase):
+    def test_power_values_match_independent_bisection(self):
+        for odds in ([2.00, 3.50, 4.00], [1.20, 5.90, 10.00],
+                     [1.45, 4.50, 7.00], [3.10, 3.40, 2.40]):
+            got = verify_board.devig_1x2(
+                {"Home": odds[0], "Draw": odds[1], "Away": odds[2]})
+            want = power_devig_1x2(odds)
+            self.assertAlmostEqual(got["Home"], want[0], places=6)
+            self.assertAlmostEqual(got["Draw"], want[1], places=6)
+            self.assertAlmostEqual(got["Away"], want[2], places=6)
+            self.assertAlmostEqual(
+                got["Home"] + got["Draw"] + got["Away"], 1.0, places=9)
+
+    def test_power_differs_from_proportional_where_it_matters(self):
+        # 1.20/5.90/10.00: power p_home 0.8077 vs proportional 0.7556 —
+        # a 5.2pp gap, larger than the DNB field tolerance (5.0). If
+        # this layer were still proportional, test_q above would fail.
+        got = verify_board.devig_1x2(
+            {"Home": 1.20, "Draw": 5.90, "Away": 10.00})
+        self.assertAlmostEqual(got["Home"], 0.8077, places=3)
+        self.assertAlmostEqual(got["Draw"], 0.1250, places=3)
+
+    def test_no_overround_falls_back_to_proportional(self):
+        # Booksum <= 1: no margin to remove; power has no root, so the
+        # proportional split is returned (same as the market-model
+        # devig_power fallback).
+        got = verify_board.devig_1x2(
+            {"Home": 2.00, "Draw": 3.50, "Away": 8.00})
+        inv = [1.0 / 2.00, 1.0 / 3.50, 1.0 / 8.00]
+        total = sum(inv)
+        self.assertAlmostEqual(got["Home"], inv[0] / total, places=9)
+        self.assertAlmostEqual(got["Draw"], inv[1] / total, places=9)
+        self.assertAlmostEqual(got["Away"], inv[2] / total, places=9)
+
+    def test_unusable_market_returns_none(self):
+        self.assertIsNone(verify_board.devig_1x2(
+            {"Home": 1.00, "Draw": 3.50, "Away": 4.00}))
+        self.assertIsNone(verify_board.devig_1x2(
+            {"Home": 2.00, "Draw": 3.50}))
+        self.assertIsNone(verify_board.devig_1x2("not a dict"))
 
 
 if __name__ == "__main__":
