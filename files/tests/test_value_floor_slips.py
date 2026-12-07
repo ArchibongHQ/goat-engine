@@ -342,7 +342,7 @@ class TestLegShape(unittest.TestCase):
         built = slip_builder.build_slips(verdicts, None, cfg)
         doc = slip_builder.slips_document(
             built, display=slip_builder.display_map(cfg))
-        self.assertEqual(len(doc["slips"]), 11)
+        self.assertEqual(len(doc["slips"]), 12)
         for slip in doc["slips"]:
             for leg in slip["legs"]:
                 self.assertIsInstance(leg, dict, slip["name"])

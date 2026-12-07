@@ -149,9 +149,10 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_11_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 11)
+    def test_config_loads_and_has_12_slips(self):
+        self.assertEqual(len(self.cfg["approved_slips"]), 12)
         self.assertIn("xg_10", self.cfg["approved_slips"])
+        self.assertIn("asian_handicaps", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
         self.assertEqual(sorted(self.cfg["global"]["build_order"]),
@@ -169,20 +170,22 @@ class TestXgConfig(unittest.TestCase):
         self.assertEqual(cat["rank_key"], "combined_score")
         self.assertEqual(cat["max_legs"], 10)
         self.assertEqual(cat["tier"], 5)
-        # Board position: after corners_10, before overnight.
+        # Board position: after corners_10, before asian_handicaps.
         self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
                          self.cfg["approved_slips"].index("corners_10") + 1)
         self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
-                         self.cfg["approved_slips"].index("overnight") - 1)
+                         self.cfg["approved_slips"].index("asian_handicaps") - 1)
 
     def test_build_order_matches_board_position(self):
-        # xg_10 builds 7th of 11 (after corners_10, before overnight),
-        # so its legs claim nesting counts before the lottery, the
-        # 100-odds slip and the composite build.
+        # xg_10 builds 8th of 12 (after corners_10, before
+        # asian_handicaps), so its legs claim nesting counts before
+        # the lottery, the 100-odds slip and the composite build.
         order = self.cfg["global"]["build_order"]
         self.assertEqual(order.index("xg_10"),
                          order.index("corners_10") + 1)
         self.assertEqual(order.index("xg_10"),
+                         order.index("asian_handicaps") - 1)
+        self.assertEqual(order.index("asian_handicaps"),
                          order.index("overnight") - 1)
 
 
@@ -291,9 +294,9 @@ class TestXgSlipProof(unittest.TestCase):
             ["sr:match:73018778", "sr:match:72758398", "sr:match:72204356",
              "sr:match:72740902", "sr:match:72203998", "sr:match:72758392"])
 
-    def test_board_has_11_slips_in_board_order(self):
+    def test_board_has_12_slips_in_board_order(self):
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 11)
+        self.assertEqual(len(self.built), 12)
 
 
 if __name__ == "__main__":
