@@ -549,13 +549,35 @@ def _book_range_keys(outcome, partition_keys):
     return tuple(covered)
 
 
+def _is_excluded_goals_market(name):
+    """True only for the Excluded Number of Goals family.
+
+    Local copy of the engine's predicate (this module shares no code
+    with the analysis path by design — D20 independence). The live
+    market names are "Excluded Goals" and its alias "Excluded Number
+    of Goals", each with " - Home" / " - Away" / " - 1st Half"
+    variants. A bare "Excluded" substring match would also catch a
+    future "Excluded Corners" market and hand it the K-1
+    overlapping-outcome de-vig, which is wrong for a market whose
+    outcomes do not partition the exact totals.
+    """
+    n = str(name or "")
+    for stem in ("Excluded Goals", "Excluded Number of Goals"):
+        if n == stem or n.startswith(stem + " ") or n.startswith(stem + "-"):
+            return True
+    return False
+
+
 def _margin_removed_implied_for_market(market, outcome):
     """Margin-removed implied probability (fraction) of one outcome in
     a live market entry. Independent re-implementation (D20) — same
     grouping as the analysis path, re-derived here: Double Chance
     markets de-vig by sum/2 (their outcomes overlap); Goal Bounds
     ranges de-vig over the exact-total partition in the same market;
-    Excluded Goals markets de-vig by sum/(K-1) — each outcome is
+    Excluded Number of Goals markets (only the 'Excluded Goals' /
+    'Excluded Number of Goals' names and their variants — see
+    _is_excluded_goals_market; a future 'Excluded Corners' market
+    must NOT inherit this) de-vig by sum/(K-1) — each outcome is
     "total goals will NOT be exactly N", and the N's partition the
     exact totals, so the fair probabilities sum to K-1, not 1 (5 Dec
     Slice 5 Part A fix, mirrored from the engine — the old
@@ -604,7 +626,7 @@ def _margin_removed_implied_for_market(market, outcome):
             return None
         return sum(exact[k] for k in keys)
     keys = list(outcomes.keys())
-    if "Excluded" in name:
+    if _is_excluded_goals_market(name):
         # Overlapping outcomes: fair probs sum to K-1, not 1.
         if len(keys) < 2:
             return None
