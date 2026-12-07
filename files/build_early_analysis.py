@@ -1180,6 +1180,31 @@ def build_families(eid):
     F["excluded_number_of_goals"] = fam("excluded_number_of_goals", False,
         ("Priced from the scoreline matrix (1 - P(exactly N)): " + "; ".join(exl) + ". Not selected.")
         if exl else "No Excluded Goals market offered on this fixture.")
+    # asian_totals — D6 (5 Dec 2026, Peter-approved) + F-228 (7 Dec 2026):
+    # the whole-line subset of the match Over/Under market is RECORDED
+    # evaluated-not-selected (selected false, combined_score 0.0 — set
+    # by the score loop below, which finds no candidates for this key;
+    # family_of_label never returns asian_totals). The lines are priced
+    # under totals with push handling; the D6 label lives here, never
+    # as a selection's market_family.
+    _ou = get_markets(eid, "Over/Under")
+
+    def _is_whole_line_outcome(o):
+        parts = str(o).split()
+        return (len(parts) == 2 and parts[0] in ("Over", "Under")
+                and (parts[1].isdigit()
+                     or (parts[1].endswith(".0") and parts[1][:-2].isdigit())))
+
+    _whole = [o for o in _ou if _is_whole_line_outcome(o)]
+    if _whole:
+        F["asian_totals"] = fam("asian_totals", False,
+            "D6 whole-line Over/Under subset (%s) — priced under totals with push handling; "
+            "cut family, evaluated, not selected (F-228)." % ", ".join(sorted(_whole)))
+    elif _ou:
+        F["asian_totals"] = fam("asian_totals", False,
+            "Over/Under offered but no whole lines — nothing in the D6 subset; cut family, evaluated, not selected (F-228).")
+    else:
+        F["asian_totals"] = fam("asian_totals", False, "Not offered by the book.")
     # cards_shots_fouls_offsides: CUT 5 Dec 2026 (§6 step 3, D-b/B2) —
     # no family entry any more.
     # NE13 (fix 9): record a numeric combined_score on every family and
@@ -1209,7 +1234,7 @@ def build_families(eid):
     return {k: F[k] for k in ("1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
                            "totals", "team_totals", "btts", "both_halves", "halves",
                            "result_and_totals", "goal_bounds", "to_qualify", "corners",
-                           "second_half_goals", "excluded_number_of_goals")}
+                           "second_half_goals", "excluded_number_of_goals", "asian_totals")}
 
 ORDER = (["sr:match:76990444", "sr:match:77233898", "sr:match:76244862",
          "sr:match:75449126", "sr:match:76990446", "sr:match:77253748"]
@@ -1317,13 +1342,13 @@ for v in verdicts:
         errs.append(f"{eid}: specifier is null")
     if v["bookAs"].get("specifier") is None:
         errs.append(f"{eid}: bookAs specifier is null")
-    # 16 canonical family keys (NE13: evaluated_families is a dict now,
+    # 17 canonical family keys (NE13: evaluated_families is a dict now,
     # not the old list of {family, selected, reason} entries).
     keys = list(v["evaluated_families"])
     want = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "team_totals", "btts", "both_halves", "halves", "result_and_totals",
             "goal_bounds", "to_qualify", "corners", "second_half_goals",
-            "excluded_number_of_goals"]
+            "excluded_number_of_goals", "asian_totals"]
     if keys != want:
         errs.append(f"{eid}: family keys mismatch: {keys}")
     # no Under-direction selection (rule 17)

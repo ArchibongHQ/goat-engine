@@ -52,7 +52,13 @@ CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
              "handicap_3way", "totals", "team_totals", "btts",
              "both_halves", "halves", "result_and_totals", "goal_bounds",
              "to_qualify", "corners", "excluded_number_of_goals",
-             "second_half_goals"]
+             "second_half_goals", "asian_totals"]
+# 7 Dec 2026 (closeout/market-unlock, F-228): asian_totals is RECORDED
+# evaluated-not-selected (D6 whole-line Over/Under label) — the 17th
+# key. The cards cut key is NOT in CANONICAL yet: batch 6 records it
+# only once Total Shots pricing lands (commit 5), and the narrow
+# drivers only once F-226 lands (sibling slice) — see the assertion
+# below, which tolerates the optional cards key.
 # 5 Dec 2026 (gate fix): the value-fix landing changed the engine's
 # evaluated_families to exactly the merge whitelist — the two cut
 # families (asian_totals, cards_shots_fouls_offsides) are no longer
@@ -372,9 +378,16 @@ def main():
         families_seen = set()
         for v in vs:
             ef = v.get("evaluated_families")
-            # 1. shape: dict, all 16 canonical keys, numeric score each.
+            # 1. shape: dict, all canonical keys, numeric score each.
+            # The cards cut key is optional here: batch 6 records it
+            # only once Total Shots pricing lands (closeout commit 5),
+            # and the narrow drivers only once F-226 lands (sibling
+            # slice) — its presence is conditional on "when offered"
+            # per F-228, not a gate weakening.
             assert isinstance(ef, dict), (name, v["eventId"], type(ef))
-            assert sorted(ef) == sorted(CANONICAL), (name, v["eventId"])
+            assert (sorted(ef) == sorted(CANONICAL)
+                    or sorted(ef) == sorted(CANONICAL + ["cards_shots_fouls_offsides"])), \
+                (name, v["eventId"], sorted(ef))
             for fam, d in ef.items():
                 families_seen.add(fam)
                 assert isinstance(d, dict), (name, v["eventId"], fam)

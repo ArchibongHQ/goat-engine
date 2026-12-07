@@ -17,10 +17,14 @@ import json, os
 RUN = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-02")
 # FIX 5 Dec 2026 (§6 steps 2–3, D-b/B2, Amendments A2/A3): 16
 # whitelist keys. Cut: asian_totals, cards_shots_fouls_offsides only.
+# 7 Dec 2026 (closeout/market-unlock, F-228): asian_totals is RECORDED
+# evaluated-not-selected (D6 label) -- the 17th key. The cards cut key
+# is optional (batch 6 records it once Total Shots pricing lands;
+# narrow drivers once F-226 lands) -- see the assertion below.
 CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
              "totals", "team_totals", "btts", "both_halves", "halves",
              "result_and_totals", "goal_bounds", "to_qualify", "corners",
-             "second_half_goals", "excluded_number_of_goals"]
+             "second_half_goals", "excluded_number_of_goals", "asian_totals"]
 
 def convert(path):
     d = json.load(open(path))
@@ -31,12 +35,16 @@ def convert(path):
             # NE13: the early driver already emits the dict shape — pass
             # through unchanged (combined_score carried as-is). The old
             # assert-isinstance-list would crash on the new output.
-            assert sorted(ef) == sorted(CANONICAL), (path, v["eventId"])
+            assert (sorted(ef) == sorted(CANONICAL)
+                    or sorted(ef) == sorted(CANONICAL + ["cards_shots_fouls_offsides"])), \
+                (path, v["eventId"])
             continue
         assert isinstance(ef, list), (path, v["eventId"])
         keys = [f["family"] for f in ef]
-        assert sorted(keys) == sorted(CANONICAL), (v["eventId"], keys)
-        assert len(set(keys)) == 16
+        assert (sorted(keys) == sorted(CANONICAL)
+                or sorted(keys) == sorted(CANONICAL + ["cards_shots_fouls_offsides"])), \
+            (v["eventId"], keys)
+        assert len(set(keys)) in (17, 18)
         v["evaluated_families"] = {
             # NE13: carry combined_score through when present (pre-NE13
             # lists have none; the field is added by the driver now).

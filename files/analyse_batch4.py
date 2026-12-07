@@ -1053,10 +1053,14 @@ def score_cand(c, md):
 # whitelist keys. Cut: asian_totals, cards_shots_fouls_offsides only.
 # A2 restored team_totals, btts, handicap_3way and added
 # second_half_goals; A3 added excluded_number_of_goals.
+# 7 Dec 2026 (closeout/market-unlock, F-228): asian_totals is RECORDED
+# evaluated-not-selected (selected false, combined_score 0.0) whenever
+# the book offers whole-line Over/Under — the D6 label lives in
+# evaluated_families only, never as a selection's market_family.
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "team_totals", "btts", "both_halves", "halves", "result_and_totals",
             "goal_bounds", "to_qualify", "corners", "second_half_goals",
-            "excluded_number_of_goals"]
+            "excluded_number_of_goals", "asian_totals"]
 
 def build_families(eid, md, cands, pick):
     fams = {}
@@ -1169,6 +1173,23 @@ def build_families(eid, md, cands, pick):
     s = summ("excluded_number_of_goals")
     fams["excluded_number_of_goals"] = dict(selected=(pick and pick["family"] == "excluded_number_of_goals"),
         reason=("Book exact-total partition: P(not exactly N) per variant (FIX 1). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected.")))
+    # asian_totals — D6 (5 Dec 2026, Peter-approved) + F-228 (7 Dec 2026):
+    # the whole-line subset of the match Over/Under market is RECORDED
+    # evaluated-not-selected (selected false, combined_score 0.0 — set
+    # by the score loop below, which finds no candidates for this key).
+    # The lines are priced under totals with push handling; the D6 label
+    # lives here, never as a selection's market_family.
+    _ou = get_markets(eid, "Over/Under")
+    _whole = [o for o in _ou if re.fullmatch(r"(Over|Under) \d+(\.0)?", str(o))]
+    if _whole:
+        fams["asian_totals"] = dict(selected=False,
+            reason=("D6 whole-line Over/Under subset (%s) — priced under totals with push handling; "
+                    "cut family, evaluated, not selected (F-228)." % ", ".join(sorted(_whole))))
+    elif _ou:
+        fams["asian_totals"] = dict(selected=False,
+            reason="Over/Under offered but no whole lines — nothing in the D6 subset; cut family, evaluated, not selected (F-228).")
+    else:
+        fams["asian_totals"] = dict(selected=False, reason="Not offered by the book.")
     # NE13 (fix 9): every evaluated family records its numeric
     # combined_score — the same score() this driver already computed for
     # each candidate (calibrated edge, v4). FIX 5 Dec 2026 (§2(b)+(e),

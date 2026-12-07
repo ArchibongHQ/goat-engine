@@ -242,7 +242,31 @@ PV = {
 FAMS = ['1x2','double_chance','draw_no_bet','asian_handicap','handicap_3way','totals',
         'team_totals','btts','both_halves','halves','result_and_totals',
         'goal_bounds','to_qualify','corners','second_half_goals',
-        'excluded_number_of_goals']
+        'excluded_number_of_goals','asian_totals']
+
+# Cut families (5 Dec 2026 whitelist, D-b B2). They are never selected
+# and never a selection's market_family — but F-228 (7 Dec 2026)
+# requires them RECORDED in evaluated_families as evaluated-not-selected
+# (selected false, combined_score 0.0, reason recorded) when offered.
+CUT_FAMILIES = frozenset(('asian_totals', 'cards_shots_fouls_offsides'))
+
+_WHOLE_LINE_RE = re.compile(r'^(Over|Under) \d+(?:\.0)?$')
+
+
+def _has_whole_line_totals(p):
+    """True when the fixture offers a whole-line Over/Under outcome.
+
+    D6 (5 Dec 2026, Peter-approved): the whole-line subset of the match
+    Over/Under market is reported under the asian_totals label
+    (labelling only — the lines are priced under totals with push
+    handling). A \".5\" line is not whole."""
+    for m in p.get('markets') or []:
+        if m.get('name') != 'Over/Under':
+            continue
+        for o in (m.get('outcomes') or {}):
+            if _WHOLE_LINE_RE.match(str(o)):
+                return True
+    return False
 
 def spec_for(m, outcome_desc):
     name, desc = m['name'], m['desc']
@@ -1264,6 +1288,31 @@ for eid in ORDER:
         if f: offered.add(f)
     for f in FAMS:
         fc = [c for c in cands if c['family'] == f]
+        if f in CUT_FAMILIES:
+            # F-228 (7 Dec 2026): a cut family is RECORDED
+            # evaluated-not-selected, never selected, combined_score
+            # 0.0. The D6 asian_totals label covers the whole-line
+            # Over/Under subset, priced under totals with push
+            # handling — the label lives here, never as a selection's
+            # market_family.
+            if f == 'asian_totals':
+                if _has_whole_line_totals(p):
+                    reason = ('D6 whole-line Over/Under subset — priced '
+                              'under totals with push handling; cut family, '
+                              'evaluated, not selected (F-228).')
+                elif any(m.get('name') == 'Over/Under'
+                         for m in p.get('markets') or []):
+                    reason = ('Over/Under offered but no whole lines — '
+                              'nothing in the D6 subset; cut family, '
+                              'evaluated, not selected (F-228).')
+                else:
+                    reason = 'Not offered by the book'
+            else:
+                reason = ('Cut family (5 Dec 2026 whitelist) — '
+                          'evaluated, not selected (F-228).')
+            fams[f] = {'selected': False, 'reason': reason,
+                       'combined_score': 0.0, 'best_line': None}
+            continue
         if f not in offered:
             # NE13 (fix 9): no line offered, so the family scores 0.0
             # (numeric, never top).
@@ -1317,8 +1366,11 @@ for eid in ORDER:
                 fams[f] = {'selected': False, 'combined_score': fam_score, 'reason': f"Best non-Under in family ({bc['market']} {bc['outcome']} @ {bc['odds']}, raw {bc['raw']:.1f}%, edge {bc['edge']:+.1f}pp, score {bc['combined']:.1f}) scores below the selected market",
                            'best_line': bl}
     # cards/shots/fouls/offsides: CUT 5 Dec 2026 (§6 step 3, D-b/B2) —
-    # no family entry any more (the reason overwrite that lived here
-    # is deleted with the family).
+    # no candidates are priced for it and it has no family entry yet;
+    # its F-228 evaluated-not-selected recording lands with the Total
+    # Shots pricing (closeout/market-unlock commit 5), which adds the
+    # key to FAMS so the CUT_FAMILIES branch in the fams loop above
+    # records it.
     # D5 (3 Dec 2026): Or-GG / Or-Clean-Sheet markets (860-865) are
     # offered but have no joint model in this driver — recorded
     # evaluated-not-selected, never silently skipped.

@@ -352,7 +352,7 @@ _PREV_MISSING = {'n': 0, 'goals': 50, 'home': 50, 'away': 50,
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
             "totals", "team_totals", "btts", "both_halves", "halves",
             "result_and_totals", "goal_bounds", "to_qualify", "corners",
-            "second_half_goals", "excluded_number_of_goals"]
+            "second_half_goals", "excluded_number_of_goals", "asian_totals"]
 
 def avg_rate(per_match, key_for, key_against=None):
     if not per_match: return None
@@ -1439,6 +1439,30 @@ def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
     fams = {}
     for k in FAM_KEYS:
         cs = [c for c in scored if c["family"] == k]
+        if k == "asian_totals":
+            # D6 (5 Dec 2026, Peter-approved) + F-228 (7 Dec 2026):
+            # the whole-line subset of the match Over/Under market is
+            # RECORDED evaluated-not-selected (selected false,
+            # combined_score 0.0 — set by the score loop below, which
+            # finds no candidates for this key). The lines are priced
+            # under totals with push handling; the D6 label lives here,
+            # never as a selection's market_family. (No FAM_MARKETS
+            # entry — this branch runs before the offered check.)
+            _ou = get_markets(eid, "Over/Under")
+            _whole = [o for o in _ou
+                      if re.fullmatch(r"(Over|Under) \d+(\.0)?", str(o))]
+            if _whole:
+                fams[k] = {"selected": False,
+                           "reason": ("D6 whole-line Over/Under subset (%s) — priced under totals "
+                                      "with push handling; cut family, evaluated, not selected (F-228)."
+                                      % ", ".join(sorted(_whole)))}
+            elif _ou:
+                fams[k] = {"selected": False,
+                           "reason": ("Over/Under offered but no whole lines — nothing in the D6 "
+                                      "subset; cut family, evaluated, not selected (F-228).")}
+            else:
+                fams[k] = {"selected": False, "reason": "Not offered on the live book"}
+            continue
         if pick_c is not None and pick_c["family"] == k:
             pc = pick_c
             fams[k] = {"selected": True, "reason": f"Selected: {pc['market']} {pc['outcome']} @ {pc['odds']} (raw {pc['raw_pct']}%, edge {pc['raw_edge']:+.1f}, score {pc['combined_score']})"}
