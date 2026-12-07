@@ -55,9 +55,8 @@ not re-gate them.
 
 Build order (config global.build_order): Tier 1 (three_odds) first, then
 Tier 5 pools + Tier 4 ticket, then Tier 2 from Tier 4, then Tier 3 from
-Tier 1 + Tier 2 + Tier 5. Tier 1 builds first so its legs claim nesting
-counts before the other slips, and so Tier 3 (which reads Tier 1's built
-legs) always sees them.
+Tier 1 + Tier 2 + Tier 5. Tier 1 builds first so Tier 3 (which reads
+Tier 1's built legs) always sees them.
 Board order (config global.board_order): Tier 1, Tier 2, Tier 3, Tier 4,
 Tier 5 (within Tier 5: 20,000 odds, Defensible 10, Match result 10,
 Halves 10, Corners 10, Overnight).
@@ -72,17 +71,11 @@ ranking changes. build_slips()/build_board() take an optional
 consensus file, or None); with None the consensus check reports
 "no_consensus" and the other two checks still run.
 
-Nesting cap (3 Dec 2026, Peter-approved): a fixture may appear in at
-most ``global.nesting.max_slips_per_leg`` slips (5). The ceiling is
-enforced at build time, in build order: when a slip is built, a leg
-whose fixture is already in 5 slips is skipped and the next eligible
-leg is taken instead (see _apply_nest_cap, called by every build
-function). A leg is never removed from the board; only slip
-eligibility is affected, and a slip books short (with the shortfall
-reported) rather than padding. Exposure is still counted and reported
-(see build_board). The old standalone exposure_cap.py rebalancer is
-still never imported or called — the ceiling lives in the builder
-itself now.
+No nesting cap (7 Dec 2026, Peter's decision): a fixture may appear in
+any number of slips — the 3 Dec 2026 cap of 5 slips per fixture is
+removed, not raised. A leg is never removed from the board. Exposure
+is still counted and reported (see build_board). The old standalone
+exposure_cap.py rebalancer is still never imported or called.
 
 Tier 1 calibrated pool (4 Dec 2026, Peter-approved plan, C2/C5
 decision 4 Dec 2026 ~11:28 WAT): the three_odds slip (Tier 1) sources
@@ -114,12 +107,10 @@ and removed, not kept as a fallback.
 
 The old 5-slip exposure cap (exposure_cap.py, MAX_SLIPS_PER_FIXTURE = 5)
 is NOT applied as a standalone rebalancer: this module never imports
-or calls it, and no rebalancing step runs over its output. The ceiling
-itself IS enforced at build time (3 Dec 2026, see _apply_nest_cap):
-a leg already in ``global.nesting.max_slips_per_leg`` slips is skipped
-when a later slip is built, and the next eligible leg is taken instead.
-Exposure is counted and reported (see build_board) so nesting stays
-visible.
+or calls it, and no rebalancing step runs over its output. There is no
+nesting ceiling any more (removed 7 Dec 2026, Peter's decision): a
+fixture may appear in any number of slips. Exposure is counted and
+reported (see build_board) so nesting stays visible.
 
 NE25 (2 Dec 2026): the three_odds slip (Tier 1) no longer sources from
 the board's selected legs. Its build carries pool_source
@@ -267,7 +258,7 @@ class SlipConfigError(ValueError):
 # ---------------------------------------------------------------- config
 
 def load_config(path=None):
-    """Load and validate a slips config (v2.1, 11-slip structure).
+    """Load and validate a slips config (v2.2, 11-slip structure).
 
     Validation is fail-closed: the category list must be exactly the
     approved slips in board order, no category may be a retired name,
@@ -1029,47 +1020,6 @@ def _dedup_key(v):
     return (v["eventId"], v.get("market") or "")
 
 
-def _nest_cap_of(cfg):
-    """The nesting ceiling: the most slips one fixture may appear in.
-
-    Read from config global.nesting.max_slips_per_leg (default 5). A
-    leg whose fixture is already in that many slips is skipped by the
-    build taking it, and the next eligible leg is taken instead (see
-    _apply_nest_cap)."""
-    nesting = ((cfg.get("global") or {}).get("nesting") or {})
-    cap = nesting.get("max_slips_per_leg", 5)
-    if isinstance(cap, bool) or not isinstance(cap, int) or cap <= 0:
-        return 5
-    return cap
-
-
-def _apply_nest_cap(ranked, counts, cap):
-    """Drop legs whose fixture is already in ``cap`` slips.
-
-    ``ranked`` is the build's ranked candidate list (already
-    one-leg-per-fixture); ``counts`` maps eventId -> slips built so far
-    containing it. Returns (kept, n_skipped). The cap is per fixture
-    ACROSS slips, never within one slip (a fixture appears at most once
-    per slip already); a skipped leg is never removed from the board,
-    only from this slip's take, and the build takes the next eligible
-    leg instead — or books short when the pool exhausts. ``counts``
-    must be the counts BEFORE this slip is built (build_slips updates
-    them in _record, after each slip)."""
-    kept, skipped = [], 0
-    for v in ranked:
-        if counts.get(v["eventId"], 0) >= cap:
-            skipped += 1
-        else:
-            kept.append(v)
-    return kept, skipped
-
-
-def _nest_cap_note(n_skipped, cap):
-    """The shared shortfall-note line when the cap skipped legs."""
-    return (f"nesting cap: {n_skipped} leg(s) already in {cap} slip(s) "
-            f"skipped; took the next eligible leg(s) instead")
-
-
 def has_xg(v):
     """True iff the verdict carries xG data for the fixture.
 
@@ -1137,13 +1087,10 @@ def _filtered_pool(cat, eligible, cfg):
     return pool
 
 
-def _build_top_n(cat, eligible, cfg, nest_counts=None, nest_cap=5):
+def _build_top_n(cat, eligible, cfg):
     build = cat["build"]
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
-    # Nesting cap (3 Dec 2026): a leg already in nest_cap slips is
-    # skipped here and the next eligible leg takes its slot.
-    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
     legs = ranked[:build["n"]]
     qualified = len(pool)
     shortfall = None
@@ -1163,8 +1110,6 @@ def _build_top_n(cat, eligible, cfg, nest_counts=None, nest_cap=5):
                      + (" (early fixtures kicked off)" if build["pool"] ==
                         "eligible_early" else ""))
     notes = []
-    if n_skipped:
-        notes.append(_nest_cap_note(n_skipped, nest_cap))
     return legs, qualified, shortfall, notes
 
 
@@ -1220,7 +1165,7 @@ def _accumulate_shortfall(legs, prod, target, cap, qualified, empty_text,
     return None
 
 
-def _build_accumulate(cat, eligible, cfg, nest_counts=None, nest_cap=5):
+def _build_accumulate(cat, eligible, cfg):
     """Accumulate filtered-pool legs in rank_key order until the
     running product first reaches or exceeds the config target. The
     pool filters are exactly _build_top_n's — only the take rule
@@ -1240,7 +1185,6 @@ def _build_accumulate(cat, eligible, cfg, nest_counts=None, nest_cap=5):
     ceiling = build.get("ceiling")
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
-    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
     legs, prod, stopped, nxt = _accumulate_take(ranked, target, cap, ceiling)
     qualified = len(pool)
     shortfall = _accumulate_shortfall(
@@ -1248,8 +1192,6 @@ def _build_accumulate(cat, eligible, cfg, nest_counts=None, nest_cap=5):
         "empty: no eligible leg in the pool",
         ceiling=ceiling, ceiling_stopped=stopped, ceiling_next=nxt)
     notes = []
-    if n_skipped:
-        notes.append(_nest_cap_note(n_skipped, nest_cap))
     return legs, qualified, shortfall, notes
 
 
@@ -1378,8 +1320,7 @@ def _synthetic_leg(v, line):
 
 
 def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
-                            exclude_event_ids=None, nest_counts=None,
-                            nest_cap=5):
+                            exclude_event_ids=None):
     """NE25: build three_odds from the WHOLE day's fixtures — every
     fixture whose evaluated totals line is Over 1.5 — instead of only
     from the board's selected legs.
@@ -1455,7 +1396,6 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
                 continue
         pool.append(_synthetic_leg(v, line))
     ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
-    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
     legs, prod, stopped, nxt = _accumulate_take(
         ranked, target, cap, build.get("ceiling"))
     qualified = len(pool)
@@ -1468,8 +1408,6 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
     if reasons:
         notes.append("three_odds pool exclusions: " + ", ".join(
             f"{k}={n}" for k, n in sorted(reasons.items())))
-    if n_skipped:
-        notes.append(_nest_cap_note(n_skipped, nest_cap))
     if legs:
         notes.append(
             f"three_odds sourced from evaluated totals best lines "
@@ -2145,7 +2083,6 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  stakes_as_of=None, team_mapping=None,
                                  regen_time=None,
                                  exclude_event_ids=None,
-                                 nest_counts=None, nest_cap=5,
                                  enforce_strict_tier=None):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
@@ -2200,7 +2137,6 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         exclude_event_ids=exclude_event_ids,
         enforce_strict_tier=enforce_strict_tier)
     qualified = len(ranked)
-    ranked, n_skipped = _apply_nest_cap(ranked, nest_counts or {}, nest_cap)
     acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
     would_be = acc["legs"]
@@ -2218,8 +2154,6 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                 ("%.1f%%" % (acc["joint_c_hat"] * 100.0)
                  if acc["joint_c_hat"] is not None else "unavailable"),
                 "YES" if acc["book"] else "NO"))
-    if n_skipped:
-        notes.append(_nest_cap_note(n_skipped, nest_cap))
     if enforce_strict_tier:
         notes.append("strict-tier clause ON (unmeasured leagues need "
                      "Tier A + strong xG) — non-default; see REPORT.md "
@@ -2281,18 +2215,10 @@ def inventory_present(events):
         events = events.get("events") or []
     return bool(events)
 
-def _build_pool_union(cat, pools, nest_counts=None, nest_cap=5):
+def _build_pool_union(cat, pools):
     legs, seen_keys, seen_events = [], set(), set()
-    n_skipped = 0
     for pool_name in cat["build"]["pools"]:
         for v in pools.get(pool_name) or []:
-            # Nesting cap (3 Dec 2026): a leg already in nest_cap slips
-            # is skipped here; the pool is not refilled from the next
-            # ranked leg (the pools are dashboard lists, computed before
-            # any slip is built) — the union holds fewer legs instead.
-            if (nest_counts or {}).get(v["eventId"], 0) >= nest_cap:
-                n_skipped += 1
-                continue
             key = _dedup_key(v)
             if key in seen_keys or v["eventId"] in seen_events:
                 continue
@@ -2310,19 +2236,16 @@ def _build_pool_union(cat, pools, nest_counts=None, nest_cap=5):
                      f"the slip holds literally the deduplicated union, "
                      f"never padded")
     notes = []
-    if n_skipped:
-        notes.append(_nest_cap_note(n_skipped, nest_cap))
     return legs, nominal, shortfall, notes
 
 
-def _build_first_reach(cat, source_legs, nest_counts=None, nest_cap=5):
+def _build_first_reach(cat, source_legs):
     """Accumulate source legs in combined-score order until the running
     product first reaches the band floor. Report the actual product
     honestly even if it overshoots the band ceiling."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
-    ranked, n_skipped = _apply_nest_cap(
-        _rank_combined(source_legs), nest_counts or {}, nest_cap)
+    ranked = _rank_combined(source_legs)
     legs, prod = [], 1.0
     for v in ranked:
         if len(legs) >= cap:
@@ -2347,35 +2270,25 @@ def _build_first_reach(cat, source_legs, nest_counts=None, nest_cap=5):
         shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
                      f"{ceiling} — reported honestly, not trimmed")
     notes = []
-    if n_skipped:
-        notes.append(_nest_cap_note(n_skipped, nest_cap))
     return legs, len(source_legs), shortfall, notes
 
 
-def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
-                     nest_cap=5):
+def _build_composite(cat, built, tier5_legs, cfg):
     """Tier 3: base (Tier 1 + Tier 2 legs) + rest from the Tier 5 union.
 
     Rest legs are low-variance, deduplicated by eventId+market against
     the base, added in combined-score order until the running product
-    first reaches the band floor. Hard cap 25 legs. Nesting cap (3 Dec
-    2026): a base or rest leg whose fixture is already in nest_cap
-    slips is skipped — the base then accumulates further rest legs to
-    reach the floor instead, or books short when the rest pool
-    exhausts."""
+    first reaches the band floor. Hard cap 25 legs. There is no nesting
+    cap (removed 7 Dec 2026): a fixture may appear in any number of
+    slips, so a base or rest leg is never skipped for nesting."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
-    counts = nest_counts or {}
     base, seen_keys, seen_events = [], set(), set()
     excluded_notes = []
-    n_skipped_base = 0
     for base_name in build["base_slips"]:
         for v in (built.get(base_name) or {}).get("legs") or []:
             # NE31: the low-variance exclusion is gone (rule-19 odds
             # ceiling + 65% bar removed). Base-slip legs enter as built.
-            if counts.get(v["eventId"], 0) >= nest_cap:
-                n_skipped_base += 1
-                continue
             key = _dedup_key(v)
             if key in seen_keys or v["eventId"] in seen_events:
                 continue
@@ -2389,14 +2302,7 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
     # ranking and accumulating — otherwise the same leg is added several
     # times and the running product is inflated.
     rest_pool, seen_rest = [], set()
-    n_skipped_rest = 0
     for v in tier5_legs:
-        # A rest leg already in nest_cap slips is skipped (a base leg
-        # skipped above is blocked here too — it is already at the cap —
-        # so it cannot re-enter through the rest pool).
-        if counts.get(v["eventId"], 0) >= nest_cap:
-            n_skipped_rest += 1
-            continue
         key = _dedup_key(v)
         if (key in seen_keys or v["eventId"] in seen_events or
                 key in seen_rest or v.get("early_pass_done")):
@@ -2418,11 +2324,6 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
         prod *= float(v["odds"])
     shortfall = None
     notes = list(excluded_notes)
-    if n_skipped_base or n_skipped_rest:
-        notes.append(
-            f"nesting cap: {n_skipped_base} base leg(s) and "
-            f"{n_skipped_rest} rest leg(s) already in {nest_cap} slip(s) "
-            f"skipped; took the next eligible leg(s) instead")
     if not legs:
         shortfall = "empty: no base or rest leg qualified"
     elif prod < floor:
@@ -2476,16 +2377,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     the degraded-but-honest Tier 1 behaviour (global prior / league
     mean, stakes fail-open), recorded in the slip notes.
 
-    Nesting cap (3 Dec 2026): slips are built in config build_order and
-    each build skips legs whose fixture is already in
-    ``global.nesting.max_slips_per_leg`` slips (5), taking the next
-    eligible leg instead; a slip books short rather than padding.
+    No nesting cap (removed 7 Dec 2026, Peter's decision): a fixture may
+    appear in any number of slips.
 
     Returns an ordered dict in board order: name -> {"legs": [...],
     "qualified": int, "category": <config entry>, "combined_odds": float,
     "shortfall": str | None, "notes": [str, ...], "honesty": {...},
     "joint_rates": {...}}.
-    "qualified" is the pre-cap pool size. The output slip list is
+    "qualified" is the pool size. The output slip list is
     asserted to be exactly the 11 approved slips; no retired category
     can be built. "honesty" is the D8 diagnostics dict (report-only:
     it never removes or re-orders a leg). "joint_rates" is the §9.1
@@ -2505,11 +2404,6 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         exclude_event_ids=exclude_event_ids)
     pools = compute_pools(eligible, cfg)
     built = {}
-    # Nesting cap state: eventId -> slips built so far containing it.
-    # Updated in _record, after each slip is built, so every build sees
-    # the counts BEFORE its own slip.
-    nest_cap = _nest_cap_of(cfg)
-    nest_counts = {}
 
     def _record(name, legs, qualified, shortfall=None, notes=None):
         legs = _one_leg_per_fixture(list(legs))
@@ -2541,17 +2435,13 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             "honesty": honesty,
             "joint_rates": joint_rates,
         }
-        for v in legs:
-            nest_counts[v["eventId"]] = \
-                nest_counts.get(v["eventId"], 0) + 1
 
     for name in build_order:
         cat = cats[name]
         kind = cat["build"]["kind"]
         if kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
-                cat, eligible, cfg,
-                nest_counts=nest_counts, nest_cap=nest_cap)
+                cat, eligible, cfg)
             _record(name, legs, qualified, shortfall, notes)
         elif kind == "accumulate":
             if cat["build"].get("pool_source") == "totals_best_line":
@@ -2561,8 +2451,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 # and carries its own exclusion reasons as notes.
                 legs, qualified, shortfall, notes = _build_totals_best_line(
                     cat, verdicts, cfg, regen_time=regen_time,
-                    exclude_event_ids=exclude_event_ids,
-                    nest_counts=nest_counts, nest_cap=nest_cap)
+                    exclude_event_ids=exclude_event_ids)
                 _record(name, legs, qualified, shortfall, notes)
             elif cat["build"].get("pool_source") == "tier1_calibrated_pool":
                 # Tier 1 calibrated pool (4 Dec 2026, C2/C5): every
@@ -2583,22 +2472,20 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     team_mapping=team_mapping,
                     regen_time=regen_time,
                     exclude_event_ids=exclude_event_ids,
-                    nest_counts=nest_counts, nest_cap=nest_cap,
                     enforce_strict_tier=enforce_strict_tier)
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
-                    cat, eligible, cfg,
-                    nest_counts=nest_counts, nest_cap=nest_cap)
+                    cat, eligible, cfg)
                 _record(name, legs, qualified, shortfall, notes)
         elif kind == "pool_union":
             legs, qualified, shortfall, notes = _build_pool_union(
-                cat, pools, nest_counts=nest_counts, nest_cap=nest_cap)
+                cat, pools)
             _record(name, legs, qualified, shortfall, notes)
         elif kind == "first_reach":
             source = built[cat["build"]["source_slip"]]["legs"]
             legs, qualified, shortfall, notes = _build_first_reach(
-                cat, source, nest_counts=nest_counts, nest_cap=nest_cap)
+                cat, source)
             _record(name, legs, qualified, shortfall, notes)
         elif kind == "composite_first_reach":
             # The rest pool is the union of the Tier 5 slips' legs —
@@ -2610,8 +2497,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             for t5 in tier5_names:
                 tier5_legs.extend(built[t5]["legs"])
             legs, qualified, shortfall, notes = _build_composite(
-                cat, built, tier5_legs, cfg,
-                nest_counts=nest_counts, nest_cap=nest_cap)
+                cat, built, tier5_legs, cfg)
             _record(name, legs, qualified, shortfall, notes)
         else:  # pragma: no cover - load_config rejects unknown kinds
             raise SlipConfigError(f"unknown build kind {kind!r}")
@@ -2635,7 +2521,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
     Returns {"slips": <build_slips() output>, "pools": {pool_name:
     [eventId, ...]}, "eligibility": {"eligible": n, "ineligible": n,
     "by_reason": {reason: n}}, "exposure": {"max_slips_per_fixture": n,
-    "fixtures_over_5": {eventId: count}}, "swap_fallback": bool,
+    "counts": {eventId: slips}}, "swap_fallback": bool,
     "honesty": {"flagged_slips": {slip: [flags]}, "n_flagged": n}}
     where swap_fallback is True when NO verdict carried a
     swap_target_audit (every SWAP leg was judged ineligible by the
@@ -2648,9 +2534,9 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
     ``stakes_labels`` / ``stakes_parsed_path`` + ``stakes_as_of`` +
     ``team_mapping``, ``enforce_strict_tier``) are passed through to
     build_slips unchanged (see there). The exposure
-    counts are post-cap: with the nesting cap enforced (3 Dec 2026),
-    max_slips_per_fixture is at most the config ceiling and
-    fixtures_over_5 is empty.
+    counts are report-only: there is no nesting ceiling (removed
+    7 Dec 2026, Peter's decision), so max_slips_per_fixture may exceed
+    5 and "counts" records every fixture's slip count.
     """
     if cfg is None:
         cfg = load_config()
@@ -2698,8 +2584,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         },
         "exposure": {
             "max_slips_per_fixture": max(counts.values()) if counts else 0,
-            "fixtures_over_5": {e: c for e, c in counts.items() if c > 5},
-            "fixtures_in_5": {e: c for e, c in counts.items() if c == 5},
+            "counts": dict(counts),
         },
         "swap_fallback": swap_fallback,
         "honesty": {"flagged_slips": flagged_slips,

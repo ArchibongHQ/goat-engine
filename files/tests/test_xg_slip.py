@@ -177,8 +177,8 @@ class TestXgConfig(unittest.TestCase):
 
     def test_build_order_matches_board_position(self):
         # xg_10 builds 7th of 11 (after corners_10, before overnight),
-        # so its legs claim nesting counts before the lottery, the
-        # 100-odds slip and the composite build.
+        # so it builds before the lottery, the 100-odds slip and the
+        # composite build.
         order = self.cfg["global"]["build_order"]
         self.assertEqual(order.index("xg_10"),
                          order.index("corners_10") + 1)

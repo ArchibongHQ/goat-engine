@@ -858,7 +858,7 @@ class TestTier3Composite(unittest.TestCase):
         # with combined 97.0 and NO event, so it is not Tier 1-rated
         # at all — it enters Tier 3 as a Tier 5 rest leg (top
         # combined score). Fixtures 1-3 reach Tier 3 with only Tier 1
-        # behind them, so the nesting cap does not bite.
+        # behind them.
         fixtures = [w_fixture(1, edge=10.0, o15_odds=1.30,
                               combined=50.0, odds=1.30),
                     w_fixture(2, edge=9.0, o15_odds=1.30,
@@ -1040,20 +1040,21 @@ class TestNesting(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_top_leg_capped_at_five_slips(self):
+    def test_top_leg_appears_in_six_slips_no_cap(self):
         # The day's best leg: Over 1.5, top combined score,
         # Goals-family, AND in the Tier 1 pool (top Over 2.5 edge) ->
-        # it would land in SIX slips without the cap: 3 odds (Tier 1),
-        # 100 odds (via ticket), 1000 odds (via Tier 1), lottery
-        # ticket, 20,000 pool, AND Defensible 10. The nesting cap
-        # (3 Dec 2026) enforces 5: slips are built in build_order, so
-        # thousand_odds — built last — drops the leg and takes the
-        # next eligible rest leg instead. The leg is never removed
-        # from the board. C2/C5 (4 Dec 2026): Tier 1 needs >= 3 rated
-        # fixtures to book (book test legs >= 3), so the board carries
-        # three Tier 1 fixtures (combined 99/98/97): 1.30^3 = 2.197
-        # >= 2.00 floor, joint 0.745^3 = 41.4% >= 25% floor -> books
-        # all three, and the top leg lands in three_odds.
+        # it lands in SIX slips: 3 odds (Tier 1), 100 odds (via
+        # ticket), 1000 odds (via Tier 1), lottery ticket, 20,000
+        # pool, AND Defensible 10. There is no nesting cap any more
+        # (removed 7 Dec 2026, Peter's decision): a fixture may appear
+        # in any number of slips, so thousand_odds — built last —
+        # keeps the leg instead of dropping it. The leg is never
+        # removed from the board. C2/C5 (4 Dec 2026): Tier 1 needs
+        # >= 3 rated fixtures to book (book test legs >= 3), so the
+        # board carries three Tier 1 fixtures (combined 99/98/97):
+        # 1.30^3 = 2.197 >= 2.00 floor, joint 0.745^3 = 41.4% >= 25%
+        # floor -> books all three, and the top leg lands in
+        # three_odds.
         top, top_ev = w_fixture(0, edge=12.0, combined=99.0)
         f1, f1_ev = w_fixture(1, edge=11.0, combined=98.0)
         f2, f2_ev = w_fixture(2, edge=10.0, combined=97.0)
@@ -1066,28 +1067,31 @@ class TestNesting(unittest.TestCase):
         appearances = [name for name, info in board["slips"].items()
                        if top_id in {v["eventId"] for v in info["legs"]}]
         self.assertEqual(appearances,
-                         ["three_odds", "hundred_odds", "lottery_ticket",
-                          "twenty_thousand_odds", "defensible_10"])
-        self.assertEqual(board["exposure"]["max_slips_per_fixture"], 5)
-        self.assertEqual(board["exposure"]["fixtures_over_5"], {})
-        # thousand_odds dropped the leg: its notes name the cap.
+                         ["three_odds", "hundred_odds", "thousand_odds",
+                          "lottery_ticket", "twenty_thousand_odds",
+                          "defensible_10"])
+        self.assertEqual(board["exposure"]["max_slips_per_fixture"], 6)
+        self.assertEqual(board["exposure"]["counts"][top_id], 6)
+        # thousand_odds keeps the leg, and no slip's notes name a cap.
         t3 = board["slips"]["thousand_odds"]
-        self.assertNotIn(top_id, {v["eventId"] for v in t3["legs"]})
-        self.assertTrue(any("nesting cap" in n for n in t3["notes"]))
-        # No exposure-cap rebalancing: the leg survives in all five.
+        self.assertIn(top_id, {v["eventId"] for v in t3["legs"]})
+        for info in board["slips"].values():
+            self.assertFalse(any("nesting cap" in n
+                                 for n in info["notes"]))
+        # No exposure-cap rebalancing: the leg survives in all six.
         for name in appearances:
             self.assertIn(top_id, {v["eventId"]
                                    for v in board["slips"][name]["legs"]})
 
-    def test_widened_lottery_pushes_top_leg_to_five_slips(self):
+    def test_widened_lottery_top_leg_in_six_slips_no_cap(self):
         # 7 Dec 2026, issue #7: the widened lottery takes the top
-        # match-result leg too, so it now lands in FIVE slips —
-        # lottery, 100 odds (via the ticket), the 20,000 pool,
-        # Defensible 10 and Match result 10 — and the nesting cap
-        # (3 Dec 2026) drops it from thousand_odds, which builds last
-        # and would be its 6th. The leg is never removed from the
-        # board; only the 6th slip drops it, and the cap is named in
-        # thousand_odds' notes.
+        # match-result leg too, so it lands in SIX slips — lottery,
+        # 100 odds (via the ticket), the 20,000 pool, Defensible 10,
+        # Match result 10, AND thousand_odds, which builds last.
+        # There is no nesting cap any more (removed 7 Dec 2026,
+        # Peter's decision): no slip drops the leg, and the cap is
+        # named in no slip's notes. The leg is never removed from the
+        # board.
         vs = [make_verdict(0, market="1X2", outcome="Home", odds=1.30,
                            raw_prob=70.0, combined=99.0)]
         vs += [goals_leg(1 + i, combined=90.0 - i, odds=1.30,
@@ -1097,16 +1101,17 @@ class TestNesting(unittest.TestCase):
         appearances = [name for name, info in board["slips"].items()
                        if top in {v["eventId"] for v in info["legs"]}]
         self.assertEqual(appearances,
-                         ["hundred_odds", "lottery_ticket",
-                          "twenty_thousand_odds", "defensible_10",
-                          "match_result_10"])
-        # No leg reaches 6 slips; the cap is what dropped the leg
-        # from thousand_odds.
-        self.assertEqual(board["exposure"]["max_slips_per_fixture"], 5)
-        self.assertEqual(board["exposure"]["fixtures_over_5"], {})
+                         ["hundred_odds", "thousand_odds",
+                          "lottery_ticket", "twenty_thousand_odds",
+                          "defensible_10", "match_result_10"])
+        # A leg may reach 6 slips now; exposure is counted, not capped.
+        self.assertEqual(board["exposure"]["max_slips_per_fixture"], 6)
+        self.assertEqual(board["exposure"]["counts"][top], 6)
         t3 = board["slips"]["thousand_odds"]
-        self.assertNotIn(top, {v["eventId"] for v in t3["legs"]})
-        self.assertTrue(any("nesting cap" in n for n in t3["notes"]))
+        self.assertIn(top, {v["eventId"] for v in t3["legs"]})
+        for info in board["slips"].values():
+            self.assertFalse(any("nesting cap" in n
+                                 for n in info["notes"]))
 
 
 class TestPreviewData(unittest.TestCase):
