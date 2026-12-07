@@ -20,13 +20,34 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # staging dir: goat_scoring.py
 # Pipeline files dir (for the model_core band-table cross-check):
-# staging/tests -> ne1-v4-scoring -> neural-engine -> builds ->
-# 2026-12-02 -> daily-runs -> workspace.
-sys.path.insert(0, os.path.join(
-    HERE, "..", "..", "..", "..", "..", "..", "goals",
-    "daily-oracle-report-pipeline", "files"))
+# STAGING NOTE: the live copy inserts the live files dir here; in this
+# staging copy model_core lives in the staging dir itself (already on
+# sys.path above), so the live path is NOT added — a live model_core
+# would fail the band-table cross-check against the staged bands.
+sys.path.insert(0, os.path.dirname(HERE))
 
 import goat_scoring as gs
+
+
+def _staging_model_core():
+    """model_core loaded explicitly from THIS staging dir.
+
+    A plain ``import model_core`` can resolve to the LIVE copy: other
+    test modules import tier1_ratings, which puts the live files dir
+    first on sys.path, and a cached live model_core then shadows the
+    staging one (pre-existing discover-mode artifact — the original
+    slice-A dir fails the same two table tests under discover for
+    this reason). Loading from the staging file path is immune to it.
+    """
+    import importlib.util
+    path = os.path.join(os.path.dirname(HERE), "model_core.py")
+    spec = importlib.util.spec_from_file_location(
+        "model_core_staging", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 
 
 class TestV4GateIsRaw(unittest.TestCase):
@@ -83,12 +104,13 @@ class TestV4GateIsRaw(unittest.TestCase):
     def test_b_gate_ignores_confidence_even_when_confidence_is_negative(self):
         # A pick can pass the gate while its calibrated edge is deeply
         # negative (the adjudication's defect 4, stated the other way):
-        # raw 76 vs imp 71 -> raw edge +5 (pass); gap 12 -> conf 64,
-        # calibrated edge 64 - 71 = -7.
+        # raw 76 vs imp 71 -> raw edge +5 (pass); gap 7 (weekly review
+        # item 5: 70–80% band 12 -> 7) -> conf 69,
+        # calibrated edge 69 - 71 = -2.
         self.assertTrue(gs.value_gate_passes(gs.raw_edge(76.0, 71.0)))
         self.assertEqual(
             gs.calibrated_edge(gs.confidence_from_raw(76.0, 71.0), 71.0),
-            -7.0)
+            -2.0)
 
 
 class TestMarginRemovalShared(unittest.TestCase):
@@ -337,27 +359,30 @@ class TestScoreShape(unittest.TestCase):
     def test_band_table(self):
         self.assertEqual(gs.band_gap(5), 33)
         self.assertEqual(gs.band_gap(15), 23)
-        self.assertEqual(gs.band_gap(25), 18)
-        self.assertEqual(gs.band_gap(35), 15)
+        # Weekly review 1–5 Dec 2026 (item 5, Peter-approved 6 Dec
+        # 2026): 20–30% 18 -> 23; 30–40% 15 -> 20; 70–80% 12 -> 7.
+        self.assertEqual(gs.band_gap(25), 23)
+        self.assertEqual(gs.band_gap(35), 20)
         self.assertEqual(gs.band_gap(45), 11)
         self.assertEqual(gs.band_gap(55), 11)
         self.assertEqual(gs.band_gap(65), 9)
-        self.assertEqual(gs.band_gap(75), 12)
-        # 80%+: no row in the interim map; scoring convention is the
-        # highest defined discount (12), flagged in the module docstring.
+        self.assertEqual(gs.band_gap(75), 7)
+        # 80%+: no row in the interim map; scoring convention is 12,
+        # flagged in the module docstring.
         self.assertEqual(gs.band_gap(85), 12)
         self.assertEqual(gs.band_gap(95), 12)
 
     def test_band_table_matches_model_core(self):
-        try:
-            import model_core
-        except ImportError:
-            self.skipTest("model_core not importable from this layout")
+        model_core = _staging_model_core()
+        # Fix round (6 Dec 2026, review I3): the 80%+ discount (12)
+        # is pinned in BOTH tables now — the old exclusions (model_core
+        # None, scoring "80%+") let it drift silently.
         table = {label: disc for (_, _, label, disc)
-                 in model_core.PLAN_BANDS if disc is not None}
+                 in model_core.PLAN_BANDS}
         mine = {label: disc for (_, _, label, disc)
-                in gs.PLAN_BANDS if label != "80%+"}
+                in gs.PLAN_BANDS}
         self.assertEqual(mine, table)
+        self.assertEqual(mine["80%+"], 12)
 
 
 class TestRecordedCalibratedEdge(unittest.TestCase):
@@ -390,21 +415,23 @@ class TestRecordedCalibratedEdge(unittest.TestCase):
 
     def test_dc_uses_discounted_ev(self):
         # DC: the discount is rebuilt from its components —
-        # band_gap(implied) + the thin-data -5 — because the
+        # band_gap(implied) + the thin-data discount (0.0 here:
+        # thin_data is False in this fixture) — because the
         # confidence basis is P(win) of the favoured side, which the
         # verdict does not record. The old discount
         # (raw_prob - confidence) counted the not-lose-to-win basis
         # change as a discount. Real board numbers: DC 12 @1.25,
-        # P(DC) 76.1%, implied 74.0% (band gap 12), confidence 37.2;
-        # the calibrated EV edge is -19.8.
+        # P(DC) 76.1%, implied 74.0% (band gap 7 — weekly review
+        # item 5: 70–80% band 12 -> 7), confidence 37.2; the
+        # calibrated EV edge is -13.6.
         v = {"confidence": 37.2, "raw_prob": 76.1, "odds": 1.25,
              "implied_prob": 74.0, "thin_data": False}
         got = gs.recorded_calibrated_edge(v, "double_chance")
-        want = gs.calibrated_ev_edge(0.761, 1.25, 12.0, kind="dc")
+        want = gs.calibrated_ev_edge(0.761, 1.25, 7.0, kind="dc")
         self.assertAlmostEqual(got, want, places=9)
-        # Recorded value_edge is rounded to 1 decimal (-19.8);
-        # the exact recomputation is -19.875.
-        self.assertAlmostEqual(got, -19.8, delta=0.1)
+        # Recorded value_edge is rounded to 1 decimal (-13.6);
+        # the exact recomputation is -13.625.
+        self.assertAlmostEqual(got, -13.6, delta=0.1)
 
     def test_none_when_fields_missing(self):
         self.assertIsNone(gs.recorded_calibrated_edge({}, "1x2"))

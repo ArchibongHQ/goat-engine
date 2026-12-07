@@ -459,18 +459,23 @@ def render_text(report, date=None):
 # importable without the pipeline; test_provisional_band_labels asserts
 # the two tables agree whenever goat_scoring is importable, so drift is
 # caught, not silently absorbed. The 80%+ band is the documented
-# extension: no row above 80% exists in the interim map, so the highest
-# defined discount (12) is applied and flagged.
+# extension: no row above 80% exists in the interim map, so 12 is
+# applied and flagged (weekly review item 5, 6 Dec 2026: the 70–80%
+# band moved 12 -> 7, so 12 is no longer the highest defined
+# discount — it is just the standing 80%+ convention).
+#
+# Weekly review 1–5 Dec 2026 (item 5, Peter-approved 6 Dec 2026):
+# 20–30% 18 -> 23; 30–40% 15 -> 20; 70–80% 12 -> 7.
 
 PROVISIONAL_BANDS = [
     (0.00, 0.10, "0-10%", 33),
     (0.10, 0.20, "10-20%", 23),
-    (0.20, 0.30, "20-30%", 18),
-    (0.30, 0.40, "30-40%", 15),
+    (0.20, 0.30, "20-30%", 23),
+    (0.30, 0.40, "30-40%", 20),
     (0.40, 0.50, "40-50%", 11),
     (0.50, 0.60, "50-60%", 11),
     (0.60, 0.70, "60-70%", 9),
-    (0.70, 0.80, "70-80%", 12),
+    (0.70, 0.80, "70-80%", 7),
     (0.80, 1.0001, "80%+", 12),
 ]
 PROVISIONAL_BAND_STATUS = "provisional"

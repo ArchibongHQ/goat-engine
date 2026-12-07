@@ -78,18 +78,24 @@ anything. Pure functions, safe to import from any engine stage.
 # which stated confidence is discounted before slip ranking. The 80%+
 # band is an extension beyond the interim map (no discount defined
 # there yet) — the scoring convention, inherited from the 1/2 Dec
-# batch scripts, is to use the highest defined discount (12).
+# batch scripts, is to use 12 there.
+# Weekly review 1–5 Dec 2026 (item 5, Peter-approved 6 Dec 2026):
+# 70–80% 12 -> 7 (raw is calibrated at short odds, the discount
+# over-corrected); 20–30% 18 -> 23; 30–40% 15 -> 20 (raw over-claims
+# at long odds). All other bands unchanged. The 80%+ row stays 12.
 PLAN_BANDS = [
     (0.00, 0.10, "0-10%", 33),
     (0.10, 0.20, "10-20%", 23),
-    (0.20, 0.30, "20-30%", 18),
-    (0.30, 0.40, "30-40%", 15),
+    (0.20, 0.30, "20-30%", 23),
+    (0.30, 0.40, "30-40%", 20),
     (0.40, 0.50, "40-50%", 11),
     (0.50, 0.60, "50-60%", 11),
     (0.60, 0.70, "60-70%", 9),
-    (0.70, 0.80, "70-80%", 12),
+    (0.70, 0.80, "70-80%", 7),
     (0.80, 1.0001, "80%+", 12),  # extension: no row above 80% in the
-    # interim map; highest defined discount (12) applied and flagged.
+    # interim map; 12 applied and flagged (unchanged by the weekly
+    # review recalibration — it is no longer the highest defined
+    # discount, just the standing convention for the 80%+ band).
 ]
 
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
@@ -107,6 +113,10 @@ CORNER_DISCOUNT = 4.0       # corner picks: a further -4 on confidence
 THIN_DISCOUNT = 5.0         # NE28 (F4): data-thin fixtures take a further
                             # -5 on confidence, applied ONLY via
                             # confidence_from_raw(thin=True) — never inline.
+CONFIDENCE_CAP = 80.0       # Weekly review item 5 (6 Dec 2026): stated
+                            # confidence is capped at 80% until the
+                            # fitted model lands — the 80%+ band
+                            # over-claims by 10 points (ROI -10.7%).
 
 # ── corner model (3 Dec 2026 corners fix; probe
 # ~/workspace/scratch/corners-selection-probe-2026-12-03/PROBE_REPORT.md)
@@ -835,7 +845,9 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
     used to be applied in some batch drivers and not others (the Dec 2
     board has 26 thin picks with it and 49 without), so every engine
     path must call this function with thin=... and never subtract 5
-    inline. calibrated_edge() takes this output and subtracts nothing
+    inline. The 80 cap (weekly review item 5) applies last: stated
+    confidence never exceeds 80 until the fitted model lands.
+    calibrated_edge() takes this output and subtracts nothing
     further; value_gate_passes() never takes it as an argument — the
     gate takes an edge in points, and the three AH pivot gates are
     the one deliberate exception, passing the calibrated edge derived
@@ -844,7 +856,7 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
             - (CORNER_DISCOUNT if corner else 0.0)
             - (THIN_DISCOUNT if thin else 0.0)
             - float(extra_discount_pts))
-    return conf
+    return min(conf, CONFIDENCE_CAP)
 
 
 # ── combined score (rule 22, v4 Edge) ────────────────────────────────

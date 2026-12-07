@@ -198,17 +198,26 @@ HFPTS_REL_K = 8.0
 # Plan SS15 interim calibration map: (low, high, label, discount_pts).
 # Bands are implied-probability bands; discounts are the points by which
 # stated confidence is discounted before slip ranking. The 80%+ band is
-# an extension beyond the interim map (no discount defined there yet).
+# an extension beyond the interim map (no discount defined there yet);
+# the scoring convention, inherited from the 1/2 Dec batch scripts, is
+# 12 there — pinned here, in goat_scoring.PLAN_BANDS, and in the
+# verifier's BAND_DISCOUNTS (fix round, 6 Dec 2026, review I3: the
+# 80%+ discount was excluded from the table-agreement test, so it
+# could drift silently; it is now 12 in all three tables).
+# Weekly review 1–5 Dec 2026 (item 5, Peter-approved 6 Dec 2026):
+# 70–80% 12 -> 7; 20–30% 18 -> 23; 30–40% 15 -> 20. All other bands
+# unchanged. This table must agree with goat_scoring.PLAN_BANDS (the
+# test test_band_table_matches_model_core pins that).
 PLAN_BANDS = [
     (0.00, 0.10, "0-10%", 33),
     (0.10, 0.20, "10-20%", 23),
-    (0.20, 0.30, "20-30%", 18),
-    (0.30, 0.40, "30-40%", 15),
+    (0.20, 0.30, "20-30%", 23),
+    (0.30, 0.40, "30-40%", 20),
     (0.40, 0.50, "40-50%", 11),
     (0.50, 0.60, "50-60%", 11),
     (0.60, 0.70, "60-70%", 9),
-    (0.70, 0.80, "70-80%", 12),
-    (0.80, 1.0001, "80%+", None),
+    (0.70, 0.80, "70-80%", 7),
+    (0.80, 1.0001, "80%+", 12),
 ]
 PLAN_BAND_DISCOUNTS = {label: disc for (_, _, label, disc) in PLAN_BANDS}
 
@@ -1132,8 +1141,8 @@ def calibration_by_band(rows, band_on="model_prob"):
     brier, discount_pts}. mean_prob / actual_rate / gap_pts / brier
     are None for empty bands (n = 0); gap_pts = (mean_prob -
     actual_rate) * 100 (positive = overestimated); discount_pts is
-    the plan SS15 interim discount for the band (None for 80%+,
-    which has no interim discount yet).
+    the plan SS15 interim discount for the band (12 for 80%+, the
+    scoring convention pinned in PLAN_BANDS — fix round, review I3).
     Limit: cells are descriptive, not a fitted map. The fitted
     calibration map replaces the interim one only after 30 scored
     days AND the entry-4 gate passes.

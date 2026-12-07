@@ -21,7 +21,8 @@ class TestProvisionalBandLabel(unittest.TestCase):
         self.assertEqual(cd.provisional_band_label(0.65)["band"], "60-70%")
         self.assertEqual(cd.provisional_band_label(0.65)["discount_pts"], 9)
         self.assertEqual(cd.provisional_band_label(0.75)["band"], "70-80%")
-        self.assertEqual(cd.provisional_band_label(0.75)["discount_pts"], 12)
+        # Weekly review item 5 (6 Dec 2026): 70–80% band 12 -> 7.
+        self.assertEqual(cd.provisional_band_label(0.75)["discount_pts"], 7)
 
     def test_percent_units(self):
         self.assertEqual(cd.provisional_band_label(65)["band"], "60-70%")
