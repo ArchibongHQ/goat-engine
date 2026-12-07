@@ -34,10 +34,15 @@ _spec = importlib.util.spec_from_file_location(
 gs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gs)
 
-SIXTEEN = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
-           "totals", "team_totals", "btts", "both_halves", "halves",
-           "result_and_totals", "goal_bounds", "to_qualify", "corners",
-           "second_half_goals", "excluded_number_of_goals"]
+# F-226 (7 Dec 2026): the 18-key union — the 16 whitelist keys plus
+# the two cut families (asian_totals, cards_shots_fouls_offsides),
+# which the drivers now RECORD as evaluated-not-selected (F-228
+# ruling). Cut still means never priced and never selected.
+EIGHTEEN = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
+            "totals", "team_totals", "btts", "both_halves", "halves",
+            "result_and_totals", "goal_bounds", "to_qualify", "corners",
+            "second_half_goals", "excluded_number_of_goals", "asian_totals",
+            "cards_shots_fouls_offsides"]
 
 
 def _read(name):
@@ -185,26 +190,32 @@ class TestWhitelistStatic(unittest.TestCase):
     """(5) 16-key whitelist, only asian_totals + cards cut, H1 Over 0.5
     cut (H2 Over 0.5 kept under second_half_goals); A3 Excluded Number
     of Goals priced in all three drivers; (6) 2nd Half DC priced in
-    all three drivers; (8) RTG/WEH fix."""
+    all three drivers; (8) RTG/WEH fix. F-226: the cut families are
+    still cut (never priced, never selected) but are now RECORDED as
+    evaluated-not-selected, so the key lists carry 18 keys."""
 
-    def test_fam_keys_sixteen(self):
+    def test_fam_keys_eighteen(self):
         for name in ("analyse_batch4.py", "build_batch5.py"):
             src = _read(name)
             m = re.search(r"FAM_KEYS = \[(.*?)\]", src, re.S)
             self.assertIsNotNone(m, name)
             keys = re.findall(r"[\"']([a-z0-9_]+)[\"']", m.group(1))
-            self.assertEqual(keys, SIXTEEN, name)
+            self.assertEqual(keys, EIGHTEEN, name)
         src = _read("analyze_batch6.py")
         m = re.search(r"FAMS = \[(.*?)\]", src, re.S)
         self.assertIsNotNone(m)
         keys = re.findall(r"[\"']([a-z0-9_]+)[\"']", m.group(1))
-        self.assertEqual(keys, SIXTEEN)
+        self.assertEqual(keys, EIGHTEEN)
 
     def test_no_cut_family_candidate_builders(self):
         # Amendments A2/A3 (5 Dec 2026): the ONLY cut keys are
         # asian_totals + cards_shots_fouls_offsides. team_totals,
         # btts, handicap_3way are KEPT (restored); second_half_goals
         # and excluded_number_of_goals are NEW kept keys.
+        # F-226 (7 Dec 2026): cut still means NO candidate builders
+        # (nothing prices a cut-family line) — but the cut keys ARE
+        # now in the family-key lists as evaluated-not-selected
+        # records (F-228 ruling). Record != build.
         cut = ("asian_totals", "cards_shots_fouls_offsides")
         kept = ("team_totals", "btts", "handicap_3way",
                 "second_half_goals", "excluded_number_of_goals")
@@ -215,12 +226,11 @@ class TestWhitelistStatic(unittest.TestCase):
                 # Candidate builders: add/cand calls with the family.
                 self.assertNotRegex(
                     src, r"(?:add|cand)\(\s*['\"]%s['\"]" % key, name)
-            # No cut-family entry in the family-key lists either.
+            # The cut keys ARE in the family-key lists now (records).
             lst = re.search(r"(?:FAM_KEYS|FAMS) = \[(.*?)\]",
                             src, re.S).group(1)
             for key in cut:
-                self.assertNotIn("'%s'" % key, lst, name)
-                self.assertNotIn('"%s"' % key, lst, name)
+                self.assertIn(key, lst, name)
             for key in kept:
                 self.assertIn(key, lst, name)
 
@@ -293,17 +303,17 @@ class TestWhitelistStatic(unittest.TestCase):
         self.assertIn("bc = max([c for c in fc if not c['under']]",
                       b6)
 
-    def test_early_build_families_sixteen_keys(self):
+    def test_early_build_families_eighteen_keys(self):
         early = _read("build_early_analysis.py")
         m = re.search(r"return \{k: F\[k\] for k in \((.*?)\)\}",
                       early, re.S)
         self.assertIsNotNone(m)
         keys = re.findall(r'"([a-z0-9_]+)"', m.group(1))
-        self.assertEqual(keys, SIXTEEN)
+        self.assertEqual(keys, EIGHTEEN)
         m = re.search(r"want = \[(.*?)\]", early, re.S)
         self.assertIsNotNone(m)
         keys = re.findall(r'"([a-z0-9_]+)"', m.group(1))
-        self.assertEqual(keys, SIXTEEN)
+        self.assertEqual(keys, EIGHTEEN)
         # The 76990446 team-total pick maps to a KEPT family again —
         # no KNOWN_EXCEPTIONS carve-out is needed any more (A2).
         self.assertNotIn("KNOWN_EXCEPTIONS", early)
