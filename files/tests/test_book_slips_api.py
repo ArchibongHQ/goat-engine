@@ -167,7 +167,8 @@ class BookSlipsApiCase(unittest.TestCase):
         self.assertEqual(legs[1]["bound_specifier"], "")
         self.assertEqual(legs[1]["bound_outcome_id"], "o1")
         # The recorded triple matches the slip leg, as C9 requires.
-        slips = json.load(open(os.path.join(self.run_dir, "slips.json")))["slips"]
+        with open(os.path.join(self.run_dir, "slips.json")) as f:
+            slips = json.load(f)["slips"]
         slip_legs = {l["eventId"]: l for l in slips[0]["legs"]}
         for bl in legs:
             sl = slip_legs[bl["eventId"]]
