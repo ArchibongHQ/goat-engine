@@ -1,13 +1,13 @@
 # Feeling Lucky — daily acca slip plan (for Peter's approval)
 
 **Date:** 4 Dec 2026
-**Owner:** Jarvis
+**Owner:** the main agent
 **Status:** Plan — awaiting Peter's approval. Nothing is built or scheduled yet.
 
 ## 1. What it is
 
 Every day, after the two boards are delivered (the daily report and the
-all-fixtures file), Jarvis builds one extra acca slip — **"Feeling Lucky"** —
+all-fixtures file), a coding agent builds one extra acca slip — **"Feeling Lucky"** —
 from only the fixtures with a clear, impressive edge, and books it. The code
 goes to Peter **separately on WhatsApp**, with a data-backed rationale for
 each selection on the slip. It is not part of the 10-slip board and it is not
@@ -24,7 +24,7 @@ boards were not delivered (as on 4 Dec, when the 06:00 delivery failed), the
 job skips, logs the skip, and books nothing. It never builds from a
 provisional or early-pass board.
 
-## 3. Selection — the parameters (designed by Jarvis)
+## 3. Selection — the parameters (designed by the main agent)
 
 A fixture qualifies only if **all** of these hold:
 
@@ -53,7 +53,7 @@ thresholds" (so silence never means a missed slip).
 **Why these thresholds:** edge ≥ +8 is the "impressive" bar (the board's
 ordinary picks cluster well below it); confidence ≥ 70 and combined ≥ 60
 keep the slip to picks the analysis is genuinely sure about, not just
-long-priced ones. The expected yield is unknown until the first run — Jarvis
+long-priced ones. The expected yield is unknown until the first run — a coding agent
 reports how many qualified on day one, and the thresholds are tunable:
 Peter can move them, and the Loop can tune them later as a slip-compilation
 experiment (they are compilation parameters, not structure).
@@ -135,7 +135,7 @@ board onward.
 3. The report rename in §8 (already applied to today's delivery by
    instruction to the build agent; the ongoing rule is recorded here).
 
-After approval: Jarvis builds the builder + booking + WhatsApp delivery,
+After approval: a coding agent builds the builder + booking + WhatsApp delivery,
 tests it on today's delivered board (dry-run first, then a live booking
 only if legs qualify), and creates the cron. First Feeling Lucky slip lands
 the morning after approval (or the same morning if the boards are already

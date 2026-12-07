@@ -1,6 +1,6 @@
 # GOAT Neural Engine — Integration Report
 
-**Date:** 2 Dec 2026 (WAT) · **Agent:** integration (subagent, Jarvis coordinator)
+**Date:** 2 Dec 2026 (WAT) · **Agent:** integration (subagent, main-agent coordinator)
 **Tree:** `~/workspace/daily-runs/2026-12-02/builds/neural-engine/integrated/`
 **Status:** STAGED, landable. Nothing live was touched: no live pipeline
 file, no cron, no `.env`, no booking, no codes, no Telegram.
@@ -52,7 +52,7 @@ modules, and proven end-to-end on the 2 Dec board:
 | NE5 Goal Verifier | `goal_verifier.py` driver (+ S6 wiring §3, + target re-audit §3), `goat_verifier*.py` patches (merged), `verify_board.py --slips all`, `run_checklist.py` patches + `"live"` st-shadow acceptance, `tests/test_goal_verifier_ne5.py` (rewritten where the stub changed it, §5) | Landed |
 | NE6 fields merge | `goat_merge.py`, `validate_board.py`, `run-folder/merge_main.py` (thin wrapper) + `run-folder/acquire.diff`, `tests/test_ne6_fields_merge.py` | Landed |
 | NE7 pricing | `goat_pricing.py`, `tests/test_goat_pricing.py` | Landed |
-| NE8 Jarvis CLI | `goat_verify`, `verifier_agent.py` (+ GOAL triggers, §3), `verifier_agent_audit.py`, `verifier_fixloop.py`, `run_verifier_agent.sh`, `fix_config.json` (`refetch_inputs: "false"`, §3), `goat_verify_reader.py` (renamed from `reader.py`, §3), `tests/test_goat_verify.py`, `tests/test_verifier_agent.py` (NE8's copy) | Landed |
+| NE8 Goal Verifier CLI | `goat_verify`, `verifier_agent.py` (+ GOAL triggers, §3), `verifier_agent_audit.py`, `verifier_fixloop.py`, `run_verifier_agent.sh`, `fix_config.json` (`refetch_inputs: "false"`, §3), `goat_verify_reader.py` (renamed from `reader.py`, §3), `tests/test_goat_verify.py`, `tests/test_verifier_agent.py` (NE8's copy) | Landed |
 | NE9 run logging | `neural_run_log.py`, `verifier_comparison.py`, `scoring.py` patched (byte-identical to NE9's staged copy), `scoring_ne9.patch` (landed for the test that applies it) | Landed |
 | NE10 board presentation | `build_report.py` (promoted to tree root; does not exist in the live files dir), `tests/test_ne10_board_presentation.py` | Landed |
 | NE11 slip config | `slips_config.json` (22 categories — **to be replaced by NE14's version at landing**, §9), `slip_builder.py`, `run-folder/book_main_slips.py` (+ NE12 bind fix), `run-folder/regenerate_board.py`, `tests/test_slip_config.py` | Landed (config superseded by NE14) |

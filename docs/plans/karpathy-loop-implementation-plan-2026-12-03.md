@@ -16,7 +16,7 @@ Karpathy's AutoResearch is a ratchet, not magic: one editable file, one frozen e
 
 ## 1. The `program.md` equivalent — the objective and the standing rules
 
-Karpathy's `program.md` is the human-written instruction file the agent reads every run and the human iterates on. G.O.A.T.'s equivalent is **plan §1 plus the standing rules below**. It is a document, not code, and it is edited by Peter (with Jarvis drafting), never by the loop agent. Any loop proposal that contradicts this section is discarded by definition — the loop optimises *inside* these rules, never *against* them.
+Karpathy's `program.md` is the human-written instruction file the agent reads every run and the human iterates on. G.O.A.T.'s equivalent is **plan §1 plus the standing rules below**. It is a document, not code, and it is edited by Peter (with a coding agent drafting), never by the loop agent. Any loop proposal that contradicts this section is discarded by definition — the loop optimises *inside* these rules, never *against* them.
 
 ### 1.1 Objective (plan §1, accuracy-first)
 
@@ -104,7 +104,7 @@ Karpathy's loop, verbatim from the README: *"It modifies the code, trains for 5 
 |---|---|
 | `train.py` (single editable file, 630 lines) | The engine/selection/scoring code **in staging** — a single, named, versioned copy of the pipeline code under the loop's staging directory. One change per experiment. |
 | `prepare.py` (fixed evaluator, read-only) | The evaluator (§7): scored-picks archive + scoring/calibration machinery + Goal Verifier + test suite. **Read-only to the loop agent. Never edited, never reconfigured, never re-pointed.** |
-| `program.md` (human-written instructions) | §1 of this plan + the standing rules (§1.1–1.2). Edited by Peter/Jarvis only. |
+| `program.md` (human-written instructions) | §1 of this plan + the standing rules (§1.1–1.2). Edited by Peter only (a coding agent may draft). |
 | `val_bpb`, lower is better | Log-loss on held-out scored picks, lower is better (§2.1). |
 | Fixed 5-minute budget; kill after 10 min, treat as failure | Fixed budget per experiment (see §4.3). A run that exceeds its budget or crashes is a discard, recorded as such — never retried silently, never edited into passing. |
 | `results.tsv` (commit / val_bpb / memory / status / description; keep / discard / crash) | The experiment log (§5.5): experiment id / change description / before-log-loss / after-log-loss / status (keep / discard / crash) / plain-English rationale. The log is the branch. |
@@ -138,7 +138,7 @@ Karpathy kept ~20/700 (~2.9%); Lutke kept enough of 37 experiments overnight to 
 
 - One staging directory per loop run; one experiment subdirectory per iteration; no shared writable resource between the maker, the checker, and the daily pipeline.
 - The full test suite is run only by the checker (or serialised through the coordinator), never by two agents at once — the 2 Dec OOM lesson (parallel full-suite runs killed a builder) applies here with force.
-- Live files (`~/workspace/goals/daily-oracle-report-pipeline/files/`, `~/workspace/daily-runs/`) are **read-only** to every loop agent, in every phase, until Phase 4 promotion — and then only by Jarvis/the coordinator under Peter's approval, never by the loop agent itself.
+- Live files (`~/workspace/goals/daily-oracle-report-pipeline/files/`, `~/workspace/daily-runs/`) are **read-only** to every loop agent, in every phase, until Phase 4 promotion — and then only by the main agent/coordinator under Peter's approval, never by the loop agent itself.
 
 ---
 
@@ -346,7 +346,7 @@ Request a sales quote scoped to Soccer API (Base + Extended Historical package i
 
 ## 11. Phase 4 — Live deployment, with the weekly review as the gate
 
-- A candidate reaches live files **only** through this path: checker-confirmed keep → full suite green → evaluator confirmation → golden-master regression clean → weekly review → **Peter's approval** → Jarvis/coordinator applies the change to live files (never the loop agent) → the next daily run scores it in the 06:30 scoring.
+- A candidate reaches live files **only** through this path: checker-confirmed keep → full suite green → evaluator confirmation → golden-master regression clean → weekly review → **Peter's approval** → the main agent/coordinator applies the change to live files (never the loop agent) → the next daily run scores it in the 06:30 scoring.
 - **Anything that changes the objective** (§1) needs Peter's explicit approval as a separate decision — the loop can propose an objective change as a *discussion item* for the review, but it cannot implement one, and no approval of a candidate implies approval of an objective change.
 - After promotion, the change is scored on live scored days like any other engine change; if live results contradict the staging result, the change is reverted at the next weekly review and the discrepancy is logged as an experiment in its own right (staging-vs-live divergence is data, not embarrassment).
 - The loop never books, never sends, never posts. Its only live-adjacent effect is a proposal in the review.

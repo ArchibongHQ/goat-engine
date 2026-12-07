@@ -118,7 +118,7 @@ both P1 runs exit 1 with the same 5 findings — the 5 `11111111`
 phantom fixtures (R11), pre-existing board defects, not verifier
 findings. The P1 re-run found nothing new (0 reverted swaps).
 
-The Jarvis CLI (`goat_verify`) is the operator path for the same run:
+The Goal Verifier CLI (`goat_verify`) is the operator path for the same run:
 `goat_verify --date <date> --run-dir <run-dir> --stage p1p2 --scope all
 --verifier-dir <pipeline-dir> --agent-dir <pipeline-dir>
 --verifier-params <pipeline-dir>/verifier_params.json --dry-run` for a
