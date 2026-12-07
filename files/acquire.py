@@ -987,7 +987,7 @@ if True:
     try:
         import subprocess
         _r = subprocess.run([sys.executable, os.path.join(WORK, "enrich_v2.py")],
-                            capture_output=True, text=True, timeout=3600)
+                            capture_output=True, text=True, timeout=7200)
         if _r.stdout:
             print(_r.stdout[-3000:], flush=True)
         if _r.returncode != 0:
