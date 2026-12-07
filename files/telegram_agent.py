@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G.O.A.T. Telegram agent — a Jarvis agent operating the bot as a
+"""G.O.A.T. Telegram agent — a coding agent operating the bot as a
 two-way channel. STAGED — not live. See integration_note.md.
 
 What this is
@@ -729,7 +729,7 @@ def _run_recodes_subprocess(ctx, run_dir, date, slip_key, reason):
 
 def log_escalation(log_path, update_id, sender, text, intent, timestamp=None):
     """Append one JSONL escalation record (OQ-TA-01, Peter 1 Dec 2026:
-    ALL Telegram-agent tasks and free-form questions escalate to Jarvis).
+    ALL Telegram-agent tasks and free-form questions escalate to the main agent).
 
     The record lives beside the agent log (hidden_files/ in production):
     update_id, timestamp, sender, full text, intent. It records the
@@ -1046,20 +1046,20 @@ def handle_message(ctx, update):
     slip_key = gates.match_slip_name(text)
     if missing and slip_key:
         # OQ-TA-01 (Peter, 1 Dec 2026): a statement is not an instruction,
-        # and the agent does not clarify — it escalates to Jarvis.
+        # and the agent does not clarify — it escalates to the main agent.
         log_escalation(ctx.log_path, update_id, sender_name.strip(), text,
                        INTENT_UNKNOWN, timestamp=ctx.clock())
-        reply = "I've passed this to Jarvis — he'll answer in the main chat."
+        reply = "I've passed this to a coding agent — they'll answer in the main chat."
         log_inbound(INTENT_UNKNOWN, "escalated_to_jarvis", reply,
                     note="missing-code statement without an instruction; "
-                         "escalated to Jarvis (OQ-TA-01)")
+                         "escalated to the main agent (OQ-TA-01)")
         return send_reply(reply, INTENT_UNKNOWN,
                           "agent_reply:%s" % update_id, "escalated_to_jarvis")
     # OQ-TA-01: free-form questions the router cannot answer escalate
-    # to Jarvis rather than guessing or clarifying.
+    # to the main agent rather than guessing or clarifying.
     log_escalation(ctx.log_path, update_id, sender_name.strip(), text,
                    INTENT_UNKNOWN, timestamp=ctx.clock())
-    reply = "I've passed this to Jarvis — he'll answer in the main chat."
+    reply = "I've passed this to a coding agent — they'll answer in the main chat."
     log_inbound(INTENT_UNKNOWN, "escalated_to_jarvis", reply)
     return send_reply(reply, INTENT_UNKNOWN, "agent_reply:%s" % update_id,
                       "escalated_to_jarvis")

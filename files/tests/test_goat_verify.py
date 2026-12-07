@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the Jarvis CLI (goat_verify) — NE8, 2 Dec 2026.
+"""Tests for the Goal Verifier CLI (goat_verify) — NE8, 2 Dec 2026.
 
 Run:  TMPDIR=$HOME/workspace/scratch/neural-engine/ne8-jarvis-cli \
       python3 -m unittest discover -s tests -v   (from the staging dir)

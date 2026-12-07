@@ -158,7 +158,7 @@ Everything in this section is **not done now** and must not be started before th
 
 ## 10. Decisions — Peter-approved 3 Dec 2026
 
-Peter approved all four questions in §9 on 3 Dec 2026, exactly as decided by Jarvis from the research. These are decisions only; nothing in this document is fitted or changed until the 30-day calibration gate (§8 still applies in full).
+Peter approved all four questions in §9 on 3 Dec 2026, exactly as decided by the main agent from the research. These are decisions only; nothing in this document is fitted or changed until the 30-day calibration gate (§8 still applies in full).
 
 1. **τ clamps [1, 8] pts — ACCEPTED.** The §5 sanity clamps stand as proposed. τ may not go to 0 (verifier never automatically trusted) or above 8 pts (verifier never effectively silenced).
 2. **ONE τ for the swap rule AND the Q2 best-pick check.** The derived τ replaces ε in both clause C of the swap rule and the verifier's Q2 best-pick check (NE30 §3.5). No second threshold: one margin, one meaning.

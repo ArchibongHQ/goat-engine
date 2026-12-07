@@ -38,7 +38,7 @@ Hermes' review prompt forbids capturing environment-dependent failures, negative
 Patch a loaded hypothesis → patch an umbrella → add a support file → only then create a new class-level item, never named after today's task/session. Counters knowledge-base sprawl. Cost: a program.md / experiment-guidance edit. Risk: low.
 
 **H3 — Seed verification before a window runs. RECOMMEND: APPROVE.**
-Before the Loop runs a window, verify the seed (frozen evaluator pin, held-out-set definition, program.md) against ground truth independently — a Jarvis check at the weekly review / Phase 2 gate, not a loop-internal check (F1: no loop-internal check can detect seed contamination). This directly protects against the wrong-target disaster. Cost: one checklist item at the review. Risk: none.
+Before the Loop runs a window, verify the seed (frozen evaluator pin, held-out-set definition, program.md) against ground truth independently — a coding-agent check at the weekly review / Phase 2 gate, not a loop-internal check (F1: no loop-internal check can detect seed contamination). This directly protects against the wrong-target disaster. Cost: one checklist item at the review. Risk: none.
 
 **H4 — Confirm and lock evaluator/generator separation as non-negotiable. RECOMMEND: CONFIRM.**
 The evaluator is frozen and independent; the proposer never grades its own work; judgement is on held-out data the proposer never saw. This already exists in the design (Track C: EXISTS). This decision locks it as a rule that no future import may weaken. Cost: none (a restatement in program.md). Risk: none.

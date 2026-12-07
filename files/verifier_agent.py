@@ -2,7 +2,7 @@
 """verifier_agent.py — the G.O.A.T. verifier AGENT (operator, not decider).
 
 Ordered by Peter 1 Dec 2026 ~20:01 WAT: the merged verifier (C1) is to be
-powered by a Jarvis agent. This module is that agent's operator: it runs
+powered by a coding agent. This module is that agent's operator: it runs
 the deterministic gate (goat_verifier.py P1 -> P2 -> P3), reads the verdict
 file, adjudicates labelled/borderline legs on the evidence, drives the
 WITHHELD fix loop, and signs the verdict off for booking.

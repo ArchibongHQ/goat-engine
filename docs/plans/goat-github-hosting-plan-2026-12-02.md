@@ -187,7 +187,7 @@ release (e.g. `neural-engine-2026-12-02`, `v4.1-checklist-keying`) — never per
 day; the daily board is data, not a release.
 
 **Deploy mechanism — staging worktree + test suite + atomic swap, run by a
-Jarvis agent on the VM on Peter's approval of each release. Never an unattended
+A coding agent on the VM on Peter's approval of each release. Never an unattended
 cron, never a plain `git pull` in the live tree** (a pull rewrites files one by
 one; a 5-minute sweep importing a module mid-pull can load a half-new/half-old
 mix and fail looking like a source outage). Steps: `git fetch` + worktree into
@@ -310,12 +310,12 @@ later.
 | D2 | **Where the fork guide lives** | Inside the private repo for now; a separate public repo only if/when forkers are invited | A public repo is shareable but a second source of truth to sync, visible before the Bookie consent question is settled |
 | D3 | **Archive retention** | 90 days full + compact scoring extract forever | Shorter saves disk but leaves no margin if the calibration window extends; longer needs object storage + a backup budget |
 | D4 | **Licence** | None — all rights reserved, private repo | An open licence (e.g. MIT) lets anyone reuse the code commercially and weakens control over the paid model; it can be added later, not easily taken back |
-| D5 | **Who may push / merge** | Peter owns the repo; Jarvis pushes/merges via the VM's deploy key on Peter's instruction; no other collaborators until he names them | Opening write access needs branch protection + review rules first (R7) |
+| D5 | **Who may push / merge** | Peter owns the repo; a coding agent pushes/merges via the VM's deploy key on Peter's instruction; no other collaborators until he names them | Opening write access needs branch protection + review rules first (R7) |
 | D6 | **Deploy rule** | Tagged releases only — the VM runs a known tag, cut after a green suite + dry-run | Tracking `main` is simpler but a bad merge can reach the VM before the suite gate catches it (R2) |
 | D7 | **Weekly archive backup** | Adopt with the move — the calibration history is unregenerable | Skipping it saves a little setup; a VM disk loss wipes the whole scoring history and the 30-day calibration restarts from zero |
 | D8 | **Golden-master `events.json` (176 MB)** | (Coordinator) **Git LFS** — smallest change, keeps the suite working on a fresh clone; watch the free LFS quotas | Trimmed fixture risks weakening the byte-for-byte test; external hosting adds a download step and a second store to maintain |
 | D9 | **Dec-1 `builds/` (837 MB — holistic, multi-user, item1–8)** | Own repo for the multi-user codebase when it is ready; excluded from this plan | Folding it in bloats this repo with a different codebase (FastAPI + aiogram + Postgres) and its own gates |
-| D10 | **Who creates the repo** | Peter creates it in the GitHub UI (one minute, he owns it outright); Jarvis wires the VM side | Jarvis via the connected GitHub account (ArchibongHQ) also works — Peter confirms which |
+| D10 | **Who creates the repo** | Peter creates it in the GitHub UI (one minute, he owns it outright); a coding agent wires the VM side | A coding agent via the connected GitHub account (ArchibongHQ) also works — Peter confirms which |
 
 ## Appendix — working files
 

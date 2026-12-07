@@ -144,7 +144,7 @@ Everything in this section is **not done now** and must not be started before th
 
 ## 10. Decisions — Peter-approved 3 Dec 2026
 
-Peter approved the D29 decisions on 3 Dec 2026, exactly as decided by Jarvis from the research. These are decisions only; nothing is fitted or wired until the 30-day calibration gate (§8 still applies in full).
+Peter approved the D29 decisions on 3 Dec 2026, exactly as decided by the main agent from the research. These are decisions only; nothing is fitted or wired until the 30-day calibration gate (§8 still applies in full).
 
 - **Q2 — profile λ adjustment cap ±4% — DECIDED.** The profile→λ adjustment is capped at ±4% as a starting bound. It is a safety bound on top of the P1 gate, not a substitute for it, and it is revisable at the gate if the LOLO evidence says so.
 - **Q3 — cluster count k = 8 — DECIDED as the starting hypothesis.** k = 8 (the paper's eight playstyles) is the anchor to test, over the range 6–10, picked by stability + LOLO performance at the gate — not set purely by the data with no anchor.

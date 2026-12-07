@@ -149,7 +149,7 @@ Everything in this section is **not done now** and must not be started before th
 
 ## 9. Decisions — Peter-approved 3 Dec 2026
 
-Peter approved the D30 decisions on 3 Dec 2026, exactly as decided by Jarvis from the research. These are decisions only; nothing is fitted or wired until the 30-day calibration gate (§7 still applies in full).
+Peter approved the D30 decisions on 3 Dec 2026, exactly as decided by the main agent from the research. These are decisions only; nothing is fitted or wired until the 30-day calibration gate (§7 still applies in full).
 
 - **Q2 — staged-rate λ move cap ±4% — DECIDED.** The stage-informed adjustment to attack/defence rates (hence λ) is capped at ±4% as a starting bound. It is a safety bound on top of the P1 gate, not a substitute for it, and it is revisable at the gate if the evidence says so.
 - **Q3 — stage-rate window — DECIDED: stage 3 (conversion) uses a 10-match window; stages 1–2 stay at 5.** Conversion is the noisiest stage (fewest events per match), so it gets the longer window for stability; stages 1 (avoid block) and 2 (on target) keep the last-5 window shared with D29.

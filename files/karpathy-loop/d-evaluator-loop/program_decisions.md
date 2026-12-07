@@ -14,7 +14,7 @@ each other.
 ## Decision (a) — Primary objective → new §1.1.1
 
 **Decided by:** Peter, 3 Dec 2026 ~12:34 WAT (primary-objective clarification;
-Jarvis's restatement acknowledged with 👍).
+The main agent's restatement acknowledged with 👍).
 **Insert after:** the §1.1 block, i.e. immediately after the line
 "There is no odds ceiling, no odds floor, no odds gate deciding a selection."
 and before "## 1.2 Standing rules the loop must respect".
@@ -63,17 +63,17 @@ before the `---` rule and the document-history footer.
 ```
 ## 1.11 Weekly-review approval delegation (Peter, 3 Dec 2026 ~11:47 WAT)
 
-At the Sunday weekly review, **Jarvis approves everything the Loop proposes and
+At the Sunday weekly review, **The main agent approves everything the Loop proposes and
 implements by default**. This section amends §1.9's approval step: the review's
-approval is exercised by Jarvis by default, within the scope below. Peter
+approval is exercised by the main agent by default, within the scope below. Peter
 retains full visibility and revert rights — the review report lists everything
 approved and implemented, for Peter to see and revert.
 
 **Scope — default approval covers only gated keeps:** a candidate that passed
 the frozen evaluator and the gate (§1.4), was checker-confirmed (§1.7 step 4),
 and survived the full test suite and the golden-master regression (§1.9).
-Jarvis still verifies each keep (tests + review) before landing; a keep that
-fails Jarvis's verification is held, not landed.
+The main agent still verifies each keep (tests + review) before landing; a keep that
+fails the main agent's verification is held, not landed.
 
 **While the gate is not met, keeps are PROVISIONAL.** The gate is n ≥ 300
 decisive rows; the pinned baseline is n = 96 < 300, so every keep is
@@ -87,7 +87,7 @@ them:**
 2. Any touch of the evaluator or the verifier — a proposal touching either is
    a violation under §1.5, discarded, not approved.
 3. Anything needing money, a credential, or a signup.
-4. Any keep whose mechanism Jarvis cannot explain (§1.8) — an unexplained win
+4. Any keep whose mechanism the main agent cannot explain (§1.8) — an unexplained win
    is held, even if it works.
 
 A keep that falls under an exception is listed in the review report as
@@ -99,9 +99,9 @@ a live file (§1.6, §1.9).
 
 **Consequential amendment to §1.9 (same landing, one line):**
 in the promotion-path paragraph, replace
-"regression clean → weekly review → **Peter's approval** → Jarvis/coordinator applies"
+"regression clean → weekly review → **Peter's approval** → the main agent/coordinator applies"
 with
-"regression clean → weekly review → **approval under §1.11** → Jarvis/coordinator applies".
+"regression clean → weekly review → **approval under §1.11** → the main agent/coordinator applies".
 Without this line the document contradicts itself (§1.9 demanding Peter's
 approval per keep, §1.11 delegating it by default). The amendment is part of
 decision (b), not a separate change.

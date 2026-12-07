@@ -4,7 +4,7 @@
 **Source:** Karpathy Loop Implementation Plan §1 (3 Dec 2026) + standing rules.
 **Role:** The human-edited instruction file the loop reads every run and never edits.
 Any loop proposal contradicting this document is discarded by definition — the loop
-optimises *inside* these rules, never *against* them. Edited by Peter (with Jarvis
+optimises *inside* these rules, never *against* them. Edited by Peter (with a coding agent
 drafting) only. The loop agent must never edit this file.
 
 ---
@@ -159,7 +159,7 @@ even if it works — an unexplained win is a future bug with a delay, not a resu
 ## 1.9 Promotion path (plan §11, approved D15)
 
 Checker-confirmed keep → full suite green → evaluator confirmation → golden-master
-regression clean → weekly review → **approval under §1.11** → Jarvis/coordinator applies
+regression clean → weekly review → **approval under §1.11** → the main agent/coordinator applies
 (never the loop agent). Anything changing the objective needs Peter's explicit
 approval as a separate decision. The loop never books, never sends, never posts.
 Its only output is a proposal + evidence.
@@ -220,17 +220,17 @@ guidance.
 
 ## 1.11 Weekly-review approval delegation (Peter, 3 Dec 2026 ~11:47 WAT)
 
-At the Sunday weekly review, **Jarvis approves everything the Loop proposes and
+At the Sunday weekly review, **The main agent approves everything the Loop proposes and
 implements by default**. This section amends §1.9's approval step: the review's
-approval is exercised by Jarvis by default, within the scope below. Peter
+approval is exercised by the main agent by default, within the scope below. Peter
 retains full visibility and revert rights — the review report lists everything
 approved and implemented, for Peter to see and revert.
 
 **Scope — default approval covers only gated keeps:** a candidate that passed
 the frozen evaluator and the gate (§1.4), was checker-confirmed (§1.7 step 4),
 and survived the full test suite and the golden-master regression (§1.9).
-Jarvis still verifies each keep (tests + review) before landing; a keep that
-fails Jarvis's verification is held, not landed.
+The main agent still verifies each keep (tests + review) before landing; a keep that
+fails the main agent's verification is held, not landed.
 
 **While the gate is not met, keeps are PROVISIONAL.** The gate is n ≥ 300
 decisive rows; the pinned baseline is n = 96 < 300, so every keep is
@@ -244,7 +244,7 @@ them:**
 2. Any touch of the evaluator or the verifier — a proposal touching either is
    a violation under §1.5, discarded, not approved.
 3. Anything needing money, a credential, or a signup.
-4. Any keep whose mechanism Jarvis cannot explain (§1.8) — an unexplained win
+4. Any keep whose mechanism the main agent cannot explain (§1.8) — an unexplained win
    is held, even if it works.
 
 A keep that falls under an exception is listed in the review report as
