@@ -117,6 +117,13 @@ numbers force them (see evidence_audit_report.md for the full reasoning):
     family key are accepted (canonical excluded_number_of_goals /
     halves per Peter's taxonomy ruling 6 Dec 2026; drifted
     excluded_goals / halves_double_chance as carried by the board).
+    FIX 1 (6 Dec 2026, family-dominance bug): when the live event is
+    threaded through audit_pick (event=...), Goal Bounds and Excluded
+    Goals are re-derived off the BOOK's de-vigged exact-total
+    partition instead of Poisson — the engine prices them that way
+    now, so a Poisson recompute would flag every leg. Without an
+    event (swap-target audits that do not pass one, legacy callers)
+    the Poisson recompute below is kept as the fallback.
     The `halves` key is shared with other halves markets, so the 2H
     DC arm fires only on market name + outcome, never on the key
     alone. The two drivers record different Edge/edge definitions
@@ -862,9 +869,47 @@ def recompute_team_totals(verdict, lam_h, lam_a):
     return value * 100.0, basis, []
 
 
-def recompute_goal_bounds(verdict, lam_h, lam_a, lam_total):
+def _find_market_by_name(event, name):
+    """A market entry from the live inventory by exact name, or None."""
+    for m in ((event or {}).get("odds") or {}).get("markets") or []:
+        if isinstance(m, dict) and (m.get("name") or "") == (name or ""):
+            return m
+    return None
+
+
+_EXCLUDED_TOTALS_MARKET = {
+    "Excluded Goals": "Goal Bounds",
+    "Excluded Goals - Home": "Goal Bounds - Home",
+    "Excluded Goals - Away": "Goal Bounds - Away",
+    "Excluded Goals - 1st Half": "Goal Bounds - 1st Half",
+    "Excluded Goals - 2nd Half": "Goal Bounds - 2nd Half",
+}
+
+
+def recompute_goal_bounds(verdict, lam_h, lam_a, lam_total, event=None):
     """Goal Bounds: P(lo <= goals <= hi), total or one team's goals."""
     outcome = (verdict.get("outcome") or "").strip()
+    market = (verdict.get("market") or "")
+    if event is not None:
+        # FIX 1 (6 Dec 2026): book-first — the engine prices Goal
+        # Bounds ranges off the book's exact-total partition now, so
+        # the audit re-derives the same number from the live market.
+        # This also covers exact totals ("2") and open tails ("3+"),
+        # which the Poisson regex below cannot parse. No market, or
+        # no complete partition -> NO_BASIS (abstain, never Poisson).
+        live = _find_market_by_name(event, market)
+        if live is None:
+            return None, ("goal bounds: no %r market in the live "
+                           "inventory — book partition unavailable"
+                           % market), ["NO_BASIS"]
+        val = goat_scoring.book_range_prob(live.get("outcomes") or {}, outcome)
+        if val is None:
+            return None, ("goal bounds: range %r cannot be resolved off "
+                           "the live exact-total partition" % outcome), ["NO_BASIS"]
+        basis = ("goal bounds %s %s: book exact-total partition "
+                 "P=%.1f%% (FIX 1 — no Poisson)"
+                 % (market, outcome, val * 100))
+        return val * 100.0, basis, []
     m = re.match(r"(\d+)\s*-\s*(\d+)\+?$", outcome)
     if not m:
         return None, "goal bounds: unparseable outcome %r" % outcome, ["NO_BASIS"]
@@ -932,7 +977,7 @@ def _excluded_variant_lambda(verdict, lam_h, lam_a, lam_total):
     return None, "unrecognised Excluded Goals market %r" % market
 
 
-def recompute_excluded_goals(verdict, lam_h, lam_a, lam_total):
+def recompute_excluded_goals(verdict, lam_h, lam_a, lam_total, event=None):
     """Excluded Goals: the market wins when the goal count is NOT the
     excluded number. From the module's existing total-goals Poisson
     model, exactly as the engine prices it (see the family reason:
@@ -954,6 +999,31 @@ def recompute_excluded_goals(verdict, lam_h, lam_a, lam_total):
         return None, ("excluded goals: unparseable outcome %r"
                       % outcome), ["NO_BASIS"]
     n = int(m.group(1))
+    market = (verdict.get("market") or "").strip()
+    if event is not None:
+        # FIX 1 (6 Dec 2026): book-first — the engine prices Excluded
+        # Goals off the book's exact-total partition now (1 - q(N) off
+        # the corresponding Goal Bounds market), so the audit re-derives
+        # the same number. No totals market, or no complete partition
+        # (the 1st/2nd Half totals markets are not offered) -> NO_BASIS
+        # (abstain, never Poisson).
+        totals_name = _EXCLUDED_TOTALS_MARKET.get(market)
+        if totals_name is None:
+            return None, ("excluded goals: unrecognised Excluded Goals "
+                           "market %r" % market), ["NO_BASIS"]
+        live = _find_market_by_name(event, totals_name)
+        if live is None:
+            return None, ("excluded goals: no %r market in the live "
+                           "inventory — book partition unavailable"
+                           % totals_name), ["NO_BASIS"]
+        val = goat_scoring.book_excluded_prob(live.get("outcomes") or {}, outcome)
+        if val is None:
+            return None, ("excluded goals: outcome %r cannot be resolved "
+                           "off the live exact-total partition" % outcome), ["NO_BASIS"]
+        basis = ("excluded goals %s %s: book exact-total partition "
+                 "P(win) = %.1f%% (FIX 1 — no Poisson)"
+                 % (market, outcome, val * 100))
+        return val * 100.0, basis, []
     lam, who = _excluded_variant_lambda(verdict, lam_h, lam_a, lam_total)
     if lam is None:
         return None, "excluded goals: %s" % who, ["NO_BASIS"]
@@ -2598,12 +2668,16 @@ def _parse_stated_ev(verdict, family):
 
 # -------------------------------------------------------------- audit_pick
 
-def audit_pick(verdict, enrichment=None):
+def audit_pick(verdict, enrichment=None, event=None):
     """Audit one selection against its own cited data.
 
     verdict     : one entry from verdicts.json (dict).
     enrichment  : the matching entry from enrichment_v2.json (dict),
                   or None if unavailable.
+    event       : the live event packet (or None) — threaded to the
+                  Goal Bounds / Excluded Goals arms only (FIX 1:
+                  book-first re-derivation). Callers without the
+                  event keep the Poisson fallback for those arms.
     Returns {"recomputed_prob", "delta_pts", "verdict", "flags",
              "evidence", "stats"} (stats carries stats.news, Slice C).
     """
@@ -2694,7 +2768,8 @@ def audit_pick(verdict, enrichment=None):
 
     # ---- recompute the pick's probability ------------------------------
     prob, basis, recomp_flags = _recompute(verdict, enrichment, family,
-                                           lam_h, lam_a, lam_total)
+                                           lam_h, lam_a, lam_total,
+                                           event=event)
     flags.extend(recomp_flags)
     if any(f in FATAL_FLAGS for f in flags):
         delta = abs(prob - raw) if prob is not None else None
@@ -2789,14 +2864,19 @@ def audit_pick(verdict, enrichment=None):
     return _result(prob, delta, audit_verdict, flags, evidence, stats=stats)
 
 
-def _recompute(verdict, enrichment, family, lam_h, lam_a, lam_total):
-    """Dispatch to the per-family recompute. Returns (prob, basis, flags)."""
+def _recompute(verdict, enrichment, family, lam_h, lam_a, lam_total,
+             event=None):
+    """Dispatch to the per-family recompute. Returns (prob, basis, flags).
+    event: the live event packet (or None) — threaded to the Goal
+    Bounds / Excluded Goals arms only (FIX 1: book-first re-derivation);
+    every other arm ignores it."""
     if family == "totals":
         return recompute_totals(verdict, lam_total)
     if family == "team_totals":
         return recompute_team_totals(verdict, lam_h, lam_a)
     if family == "goal_bounds":
-        return recompute_goal_bounds(verdict, lam_h, lam_a, lam_total)
+        return recompute_goal_bounds(verdict, lam_h, lam_a, lam_total,
+                                     event=event)
     if family == "corners":
         return recompute_corners(verdict, enrichment)
     if family == "asian_handicap":
@@ -2825,7 +2905,8 @@ def _recompute(verdict, enrichment, family, lam_h, lam_a, lam_total):
         # spellings (canonical excluded_number_of_goals per Peter's
         # taxonomy ruling 6 Dec 2026; drifted excluded_goals as
         # carried by the 6 Dec board). Same arm for both keys.
-        return recompute_excluded_goals(verdict, lam_h, lam_a, lam_total)
+        return recompute_excluded_goals(verdict, lam_h, lam_a, lam_total,
+                                          event=event)
     if family == "handicap_3way":
         return recompute_handicap_3way(verdict, lam_h, lam_a)
     if family == "result_and_totals":
