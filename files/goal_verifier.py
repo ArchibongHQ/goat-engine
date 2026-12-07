@@ -1031,7 +1031,8 @@ def parse_args(argv):
             "verifier_params": os.path.join(HERE, "verifier_params.json"),
             "consensus": None, "story_verdicts": None,
             "date": None, "run_dir": None, "verdicts": None,
-            "slips": None, "events": None, "enrichment": None}
+            "slips": None, "events": None, "enrichment": None,
+            "early_booking_journal": None}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -1300,6 +1301,45 @@ def promote_swapped_board(run_dir, date):
             "backed_up": backed_up}
 
 
+def load_early_booked_legs(path):
+    """(booked_event_ids, by_event) from an early-pass booking journal.
+
+    The journal's shape varies by writer version: the 7 Dec writer
+    stores the legs under "booked_legs" (a list of leg dicts), while
+    the 2 Dec writer stores a COUNT under "booked_legs" (an int) and
+    the legs under "legs". Both are accepted; an entry with neither a
+    leg list is skipped.
+    Fail-open: a missing, unreadable or wrong-shaped journal yields no
+    skips, never a crash. by_event maps eventId -> (slip_name, code).
+    """
+    if not path or not os.path.exists(path):
+        return set(), {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        slips = doc.get("slips") if isinstance(doc, dict) else None
+        if not isinstance(slips, dict):
+            return set(), {}
+        booked = set()
+        by_event = {}
+        for name, entry in slips.items():
+            if not isinstance(entry, dict) or entry.get("status") != "booked":
+                continue
+            legs = entry.get("booked_legs")
+            if not isinstance(legs, list):
+                legs = entry.get("legs")
+            if not isinstance(legs, list):
+                continue
+            for leg in legs:
+                eid = leg.get("eventId") if isinstance(leg, dict) else None
+                if eid:
+                    booked.add(eid)
+                    by_event[eid] = (name, entry.get("code"))
+        return booked, by_event
+    except (ValueError, OSError):
+        return set(), {}
+
+
 def run_goal_verifier(args, params, timestamp):
     """P1+P2 for the Goal Verifier: every verdict on the board."""
     date = args["date"] or _today_wat()
@@ -1356,6 +1396,19 @@ def run_goal_verifier(args, params, timestamp):
               "degrades to no-story-pick")
 
     slips_by_name = slip_legs_by_name(slips_raw)
+    # F-225/F-230 follow-up: the early-pass booking journal names the
+    # legs already booked overnight (same run dir by default; an
+    # explicit --early-booking-journal overrides). Those legs skip the
+    # main-run re-audit below. A missing journal means no skip
+    # (fail-open, logged) — the early verifier runs before booking, so
+    # no journal exists yet at that point, and the behaviour there is
+    # unchanged.
+    journal_path = args.get("early_booking_journal")
+    if not journal_path and args.get("run_dir"):
+        journal_path = os.path.join(args["run_dir"], "early_booking_journal.json")
+    early_booked, early_booked_by = load_early_booked_legs(journal_path)
+    print("goal_verifier: early booking journal %s — %d booked leg(s) will skip re-audit"
+          % (journal_path or "(none)", len(early_booked)))
     verdicts_by_id = {}
     for item in verdicts:
         if isinstance(item, dict) and item.get("eventId"):
@@ -1496,6 +1549,40 @@ def run_goal_verifier(args, params, timestamp):
                                 "outcome": verdict.get("outcome"),
                                 "verdict": "NO_BET",
                                 "reason": "no selection (no-bet)",
+                                "slip": slip_name,
+                                "goal_verifier": block})
+                continue
+            # F-225/F-230 follow-up: legs already booked in the early
+            # pass are NOT re-audited by the main run — they sit on a
+            # journaled slip (code minted overnight) and most have
+            # kicked off by 04:15, so a re-derivation can only flag or
+            # swap a leg that can no longer change (7 Dec: all 11 early
+            # legs were re-audited, all MISMATCH, 10 KEEP_LABELLED —
+            # the two booked legs that drew a label were already
+            # playing). The skip basis is the early booking JOURNAL,
+            # not the early_pass_done flag and not the slip name: only
+            # journaled BOOKED legs skip. Early verdicts that were
+            # analysed but never booked are still audited below, and a
+            # kicked-off-but-unbooked leg is still audited (D7 marks
+            # it unbookable; it was never booked, so the audit is not
+            # moot). The record mirrors the no-bet branch shape so the
+            # coverage and cannot-derive caps count it as reviewed,
+            # never as unjudged.
+            if event_id in early_booked:
+                slip_j, code_j = early_booked_by.get(event_id, (None, None))
+                reason = ("already booked in the early pass (journal: slip %s, code %s) — "
+                          "not re-audited; a swap or label here could only touch a leg "
+                          "that can no longer change" % (slip_j, code_j))
+                block = {"agreement": None, "evidence_audit": None,
+                         "action": "KEEP", "swap": None, "reason": reason,
+                         "skipped": True, "skip_basis": "early_booking_journal"}
+                verdict["goal_verifier"] = block
+                results.append({"eventId": event_id,
+                                "fixture": "%s v %s" % (verdict.get("home"), verdict.get("away")),
+                                "market": verdict.get("market"),
+                                "outcome": verdict.get("outcome"),
+                                "verdict": "SKIPPED",
+                                "reason": reason,
                                 "slip": slip_name,
                                 "goal_verifier": block})
                 continue
@@ -1706,6 +1793,7 @@ def run_goal_verifier(args, params, timestamp):
     agree = [r for r in results if r["verdict"] == "AGREE"]
     mismatch = [r for r in results if r["verdict"] == "MISMATCH"]
     unverifiable = [r for r in results if r["verdict"] == "UNVERIFIABLE"]
+    skipped = [r for r in results if r["verdict"] == "SKIPPED"]
     disagree_share = (len(mismatch) / legs_total) if legs_total else None
     # Cap basis (NE5 decision): only legs the Goal Verifier could not
     # judge at all (no re-derived probability AND audit UNVERIFIABLE)
@@ -1867,6 +1955,7 @@ def run_goal_verifier(args, params, timestamp):
                      "unreviewed": unreviewed},
         "summary": {"agree": len(agree), "mismatch": len(mismatch),
                     "unverifiable": len(unverifiable),
+                    "skipped": len(skipped),
                     "cannot_derive_probability": len(cannot_derive_probability),
                     "unjudged_legs": len(unjudged),
                     "swaps": n_swaps, "corrections": n_corrections,
@@ -1910,10 +1999,10 @@ def run_goal_verifier(args, params, timestamp):
         print("RESULT: WITHHELD — VERIFIER_NO_VERDICT")
         return 1
     print("goal_verifier: %s — %d agree, %d mismatch, %d unverifiable, "
-          "%d swaps, %d corrections, %d labels, %d keep "
+          "%d skipped, %d swaps, %d corrections, %d labels, %d keep "
           "(disagreement %.1f%%)"
           % (verdict_word, len(agree), len(mismatch), len(unverifiable),
-             n_swaps, n_corrections, n_labels, n_keep,
+             len(skipped), n_swaps, n_corrections, n_labels, n_keep,
              (disagree_share or 0.0) * 100))
     print("RESULT: %s" % verdict_word)
     return 0
@@ -1940,6 +2029,7 @@ def main(argv=None):
               "[--verifier-params verifier_params.json] [--validator PATH] "
               "[--pool-weights pool_weights.json] [--consensus consensus.json] "
               "[--football-data DIR] [--out-dir DIR] [--fixed-timestamp ISO] "
+              "[--early-booking-journal early_booking_journal.json] "
               "[--timeout SEC]")
         return 2
     try:
