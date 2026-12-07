@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the NE14 10-slip structure (GOAT Neural Engine).
+"""Tests for the NE14 11-slip structure (GOAT Neural Engine).
 
 Run from the ne14-slip-structure staging dir:
     python3 -m unittest discover -s tests -v
@@ -27,7 +27,7 @@ REGEN_TIME = "2026-12-02 08:47:00+01:00"
 
 APPROVED = ["three_odds", "hundred_odds", "thousand_odds", "lottery_ticket",
             "twenty_thousand_odds", "defensible_10", "match_result_10",
-            "halves_10", "corners_10", "overnight"]
+            "halves_10", "corners_10", "xg_10", "overnight"]
 RETIRED = ["strongest_5", "top_3_treble", "three_odds_slip",
            "top_10_singles", "best_value_5", "value_acca_10",
            "top_best_20", "forty_best", "goals", "match_result",
@@ -270,7 +270,7 @@ class TestEligibilityContract(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_categories_are_exactly_the_approved_ten(self):
+    def test_categories_are_exactly_the_approved_eleven(self):
         cfg = slip_builder.load_config(CONFIG)
         self.assertEqual(slip_builder.category_names(cfg), APPROVED)
         self.assertEqual(cfg["global"]["board_order"], APPROVED)
@@ -1002,7 +1002,7 @@ class TestRetiredAndOrder(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_output_is_exactly_the_ten_approved_slips(self):
+    def test_output_is_exactly_the_eleven_approved_slips(self):
         vs = [goals_leg(i, combined=90.0 - i) for i in range(45)]
         out = slip_builder.build_slips(vs, None, self.cfg)
         self.assertEqual(list(out), APPROVED)
@@ -1113,7 +1113,7 @@ class TestPreviewData(unittest.TestCase):
     """Golden preview: real 2 Dec morning verdicts joined with NE5's
     full-board goal_verifier output (stub-based audit/story). Read-only."""
 
-    def test_preview_builds_ten_slips_and_reports_shortfalls(self):
+    def test_preview_builds_eleven_slips_and_reports_shortfalls(self):
         with open(os.path.join(NE5,
                                "swapped_verdicts_2026-12-02.json")) as f:
             data = json.load(f)

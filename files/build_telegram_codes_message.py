@@ -44,14 +44,14 @@ from zoneinfo import ZoneInfo
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
 
-# The 10 approved slips (2 Dec 2026, Peter-approved; slips_config.json
-# v2.0 global.board_order), in board order. Display names are exactly
+# The 11 approved slips (2 Dec 2026, Peter-approved, plus xg_10
+# Peter-ordered 5 Dec 2026; slips_config.json v2.1 global.board_order), in board order. Display names are exactly
 # the keys of codes.json and the "name" of each slip in slips.json.
 # This list is the CANONICAL board order and the fallback for names a
 # run folder does not have — it is no longer the driver of which slips
 # are emitted. The pre-2-Dec 22-category order was the driver, and it
 # went stale: the builder failed "codes lost" on 8/10 codes against the
-# 4 Dec board, and a 10-name list would fail the same way on the 1 Dec
+# 4 Dec board, and an 11-name list would fail the same way on the 1 Dec
 # board and on any future board. build() now derives the emitted names
 # from the run folder's own slips.json + codes.json (see the order
 # block there). Overnight is last: slips.json lists it first, but the
@@ -66,6 +66,7 @@ CATEGORY_ORDER = [
     "Match result 10",
     "Halves 10",
     "Corners 10",
+    "xG 10",
     "Overnight",
 ]
 
@@ -85,6 +86,7 @@ BOOKING_KEYS = {
     "Match result 10": "match_result_10",
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
+    "xG 10": "xg_10",
     "Overnight": "overnight",
 }
 
