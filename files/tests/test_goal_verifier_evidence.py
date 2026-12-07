@@ -172,14 +172,26 @@ class EvidenceBoardCase(unittest.TestCase):
                and i in wanted}
         self.assertEqual(got, wanted, "missed: %s" % (wanted - got))
 
-    def test_all_eight_strongly_supported_pass(self):
+    def test_strongly_supported_pass(self):
         # F4 re-pin (3 Dec 2026, verifier md5 9d1291d9): index 0
         # (Bucaramanga corners) left this set — the venue shift moves
         # its recompute 70.6 -> 77.1 (delta 6.5), so it grades
-        # WEAKLY_SUPPORTED now. The other eight still pass.
-        wanted = {4, 11, 33, 92, 98, 146, 155, 156}
+        # WEAKLY_SUPPORTED now.
+        # Band re-pin (7 Dec 2026, weekly review item 5): the 70-80%
+        # band gap moved 12 -> 7, so the five picks claimed 68-71
+        # under the old gap (indices 4, 11, 33, 92, 155) now mismatch
+        # the formula by exactly 5pts and grade WEAKLY_SUPPORTED with
+        # CONF_FORMULA_MISMATCH — the formula changed, not the picks
+        # (they are the 2 Dec board, built under the old bands). The
+        # three remaining picks still pass.
+        wanted = {98, 146, 156}
         for i in wanted:
             self.assertEqual(self.audited[i]["verdict"], "SUPPORTED", (i, self.audited[i]))
+        for i in (4, 11, 33, 92, 155):
+            with self.subTest(i=i):
+                self.assertEqual(self.audited[i]["verdict"], "WEAKLY_SUPPORTED",
+                                 (i, self.audited[i]))
+                self.assertIn("CONF_FORMULA_MISMATCH", self.audited[i]["flags"])
 
     def test_no_unverifiable_on_dec2_board(self):
         self.assertEqual([r for r in self.audited.values()
@@ -202,7 +214,14 @@ class EvidenceBoardCase(unittest.TestCase):
     def test_dnb_ev_real_potosi(self):
         verdict, enrichment = self._by_event("sr:match:75449126")
         result = audit_pick(verdict, enrichment)
-        self.assertEqual(result["verdict"], "SUPPORTED")
+        # Band re-pin (7 Dec 2026, weekly review item 5): Potosi was
+        # claimed at confidence 75 under the old 70-80% gap of 12
+        # (raw 87.0 - 12 = 75); the new gap is 7, so the formula now
+        # gives 80 and the pick grades WEAKLY_SUPPORTED with
+        # CONF_FORMULA_MISMATCH. The DNB EV arithmetic below is
+        # unchanged by the band table.
+        self.assertEqual(result["verdict"], "WEAKLY_SUPPORTED")
+        self.assertIn("CONF_FORMULA_MISMATCH", result["flags"])
         # DNB EV arithmetic exact (fair 1.19, EV -1.8) per the adjudication.
         self.assertAlmostEqual(ge._rule25_ev(verdict, "draw_no_bet"), -1.8, delta=0.2)
 

@@ -700,6 +700,7 @@ print("=" * 100)
 PICKS = {}
 DECISIONS = {}
 NO_CANDIDATES = []
+CORNERS_LEAN_ONLY = []
 for eid, cands in ALL.items():
     print(f"\n== {META[eid]['home']} v {META[eid]['away']}  (lam={results[eid]['lam']:.2f}, Poisson 1X2 "
           f"H{results[eid]['poisson_1x2'][0]:.3f} D{results[eid]['poisson_1x2'][1]:.3f} A{results[eid]['poisson_1x2'][2]:.3f} | "
@@ -729,7 +730,13 @@ for eid, cands in ALL.items():
          for i, c in enumerate(scored)],
         None)  # F8 known gap: no story input at 22:00 (see above)
     if decision["pick"] is None:
-        print(f"  !! NO CANDIDATE PRICED for {eid} — recorded as NO_BET")
+        if decision.get("corners_gate_emptied_pool"):
+            print(f"  !! NO PICK for {eid} — corners lean-only gate "
+                  f"emptied the pool (corners_lean_only)")
+            CORNERS_LEAN_ONLY.append(eid)
+            DECISIONS[eid] = decision
+        else:
+            print(f"  !! NO CANDIDATE PRICED for {eid} — recorded as NO_BET")
         NO_CANDIDATES.append(eid)
         continue
     best = decision["pick"]["ref"]
@@ -750,9 +757,16 @@ for eid, b in PICKS.items():
     print(eid, "->", b["label"], "@", b["odds"], "score", b["score"]["total"])
 if NO_CANDIDATES:
     print("NO_CANDIDATES:", NO_CANDIDATES)
+    if CORNERS_LEAN_ONLY:
+        print("CORNERS_LEAN_ONLY:", CORNERS_LEAN_ONLY)
     json.dump({"date": "2026-12-06", "run": "early_pass",
                "no_bet_reason_code": "data_void",
-               "eventIds": NO_CANDIDATES},
+               "eventIds": NO_CANDIDATES,
+               "corners_lean_only_eventIds": CORNERS_LEAN_ONLY,
+               "reason_codes": {eid: ("corners_lean_only"
+                                  if eid in CORNERS_LEAN_ONLY
+                                  else "data_void")
+                              for eid in NO_CANDIDATES}},
               open(os.path.join(BASE, "early_no_bets.json"), "w"), indent=1)
 if os.environ.get("EARLY_CANDIDATES_ONLY") == "1":
     _dump = {}

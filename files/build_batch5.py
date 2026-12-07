@@ -1598,17 +1598,26 @@ def main():
         pv = PREV.get(eid, _PREV_MISSING)
         thin = data < 40
         if pick_c is None:
-            # data-void no-bet (rule 21: only for the five codes)
+            # data-void no-bet (rule 21: only for the five codes).
+            # Fix round (6 Dec 2026, review M6): decide_pick ALSO
+            # returns None when the corners lean-only gate emptied
+            # the pool — that fixture is NOT a data-void fixture.
+            _gate_emptied = bool(decision.get("corners_gate_emptied_pool"))
             verdicts.append(dict(
                 eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
                 kickoff_wat=fx["kickoff_wat"], level=level_of(fx["league"], fx["home"], fx["away"]),
-                verdict="NO_BET", no_bet_reason_code="data_void",
+                verdict="NO_BET",
+                no_bet_reason_code=("corners_lean_only" if _gate_emptied
+                                    else "data_void"),
                 market=None, market_id=None, specifier="", outcome=None, odds=None,
                 confidence=None, implied_prob=None, raw_prob=None, value_edge=None,
                 raw_edge=None, edge_basis=None,
-                rationale=f"No market could be priced from the live inventory for this fixture. "
-                          f"Model λ {M['lh']:.2f}–{M['la']:.2f}; Bookie event-odds retrieved 2026-12-02. "
-                          f"Previews ({pv['n']} found, 5 Dec 2026): {pv['note']}.",
+                rationale=(f"Every priced candidate was a corners line with raw edge below +8, "
+                           f"so the corners lean-only gate left no pick (corners_lean_only). "
+                           f"Model λ {M['lh']:.2f}–{M['la']:.2f}." if _gate_emptied else
+                           f"No market could be priced from the live inventory for this fixture. "
+                           f"Model λ {M['lh']:.2f}–{M['la']:.2f}; Bookie event-odds retrieved 2026-12-02. "
+                           f"Previews ({pv['n']} found, 5 Dec 2026): {pv['note']}.") ,
                 bookAs=None, flag_for_oddsportal=False,
                 evaluated_families={k: {"selected": False, "reason": "Not offered on the live book",
                                          # NE13 (fix 9): no line priced, so the
@@ -1618,7 +1627,7 @@ def main():
                 combined_score=0, p_win=round(M["ph"], 3), p_draw=round(M["pd"], 3),
                 pivoted=False, thin_data=thin, previews_found=pv["n"],
                 market_family=None, original_under_market=None))
-            diag.append((eid, "NO_BET data_void", None, None))
+            diag.append((eid, "NO_BET %s" % ("corners_lean_only" if _gate_emptied else "data_void"), None, None))
             continue
         sb = pick_c["score_breakdown"]
         if thin:

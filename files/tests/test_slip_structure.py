@@ -369,10 +369,12 @@ class TestTier1(unittest.TestCase):
         # FT Over 1.5 at live book odds. The six fixtures rate
         # IDENTICALLY here: the synthetic board carries no enrichment,
         # so every rating falls back to league means (lam 1.50/1.10,
-        # p_model 74.5, c_hat 62.5, band C, xg acceptable) — the edge
+        # p_model 74.5, c_hat 67.5, band C, xg acceptable) — the edge
         # values (10..5) no longer rank anything, and the leg order is
         # Python's stable sort preserving input order, NOT a ranking
-        # signal. (Real boards, where ratings differ, are covered by
+        # signal. (c_hat 67.5 = 74.5 - 7: weekly review item 5 moved
+        # the 70–80% band gap 12 -> 7; was 62.5 under the old gap.)
+        # (Real boards, where ratings differ, are covered by
         # compiler/test_tier1_compiler.py.) Accumulate: 1.30^4 =
         # 2.8561 first reaches the 2.50 target, so 4 legs book; joint
         # prod(p_model) = 0.745^4 = 30.8% >= 25% floor.
@@ -417,7 +419,10 @@ class TestTier1(unittest.TestCase):
         self.assertEqual(jr["joint_input"], "p_model")
         self.assertAlmostEqual(jr["joint_hit_rate"], 0.745 ** 4,
                                places=4)
-        self.assertAlmostEqual(jr["joint_c_hat"], 0.625 ** 4, places=4)
+        # Weekly review item 5 (6 Dec 2026): the 70–80% band gap
+        # moved 12 -> 7, so per-leg c_hat is 0.745 - 0.07 = 0.675
+        # (was 0.745 - 0.12 = 0.625).
+        self.assertAlmostEqual(jr["joint_c_hat"], 0.675 ** 4, places=4)
         self.assertAlmostEqual(jr["market_implied_joint"], 0.729 ** 4,
                                places=4)
         self.assertAlmostEqual(jr["break_even"], 1.0 / 1.30 ** 4,
@@ -444,8 +449,8 @@ class TestTier1(unittest.TestCase):
                 "selection_desc": "Over 1.5", "market_id": "18"})
             self.assertNotIn("goal_verifier", v)
             self.assertEqual(v["p_model_pct"], 74.5)
-            self.assertEqual(v["c_hat"], 62.5)
-            self.assertEqual(v["confidence"], 62.5)
+            self.assertEqual(v["c_hat"], 67.5)
+            self.assertEqual(v["confidence"], 67.5)
 
     def test_empty_when_no_qualifying_over_1_5(self):
         # No totals reason at all -> empty. A selected Over 1.5 pick
@@ -482,7 +487,7 @@ class TestTier1Accumulate(unittest.TestCase):
     fails the book test returns EMPTY legs with a "no slip: book test
     failed" shortfall — the recipe NEVER books short. (On these
     synthetic boards there is no enrichment, so every fixture rates
-    the league-mean fallback: p_model 74.5, c_hat 62.5, band C.)"""
+    the league-mean fallback: p_model 74.5, c_hat 67.5, band C.)"""
 
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
@@ -838,6 +843,49 @@ class TestTier3Composite(unittest.TestCase):
         else:
             self.assertGreaterEqual(t3["combined_odds"], 800)
 
+    def test_tier3_rest_pool_corners_lean_only(self):
+        # Decision 6 (6 Dec 2026, review I1): corners legs enter the
+        # Tier 3 rest pool only when their RAW edge is >= +8. A weak
+        # corners leg (raw edge < +8) and one with unknown raw edge
+        # are filtered; a strong corners leg (>= +8) enters. The
+        # corners legs are given the top combined scores so they sit
+        # at the head of the rest pool and are considered first.
+        vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
+              for i in range(40)]
+        strong = make_verdict(100, market="Home Team Total Corners",
+                              outcome="Over 4.5", odds=1.50,
+                              raw_prob=70.0, combined=95.0, edge=10.0)
+        strong["market_family"] = "corners"
+        strong["raw_edge"] = 15.0
+        weak = make_verdict(101, market="Home Team Total Corners",
+                            outcome="Over 4.5", odds=1.50,
+                            raw_prob=70.0, combined=94.0, edge=10.0)
+        weak["market_family"] = "corners"
+        weak["raw_edge"] = 5.0
+        unknown = make_verdict(102, market="Away Team Total Corners",
+                               outcome="Over 3.5", odds=1.50,
+                               raw_prob=70.0, combined=93.0, edge=10.0)
+        unknown["market_family"] = "corners"
+        unknown["raw_edge"] = None
+        vs += [strong, weak, unknown]
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        t3_ids = {v["eventId"] for v in out["thousand_odds"]["legs"]}
+        # Strong corners leg enters; weak and unknown do not.
+        # (make_verdict ids are "sr:match:900000" + zero-padded i.)
+        self.assertIn("sr:match:900000100", t3_ids)
+        self.assertNotIn("sr:match:900000101", t3_ids)
+        self.assertNotIn("sr:match:900000102", t3_ids)
+        # The notes record the gating.
+        self.assertTrue(
+            any("corners lean-only" in (n or "")
+                for n in out["thousand_odds"]["notes"]),
+            out["thousand_odds"]["notes"])
+        # The filtered legs are still in Corners 10 (Tier 5 keeps
+        # corners legs); only Tier 3 excludes them.
+        c10_ids = {v["eventId"] for v in out["corners_10"]["legs"]}
+        self.assertIn("sr:match:900000101", c10_ids)
+        self.assertIn("sr:match:900000102", c10_ids)
+
     def test_tier1_base_legs_and_tier5_rest_leg_in_tier3(self):
         # C2/C5 (4 Dec 2026): Tier 1 legs enter Tier 3 as base legs
         # like any other, and a Tier 5 leg enters as a rest leg. The
@@ -1075,25 +1123,36 @@ class TestPreviewData(unittest.TestCase):
         # 5 Dec 2026 value fix (FIX_PLAN §5, Peter-approved D-a A2 /
         # D-b B2, as amended by A2): eligibility now also vetoes a
         # calibrated edge below -5, cut families and H1 Over 0.5 legs,
-        # so 27 legs are eligible on this data (was 38 under NE31: the
-        # 12 newly excluded are 10 H1 Over 0.5 legs and 2 legs below
-        # the -5 floor; the 11 H2 Over 0.5 legs and 2 team_totals legs
-        # are KEPT under Amendment A2 — verified: 26 = 13 pre-A2
-        # eligible + 11 H2 + 2 team_totals — plus 1 more under review
-        # F9, which keeps the single first-half TEAM-total Over 0.5
-        # leg in this data ("1st Half - Home O/U"); 27 = 26 + 1).
-        self.assertEqual(board["eligibility"]["eligible"], 27)
+        # so 27 legs are eligible on this data under the -5 floor (was
+        # 38 under NE31: the 12 newly excluded are 10 H1 Over 0.5 legs
+        # and 2 legs below the -5 floor; the 11 H2 Over 0.5 legs and 2
+        # team_totals legs are KEPT under Amendment A2 — verified:
+        # 26 = 13 pre-A2 eligible + 11 H2 + 2 team_totals — plus 1 more
+        # under review F9, which keeps the single first-half
+        # TEAM-total Over 0.5 leg in this data ("1st Half - Home O/U");
+        # 27 = 26 + 1).
+        # Weekly review item 2 (6 Dec 2026): the floor tightened -5
+        # -> 0, so 21 legs are eligible here — the 6 newly excluded
+        # are exactly the legs with calibrated edge in [-5, 0)
+        # (-4.2, -4.2, -3.8, -2.0, -1.8, -4.7; verified against the
+        # live builder, which gives 27 on this data under the -5
+        # floor). Item 3 excludes nothing extra here (no leg at odds
+        # >= 2.00 with edge < +5 survives the floor).
+        self.assertEqual(board["eligibility"]["eligible"], 21)
         # Tier 1 is empty on the preview data: the NE5-era verdicts
         # record no totals best_line (the field did not exist), so no
         # line can be sourced — fail-closed (NE25).
         self.assertEqual(board["slips"]["three_odds"]["legs"], [])
-        # Tier 4 books short (eligible Goals-family pool < 40: 19 legs
-        # under the value fix as amended by A2 and review F9 — was 29
-        # under NE31 and 5 under the pre-A2 cut; the 14 regained legs
-        # are the 11 H2 Over 0.5 legs, 2 team_totals legs and 1
-        # first-half team-total Over 0.5 leg kept by F9).
+        # Tier 4 books short (eligible Goals-family pool < 40: 13 legs
+        # under the weekly-review 0 floor — was 19 under the -5 floor;
+        # the 6 lost legs are exactly the 6 newly excluded by item 2
+        # (4 second-half totals, 1 early-goals total, 1 home team
+        # total), verified against the live builder. Was 29 under
+        # NE31 and 5 under the pre-A2 cut; the 14 regained legs are
+        # the 11 H2 Over 0.5 legs, 2 team_totals legs and 1 first-half
+        # team-total Over 0.5 leg kept by F9).
         ticket = board["slips"]["lottery_ticket"]
-        self.assertEqual(len(ticket["legs"]), 19)
+        self.assertEqual(len(ticket["legs"]), 13)
         self.assertIsNotNone(ticket["shortfall"])
         # Overnight is empty at regen time (early fixtures kicked off).
         self.assertEqual(board["slips"]["overnight"]["legs"], [])

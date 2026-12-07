@@ -415,15 +415,14 @@ class TestRecordedCalibratedEdge(unittest.TestCase):
 
     def test_dc_uses_discounted_ev(self):
         # DC: the discount is rebuilt from its components —
-        # band_gap(implied) + the thin-data discount (0.0 here:
-        # thin_data is False in this fixture) — because the
-        # confidence basis is P(win) of the favoured side, which the
-        # verdict does not record. The old discount
-        # (raw_prob - confidence) counted the not-lose-to-win basis
-        # change as a discount. Real board numbers: DC 12 @1.25,
-        # P(DC) 76.1%, implied 74.0% (band gap 7 — weekly review
-        # item 5: 70–80% band 12 -> 7), confidence 37.2; the
-        # calibrated EV edge is -13.6.
+        # band_gap(implied) + the thin-data discount (0.0 since the
+        # weekly review, item 6) — because the confidence basis is
+        # P(win) of the favoured side, which the verdict does not
+        # record. The old discount (raw_prob - confidence) counted
+        # the not-lose-to-win basis change as a discount. Real board
+        # numbers: DC 12 @1.25, P(DC) 76.1%, implied 74.0% (band gap
+        # 7 — weekly review item 5: 70–80% band 12 -> 7), confidence
+        # 37.2; the calibrated EV edge is -13.6.
         v = {"confidence": 37.2, "raw_prob": 76.1, "odds": 1.25,
              "implied_prob": 74.0, "thin_data": False}
         got = gs.recorded_calibrated_edge(v, "double_chance")

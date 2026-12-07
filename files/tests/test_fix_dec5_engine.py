@@ -97,9 +97,14 @@ class TestLowVar(unittest.TestCase):
             90.5)
 
     def test_thin_penalty(self):
+        # Fix round (6 Dec 2026, review M4): the thin-data LowVar
+        # penalty is DROPPED (item 6, consistent form) — thin and
+        # rich picks score the same LowVar now. PENDING Peter's
+        # decision 4: if he rules the 0.75pt residual an approved
+        # exception, the 95.0 expectation returns with the penalty.
         self.assertEqual(
             gs.lowvar_component(None, engine_lam=2.5, market_lam=2.5,
-                                thin=True), 95.0)
+                                thin=True), 100.0)
 
     def test_penalty_capped_at_60(self):
         # Engine 1.0 vs market 3.0: spread 100% -> penalty capped 60.

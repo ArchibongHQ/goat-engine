@@ -1350,7 +1350,10 @@ for eid in ORDER:
     _level_text = " ".join([lg, NAMES[eid]['home'], NAMES[eid]['away']])
     level = "Women's" if ('Women' in lg or 'women' in lg) else ('U21' if re.search(r"\bu21\b", _level_text, re.IGNORECASE) else ('U23' if re.search(r"\bu23\b", _level_text, re.IGNORECASE) else 'Senior'))
     home_nm, away_nm = NAMES[eid]['home'], NAMES[eid]['away']
-    # ---- verdict ----
+    # Fix round (6 Dec 2026, review M6): decide_pick ALSO returns
+    # None when candidates were priced but the corners lean-only gate
+    # emptied the pool — that fixture is NOT a data-void fixture.
+    _gate_emptied = bool(decision.get("corners_gate_emptied_pool"))
     if pick is None:
         v = {'eventId': eid, 'home': home_nm,
              'away': away_nm,
@@ -1358,14 +1361,18 @@ for eid in ORDER:
              'market': None, 'market_id': None, 'specifier': '', 'outcome': None,
              'odds': None, 'confidence': None, 'implied_prob': None, 'raw_prob': None,
              'value_edge': None, 'raw_edge': None, 'edge_basis': None,
-             'rationale': ('No markets offered by the book for this fixture; data-void.'
+             'rationale': ('Every priced candidate was a corners line with '
+                           'raw edge below +8, so the corners lean-only gate '
+                           'left no pick (corners_lean_only).' if _gate_emptied else
+                           'No markets offered by the book for this fixture; data-void.'
                            if not p.get('markets') else
                            'No priceable low-variance selection in the kept inventory; data-void.'),
              'bookAs': None, 'flag_for_oddsportal': False, 'evaluated_families': fams,
              'score_breakdown': {'edge': 0, 'confidence': 0, 'data': data, 'lowvar': 0, 'news': news, 'total': 0},
              'combined_score': 0, 'p_win': round(ph, 3), 'p_draw': round(pd, 3),
              'pivoted': False, 'thin_data': thin, 'previews_found': pv_n, 'level': level,
-             'market_family': None, 'original_under_market': None, 'no_bet_reason_code': 'data_void'}
+             'market_family': None, 'original_under_market': None,
+             'no_bet_reason_code': ('corners_lean_only' if _gate_emptied else 'data_void')}
         VERDICTS.append(v)
         continue
     # rationale

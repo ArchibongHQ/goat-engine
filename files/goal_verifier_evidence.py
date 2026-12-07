@@ -189,8 +189,8 @@ __all__ = ["audit_pick", "audit_board", "audit_priced_lines",
 # stated confidence is discounted by the band gap for the band the
 # (margin-removed) implied probability falls in; corner picks take a
 # further -4. Bands are keyed by the band floor in percent.
-BAND_DISCOUNTS = {0: 33, 10: 23, 20: 18, 30: 15, 40: 11, 50: 11, 60: 9,
-                  70: 12, 80: 12, 90: 12}
+BAND_DISCOUNTS = {0: 33, 10: 23, 20: 23, 30: 20, 40: 11, 50: 11, 60: 9,
+                  70: 7, 80: 12, 90: 12}
 
 # Combined-score weights, reverse-engineered from the Dec 2 board and
 # confirmed by NE7 (defect 14): total = .30*edge + .30*confidence

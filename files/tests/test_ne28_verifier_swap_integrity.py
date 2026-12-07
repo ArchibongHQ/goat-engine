@@ -221,36 +221,43 @@ class TestF3DnbAndDc(unittest.TestCase):
 
 
 class TestF4ThinDiscount(unittest.TestCase):
-    def test_thin_discount_is_exactly_five_in_the_one_place(self):
-        # F4: confidence_from_raw is the ONE place the thin -5 lives;
-        # thin=True costs exactly 5 points against thin=False, and the
-        # corner -4 still applies once on top.
+    def test_thin_discount_is_zero_in_the_one_place(self):
+        # F4, retired premise (weekly review item 6, 6 Dec 2026):
+        # confidence_from_raw is the ONE place the thin discount
+        # lives, and it is now 0.0 — thin=True costs exactly 0 points
+        # against thin=False, and the corner -4 still applies once
+        # on top.
         raw, imp = 80.0, 40.0
         self.assertAlmostEqual(
             gs.confidence_from_raw(raw, imp, thin=True),
-            gs.confidence_from_raw(raw, imp, thin=False) - 5.0, delta=1e-9)
+            gs.confidence_from_raw(raw, imp, thin=False), delta=1e-9)
         self.assertAlmostEqual(
             gs.confidence_from_raw(raw, imp, corner=True, thin=True),
-            gs.confidence_from_raw(raw, imp, corner=True, thin=False) - 5.0,
+            gs.confidence_from_raw(raw, imp, corner=True, thin=False),
             delta=1e-9)
 
-    def test_audit_flags_thin_pick_missing_the_discount(self):
-        # F4: a thin pick whose confidence matches only the no-thin
-        # variant is flagged THIN_DISCOUNT_INCONSISTENT and can be at
-        # most WEAKLY_SUPPORTED.
+    def test_audit_accepts_thin_pick_matching_the_formula(self):
+        # F4, retired premise (weekly review item 6, 6 Dec 2026):
+        # a thin pick with NO discount applied is now the correct
+        # board — it is not flagged, because the engine applies no
+        # thin discount (THIN_DISCOUNT = 0.0).
         gap = ge._band_discount(40.0)
         verdict = self._thin_totals_verdict(conf=80.0 - gap)
         audit = audit_pick(verdict, self._nonempty_enrichment())
-        self.assertIn("THIN_DISCOUNT_INCONSISTENT", audit["flags"])
-        self.assertNotEqual(audit["verdict"], "SUPPORTED")
+        self.assertNotIn("THIN_DISCOUNT_INCONSISTENT", audit["flags"])
+        self.assertNotIn("CONF_FORMULA_MISMATCH", audit["flags"])
 
-    def test_audit_accepts_thin_pick_with_the_discount(self):
-        # F4: the same pick with the -5 applied is not flagged.
+    def test_audit_flags_pre_change_thin_pick_as_formula_mismatch(self):
+        # A thin pick scored BEFORE the change (with the -5 applied)
+        # now mismatches the current formula by 5pts, so it flags
+        # CONF_FORMULA_MISMATCH — but NOT THIN_DISCOUNT_INCONSISTENT:
+        # that flag's premise (the engine requires the discount) is
+        # retired, and the two recompute variants are identical.
         gap = ge._band_discount(40.0)
         verdict = self._thin_totals_verdict(conf=80.0 - gap - 5.0)
         audit = audit_pick(verdict, self._nonempty_enrichment())
         self.assertNotIn("THIN_DISCOUNT_INCONSISTENT", audit["flags"])
-        self.assertNotIn("CONF_FORMULA_MISMATCH", audit["flags"])
+        self.assertIn("CONF_FORMULA_MISMATCH", audit["flags"])
 
     @staticmethod
     def _thin_totals_verdict(conf):
