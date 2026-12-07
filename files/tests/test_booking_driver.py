@@ -6,6 +6,7 @@ and the real run folder is never touched. Covers the regen wiring:
 --journal / --out-dir / --regen-time, and the Overnight skip when its
 pool is empty (early fixtures kicked off; delivered code KWTDBC stands).
 """
+import hashlib
 import json
 import os
 import shutil
@@ -19,12 +20,39 @@ RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
 NE5 = os.path.expanduser(
     "~/workspace/scratch/neural-engine/ne5-goal-verifier/fullboard4")
 sys.path.insert(0, STAGE)
-# NE15 landing layout: book_main_slips.py is a run-folder script.
-sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+# Canonical layout: book_main_slips.py lives at files/ root. The
+# run-folder/ copies are stale third copies (excluded by .gitignore);
+# the repo tests the canonical copy.
 
 import book_main_slips as booker  # noqa: E402
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
+
+
+def _matching_slips_md5(tmp, verdicts_doc, cfg, regen_time, events=None):
+    """Write a slips.json the canonical booker's rebuild reproduces.
+
+    The canonical (4 Dec, rescued) booker requires slips.json in the run
+    dir, md5-pinned (SLIPS_JSON_MD5), and asserts the rebuild reproduces
+    it leg-for-leg before any E3 call. These wiring tests cover the
+    regen/journal/Overnight behaviour, not the pin, so build the slips
+    doc from the same rebuild main() runs (same honesty-fallback
+    context) and return its md5 for the test to patch in.
+    """
+    booker.slip_builder._HONESTY_AVAILABLE = False
+    booker.slip_builder.RANKERS["edge_winsorized"] = (
+        booker.slip_builder._rank_edge)
+    verdicts = verdicts_doc["verdicts"]
+    cats, _top10, _bookable = booker.categories(
+        verdicts, verdicts_doc, cfg, regen_time=regen_time, events=events)
+    display = booker.slip_builder.display_map(cfg)
+    slips = [{"name": display.get(name, name),
+              "legs": [x["eventId"] for x in legs]}
+             for name, legs in cats.items()]
+    raw = json.dumps({"slips": slips}).encode("utf-8")
+    with open(os.path.join(tmp, "slips.json"), "wb") as f:
+        f.write(raw)
+    return hashlib.md5(raw).hexdigest()
 
 
 def fake_selection(x, _cache=None):
@@ -44,21 +72,43 @@ def fake_create_code(selections):
 
 class TestBookingDriverRegenWiring(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="ne14-book-")
+        self.parent = tempfile.mkdtemp(prefix="ne14-book-")
+        # Canonical booker derives the run date from the run folder
+        # name, so the scratch run dir must be named for its date.
+        self.tmp = os.path.join(self.parent, "2026-12-02")
+        os.makedirs(self.tmp)
         # Scratch run dir: NE5 swapped verdicts (with goal_verifier
         # blocks) as verdicts.json + the real early_codes.json.
         data = json.load(open(os.path.join(
             NE5, "swapped_verdicts_2026-12-02.json")))
         verdicts = data if isinstance(data, list) else data["verdicts"]
+        self.verdicts_doc = {"verdicts": verdicts}
         with open(os.path.join(self.tmp, "verdicts.json"), "w") as f:
-            json.dump({"verdicts": verdicts}, f)
+            json.dump(self.verdicts_doc, f)
         shutil.copy(os.path.join(RUN, "early_codes.json"),
                     os.path.join(self.tmp, "early_codes.json"))
         self.journal = os.path.join(self.tmp, "regen_journal.json")
         self.out_dir = os.path.join(self.tmp, "regen_out")
+        # Canonical (4 Dec) booker contract: slips.json in the run dir,
+        # md5-pinned, rebuild must reproduce it. Build it from the same
+        # rebuild main() runs; the pin is patched in per test (these
+        # tests cover the regen wiring, not the pin).
+        cfg = booker.slip_builder.load_config(
+            os.path.join(STAGE, "slips_config.json"))
+        self.slips_md5 = _matching_slips_md5(
+            self.tmp, self.verdicts_doc, cfg, REGEN_TIME)
 
     def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        shutil.rmtree(self.parent, ignore_errors=True)
+
+    def test_load_slips_refuses_wrong_md5(self):
+        # Canonical booker contract: slips.json must match the pinned
+        # md5 or booking is refused before any E3 call.
+        with open(os.path.join(self.tmp, "slips.json"), "w") as f:
+            json.dump({"slips": []}, f)
+        with mock.patch.object(booker, "RUN", self.tmp):
+            with self.assertRaises(SystemExit):
+                booker.load_slips()
 
     def test_dry_run_matches_preview_counts(self):
         argv = ["book_main_slips.py", "--dry-run", "--run-dir", self.tmp,
@@ -66,7 +116,8 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                 "--regen-time", REGEN_TIME,
                 "--journal", self.journal,
                 "--out-dir", self.out_dir]
-        with mock.patch.object(sys, "argv", argv):
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5):
             rc = booker.main()
         self.assertEqual(rc, 0)
         # Dry-run writes no journal and no booking/codes files (the
@@ -92,6 +143,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                side_effect=fake_selection), \
              mock.patch.object(booker, "create_code",
                                side_effect=fake_create_code), \
+             mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5), \
              mock.patch.object(sys, "argv", argv):
             rc = booker.main()
         self.assertEqual(rc, 0)
@@ -111,6 +163,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                side_effect=fake_selection), \
              mock.patch.object(booker, "create_code",
                                side_effect=fake_create_code), \
+             mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5), \
              mock.patch.object(sys, "argv", argv):
             rc = booker.main()
         self.assertEqual(rc, 0)
@@ -239,7 +292,11 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             {x["market"] for x in fixture1}, {"1X2", "Over/Under"})
 
     def test_each_slip_books_its_own_market(self):
-        tmp = tempfile.mkdtemp(prefix="ne25-book-")
+        parent = tempfile.mkdtemp(prefix="ne25-book-")
+        # Canonical booker derives the run date from the run folder
+        # name, so the scratch run dir must be named for its date.
+        tmp = os.path.join(parent, "2026-12-02")
+        os.makedirs(tmp)
         try:
             with open(os.path.join(tmp, "verdicts.json"), "w") as f:
                 json.dump({"verdicts": self._verdicts()}, f)
@@ -249,6 +306,15 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 json.dump(self._events(), f)
             shutil.copy(os.path.join(RUN, "early_codes.json"),
                         os.path.join(tmp, "early_codes.json"))
+            # Canonical (4 Dec) booker contract: slips.json in the run
+            # dir, md5-pinned, rebuild must reproduce it. Build it from
+            # the same rebuild main() runs (synthetic verdicts + the
+            # Tier 1 events inventory); the pin is patched in below.
+            cfg = booker.slip_builder.load_config(
+                os.path.join(STAGE, "slips_config.json"))
+            slips_md5 = _matching_slips_md5(
+                tmp, {"verdicts": self._verdicts()}, cfg, REGEN_TIME,
+                events=self._events())
             journal = os.path.join(tmp, "journal.json")
             out_dir = os.path.join(tmp, "out")
             argv = ["book_main_slips.py", "--book", "--run-dir", tmp,
@@ -259,6 +325,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                                    side_effect=fake_selection), \
                  mock.patch.object(booker, "create_code",
                                    side_effect=fake_create_code), \
+                 mock.patch.object(booker, "SLIPS_JSON_MD5", slips_md5), \
                  mock.patch.object(sys, "argv", argv):
                 rc = booker.main()
             self.assertEqual(rc, 0)
@@ -277,7 +344,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
                              "Home")
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            shutil.rmtree(parent, ignore_errors=True)
 
 
 if __name__ == "__main__":
