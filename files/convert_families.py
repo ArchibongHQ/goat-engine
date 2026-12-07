@@ -19,7 +19,7 @@ RUN = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-0
 # whitelist keys. Cut: asian_totals, cards_shots_fouls_offsides only.
 # 7 Dec 2026 (closeout/market-unlock, F-228): asian_totals is RECORDED
 # evaluated-not-selected (D6 label) -- the 17th key. The cards cut key
-# is optional (batch 6 records it once Total Shots pricing lands;
+# is optional (batch 6 records it since Total Shots pricing, commit 5;
 # narrow drivers once F-226 lands) -- see the assertion below.
 CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
              "totals", "team_totals", "btts", "both_halves", "halves",

@@ -242,7 +242,8 @@ PV = {
 FAMS = ['1x2','double_chance','draw_no_bet','asian_handicap','handicap_3way','totals',
         'team_totals','btts','both_halves','halves','result_and_totals',
         'goal_bounds','to_qualify','corners','second_half_goals',
-        'excluded_number_of_goals','asian_totals','draw_or_btts']
+        'excluded_number_of_goals','asian_totals','draw_or_btts',
+        'cards_shots_fouls_offsides']
 
 # Cut families (5 Dec 2026 whitelist, D-b B2). They are never selected
 # and never a selection's market_family — but F-228 (7 Dec 2026)
@@ -627,6 +628,9 @@ for eid in ORDER:
     thin = data < 40
     # ---- corners ----
     ng_h, ng_a = p.get('ng_home') or {}, p.get('ng_away') or {}
+    # Total Shots recording (7 Dec 2026): the fams loop's CUT_FAMILIES
+    # branch reads this; the shots loop below overwrites it per fixture.
+    _shots_reason = None
     corn = {}
     if ng_h.get('corners') and ng_a.get('corners'):
         ch = ng_h['corners']; ca = ng_a['corners']
@@ -1165,6 +1169,53 @@ for eid in ORDER:
             add('draw_or_btts', m, 'Yes', p_yes, 0, inset=True)
         if _is_live(m['outcomes'].get('No')):
             add('draw_or_btts', m, 'No', 1-p_yes, 0, under=True, inset=False)
+    # ---- H Total Shots: price Shots Over/Under off the resolved count ----
+    # (5 Dec 2026 investigation, landed 7 Dec 2026 — the F2 exclusion is
+    # RESOLVED, not waived; full evidence in total_shots_pricing.py).
+    # Same conventions as the corners loop above (Poisson p_over, Over
+    # in-set / Under out by rule 17, dead-record skip, n>=3 quarantine
+    # on matches_with_data). Lambda is the for-sum of
+    # total_shots_for_avg (SOT + off-target + blocked, last 5). No
+    # for/against correction (no blocked-against in the packet) and NO
+    # lambda inflation: the book-side elevation (+3.1 shots 2 Dec /
+    # +5.0 3 Dec) is proven, so chasing the book would fabricate value.
+    # Priced off the true count, Overs are negative-value at book lines
+    # (median modelP − bookImp −0.196 total / −0.287 home / +0.107 away)
+    # — evaluated, never manufactured picks. The family is CUT: its
+    # candidates can never be the pick (see the decide_pick exclusion
+    # below) and its evaluated_families entry is recorded by the
+    # CUT_FAMILIES branch in the fams loop, using _shots_reason.
+    _shots_mwd = min(ng_h.get('matches_with_data') or 0, ng_a.get('matches_with_data') or 0)
+    _th = ng_h.get('total_shots_for_avg')
+    _ta = ng_a.get('total_shots_for_avg')
+    if _th is None or _ta is None:
+        _shots_reason = ('Total Shots not priced — no last-5 match_statistics in the packet; '
+                         'cut family, evaluated, not selected (F-228).')
+    elif _shots_mwd < gs.CORNER_MIN_SAMPLE:
+        _shots_reason = ('Total Shots not priced — last-5 rates present but n<%d on at least one side '
+                         '(n=%s/%s), quarantined (rule-23 analogue); cut family, evaluated, not selected (F-228).'
+                         % (gs.CORNER_MIN_SAMPLE, ng_h.get('matches_with_data'), ng_a.get('matches_with_data')))
+    else:
+        _n_shots = 0
+        for _nm, _lx in (('Shots Over/Under', _th + _ta),
+                         ('Home Team Shots Over/Under', _th),
+                         ('Away Team Shots Over/Under', _ta)):
+            for m in find_markets(p, _nm):
+                if any(o is None or o <= 1.0 for o in m['outcomes'].values()): continue
+                for oc in list(m['outcomes'].keys()):
+                    mm = re.match(r'(Over|Under)\s+(\d+(?:\.\d+)?)', oc)
+                    if not mm: continue
+                    line = float(mm.group(2)); over = mm.group(1) == 'Over'
+                    win, push = p_over(_lx, line)
+                    val = win + 0.5 * push if over else (1 - win - push) + 0.5 * push
+                    add('cards_shots_fouls_offsides', m, oc, val,
+                        (val - margin_removed(m['outcomes'])[0][oc]) * 100,
+                        under=not over, inset=over)
+                    _n_shots += 1
+        _shots_reason = ('Total Shots priced off the true count (SOT + off-target + blocked, last-5; '
+                         'lam total %.2f; %d lines) — book-side elevation proven, Overs negative-value '
+                         'at book lines; cut family, evaluated, not selected (F-228).'
+                         % (_th + _ta, _n_shots))
     # ---- score all candidates ----
     for c in cands: score_cand(c)
     ALL_CANDS[eid] = {'lam': (round(lh,2), round(la,2)), 'ph': round(ph,3), 'pd': round(pd,3),
@@ -1193,7 +1244,14 @@ for eid in ORDER:
         [dict(key=i, edge=c['value_edge'], raw_prob=c['raw'],
               eligible=(c['raw'] >= 50.0 and not c['under']
                         and not (' Or ' in (c.get('market') or '')
-                                 and c.get('outcome') == 'No')),
+                                 and c.get('outcome') == 'No')
+                        # Total Shots (7 Dec 2026): the
+                        # cards_shots_fouls_offsides family is CUT — its
+                        # candidates are priced, never picked (the 45
+                        # positive-edge low away-team-total Shots lines
+                        # are suspect tail artefacts; the away lambda
+                        # runs +2.7 high vs actuals, n=14).
+                        and c['family'] != 'cards_shots_fouls_offsides'),
               market=c.get('market'), outcome=c.get('outcome'),
               label="%s %s" % (c.get('market'), c.get('outcome')), ref=c)
          for i, c in enumerate(cands)],
@@ -1225,7 +1283,10 @@ for eid in ORDER:
             _fb = [c for c in cands
                    if not c['under'] and c['raw'] >= 50.0
                    and not (' Or ' in (c.get('market') or '')
-                            and c.get('outcome') == 'No')]
+                            and c.get('outcome') == 'No')
+                   # Total Shots (7 Dec 2026): the cut family can never
+                   # be a pivot landing either (see decide_pick above).
+                   and c['family'] != 'cards_shots_fouls_offsides']
             # FIX (review G1a, 5 Dec 2026): the fallback landing must
             # clear the D-a slip value floor on its CALIBRATED edge
             # (gs.PIVOT_FALLBACK_VALUE_FLOOR = -5.0). The widened
@@ -1326,6 +1387,15 @@ for eid in ORDER:
                               'evaluated, not selected (F-228).')
                 else:
                     reason = 'Not offered by the book'
+            elif f == 'cards_shots_fouls_offsides':
+                # Total Shots pricing (7 Dec 2026): the reason names the
+                # pricing state (priced / quarantined / no data) — the
+                # family is recorded whether or not any Shots line was
+                # offered, because run_checklist.market_families maps
+                # Shots names to this family and a missing key would
+                # FAIL an-checklist on Shots-offering fixtures.
+                reason = _shots_reason or ('Cut family (5 Dec 2026 whitelist) — '
+                                           'evaluated, not selected (F-228).')
             else:
                 reason = ('Cut family (5 Dec 2026 whitelist) — '
                           'evaluated, not selected (F-228).')
@@ -1385,11 +1455,9 @@ for eid in ORDER:
                 fams[f] = {'selected': False, 'combined_score': fam_score, 'reason': f"Best non-Under in family ({bc['market']} {bc['outcome']} @ {bc['odds']}, raw {bc['raw']:.1f}%, edge {bc['edge']:+.1f}pp, score {bc['combined']:.1f}) scores below the selected market",
                            'best_line': bl}
     # cards/shots/fouls/offsides: CUT 5 Dec 2026 (§6 step 3, D-b/B2) —
-    # no candidates are priced for it and it has no family entry yet;
-    # its F-228 evaluated-not-selected recording lands with the Total
-    # Shots pricing (closeout/market-unlock commit 5), which adds the
-    # key to FAMS so the CUT_FAMILIES branch in the fams loop above
-    # records it.
+    # Total Shots lines are priced by the loop above (7 Dec 2026) and
+    # recorded by the CUT_FAMILIES branch in the fams loop; the family
+    # is never selected (decide_pick + pivot-fallback exclusions).
     # D5 (3 Dec 2026): Or-GG / Or-Clean-Sheet markets (860-865) are
     # offered but have no joint model in this driver — recorded
     # evaluated-not-selected, never silently skipped. (Draw Or GG/NG

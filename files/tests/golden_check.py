@@ -55,10 +55,11 @@ CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
              "second_half_goals", "asian_totals", "draw_or_btts"]
 # 7 Dec 2026 (closeout/market-unlock, F-228): asian_totals is RECORDED
 # evaluated-not-selected (D6 whole-line Over/Under label) — the 17th
-# key. The cards cut key is NOT in CANONICAL yet: batch 6 records it
-# only once Total Shots pricing lands (commit 5), and the narrow
-# drivers only once F-226 lands (sibling slice) — see the assertion
-# below, which tolerates the optional cards key.
+# key. The cards cut key is optional in CANONICAL: batch 6 records it
+# (Total Shots pricing, commit 5) and the narrow drivers record it
+# only once F-226 lands (sibling slice) — see the assertion below,
+# which tolerates the optional cards key.
+CUT_FAMILIES = {"asian_totals", "cards_shots_fouls_offsides"}
 # 5 Dec 2026 (gate fix): the value-fix landing changed the engine's
 # evaluated_families to exactly the merge whitelist — the two cut
 # families (asian_totals, cards_shots_fouls_offsides) are no longer
@@ -422,13 +423,24 @@ def main():
                 n_flag += 1
             # 4. exact score equality: every non-selected family's
             # recorded score == the max over its ELIGIBLE lines in the
-            # driver's own candidate dump.
+            # driver's own candidate dump. Cut families are exempt
+            # (F-228, 7 Dec 2026): they record 0.0 by convention and
+            # never enter the best-pick pool — the merge's _best_pick
+            # skips them identically — so score-equality does not
+            # apply; 0.0 itself is asserted instead.
             dump = dumps.get(name)
             if dump is not None:
                 cands = (dump[v["eventId"]]["cands"] if name == "batch_6"
                          else dump[v["eventId"]])
                 for fam, d in ef.items():
                     if fam == sel[0]:
+                        continue
+                    if fam in CUT_FAMILIES:
+                        if _num(d["combined_score"]) != 0.0:
+                            n_mismatch += 1
+                            print(f"  MISMATCH {name} {v['eventId']} {fam}: "
+                                  f"cut family records "
+                                  f"{d['combined_score']}, want 0.0 (F-228)")
                         continue
                     want = eligible_best(name, cands, fam)
                     if _num(d["combined_score"]) != want:
