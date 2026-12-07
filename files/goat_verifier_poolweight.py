@@ -26,14 +26,24 @@ in corners/halves/lower leagues. Three states:
   swaps on an unknown w today would disable S1 before any data exists;
   the gate starts returning verdicts once scored data exists.
 
-A4 interface: A4's staged logpool_gate.py (described in
-builds/holistic/A4/research_note.md) was NOT present in the A4 staging
-dir at build time — no file exists to consume. This module implements
-the same statistic with the same contract (fit on scored rows, per
-family, minN 300, 1,000-resample seeded bootstrap, w = 0 boundary
-exact), so when A4's module lands the orchestrator swaps one import
-and the call point is unchanged. The dependency is recorded in the
-integration note for the coordinator.
+A4 interface — DECIDED 7 Dec 2026 (logpool wiring ruling): A4's
+logpool_gate.py HAS now landed in the live files, and the orchestrator
+does NOT swap one import to it. The gate consumes scored ROWS (1X2
+triples + outcomes, plus a market_source label); the live verifier at
+swap time holds only pool_weights.json (fitted weights per family) —
+it has no scored rows in memory, so the gate cannot be called there
+without re-fitting inside the verifier run. The rule is already
+enforced at that call site by this module's mirror
+(goat_verifier_swap._apply_pool_gate consults pool_weight_status):
+same accept condition (w > 0 AND the 95% CI excludes zero, n >= 300)
+and same enforcement (blocked swaps downgrade to a label, the
+original ships; unknown swaps proceed flagged pool_weight_unverified).
+The gate IS wired where rows exist: significance_gate calls
+logpool_gate.gate_for_rows in the review path. The two CIs are
+different statistics (this module's CI is on w; the gate's is on the
+log-loss improvement at fitted w), so a one-import swap would also
+silently change WHICH CI gates swaps. Revisit only if the verifier
+ever holds scored rows. Pinned by tests/test_decisions_logpool_wiring.py.
 
 The weights file (pool_weights.json, written by the 06:30 review / A4
 gate) has shape:
@@ -305,8 +315,11 @@ def calibration_slope(probs, outcomes, max_iter=50):
 # 95% CI excludes zero, n >= min_n), and both enforce by reverting to the
 # engine pick — never by removing a leg. logpool_gate.py is the 1X2-triple
 # gate; this module is the generic outcome-list fitter + weights-file
-# reader. When A4's module lands the orchestrator swaps one import and
-# the call point is unchanged (see module docstring).
+# reader. DECIDED 7 Dec 2026 (logpool wiring ruling): the planned
+# one-import swap does NOT happen — the gate needs scored rows, the live
+# verifier holds only the weights file, and the two CIs are different
+# statistics (w-CI here, improvement-CI there), so the swap would
+# silently change which CI gates swaps. See the module docstring.
 
 def may_influence_pick(weights, family_key, min_n=DEFAULT_MIN_N):
     """(allowed, status, reason) — may a model influence a pick in this family?
