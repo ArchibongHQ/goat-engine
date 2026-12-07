@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the NE14 10-slip structure (GOAT Neural Engine).
+"""Tests for the NE14 11-slip structure (GOAT Neural Engine).
 
 Run from the ne14-slip-structure staging dir:
     python3 -m unittest discover -s tests -v
@@ -27,7 +27,7 @@ REGEN_TIME = "2026-12-02 08:47:00+01:00"
 
 APPROVED = ["three_odds", "hundred_odds", "thousand_odds", "lottery_ticket",
             "twenty_thousand_odds", "defensible_10", "match_result_10",
-            "halves_10", "corners_10", "overnight"]
+            "halves_10", "corners_10", "xg_10", "overnight"]
 RETIRED = ["strongest_5", "top_3_treble", "three_odds_slip",
            "top_10_singles", "best_value_5", "value_acca_10",
            "top_best_20", "forty_best", "goals", "match_result",
@@ -270,7 +270,7 @@ class TestEligibilityContract(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_categories_are_exactly_the_approved_ten(self):
+    def test_categories_are_exactly_the_approved_eleven(self):
         cfg = slip_builder.load_config(CONFIG)
         self.assertEqual(slip_builder.category_names(cfg), APPROVED)
         self.assertEqual(cfg["global"]["board_order"], APPROVED)
@@ -320,12 +320,16 @@ class TestTier4Quota(unittest.TestCase):
                          [f"sr:match:900000{i:02d}" for i in range(40)])
 
     def test_books_short_never_pads_when_pool_small(self):
-        # Synthetic small pool: only 12 eligible Goals-family legs.
-        vs = [goals_leg(i, combined=90.0 - i) for i in range(12)]
+        # Synthetic small pool: only 12 eligible legs, across market
+        # families (7 Dec 2026, issue #7: the ticket takes the top 40
+        # best legs OVERALL, not goals-only).
+        vs = [goals_leg(i, combined=90.0 - i) for i in range(6)]
+        vs += [make_verdict(100 + i, market="1X2", outcome="Home",
+                            combined=84.0 - i) for i in range(6)]
         # Plus ineligible legs that must NOT pad the ticket.
-        vs += [goals_leg(100 + i, audit="NOT_SUPPORTED") for i in range(30)]
-        vs += [goals_leg(200 + i, market="1X2", outcome="Home")
-               for i in range(30)]
+        vs += [goals_leg(200 + i, audit="NOT_SUPPORTED") for i in range(30)]
+        vs += [make_verdict(300 + i, action="KEEP_LABELLED",
+                            audit="SUPPORTED") for i in range(30)]
         out = slip_builder.build_slips(vs, None, self.cfg)
         ticket = out["lottery_ticket"]
         self.assertEqual(len(ticket["legs"]), 12)
@@ -334,27 +338,28 @@ class TestTier4Quota(unittest.TestCase):
         self.assertIn("never pads", ticket["shortfall"])
         self.assertEqual(ticket["qualified"], 12)
 
-    def test_tier4_requires_goals_family_only(self):
-        # NE31: the low-variance odds/probability bound is gone. Tier 4
-        # (lottery ticket) takes every eligible Goals-family leg: the
-        # 2.50 leg and the raw-60 leg now qualify alongside the 1.30
-        # leg; only the 1X2 leg stays out (family filter still holds).
+    def test_tier4_takes_top_40_overall_not_goals_only(self):
+        # 7 Dec 2026, issue #7 (Peter's slip-structure model): the
+        # lottery ticket is the top 40 best legs of the day OVERALL by
+        # combined score — any market family. The goals-only filter is
+        # gone: the 1X2 leg now enters, ranked with the rest.
+        # NE31: the low-variance odds/probability bound is gone, so the
+        # 2.50 leg and the raw-60 leg qualify alongside the 1.30 leg.
         vs = [goals_leg(1, odds=2.50, raw_prob=70.0),   # goals, odds 2.50
               goals_leg(2, odds=1.30, raw_prob=60.0),   # goals, prob 60
               make_verdict(3, market="1X2", outcome="Home",
-                           odds=1.30, raw_prob=70.0),   # not goals
+                           odds=1.30, raw_prob=70.0),   # 1X2, now in
               goals_leg(4)]                              # goals, 1.30/70
         out = slip_builder.build_slips(vs, None, self.cfg)
         ticket = out["lottery_ticket"]
+        # All combined 60.0: rank by raw_prob desc, then kickoff
+        # (stable input order): 1, 3, 4 (raw 70), then 2 (raw 60).
         self.assertEqual([v["eventId"] for v in ticket["legs"]],
-                         ["sr:match:90000001", "sr:match:90000004",
-                          "sr:match:90000002"])
-        # Family filter still holds: every leg is a Goals-family leg,
-        # and the 1X2 leg never enters.
-        for v in ticket["legs"]:
-            self.assertTrue(slip_builder.in_family(v, "goals", self.cfg))
-        self.assertNotIn("sr:match:90000003",
-                         {v["eventId"] for v in ticket["legs"]})
+                         ["sr:match:90000001", "sr:match:90000003",
+                          "sr:match:90000004", "sr:match:90000002"])
+        # The 1X2 leg is in the ticket now.
+        self.assertIn("sr:match:90000003",
+                      {v["eventId"] for v in ticket["legs"]})
 
 
 class TestTier1(unittest.TestCase):
@@ -813,10 +818,12 @@ class TestTier3Composite(unittest.TestCase):
     def test_composite_legs_base_plus_tier5_rest_deduped(self):
         # NE31: no odds/probability bound on Tier 3 any more. 40
         # Goals-family legs feed the ticket; Tier 2 takes the first 17
-        # (1.30 odds). Tier 1 takes 4 of them too (1.30^4 = 2.86 first
-        # reaches 2.80) — a subset of Tier 2, so the base is Tier 2's
-        # 17 legs. The Tier 5 union sits entirely inside the base here,
-        # so the rest pool is empty and Tier 3 == the base.
+        # (1.30 odds) — the base is Tier 2's 17 legs (Tier 1 is empty:
+        # no events inventory, so no calibrated pool). 7 Dec 2026,
+        # issue #8: the Tier 5 union now holds the 20,000-odds
+        # accumulate legs (38 of them), so the rest pool is the 21
+        # legs ranked 18..38 — Tier 3 adds the top 9 of them and
+        # first-reaches 800 at 26 legs (1.30^26 = 918.19).
         vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
               for i in range(40)]
         out = slip_builder.build_slips(vs, None, self.cfg)
@@ -828,15 +835,15 @@ class TestTier3Composite(unittest.TestCase):
         self.assertEqual(len(t3_ids), len(set(t3_ids)))
         self.assertTrue(t1_ids <= set(t3_ids))
         self.assertTrue(t2_ids <= set(t3_ids))
-        # Cap 25 respected; no odds/probability bound is asserted.
-        self.assertLessEqual(len(t3_ids), 25)
-        # Product first-reaches 800 or stops with the rest pool exhausted
-        # (Tier 5 union legs are the only rest source) and a shortfall.
-        if t3["combined_odds"] < 800:
-            self.assertLessEqual(len(t3_ids), 25)
-            self.assertIn("band floor not reached", t3["shortfall"])
-        else:
-            self.assertGreaterEqual(t3["combined_odds"], 800)
+        # 17 base + 9 rest = 26 legs, first reach of 800.
+        self.assertEqual(len(t3_ids), 26)
+        self.assertAlmostEqual(t3["combined_odds"], 1.30 ** 26, places=6)
+        self.assertGreaterEqual(t3["combined_odds"], 800)
+        self.assertIsNone(t3["shortfall"])
+        # The rest legs are the next best Tier 5 legs (ranks 18..26),
+        # each once.
+        self.assertEqual(t3_ids[17:],
+                         [f"sr:match:900000{i:02d}" for i in range(17, 26)])
 
     def test_tier1_base_legs_and_tier5_rest_leg_in_tier3(self):
         # C2/C5 (4 Dec 2026): Tier 1 legs enter Tier 3 as base legs
@@ -888,71 +895,114 @@ class TestTier3Composite(unittest.TestCase):
         for v in t3["legs"]:
             prod *= v["odds"]
         self.assertAlmostEqual(t3["combined_odds"], prod, places=9)
-        # The top legs sit in both the 20,000 pool and Defensible 10, so
-        # without rest dedup the product would be inflated and the floor
-        # wrongly reported as reached.
-        self.assertLess(t3["combined_odds"], 800)
-        self.assertIn("band floor not reached", t3["shortfall"])
+        # The top legs sit in both the 20,000-odds accumulate slip and
+        # Defensible 10, so without rest dedup the product would be
+        # inflated and the floor wrongly reported as reached early.
+        # With dedup, Tier 3 first-reaches 800 at 26 legs (1.30^26).
+        self.assertEqual(len(ids), 26)
+        self.assertAlmostEqual(t3["combined_odds"], 1.30 ** 26, places=6)
+        self.assertIsNone(t3["shortfall"])
 
     def test_rest_comes_from_tier5_pools_only(self):
-        # A Goals-family leg outside every Tier 5 slip must not
-        # enter Tier 3 as a rest leg: Tier 5 holds the top 10 by combined
-        # score, so legs ranked 11th+ are outside it.
+        # A leg outside every Tier 5 slip must not enter Tier 3 as a
+        # rest leg. 7 Dec 2026, issue #8: the 20,000-odds accumulate
+        # slip now holds the top 38 legs, so Tier 5 reaches rank 38 —
+        # only the legs ranked 39th and 40th sit outside every Tier 5
+        # slip (and outside Tier 1/2), and neither may appear in
+        # Tier 3. The rest legs Tier 3 does take are ranks 18..26.
         vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
               for i in range(40)]
         out = slip_builder.build_slips(vs, None, self.cfg)
         t3_ids = {v["eventId"] for v in out["thousand_odds"]["legs"]}
-        # The ticket's legs ranked 11..40 are in no Tier 5 slip except
-        # via the lottery ticket (not a Tier 5 source), so none of them
-        # may appear in Tier 3 unless they are Tier 1/2 legs.
         t2_ids = {v["eventId"] for v in out["hundred_odds"]["legs"]}
         t1_ids = {v["eventId"] for v in out["three_odds"]["legs"]}
-        for v in out["lottery_ticket"]["legs"][10:]:
-            if v["eventId"] not in t1_ids | t2_ids:
-                self.assertNotIn(v["eventId"], t3_ids)
+        for v in out["lottery_ticket"]["legs"][38:]:
+            self.assertNotIn(v["eventId"], t1_ids | t2_ids)
+            self.assertNotIn(v["eventId"], t3_ids)
+        for i in range(17, 26):
+            self.assertIn(f"sr:match:900000{i:02d}", t3_ids)
 
 
-class TestTwentyThousandPool(unittest.TestCase):
+class TestTwentyThousandAccumulate(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_union_deduped_and_ranked_among_supported_only(self):
-        # 12 eligible legs; combined scores 90..79, edges arranged so
-        # Best value 5 adds legs outside the Top 10.
-        vs = []
-        for i in range(12):
-            edge = 50.0 if i >= 10 else float(i)  # legs 10,11 top by edge
-            vs.append(goals_leg(i, combined=90.0 - i, edge=edge))
-        # An ineligible leg with the highest combined score and edge must
-        # not enter any pool.
+    def test_accumulate_first_reach_20000(self):
+        # 7 Dec 2026, issue #8 (Peter's slip-structure model): the
+        # 20,000-odds slip accumulates the top eligible legs by
+        # combined score until combined odds first reach 20,000.
+        # 40 legs at 1.30: 1.30^37 = 16,470 < 20,000 <= 1.30^38 =
+        # 21,430 — first reach is 38 legs, the top 38 by score.
+        vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
+              for i in range(40)]
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        slip = out["twenty_thousand_odds"]
+        self.assertEqual(len(slip["legs"]), 38)
+        self.assertGreaterEqual(slip["combined_odds"], 20000)
+        self.assertIsNone(slip["shortfall"])
+        self.assertEqual([v["eventId"] for v in slip["legs"]],
+                         [f"sr:match:900000{i:02d}" for i in range(38)])
+
+    def test_accumulate_books_short_when_pool_exhausts(self):
+        # 12 legs at 1.30: 1.30^12 = 23.3 < 20,000 — books short with
+        # the honest total, never pads.
+        vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
+              for i in range(12)]
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        slip = out["twenty_thousand_odds"]
+        self.assertEqual(len(slip["legs"]), 12)
+        self.assertAlmostEqual(slip["combined_odds"], 1.30 ** 12, places=6)
+        self.assertIsNotNone(slip["shortfall"])
+        self.assertIn("target not reached", slip["shortfall"])
+        self.assertIn("books short", slip["shortfall"])
+
+    def test_accumulate_cap_40_when_target_never_reached(self):
+        # 50 legs at 1.10: 1.10^40 = 45.3 < 20,000 — stops at the
+        # 40-leg cap, books short.
+        vs = [goals_leg(i, combined=90.0 - i, odds=1.10, raw_prob=70.0)
+              for i in range(50)]
+        out = slip_builder.build_slips(vs, None, self.cfg)
+        slip = out["twenty_thousand_odds"]
+        self.assertEqual(len(slip["legs"]), 40)
+        self.assertLess(slip["combined_odds"], 20000)
+        self.assertIsNotNone(slip["shortfall"])
+        self.assertIn("target not reached", slip["shortfall"])
+        self.assertIn("cap 40", slip["shortfall"])
+
+    def test_accumulate_takes_top_by_score_skips_ineligible(self):
+        # An ineligible leg with the highest combined score and the
+        # best edge must not enter the slip; the take is the top
+        # eligible legs by combined score.
+        vs = [goals_leg(i, combined=90.0 - i, edge=float(i))
+              for i in range(12)]
         vs.append(goals_leg(99, combined=999.0, edge=999.0,
                             audit="NOT_SUPPORTED"))
         out = slip_builder.build_slips(vs, None, self.cfg)
         slip = out["twenty_thousand_odds"]
         ids = {v["eventId"] for v in slip["legs"]}
         self.assertNotIn("sr:match:90000099", ids)
-        # Strongest 5 = legs 0..4, Top 3 = 0..2 (subset), Top 10 = 0..9,
-        # Best value 5 = legs 10,11 + 9,8,7 by edge -> union = 0..11 (12).
         self.assertEqual(len(slip["legs"]), 12)
-        self.assertEqual(ids, {f"sr:match:900000{i:02d}" for i in range(12)})
-        self.assertEqual(slip["qualified"], 5 + 3 + 5 + 10)
-        self.assertIsNotNone(slip["shortfall"])
-        self.assertIn("union 12 of nominal 23", slip["shortfall"])
+        self.assertEqual([v["eventId"] for v in slip["legs"]],
+                         [f"sr:match:900000{i:02d}" for i in range(12)])
+        self.assertIn("target not reached", slip["shortfall"])
 
-    def test_overlap_means_union_below_23(self):
-        # Top 3 ⊆ Strongest 5 ⊆ Top 10 by construction: with 10 eligible
-        # legs the union can be at most 10 + (best-value extras).
-        vs = [goals_leg(i, combined=90.0 - i, edge=float(i))
-              for i in range(10)]
-        out = slip_builder.build_slips(vs, None, self.cfg)
-        self.assertEqual(len(out["twenty_thousand_odds"]["legs"]), 10)
+    def test_pools_still_computed_for_dashboard(self):
+        # The four pools no longer build the slip, but they still feed
+        # the dashboard Strongest 5 table (build_board pools).
+        vs = [goals_leg(i, combined=90.0 - i) for i in range(12)]
+        board = slip_builder.build_board(vs, self.cfg)
+        self.assertEqual(set(board["pools"]),
+                         {"strongest_5", "top_3", "best_value_5",
+                          "top_10_singles"})
+        self.assertEqual(len(board["pools"]["strongest_5"]), 5)
+        self.assertEqual(len(board["pools"]["top_10_singles"]), 10)
 
 
 class TestRetiredAndOrder(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_output_is_exactly_the_ten_approved_slips(self):
+    def test_output_is_exactly_the_eleven_approved_slips(self):
         vs = [goals_leg(i, combined=90.0 - i) for i in range(45)]
         out = slip_builder.build_slips(vs, None, self.cfg)
         self.assertEqual(list(out), APPROVED)
@@ -1029,12 +1079,15 @@ class TestNesting(unittest.TestCase):
             self.assertIn(top_id, {v["eventId"]
                                    for v in board["slips"][name]["legs"]})
 
-    def test_two_tier5_slips_do_not_drop_the_leg(self):
-        # A top match-result leg lands in Defensible 10, Match result 10,
-        # the 20,000 pool and Tier 3 (as a rest leg): the builder counts
-        # the exposure instead of dropping the leg. It sits in 4 slips
-        # — under the 5-slip nesting cap — so no slip drops it; the
-        # other top goals legs reach 5, never 6.
+    def test_widened_lottery_pushes_top_leg_to_five_slips(self):
+        # 7 Dec 2026, issue #7: the widened lottery takes the top
+        # match-result leg too, so it now lands in FIVE slips —
+        # lottery, 100 odds (via the ticket), the 20,000 pool,
+        # Defensible 10 and Match result 10 — and the nesting cap
+        # (3 Dec 2026) drops it from thousand_odds, which builds last
+        # and would be its 6th. The leg is never removed from the
+        # board; only the 6th slip drops it, and the cap is named in
+        # thousand_odds' notes.
         vs = [make_verdict(0, market="1X2", outcome="Home", odds=1.30,
                            raw_prob=70.0, combined=99.0)]
         vs += [goals_leg(1 + i, combined=90.0 - i, odds=1.30,
@@ -1044,19 +1097,23 @@ class TestNesting(unittest.TestCase):
         appearances = [name for name, info in board["slips"].items()
                        if top in {v["eventId"] for v in info["legs"]}]
         self.assertEqual(appearances,
-                         ["thousand_odds", "twenty_thousand_odds",
-                          "defensible_10", "match_result_10"])
-        # The leg is NOT dropped from any slip it qualified for, and the
-        # exposure count is reported (no leg reaches 6 slips now).
+                         ["hundred_odds", "lottery_ticket",
+                          "twenty_thousand_odds", "defensible_10",
+                          "match_result_10"])
+        # No leg reaches 6 slips; the cap is what dropped the leg
+        # from thousand_odds.
         self.assertEqual(board["exposure"]["max_slips_per_fixture"], 5)
         self.assertEqual(board["exposure"]["fixtures_over_5"], {})
+        t3 = board["slips"]["thousand_odds"]
+        self.assertNotIn(top, {v["eventId"] for v in t3["legs"]})
+        self.assertTrue(any("nesting cap" in n for n in t3["notes"]))
 
 
 class TestPreviewData(unittest.TestCase):
     """Golden preview: real 2 Dec morning verdicts joined with NE5's
     full-board goal_verifier output (stub-based audit/story). Read-only."""
 
-    def test_preview_builds_ten_slips_and_reports_shortfalls(self):
+    def test_preview_builds_eleven_slips_and_reports_shortfalls(self):
         with open(os.path.join(NE5,
                                "swapped_verdicts_2026-12-02.json")) as f:
             data = json.load(f)
@@ -1087,13 +1144,13 @@ class TestPreviewData(unittest.TestCase):
         # record no totals best_line (the field did not exist), so no
         # line can be sourced — fail-closed (NE25).
         self.assertEqual(board["slips"]["three_odds"]["legs"], [])
-        # Tier 4 books short (eligible Goals-family pool < 40: 19 legs
-        # under the value fix as amended by A2 and review F9 — was 29
-        # under NE31 and 5 under the pre-A2 cut; the 14 regained legs
-        # are the 11 H2 Over 0.5 legs, 2 team_totals legs and 1
-        # first-half team-total Over 0.5 leg kept by F9).
+        # Tier 4 books short (eligible pool < 40: 27 legs — every
+        # eligible leg, any family, since the 7 Dec 2026 widening,
+        # issue #7; was 19 goals-family legs under the value fix as
+        # amended by A2 and review F9, 29 under NE31, 5 under the
+        # pre-A2 cut).
         ticket = board["slips"]["lottery_ticket"]
-        self.assertEqual(len(ticket["legs"]), 19)
+        self.assertEqual(len(ticket["legs"]), 27)
         self.assertIsNotNone(ticket["shortfall"])
         # Overnight is empty at regen time (early fixtures kicked off).
         self.assertEqual(board["slips"]["overnight"]["legs"], [])
