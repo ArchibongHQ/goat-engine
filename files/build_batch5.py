@@ -571,7 +571,7 @@ def cal_edge_for(c):
 def cand(family, market, spec, outcome, odds, raw, imp, is_ev, conf_basis=None,
          in_set=True, direction=None, note="", fair_odds=None,
          p_draw=None, p_win=None, p_push=0.0, thin=False, ev_basis=None,
-         ev_kind=None):
+         ev_kind=None, league=None):
     """raw: probability of winning (refund-adjusted for whole lines). imp: margin-removed
     implied prob of the outcome. is_ev: edge by EV method (DNB/DC/refund).
     fair_odds: model fair odds for the EV edge (rule 25); defaults to 1/imp (book fair).
@@ -594,8 +594,11 @@ def cand(family, market, spec, outcome, odds, raw, imp, is_ev, conf_basis=None,
     conf_raw = (conf_basis if conf_basis is not None else raw * 100)
     # NE28 (F4): single confidence path — band gap, corner -4 and
     # thin -5 all subtracted here, nowhere else.
+    # Fix round (6 Dec 2026, review C6): the cup -5 lives in the
+    # same call — cup=is_cup_banker_pick(league, market, odds).
     conf = gs.confidence_from_raw(conf_raw, imp * 100,
-                                  corner=("Corners" in market), thin=thin)
+                                  corner=("Corners" in market), thin=thin,
+                                  cup=gs.is_cup_banker_pick(league, market, odds))
     conf = round(min(90.0, max(5.0, conf)), 1)
     if is_ev:
         fair = fair_odds if fair_odds is not None else (1.0 / max(imp, 1e-6) if imp > 0 else None)
@@ -641,9 +644,14 @@ def build_cands(eid, M):
     # 5 Dec 2026: build_cands died on its first line).
     _cand_fn = globals()["cand"]
     _thin = data_score(M, PREV.get(eid, _PREV_MISSING)) < 40
+    # Fix round (6 Dec 2026, review C6): the league is threaded
+    # into every cand() call the same way, so the cup discount
+    # can be computed at the confidence call site.
+    _league = FIX[eid]["league"]
 
     def cand(*args, **kwargs):
         kwargs["thin"] = _thin
+        kwargs["league"] = _league
         return _cand_fn(*args, **kwargs)
 
     out = []

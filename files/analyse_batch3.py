@@ -1001,14 +1001,19 @@ def _gate_corners(pool):
     return [w["ref"] for w in gated]
 
 
-def score_cand(c, md):
+def score_cand(c, md, league=None):
     raw_pct = c["not_lose"] * 100
     # NE28 (F4): the thin-data -5 lives in exactly one place —
     # goat_scoring.confidence_from_raw — called here with thin=...;
     # never subtract 5 inline. Corners carry their -4 via conf_extra.
+    # Fix round (6 Dec 2026, review C6): the cup -5 lives in the
+    # same call — cup=is_cup_banker_pick(league, market, odds).
     conf = gs.confidence_from_raw(raw_pct, c["imp"] * 100,
                                   extra_discount_pts=c.get("conf_extra", 0),
-                                  thin=md["thin"])
+                                  thin=md["thin"],
+                                  cup=gs.is_cup_banker_pick(
+                                      league, c.get("market_name") or c.get("market"),
+                                      c.get("odds")))
     conf = round(conf, 1)
     # v4 (NE1): value_edge is the CALIBRATED edge — one definition
     # (adjudication defect 3). Non-EV: confidence - margin-removed
@@ -1212,7 +1217,7 @@ for eid in IDS:
     # score all candidates
     scored = []
     for c in cands:
-        s = score_cand(c, md)
+        s = score_cand(c, md, league=fx["league"])
         c["score"] = s
         raw_pct = c["not_lose"] * 100
         # NE31: the 65% raw-probability bar is REMOVED ENTIRELY (Peter,

@@ -316,18 +316,46 @@ def cand(eid, label, raw, odds_list, idx, ev=False, fair=None, conf_extra=0, new
     return dict(label=label, raw=raw, odds=odds_list[idx], imp=imp, edge=(raw - imp) * 100,
                 ev=False, in_set=in_set, conf_extra=conf_extra, news=news)
 
+def _cup_market_for_label(label):
+    """Market name for the cup check from an early-driver label.
+    Fix round (6 Dec 2026, review C6): early candidates carry only
+    a label, not a market field — 'DC 1X/12/X2' is Double Chance,
+    and team-total labels ('Home Team Total Over 0.5') already
+    contain the market text is_cup_banker_pick needs."""
+    if str(label or "").startswith("DC "):
+        return "Double Chance"
+    return label
+
+
 def score_cand(eid, c, raw_for_conf=None, data=None, news=None):
     md = MODEL[eid]
     raw_pct = (raw_for_conf if raw_for_conf is not None else c["raw"]) * 100
-    conf = raw_pct - band_gap(c["imp"] * 100) - c.get("conf_extra", 0)
+    # Fix round (6 Dec 2026, review C6): the inline confidence
+    # (raw - band_gap - conf_extra) is replaced by the single
+    # confidence path — it also missed the 80 cap entirely, so
+    # Overnight picks could record confidence > 80. The cup -5
+    # is wired here too. League/thin live in META, not MODEL (both
+    # on the real path and in the F8 fallback) — MODEL has neither.
+    _meta = META.get(eid, {}) or {}
+    _league = _meta.get("league") or md.get("league")
+    _thin = _meta.get("thin", md.get("thin", False))
+    conf = gs.confidence_from_raw(
+        raw_pct, c["imp"] * 100,
+        extra_discount_pts=c.get("conf_extra", 0),
+        thin=_thin,
+        cup=gs.is_cup_banker_pick(
+            _league, _cup_market_for_label(c.get("label")),
+            c.get("odds")))
     conf = round(conf, 1)
     # v4 (NE1): value_edge is the CALIBRATED edge — one definition
     # (adjudication defect 3). Non-EV: confidence - margin-removed
     # implied. EV (refund markets): the EV edge recomputed with the
     # band-discounted win probability (rule 25: never the not-lose
     # edge). The discount is the total actually applied to the
-    # confidence (band gap + conf_extra, e.g. corners -4), applied
-    # once to the win probability. Rule 21: the raw edge (+3) is a
+    # confidence (band gap + conf_extra, e.g. corners -4, + cup -5
+    # where applicable, capped at 80 — all inside
+    # confidence_from_raw), applied once to the win probability.
+    # Rule 21: the raw edge (+3) is a
     # RANKING input, never a filter — no gate is applied here.
     if c["ev"]:
         discount = raw_pct - conf

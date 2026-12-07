@@ -693,9 +693,17 @@ for eid in ORDER:
             conf_raw = c['p_win'] * 100.0
         else:
             conf_raw = c['raw']
+        # Fix round (6 Dec 2026, review C6): the cup -5 lives in
+        # the same call — cup=is_cup_banker_pick(league, market,
+        # odds). The league comes from NAMES (the per-fixture
+        # names table in scope here); the market is the live
+        # market name carried on the candidate.
         conf = gs.confidence_from_raw(conf_raw, c['imp'] * 100,
                                       corner=(c['family'] == 'corners'),
-                                      extra_discount_pts=wx_pen, thin=thin)
+                                      extra_discount_pts=wx_pen, thin=thin,
+                                      cup=gs.is_cup_banker_pick(
+                                          NAMES[eid]['league'], c.get('market'),
+                                          c.get('odds')))
         conf = max(1.0, conf)
         # v4 (NE1): value_edge is the CALIBRATED edge — one definition
         # (adjudication defect 3). Non-EV: confidence - margin-removed

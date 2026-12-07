@@ -113,6 +113,11 @@ CORNER_DISCOUNT = 4.0       # corner picks: a further -4 on confidence
 THIN_DISCOUNT = 5.0         # NE28 (F4): data-thin fixtures take a further
                             # -5 on confidence, applied ONLY via
                             # confidence_from_raw(thin=True) — never inline.
+CUP_DISCOUNT = 5.0          # Weekly review item 4 (6 Dec 2026):
+                            # -5 confidence on team-total and
+                            # double-chance banker picks (odds < 1.30)
+                            # in domestic-cup fixtures. Applied ONLY via
+                            # confidence_from_raw(cup=True) — never inline.
 CONFIDENCE_CAP = 80.0       # Weekly review item 5 (6 Dec 2026): stated
                             # confidence is capped at 80% until the
                             # fitted model lands — the 80%+ band
@@ -827,6 +832,15 @@ def recorded_calibrated_edge(verdict, family):
         if imp is None or raw_prob is None or odds is None:
             return None
         discount = band_gap(imp) + (THIN_DISCOUNT if verdict.get("thin_data") else 0.0)
+        # Weekly review item 4 (6 Dec 2026): a DC cup banker was
+        # discounted -5 by the driver, so the recompute must apply
+        # it to the discount too, or a DC cup banker recomputes
+        # 5pts high.
+        if is_cup_banker_pick(verdict.get("league"),
+                              verdict.get("market")
+                              or verdict.get("market_name"),
+                              odds):
+            discount += CUP_DISCOUNT
         return calibrated_ev_edge(raw_prob / 100.0, odds,
                                   discount, kind="dc")
     if family == "asian_handicap":
@@ -837,10 +851,117 @@ def recorded_calibrated_edge(verdict, family):
     return calibrated_edge(conf, imp)
 
 
+# ── domestic-cup detector (weekly review item 4, 6 Dec 2026) ─────
+# Six of the week's worst misses are domestic cups: favourites rest
+# players, so "the favourite will score" is far less certain than
+# league form implies. The detector is a small explicit keyword list
+# over the normalised league name — not a heuristic. The seven named
+# competitions are the review §8(a) evidence; the generic words cover
+# other domestic cups named the same way (FA Cup, Turkiye Kupasi,
+# League Cup, Coupe de France, EFL Trophy). International
+# competitions whose names contain "cup" do NOT match — see
+# INTERNATIONAL_CUP_MARKERS below (fix round, 6 Dec 2026, review M5).
+
+DOMESTIC_CUP_KEYWORDS = (
+    # Review §8(a) evidence, verbatim:
+    "coppa italia", "copa del rey", "knvb beker", "czech cup",
+    "dbu pokalen", "beker van belgie", "dfb pokal",
+    # Generic domestic-cup naming:
+    "fa cup", "league cup", "cup", "copa", "coppa", "pokal", "beker",
+    "kupa", "cupa", "taça", "taca", "coupe", "trophy", "trophée",
+)
+
+# Fix round (6 Dec 2026, review M5): international competitions
+# whose names contain "cup" are NOT domestic cups — they must not
+# take the -5 (CAF Confederations Cup, CONCACAF Caribbean Cup, FIFA
+# World Cup Women Qualification, U21 Premier League International
+# Cup all matched the keyword list before this exclusion).
+# Decision 5 (6 Dec 2026, review N2): the denylist was incomplete
+# for future competitions — Copa Libertadores, Copa América, AFC Cup
+# and UEFA Super Cup all false-positived as domestic cups, so they
+# are named here, plus a confederation catch-all (any competition
+# run by a continental body is international, never domestic).
+INTERNATIONAL_CUP_MARKERS = (
+    "caf confederations", "concacaf", "fifa", "world cup",
+    "international cup",
+    # Named international cups (Decision 5):
+    "libertadores", "sudamericana",
+    "copa américa", "copa america",
+    "afc cup", "uefa super cup",
+    # Catch-all: continental confederation competitions.
+    "conmebol", "uefa", "caf", "afc", "ofc",
+)
+
+CUP_BANKER_MAX_ODDS = 1.30  # item 4 bites only on banker picks < 1.30.
+
+_TEAM_TOTAL_MARKETS = (
+    "home o/u", "away o/u", "home team total", "away team total",
+    "team total",
+)
+
+
+def _norm_text(value):
+    return str(value or "").strip().lower()
+
+
+def is_domestic_cup(league_name):
+    """True when the league name is a domestic-cup competition.
+
+    The verdict carries the league name (verdict["league"]); the
+    batch drivers pass it through is_cup_banker_pick() at the
+    confidence call site. Case-insensitive substring match on the
+    keyword list above, EXCEPT leagues carrying an international
+    marker (INTERNATIONAL_CUP_MARKERS) — a World Cup qualifier or a
+    CAF/CONCACAF cup is not a domestic cup, even though its name
+    contains "cup"."""
+    league = _norm_text(league_name)
+    if not league:
+        return False
+    if any(marker in league for marker in INTERNATIONAL_CUP_MARKERS):
+        return False
+    return any(kw in league for kw in DOMESTIC_CUP_KEYWORDS)
+
+
+def _is_team_total_market(market):
+    """Team-total goals market (Home/Away O/U, Team Total), excluding
+    corners team totals ("Home Team Total Corners" is corners, not a
+    goals team total — the corners check comes first, mirroring
+    goat_merge._infer_family)."""
+    m = _norm_text(market)
+    if not m or "corner" in m:
+        return False
+    return any(t in m for t in _TEAM_TOTAL_MARKETS)
+
+
+def _is_double_chance_market(market):
+    # Fix round (6 Dec 2026, review M5): endswith, not substring —
+    # "Double Chance & Total" is a result-and-totals combo priced as
+    # a joint probability, not a DC banker, so it must not take the
+    # cup discount.
+    return _norm_text(market).endswith("double chance")
+
+
+def is_cup_banker_pick(league_name, market, odds):
+    """True when the pick takes the item-4 cup discount: a team-total
+    or double-chance banker pick (odds < 1.30) in a domestic-cup
+    fixture. The caller passes the result as cup=... to
+    confidence_from_raw — the discount itself lives only there."""
+    try:
+        o = float(odds)
+    except (TypeError, ValueError):
+        return False
+    if o >= CUP_BANKER_MAX_ODDS:
+        return False
+    if not is_domestic_cup(league_name):
+        return False
+    return (_is_team_total_market(market)
+            or _is_double_chance_market(market))
+
+
 # ── confidence: the discount is applied here, and only here ──────────
 
 def confidence_from_raw(raw_pct, implied_pct, corner=False,
-                        extra_discount_pts=0.0, thin=False):
+                        extra_discount_pts=0.0, thin=False, cup=False):
     """Band-discounted confidence (points) from a raw probability:
     raw - band_gap(implied) - (4 if corner) - (5 if thin) - extras.
     This is the ONE place the band gap, the corner -4 and the thin-data
@@ -848,7 +969,10 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
     used to be applied in some batch drivers and not others (the Dec 2
     board has 26 thin picks with it and 49 without), so every engine
     path must call this function with thin=... and never subtract 5
-    inline. The 80 cap (weekly review item 5) applies last: stated
+    inline. cup: True for a team-total / double-chance banker pick (odds
+    < 1.30) in a domestic-cup fixture — the caller computes it with
+    is_cup_banker_pick(league, market, odds) and passes it here.
+    The 80 cap (weekly review item 5) applies last: stated
     confidence never exceeds 80 until the fitted model lands.
     calibrated_edge() takes this output and subtracts nothing
     further; value_gate_passes() never takes it as an argument — the
@@ -858,6 +982,7 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
     conf = (float(raw_pct) - band_gap(implied_pct)
             - (CORNER_DISCOUNT if corner else 0.0)
             - (THIN_DISCOUNT if thin else 0.0)
+            - (CUP_DISCOUNT if cup else 0.0)
             - float(extra_discount_pts))
     return min(conf, CONFIDENCE_CAP)
 
