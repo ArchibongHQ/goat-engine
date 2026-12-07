@@ -46,15 +46,35 @@ Cache rule: raw/gismo/match_statistics_{id}.json and
 raw/gismo/timeline_{id}.json are cached forever (played matches never
 change); ids already cached are skipped. Pacing 0.15s on new calls.
 
+PARALLEL FETCH (fix 2026-12-06, staging): the four fetch loops below run on
+a ThreadPoolExecutor (WORKERS=4, I/O-bound so threads are fine) via
+executor.map, which preserves submission order — the result dicts keep the
+sorted insertion order the sequential loops produced. Thread-safety: one
+requests.Session + one pacing clock per worker (thread-local); per-task
+counter dicts merged into the global counters at collect time; note() is
+lock-guarded; the livescore run-level `blocked` flag is per-task and OR-ed
+at the end. Pacing choice (a): per-worker _last — aggregate rate is
+workers/0.15 s in theory; the replay measures the real aggregate rate and
+any 429/503 throttling. Throttle abort (fix 2026-12-06, review FINDING 1):
+>5% failed in the CURRENT attempt with any 429/503 seen in that attempt
+-> stop, halve workers, back off 30 s, retry the remainder PLUS the ids
+that failed in the attempt (re-queued, not left as None); a second
+trigger aborts the run (SystemExit 3) instead of marking thousands of
+ids failed. Counters reconcile so each id contributes exactly one final
+outcome (fetched + cache_hit + failed == needed).
+WORK may be overridden with the GOAT_RUN_DIR env var (staging replays);
+default is the 6 Dec run folder.
+
 Outputs: enrichment_v2.json, coverage_v2.json, raw/sportlist_20261202.json
 Run: python3 enrich_v2.py
 """
-import json, os, re, time, unicodedata
+import json, os, re, time, unicodedata, threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
 import requests
 
-WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
+WORK = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
 RAW = os.path.join(WORK, "raw")
 GISMO_DIR = os.path.join(RAW, "gismo")
 LIVESCORE_DIR = os.path.join(RAW, "livescore")  # FIX2: livescore SSR HTML cache
@@ -66,7 +86,57 @@ RUN_TS = TS()
 
 session = requests.Session()
 session.headers.update(UA)
-_last = [0.0]
+# PARALLEL (fix 2026-12-06): thread-local worker state. The module-level
+# `session` is kept so existing tests can still stub it; a worker uses it
+# only when it is NOT a real requests.Session (i.e. a test fake). Real runs
+# get one Session per worker thread (own connection pool, default 10 —
+# fine at 4 workers) and one pacing clock per worker (choice (a)).
+_tls = threading.local()
+
+
+def _tls_session():
+    s = getattr(_tls, "session", None)
+    if s is None:
+        if not isinstance(session, requests.Session):
+            s = session  # test fake: shared, as the tests expect
+        else:
+            s = requests.Session()
+            s.headers.update(UA)
+        _tls.session = s
+    return s
+
+
+def _pace():
+    """Per-worker 0.15 s pacing on new calls."""
+    last = getattr(_tls, "last", 0.0)
+    dt = time.time() - last
+    if dt < PACE:
+        time.sleep(PACE - dt)
+    _tls.last = time.time()
+
+
+_throttle_lock = threading.Lock()
+throttle = {"gismo_429_503": 0, "livescore_429_403_5xx": 0, "retry_after": []}
+
+
+def _note_throttle(kind, retry_after=None):
+    # Lock-guarded: called from worker threads (fetch_json /
+    # fetch_livescore_html), so the counter update must be atomic — the
+    # lock is what makes it thread-safe (review §5).
+    with _throttle_lock:
+        throttle[kind] += 1
+        if retry_after is not None and len(throttle["retry_after"]) < 50:
+            throttle["retry_after"].append(str(retry_after))
+
+
+def _throttle_count(kind):
+    """Lock-guarded read of the throttle counter (fix 2026-12-06 FINDING 1:
+    the abort test in _parallel_collect runs on the main thread while
+    workers mutate the counter, so it must read under the same lock)."""
+    with _throttle_lock:
+        return throttle[kind]
+
+
 stats_calls = {"fetched": 0, "cache_hit": 0, "failed": 0, "exception_doc": 0}
 timeline_calls = {"fetched": 0, "cache_hit": 0, "failed": 0, "exception_doc": 0}
 # FIX2: lastxextended (1 call/team: league form + corner rates) and livescore
@@ -75,24 +145,141 @@ livescore_calls = {"fetched": 0, "cache_hit": 0, "failed": 0,
                    "blocked": False}  # FIX-FIRST-2 (RT6): True when a 429/403 survives all retries
 failures = []
 failure_notes = []
+_note_lock = threading.Lock()
+
 
 def note(msg):
-    failure_notes.append(msg)
-    if len(failure_notes) > 300:
-        failure_notes.pop(0)
+    with _note_lock:
+        failure_notes.append(msg)
+        if len(failure_notes) > 300:
+            failure_notes.pop(0)
+
+
+WORKERS = 4  # PARALLEL: fixed at 4 for the first replay; raise only on headroom
+
+
+def _parallel_collect(label, items, one, counters, throttle_key, total):
+    """Run `one(item)` -> (key, value, per-task counters) over `items` on a
+    ThreadPoolExecutor and merge the per-task counters into `counters`.
+    executor.map preserves submission order, so callers that pass sorted
+    items get the same dict insertion order as the sequential loops.
+    Throttle abort (fix 2026-12-06, review FINDING 1): the abort test uses
+    the CURRENT attempt's failure ratio only (failed/collected in this
+    attempt) and the throttle responses seen in this attempt — never
+    cumulative counters, which made a clean retry re-trigger the abort
+    (a first trigger above 10% could never recover by dilution). On a
+    trigger: stop, halve workers, back off 30 s, and retry the
+    un-attempted ids PLUS the ids that failed in this attempt (failed ids
+    are re-queued, not left as None in `out`); a second trigger aborts
+    the run (SystemExit 3) rather than letting a throttle storm mark
+    thousands of ids failed. A short attempt (<100 items) is judged at
+    its end, since it never reaches the every-100 check. Counter
+    reconciliation: an id that failed in an earlier attempt was already
+    counted once as failed; if it fails again it is not counted twice,
+    and if it now succeeds the earlier failure count is undone — so each
+    id contributes exactly one final outcome and
+    `fetched + cache_hit + failed == needed` still holds after a
+    throttle retry."""
+    out = {}
+    remaining = list(items)
+    workers = WORKERS
+    attempt = 0
+    prev_failed_keys = set()
+    while remaining:
+        attempt += 1
+        attempt_collected = 0
+        attempt_failed = 0
+        attempt_failed_keys = set()
+        item_by_key = {_item_key(it): it for it in remaining}
+        attempt_throttle_start = _throttle_count(throttle_key)
+        ex = ThreadPoolExecutor(max_workers=workers)
+        aborted = False
+        try:
+            for key, value, c in ex.map(one, remaining):
+                out[key] = value
+                attempt_collected += 1
+                was_failed = key in prev_failed_keys
+                for k, v in c.items():
+                    if k == "blocked":
+                        if v:
+                            counters["blocked"] = True
+                    else:
+                        counters[k] = counters.get(k, 0) + v
+                if was_failed:
+                    # Re-queued id: already counted once as failed in an
+                    # earlier attempt. Failing again must not count twice;
+                    # succeeding undoes the earlier failure count.
+                    if c.get("failed", 0) > 0:
+                        counters["failed"] = counters.get("failed", 0) - c["failed"]
+                        attempt_failed_keys.add(key)
+                    else:
+                        counters["failed"] = counters.get("failed", 0) - 1
+                        prev_failed_keys.discard(key)
+                elif c.get("failed", 0) > 0:
+                    attempt_failed_keys.add(key)
+                if c.get("failed", 0) > 0:
+                    attempt_failed += 1
+                if attempt_collected % 100 == 0:
+                    print(f"  {label} {len(out)}/{total} fetched={counters['fetched']} "
+                          f"cache={counters['cache_hit']} failed={counters['failed']}", flush=True)
+                    if (attempt_failed > 0
+                            and attempt_failed / attempt_collected > 0.05
+                            and _throttle_count(throttle_key) - attempt_throttle_start > 0):
+                        aborted = True
+                        break
+        finally:
+            ex.shutdown(wait=True, cancel_futures=aborted)
+        if not aborted:
+            # End-of-attempt evaluation: a short attempt (<100 items) never
+            # reaches the every-100 check, and a ratio that only crosses 5%
+            # in the final partial hundred must still trigger the same
+            # halve/backoff/retry (or abort on the second attempt).
+            if (attempt_collected > 0 and attempt_failed > 0
+                    and attempt_failed / attempt_collected > 0.05
+                    and _throttle_count(throttle_key) - attempt_throttle_start > 0):
+                aborted = True
+        if not aborted:
+            break
+        prev_failed_keys |= attempt_failed_keys
+        unattempted = [it for it in remaining if _item_key(it) not in out]
+        failed_to_retry = [item_by_key[k] for k in sorted(attempt_failed_keys)
+                           if k in item_by_key]
+        remaining = unattempted + failed_to_retry
+        attempt_throttle = _throttle_count(throttle_key) - attempt_throttle_start
+        if attempt >= 2 or not remaining:
+            print(f"  THROTTLE-ABORT {label}: attempt {attempt}: "
+                  f"{attempt_failed}/{attempt_collected} failed with "
+                  f"{attempt_throttle} throttle responses; refusing to poison "
+                  f"{len(remaining)} remaining ids", flush=True)
+            raise SystemExit(3)
+        workers = max(1, workers // 2)
+        print(f"  THROTTLE {label}: attempt {attempt}: {attempt_failed}/"
+              f"{attempt_collected} failed with {attempt_throttle} throttle "
+              f"responses; halving workers to {workers}, backing off 30 s, "
+              f"retrying {len(remaining)} ({len(failed_to_retry)} failed ids "
+              f"re-queued)", flush=True)
+        time.sleep(30)
+    return out
+
+
+def _item_key(item):
+    """Key of a collect item for the remainder computation: a bare id, or
+    the eventId of a (eventId, mid) livescore item."""
+    return item[0] if isinstance(item, tuple) else item
 
 def fetch_json(url, timeout=25):
-    """GET with 0.15s pacing, one retry on 429/503. Returns parsed JSON or None."""
+    """GET with 0.15s pacing, one retry on 429/503. Returns parsed JSON or None.
+    PARALLEL: pacing and session are per-worker (thread-local); 429/503
+    responses are counted in `throttle` for the abort rule."""
     for attempt in (1, 2):
-        dt = time.time() - _last[0]
-        if dt < PACE:
-            time.sleep(PACE - dt)
-        _last[0] = time.time()
+        _pace()
         try:
-            r = session.get(url, timeout=timeout)
+            r = _tls_session().get(url, timeout=timeout)
         except Exception as e:
             note(f"fetch {url[:110]} -> {type(e).__name__}: {e}")
             return None
+        if r.status_code in (429, 503):
+            _note_throttle("gismo_429_503", r.headers.get("Retry-After"))
         if r.status_code in (429, 503) and attempt == 1:
             try:
                 w = min(float(r.headers.get("Retry-After") or 1.5), 5.0)
@@ -835,30 +1022,42 @@ def gismo_cached(kind, mid, counters):
     return doc if isinstance(doc, dict) else None
 
 print("Fetching match_statistics ...", flush=True)
-stats_by_id = {}
-for i, mid in enumerate(sorted(need_stats)):
+_valid_stats = []
+for mid in sorted(need_stats):
     if not isinstance(mid, int) or mid <= 0:
         stats_calls["failed"] += 1
         note(f"match_statistics/{mid}: invalid match id, skipped")
         continue
-    stats_by_id[mid] = gismo_cached("match_statistics", mid, stats_calls)
-    if (i + 1) % 100 == 0:
-        print(f"  stats {i+1}/{len(need_stats)} fetched={stats_calls['fetched']} "
-              f"cache={stats_calls['cache_hit']} failed={stats_calls['failed']}", flush=True)
+    _valid_stats.append(mid)
+
+
+def _one_stats(mid):
+    c = {"fetched": 0, "cache_hit": 0, "failed": 0, "exception_doc": 0}
+    return (mid, gismo_cached("match_statistics", mid, c), c)
+
+
+stats_by_id = _parallel_collect("stats", _valid_stats, _one_stats, stats_calls,
+                                "gismo_429_503", len(need_stats))
 print(f"  match_statistics done: fetched={stats_calls['fetched']} cache_hit={stats_calls['cache_hit']} "
       f"failed={stats_calls['failed']} exception_docs={stats_calls['exception_doc']}", flush=True)
 
 print("Fetching timelines ...", flush=True)
-timeline_by_id = {}
-for i, mid in enumerate(sorted(need_timeline)):
+_valid_timeline = []
+for mid in sorted(need_timeline):
     if not isinstance(mid, int) or mid <= 0:
         timeline_calls["failed"] += 1
         note(f"timeline/{mid}: invalid match id, skipped")
         continue
-    timeline_by_id[mid] = gismo_cached("timeline", mid, timeline_calls)
-    if (i + 1) % 100 == 0:
-        print(f"  timelines {i+1}/{len(need_timeline)} fetched={timeline_calls['fetched']} "
-              f"cache={timeline_calls['cache_hit']} failed={timeline_calls['failed']}", flush=True)
+    _valid_timeline.append(mid)
+
+
+def _one_timeline(mid):
+    c = {"fetched": 0, "cache_hit": 0, "failed": 0, "exception_doc": 0}
+    return (mid, gismo_cached("timeline", mid, c), c)
+
+
+timeline_by_id = _parallel_collect("timelines", _valid_timeline, _one_timeline,
+                                   timeline_calls, "gismo_429_503", len(need_timeline))
 print(f"  timelines done: fetched={timeline_calls['fetched']} cache_hit={timeline_calls['cache_hit']} "
       f"failed={timeline_calls['failed']} exception_docs={timeline_calls['exception_doc']}", flush=True)
 
@@ -871,11 +1070,15 @@ for ev in target:
     for uid in (ids.get("home_uid"), ids.get("away_uid")):
         if isinstance(uid, int):
             _need_uids.add(uid)
-for i, uid in enumerate(sorted(_need_uids)):
-    lastx_by_uid[uid] = gismo_cached("lastxextended", uid, lastx_calls)
-    if (i + 1) % 100 == 0:
-        print(f"  lastxextended {i+1}/{len(_need_uids)} fetched={lastx_calls['fetched']} "
-              f"cache={lastx_calls['cache_hit']} failed={lastx_calls['failed']}", flush=True)
+
+
+def _one_lastx(uid):
+    c = {"fetched": 0, "cache_hit": 0, "failed": 0, "exception_doc": 0}
+    return (uid, gismo_cached("lastxextended", uid, c), c)
+
+
+lastx_by_uid = _parallel_collect("lastxextended", sorted(_need_uids), _one_lastx,
+                                lastx_calls, "gismo_429_503", len(_need_uids))
 print(f"  lastxextended done: fetched={lastx_calls['fetched']} cache_hit={lastx_calls['cache_hit']} "
       f"failed={lastx_calls['failed']} exception_docs={lastx_calls['exception_doc']}", flush=True)
 
@@ -884,7 +1087,10 @@ print(f"  lastxextended done: fetched={lastx_calls['fetched']} cache_hit={lastx_
 LIVESCORE_URL = "https://livescore.sportybet.com/en/match/{}"
 
 
-def fetch_livescore_html(mid):
+def fetch_livescore_html(mid, counters=None):
+    # PARALLEL: `counters` is the worker's per-task dict; when None the
+    # module-global livescore_calls is used (sequential callers / tests).
+    calls = counters if counters is not None else livescore_calls
     """Fetch one livescore match page (SSR HTML), cached forever under
     raw/livescore/match_{mid}.html. Stub-able: tests replace the module-level
     `session` with a fake and call this directly. Returns text or None.
@@ -893,21 +1099,18 @@ def fetch_livescore_html(mid):
     try:
         mid = int(mid)
     except (TypeError, ValueError):
-        livescore_calls["failed"] += 1
+        calls["failed"] += 1
         note(f"livescore/{mid}: invalid match id, skipped")
         return None
     path = os.path.join(LIVESCORE_DIR, f"match_{mid}.html")
     try:
         if os.path.exists(path) and os.path.getsize(path) > 0:
             with open(path, encoding="utf-8") as f:
-                livescore_calls["cache_hit"] += 1
+                calls["cache_hit"] += 1
                 return f.read()
     except OSError as e:
         note(f"livescore/{mid}: cache read failed: {e}")
-    dt = time.time() - _last[0]
-    if dt < PACE:
-        time.sleep(PACE - dt)
-    _last[0] = time.time()
+    _pace()  # PARALLEL: per-worker pacing clock
     # FIX-FIRST-2 (red-team RT6): retry transient failures. One
     # bare session.get per fixture meant a 429/403 mid-run
     # permanently lost livescore for every remaining fixture.
@@ -919,10 +1122,10 @@ def fetch_livescore_html(mid):
     _resp = None
     for _attempt in range(3):
         try:
-            _resp = session.get(LIVESCORE_URL.format(mid), timeout=25)
+            _resp = _tls_session().get(LIVESCORE_URL.format(mid), timeout=25)
         except Exception as e:
             if _attempt == 2:
-                livescore_calls["failed"] += 1
+                calls["failed"] += 1
                 note(f"livescore/{mid}: {type(e).__name__}: {e}")
                 return None
             time.sleep((5, 15, 45)[_attempt])
@@ -930,6 +1133,8 @@ def fetch_livescore_html(mid):
         if _resp.status_code == 200:
             break
         if _resp.status_code in (429, 403) or _resp.status_code >= 500:
+            _note_throttle("livescore_429_403_5xx",
+                           _resp.headers.get("Retry-After") if hasattr(_resp, "headers") else None)
             if _attempt == 2:
                 break
             _retry_after = (_resp.headers.get("Retry-After")
@@ -944,18 +1149,18 @@ def fetch_livescore_html(mid):
             continue
         break
     if _resp is None:
-        livescore_calls["failed"] += 1
+        calls["failed"] += 1
         note(f"livescore/{mid}: no response")
         return None
     if _resp.status_code != 200:
-        livescore_calls["failed"] += 1
+        calls["failed"] += 1
         if _resp.status_code in (429, 403):
-            livescore_calls["blocked"] = True
+            calls["blocked"] = True
         note(f"livescore/{mid}: HTTP {_resp.status_code}")
         return None
     text = _resp.text or ""
     if not text:
-        livescore_calls["failed"] += 1
+        calls["failed"] += 1
         note(f"livescore/{mid}: empty response")
         return None
     # FIX-FIRST (review F13): validate before caching — a 200 carrying a
@@ -968,7 +1173,7 @@ def fetch_livescore_html(mid):
     if (str(mid) not in text or len(text) < 5000
             or "attention required" in _low or "cf-turnstile" in _low
             or "challenge-platform" in _low):
-        livescore_calls["failed"] += 1
+        calls["failed"] += 1
         note(f"livescore/{mid}: unexpected page content (not a match "
              f"page), not cached")
         return None
@@ -978,7 +1183,7 @@ def fetch_livescore_html(mid):
             f.write(text)
     except OSError as e:
         note(f"livescore/{mid}: cache write failed: {e}")
-    livescore_calls["fetched"] += 1
+    calls["fetched"] += 1
     return text
 # FIX2-LIVESCORE-FETCH-END
 
@@ -992,17 +1197,25 @@ def _match_no(ev):
 
 
 print("Fetching livescore match pages ...", flush=True)
-livescore_html_by_event = {}
-for i, ev in enumerate(events):
+_valid_ls = []
+for ev in events:
     mid = _match_no(ev)
     if mid is None:
         livescore_calls["failed"] += 1
         note(f"livescore/{ev.get('eventId')}: no numeric match id")
         continue
-    livescore_html_by_event[ev["eventId"]] = fetch_livescore_html(mid)
-    if (i + 1) % 100 == 0:
-        print(f"  livescore {i+1}/{len(events)} fetched={livescore_calls['fetched']} "
-              f"cache={livescore_calls['cache_hit']} failed={livescore_calls['failed']}", flush=True)
+    _valid_ls.append((ev["eventId"], mid))
+
+
+def _one_livescore(item):
+    event_id, mid = item
+    c = {"fetched": 0, "cache_hit": 0, "failed": 0, "blocked": False}
+    return (event_id, fetch_livescore_html(mid, c), c)
+
+
+livescore_html_by_event = _parallel_collect("livescore", _valid_ls, _one_livescore,
+                                            livescore_calls, "livescore_429_403_5xx",
+                                            len(events))
 print(f"  livescore done: fetched={livescore_calls['fetched']} cache_hit={livescore_calls['cache_hit']} "
       f"failed={livescore_calls['failed']}", flush=True)
 
@@ -2573,6 +2786,7 @@ coverage = {
 atomic_write(os.path.join(WORK, "coverage_v2.json"), coverage)
 print(json.dumps({"match_statistics_calls": stats_calls, "timeline_calls": timeline_calls,
                   "lastxextended_calls": lastx_calls, "livescore_calls": livescore_calls,
+                  "throttle": throttle, "parallel_workers": WORKERS,
                   "target": NT, "parsed_stats": len(parsed_stats),
                   "parsed_timelines": len(parsed_timeline)}, indent=1), flush=True)
 print("DONE enrich_v2", flush=True)
