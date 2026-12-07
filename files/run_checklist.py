@@ -49,8 +49,15 @@ Fail-closed design (every hole the 1 Dec review found, closed):
   - slip-build checks the category names against the approved 10 (with the
     known 1 Dec re-run names allowlisted), FAILs on banned category names,
     verifies the legs are ranked by combined score (corrected_score when the
-    slip was ranked by it), and combines the cap/dup evidence with the R19
-    evidence instead of overwriting it (B19, C16).
+    slip was ranked by it) — except the Tier 1 "3 odds" slip, whose legs
+    are ranked by c_hat, the band-discounted calibrated P(Over 1.5), per
+    the Peter-approved Tier 1 spec (slip-ranking ruling, 7 Dec 2026: the
+    builder accumulates in c_hat order and a Tier 1 leg's combined_score
+    is borrowed from the verdict's totals family, not the Over 1.5 line;
+    the delivered leg carries c_hat as its confidence field — the
+    builder defines Tier 1 confidence as c_hat and the report
+    projection carries confidence, not c_hat) — and combines the cap/dup
+    evidence with the R19 evidence instead of overwriting it (B19, C16).
   - A booking file without a 'slips' dict fails every book item (the flat
     booking_v5.json shape passed vacuously before) (C2). book-verify FAILs
     when a slip has an error, no code, or no totalOdds; when the ticket
@@ -873,22 +880,45 @@ def main():
         unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in RERUN_CATEGORIES]
         if unknown:
             fail_problems.append(f"category names not in the approved 10: {unknown}")
+        rank_keys = {}
         for n, legs in slip_legs.items():
             key = None
+            key_label = None
             if legs and all(isinstance(x, dict) for x in legs):
-                if all(x.get("corrected_score") is not None for x in legs):
+                if (slip_canonical(n) == "three_odds"
+                        and all(x.get("sourced_from") == "tier1_calibrated_pool"
+                                for x in legs)
+                        and all(x.get("confidence") is not None for x in legs)):
+                    # Tier 1 (3 odds) ranks by c_hat, not combined_score
+                    # (slip-ranking ruling, 7 Dec 2026): the builder
+                    # accumulates the calibrated pool in c_hat order, and
+                    # a Tier 1 leg's combined_score is borrowed from the
+                    # verdict's totals family, not the Over 1.5 line —
+                    # ranking the slip by it ranks by another market's
+                    # score. The delivered leg carries c_hat as its
+                    # confidence field (slip_builder._tier1_synthetic_leg
+                    # defines Tier 1 confidence as c_hat; the report
+                    # projection carries confidence, not c_hat), so the
+                    # check reads confidence here and reports it as
+                    # c_hat. Legs that are not Tier 1 synthetic legs
+                    # fall through to the combined-score check below, so
+                    # pre-calibrated re-run boards keep their verdict.
+                    key = "confidence"
+                    key_label = "c_hat (confidence)"
+                elif all(x.get("corrected_score") is not None for x in legs):
                     key = "corrected_score"
                 elif all(x.get("combined_score") is not None for x in legs):
                     key = "combined_score"
+            rank_keys[n] = key_label or key
             if key:
                 scores = [x[key] for x in legs]
                 if all(isinstance(s, (int, float)) and not isinstance(s, bool) for s in scores):
                     if scores != sorted(scores, reverse=True):
-                        fail_problems.append(f"slip {n} is not ranked by {key} descending")
+                        fail_problems.append(f"slip {n} is not ranked by {key_label or key} descending")
                 else:
                     # Finding 2, same class as the an-previews sort: a
                     # non-numeric score must not crash the ranking check.
-                    warn_problems.append(f"slip {n}: non-numeric {key} values, ranking cannot be verified")
+                    warn_problems.append(f"slip {n}: non-numeric {key_label or key} values, ranking cannot be verified")
             elif legs and all(isinstance(x, dict) for x in legs):
                 warn_problems.append(f"slip {n}: cannot verify ranking (legs lack {key or 'combined_score'})")
         st19, ev19 = val_status("R19")
@@ -902,9 +932,12 @@ def main():
         elif warn_problems:
             set_("slip-build", "WARN", "; ".join(warn_problems))
         else:
+            rank_note = "ranked by combined score"
+            if "c_hat (confidence)" in rank_keys.values():
+                rank_note = "ranked by combined score (3 odds by c_hat)"
             set_("slip-build", "PASS",
                  f"{len(slip_legs)} slip(s), max {max(len(l) for l in slip_legs.values())} legs, "
-                 f"one leg per match, ranked by combined score; categories match the approved list")
+                 f"one leg per match, {rank_note}; categories match the approved list")
     else:
         set_("slip-build", "N/A", "no slips file in this run folder")
 
