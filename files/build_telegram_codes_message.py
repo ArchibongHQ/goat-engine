@@ -44,8 +44,9 @@ from zoneinfo import ZoneInfo
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
 
-# The 11 approved slips (2 Dec 2026, Peter-approved, plus xg_10
-# Peter-ordered 5 Dec 2026; slips_config.json v2.1 global.board_order), in board order. Display names are exactly
+# The 12 approved slips (2 Dec 2026, Peter-approved, plus xg_10
+# Peter-ordered 5 Dec 2026 and Asian Handicaps A4 5 Dec 2026;
+# slips_config.json v2.2 global.board_order), in board order. Display names are exactly
 # the keys of codes.json and the "name" of each slip in slips.json.
 # This list is the CANONICAL board order and the fallback for names a
 # run folder does not have — it is no longer the driver of which slips
@@ -67,13 +68,17 @@ CATEGORY_ORDER = [
     "Halves 10",
     "Corners 10",
     "xG 10",
+    "Asian Handicaps",
     "Overnight",
 ]
 
 # booking_<date>.json keys slips by word-form name, not by the display
 # name: "3 odds" -> "three_odds", "100 odds" -> "hundred_odds",
 # "1000 odds" -> "thousand_odds", "20,000 odds" ->
-# "twenty_thousand_odds". _norm_key() cannot derive those (it would
+# "twenty_thousand_odds" (A1 renamed this "best legs combined" 5 Dec 2026;
+# Peter's 5 Dec slip-structure model restores "20,000 odds" — the slip
+# accumulates to 20,000, so the name is accurate again; the slip key is
+# unchanged). _norm_key() cannot derive those (it would
 # give "3_odds" / "100_odds" / "1000_odds" / "20_000_odds"), so the
 # map is explicit. Unknown names still fall back to _norm_key().
 BOOKING_KEYS = {
@@ -87,6 +92,7 @@ BOOKING_KEYS = {
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
     "xG 10": "xg_10",
+    "Asian Handicaps": "asian_handicaps",
     "Overnight": "overnight",
 }
 

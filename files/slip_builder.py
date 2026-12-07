@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Config-driven slip construction for the GOAT Neural Engine (NE14).
 
-Builds the APPROVED 11-slip structure — the 10 slips (Peter, 2 Dec 2026
+Builds the APPROVED 12-slip structure — the 10 slips (Peter, 2 Dec 2026
 ~08:47 WAT, "Yes, build it as defined"), which replace plan section 14's
 22 categories, plus the 11th slip, xg_10 (Peter-ordered 5 Dec 2026
 ~23:58 WAT, issue #12: the top 10 legs by combined score among legs
-whose fixture carries xG data). All slip-construction parameters live in
+whose fixture carries xG data), plus the 12th slip, asian_handicaps
+(A4, 5 Dec 2026: Asian Handicap legs only, up to 40). Lottery top-40
+overall and the 20,000-odds accumulate follow Peter's 5 Dec 2026
+slip-structure model (issues #7, #8); A2 (max 25 for the "10" slips),
+S-2 (lottery builds second) and S-3 (skip below the band floor) come
+from the 5 Dec 2026 value audit. S-1 edge ranking is NOT adopted: the
+7 Dec 2026 decisions ruling keeps combined_score for every non-Tier-1
+slip. All slip-construction parameters live in
 slips_config.json — tiers, caps, bands, the Tier 4 quota rule, family
 definitions, eligibility thresholds, pools, build order and board order.
 This module contains NO category lists, market lists, time windows, leg
@@ -59,8 +66,8 @@ Tier 1 + Tier 2 + Tier 5. Tier 1 builds first so its legs claim nesting
 counts before the other slips, and so Tier 3 (which reads Tier 1's built
 legs) always sees them.
 Board order (config global.board_order): Tier 1, Tier 2, Tier 3, Tier 4,
-Tier 5 (within Tier 5: 20,000 odds, Defensible 10, Match result 10,
-Halves 10, Corners 10, Overnight).
+Tier 5 (within Tier 5: best legs combined, Defensible 10, Match result 10,
+Halves 10, Corners 10, Asian Handicaps, Overnight).
 
 D8 slip honesty (3 Dec 2026): every built slip carries an "honesty"
 diagnostics dict (see slip_honesty.py) — the acca gap (claimed vs
@@ -163,6 +170,7 @@ import json
 import math
 import os
 import re
+from collections import Counter
 from datetime import datetime, timedelta
 
 from goal_verifier_story import picks_agree  # NE25: story agreement on a
@@ -549,7 +557,7 @@ def display_map(cfg):
 
 
 def singles_categories(cfg):
-    # The 11-slip structure has no singles categories (Top 10 singles is
+    # The 12-slip structure has no singles categories (Top 10 singles is
     # a pool inside the 20,000-odds slip, not separate codes). Kept so the
     # booking driver keeps working unchanged.
     return [c["name"] for c in cfg["categories"] if c.get("singles")]
@@ -987,7 +995,7 @@ def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
 
 
 def compute_pools(eligible, cfg):
-    """The four 20,000-odds pools, ranked among eligible legs only.
+    """The four best-legs-combined pools, ranked among eligible legs only.
 
     Early-pass legs are excluded: they belong to the Overnight slip.
     Returns {pool_name: [legs]} in config pools order.
@@ -2282,6 +2290,9 @@ def inventory_present(events):
     return bool(events)
 
 def _build_pool_union(cat, pools, nest_counts=None, nest_cap=5):
+    """Best-legs-combined (pool_union): literally the deduplicated union
+    of the four pools, ranked by the slip's rank_key (S-1: calibrated
+    edge, tie-break combined_score)."""
     legs, seen_keys, seen_events = [], set(), set()
     n_skipped = 0
     for pool_name in cat["build"]["pools"]:
@@ -2299,14 +2310,15 @@ def _build_pool_union(cat, pools, nest_counts=None, nest_cap=5):
             seen_keys.add(key)
             seen_events.add(v["eventId"])
             legs.append(v)
-    legs = _rank_combined(legs)
+    legs = RANKERS[cat["rank_key"]](legs)
     nominal = sum(len(pools.get(p) or [])
                   for p in cat["build"]["pools"])
     shortfall = None
     if len(legs) < nominal:
         shortfall = (f"union {len(legs)} of nominal {nominal} legs — the "
                      f"pools overlap by construction (Top 3 ⊆ Strongest 5 "
-                     f"⊆ Top 10 singles, all ranked by combined score); "
+                     f"⊆ Top 10 singles, all ranked by calibrated edge "
+                     f"under S-1); "
                      f"the slip holds literally the deduplicated union, "
                      f"never padded")
     notes = []
@@ -2316,39 +2328,60 @@ def _build_pool_union(cat, pools, nest_counts=None, nest_cap=5):
 
 
 def _build_first_reach(cat, source_legs, nest_counts=None, nest_cap=5):
-    """Accumulate source legs in combined-score order until the running
-    product first reaches the band floor. Report the actual product
-    honestly even if it overshoots the band ceiling."""
+    """Accumulate source legs in the slip's rank_key order (S-1: the
+    lottery's calibrated-edge order) until the running product first
+    reaches the band floor. A leg that would jump the product over the
+    band ceiling is skipped and the next leg that fits is tried
+    (the Tier 1 fit-try rule, SLIP_STRUCTURE_PROPOSAL §3). S-3
+    (5 Dec 2026): if the product cannot reach the band floor, the slip
+    is SKIPPED — legs are cleared, no code is minted, and the reason
+    is recorded in the shortfall. Report the actual product honestly
+    even if it overshoots the band ceiling (unreachable under fit-try;
+    kept as a defence)."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
     ranked, n_skipped = _apply_nest_cap(
-        _rank_combined(source_legs), nest_counts or {}, nest_cap)
+        RANKERS[cat["rank_key"]](source_legs), nest_counts or {}, nest_cap)
     legs, prod = [], 1.0
+    n_over_ceiling = 0
     for v in ranked:
-        if len(legs) >= cap:
+        if len(legs) >= cap or prod >= floor:
             break
+        nxt = prod * float(v["odds"])
+        if nxt > ceiling:
+            n_over_ceiling += 1
+            continue
         legs.append(v)
-        prod *= float(v["odds"])
-        if prod >= floor:
-            break
+        prod = nxt
     shortfall = None
+    notes = []
+    if n_skipped:
+        notes.append(_nest_cap_note(n_skipped, nest_cap))
+    if n_over_ceiling:
+        notes.append(
+            f"band-ceiling fit-try: {n_over_ceiling} leg(s) skipped "
+            f"because they would push combined odds over {ceiling}; "
+            f"took the next leg(s) that fit instead")
     if not legs:
-        shortfall = "empty: the source slip has no legs"
+        if not source_legs:
+            shortfall = "empty: the source slip has no legs"
+        else:
+            shortfall = (
+                "skipped (S-3): band floor not reached: no source leg "
+                f"fits the band — combined odds 1.00 < {floor}; "
+                "no code minted")
     elif prod < floor:
         if len(legs) >= cap:
             why = f"after {len(legs)} leg(s) (cap {cap})"
         else:
             why = (f"after {len(legs)} leg(s) — the source pool is "
                    f"exhausted (only {len(source_legs)} leg(s) in it)")
-        shortfall = (f"band floor not reached: combined odds "
-                     f"{prod:.2f} < {floor} {why}; books short and "
-                     f"reports it")
+        shortfall = (f"skipped (S-3): band floor not reached: combined "
+                     f"odds {prod:.2f} < {floor} {why}; no code minted")
+        legs = []
     elif prod > ceiling:
         shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
                      f"{ceiling} — reported honestly, not trimmed")
-    notes = []
-    if n_skipped:
-        notes.append(_nest_cap_note(n_skipped, nest_cap))
     return legs, len(source_legs), shortfall, notes
 
 
@@ -2356,13 +2389,19 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
                      nest_cap=5):
     """Tier 3: base (Tier 1 + Tier 2 legs) + rest from the Tier 5 union.
 
-    Rest legs are low-variance, deduplicated by eventId+market against
-    the base, added in combined-score order until the running product
-    first reaches the band floor. Hard cap 25 legs. Nesting cap (3 Dec
-    2026): a base or rest leg whose fixture is already in nest_cap
-    slips is skipped — the base then accumulates further rest legs to
-    reach the floor instead, or books short when the rest pool
-    exhausts."""
+    Rest legs are deduplicated by eventId+market against the base,
+    added in the slip's rank_key order (S-1: calibrated edge) until
+    the running product first reaches the band floor; a rest leg that
+    would jump the product over the band ceiling is skipped and the
+    next leg that fits is tried (the Tier 1 fit-try rule,
+    SLIP_STRUCTURE_PROPOSAL §3). Hard cap 40 legs. S-3 (5 Dec 2026):
+    if the composite cannot reach the band floor, the slip is SKIPPED
+    — legs are cleared, no code is minted, and the reason is recorded
+    in the shortfall. If hundred_odds was skipped, the base is
+    three_odds + Tier 5 pools alone. Nesting cap (3 Dec 2026): a base
+    or rest leg whose fixture is already in nest_cap slips is skipped
+    — the base then accumulates further rest legs to reach the floor
+    instead, or the slip is skipped when the rest pool exhausts."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
     counts = nest_counts or {}
@@ -2384,10 +2423,11 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
             base.append(v)
     prod = combined_odds(base)
     # The Tier 5 union lists the same leg once per Tier 5 slip it is in
-    # (e.g. a top leg is in both the 20,000-odds pool and Defensible 10),
-    # so the rest pool must be deduplicated by eventId+market BEFORE
-    # ranking and accumulating — otherwise the same leg is added several
-    # times and the running product is inflated.
+    # (e.g. a top leg is in both the best-legs-combined pool and
+    # Defensible 10), so the rest pool must be deduplicated by
+    # eventId+market BEFORE ranking and accumulating — otherwise the
+    # same leg is added several times and the running product is
+    # inflated.
     rest_pool, seen_rest = [], set()
     n_skipped_rest = 0
     for v in tier5_legs:
@@ -2407,15 +2447,20 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
         # 65% bar removed). The rest pool takes every Tier 5 leg.
         seen_rest.add(key)
         rest_pool.append(v)
-    rest_pool = _rank_combined(rest_pool)
+    rest_pool = RANKERS[cat["rank_key"]](rest_pool)
     legs = list(base)
+    n_over_ceiling = 0
     for v in rest_pool:
         if len(legs) >= cap or prod >= floor:
             break
+        nxt = prod * float(v["odds"])
+        if nxt > ceiling:
+            n_over_ceiling += 1
+            continue
         legs.append(v)
         seen_keys.add(_dedup_key(v))
         seen_events.add(v["eventId"])
-        prod *= float(v["odds"])
+        prod = nxt
     shortfall = None
     notes = list(excluded_notes)
     if n_skipped_base or n_skipped_rest:
@@ -2423,6 +2468,11 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
             f"nesting cap: {n_skipped_base} base leg(s) and "
             f"{n_skipped_rest} rest leg(s) already in {nest_cap} slip(s) "
             f"skipped; took the next eligible leg(s) instead")
+    if n_over_ceiling:
+        notes.append(
+            f"band-ceiling fit-try: {n_over_ceiling} rest leg(s) skipped "
+            f"because they would push combined odds over {ceiling}; "
+            f"took the next leg(s) that fit instead")
     if not legs:
         shortfall = "empty: no base or rest leg qualified"
     elif prod < floor:
@@ -2432,9 +2482,9 @@ def _build_composite(cat, built, tier5_legs, cfg, nest_counts=None,
             why = (f"after {len(legs)} leg(s) — the Tier 5 rest pool is "
                    f"exhausted (only {len(rest_pool)} rest leg(s) outside "
                    f"the base)")
-        shortfall = (f"band floor not reached: combined odds "
-                     f"{prod:.2f} < {floor} {why}; books short and "
-                     f"reports it")
+        shortfall = (f"skipped (S-3): band floor not reached: combined "
+                     f"odds {prod:.2f} < {floor} {why}; no code minted")
+        legs = []
     elif prod > ceiling:
         shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
                      f"{ceiling} — reported honestly, not trimmed")
@@ -2515,6 +2565,21 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         legs = _one_leg_per_fixture(list(legs))
         assert len({v["eventId"] for v in legs}) == len(legs), (
             f"{name}: a fixture appears twice in one slip")
+        notes = list(notes or [])
+        # S-7 (5 Dec 2026): lottery concentration tripwire — if one
+        # market+outcome exceeds 40% of the ticket's legs, the report
+        # flags it. Flag only, never a cap: no leg is removed and no
+        # ranking changes.
+        if name == "lottery_ticket" and legs:
+            top_market, top_n = Counter(
+                ((v.get("market") or "", v.get("outcome") or "")
+                 for v in legs)).most_common(1)[0]
+            if top_n / len(legs) > 0.40:
+                notes.append(
+                    "S-7 tripwire: %s %s is %d of %d legs (%.0f%%) — "
+                    "flag only, never a cap"
+                    % (top_market[0], top_market[1], top_n, len(legs),
+                       100.0 * top_n / len(legs)))
         combined = combined_odds(legs) if legs else None
         # D8: honesty diagnostics are report-only and attached here so
         # every slip carries them whatever its build kind was.
@@ -2537,7 +2602,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             "category": cats[name],
             "combined_odds": combined,
             "shortfall": shortfall,
-            "notes": list(notes or []),
+            "notes": notes,
             "honesty": honesty,
             "joint_rates": joint_rates,
         }

@@ -52,6 +52,18 @@ Rules (approved plan):
   (10/20/40/80s ladder, max 5 attempts) before returning it, so a
   transient rate-limit is absorbed at the transport layer and only a
   sustained one reaches bind_live's 120s loop.
+- Pre-E3 value/whitelist re-check (5 Dec 2026 value fix, FIX_PLAN §5):
+  immediately before the E3 post for each slip, every leg is re-checked
+  against the approved calibrated-edge floor (D-a A2, >= -5) and the
+  market-level whitelist (D-b B2), using the journaled verdicts
+  (see pre_e3_recheck()). A leg that fails is dropped from the booking
+  with the reason recorded in the journal; a slip left with zero legs
+  is NOT posted. This is defence in depth — the slip builder should
+  already have excluded it — not a second decision point. The re-check
+  runs BEFORE the post, so it adds no new POST calls.
+- slips.json leg shape (defect 2, 4 Dec 2026): every slip carries full
+  leg objects; a slips.json that still carries a bare eventId string
+  leg is refused by verify_against_slips() before any E3 call.
  - The early-pass slip is already booked at 22:00 — never re-booked.
 Outputs: booking_2026-12-04.json (per-leg record, MERGED with the
 existing early-pass Overnight entry) and codes.json (display-name ->
@@ -232,6 +244,17 @@ def verify_against_slips(cats, slips_doc, display, never_rebook):
     """
     lines, ok = [], True
     by_name = {s["name"]: s for s in slips_doc.get("slips") or []}
+    # Defect-2 leg shape (5 Dec 2026 value fix): every slips.json leg
+    # must be a full leg object. A bare eventId string is a stripped
+    # file — refuse to book from it before any E3 call (run the Phase 4
+    # leg-shape fix on the file instead of booking a join-by-eventId
+    # board, which mis-binds the synthetic Tier 1 legs).
+    for s in slips_doc.get("slips") or []:
+        if any(isinstance(leg, str) for leg in (s.get("legs") or [])):
+            lines.append(f"  slips.json slip {s.get('name')!r}: bare "
+                         f"eventId string leg(s) — leg-shape fix "
+                         f"required; refusing to book")
+            ok = False
     seen_display = set()
     for internal, legs in cats.items():
         if internal in never_rebook:
@@ -269,6 +292,58 @@ def verify_against_slips(cats, slips_doc, display, never_rebook):
                          f"counterpart")
             ok = False
     return ok, lines
+
+
+def pre_e3_recheck(legs, verdicts_by_key, cfg):
+    """Pre-E3 value/whitelist re-check (5 Dec 2026 value fix, FIX_PLAN
+    §5; approved D-a A2 + D-b B2). Runs immediately before the E3 post
+    for one slip: every leg is re-checked against the calibrated-edge
+    floor (>= -5) and the market-level whitelist, using the JOURNALED
+    verdicts (``verdicts_by_key`` maps _leg_key(verdict) -> verdict).
+    The checks are slip_builder's own (whitelist_check /
+    value_floor_check), so the builder and the booker can never drift
+    apart on what the floor or the whitelist means.
+
+    Returns (kept, dropped, skipped):
+    - kept: legs that pass, in input order.
+    - dropped: {eventId, match, market, outcome, reason} per leg that
+      fails the floor or the whitelist, or has no journaled verdict
+      to check against (fail-closed — a leg that cannot be verified
+      is not booked).
+    - skipped: {eventId, match, market, outcome, reason} per synthetic
+      Tier 1 leg (sourced_from set): no journaled verdict describes
+      the LINE — the fixture's verdict describes the selection, not
+      the Over 1.5 line — so there is nothing to re-check against.
+      Those legs already passed the Tier 1 C2/C5 support test and are
+      kept, with the skip recorded. The Tier 1 recipe is not re-gated
+      here.
+    """
+    kept, dropped, skipped = [], [], []
+    for x in legs:
+        info = {"eventId": x.get("eventId"),
+                "match": f"{x.get('home')} v {x.get('away')}",
+                "market": x.get("market"),
+                "outcome": x.get("outcome")}
+        jv = verdicts_by_key.get(_leg_key(x))
+        if jv is None:
+            if x.get("sourced_from"):
+                skipped.append({**info,
+                                "reason": "synthetic_tier1_skipped"})
+                kept.append(x)
+            else:
+                dropped.append({**info,
+                                "reason": "no_journaled_verdict"})
+            continue
+        ok, reason = slip_builder.whitelist_check(jv, cfg)
+        if not ok:
+            dropped.append({**info, "reason": reason})
+            continue
+        ok, reason = slip_builder.value_floor_check(jv, cfg)
+        if not ok:
+            dropped.append({**info, "reason": reason})
+            continue
+        kept.append(x)
+    return kept, dropped, skipped
 
 
 def _load_existing_json(primary_path, fallback_path=None):
@@ -751,6 +826,11 @@ def main():
     print(f"slips.json: verified md5 {SLIPS_JSON_MD5[:12]}… "
           f"({len(slips_doc.get('slips') or [])} slips)")
     vs, full = load_verdicts()
+    # Pre-E3 re-check index (5 Dec 2026 value fix): journaled verdicts
+    # keyed by leg identity (eventId + market triple — a fixture can
+    # carry two markets across slips, so eventId alone does not
+    # identify a leg; see _leg_key).
+    _verdicts_by_key = {_leg_key(v): v for v in vs}
     # 3 Dec 2026: the three_odds calibrated pool needs the events
     # inventory (FT Over 1.5 live odds, strict market id-18 lookup).
     # Missing or corrupt events.json is not fatal here — three_odds
@@ -865,6 +945,33 @@ def main():
             print("  codes.json: no existing file — writing a fresh one")
         print("dry-run OK: 9 morning slips match slips.json leg-for-leg; "
               "Overnight preserved (never_rebook); no FATAL; nothing written")
+        # Pre-E3 re-check preview (5 Dec 2026 value fix): what --book
+        # WOULD drop before any E3 post. Read-only; nothing is written.
+        _dry_order = [c["name"] for c in cfg["categories"]
+                      if c["name"] not in
+                      slip_builder.singles_categories(cfg)]
+        _n_drop = _n_skip = 0
+        for _name in _dry_order:
+            if _name in never_rebook:
+                continue
+            _kept, _dropped, _skipped = pre_e3_recheck(
+                cats[_name], _verdicts_by_key, cfg)
+            for _d in _dropped:
+                print(f"  pre-E3 would drop {display.get(_name, _name)}: "
+                      f"{_d['match']} — {_d['market']} {_d['outcome']} "
+                      f"({_d['reason']})")
+            _n_drop += len(_dropped)
+            _n_skip += len(_skipped)
+        if top10:
+            _kept, _dropped, _skipped = pre_e3_recheck(
+                top10, _verdicts_by_key, cfg)
+            for _d in _dropped:
+                print(f"  pre-E3 would drop singles: {_d['match']} — "
+                      f"{_d['market']} {_d['outcome']} ({_d['reason']})")
+            _n_drop += len(_dropped)
+            _n_skip += len(_skipped)
+        print(f"pre-E3 re-check preview: {_n_drop} leg(s) would be "
+              f"dropped, {_n_skip} synthetic Tier 1 leg(s) skipped")
         return 0
 
     journal = load_journal()
@@ -917,6 +1024,36 @@ def main():
                                   "error": "skipped: already journaled"}
             print(f"{name}: SKIPPED (already journaled {j['code']})")
             return
+        # Pre-E3 value/whitelist re-check (5 Dec 2026 value fix): runs
+        # BEFORE any bind or E3 post for this slip. A leg that fails
+        # the floor or the whitelist is dropped with the reason
+        # recorded; a slip left with zero legs is NOT posted. The
+        # re-check adds no new POST calls (it runs before the post).
+        # An already-empty slip skips the re-check (it has nothing to
+        # drop) and takes the pre-existing "no picks could be mapped"
+        # path below.
+        n_requested = len(legs)
+        dropped, skipped = [], []
+        if legs:
+            kept, dropped, skipped = pre_e3_recheck(
+                legs, _verdicts_by_key, cfg)
+            for d in dropped:
+                print(f"  {name}: pre-E3 drop {d['match']} — {d['market']} "
+                      f"{d['outcome']} ({d['reason']})")
+            if not kept:
+                log["slips"][name] = {
+                    "code": None, "requested": n_requested,
+                    "booked": 0, "totalOdds": None,
+                    "booked_legs": [], "unmatched": [],
+                    "dropped_pre_e3": dropped,
+                    "skipped_pre_e3": skipped,
+                    "error": "no legs after pre-E3 "
+                             "value/whitelist re-check — "
+                             "no code posted"}
+                print(f"{name}: NO CODE (0/{n_requested} kept after "
+                      f"pre-E3 re-check)")
+                return
+            legs = kept
         sels, unmatched = [], []
         for x in legs:
             # NE25: resolve by leg identity (eventId + market triple),
@@ -930,9 +1067,11 @@ def main():
             else:
                 sels.append(sel)
         if not sels:
-            log["slips"][name] = {"code": None, "requested": len(legs),
+            log["slips"][name] = {"code": None, "requested": n_requested,
                                   "booked": 0, "totalOdds": None,
                                   "unmatched": unmatched,
+                                  "dropped_pre_e3": dropped,
+                                  "skipped_pre_e3": skipped,
                                   "error": "no picks could be mapped"}
             print(f"{name}: NO CODE (0/{len(legs)} bound)")
             return
@@ -971,7 +1110,7 @@ def main():
         journal_code(name, code_info, len(sels), total)
         log["slips"][name] = {
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
-            "requested": len(legs), "booked": len(sels),
+            "requested": n_requested, "booked": len(sels),
             "ticket_legs": code_info["ticket_legs"],
             "totalOdds": total,
             "booked_legs": [{"eventId": s["eventId"], "match": s["_match"],
@@ -980,7 +1119,9 @@ def main():
                              "bound_odds": s["odds"],
                              "analysed_odds": s["_analysed_odds"]}
                             for s in sels],
-            "unmatched": unmatched, "error": None}
+            "unmatched": unmatched,
+            "dropped_pre_e3": dropped,
+            "skipped_pre_e3": skipped, "error": None}
         print(f"{name}: {code_info['code']} {len(sels)}/{len(legs)} legs "
               f"total {total} (ticket {code_info['ticket_legs']})")
 
