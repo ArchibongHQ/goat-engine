@@ -238,10 +238,10 @@ class TestNoBookingWithoutInstruction(AgentTestCase):
     def test_bare_statement_books_nothing(self):
         # OQ-TA-01 (Peter, 1 Dec 2026): a missing-code statement is not
         # an instruction and the agent does not clarify — it escalates
-        # to Jarvis, logs the escalation, and books nothing.
+        # to the main agent, logs the escalation, and books nothing.
         out = self.handle(101, "the goals code is missing")
         self.assertEqual(self.recodes.calls, [])
-        self.assertIn("passed this to Jarvis", out["reply_text"])
+        self.assertIn("passed this to a coding agent", out["reply_text"])
         self.assertEqual(out["action"], "escalated_to_jarvis")
         inbound = self.log_entries(kind="inbound")
         self.assertEqual(len(inbound), 1)
