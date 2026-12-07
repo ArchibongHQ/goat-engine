@@ -67,6 +67,77 @@ LETTER_TO_WORD = {"W": "win", "V": "half-win", "P": "push", "U": "half-loss", "L
 DECIDED = ("W", "L", "V", "U")
 SETTLED = ("W", "L", "P", "V", "U")
 
+# Weekly-review fix 10 (6 Dec 2026): first-pass scoring coverage floor.
+# A day's score is reportable only once >= 80% of selections have an
+# outcome (graded). Below the floor the score is partial and must be
+# re-run the next morning — the 5 Dec partial (53.3%, +0.16% ROI) was
+# reported before the complete score (-3.0% ROI) existed.
+SCORE_COVERAGE_FLOOR = 0.80
+
+
+def scoring_status(summary, *, run_date=None, floor=SCORE_COVERAGE_FLOOR):
+    """Coverage verdict for one scoring run (pure function).
+
+    summary: the score_board summary (needs summary["coverage"]
+    ["outcomes_coverage"]). run_date: ISO date of the scored day, for
+    the re-run due date (next morning, 06:00 WAT).
+    Returns {"complete", "outcomes_coverage", "floor",
+    "rerun_required", "rerun_due", "reason"}. A missing coverage
+    figure is incomplete (fail-closed): it is treated as 0.
+    """
+    cov = None
+    try:
+        cov = (summary or {}).get("coverage", {}).get("outcomes_coverage")
+    except AttributeError:
+        cov = None
+    if not isinstance(cov, (int, float)) or isinstance(cov, bool):
+        cov = 0.0
+    complete = cov >= floor
+    due = None
+    if not complete and run_date:
+        try:
+            from datetime import date as _date, timedelta as _td
+            nxt = _date.fromisoformat(str(run_date)) + _td(days=1)
+            due = "%s 06:00 WAT" % nxt.isoformat()
+        except ValueError:
+            due = None
+    return {
+        "complete": complete,
+        "outcomes_coverage": round(cov, 4),
+        "floor": floor,
+        "rerun_required": not complete,
+        "rerun_due": due,
+        "reason": ("coverage %.1f%% >= %.0f%% floor — score complete"
+                   % (cov * 100, floor * 100)) if complete else
+                  ("coverage %.1f%% < %.0f%% floor — PARTIAL score, "
+                   "re-run required next morning"
+                   % (cov * 100, floor * 100)),
+    }
+
+
+def write_rerun_marker(out_dir, date_iso, status):
+    """Write (or clear) the scoring re-run marker for a --write run.
+
+    Marker present + rerun_required -> the next-morning guard fires.
+    Marker absent / removed -> the guard reads scores.json instead.
+    Returns the marker path when written, else None.
+    """
+    marker = os.path.join(out_dir, "scoring_rerun_needed.json")
+    if not status["rerun_required"]:
+        try:
+            os.remove(marker)
+        except OSError:
+            pass
+        return None
+    with open(marker, "w", encoding="utf-8") as f:
+        json.dump({"date": date_iso,
+                   "outcomes_coverage": status["outcomes_coverage"],
+                   "floor": status["floor"],
+                   "rerun_due": status["rerun_due"],
+                   "reason": status["reason"]}, f, indent=1)
+    return marker
+
+
 
 # ---------------------------------------------------------------- helpers
 def load_verdicts(path):
@@ -1169,9 +1240,18 @@ def main(argv=None):
                  vc.get("reason", "no run log found")))
     print(f"price-collapse alerts: {len(alerts)} picks moved >15% against "
           f"(see price_collapse_alerts_{date_iso}.jsonl on --write)")
+    # Weekly-review fix 10 (merged from slice C): coverage verdict travels
+    # in scores.json, so the next-morning guard (scoring_rerun_guard.py)
+    # can act on it without re-reading results.
+    scores["scoring_status"] = scoring_status(summary, run_date=date_iso)
+    print("scoring coverage: " + scores["scoring_status"]["reason"])
     if not args.write:
         print("DRY RUN -- nothing written (pass --write to write scores.json, "
               "outcome_rows.json, ledger.json)")
+        if scores["scoring_status"]["rerun_required"]:
+            print("DRY RUN -- a --write run at this coverage would write "
+                  "scoring_rerun_needed.json (re-run due %s)"
+                  % scores["scoring_status"]["rerun_due"])
         return 0
     with open(out_path, "w") as f:
         json.dump(scores, f, indent=1)
@@ -1196,6 +1276,11 @@ def main(argv=None):
     digest_path = os.path.join(out_dir, f"price_collapse_digest_{date_iso}.md")
     alert_mod.write_digest(alerts, digest_path, date_iso)
     print(f"-> {digest_path} (price-collapse digest, {len(alerts)} alerts)")
+    marker = write_rerun_marker(out_dir, date_iso,
+                                scores["scoring_status"])
+    if marker:
+        print("SCORING PARTIAL — marker written: %s (re-run due %s)"
+              % (marker, scores["scoring_status"]["rerun_due"]))
     return 0
 
 
