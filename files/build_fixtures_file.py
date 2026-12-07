@@ -26,6 +26,22 @@ Decisions as approved (plan SS8):
   D7 (a) Accept live-download xG coverage (football-data.co.uk
          current-season download; ~9% on a cup-heavy weekday).
 
+A3 (slip-structure amendment, approved by Peter 5 Dec 2026 ~11:16 WAT):
+  the file is the second board. Each fixture card shows its selected
+  market directly under its match details; a no-bet fixture shows
+  "No bet" + the reason code there instead, and a fixture with no
+  verdict record at all shows "No bet — no verdict issued" + the
+  reason (it was acquired but never reached the analysis batches —
+  no events record, no verdict; the builder never invents a verdict).
+  Order is (1) best selections first (SELECTION, not thin-data, not
+  junior/youth/women, best calibrated edge first), (2) thin-data
+  fixtures next (plus no-bet / no-verdict senior fixtures), (3)
+  junior/youth/women fixtures last. EVERY fixture carries a verdict
+  line (rule 21): verdict_line_coverage is 100% by construction.
+  SRL fixtures never enter the file (standing guard — none were in
+  the 4/5 Dec fixtures.json; the guard is the acquisition filter,
+  not this builder).
+
 This is a DATA file, not a second board: no slip codes, no stakes, no
 booking data of any kind. codes.json / slips.json are never read.
 
@@ -251,6 +267,55 @@ def _day_name(ko):
 
 def _ko_sort_key(fx):
     return (fx.get("ko") or "", fx.get("eventId") or "")
+
+
+# ------------------------------------------------------- A3 ordering (5 Dec 2026)
+_JUNIOR_MARKERS = ("U19", "U20", "U21", "U23", "U18", "U17", "RESERVE",
+                   "YOUTH", "WOMEN", "LADIES", "GIRLS")
+
+
+def _is_junior_youth_women(fx, verdict):
+    """True for junior/youth/women fixtures (A3 band 3).
+
+    The verdict's level field when present (Senior / Women's / U20 /
+    U21 / U23); otherwise league-name markers (Reserve, U19, U23 Pro
+    League, ...). A fixture with no verdict and no marker is not
+    junior — it falls in band 2, never silently in band 3."""
+    level = ((verdict or {}).get("level") or "").strip()
+    if level:
+        return level.lower() != "senior"
+    league = (fx.get("league") or "").upper()
+    return any(m in league for m in _JUNIOR_MARKERS)
+
+
+def _a3_order_key(fx, verdict):
+    """A3 sort key: (band, -calibrated edge, kickoff, eventId).
+
+    Band 0 — best selections first: SELECTION verdicts, not thin-data,
+    not junior/youth/women, best calibrated edge (value_edge) first.
+    Band 1 — thin-data next, plus no-bet / no-verdict senior fixtures
+    (they are not best selections, so they cannot sit in band 0).
+    Band 2 — junior/youth/women last. Every fixture lands in exactly
+    one band; kickoff breaks ties deterministically."""
+    thin = bool((verdict or {}).get("thin_data"))
+    junior = _is_junior_youth_women(fx, verdict)
+    sel = (verdict or {}).get("verdict") == "SELECTION"
+    if junior:
+        band = 2
+    elif sel and not thin:
+        band = 0
+    else:
+        band = 1
+    edge = _num((verdict or {}).get("value_edge"))
+    return (band, -(edge if edge is not None else -999.0),
+            fx.get("ko") or "", fx.get("eventId") or "")
+
+
+def a3_sort(fixtures, verdicts_by_id):
+    """Sort fixtures into the A3 order (best, thin-data, junior last)."""
+    return sorted(fixtures,
+                  key=lambda fx: _a3_order_key(
+                      fx, verdicts_by_id.get(fx.get("eventId"))))
 
 
 # ------------------------------------------------------------- stats section
@@ -675,8 +740,13 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
         hour = None
     tlabel = br.time_block(hour)[1] if hour is not None else ""
 
-    # Selection line + Goal Verifier label (D5 (a)).
-    if verdict:
+    # Selection line + Goal Verifier label (D5 (a)), directly under the
+    # match details (A3, 5 Dec 2026): the selected market for a
+    # SELECTION verdict; "No bet" + the reason code for a NO_BET
+    # verdict; "No bet — no verdict issued" + the reason for a fixture
+    # with no verdict record at all. Every fixture carries a verdict
+    # line (rule 21); a missing verdict is rendered, never invented.
+    if verdict and verdict.get("verdict") == "SELECTION":
         sel = ("Selection: %s %s%s @ %s · confidence %s%% · value edge %s"
                % (verdict.get("market") or "?",
                   verdict.get("outcome") or "",
@@ -696,17 +766,30 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
             gv_txt = "Goal Verifier: %s" % gv["action"]
         else:
             gv_txt = "Goal Verifier: not run"
+        badge = "<span class='badge pick'>Selection</span>"
+    elif verdict:
+        reason = (verdict.get("no_bet_reason_code")
+                  or verdict.get("verdict") or "NO_BET")
+        rationale = verdict.get("rationale") or ""
+        sel = "No bet — %s" % reason
+        if rationale:
+            sel += " — " + _strip_urls(str(rationale))
+        gv = verdict.get("goal_verifier") or {}
+        gv_txt = ("Goal Verifier: %s" % gv["action"]
+                  if isinstance(gv, dict) and gv.get("action") else "")
+        badge = "<span class='badge nobet'>No bet</span>"
     else:
-        sel = ("No selection — no verdict issued for this fixture.")
+        sel = ("No bet — no verdict issued for this fixture (not "
+               "analysed: no events record and no verdict in this run "
+               "folder; the fixture was acquired but never reached the "
+               "analysis batches).")
         gv_txt = ""
+        badge = "<span class='badge nobet'>No bet</span>"
 
     head = ["<section class='card' id='%s'>" % esc(eid),
             "<div class='fixture-head'><span class='teams'>%d. %s v %s"
             "</span>" % (n, esc(home), esc(away))]
-    if verdict:
-        head.append("<span class='badge pick'>Selection</span>")
-    else:
-        head.append("<span class='badge nobet'>No selection</span>")
+    head.append(badge)
     head.append("</div>")
     head.append("<div class='meta'>%s · %s, %s · Kickoff %s WAT%s · %s · "
                 "%s</div>"
@@ -794,6 +877,11 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "fixtures": len(fixtures),
         "with_verdict": n_verdict,
         "without_verdict": len(fixtures) - n_verdict,
+        # A3 (rule 21): every fixture carries a verdict line — a
+        # selection, a "No bet" + reason, or a "no verdict issued"
+        # line — so verdict-line coverage is 100% by construction.
+        "verdict_lines": len(fixtures),
+        "verdict_line_coverage": 1.0 if fixtures else 0.0,
         "msport_priced": n_msport,
         "xg_covered": n_xg,
         "markets": n_markets,
@@ -805,6 +893,8 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "<tr><td>Fixtures</td><td>%d</td></tr>"
         "<tr><td>With a verdict (selection)</td><td>%d</td></tr>"
         "<tr><td>Without a verdict</td><td>%d</td></tr>"
+        "<tr><td>Fixtures carrying a verdict line (rule 21)</td>"
+        "<td>%d of %d (%.0f%%)</td></tr>"
         "<tr><td>MSport 1X2 priced</td><td>%d</td></tr>"
         "<tr><td>Football-data xG covered</td><td>%d</td></tr>"
         "<tr><td>Markets rendered</td><td>%d</td></tr>"
@@ -819,15 +909,19 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "FotMob xG is not presented as a live source.</p></div>"
         % (esc(date), esc(title_suffix), stats["fixtures"],
            stats["with_verdict"], stats["without_verdict"],
+           stats["verdict_lines"], stats["fixtures"],
+           100.0 * stats["verdict_line_coverage"],
            stats["msport_priced"], stats["xg_covered"], stats["markets"],
            stats["outcomes"], esc(generated_at)))
     doc = ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
            "<title>G.O.A.T. — All fixtures %s%s</title><style>%s</style>"
            "</head><body><main>"
            "<h1>G.O.A.T. — All fixtures, %s%s</h1>"
-           "<p class='sub'>Every fixture acquired on %s, in kickoff order, "
-           "with its enriched stats, odds comparison, xG &amp; missing "
-           "info, and full market inventory. %d fixtures.</p>"
+           "<p class='sub'>Every fixture acquired on %s, ordered best "
+           "selections first, thin-data fixtures next, junior/youth/"
+           "women fixtures last (A3, 5 Dec 2026), with its enriched "
+           "stats, odds comparison, xG &amp; missing info, and full "
+           "market inventory. %d fixtures.</p>"
            "%s%s"
            "</main></body></html>"
            % (esc(date), esc(title_suffix), br.CSS, esc(date),
@@ -923,6 +1017,9 @@ def main(argv=None):
         if isinstance(verdicts_raw, dict) else verdicts_raw
     verdicts_by_id = {v["eventId"]: v for v in (verdicts_list or [])
                       if isinstance(v, dict) and v.get("eventId")}
+    # A3 (5 Dec 2026): the file is ordered best selections first,
+    # thin-data next, junior/youth/women last — not kickoff order.
+    fixtures = a3_sort(fixtures, verdicts_by_id)
     enrich = data["enrichment_v2.json"]
     if not isinstance(enrich, dict):
         enrich = {}
@@ -985,9 +1082,12 @@ def main(argv=None):
             f.write(doc)
         written.append(out)
         print("Wrote %s: %.2f MB" % (out, size_mb))
-    print("Fixtures rendered: %d (with verdict %d, without %d)"
+    print("Fixtures rendered: %d (with verdict %d, without %d; "
+          "verdict lines %d of %d, %.0f%%)"
           % (stats["fixtures"], stats["with_verdict"],
-             stats["without_verdict"]))
+             stats["without_verdict"], stats["verdict_lines"],
+             stats["fixtures"],
+             100.0 * stats["verdict_line_coverage"]))
     print("MSport priced: %d · xG covered: %d · markets: %d · outcomes: %d"
           % (stats["msport_priced"], stats["xg_covered"], stats["markets"],
              stats["outcomes"]))

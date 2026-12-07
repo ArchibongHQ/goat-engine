@@ -44,9 +44,10 @@ from zoneinfo import ZoneInfo
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
 
-# The 10 approved slips (2 Dec 2026, Peter-approved; slips_config.json
-# v2.0 global.board_order), in board order. Display names are exactly
-# the keys of codes.json and the "name" of each slip in slips.json.
+# The 11 approved slips (2 Dec 2026, Peter-approved; slips_config.json
+# v2.1 global.board_order, as revised 5 Dec 2026 S-1–S-7 + A1–A4), in
+# board order. Display names are exactly the keys of codes.json and the
+# "name" of each slip in slips.json.
 # This list is the CANONICAL board order and the fallback for names a
 # run folder does not have — it is no longer the driver of which slips
 # are emitted. The pre-2-Dec 22-category order was the driver, and it
@@ -61,30 +62,33 @@ CATEGORY_ORDER = [
     "100 odds",
     "1000 odds",
     "Lottery ticket",
-    "20,000 odds",
+    "best legs combined",
     "Defensible 10",
     "Match result 10",
     "Halves 10",
     "Corners 10",
+    "Asian Handicaps",
     "Overnight",
 ]
 
 # booking_<date>.json keys slips by word-form name, not by the display
 # name: "3 odds" -> "three_odds", "100 odds" -> "hundred_odds",
-# "1000 odds" -> "thousand_odds", "20,000 odds" ->
-# "twenty_thousand_odds". _norm_key() cannot derive those (it would
-# give "3_odds" / "100_odds" / "1000_odds" / "20_000_odds"), so the
+# "1000 odds" -> "thousand_odds", "best legs combined" ->
+# "twenty_thousand_odds" (A1, 5 Dec 2026: renamed from the old
+# odds-label display name; the slip key is unchanged). _norm_key() cannot derive those (it would
+# give "3_odds" / "100_odds" / "1000_odds" / "best_legs_combined"), so the
 # map is explicit. Unknown names still fall back to _norm_key().
 BOOKING_KEYS = {
     "3 odds": "three_odds",
     "100 odds": "hundred_odds",
     "1000 odds": "thousand_odds",
-    "20,000 odds": "twenty_thousand_odds",
+    "best legs combined": "twenty_thousand_odds",
     "Lottery ticket": "lottery_ticket",
     "Defensible 10": "defensible_10",
     "Match result 10": "match_result_10",
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
+    "Asian Handicaps": "asian_handicaps",
     "Overnight": "overnight",
 }
 

@@ -27,7 +27,8 @@ REGEN_TIME = "2026-12-03 08:00:00+01:00"
 
 APPROVED = ["three_odds", "hundred_odds", "thousand_odds",
             "lottery_ticket", "twenty_thousand_odds", "defensible_10",
-            "match_result_10", "halves_10", "corners_10", "overnight"]
+            "match_result_10", "halves_10", "corners_10",
+            "asian_handicaps", "overnight"]
 
 FAKE_CONSENSUS = {
     "fixtures": {
