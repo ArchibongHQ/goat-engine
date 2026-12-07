@@ -41,6 +41,11 @@ WHAT IT CHECKS (in order; first failure stops the gate)
 7. Cross-check: a sample of enrichment records carries retrieved_at
    inside the run window in WAT (catches a fresh coverage file paired
    with stale records).
+8. Season attack coverage (F-230, 7 Dec 2026): goals_scored_per_match
+   must not be absent slate-wide. On 7 Dec it occurred 0 times in
+   enrichment_v2.json, so every fixture's season lambda was None and
+   the split fell back to halves-only data. The gate fails the run if
+   NO fixture carries the key with a value for either team.
 
 DENOMINATOR: events.json, NOT fixtures.json
 --------------------------------------------
@@ -488,6 +493,36 @@ def run_gate(run_dir, run_date):
     if not check("retrieved_at_sample", True,
                  "%d sampled records retrieved inside the run window (WAT)"
                  % len(sample)):
+        return False, results, results[-1]
+
+    # 8. Season attack coverage (F-230, 7 Dec 2026): the season attack
+    # input goals_scored_per_match must not be absent slate-wide. On
+    # 7 Dec it occurred 0 times in enrichment_v2.json -- the writer
+    # never wrote the key -- so every fixture's season lambda was None
+    # and the split fell back to halves-only data. Fail the run if NO
+    # fixture carries the key with a value for either team. (A single
+    # missing team is not a failure: find_unique returns None for
+    # teams absent from the uniqueteamstats doc, and the defensive
+    # goals_conceded_per_match covered only 177/202 team-slots on
+    # 7 Dec. The check catches the writer-omission class, not thin
+    # coverage -- thin fixtures are the analysis layer's job.)
+    n_gs = 0
+    for eid in event_ids:
+        att = (enrich[eid].get("enrichment") or {}).get("attacking") or {}
+        for side in ("home", "away"):
+            val = (att.get(side) or {}).get("goals_scored_per_match") or {}
+            if isinstance(val, dict) and val.get("value") is not None:
+                n_gs += 1
+                break
+    if n_gs == 0:
+        check("season_attack_coverage", False,
+              "goals_scored_per_match absent slate-wide (0/%d fixtures "
+              "carry a season attack value) -- season lambdas would "
+              "all be None (F-230)" % len(event_ids))
+        return False, results, results[-1]
+    if not check("season_attack_coverage", True,
+                 "%d/%d fixtures carry goals_scored_per_match"
+                 % (n_gs, len(event_ids))):
         return False, results, results[-1]
 
     return True, results, None

@@ -18,6 +18,9 @@ of:
   (h2) generated yesterday (2026-12-05T10:00:00Z) with coverage date
       claiming today -- must FAIL on staleness (WAT date + age bound
       catch it even when the date field does not).
+  (i) season attack absent slate-wide (F-230): a file complete in
+      every other respect but with no goals_scored_per_match on any
+      fixture -- must FAIL on season_attack_coverage.
 and exits 0 on:
   (f) a complete file matching the 6 Dec live coverage shape
 
@@ -59,7 +62,19 @@ def make_events(n=N_EVENTS):
     } for i in range(n)]
 
 
-def make_record(event_id, retrieved_at):
+def make_record(event_id, retrieved_at, with_season_attack=True):
+    # with_season_attack=False builds a record with no
+    # goals_scored_per_match anywhere (matrix case i, F-230): a file
+    # complete in every other respect must still be blocked.
+    attack = {}
+    for side in ("home", "away"):
+        if with_season_attack:
+            attack[side] = {"goals_scored_per_match": {
+                "value": 1.5, "source": "sportradar gismo "
+                "stats_season_uniqueteamstats", "status": "Verified"}}
+        else:
+            attack[side] = {"xg": {"value": None, "status":
+                                   "Not publicly available"}}
     return {
         "eventId": event_id,
         "home": "Home",
@@ -67,6 +82,7 @@ def make_record(event_id, retrieved_at):
         "league": "Test League",
         "kickoff_wat": "%s 15:00:00+01:00" % RUN_DATE,
         "retrieved_at": retrieved_at,
+        "enrichment": {"attacking": attack},
         "non_goal_rates": {
             "home": {"matches_with_data": 5, "matches_considered": 5},
             "away": {"matches_with_data": 5, "matches_considered": 5},
@@ -78,8 +94,9 @@ def make_record(event_id, retrieved_at):
     }
 
 
-def make_enrichment(events, retrieved_at, drop=()):
-    return {e["eventId"]: make_record(e["eventId"], retrieved_at)
+def make_enrichment(events, retrieved_at, drop=(), with_season_attack=True):
+    return {e["eventId"]: make_record(e["eventId"], retrieved_at,
+                                       with_season_attack)
             for e in events if e["eventId"] not in drop}
 
 
@@ -266,6 +283,22 @@ def _(run_dir):
                make_coverage(RUN_DATE, "2026-12-05T10:00:00Z"))
     write_json(os.path.join(run_dir, "enrichment_v2.json"),
                make_enrichment(events, "2026-12-05T10:00:00Z"))
+
+
+@case("i_season_attack_absent", 1, True, "season_attack_coverage",
+      gate_now=FIXED_NOW)
+def _(run_dir):
+    events = make_events()
+    write_json(os.path.join(run_dir, "events.json"), events)
+    # F-230 shape: counts complete, file fresh, fixture floor met --
+    # but no goals_scored_per_match on any fixture. The gate must
+    # block on the season-attack check, not pass a board whose season
+    # lambdas would all be None.
+    write_json(os.path.join(run_dir, "coverage_v2.json"),
+               make_coverage(RUN_DATE, FIXED_TS))
+    write_json(os.path.join(run_dir, "enrichment_v2.json"),
+               make_enrichment(events, FIXED_TS,
+                               with_season_attack=False))
 
 
 def main():
