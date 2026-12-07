@@ -1144,7 +1144,10 @@ def load_day_outcome_rows(cur, day):
 def load_day_closing(cur, day):
     """closing_prices.json + closing_odds/*.jsonl (Bookie close snapshots)
     + sharp_closing.json (Pinnacle-via-OddsPapi 1X2 closes). Latest snapshot
-    wins per (fixture, source, market, outcome)."""
+    wins per (fixture, source, market, outcome). Each input may be plain
+    or .gz-only (the storage job compresses run-folder files in place) —
+    resolved via _resolve_json_path, which prefers plain and falls back
+    to path + '.gz'."""
     run = os.path.join(RUNS, day)
     cur.execute("DELETE FROM closing_prices WHERE run_date=?", (day,))
     best, dropped_dup = {}, 0
@@ -1161,8 +1164,12 @@ def load_day_closing(cur, day):
 
     n_jsonl = 0
     jl = os.path.join(run, "closing_odds", "%s.jsonl" % day)
-    if os.path.isfile(jl):
-        with open(jl, encoding="utf-8") as f:
+    try:
+        jl_actual, jl_opener = _resolve_json_path(jl)
+    except FileNotFoundError:
+        jl_actual, jl_opener = None, None
+    if jl_actual is not None:
+        with jl_opener(jl_actual, "rt", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -1176,12 +1183,17 @@ def load_day_closing(cur, day):
                           fnum(r.get("odds_closing")), fnum(r.get("odds_taken")),
                           "bookie:close", r.get("seen_at"), r.get("kickoff_utc"),
                           1 if r.get("usable") else 0, r.get("usable_why"),
-                          None, None, jl))
+                          None, None, jl_actual))
                 n_jsonl += 1
     cp_path = os.path.join(run, "closing_prices.json")
     n_cp = 0
-    if os.path.isfile(cp_path):
-        d = load_json(cp_path)
+    try:
+        cp_actual, cp_opener = _resolve_json_path(cp_path)
+    except FileNotFoundError:
+        cp_actual, cp_opener = None, None
+    if cp_actual is not None:
+        with cp_opener(cp_actual, "rt", encoding="utf-8") as f:
+            d = json.load(f)
         for eid, plist in (d.get("prices") or {}).items():
             for r in plist:
                 key = (eid, "bookie:close", r.get("market"),
@@ -1191,19 +1203,24 @@ def load_day_closing(cur, day):
                           r.get("specifier") or "", r.get("outcome"),
                           fnum(r.get("odds")), fnum(r.get("odds_taken")),
                           "bookie:close", r.get("retrieved_at"), r.get("kickoff_utc"),
-                          None, None, None, None, cp_path))
+                          None, None, None, None, cp_actual))
                 n_cp += 1
     sc_path = os.path.join(run, "sharp_closing.json")
     n_sc = 0
-    if os.path.isfile(sc_path):
-        d = load_json(sc_path)
+    try:
+        sc_actual, sc_opener = _resolve_json_path(sc_path)
+    except FileNotFoundError:
+        sc_actual, sc_opener = None, None
+    if sc_actual is not None:
+        with sc_opener(sc_actual, "rt", encoding="utf-8") as f:
+            d = json.load(f)
         for eid, body in d.items():
             for outcome, price in (body.get("odds") or {}).items():
                 key = (eid, "pinnacle_via_oddspapi", "1X2", "1", "", outcome)
                 put(key, (eid, day, "1X2", "1x2", "1", "", outcome,
                           fnum(price), None, "pinnacle_via_oddspapi",
                           (body.get("created_at") or {}).get(outcome),
-                          None, None, None, None, None, sc_path))
+                          None, None, None, None, None, sc_actual))
                 n_sc += 1
     rows = [(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10],
              r[11], r[12], r[13], r[14], r[15], r[16]) for r in best.values()]
@@ -1217,7 +1234,7 @@ def load_day_closing(cur, day):
         " clv_pct, source_file) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     log_ingest(cur, "run_folder", day, "closing_prices", len(rows), dropped_dup,
                {"superseded_snapshots": dropped_dup} if dropped_dup else {},
-               cp_path if os.path.isfile(cp_path) else jl,
+               cp_actual or jl_actual,
                "jsonl=%d, closing_prices.json=%d, sharp(pinnacle)=%d, stored(latest-wins)=%d"
                % (n_jsonl, n_cp, n_sc, len(rows)))
     return len(rows)
