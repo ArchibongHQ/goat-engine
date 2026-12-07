@@ -400,7 +400,7 @@ def grade_goat_pick(pick, result_row):
             # the 1st half or in the 2nd half (ORACLE weh_*). Two
             # outcome forms exist: "Yes"/"No" (a "No" pick wins exactly
             # when the Yes leg loses) and the side name itself ("Home"/
-            # "Away" — SportyBet's form, and the repo's
+            # "Away" — Bookie's form, and the repo's
             # test_win_either_half_uses_oracle_definition fixture).
             if "Win Either Half" in market:
                 side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)

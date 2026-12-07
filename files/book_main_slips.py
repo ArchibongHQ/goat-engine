@@ -91,6 +91,7 @@ sys.path.insert(0, os.path.expanduser("~/workspace/goals/daily-oracle-report-pip
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
+import booking_checks  # noqa: E402  (weekly-review fix 11: dup / 0-leg checks)
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-04"  # default; see --run-dir
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
@@ -681,6 +682,52 @@ def load_journal(journal_path=None):
         raise SystemExit(2)
 
 
+def leg_record(s):
+    """One bound selection as a booked_legs record (fix-round M1).
+
+    The same shape the booking log carries, so a journal entry and a
+    log entry can be compared leg for leg.
+    """
+    return {"eventId": s["eventId"], "match": s["_match"],
+            "bound_market": s["_market"],
+            "bound_outcome": s["_outcome"],
+            "bound_odds": s["odds"],
+            "analysed_odds": s["_analysed_odds"]}
+
+
+def journal_slip_entry(code_info, n_legs, total, booked_legs=None):
+    """Journal entry for one minted code (fix-round M1).
+
+    booked_legs is stored with the code: a later re-run's skip-if-
+    journaled path copies these legs into the log instead of logging
+    booked_legs [], so validate_booking_log can tell a genuinely
+    journaled slip from an unevidenced booked-N claim.
+    """
+    return {"code": code_info["code"], "loadUrl": code_info["loadUrl"],
+            "booked": n_legs, "totalOdds": total,
+            "booked_legs": [dict(leg) for leg in (booked_legs or [])],
+            "booked_at_utc": datetime.now(timezone.utc).isoformat()}
+
+
+def skip_entry_from_journal(j, requested):
+    """Log entry for a slip skipped because it is already journaled.
+
+    Carries the journaled code AND its journaled legs (fix-round M1):
+    a re-run must not re-enter the slip as booked-N with no leg
+    evidence. Older journals without booked_legs yield [] — those
+    entries are rejected by validate_booking_log unless early-pass
+    evidence is attached.
+    """
+    j = j if isinstance(j, dict) else {}
+    return {"code": j.get("code"), "loadUrl": j.get("loadUrl"),
+            "requested": requested, "booked": j.get("booked", 0),
+            "totalOdds": j.get("totalOdds"),
+            "booked_legs": [dict(leg) for leg in (j.get("booked_legs") or [])
+                            if isinstance(leg, dict)],
+            "unmatched": [],
+            "error": "skipped: already journaled"}
+
+
 def main():
     global RUN, JOURNAL, MAX_LEGS_PER_SLIP
     ap = argparse.ArgumentParser()
@@ -890,12 +937,11 @@ def main():
         _shadow = None
         _shadow_ok = False
 
-    def journal_code(name, code_info, n_legs, total):
-        journal["slips"][name] = {
-            "code": code_info["code"], "loadUrl": code_info["loadUrl"],
-            "booked": n_legs, "totalOdds": total,
-            "booked_at_utc": datetime.now(timezone.utc).isoformat(),
-        }
+    def journal_code(name, code_info, n_legs, total, booked_legs=None):
+        # Fix-round M1: store the bound legs with the code (see
+        # journal_slip_entry) so a re-run can evidence the slip.
+        journal["slips"][name] = journal_slip_entry(
+            code_info, n_legs, total, booked_legs=booked_legs)
         atomic_write_json(JOURNAL, journal)
 
     def book_slip(name, legs):
@@ -910,11 +956,9 @@ def main():
     def _book_one(name, legs):
         if name in journal["slips"] and not args.force:
             j = journal["slips"][name]
-            log["slips"][name] = {"code": j["code"], "loadUrl": j["loadUrl"],
-                                  "requested": len(legs), "booked": j["booked"],
-                                  "totalOdds": j["totalOdds"], "booked_legs": [],
-                                  "unmatched": [],
-                                  "error": "skipped: already journaled"}
+            # Fix-round M1: the skip-path log entry carries the journaled
+            # legs (skip_entry_from_journal), not booked_legs [].
+            log["slips"][name] = skip_entry_from_journal(j, len(legs))
             print(f"{name}: SKIPPED (already journaled {j['code']})")
             return
         sels, unmatched = [], []
@@ -968,18 +1012,44 @@ def main():
         for s in sels:
             total *= s["odds"]
         total = round(total, 2)
-        journal_code(name, code_info, len(sels), total)
+        # Weekly-review fix 11a: reject a duplicate code BEFORE it is
+        # journaled or logged. The E3 share code is deterministic for
+        # identical selections, so two slips that bound the same legs
+        # (5 Dec: 100-odds / Lottery both Y1W4XM) mint the same code.
+        # The first slip to hold it keeps it; this one is unbooked.
+        _issued = {}
+        for _n, _e in log["slips"].items():
+            if _e.get("code"):
+                _issued[_e["code"]] = _n
+        for _n, _e in (journal.get("slips") or {}).items():
+            if _e.get("code"):
+                _issued.setdefault(_e["code"], _n)
+        for _cat, _c in early_codes.items():
+            if _c:
+                _issued.setdefault(_c, "early:%s" % _cat)
+        if code_info["code"] in _issued and _issued[code_info["code"]] != name:
+            _first = _issued[code_info["code"]]
+            log["slips"][name] = {"code": None, "requested": len(legs),
+                                  "booked": len(sels), "totalOdds": None,
+                                  "booked_legs": [],
+                                  "unmatched": unmatched,
+                                  "error": "WITHHELD (fix 11a): duplicate "
+                                           "code %s already issued to %s — "
+                                           "this slip is the same slip, not "
+                                           "a second slip; code not "
+                                           "delivered"
+                                           % (code_info["code"], _first)}
+            print(f"{name}: REJECTED — duplicate code {code_info['code']} "
+                  f"already issued to {_first} (not journaled, not delivered)")
+            return
+        _legs = [leg_record(s) for s in sels]
+        journal_code(name, code_info, len(sels), total, booked_legs=_legs)
         log["slips"][name] = {
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
             "requested": len(legs), "booked": len(sels),
             "ticket_legs": code_info["ticket_legs"],
             "totalOdds": total,
-            "booked_legs": [{"eventId": s["eventId"], "match": s["_match"],
-                             "bound_market": s["_market"],
-                             "bound_outcome": s["_outcome"],
-                             "bound_odds": s["odds"],
-                             "analysed_odds": s["_analysed_odds"]}
-                            for s in sels],
+            "booked_legs": _legs,
             "unmatched": unmatched, "error": None}
         print(f"{name}: {code_info['code']} {len(sels)}/{len(legs)} legs "
               f"total {total} (ticket {code_info['ticket_legs']})")
@@ -1048,6 +1118,42 @@ def main():
         book_slip(f"{singles_label}_{i:02d}", [x])
         time.sleep(0.5)
 
+    # Weekly-review fix 11 (second layer): validate the whole assembled
+    # log before anything is merged or written. The _book_one check
+    # above catches duplicates at mint time; this catches everything
+    # else — a 0-leg code, and a never_rebook standing code with no
+    # bound-leg evidence (5 Dec Overnight: code JGH1NP logged with
+    # booked 4 and booked_legs []). Early-pass evidence comes from
+    # early_booking.json (bound legs, not just the code); without it
+    # the standing code is withheld, not delivered on trust.
+    _early_legs = {}
+    _eb_path = os.path.join(RUN, "early_booking.json")
+    if os.path.exists(_eb_path):
+        try:
+            with open(_eb_path, encoding="utf-8") as f:
+                _eb = json.load(f)
+            # early_booking.json keys slips by DISPLAY name ("Overnight");
+            # the log keys them by internal name ("overnight").
+            _disp_to_internal = {v: k for k, v in display.items()}
+            for _cat, _s in ((_eb.get("slips") or {}).items()):
+                _legs = (_s or {}).get("booked_legs") or []
+                if not _legs:
+                    continue
+                _early_legs[_cat] = _legs
+                if _cat in _disp_to_internal:
+                    _early_legs[_disp_to_internal[_cat]] = _legs
+        except (json.JSONDecodeError, OSError, ValueError) as _e:
+            print(f"WARNING: early_booking.json unreadable ({_e}) — "
+                  "never_rebook codes will need their own booked_legs")
+    log["slips"], _rej, _warn = booking_checks.validate_booking_log(
+        log["slips"], early_booked_legs=_early_legs,
+        never_rebook=never_rebook)
+    for _r in _rej:
+        print(f"booking check REJECTED {_r['slip']}: {_r['reason']} "
+              f"(code {_r['code']} not delivered)")
+    for _w in _warn:
+        print(f"booking check WARNING {_w['slip']}: {_w['reason']}")
+
     # 4 Dec 2026 fix (Conflict B): MERGE with the existing booking
     # file instead of writing a fresh one — the delivered Overnight
     # entry (code ZU18G8, 4 booked @1.89, with its booked legs) stays
@@ -1060,6 +1166,13 @@ def main():
     codes, codes_path, had_codes = merge_codes_doc(
         log, order, display, early_codes, singles_label, top10,
         DATE, OUT_DIR, RUN, never_rebook)
+    # Fix 11 defence-in-depth: a code the validation above rejected
+    # must not reach codes.json through the merge either.
+    codes, _dropped = booking_checks.clean_codes_doc(
+        codes, log["slips"], display=display)
+    for _d in _dropped:
+        print(f"codes.json guard dropped {_d['category']}: {_d['reason']}")
+
     atomic_write_json(codes_path, codes)
     print(f"wrote {os.path.basename(booking_path)} "
           f"({'merged with existing Overnight entry' if had_booking else 'fresh'}) "
