@@ -142,8 +142,9 @@ TOL_EDGE = 1.0            # points; absorbs 1dp rounding of the inputs
 BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 
 # Whitelist (FIX_PLAN §6, Peter-approved 5 Dec 2026, D-b B2 market-level):
-# the 16 canonical market families a board may select (D-b B2 as
-# amended A2/A3). The 2 cut keys (asian_totals,
+# the 17 canonical market families a board may select (D-b B2 as
+# amended A2/A3, plus draw_or_btts as the 18th family, issue #3,
+# 7 Dec 2026). The 2 cut keys (asian_totals,
 # cards_shots_fouls_offsides) may never be SELECTED and may never be
 # recorded as a verdict's market_family — but F-228 (7 Dec 2026,
 # decisions slice, PR #32) requires them RECORDED in evaluated_families
@@ -160,7 +161,7 @@ WHITELIST_FAMILIES = frozenset({
     "1x2", "double_chance", "draw_no_bet", "totals", "asian_handicap",
     "result_and_totals", "halves", "both_halves", "to_qualify",
     "goal_bounds", "corners", "team_totals", "btts", "handicap_3way",
-    "second_half_goals", "excluded_number_of_goals",
+    "second_half_goals", "excluded_number_of_goals", "draw_or_btts",
 })
 CUT_FAMILIES = frozenset({
     "asian_totals", "cards_shots_fouls_offsides",
@@ -226,6 +227,11 @@ def _infer_family(market, outcome):
         return "both_halves"
     if "corners" in m or m.startswith("corner"):
         return "corners"
+    # 18th whitelist family (7 Dec 2026, issue #3): 'Draw Or GG/NG' is
+    # draw_or_btts, not btts. This arm MUST sit before the gg/ng arm
+    # below, which would otherwise claim it.
+    if "draw or gg/ng" in m:
+        return "draw_or_btts"
     if "gg/ng" in m or "both teams to score" in m:
         return "btts"
     if "3way" in m or "3 way" in m or "3-way" in m:

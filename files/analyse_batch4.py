@@ -1060,7 +1060,7 @@ def score_cand(c, md):
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "team_totals", "btts", "both_halves", "halves", "result_and_totals",
             "goal_bounds", "to_qualify", "corners", "second_half_goals",
-            "excluded_number_of_goals", "asian_totals"]
+            "excluded_number_of_goals", "asian_totals", "draw_or_btts"]
 
 def build_families(eid, md, cands, pick):
     fams = {}
@@ -1190,6 +1190,15 @@ def build_families(eid, md, cands, pick):
             reason="Over/Under offered but no whole lines — nothing in the D6 subset; cut family, evaluated, not selected (F-228).")
     else:
         fams["asian_totals"] = dict(selected=False, reason="Not offered by the book.")
+    # draw_or_btts — the 18th whitelist family (7 Dec 2026, issue #3):
+    # priced by the wide engine (batch 6) only. This driver records the
+    # family as not priced here so every driver emits the same key set;
+    # combined_score 0.0 is set by the score loop below (no candidates).
+    if has_market(eid, "Draw Or GG/NG"):
+        fams["draw_or_btts"] = dict(selected=False,
+            reason="Offered by the book but not priced in this driver — priced by the wide engine (batch 6) only; evaluated, not selected.")
+    else:
+        fams["draw_or_btts"] = dict(selected=False, reason="Not offered by the book.")
     # NE13 (fix 9): every evaluated family records its numeric
     # combined_score — the same score() this driver already computed for
     # each candidate (calibrated edge, v4). FIX 5 Dec 2026 (§2(b)+(e),

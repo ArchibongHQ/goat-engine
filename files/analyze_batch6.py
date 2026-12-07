@@ -242,7 +242,7 @@ PV = {
 FAMS = ['1x2','double_chance','draw_no_bet','asian_handicap','handicap_3way','totals',
         'team_totals','btts','both_halves','halves','result_and_totals',
         'goal_bounds','to_qualify','corners','second_half_goals',
-        'excluded_number_of_goals','asian_totals']
+        'excluded_number_of_goals','asian_totals','draw_or_btts']
 
 # Cut families (5 Dec 2026 whitelist, D-b B2). They are never selected
 # and never a selection's market_family — but F-228 (7 Dec 2026)
@@ -340,6 +340,11 @@ def fam_of(m):
     if n.startswith('Goal Bounds'): return 'goal_bounds'
     if n == 'To Qualify': return 'to_qualify'
     if 'Corner' in n: return 'corners'
+    # UNLOCK (7 Dec 2026, closeout/market-unlock, issue #3): 'Draw Or
+    # GG/NG' is the 18th whitelist family (draw_or_btts). This arm MUST
+    # sit before the ' Or ' branch below, which would otherwise map it
+    # to result_and_totals. Exact-name match only.
+    if n == 'Draw Or GG/NG': return 'draw_or_btts'
     if any(t in n for t in ('Booking','Fouls','Shots','Offsides','Cards')): return 'cards_shots_fouls_offsides'
     return None
 
@@ -1146,6 +1151,20 @@ for eid in ORDER:
                 # out, rule 17 — same pattern as the team-total lines).
                 add('corners', m, oc, val, (val - margin_removed(m['outcomes'])[0][oc])*100,
                     under=not over, inset=over)
+    # ---- UNLOCK (7 Dec 2026, closeout/market-unlock, issue #3) ----
+    # draw_or_btts, the 18th whitelist family: P(Draw ∪ BTTS) =
+    # pd_p + p_btts − P(Draw ∩ BTTS). Pure-grid union (OR-market Fix 1
+    # convention): the Draw marginal is the Poisson-grid pd_p, the joint
+    # is p_combo('Draw', None, btts=True), btts_p is the grid BTTS
+    # (same formula as the btts family). Yes in-set, No
+    # Under-direction (mirrors BTTS Yes/No) — never selected.
+    for m in find_markets(p, 'Draw Or GG/NG'):
+        btts_p = (1-pois(lh, 0))*(1-pois(la, 0))
+        p_yes = pd_p + btts_p - p_combo('Draw', None, btts=True)
+        if _is_live(m['outcomes'].get('Yes')):
+            add('draw_or_btts', m, 'Yes', p_yes, 0, inset=True)
+        if _is_live(m['outcomes'].get('No')):
+            add('draw_or_btts', m, 'No', 1-p_yes, 0, under=True, inset=False)
     # ---- score all candidates ----
     for c in cands: score_cand(c)
     ALL_CANDS[eid] = {'lam': (round(lh,2), round(la,2)), 'ph': round(ph,3), 'pd': round(pd,3),
@@ -1373,8 +1392,13 @@ for eid in ORDER:
     # records it.
     # D5 (3 Dec 2026): Or-GG / Or-Clean-Sheet markets (860-865) are
     # offered but have no joint model in this driver — recorded
-    # evaluated-not-selected, never silently skipped.
-    _or_unpriced = [nm for nm in ('Home Team Or GG/NG', 'Draw Or GG/NG', 'Away Team Or GG/NG',
+    # evaluated-not-selected, never silently skipped. (Draw Or GG/NG
+    # left this group 7 Dec 2026 — priced as draw_or_btts, issue #3.)
+    # UNLOCK (7 Dec 2026, closeout/market-unlock): 'Draw Or GG/NG' left
+    # this list — it is now priced as draw_or_btts (P-D above).
+    # Home/Away Or GG/NG and the Or-Clean-Sheet markets stay unpriced
+    # (same union pattern, follow-on).
+    _or_unpriced = [nm for nm in ('Home Team Or GG/NG', 'Away Team Or GG/NG',
                                   'Home Or Any Clean Sheet', 'Draw Or Any Clean Sheet',
                                   'Away Or Any Clean Sheet')
                     if any(m['name'] == nm for m in p['markets'])]

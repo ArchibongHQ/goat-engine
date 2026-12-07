@@ -110,13 +110,15 @@ CANONICAL = {"1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_
              "totals", "asian_totals", "team_totals", "btts", "both_halves", "halves",
              "second_half_goals", "result_and_totals", "goal_bounds",
              "excluded_number_of_goals", "to_qualify", "corners",
-             "cards_shots_fouls_offsides"}
+             "cards_shots_fouls_offsides", "draw_or_btts"}
 # F-215 (6 Dec 2026): the 18-key union — 16 canonical keys (incl.
 # second_half_goals + excluded_number_of_goals, per Peter's taxonomy
 # ruling) + the 2 cut families (asian_totals, cards_shots_fouls_offsides),
 # which batches 1-3 record as evaluated-not-selected. The old 16-key set
 # lacked the two canonical keys, so `extra` below FAILed an-checklist on
 # every post-fix board.
+# 7 Dec 2026 (closeout/market-unlock, issue #3): + draw_or_btts, the
+# 18th whitelist family — the 19-key union.
 BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
          "PENDING": "#57606a", "N/A": "#57606a"}
 # The approved 10 slip categories (plan §14, 2 Dec 2026 slip structure

@@ -31,6 +31,10 @@ KEEP = {
  "Both Halves Over 1.5","Both Halves Under 1.5","Home Team Corner Range",
  "Away Team Corner Range","Corner Range","Total Bookings","1st Half - Total Bookings",
  "Shots 1X2","Shots on Target 1X2","Bookings 1X2","Bookings Handicap",
+ # 7 Dec 2026 (closeout/market-unlock, issue #3): the 18th whitelist
+ # family needs its market in the packet -- without it the engine can
+ # never price draw_or_btts (the 2/6/7 Dec packets all carried 0).
+ "Draw Or GG/NG",
 }
 
 def val(d, *keys):

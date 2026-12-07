@@ -24,7 +24,8 @@ RUN = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-0
 CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
              "totals", "team_totals", "btts", "both_halves", "halves",
              "result_and_totals", "goal_bounds", "to_qualify", "corners",
-             "second_half_goals", "excluded_number_of_goals", "asian_totals"]
+             "second_half_goals", "excluded_number_of_goals", "asian_totals",
+             "draw_or_btts"]
 
 def convert(path):
     d = json.load(open(path))
@@ -44,7 +45,7 @@ def convert(path):
         assert (sorted(keys) == sorted(CANONICAL)
                 or sorted(keys) == sorted(CANONICAL + ["cards_shots_fouls_offsides"])), \
             (v["eventId"], keys)
-        assert len(set(keys)) in (17, 18)
+        assert len(set(keys)) in (18, 19)
         v["evaluated_families"] = {
             # NE13: carry combined_score through when present (pre-NE13
             # lists have none; the field is added by the driver now).

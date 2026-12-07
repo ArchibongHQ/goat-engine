@@ -352,7 +352,8 @@ _PREV_MISSING = {'n': 0, 'goals': 50, 'home': 50, 'away': 50,
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
             "totals", "team_totals", "btts", "both_halves", "halves",
             "result_and_totals", "goal_bounds", "to_qualify", "corners",
-            "second_half_goals", "excluded_number_of_goals", "asian_totals"]
+            "second_half_goals", "excluded_number_of_goals", "asian_totals",
+            "draw_or_btts"]
 
 def avg_rate(per_match, key_for, key_against=None):
     if not per_match: return None
@@ -1460,6 +1461,18 @@ def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
                 fams[k] = {"selected": False,
                            "reason": ("Over/Under offered but no whole lines — nothing in the D6 "
                                       "subset; cut family, evaluated, not selected (F-228).")}
+            else:
+                fams[k] = {"selected": False, "reason": "Not offered on the live book"}
+            continue
+        if k == "draw_or_btts":
+            # The 18th whitelist family (7 Dec 2026, issue #3): priced
+            # by the wide engine (batch 6) only. Recorded here so every
+            # driver emits the same key set; combined_score 0.0 is set
+            # by the score loop below (no candidates for this key).
+            if has_market(eid, "Draw Or GG/NG"):
+                fams[k] = {"selected": False,
+                           "reason": ("Offered by the book but not priced in this driver — priced "
+                                      "by the wide engine (batch 6) only; evaluated, not selected.")}
             else:
                 fams[k] = {"selected": False, "reason": "Not offered on the live book"}
             continue

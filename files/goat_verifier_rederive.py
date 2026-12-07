@@ -63,7 +63,7 @@ SHRINK_K_FD = 10.0
 SUPPORTED_FAMILIES = {
     "1x2", "draw_no_bet", "double_chance", "totals", "asian_totals",
     "team_totals", "asian_handicap", "btts", "halves", "both_halves",
-    "corners", "goal_bounds", "result_and_totals",
+    "corners", "goal_bounds", "result_and_totals", "draw_or_btts",
 }
 
 
@@ -371,6 +371,11 @@ def infer_family(market, outcome=""):
         return "asian_handicap"
     if "1X2" in n:
         return "1x2"
+    # 18th whitelist family (7 Dec 2026, issue #3): 'Draw Or GG/NG'
+    # is draw_or_btts. Before the generic ' Or ' branch below, which
+    # would otherwise map it to result_and_totals.
+    if n == "Draw Or GG/NG":
+        return "draw_or_btts"
     # D5 fix (3 Dec 2026): the OR-markets ("Home/Away/Draw Team Or
     # Over/Under X.5", "Or GG", "Or Any Clean Sheet") are result-or-X
     # combos — they map to result_and_totals, never None.
@@ -1083,6 +1088,36 @@ def rederive_probability(family, market, outcome, specifier, event, record,
         if str(outcome).strip().lower() in ("yes", "y", "gg"):
             return p_both, desc
         return 1.0 - p_both, desc
+
+    if family == "draw_or_btts":
+        # 18th whitelist family (7 Dec 2026, issue #3): P(Draw ∪ BTTS)
+        # = P(Draw) + P(BTTS) − P(Draw ∩ BTTS) over the Poisson grid —
+        # the same union the engine prices (P-D in analyze_batch6.py),
+        # re-derived here from the verifier's own lambdas.
+        totals = total_lambdas(record, league_means)
+        if totals is None:
+            return None, "no cached goals data (halves absent, xG absent)"
+        lam_home, lam_away, source, n = totals
+        pd_grid = 0.0
+        btts = 0.0
+        joint = 0.0
+        for h in range(MAX_GOALS + 1):
+            for a in range(MAX_GOALS + 1):
+                p = poisson_pmf(h, lam_home) * poisson_pmf(a, lam_away)
+                if h == a:
+                    pd_grid += p
+                if h >= 1 and a >= 1:
+                    btts += p
+                    if h == a:
+                        joint += p
+        p_yes = pd_grid + btts - joint
+        desc = ("%s lambdas H=%.2f A=%.2f (n=%d), union Draw+BTTS"
+                % (source, lam_home, lam_away, n))
+        if str(outcome).strip().lower() in ("yes", "y"):
+            return p_yes, desc
+        if str(outcome).strip().lower() in ("no", "n"):
+            return 1.0 - p_yes, desc
+        return None, "Draw Or GG/NG outcome %r is not Yes/No" % outcome
 
     if family == "goal_bounds":
         # FIX 1 (6 Dec 2026, family-dominance bug): the re-derived
