@@ -1188,10 +1188,13 @@ def build_families(eid, md, cands, pick):
     return fams
 
 # ---------------- main ----------------
-def level_of(league):
+def level_of(league, home="", away=""):
+    # F-227: team-name-aware. "Premier League Cup" carries no U21 marker
+    # in the league name, so a U21 team name must count as well.
     if "Women" in league: return "Women's"
-    if "U21" in league: return "U21"
-    if "U23" in league: return "U23"
+    text = " ".join([league, home or "", away or ""])
+    if re.search(r"\bu21\b", text, re.IGNORECASE): return "U21"
+    if re.search(r"\bu23\b", text, re.IGNORECASE): return "U23"
     return "Senior"
 
 verdicts = []
@@ -1359,7 +1362,7 @@ for eid in IDS:
             evaluated_families=build_families(eid, md, cands, None),
             score_breakdown=None, combined_score=None, p_win=round(md["ph"], 3), p_draw=round(md["pd"], 3),
             pivoted=False, thin_data=md["thin"], previews_found=PREV[eid]["n"],
-            level=level_of(fx["league"]), market_family=None, original_under_market=None,
+            level=level_of(fx["league"], fx["home"], fx["away"]), market_family=None, original_under_market=None,
             no_bet_reason_code="no_markets"))
         print(f"{eid} {fx['home']} v {fx['away']}: NO_BET no_markets")
         continue
@@ -1439,7 +1442,7 @@ for eid in IDS:
         score_breakdown=s["breakdown"], combined_score=s["total"],
         p_win=p_win_rec, p_draw=round(md["pd"], 3),
         pivoted=pivoted, thin_data=md["thin"], previews_found=pv["n"],
-        level=level_of(fx["league"]), market_family=pick["family"],
+        level=level_of(fx["league"], fx["home"], fx["away"]), market_family=pick["family"],
         original_under_market=orig_under if pivoted else None, pivot_record=pivot_record,
         # FIX 5 Dec 2026 (§2(e) + A1): in_set is a label, and the story
         # handoff is recorded per fixture so the staging proof can

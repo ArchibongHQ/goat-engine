@@ -1315,8 +1315,11 @@ for eid in ORDER:
                                                 'not priced (no joint model for clean-sheet/BTTS '
                                                 'OR combos) — evaluated, not selected.')
     # ---- level ----
+    # F-227: team-name-aware -- a U21 team name counts when the league
+    # name (e.g. "Premier League Cup") carries no age marker.
     lg = NAMES[eid]['league']
-    level = "Women's" if ('Women' in lg or 'women' in lg) else ('U21' if 'U21' in lg else ('U23' if 'U23' in lg else 'Senior'))
+    _level_text = " ".join([lg, NAMES[eid]['home'], NAMES[eid]['away']])
+    level = "Women's" if ('Women' in lg or 'women' in lg) else ('U21' if re.search(r"\bu21\b", _level_text, re.IGNORECASE) else ('U23' if re.search(r"\bu23\b", _level_text, re.IGNORECASE) else 'Senior'))
     home_nm, away_nm = NAMES[eid]['home'], NAMES[eid]['away']
     # ---- verdict ----
     if pick is None:

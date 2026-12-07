@@ -1494,10 +1494,13 @@ def build_families(eid, scored, pick_c, halves_quarantined=False):
                                                 "OR combos) — evaluated, not selected.")
     return fams
 
-def level_of(league):
-    L = league.lower()
-    if "u21" in L: return "U21"
-    if "u23" in L: return "U23"
+def level_of(league, home="", away=""):
+    # F-227: team-name-aware. "Premier League Cup" carries no U21 marker
+    # in the league name, so a U21 team name must count as well.
+    L = (league or "").lower()
+    text = " ".join([league or "", home or "", away or ""]).lower()
+    if re.search(r"\bu21\b", text): return "U21"
+    if re.search(r"\bu23\b", text): return "U23"
     if "women" in L or "wom" in L: return "Women's"
     return "Senior"
 
@@ -1556,7 +1559,7 @@ def main():
             # data-void no-bet (rule 21: only for the five codes)
             verdicts.append(dict(
                 eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
-                kickoff_wat=fx["kickoff_wat"], level=level_of(fx["league"]),
+                kickoff_wat=fx["kickoff_wat"], level=level_of(fx["league"], fx["home"], fx["away"]),
                 verdict="NO_BET", no_bet_reason_code="data_void",
                 market=None, market_id=None, specifier="", outcome=None, odds=None,
                 confidence=None, implied_prob=None, raw_prob=None, value_edge=None,
@@ -1581,7 +1584,7 @@ def main():
             pass
         v = dict(
             eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
-            kickoff_wat=fx["kickoff_wat"], level=level_of(fx["league"]),
+            kickoff_wat=fx["kickoff_wat"], level=level_of(fx["league"], fx["home"], fx["away"]),
             verdict="SELECTION", market=pick_c["market"], market_id=live_market_id(eid, pick_c["market"], pick_c["outcome"]),
             specifier=pick_c["specifier"], outcome=pick_c["outcome"], odds=pick_c["odds"],
             confidence=pick_c["conf"], implied_prob=pick_c["imp_pct"], raw_prob=pick_c["raw_pct"],
