@@ -241,10 +241,14 @@ PV = {
 # whitelist keys. Cut: asian_totals, cards_shots_fouls_offsides only.
 # A2 restored team_totals, btts, handicap_3way and added
 # second_half_goals; A3 added excluded_number_of_goals.
+# F-226 (7 Dec 2026): the two cut families are RECORDED here as
+# evaluated-not-selected (F-228 ruling) — never selectable, score 0.0
+# unless shots candidates price the cards family (see the loop).
 FAMS = ['1x2','double_chance','draw_no_bet','asian_handicap','handicap_3way','totals',
         'team_totals','btts','both_halves','halves','result_and_totals',
         'goal_bounds','to_qualify','corners','second_half_goals',
-        'excluded_number_of_goals']
+        'excluded_number_of_goals','asian_totals',
+        'cards_shots_fouls_offsides']
 
 def spec_for(m, outcome_desc):
     name, desc = m['name'], m['desc']
@@ -1328,8 +1332,22 @@ for eid in ORDER:
                 fams[f] = {'selected': False, 'combined_score': fam_score, 'reason': f"Best non-Under in family ({bc['market']} {bc['outcome']} @ {bc['odds']}, raw {bc['raw']:.1f}%, edge {bc['edge']:+.1f}pp, score {bc['combined']:.1f}) scores below the selected market",
                            'best_line': bl}
     # cards/shots/fouls/offsides: CUT 5 Dec 2026 (§6 step 3, D-b/B2) —
-    # no family entry any more (the reason overwrite that lived here
-    # is deleted with the family).
+    # but RECORDED evaluated-not-selected (F-226 / F-228 ruling): the
+    # loop above writes the entry from the priced shots candidates
+    # when they exist, else the offered / not-offered text.
+    # asian_totals: CUT 5 Dec 2026 (§6 step 3, D-b/B2) — but RECORDED
+    # evaluated-not-selected (F-226 / F-228 ruling). fam_of maps every
+    # Over/Under line (whole lines included) to "totals", so the loop
+    # above always writes "Not offered by the book" for this key; the
+    # reason is corrected here to the D6 labelling (whole lines live
+    # under "totals"). Score stays 0.0 — no separate price exists.
+    if 'asian_totals' in fams:
+        fams['asian_totals']['reason'] = (
+            "No distinct Asian Totals market offered (Over/Under covers "
+            "the lines). Not selected."
+            if 'totals' in offered else
+            "No Over/Under market offered; no Asian Totals lines. "
+            "Not selected.")
     # D5 (3 Dec 2026): Or-GG / Or-Clean-Sheet markets (860-865) are
     # offered but have no joint model in this driver — recorded
     # evaluated-not-selected, never silently skipped.

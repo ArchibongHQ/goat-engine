@@ -1071,10 +1071,13 @@ def score_cand(c, md):
 # whitelist keys. Cut: asian_totals, cards_shots_fouls_offsides only.
 # A2 restored team_totals, btts, handicap_3way and added
 # second_half_goals; A3 added excluded_number_of_goals.
+# F-226 (7 Dec 2026): the two cut families are RECORDED here as
+# evaluated-not-selected (F-228 ruling) — never selectable, score 0.0.
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "team_totals", "btts", "both_halves", "halves", "result_and_totals",
             "goal_bounds", "to_qualify", "corners", "second_half_goals",
-            "excluded_number_of_goals"]
+            "excluded_number_of_goals", "asian_totals",
+            "cards_shots_fouls_offsides"]
 
 def build_families(eid, md, cands, pick):
     fams = {}
@@ -1187,6 +1190,28 @@ def build_families(eid, md, cands, pick):
     s = summ("excluded_number_of_goals")
     fams["excluded_number_of_goals"] = dict(selected=(pick and pick["family"] == "excluded_number_of_goals"),
         reason=("Book exact-total partition: P(not exactly N) per variant (FIX 1). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected.")))
+    # asian_totals — F-226: CUT (5 Dec 2026, D-b/B2) but RECORDED
+    # evaluated-not-selected (F-228 ruling). Whole-line Over/Under
+    # lines are priced under "totals" (D6); there is no separate
+    # Asian Totals price, so this entry is never selected.
+    s = summ("asian_totals")
+    fams["asian_totals"] = dict(selected=False,
+        reason=((s or "No distinct Asian Totals market offered (Over/Under covers the lines).") + " Not selected."))
+    # cards/shots/fouls/offsides — F-226: CUT (5 Dec 2026, D-b/B2)
+    # but RECORDED evaluated-not-selected (F-228 ruling), mirroring
+    # the batch 1-3 record (last-5 rates from the enrichment).
+    enr = ENR.get(eid, {})
+    ngr = enr.get("non_goal_rates", {}) if isinstance(enr, dict) else {}
+    if ngr.get("home") and ngr.get("away"):
+        def avg(side, key):
+            pm = (ngr.get(side) or {}).get("per_match") or []
+            if not pm: return None
+            return sum(x.get(key) or 0 for x in pm) / len(pm)
+        fams["cards_shots_fouls_offsides"] = dict(selected=False,
+            reason=(f"Last-5 rates (min sample 5, shrunk to league mean below that; n=2 quarantined): cards H {avg('home','yellow_cards_for')} / A {avg('away','yellow_cards_for')}; shots on target H {avg('home','shots_on_target_for')} / A {avg('away','shots_on_target_for')}; fouls H {avg('home','fouls_for')} / A {avg('away','fouls_for')}; offsides H {avg('home','offsides_for')} / A {avg('away','offsides_for')}. No cards/shots/fouls/offsides line is in the rule-19 low-variance set; evaluated, not selected."))
+    else:
+        fams["cards_shots_fouls_offsides"] = dict(selected=False,
+            reason="No last-5 cards/shots/fouls/offsides data (fixture offers no such market); rates Not publicly available - evaluated, not selected.")
     # NE13 (fix 9): every evaluated family records its numeric
     # combined_score — the same score() this driver already computed for
     # each candidate (calibrated edge, v4). FIX 5 Dec 2026 (§2(b)+(e),

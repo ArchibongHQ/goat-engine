@@ -351,10 +351,13 @@ _PREV_MISSING = {'n': 0, 'goals': 50, 'home': 50, 'away': 50,
 # whitelist keys. Cut: asian_totals, cards_shots_fouls_offsides only.
 # A2 restored team_totals, btts, handicap_3way and added
 # second_half_goals; A3 added excluded_number_of_goals.
+# F-226 (7 Dec 2026): the two cut families are RECORDED here as
+# evaluated-not-selected (F-228 ruling) — never selectable, score 0.0.
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
             "totals", "team_totals", "btts", "both_halves", "halves",
             "result_and_totals", "goal_bounds", "to_qualify", "corners",
-            "second_half_goals", "excluded_number_of_goals"]
+            "second_half_goals", "excluded_number_of_goals", "asian_totals",
+            "cards_shots_fouls_offsides"]
 
 def avg_rate(per_match, key_for, key_against=None):
     if not per_match: return None
@@ -1456,6 +1459,31 @@ FAM_MARKETS = {
 def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
     fams = {}
     for k in FAM_KEYS:
+        # F-226: the two cut families are RECORDED evaluated-not-selected
+        # (F-228 ruling), never priced or selected in this driver. The
+        # cards record mirrors the batch 1-3 text (last-5 rates from the
+        # enrichment); the Asian Totals record notes the D6 labelling
+        # (whole lines live under "totals"). The NE13 score loop below
+        # records 0.0 for both (no candidates carry these families).
+        if k == "asian_totals":
+            fams[k] = {"selected": False,
+                       "reason": "No distinct Asian Totals market offered (Over/Under covers the lines). Not selected."}
+            continue
+        if k == "cards_shots_fouls_offsides":
+            enr = ENR.get(eid, {})
+            ngr = enr.get("non_goal_rates", {}) if isinstance(enr, dict) else {}
+            if ngr.get("home") and ngr.get("away"):
+                def _avg(side, key):
+                    pm = (ngr.get(side) or {}).get("per_match") or []
+                    if not pm:
+                        return None
+                    return sum(x.get(key) or 0 for x in pm) / len(pm)
+                fams[k] = {"selected": False,
+                           "reason": (f"Last-5 rates (min sample 5, shrunk to league mean below that; n=2 quarantined): cards H {_avg('home', 'yellow_cards_for')} / A {_avg('away', 'yellow_cards_for')}; shots on target H {_avg('home', 'shots_on_target_for')} / A {_avg('away', 'shots_on_target_for')}; fouls H {_avg('home', 'fouls_for')} / A {_avg('away', 'fouls_for')}; offsides H {_avg('home', 'offsides_for')} / A {_avg('away', 'offsides_for')}. No cards/shots/fouls/offsides line is in the rule-19 low-variance set; evaluated, not selected.")}
+            else:
+                fams[k] = {"selected": False,
+                           "reason": "No last-5 cards/shots/fouls/offsides data (fixture offers no such market); rates Not publicly available - evaluated, not selected."}
+            continue
         cs = [c for c in scored if c["family"] == k]
         if pick_c is not None and pick_c["family"] == k:
             pc = pick_c
