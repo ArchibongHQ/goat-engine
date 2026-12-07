@@ -1175,6 +1175,28 @@ def _parse_handicap_3way(text):
     return None
 
 
+_AH_LINE_RE = re.compile(r"^AH\s+(Home|Away)\s+([+-]?\d+(?:\.\d+)?)$")
+
+
+def _parse_ah_line(label):
+    """Parse (side, line) from an Asian Handicap priced-line label.
+
+    Labels are the engine's candidate form ("AH Home +1.5",
+    "AH Away -0.5"): the number is the line added to the chosen
+    side, the same convention ah_cover_prob and recompute_ah use.
+    Returns (side, line) with side in ('home', 'away'), or None.
+    """
+    if not label:
+        return None
+    m = _AH_LINE_RE.match(label.strip())
+    if not m:
+        return None
+    try:
+        return m.group(1).lower(), float(m.group(2))
+    except ValueError:
+        return None
+
+
 def _handicap_3way_probs(lam_h, lam_a, shift):
     """Skellam margin probabilities (home, draw, away) for a 3-way handicap.
 
@@ -2926,7 +2948,8 @@ def audit_board(verdicts, enrichment_map=None):
 
 
 def audit_priced_lines(verdict, lam_h=None, lam_a=None):
-    """Audit the PRICED (non-selected) 1X2 / DNB / DC / handicap-3way lines.
+    """Audit the PRICED (non-selected) 1X2 / DNB / DC / handicap-3way /
+    AH lines.
 
     The selected-leg recomputes (recompute_1x2, recompute_dnb_dc,
     recompute_handicap_3way) only ever see the picked leg's raw_prob,
@@ -2946,6 +2969,12 @@ def audit_priced_lines(verdict, lam_h=None, lam_a=None):
         or P(not lose) instead is flagged PRICED_DNB_IS_WIN_PROB /
         PRICED_DNB_IS_NOT_LOSE.
       * DC: claimed P vs the union from the blended triple.
+      * AH: claimed P vs the Skellam cover probability from the
+        BLENDED lambdas (the lambda_total + Skellam inversion of
+        the recorded blended 1X2, F-229). A line checked against
+        the rationale pair that priced it would only reproduce it,
+        not check it, so when no blended-basis lambdas are in the
+        record the line yields NO_BASIS, not a mismatch.
       * handicap_3way: claimed P vs the Skellam margin recompute;
         a (1:0) Home / (0:1) Away line that matches the blended DC
         union instead is named as the known Finding-H1 basis
@@ -2961,7 +2990,12 @@ def audit_priced_lines(verdict, lam_h=None, lam_a=None):
     """
     results = []
     if lam_h is None or lam_a is None:
-        lam_h, lam_a, _lt, _src, _fl = resolve_lambdas(verdict)
+        lam_h, lam_a, _lt, lam_source, _fl = resolve_lambdas(verdict)
+    else:
+        # Caller-supplied lambdas: their basis is unknown, so the AH
+        # section (which must run on the blended basis only, F-229)
+        # treats them as unusable.
+        lam_source = None
     triple = _parse_1x2_triple(verdict)
     fams = verdict.get("evaluated_families") or {}
 
@@ -3141,6 +3175,54 @@ def audit_priced_lines(verdict, lam_h=None, lam_a=None):
                                   "H %.1f%% / D %.1f%% / A %.1f%% -> %.1f%%%s"
                                   % (label, p_home * 100, p_draw * 100,
                                      p_away * 100, expected, note))})
+
+    # ---- AH: cover probability from the blended lambdas ----------
+    # F-229: the AH family is priced off the pure Poisson grid while
+    # the 1X2 uses the book blend, so a wrong AH line is invisible
+    # to the 1X2/DNB/DC checks above -- the Al Sadd leg claimed
+    # P(away not-lose) 62.7% against a blended P(home win) 53.6%.
+    # The recompute runs off the blended lambdas (the lambda_total +
+    # Skellam inversion); when those are not in the record the line
+    # is NO_BASIS, because checking it against the rationale pair
+    # that priced it would reproduce it, not check it.
+    reason = (fams.get("asian_handicap") or {}).get("reason") or ""
+    for entry in parse_priced_lines(reason):
+        label = entry["label"]
+        parsed = _parse_ah_line(label)
+        if parsed is None:
+            continue
+        side, line = parsed
+        claimed = entry["claimed_pct"]
+        if entry["best_only"] and claimed == 0.0:
+            results.append({"family": "asian_handicap", "label": label,
+                            "claimed_pct": claimed, "recomputed_pct": None,
+                            "delta_pts": None, "flags": ["NO_BASIS"],
+                            "basis": ("%s: placeholder raw 0.0%% -- line unpriced, "
+                                      "not checkable" % label)})
+            continue
+        if (lam_source != "lambda_total + Skellam inversion"
+                or lam_h is None or lam_a is None):
+            results.append({"family": "asian_handicap", "label": label,
+                            "claimed_pct": claimed, "recomputed_pct": None,
+                            "delta_pts": None, "flags": ["NO_BASIS"],
+                            "basis": ("%s: no blended-basis lambdas in record "
+                                      "(F-229: the rationale pair that "
+                                      "priced the line cannot check it)"
+                                      % label)})
+            continue
+        p_cover, _p_push = ah_cover_prob(lam_h, lam_a, line, side)
+        expected = p_cover * 100.0
+        delta = claimed - expected
+        flags = []
+        if abs(delta) >= DELTA_WEAK:
+            flags.append("PRICED_LINE_MISMATCH")
+        results.append({"family": "asian_handicap", "label": label,
+                        "claimed_pct": claimed,
+                        "recomputed_pct": round(expected, 1),
+                        "delta_pts": round(delta, 1), "flags": flags,
+                        "basis": ("%s: Skellam p_cover %.1f%% from blended "
+                                  "lambdas %.2f/%.2f"
+                                  % (label, expected, lam_h, lam_a))})
     return results
 
 

@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
 import goal_verifier_evidence as ge  # noqa: E402
-from goal_verifier_evidence import audit_board, audit_pick  # noqa: E402
+from goal_verifier_evidence import audit_board, audit_pick, audit_priced_lines  # noqa: E402
 
 RUN_DIR = os.path.expanduser("~/workspace/backups/goat-run-2026-12-02")
 # The board-backed tests pin the MORNING board (184 verdicts, morning
@@ -370,6 +370,72 @@ class EvidenceBoardCase(unittest.TestCase):
         self.assertAlmostEqual(lam_h, 1.50, delta=0.01)
         self.assertAlmostEqual(lam_a, 1.53, delta=0.01)
         self.assertAlmostEqual(lam_total, 3.03, delta=0.01)
+
+    # -------------------------------------------------------------- F-229
+    # (commit 2): the blended-basis priced-lines check covers AH.
+
+    def _al_sadd_priced_lines_verdict(self):
+        verdict, _ = self._al_sadd_verdict()
+        verdict["evaluated_families"]["asian_handicap"] = {
+            "reason": ("Priced from the goals margin distribution "
+                       "(whole lines: value = P(win) + 1/2 P(push)). "
+                       "AH Away +0.5 @3.10 P 62.7% imp 30.2%; "
+                       "AH Home -0.5 @1.35 P 53.6% imp 70.0%. "
+                       "Not selected: no AH line outscores the pick.")}
+        return verdict
+
+    def test_f229_priced_ah_line_mismatch_flagged(self):
+        # The Al Sadd shape as PRICED lines: Away +0.5 claims 62.7%
+        # against the blended 46.3% (delta +16.4, PRICED_LINE_MISMATCH),
+        # while Home -0.5 claims 53.6% against the blended 53.7%
+        # (delta -0.1, no flag). Pre-fix AH lines were never checked.
+        verdict = self._al_sadd_priced_lines_verdict()
+        lines = [r for r in audit_priced_lines(verdict)
+                 if r["family"] == "asian_handicap"]
+        self.assertEqual(len(lines), 2)
+        away = next(r for r in lines if r["label"] == "AH Away +0.5")
+        self.assertAlmostEqual(away["recomputed_pct"], 46.3, delta=0.5)
+        self.assertAlmostEqual(away["delta_pts"], 16.4, delta=0.5)
+        self.assertIn("PRICED_LINE_MISMATCH", away["flags"])
+        home = next(r for r in lines if r["label"] == "AH Home -0.5")
+        self.assertAlmostEqual(home["recomputed_pct"], 53.7, delta=0.5)
+        self.assertAlmostEqual(home["delta_pts"], -0.1, delta=0.5)
+        self.assertEqual(home["flags"], [])
+
+    def test_f229_priced_ah_line_no_basis_without_blended_lambdas(self):
+        # Only the rationale pair is in the record, so there are no
+        # blended-basis lambdas: the line is NO_BASIS, not a
+        # mismatch -- checking it against the pair that priced it
+        # would reproduce it, not check it.
+        verdict = {
+            "eventId": "sr:match:99999998", "home": "A", "away": "B",
+            "market": "Handicap", "outcome": "Away (+0.5)",
+            "specifier": "hcp=-0.5",
+            "odds": 3.1, "raw_prob": 62.7, "implied_prob": 30.2,
+            "confidence": 42.7, "raw_edge": 94.5,
+            "rationale": "Model lambda H 1.50 / A 1.53 (total 3.03).",
+            "evaluated_families": {
+                "asian_handicap": {
+                    "reason": ("Priced from the goals margin "
+                               "distribution. AH Away +0.5 @3.10 "
+                               "P 62.7% imp 30.2%.")}},
+            "score_breakdown": {"data": 25},
+        }
+        lines = [r for r in audit_priced_lines(verdict)
+                 if r["family"] == "asian_handicap"]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["flags"], ["NO_BASIS"])
+        self.assertIsNone(lines[0]["recomputed_pct"])
+        self.assertIsNone(lines[0]["delta_pts"])
+
+    def test_f229_parse_ah_line(self):
+        self.assertEqual(ge._parse_ah_line("AH Home +1.5"), ("home", 1.5))
+        self.assertEqual(ge._parse_ah_line("AH Away -0.5"), ("away", -0.5))
+        self.assertEqual(ge._parse_ah_line("AH Away +0.5"), ("away", 0.5))
+        self.assertEqual(ge._parse_ah_line("AH Home -1.0"), ("home", -1.0))
+        self.assertIsNone(ge._parse_ah_line("DNB Home"))
+        self.assertIsNone(ge._parse_ah_line("AH Home"))
+        self.assertIsNone(ge._parse_ah_line(""))
 
 
 if __name__ == "__main__":
