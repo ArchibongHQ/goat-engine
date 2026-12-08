@@ -14,6 +14,7 @@ import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
 import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
 # re-implement the split.
+import draw_rule as _dr  # F9: published draw rule (flagged OFF by default)
 
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
@@ -654,7 +655,7 @@ def build_cands(eid, M):
     if m.get("Home") and m.get("Draw") and m.get("Away"):
         imp = ti([float(m["Home"]), float(m["Draw"]), float(m["Away"])])[0]
         add(cand("1x2", "1X2", "", "Home", m["Home"], ph, imp[0], False, in_set=True, direction="home"))
-        add(cand("1x2", "1X2", "", "Draw", m["Draw"], pd, imp[1], False, in_set=False, direction="draw"))
+        add(cand("1x2", "1X2", "", "Draw", m["Draw"], pd, imp[1], False, in_set=_dr.draw_eligible(ph, pd, pa), direction="draw"))
         add(cand("1x2", "1X2", "", "Away", m["Away"], pa, imp[2], False, in_set=True, direction="away"))
     # ---- DNB (rule 25 EV)
     m = get_markets(eid, "Draw No Bet")
@@ -1627,7 +1628,7 @@ def main():
         # calibrated edge. Captured before the NO_BET branch so a
         # data-void fixture still records its (empty) candidate list.
         _snap = _snapshot_candidates(
-            {"ph": M["ph"], "pd": M["pd"], "pa": M["pa"]}, scored)
+            {"ph": M["ph"], "pd": M["pd"], "pa": M["pa"], "lh": M["lh"], "la": M["la"]}, scored)
         if _snap is not None:
             ALL_CANDS[eid] = _snap
         else:
