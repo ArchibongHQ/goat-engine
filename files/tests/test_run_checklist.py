@@ -400,6 +400,51 @@ class TestSlipBuild(ChecklistCase):
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS", items["slip-build"]["evidence"])
 
+    # Slip-ranking ruling (7 Dec 2026): the Tier 1 "3 odds" slip ranks
+    # by c_hat, not combined_score — a Tier 1 leg's combined_score is
+    # borrowed from the verdict's totals family, not the Over 1.5 line.
+    # The delivered leg carries c_hat as its confidence field.
+    def _tier1_leg(self, event_id, c_hat, combined_score):
+        return dict(self.vs[0], eventId=event_id, home="Home " + event_id[-3:],
+                    combined_score=combined_score, confidence=c_hat,
+                    sourced_from="tier1_calibrated_pool",
+                    market="Over/Under", outcome="Over 1.5",
+                    specifier="total=1.5", market_id="18")
+
+    def test_tier1_chat_order_passes_despite_combined_score_order(self):
+        # The 7 Dec board shape: Abha c_hat 69.4 / cs 56.01 first, Al Wasl
+        # 69.0 / 56.93 second, Bnei Yehuda 68.6 / 56.62 third — c_hat
+        # descending, combined_score NOT descending. Must PASS.
+        legs = [self._tier1_leg("sr:match:301", 69.4, 56.01),
+                self._tier1_leg("sr:match:302", 69.0, 56.93),
+                self._tier1_leg("sr:match:303", 68.6, 56.62)]
+        self.slips = {"3 odds": {"legs": legs}}
+        code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "PASS", items["slip-build"]["evidence"])
+        self.assertIn("c_hat", items["slip-build"]["evidence"])
+
+    def test_tier1_out_of_chat_order_fails(self):
+        legs = [self._tier1_leg("sr:match:301", 68.6, 56.62),
+                self._tier1_leg("sr:match:302", 69.4, 56.01),
+                self._tier1_leg("sr:match:303", 69.0, 56.93)]
+        self.slips = {"3 odds": {"legs": legs}}
+        code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "FAIL")
+        self.assertIn("c_hat", items["slip-build"]["evidence"])
+
+    def test_tier1_without_calibrated_source_falls_back_to_combined_score(self):
+        # Legs that are not Tier 1 synthetic legs (no sourced_from) use
+        # the old combined-score check, so pre-calibrated re-run boards
+        # keep their verdict.
+        a = dict(self.vs[0], combined_score=80)
+        b = dict(self.vs[0], eventId="sr:match:200", home="Other FC", combined_score=60)
+        self.slips = {"3 odds": {"legs": [a, b]}}
+        code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "PASS", items["slip-build"]["evidence"])
+        self.slips = {"3 odds": {"legs": [b, a]}}
+        code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "FAIL")
+
 
 class TestAcquisition(ChecklistCase):
     def test_srl_case_insensitive(self):
