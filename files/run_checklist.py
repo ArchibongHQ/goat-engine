@@ -1079,10 +1079,10 @@ def main():
             if requested - booked != unmatched_n:
                 problems.append(f"{name}: unaccounted shortfall: requested {requested} - booked {booked} "
                                 f"= {requested - booked} but {unmatched_n} unmatched legs recorded")
-            c = code_by_cat.get(name)
+            c = code_by_cat.get(slip_canonical(name))
             if c and c.get("code") != b.get("code"):
                 problems.append(f"{name}: codes.json {c.get('code')} != booking {b.get('code')}")
-            if name not in code_by_cat:
+            if slip_canonical(name) not in code_by_cat:
                 problems.append(f"{name}: booked slip has no codes.json entry")
             evs = {l.get("eventId") for l in b.get("booked_legs", [])}
             if len(evs) != len(b.get("booked_legs", [])):
