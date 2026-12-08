@@ -66,8 +66,19 @@ def fake_selection(x, _cache=None):
 
 
 def fake_create_code(selections):
-    return {"code": "FAKE01", "loadUrl": "https://example.invalid/FAKE01",
+    # Piece 13 (weekly-review fix 11a) rejects a code already issued
+    # to another slip, and the real share-code API mints a distinct
+    # code per distinct selection set. A mock that returns one code
+    # for every slip would make every slip after the first a
+    # duplicate and none of them would be journaled — so mint a
+    # distinct code per call, as the real API does.
+    fake_create_code.counter += 1
+    code = "FAKE%02d" % fake_create_code.counter
+    return {"code": code, "loadUrl": "https://example.invalid/" + code,
             "ticket_legs": len(selections)}, {"bizCode": 10000}
+
+
+fake_create_code.counter = 0
 
 
 class TestBookingDriverRegenWiring(unittest.TestCase):
@@ -87,6 +98,21 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
             json.dump(self.verdicts_doc, f)
         shutil.copy(os.path.join(RUN, "early_codes.json"),
                     os.path.join(self.tmp, "early_codes.json"))
+        # Weekly-review fix 11, rule 2: a never_rebook (Overnight)
+        # slip keeps its standing code only with early-pass booked-leg
+        # evidence from early_booking.json. The real 2 Dec file keys
+        # its slips by the old category name ("all_early"); the current
+        # format (5/7 Dec) keys by display name ("Overnight"), which
+        # the booker maps to the internal name. Re-key the real KWTDBC
+        # legs into the current format so the fixture carries the
+        # evidence the check requires.
+        real_eb = json.load(open(os.path.join(RUN, "early_booking.json")))
+        legs = real_eb["slips"]["all_early"]["booked_legs"]
+        with open(os.path.join(self.tmp, "early_booking.json"), "w") as f:
+            json.dump({"date": "2026-12-02", "run": "early_pass",
+                       "slips": {"Overnight": {
+                           "status": "booked", "code": "KWTDBC",
+                           "booked_legs": legs}}}, f)
         self.journal = os.path.join(self.tmp, "regen_journal.json")
         self.out_dir = os.path.join(self.tmp, "regen_out")
         # Canonical (4 Dec) booker contract: slips.json in the run dir,
