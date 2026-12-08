@@ -378,6 +378,40 @@ def grade_goat_pick(pick, result_row):
                     "profit_fraction": frac,
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
+        if fam == "handicap_3way":
+            # 3-way handicap (market 14 "Handicap", F-235): the (h:a) in
+            # the outcome label is a starting score added to the FT
+            # scoreline; Home/Draw/Away is then decided on the adjusted
+            # score. No push: Draw (h:a) is a payable third outcome, not
+            # a refund. The handicap rides in the outcome label
+            # ("Away (0:2)") and in the market desc; the pick specifier
+            # is driver-dependent (hcp=3:0 vs "") so the outcome text is
+            # the reliable source. When a specifier IS present it must
+            # agree with the outcome label, else the record is
+            # contradictory and the leg is refused, never guessed.
+            m = re.match(r"\s*(Home|Draw|Away)\s*\((\d+):(\d+)\)\s*$", outcome)
+            if not m:
+                return _not_gradeable(
+                    f"unparseable handicap_3way outcome: {outcome!r}")
+            side = m.group(1).lower()
+            hcp_home, hcp_away = int(m.group(2)), int(m.group(3))
+            if spec:
+                # _spec_value only parses "hcp=<number>"; the 3-way form
+                # is "hcp=h:a", so parse it directly here.
+                hm = re.search(r"hcp=(\d+):(\d+)", spec)
+                if hm and (int(hm.group(1)), int(hm.group(2))) != (hcp_home, hcp_away):
+                    return _not_gradeable(
+                        f"handicap_3way specifier {spec!r} disagrees with outcome {outcome!r}")
+            adj_home = mr.home_goals + hcp_home
+            adj_away = mr.away_goals + hcp_away
+            won_side = ("home" if adj_home > adj_away
+                        else "away" if adj_away > adj_home else "draw")
+            word = "win" if won_side == side else "loss"
+            frac = STAKE_FRACTION[word]
+            return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
+                    "profit_fraction": frac,
+                    "profit_units": profit_units(frac, odds) if odds is not None else None,
+                    "reason": None}
         if fam == "to_qualify":
             return _not_gradeable(
                 "to-qualify needs the tie outcome (aggregate / ET / penalties), not one leg's scoreline")
