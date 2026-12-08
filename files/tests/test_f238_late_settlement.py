@@ -21,9 +21,36 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import importlib.util
+
+FILES_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, FILES_DIR)
+
+
+def _load_local_module(name):
+    """Load <name>.py from THIS repo's files dir by path.
+
+    The full suite loads test_e3_score_path.py first, which imports
+    results_fetch from the LIVE pipeline dir (E3_MODULES_DIR defaults
+    to live) — so a plain `import results_fetch` here would get the
+    live copy, which has no merge_event_lists / --include-events, and
+    these tests would error in the suite while passing standalone.
+    Loading by path guarantees this file tests the repo code.
+    """
+    path = os.path.join(FILES_DIR, name + ".py")
+    spec = importlib.util.spec_from_file_location(name + "_local", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 import morning_scoring as ms
 import results_fetch as rf
+
+if not hasattr(rf, "merge_event_lists"):
+    rf = _load_local_module("results_fetch")
+if not hasattr(ms, "results_fetch_argv"):
+    ms = _load_local_module("morning_scoring")
 
 TMPROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmp")
 os.makedirs(TMPROOT, exist_ok=True)
