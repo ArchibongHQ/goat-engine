@@ -389,6 +389,10 @@ _LEG_FIELDS = (
     "kickoff_wat", "league", "market", "market_family", "market_id",
     "odds", "outcome", "p_model_pct", "pivoted", "raw_edge", "raw_prob",
     "sourced_from", "specifier", "thin_data",
+    # F5b: the sharp edge record + the report-only flag ride on the
+    # leg into slips.json (absent legs carry None, as every other
+    # optional field does).
+    "sharp_edge", "flag_for_review", "flag_reasons",
 )
 
 
@@ -397,8 +401,22 @@ def _leg_object(v):
     return {k: v.get(k) for k in _LEG_FIELDS}
 
 
+def _sharp_flag_suffix(v):
+    """Board-visible marker for a leg flagged on sharp edge (F5b).
+
+    Only a sharp-edge flag reason produces the marker -- a leg
+    flagged for another reason (merge citation, story) keeps its
+    existing rendering and is not relabelled as a sharp flag."""
+    reasons = v.get("flag_reasons") or []
+    sharp = [r for r in reasons
+             if isinstance(r, str) and r.startswith("sharp_edge:")]
+    if not sharp:
+        return ""
+    return " [%s -- flagged for review]" % sharp[0].split(" (")[0]
+
+
 def build_slips(verdicts, data, config_path=None, codes=None, events=None,
-                run_dir=None):
+                run_dir=None, sharp_closes=None):
     """Build the report's slip table from the slips config (NE11).
 
     Leg lists come from slip_builder.build_slips() — the config is the
@@ -412,7 +430,10 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
     Tier 1 inputs live (enrichment_v2.json, football_data/parsed.json,
     football_data/team_mapping.json); the run date for the stakes
     as-of comes from ``data`` ("date") or the run-dir name, and every
-    missing input fails open (see _tier1_inputs).
+    missing input fails open (see _tier1_inputs). ``sharp_closes``
+    (F5b, optional): {eventId: sharp_close} passed through to
+    slip_builder.build_slips -- with None the sharp edge is inert and
+    no leg is annotated or flagged.
 
     NE27: codes is the display-name -> code map from codes.json (the
     CURRENT board's codes, as main() loads them from BASE/codes.json).
@@ -442,7 +463,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                                      events=events, enrichment=enrichment,
                                      stakes_parsed_path=stakes_parsed_path,
                                      stakes_as_of=stakes_as_of,
-                                     team_mapping=team_mapping)
+                                     team_mapping=team_mapping,
+                                     sharp_closes=sharp_closes)
     display = slip_builder.display_map(cfg)
     byid = {v["eventId"]: v for v in verdicts}
     slips = []
@@ -516,6 +538,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 + (" (ladder)" if mark_ladder
                    and (v.get("specifier") or "") in ("total=1.5", "total=2.5")
                    and str(v.get("outcome", "")).startswith("Over") else "")
+                + _sharp_flag_suffix(v)
                 for v in legs
             ],
             "combined_odds": combined,
@@ -1856,7 +1879,28 @@ def main(argv=None):
     mode.add_argument("--use-existing-slips", action="store_true",
                       help="render from the gated slips.json on disk; "
                            "never rebuild or rewrite it")
+    ap.add_argument("--sharp-closes", default=None,
+                    help="F5b: path to a {eventId: sharp_close} JSON "
+                         "(sharp_closing.json shape). With it, legs are "
+                         "annotated with their sharp edge + the "
+                         "report-only flag at slip-build time. Without "
+                         "it the feature is inert. An unreadable file "
+                         "warns and builds without sharp edges -- the "
+                         "sharp tier is an enhancement, never a reason "
+                         "to fail the morning.")
     args = ap.parse_args(argv)
+    sharp_closes = None
+    if args.sharp_closes:
+        try:
+            with open(args.sharp_closes, encoding="utf-8") as f:
+                sharp_closes = json.load(f)
+            if not isinstance(sharp_closes, dict):
+                raise ValueError("sharp closes JSON must be an object")
+        except (OSError, ValueError) as exc:
+            print(f"[build_report] --sharp-closes unreadable "
+                  f"({type(exc).__name__}: {exc}) -- building without "
+                  f"sharp edges", file=sys.stderr)
+            sharp_closes = None
     verdicts_data = load("verdicts.json")
     verdicts = verdicts_data["verdicts"]
     # B1: story verdicts are optional -- a v3-only board has none.
@@ -1890,7 +1934,7 @@ def main(argv=None):
 
     slips = _load_gated_slips() if args.use_existing_slips \
         else build_slips(verdicts_sorted, verdicts_data, codes=codes,
-                         events=events)
+                         events=events, sharp_closes=sharp_closes)
     # Overnight code comes from the early pass's early_codes.json, never
     # hardcoded: a stale literal here once named a superseded code
     # (KWTDBC) instead of the real early-pass code. Fall back to the
