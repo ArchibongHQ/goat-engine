@@ -47,14 +47,20 @@ def _read(name):
 
 
 def _cand(edge, raw_prob, market="Over/Under", outcome="Over 2.5",
-          eligible=True, label=None):
-    return {"edge": edge, "raw_prob": raw_prob, "eligible": eligible,
-            "market": market, "outcome": outcome,
-            "label": label or ("%s %s" % (market, outcome))}
+          eligible=True, label=None, raw_edge=None):
+    c = {"edge": edge, "raw_prob": raw_prob, "eligible": eligible,
+         "market": market, "outcome": outcome,
+         "label": label or ("%s %s" % (market, outcome))}
+    if raw_edge is not None:
+        c["raw_edge"] = raw_edge
+    return c
 
 
 CORNERS = ("Away Team Total Corners", "Over 3.5")
-CORNERS_PICK = _cand(2.6, 63.0, *CORNERS)
+# Weekly-review item 1 (6 Dec 2026): the corners lean-only gate
+# needs raw edge >= +8 — the fixture carries raw_edge 9.0 so the
+# pick clears the gate (calibrated edge 2.6 stays as recorded).
+CORNERS_PICK = _cand(2.6, 63.0, *CORNERS, raw_edge=9.0)
 GG_STORY = {"market": "GG/NG", "outcome": "Yes"}
 CORNERS_STORY = {"market": "Away Team Total Corners", "outcome": "Over 4.5"}
 

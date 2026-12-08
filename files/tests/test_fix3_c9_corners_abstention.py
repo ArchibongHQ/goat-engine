@@ -34,10 +34,13 @@ Fix (staging only):
   corners-vs-corners) still block with story_disagrees_unresolved.
 
 Expected effect on the 7 proof-run-3 corners picks (synthetic copies
-of their exact shapes below): 4 book into Corners 10 (KEEP +
-SUPPORTED + edge >= -5); 3 stay out for reasons untouched by this
-fix — 2 KEEP_LABELLED (verifier label, never eligible) and 1 KEEP
-but WEAKLY_SUPPORTED (audit gate, not the story block).
+of their exact shapes below): 3 book into Corners 10 (KEEP +
+SUPPORTED + edge >= 0, long odds >= 2.00 need edge >= +5 —
+weekly-review item 4, 6 Dec 2026); 4 stay out — 2 KEEP_LABELLED
+(verifier label, never eligible), 1 KEEP but WEAKLY_SUPPORTED
+(audit gate, not the story block), and 1 KEEP + SUPPORTED
+(sr:match:72723370, edge 2.6 @ 2.05) that fails the new long-odds
+rule. (Was 4 bookable under the old edge floor -5.)
 
 Run from the slice staging dir:
     python3 -m unittest test_fix3_c9_corners_abstention -v
@@ -260,13 +263,22 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
         goat_merge._resolve_story(v)
         return v, slip_builder.eligibility(v, {})
 
-    def test_four_bookable_corners_legs_become_eligible(self):
-        bookable = [PROOF3_CORNERS[i] for i in (1, 4, 5, 6)]
+    def test_three_bookable_corners_legs_become_eligible(self):
+        bookable = [PROOF3_CORNERS[i] for i in (4, 5, 6)]
         for row in bookable:
             v, (ok, reason) = self._run(row)
             self.assertEqual(v["story_resolution"], ABSTAIN, row)
             self.assertTrue(ok, (row, reason))
             self.assertEqual(reason, "eligible")
+
+    def test_long_odds_corners_leg_fails_the_new_floor(self):
+        # Weekly-review item 4 (6 Dec 2026): long odds (>= 2.00)
+        # need calibrated edge >= +5. sr:match:72723370 (edge 2.6
+        # @ 2.05) was the 4th bookable leg under the old -5 floor.
+        v, (ok, reason) = self._run(PROOF3_CORNERS[1])
+        self.assertEqual(v["story_resolution"], ABSTAIN)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "long_odds_edge:2.6<5.0@2.05")
 
     def test_labelled_and_weakly_supported_legs_stay_out(self):
         # KEEP_LABELLED: never eligible (verifier label), abstention
@@ -285,7 +297,7 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
             self.assertTrue(reason.startswith(expectations[row[0]]),
                             (row, reason))
 
-    def test_corners_10_takes_the_four_eligible_legs(self):
+    def test_corners_10_takes_the_three_eligible_legs(self):
         with open(os.path.join(STAGE, "slips_config.json")) as f:
             cfg = json.load(f)
         cat = [c for c in cfg["categories"]
@@ -295,14 +307,14 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
             v, (ok, _reason) = self._run(row)
             if ok:
                 eligible.append(v)
-        self.assertEqual(len(eligible), 4)
+        self.assertEqual(len(eligible), 3)
         legs, qualified, shortfall, _notes = slip_builder._build_top_n(
             cat, eligible, cfg)
-        self.assertEqual(qualified, 4)
-        self.assertEqual(len(legs), 4)
+        self.assertEqual(qualified, 3)
+        self.assertEqual(len(legs), 3)
         self.assertEqual(
             {l["eventId"] for l in legs},
-            {"sr:match:72723370", "sr:match:73093196",
+            {"sr:match:73093196",
              "sr:match:71945446", "sr:match:72036342"})
         # Only corners legs, ranked by combined score (top first).
         self.assertTrue(all(l["market_family"] == "corners"
