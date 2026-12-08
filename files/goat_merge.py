@@ -126,6 +126,7 @@ confidence / raw_prob) is a problem, not a silent pass.
 import copy
 import json
 import math
+import os
 import re
 
 try:
@@ -1232,3 +1233,821 @@ def enrichment_by_id(enrichment_doc):
     if isinstance(enrichment_doc, dict):
         return enrichment_doc
     return {}
+
+
+# ---------------------------------------------------------------------------
+# STORY AT MERGE TIME (Option A — Week 2 fix, 8 Dec 2026)
+#
+# The story selector runs AFTER the batches (cron step 6b), so when the
+# batches call goat_scoring.decide_pick the story input is always None
+# ("no story input" on every 8 Dec batch 4-6 verdict; batches 1-3 never
+# call decide_pick at all). The merge is the first point where both the
+# final picks AND story_verdicts.json exist, so the story's near-tie
+# rule is applied here, once, over each fixture's persisted scored
+# candidates + story verdict.
+#
+# Candidate plumbing: the merge CANNOT reconstruct candidate lists from
+# evaluated_families best_lines — measured on the 8 Dec board, the
+# best_line pool misses 12/23 story candidates on the batch-6 oracle
+# (the story candidate is usually NOT its family's best_line). Batches
+# 1-5 therefore persist their full scored candidate lists to
+# analysis_results/batch_N_candidates.json (batch 6 already did); the
+# merge loads them here. This is data plumbing, NOT a story-logic
+# change: no driver loads story_verdicts.json newly, batches 1-3 still
+# never call decide_pick, and the story application stays single-point
+# at the merge.
+#
+# Rule (final form): pool = persisted candidates;
+# decision = decide_pick(pool, story_verdict) — G1: the story candidate
+# is eligible and within STORY_NEAR_TIE_PTS (5.0) of decide_pick's
+# pre-story max-EDGE pick. PLUS the board-pick guard G2: the story
+# candidate's edge >= the BOARD pick's value_edge - 5.0. G2 binds only
+# when decide_pick's pre differs from the board pick (batches 1-3
+# in_set-vs-raw>=50 drift; pivoted verdicts). Swap iff G1 AND G2 AND
+# the story candidate != the board pick. story_applied (recorded) = a
+# swap happened. On a G2-block the merge records its own reason
+# ("story market ... within 5 pts of max-EDGE but X pts below the
+# published pick; published pick stands").
+#
+# Disagreement resolution (D-d): a story (dis)agreement left unresolved
+# blocks the leg in slip_builder.story_check, so the merge resolves
+# every story verdict it sees using the near-tie rule as the
+# adjudication. Swap -> the final pick IS the story market, so
+# story_disagrees is False (decide_pick semantics) and the swap itself
+# is the record (story_applied + decision_reason + pick_changed_from);
+# no resolution field is needed. No-swap with a genuine disagreement ->
+# story_pick + story_resolution_reason are set so normalise_board's
+# _resolve_story (which runs AFTER this application) records
+# "engine_stands:<reason>" and the leg stays bookable. Corners ->
+# story_abstains=True, story_disagrees=False, _resolve_story records
+# "story_abstains:corners_no_view". Agreement (story candidate IS the
+# board pick) records applied=False by design.
+#
+# decide_pick / final_story_flags are INJECTED as parameters (never
+# imported): goat_merge is stdlib-only with no imports — the same
+# sibling-loader discipline goat_scoring uses for _infer_family.
+# With no injected functions the application is a counted no-op.
+# The story step must run BEFORE the merge in the pipeline (cron step
+# 6b moves before the merge invocation); a missing story file is a
+# fail-open no-op, counted, never a merge failure.
+# ---------------------------------------------------------------------------
+
+# G2 guard; mirrors goat_scoring.STORY_NEAR_TIE_PTS. The injected
+# decide_pick is the authority for G1; this constant is only the
+# board-pick guard.
+STORY_NEAR_TIE_PTS = 5.0
+
+_STORY_MARKET_ALIASES = {"btts": "gg/ng"}
+
+
+def load_story_verdicts(path):
+    """story_verdicts.json -> ({eventId: story_verdict dict}, status).
+
+    Tolerant of the shapes the selector and the batch loaders accept:
+    a {"verdicts": [...]} doc, a bare list of records, or a mapping
+    eventId -> verdict-or-record. Each record's verdict is its
+    "story_verdict" sub-dict when present (the A1 handoff), else the
+    record itself. Status: "ok" | "no_story_file" | "unparseable".
+    A missing/unparseable file is a fail-open no-op upstream, never an
+    exception here.
+    """
+    if not os.path.exists(path):
+        return {}, "no_story_file"
+    try:
+        doc = load_json(path)
+    except Exception:
+        return {}, "unparseable"
+    by_eid = {}
+    records = []
+    if isinstance(doc, dict) and isinstance(doc.get("verdicts"), list):
+        records = doc["verdicts"]
+    elif isinstance(doc, list):
+        records = doc
+    elif isinstance(doc, dict):
+        for eid, rec in doc.items():
+            if not isinstance(rec, dict):
+                continue
+            sv = rec.get("story_verdict")
+            by_eid[eid] = sv if isinstance(sv, dict) else rec
+        return by_eid, "ok"
+    else:
+        return {}, "unparseable"
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        sv = rec.get("story_verdict")
+        eid = rec.get("eventId") or (sv or {}).get("eventId")
+        if not eid:
+            continue
+        by_eid[eid] = sv if isinstance(sv, dict) else rec
+    return by_eid, "ok"
+
+
+def load_batch_candidates(candidates_dir, batch_no):
+    """analysis_results/batch_N_candidates.json -> (doc, status).
+
+    Status: "ok" | "missing" | "unparseable". A missing file is
+    fail-open per fixture upstream (the pick stands, counted).
+    """
+    path = os.path.join(candidates_dir, "batch_%d_candidates.json" % batch_no)
+    if not os.path.exists(path):
+        return {}, "missing"
+    try:
+        doc = load_json(path)
+    except Exception:
+        return {}, "unparseable"
+    if not isinstance(doc, dict):
+        return {}, "unparseable"
+    return doc, "ok"
+
+
+def _is_under_candidate(cand):
+    """True when a candidate is Under-direction (mirror of
+    merge_main.is_under_direction, plus the drivers' explicit flags).
+
+    Explicit flags win: batch 6 records "under", batch 5 records
+    direction="under". Otherwise the family/outcome inference applies
+    (batches 1-3 carry neither flag). Corners/cards families are
+    never Under-direction.
+    """
+    if cand.get("under") is True:
+        return True
+    if (cand.get("direction") or "") == "under":
+        return True
+    fam = cand.get("family") or _infer_family(
+        cand.get("market_name") or cand.get("market") or "",
+        cand.get("outcome") or "")
+    out = cand.get("outcome") or ""
+    if fam in ("corners", "cards_shots_fouls_offsides"):
+        return False
+    if fam in ("totals", "asian_totals", "team_totals", "halves"):
+        return out.startswith("Under")
+    if fam == "btts":
+        return out == "No"
+    if fam == "both_halves":
+        return out == "Yes"
+    if fam == "result_and_totals":
+        return "Under" in out
+    if fam == "goal_bounds":
+        return bool(re.match(r"^\s*0\s*[-–]", out))
+    return False
+
+
+def _dp_eligible(raw_prob, cand):
+    """decide_pick eligibility, recomputed uniformly for raw
+    candidates: raw_prob >= 50 AND non-Under-direction AND not an
+    OR-market "No" complement. This is the rule batches 4-6 build
+    their decide_pick inputs with; batches 1-3 record "eligible" as
+    in_set instead, so their flag is NOT trusted here.
+    """
+    if raw_prob is None or raw_prob < 50.0:
+        return False
+    if _is_under_candidate(cand):
+        return False
+    market = cand.get("market_name") or cand.get("market") or ""
+    if " Or " in market and cand.get("outcome") == "No":
+        return False
+    return True
+
+
+def _ref_conf(ref):
+    if isinstance(ref.get("score"), dict):
+        return _num(ref["score"].get("conf"))
+    return _num(ref.get("conf"))
+
+
+def _ref_imp_pct(ref):
+    if isinstance(ref.get("score"), dict):
+        imp = _num(ref.get("imp"))
+        return round(imp * 100.0, 1) if imp is not None else None
+    if ref.get("imp_pct") is not None:
+        return _num(ref.get("imp_pct"))
+    imp = _num(ref.get("imp"))
+    return round(imp * 100.0, 1) if imp is not None else None
+
+
+def _ref_combined(ref):
+    if isinstance(ref.get("score"), dict):
+        return _num(ref["score"].get("total"))
+    if ref.get("combined_score") is not None:
+        return _num(ref.get("combined_score"))
+    return _num(ref.get("combined"))
+
+
+def _ref_raw_edge(ref):
+    if ref.get("raw_edge") is not None:
+        return _num(ref.get("raw_edge"))
+    return _num(ref.get("edge"))
+
+
+def _ref_breakdown(ref):
+    if isinstance(ref.get("score"), dict):
+        return ref["score"].get("breakdown")
+    return ref.get("score_breakdown")
+
+
+def _raw_to_dp(c):
+    """One raw scored candidate -> a decide_pick-shaped dict, or None
+    when the shape is unrecognised or lacks edge/raw_prob/confidence.
+
+    Shapes (one per driver family):
+      batches 1-3: fractions (not_lose/imp) + a "score" dict
+        {conf, value_edge, total, breakdown};
+      batch 6: raw already in percent, imp a fraction, "combined";
+      batch 5: percents throughout (raw_pct/imp_pct), "combined_score".
+    The returned dict carries the scalars the merge-time swap needs
+    (edge/value_edge, raw_prob, confidence, implied_prob,
+    combined_score, score_breakdown, raw_edge, edge_basis, in_set,
+    market_id) plus "ref" (the raw candidate, untouched) for the
+    audit fields (p_win_h1/h2/match, p_push, ev_p_*).
+    """
+    market = c.get("market_name") or c.get("market")
+    outcome = c.get("outcome")
+    if not market or outcome is None:
+        return None
+    if isinstance(c.get("score"), dict):
+        edge = _num(c["score"].get("value_edge"))
+        raw_prob = _num(c.get("not_lose"))
+        raw_prob = round(raw_prob * 100.0, 1) if raw_prob is not None else None
+        imp_pct = _num(c.get("imp"))
+        imp_pct = round(imp_pct * 100.0, 1) if imp_pct is not None else None
+        combined = _num(c["score"].get("total"))
+        breakdown = c["score"].get("breakdown")
+        conf = _num(c["score"].get("conf"))
+        raw_edge = _num(c.get("edge"))
+        ev_flag = bool(c.get("ev"))
+    elif "combined" in c:
+        edge = _num(c.get("value_edge"))
+        raw_prob = _num(c.get("raw"))
+        raw_prob = round(raw_prob, 1) if raw_prob is not None else None
+        imp_pct = _num(c.get("imp"))
+        imp_pct = round(imp_pct * 100.0, 1) if imp_pct is not None else None
+        combined = _num(c.get("combined"))
+        breakdown = c.get("score_breakdown")
+        conf = _num(c.get("conf"))
+        raw_edge = _num(c.get("edge"))
+        ev_flag = bool(c.get("ev"))
+    elif "combined_score" in c:
+        edge = _num(c.get("value_edge"))
+        raw_prob = _num(c.get("raw_pct"))
+        raw_prob = round(raw_prob, 1) if raw_prob is not None else None
+        imp_pct = _num(c.get("imp_pct"))
+        imp_pct = round(imp_pct, 1) if imp_pct is not None else None
+        combined = _num(c.get("combined_score"))
+        breakdown = c.get("score_breakdown")
+        conf = _num(c.get("conf"))
+        raw_edge = _num(c.get("raw_edge"))
+        ev_flag = bool(c.get("is_ev"))
+    else:
+        return None
+    if edge is None or raw_prob is None or conf is None:
+        return None
+    d = {"edge": edge, "raw_prob": raw_prob, "market": market,
+         "outcome": outcome,
+         "label": c.get("label") or "%s %s" % (market, outcome),
+         "family": c.get("family"), "specifier": c.get("specifier"),
+         "odds": _num(c.get("odds")), "confidence": conf,
+         "implied_prob": imp_pct, "combined_score": combined,
+         "score_breakdown": breakdown, "raw_edge": raw_edge,
+         "edge_basis": "EV" if ev_flag else "implied",
+         "in_set": (c.get("in_set") if c.get("in_set") is not None
+                    else c.get("inset")),
+         "market_id": c.get("market_id") or c.get("_mid"),
+         "ref": c}
+    d["eligible"] = _dp_eligible(raw_prob, c)
+    return d
+
+
+def normalise_candidates(entry):
+    """One fixture's candidates record -> (dp_list, model).
+
+    Accepts both persisted shapes: decide_pick-shaped lists (batch 4
+    capture — dicts with a "ref", used as-is with scalar gaps filled
+    from the ref) and raw scored lists (batches 1-3, 5, 6 — mapped
+    through _raw_to_dp). model is {"ph","pd","pa"} (batch 6 records
+    the triple at the top level; batches 1-5 under "model") or None
+    when the record carries none. Unrecognised candidates are
+    dropped, never fatal.
+    """
+    if not isinstance(entry, dict):
+        return [], None
+    cands = entry.get("cands") or []
+    model = entry.get("model")
+    if model is None and all(k in entry for k in ("ph", "pd", "pa")):
+        model = {"ph": entry.get("ph"), "pd": entry.get("pd"),
+                 "pa": entry.get("pa")}
+    dp = []
+    for c in cands:
+        if not isinstance(c, dict):
+            continue
+        if isinstance(c.get("ref"), dict):
+            ref = c["ref"]
+            d = dict(c)
+            _rp = _num(d.get("raw_prob"))
+            if _rp is not None:
+                d["raw_prob"] = round(_rp, 1)
+            d.setdefault("market",
+                         ref.get("market_name") or ref.get("market"))
+            d.setdefault("label", ref.get("label") or "%s %s" % (
+                d.get("market") or "", d.get("outcome") or ""))
+            d.setdefault("family", ref.get("family"))
+            d.setdefault("specifier", ref.get("specifier"))
+            d.setdefault("odds", ref.get("odds"))
+            d.setdefault("in_set", ref.get("in_set"))
+            d.setdefault("market_id",
+                         ref.get("_mid") or ref.get("market_id"))
+            d.setdefault("confidence", _ref_conf(ref))
+            d.setdefault("implied_prob", _ref_imp_pct(ref))
+            d.setdefault("combined_score", _ref_combined(ref))
+            d.setdefault("score_breakdown", _ref_breakdown(ref))
+            d.setdefault("raw_edge", _ref_raw_edge(ref))
+            d.setdefault("edge_basis",
+                         "EV" if ref.get("ev") else "implied")
+            dp.append(d)
+        else:
+            d = _raw_to_dp(c)
+            if d is not None:
+                dp.append(d)
+    return dp, model
+
+
+def _story_matches(cand, story_verdict):
+    """Mirror of goat_scoring._story_matches (same BTTS->GG/NG alias,
+    same (market, outcome) / label forms) — kept here so the merge
+    can locate the story candidate without importing goat_scoring.
+    If the two ever disagree, goat_scoring is the authority and this
+    mirror must be re-synced, not extended.
+    """
+    if not story_verdict:
+        return False
+    sm, so = _norm(story_verdict.get("market")), _norm(story_verdict.get("outcome"))
+    sm = _STORY_MARKET_ALIASES.get(sm, sm)
+    cm, co = _norm(cand.get("market") or cand.get("market_name")), _norm(cand.get("outcome"))
+    cm = _STORY_MARKET_ALIASES.get(cm, cm)
+    cl = _norm(cand.get("label"))
+    if sm and so and cm == sm and co == so:
+        return True
+    if sm and cl and (cl == sm or cl == (sm + " " + so).strip()
+                      or cl == (so + " " + sm).strip()):
+        return True
+    if sm and so and cl == (sm + " " + so).strip():
+        return True
+    return False
+
+
+def _same_pick(m1, o1, m2, o2):
+    """(market, outcome) identity with the BTTS->GG/NG alias."""
+    a = _STORY_MARKET_ALIASES.get(_norm(m1), _norm(m1))
+    b = _STORY_MARKET_ALIASES.get(_norm(m2), _norm(m2))
+    return a == b and _norm(o1) == _norm(o2)
+
+
+def _p_win_for_pick(ref, model):
+    """D3 mirror (analyse_batch4.p_win_for_pick, text-identical in
+    batches 5/6): the SELECTED side's 1X2 win probability from the
+    persisted model triple — never unconditionally the home win
+    probability. model is {"ph","pd","pa"} fractions.
+    """
+    ph, pd, pa = model["ph"], model["pd"], model["pa"]
+    if ref is None:
+        return round(ph, 3)
+    fam = ref.get("family")
+    out = ref.get("outcome") or ""
+    if fam == "double_chance":
+        if out.startswith("Draw or Away"):
+            return round(pa, 3)
+        return round(ph, 3)  # 1X and 12 (12 resolves to home)
+    text = (out + " " + (ref.get("market")
+                         or ref.get("market_name") or "")).lower()
+    if out.startswith("Away") or "away team or" in text or "away or" in text:
+        return round(pa, 3)
+    if out.startswith("Home") or "home team or" in text or "home or" in text:
+        return round(ph, 3)
+    return round(ph, 3)
+
+
+def _market_id_from_event(event, market, outcome, odds):
+    """Market id for a (market, outcome) from the sweep inventory —
+    the find_market_entry match (name + outcome, odds tiebreak),
+    stricter than the batches' first-match market_id and equal to
+    batch 5's live_market_id (name + outcome). Returns a str id or
+    None when the market is not offered.
+    """
+    if not isinstance(event, dict):
+        return None
+    entry, _outs, _why = find_market_entry(
+        event, {"market": market, "outcome": outcome, "odds": odds})
+    if entry is None:
+        return None
+    mid = entry.get("id")
+    return str(mid) if mid is not None else None
+
+
+def _set_story_flags(v, story_verdict, story_applied_before,
+                     final_story_flags, candidate_found, reason):
+    """Write the story flags for the FINAL pick (decide_pick
+    semantics, via the injected final_story_flags with pivoted=False:
+    no pivot happens after the merge-time application — a batch-time
+    pivot is already reflected in the board pick). Returns the
+    (applied, disagrees, abstains) triple.
+    """
+    pick = {"market": v.get("market"), "outcome": v.get("outcome"),
+            "label": "%s %s" % (v.get("market") or "",
+                                v.get("outcome") or "")}
+    applied, disagrees, abstains = final_story_flags(
+        pick, story_verdict, story_applied_before=story_applied_before,
+        pivoted=False)
+    v["story_applied"] = applied
+    v["story_disagrees"] = disagrees
+    v["story_abstains"] = abstains
+    v["story_candidate_found"] = bool(candidate_found)
+    v["decision_reason"] = reason
+    return applied, disagrees, abstains
+
+
+def _record_engine_stands(v, story_verdict, story_candidate, reason):
+    """Record a genuine disagreement the engine stands on: story_pick
+    + story_resolution_reason, so normalise_board's _resolve_story
+    (which runs after this application) records
+    "engine_stands:<reason>" and slip_builder.story_check releases
+    the leg. Only called when the final pick disagrees (never on a
+    swap, an agreement, or an abstention).
+    """
+    fam = None
+    if story_candidate is not None:
+        fam = story_candidate.get("family")
+    if not fam:
+        fam = _infer_family(story_verdict.get("market") or "",
+                            story_verdict.get("outcome") or "")
+    v["story_pick"] = {"market": story_verdict.get("market"),
+                       "outcome": story_verdict.get("outcome"),
+                       "family": fam}
+    v["story_resolution_reason"] = reason
+
+
+def _strip_rule17_ban_note(reason):
+    """Drop the sentence(s) carrying the 'banned by rule 17' marker
+    from a family reason.
+
+    _best_pick (fix 9) keys family eligibility on that prose phrase:
+    a family whose reason contains it is excluded from the eligible
+    pool. The batches write the phrase on btts / both_halves /
+    goal_bounds / result_and_totals families to note that the
+    family's UNDER-direction lines are banned — even when the
+    family's best line is a selectable non-Under line (the phrase
+    also trips fix 9 on 2 unswapped picks on the delivered 8 Dec
+    board). A merge-time swap selects a non-Under line by
+    construction (the swap guard enforces it), so the marker is
+    false for the newly selected family: the sentence is dropped and
+    the SELECTED note below restates the rule-17 fact (Under lines
+    stay excluded) without the trigger phrase. The rest of the
+    reason is kept verbatim.
+    """
+    parts = re.split(r"\.\s+", reason or "")
+    kept = [p for p in parts if "banned by rule 17" not in p.lower()]
+    out = ". ".join(p.strip() for p in kept if p.strip())
+    if out and not out.endswith("."):
+        out += "."
+    return out
+
+
+def _swap_pick(v, story_cand, model, event, decision_reason, counts):
+    """Replace the board pick with the story candidate (G1 AND G2
+    passed). Returns True on a swap, False when a guard blocks it
+    (fail-closed: the published pick stands, counted).
+
+    Field updates mirror the batch verdict construction: market /
+    market_id / specifier / outcome / odds / confidence /
+    implied_prob / raw_prob / value_edge / raw_edge / edge_basis /
+    score_breakdown / combined_score / market_family / bookAs /
+    flag_for_oddsportal / in_low_variance_set / p_win / p_draw, the
+    WEH triple and p_push when the candidate carries them,
+    evaluated_families selected flags flipped, pick_changed_from in
+    the build_early_analysis precedent format ("Market Outcome"), and
+    the batch-4 story sentence appended to the rationale.
+    pre_story_pick is LEFT as the batch-time record. pivoted is LEFT
+    as the batch-time record (the batch-time pivot is history; the
+    swap does not un-pivot it).
+    """
+    ref = story_cand.get("ref") or {}
+    new_market = story_cand.get("market")
+    new_outcome = story_cand.get("outcome")
+    new_family = story_cand.get("family") or _infer_family(
+        new_market or "", new_outcome or "")
+    if not new_family or new_family in CUT_FAMILIES \
+            or new_family not in WHITELIST_FAMILIES:
+        counts["swap_blocked_cut_family"] = \
+            counts.get("swap_blocked_cut_family", 0) + 1
+        return False
+    if _is_under_candidate(ref):
+        counts["swap_blocked_under"] = \
+            counts.get("swap_blocked_under", 0) + 1
+        return False
+    specifier = story_cand.get("specifier")
+    if specifier is None:
+        specifier = ref.get("specifier")
+    if specifier is None:
+        counts["swap_blocked_no_specifier"] = \
+            counts.get("swap_blocked_no_specifier", 0) + 1
+        return False
+    odds = _num(story_cand.get("odds"))
+    if odds is None or odds <= 1.0:
+        counts["swap_blocked_bad_odds"] = \
+            counts.get("swap_blocked_bad_odds", 0) + 1
+        return False
+    if story_cand.get("implied_prob") is None:
+        counts["swap_blocked_no_implied"] = \
+            counts.get("swap_blocked_no_implied", 0) + 1
+        return False
+    if model is None or _num(model.get("ph")) is None \
+            or _num(model.get("pd")) is None or _num(model.get("pa")) is None:
+        counts["swap_blocked_no_model"] = \
+            counts.get("swap_blocked_no_model", 0) + 1
+        return False
+    mid = story_cand.get("market_id") or ref.get("_mid") \
+        or ref.get("market_id") \
+        or _market_id_from_event(event, new_market, new_outcome, odds)
+    if mid is None:
+        counts["swap_blocked_no_market_id"] = \
+            counts.get("swap_blocked_no_market_id", 0) + 1
+        return False
+    if "Win Either Half" in (new_market or "") and not all(
+            k in ref for k in ("p_win_h1", "p_win_h2", "p_win_match")):
+        counts["swap_blocked_missing_weh_fields"] = \
+            counts.get("swap_blocked_missing_weh_fields", 0) + 1
+        return False
+    old_pick = "%s %s" % (v.get("market") or "", v.get("outcome") or "")
+    old_family = v.get("market_family")
+    value_edge = story_cand.get("edge")
+    combined = story_cand.get("combined_score")
+    breakdown = story_cand.get("score_breakdown")
+    try:
+        breakdown = json.loads(json.dumps(breakdown)) \
+            if isinstance(breakdown, dict) else breakdown
+    except (TypeError, ValueError):
+        breakdown = story_cand.get("score_breakdown")
+    v["market"] = new_market
+    v["market_id"] = str(mid)
+    v["specifier"] = specifier
+    v["outcome"] = new_outcome
+    v["odds"] = odds
+    v["confidence"] = story_cand.get("confidence")
+    imp_pct = story_cand.get("implied_prob")
+    v["implied_prob"] = round(imp_pct, 1) if imp_pct is not None else None
+    v["raw_prob"] = story_cand.get("raw_prob")
+    v["value_edge"] = value_edge
+    v["raw_edge"] = story_cand.get("raw_edge")
+    v["edge_basis"] = story_cand.get("edge_basis") or "implied"
+    v["score_breakdown"] = breakdown
+    v["combined_score"] = combined
+    v["market_family"] = new_family
+    v["bookAs"] = {"market_name": new_market, "specifier": specifier,
+                   "selection_desc": new_outcome, "market_id": str(mid)}
+    v["flag_for_oddsportal"] = bool(
+        value_edge is not None and abs(value_edge) > 10)
+    v["in_low_variance_set"] = bool(story_cand.get("in_set"))
+    v["p_win"] = _p_win_for_pick(ref, model)
+    v["p_draw"] = round(model["pd"], 3)
+    if "p_win_h1" in ref:
+        v["p_win_h1"] = ref["p_win_h1"]
+        v["p_win_h2"] = ref["p_win_h2"]
+        v["p_win_match"] = ref["p_win_match"]
+    if new_family == "asian_handicap":
+        push = ref.get("p_push", ref.get("ev_p_push"))
+        if push is not None:
+            v["p_push"] = round(push, 3)
+    ef = v.get("evaluated_families")
+    if isinstance(ef, dict):
+        if old_family != new_family and isinstance(ef.get(old_family), dict):
+            ef[old_family]["selected"] = False
+            ef[old_family]["reason"] = "%s Deselected at merge by the story (Amendment A1)." % (
+                ef[old_family].get("reason") or "")
+        if isinstance(ef.get(new_family), dict):
+            ef[new_family]["selected"] = True
+            if combined is not None:
+                ef[new_family]["combined_score"] = combined
+            # Fix 9 interaction: the batch's reason for btts /
+            # both_halves / goal_bounds / result_and_totals notes the
+            # family's Under-direction lines as "banned by rule 17",
+            # which _best_pick reads as "family has no eligible line"
+            # — a merge PROBLEM on the swapped verdict. The selected
+            # line is non-Under by construction (swap guard), so the
+            # marker sentence is dropped and the rule-17 fact restated
+            # (see _strip_rule17_ban_note); the rest stays verbatim.
+            ef[new_family]["reason"] = "%s SELECTED at merge by the story (Amendment A1). The family's Under-direction lines remain excluded under rule 17; the selected %s %s line is non-Under-direction." % (
+                _strip_rule17_ban_note(ef[new_family].get("reason") or ""),
+                new_market, new_outcome)
+        else:
+            ef[new_family] = {"selected": True,
+                              "reason": "SELECTED at merge by the story (Amendment A1). The family's Under-direction lines remain excluded under rule 17; the selected %s %s line is non-Under-direction." % (new_market, new_outcome),
+                              "combined_score": combined}
+    v["pick_changed_from"] = old_pick
+    rat = v.get("rationale") or ""
+    v["rationale"] = rat + (" Story verdict broke a value near-tie "
+                            "(within 5 calibrated-edge points of the "
+                            "max-EDGE line — Amendment A1).")
+    v["decision_reason"] = decision_reason
+    return True
+
+
+def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
+                            decide_pick, final_story_flags, counts):
+    """Apply the story to ONE merged verdict in place. Returns the
+    outcome string for the counts: "swapped" | "agrees" |
+    "too_far" | "not_a_candidate" | "g2_blocked" | "swap_blocked".
+    """
+    eid = v.get("eventId")
+    decision = decide_pick(dp_list, story_verdict)
+    story_cand = None
+    for c in dp_list:
+        if _story_matches(c, story_verdict):
+            story_cand = c
+            break
+    found = story_cand is not None
+    if found:
+        counts["story_candidate_found"] = \
+            counts.get("story_candidate_found", 0) + 1
+    else:
+        counts["story_not_a_candidate"] = \
+            counts.get("story_not_a_candidate", 0) + 1
+    pre = decision.get("pre_story_pick") or {}
+    if pre and not _same_pick(pre.get("market"), pre.get("outcome"),
+                              v.get("market"), v.get("outcome")):
+        counts["pre_mismatch"] = counts.get("pre_mismatch", 0) + 1
+    board_is_story = found and _same_pick(
+        story_cand.get("market"), story_cand.get("outcome"),
+        v.get("market"), v.get("outcome"))
+    if not found:
+        # The story market is not an eligible candidate: the
+        # max-EDGE pick stands, recorded as engine_stands (unless
+        # the story abstains on a corners pick).
+        _a, disagrees, abstains = _set_story_flags(
+            v, story_verdict, False, final_story_flags, False,
+            decision.get("reason") or "")
+        if disagrees:
+            _record_engine_stands(v, story_verdict, None,
+                                  decision.get("reason") or "")
+            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+        elif abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        return "not_a_candidate"
+    if board_is_story:
+        # Agreement: the board already carries the story market.
+        # applied=False by design; no swap, no resolution needed
+        # (unless the story abstains on a corners pick).
+        _a, _d, abstains = _set_story_flags(
+            v, story_verdict, False, final_story_flags, True,
+            "story market %s %s is already the published pick; no change"
+            % (story_verdict.get("market"), story_verdict.get("outcome")))
+        counts["story_agrees_with_board"] = \
+            counts.get("story_agrees_with_board", 0) + 1
+        if abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        return "agrees"
+    if decision.get("story_applied"):
+        # G1 passed (story within 5 pts of decide_pick's pre, and
+        # story != pre). G2: the story edge must also be within 5
+        # pts of the PUBLISHED pick's value_edge — G1 alone compares
+        # against a pick that may not be on the board (batches 1-3
+        # drift; pivoted verdicts).
+        board_edge = _num(v.get("value_edge"))
+        story_edge = _num(story_cand.get("edge"))
+        if board_edge is not None and story_edge is not None \
+                and story_edge >= board_edge - STORY_NEAR_TIE_PTS:
+            old_pick = "%s %s" % (v.get("market") or "",
+                                  v.get("outcome") or "")
+            if _swap_pick(v, story_cand, model, event,
+                          decision.get("reason") or "", counts):
+                _set_story_flags(v, story_verdict, True,
+                                 final_story_flags, True,
+                                 decision.get("reason") or "")
+                counts["swaps"] = counts.get("swaps", 0) + 1
+                counts.setdefault("swapped", []).append(
+                    {"eventId": eid,
+                     "from": old_pick,
+                     "to": "%s %s" % (story_cand.get("market") or "",
+                                      story_cand.get("outcome") or ""),
+                     "story_edge": story_edge,
+                     "board_edge": board_edge})
+                return "swapped"
+            # A swap guard blocked it: the published pick stands,
+            # recorded as engine_stands.
+            reason = ("story market %s %s within %.1f pts of max-EDGE "
+                      "but blocked by a swap guard; published pick stands"
+                      % (story_verdict.get("market"),
+                         story_verdict.get("outcome"),
+                         STORY_NEAR_TIE_PTS))
+            _a, disagrees, abstains = _set_story_flags(
+                v, story_verdict, False, final_story_flags, True, reason)
+            if disagrees:
+                _record_engine_stands(v, story_verdict, story_cand, reason)
+                counts["engine_stands"] = \
+                    counts.get("engine_stands", 0) + 1
+            elif abstains:
+                counts["abstentions"] = counts.get("abstentions", 0) + 1
+            return "swap_blocked"
+        reason = ("story market %s %s within %.1f pts of max-EDGE "
+                  "(edge %+.1f vs %+.1f) but %.1f pts below the published "
+                  "pick (edge %+.1f); published pick stands"
+                  % (story_verdict.get("market"),
+                     story_verdict.get("outcome"), STORY_NEAR_TIE_PTS,
+                     story_edge if story_edge is not None else 0.0,
+                     _num(decision.get("pre_story_edge")) or 0.0,
+                     (board_edge - story_edge)
+                     if board_edge is not None
+                     and story_edge is not None else 0.0,
+                     board_edge if board_edge is not None else 0.0))
+        _a, disagrees, abstains = _set_story_flags(
+            v, story_verdict, False, final_story_flags, True, reason)
+        if disagrees:
+            _record_engine_stands(v, story_verdict, story_cand, reason)
+            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+        elif abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        counts["g2_blocked"] = counts.get("g2_blocked", 0) + 1
+        return "g2_blocked"
+    # Story candidate exists but is too far behind on value: the
+    # max-EDGE pick stands, recorded as engine_stands (unless the
+    # story abstains on a corners pick).
+    _a, disagrees, abstains = _set_story_flags(
+        v, story_verdict, False, final_story_flags, True,
+        decision.get("reason") or "")
+    if disagrees:
+        _record_engine_stands(v, story_verdict, story_cand,
+                              decision.get("reason") or "")
+        counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+    elif abstains:
+        counts["abstentions"] = counts.get("abstentions", 0) + 1
+    counts["story_too_far"] = counts.get("story_too_far", 0) + 1
+    return "too_far"
+
+
+def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
+                         events_by_id=None, decide_pick=None,
+                         final_story_flags=None, story_status="ok"):
+    """Apply the story at merge time (Option A) over a merged board.
+
+    verdicts is mutated in place. story_by_eid maps eventId -> the A1
+    handoff dict (see load_story_verdicts). candidates_by_batch maps
+    batch number (1-6) -> {eventId: candidates record} (see
+    load_batch_candidates / normalise_candidates). events_by_id maps
+    eventId -> the sweep event (for market-id lookup on a swap; None
+    disables the lookup — a swap then needs the candidate's own id).
+    decide_pick / final_story_flags are the injected goat_scoring
+    functions (see the section header — never imported here).
+
+    Skips, in order: non-SELECTION verdicts, early-pass verdicts
+    (already booked overnight — the merge must not change them),
+    fixtures with no story verdict, fixtures with no persisted
+    candidates. A missing story file (story_status != "ok") or
+    missing decide_pick is a counted no-op, never a failure.
+
+    Returns a report dict {status, counts, swapped, ...} where
+    counts carries every gate (the diagnostic's gate table is the
+    template) and "swapped" lists each swap for the landing record.
+    """
+    counts = {"verdicts": len(verdicts), "selections": 0,
+              "skipped_no_bet": 0, "skipped_early": 0,
+              "no_story_verdict": 0, "no_candidates": 0,
+              "story_candidate_found": 0, "story_not_a_candidate": 0,
+              "story_agrees_with_board": 0, "story_too_far": 0,
+              "g2_blocked": 0, "swaps": 0, "pre_mismatch": 0,
+              "engine_stands": 0, "abstentions": 0, "swapped": []}
+    report = {"status": "ok", "story_status": story_status,
+              "counts": counts}
+    if decide_pick is None or final_story_flags is None:
+        report["status"] = "no_decide_pick"
+        return report
+    if not story_by_eid:
+        report["status"] = "no_story_verdicts"
+        return report
+    events_by_id = events_by_id or {}
+    cand_by_eid = {}
+    for _n in range(1, 7):
+        cand_by_eid.update(candidates_by_batch.get(_n) or {})
+    for v in verdicts:
+        eid = v.get("eventId")
+        if v.get("verdict") != "SELECTION":
+            counts["skipped_no_bet"] += 1
+            continue
+        counts["selections"] += 1
+        if v.get("early_pass_done"):
+            counts["skipped_early"] += 1
+            continue
+        story_verdict = story_by_eid.get(eid)
+        if not story_verdict:
+            counts["no_story_verdict"] += 1
+            continue
+        entry = cand_by_eid.get(eid)
+        if entry is None:
+            counts["no_candidates"] += 1
+            continue
+        dp_list, model = normalise_candidates(entry)
+        if not dp_list:
+            counts["no_candidates"] += 1
+            continue
+        _apply_story_to_verdict(v, story_verdict, dp_list, model,
+                                events_by_id.get(eid), decide_pick,
+                                final_story_flags, counts)
+    return report
+

@@ -34,6 +34,33 @@ for _p in (os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         break
 from goat_merge import (MergeValidationError, enrichment_by_id,  # noqa: E402
                         events_by_id, load_json, normalise_board)
+# Story at merge time (Option A, 8 Dec 2026): the story functions are
+# imported tolerantly — they are additive, not load-bearing. A
+# goat_merge predating Option A (e.g. the live dir while the worktree
+# merge_main is staged) runs the merge with the story unavailable
+# (counted in the report, never a merge failure). The core merge
+# functions above stay hard imports: without them there is no merge.
+try:
+    from goat_merge import (apply_story_at_merge,  # noqa: E402
+                            load_batch_candidates, load_story_verdicts)
+except ImportError:
+    apply_story_at_merge = None
+    load_batch_candidates = None
+    load_story_verdicts = None
+# Story at merge time (Option A, 8 Dec 2026): decide_pick /
+# final_story_flags are injected into goat_merge.apply_story_at_merge
+# (goat_merge stays stdlib-only). Same NE13 path order as the batch
+# drivers: the script's own dir first, live pipeline dir as fallback.
+# A failed import is a counted no-op for the story (the board still
+# merges) — never a merge failure.
+try:
+    sys.path.insert(0, "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import goat_scoring as gs  # noqa: E402
+    _decide_pick, _final_story_flags = gs.decide_pick, gs.final_story_flags
+except Exception as _gs_err:  # noqa: BLE001
+    _decide_pick, _final_story_flags = None, None
+    print("WARNING: goat_scoring unavailable (%s) — story not applied" % _gs_err)
 
 # RUN may be overridden for tests / future runs:
 #   GOAT_RUN_DIR=/path/to/run python3 merge_main.py
@@ -99,6 +126,72 @@ def main():
         problems.append(f'missing fixtures: {len(missing)} {missing[:10]}')
     if extra:
         problems.append(f'extra fixtures not in universe: {len(extra)} {extra[:10]}')
+
+    # Story at merge time (Option A, Week 2 fix, 8 Dec 2026): the story
+    # selector runs AFTER the batches, so decide_pick never received
+    # story_verdicts.json at batch time. Apply the near-tie rule here,
+    # once, over each fixture's persisted candidates + story verdict —
+    # BEFORE the REQUIRED-field loop below, so the loop validates the
+    # final pick (combined recompute, Under check, specifier check,
+    # DNB p_win/p_draw presence). Early verdicts are appended after
+    # this point and are never touched (already booked overnight).
+    # A missing story file or missing candidates files is a counted
+    # fail-open no-op, never a merge failure. The events map is loaded
+    # here for market-id lookup on a swap (the canonical load for
+    # normalise_board below reads the file again).
+    if apply_story_at_merge is None:
+        # goat_merge predates Option A: the merge proceeds without
+        # the story (see the tolerant import above).
+        story_by_eid, story_status = {}, "unavailable"
+        story_report = {"status": "goat_merge_story_unavailable",
+                        "story_status": story_status, "counts": {}}
+        corrections.append(('story', 'goat_merge has no story functions',
+                            'story not applied — merge predates Option A'))
+    else:
+        _ev = {}
+        _ev_path = os.path.join(RUN, 'events.json')
+        if os.path.exists(_ev_path):
+            _ev = events_by_id(load_json(_ev_path))
+        story_by_eid, story_status = load_story_verdicts(
+            os.path.join(RUN, 'story_verdicts.json'))
+        candidates_by_batch = {}
+        for _n in range(1, 7):
+            _cands, _cstatus = load_batch_candidates(
+                os.path.join(RUN, 'analysis_results'), _n)
+            candidates_by_batch[_n] = _cands
+            if _cstatus != 'ok':
+                corrections.append(('story', 'batch_%d_candidates.json %s' % (_n, _cstatus),
+                                    'candidates unavailable — picks stand'))
+        try:
+            story_report = apply_story_at_merge(
+                verdicts, story_by_eid, candidates_by_batch,
+                events_by_id=_ev, decide_pick=_decide_pick,
+                final_story_flags=_final_story_flags, story_status=story_status)
+        except Exception as e:  # noqa: BLE001
+            # A malformed candidates/model record (e.g. a string-valued
+            # model triple, which passes the _num() guards elsewhere
+            # but raises in round()) must never fail the whole merge:
+            # the story application is additive, the published picks
+            # stand, and the failure is counted. Missing files are
+            # already fail-open inside apply_story_at_merge; this
+            # covers the malformed-record case the loaders cannot.
+            story_report = {"status": "story_apply_failed",
+                            "story_status": story_status, "counts": {},
+                            "error": "%s" % e}
+            corrections.append(('story', 'apply_story_at_merge failed (%s)' % e,
+                                'story not applied — picks stand'))
+            print("WARNING: story application failed (%s) — picks stand" % e)
+        print("story: status=%s story_verdicts=%d swaps=%d agrees=%d too_far=%d "
+              "not_a_candidate=%d g2_blocked=%d no_story=%d no_candidates=%d pre_mismatch=%d"
+              % (story_report['status'], len(story_by_eid),
+                 story_report['counts'].get('swaps', 0),
+                 story_report['counts'].get('story_agrees_with_board', 0),
+                 story_report['counts'].get('story_too_far', 0),
+                 story_report['counts'].get('story_not_a_candidate', 0),
+                 story_report['counts'].get('g2_blocked', 0),
+                 story_report['counts'].get('no_story_verdict', 0),
+                 story_report['counts'].get('no_candidates', 0),
+                 story_report['counts'].get('pre_mismatch', 0)))
 
     for v in verdicts:
         eid = v.get('eventId')
@@ -290,6 +383,7 @@ def main():
         json.dump(out, f, indent=2)
     json.dump({"problems": problems, "corrections": corrections,
                "ne6": nrep["counts"],
+               "story": story_report,
                "counts": {"verdicts": len(verdicts), "selections": len(sels),
                           "no_bets": len(nbs), "pivoted": sum(1 for v in sels if v.get('pivoted')),
                           "thin_data": sum(1 for v in sels if v.get('thin_data')),

@@ -1225,6 +1225,41 @@ def level_of(league, home="", away=""):
     if re.search(r"\bu23\b", text, re.IGNORECASE): return "U23"
     return "Senior"
 
+# Story at merge time (Option A, 8 Dec 2026): persist the decide_pick
+# inputs per fixture so the merge can run the near-tie rule over them.
+# The merge CANNOT reconstruct candidates from evaluated_families
+# best_lines (measured on the 8 Dec board: the best_line pool misses
+# 12/23 story candidates on the batch-6 oracle). This is data
+# plumbing, NOT a story-logic change: this driver still loads
+# story_verdicts.json only at its own batch time (when the file does
+# not exist yet) and the merge-time application is the single point.
+def _snapshot_candidates(model, cands):
+    """JSON round-trip snapshot: deep-copies + proves serialisability.
+    Returns the payload dict, or None (fail-open: the fixture is
+    skipped at merge time, counted — never fails the batch)."""
+    try:
+        return json.loads(json.dumps({"model": model, "cands": cands}))
+    except (TypeError, ValueError):
+        return None
+
+
+def _write_candidates(batch_no, all_cands):
+    """Guarded atomic write of batch_N_candidates.json — a dump
+    failure must never fail the batch (the verdicts are already
+    written by then)."""
+    try:
+        path = os.path.join(BASE, "analysis_results",
+                            "batch_%d_candidates.json" % batch_no)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(all_cands, f, indent=1)
+        os.replace(tmp, path)
+        print("candidates: %d fixtures -> %s" % (len(all_cands), path))
+    except Exception as e:  # noqa: BLE001
+        print("WARNING: candidates dump failed (%s) — batch verdicts unaffected" % e)
+
+
+ALL_CANDS = {}
 verdicts = []
 for eid in IDS:
     fx = FIX[eid]
@@ -1267,13 +1302,21 @@ for eid in IDS:
     # verdict breaking value-near-ties (within 5 pts). See
     # goat_scoring.decide_pick (the handoff contract lives there).
     # decision["pick"] is the driver's own candidate dict (via ref).
-    decision = gs.decide_pick(
-        [dict(key=i, edge=c["score"]["value_edge"],
-              raw_prob=c["not_lose"] * 100, eligible=c["eligible"],
-              market=c.get("market_name"), outcome=c.get("outcome"),
-              label=c.get("label"), ref=c)
-         for i, c in enumerate(scored)],
-        STORY_VERDICTS.get(eid))
+    dp_inputs = [dict(key=i, edge=c["score"]["value_edge"],
+                      raw_prob=c["not_lose"] * 100, eligible=c["eligible"],
+                      market=c.get("market_name"), outcome=c.get("outcome"),
+                      label=c.get("label"), ref=c)
+                 for i, c in enumerate(scored)]
+    decision = gs.decide_pick(dp_inputs, STORY_VERDICTS.get(eid))
+    # Story at merge time (Option A): snapshot the decide_pick inputs
+    # now (before pivot logic) so the merge has every candidate with
+    # its calibrated edge.
+    _snap = _snapshot_candidates(
+        {"ph": md["ph"], "pd": md["pd"], "pa": md["pa"]}, dp_inputs)
+    if _snap is not None:
+        ALL_CANDS[eid] = _snap
+    else:
+        print("WARNING: candidates snapshot failed for %s — merge-time story skipped" % eid)
     pre_story_pick = decision["pre_story_pick"]["ref"] if decision["pre_story_pick"] else None
     if decision["pick"] is not None:
         pick = decision["pick"]["ref"]
@@ -1513,6 +1556,7 @@ tmp = os.path.join(BASE, "analysis_results/batch_4.json.tmp")
 with open(tmp, "w") as f:
     json.dump(out, f, indent=1)
 os.replace(tmp, os.path.join(BASE, "analysis_results/batch_4.json"))
+_write_candidates(4, ALL_CANDS)
 print("WROTE", len(verdicts), "verdicts;",
       sum(1 for v in verdicts if v["verdict"] == "SELECTION"), "SELECTION /",
       sum(1 for v in verdicts if v["verdict"] == "NO_BET"), "NO_BET")
