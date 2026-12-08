@@ -866,5 +866,49 @@ class TestRepFixtures(ChecklistCase):
         self.assertEqual(code, 0)
 
 
+class TestXgFresh(ChecklistCase):
+    """F12: the acq-xg-fresh item reads xg_join_<date>.json."""
+
+    def setUp(self):
+        super().setUp()
+        # The xG report filename carries the run date, which the checker
+        # derives from the run folder basename — so use a dated dir.
+        self.dated = os.path.join(self.dir, "2026-12-02")
+        os.makedirs(self.dated)
+        self.dir = self.dated
+
+    def _write_xg_join(self, status, failures=None, coverage=None):
+        report = {"date": "2026-12-02", "status": status,
+                  "freshness": {"failures": failures or []},
+                  "coverage": coverage or {}}
+        with open(os.path.join(self.dir, "xg_join_2026-12-02.json"),
+                  "w") as f:
+            json.dump(report, f)
+
+    def test_ok_report_passes_with_coverage(self):
+        self._write_xg_join(
+            "ok", coverage={"verdicts": 166, "verdicts_with_xg": 40,
+                            "selections": 160, "selections_with_xg": 38,
+                            "teams_with_rows": 30, "teams_requested": 32})
+        _code, items = self.check()
+        self.assertEqual(items["acq-xg-fresh"]["status"], "PASS")
+        self.assertFalse(items["acq-xg-fresh"]["blocking"])
+        self.assertIn("40/166", items["acq-xg-fresh"]["evidence"])
+
+    def test_failed_report_fails_but_does_not_block(self):
+        self._write_xg_join(
+            "failed", failures=["stale: manifest run_date '2026-12-01' "
+                                "!= run date '2026-12-02'"])
+        _code, items = self.check()
+        self.assertEqual(items["acq-xg-fresh"]["status"], "FAIL")
+        self.assertFalse(items["acq-xg-fresh"]["blocking"])
+        self.assertIn("goals-only", items["acq-xg-fresh"]["evidence"])
+
+    def test_missing_report_fails(self):
+        _code, items = self.check()
+        self.assertEqual(items["acq-xg-fresh"]["status"], "FAIL")
+        self.assertIn("never ran", items["acq-xg-fresh"]["evidence"])
+
+
 if __name__ == "__main__":
     unittest.main()

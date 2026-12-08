@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Join fetched xG into the merged verdicts, with a freshness gate.
+
+F12 (8 Dec 2026): the xG fetcher landed in the repo (PR #13) but nothing
+ever called it, so no verdict has ever carried ``verdict["xg"]`` and the
+``xg_10`` slip has always built empty. This script is the morning half
+of the wiring. It runs after ``merge_main.py`` writes ``verdicts.json``
+and before the story selector (pipeline step 6a):
+
+1. FRESHNESS GATE — fails loudly, never silently reuses yesterday's
+   values. The gate reads the prep manifest (``xg_prep_<date>.json``,
+   written by ``xg_prep.py`` at the 22:00 prep run) and the fetched
+   rows file (``xg_rows_<date>.json``). It FAILS (exit 1, verdicts.json
+   left untouched, report written with status ``failed``) when:
+     - the manifest is missing or unparseable (freshness unprovable);
+     - the manifest's run_date is not today (yesterday's fetch);
+     - the manifest status is not ``ok``/``partial`` (prep refused or
+       failed outright);
+     - the fetch stopped early mid-run (``stopped_early`` set — a 402
+       OutOfCredits leaves a partial, day-stale picture);
+     - the rows file is missing/unparseable, or carries zero rows for
+       a day that requested teams.
+   Match-row ``fetched_at`` age is deliberately NOT gated: a finished
+   match's xG never changes, so the fetcher caches match rows forever
+   by design. What goes stale is the SET of recent matches — a fetch
+   that did not run today misses yesterday's finished matches — and
+   that is exactly what the manifest run_date check catches. Team-page
+   staleness is enforced inside the fetcher itself
+   (``get_team_page`` returns None past ``TEAM_PAGE_CACHE_TTL_S`` =
+   24h), so a stale team page can never contribute a row here.
+2. JOIN — calls ``attach_xg`` (``xg_fetcher.py``) on every verdict
+   with the FootyStats rows (default source; the no-mix rule means a
+   second source would live in its own field, never averaged — this
+   script joins one source only). A side with no rows gets ``None``:
+   xG is never invented, never substituted from the other source.
+   Partial coverage is honest, not a failure: the report counts
+   verdicts/selections with and without xG, and the ``xg_10`` slip
+   books short on the covered pool.
+3. REPORT — writes ``xg_join_<date>.json`` with the gate outcome and
+   the coverage counts, and prints one loud summary line.
+
+A failed gate does NOT block the board: the pipeline logs the failure
+and continues goals-only. What it must never do is join stale rows
+and pretend they are today's.
+"""
+
+import argparse
+import json
+import os
+import sys
+from datetime import date, datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import xg_fetcher as xf
+
+# Statuses the gate accepts. "partial" means some prep chunks were
+# refused (over budget/credits) but at least one chunk landed fresh
+# rows today; the join proceeds on the covered teams and the report
+# carries the warning. Anything else is not fresh data.
+ACCEPTED_STATUSES = ("ok", "partial")
+
+
+def _load_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def _parse_fetched_at(value):
+    """Parse a row's fetched_at timestamp; None when absent/unparseable."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def check_freshness(manifest, rows, run_date):
+    """The freshness gate. Returns (ok, failures, notes).
+
+    ``manifest`` is the parsed ``xg_prep_<date>.json`` (or None when the
+    file is missing/unparseable); ``rows`` is the parsed rows list (or
+    None); ``run_date`` is the run's date as "YYYY-MM-DD". ``failures``
+    is a list of loud, named reasons; empty means the gate passed.
+    """
+    failures, notes = [], []
+    if not isinstance(manifest, dict):
+        return False, ["manifest missing or unparseable: freshness "
+                       "unprovable, refusing to join"], notes
+    mdate = manifest.get("run_date")
+    if mdate != run_date:
+        failures.append(f"stale: manifest run_date {mdate!r} != run date "
+                        f"{run_date!r} (yesterday's fetch — refusing to "
+                        f"reuse it)")
+    status = manifest.get("status")
+    if status not in ACCEPTED_STATUSES:
+        failures.append(f"prep status {status!r} is not fresh data "
+                        f"(expected ok/partial)")
+    if manifest.get("stopped_early") is not None:
+        failures.append(f"fetch stopped early: {manifest.get('stopped_early')!r}")
+    if status == "partial":
+        notes.append("prep partial: some chunks refused; joining the "
+                     "covered teams only, coverage will show it")
+    if not isinstance(rows, list):
+        failures.append("rows file missing or unparseable")
+        return False, failures, notes
+    requested = manifest.get("teams_requested", 0)
+    with_rows = manifest.get("teams_with_rows", 0)
+    if requested and not with_rows and not rows:
+        failures.append(f"zero rows for {requested} requested team(s): "
+                        f"total fetch failure")
+    dated = sum(1 for r in rows if _parse_fetched_at(r.get("fetched_at")) is not None)
+    if rows and dated == 0:
+        failures.append("no row carries a parseable fetched_at: provenance "
+                        "missing, refusing to join")
+    elif rows and dated < len(rows):
+        notes.append(f"{len(rows) - dated} of {len(rows)} rows lack a "
+                     f"parseable fetched_at (dropped from provenance "
+                     f"counts, still joined on their team/date)")
+    return (not failures), failures, notes
+
+
+def join_xg(verdicts, rows, source="footystats", n=5):
+    """Attach xG to every verdict in place. Returns coverage counts."""
+    with_xg = 0
+    selections_with_xg = 0
+    selections = 0
+    for v in verdicts:
+        xf.attach_xg(v, rows, source=source, n=n)
+        xg = v.get("xg")
+        has = (isinstance(xg, dict)
+               and isinstance(xg.get("home"), (int, float))
+               and isinstance(xg.get("away"), (int, float)))
+        if has:
+            with_xg += 1
+        if v.get("verdict") == "SELECTION":
+            selections += 1
+            if has:
+                selections_with_xg += 1
+    return {"verdicts": len(verdicts), "verdicts_with_xg": with_xg,
+            "selections": selections,
+            "selections_with_xg": selections_with_xg}
+
+
+def run(run_dir, run_date, source="footystats", n=5):
+    """Run the gate + join. Returns (exit_code, report dict).
+
+    On gate failure the report is returned with status ``failed`` and
+    verdicts.json is NOT touched. On success verdicts.json is rewritten
+    in place (same top-level shape, ``xg`` added per verdict) and the
+    report carries status ``ok`` with coverage counts.
+    """
+    manifest_path = os.path.join(run_dir, f"xg_prep_{run_date}.json")
+    rows_path = os.path.join(run_dir, f"xg_rows_{run_date}.json")
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    report_path = os.path.join(run_dir, f"xg_join_{run_date}.json")
+
+    manifest = None
+    try:
+        manifest = _load_json(manifest_path)
+    except (OSError, ValueError):
+        manifest = None
+    rows = None
+    try:
+        data = _load_json(rows_path)
+        rows = data.get("rows") if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        rows = None
+
+    ok, failures, notes = check_freshness(manifest, rows, run_date)
+    report = {
+        "date": run_date,
+        "status": "ok" if ok else "failed",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(
+            timespec="seconds").replace("+00:00", "Z"),
+        "source": source,
+        "recent_n": n,
+        "freshness": {
+            "manifest_run_date": (manifest or {}).get("run_date"),
+            "manifest_status": (manifest or {}).get("status"),
+            "stopped_early": (manifest or {}).get("stopped_early"),
+            "rows_in_file": len(rows) if isinstance(rows, list) else 0,
+            "failures": failures,
+            "notes": notes,
+        },
+        "coverage": {},
+    }
+    if not ok:
+        with open(report_path, "w") as f:
+            json.dump(report, f, indent=1)
+        print("XG_JOIN FAILED: " + "; ".join(failures))
+        print(f"wrote {report_path} (status failed); verdicts.json untouched")
+        return 1, report
+
+    try:
+        vdata = _load_json(verdicts_path)
+    except (OSError, ValueError) as e:
+        report["status"] = "failed"
+        report["freshness"]["failures"] = [
+            f"verdicts.json missing or unparseable: {e}"]
+        with open(report_path, "w") as f:
+            json.dump(report, f, indent=1)
+        print(f"XG_JOIN FAILED: verdicts.json missing or unparseable: {e}")
+        return 1, report
+
+    if isinstance(vdata, list):
+        verdicts = vdata
+        wrap = None
+    elif isinstance(vdata, dict):
+        verdicts = vdata.get("verdicts", [])
+        wrap = vdata
+    else:
+        verdicts, wrap = [], None
+
+    coverage = join_xg(verdicts, rows, source=source, n=n)
+    coverage["teams_requested"] = (manifest or {}).get("teams_requested")
+    coverage["teams_with_rows"] = (manifest or {}).get("teams_with_rows")
+    coverage["rows_joined"] = len(rows)
+    report["coverage"] = coverage
+
+    if wrap is None:
+        out = verdicts
+    else:
+        wrap["verdicts"] = verdicts
+        out = wrap
+    with open(verdicts_path, "w") as f:
+        json.dump(out, f, indent=2)
+    with open(report_path, "w") as f:
+        json.dump(report, f, indent=1)
+    print(f"XG_JOIN ok: {coverage['verdicts_with_xg']}/{coverage['verdicts']} "
+          f"verdicts with xG ({coverage['selections_with_xg']}/"
+          f"{coverage['selections']} selections); "
+          f"teams {coverage['teams_with_rows']}/{coverage['teams_requested']}")
+    if notes:
+        print("XG_JOIN notes: " + "; ".join(notes))
+    print(f"wrote {report_path}; verdicts.json updated in place")
+    return 0, report
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--run-dir", required=True,
+                    help="run folder (verdicts.json + xg_rows_<date>.json + "
+                         "xg_prep_<date>.json live here)")
+    ap.add_argument("--date", default=None,
+                    help="run date YYYY-MM-DD (default: run folder basename)")
+    ap.add_argument("--source", default="footystats",
+                    help="xG source to join (default: footystats; one "
+                         "source only — the no-mix rule)")
+    ap.add_argument("--n", type=int, default=xf.DEFAULT_RECENT_N,
+                    help="recent matches per team (default: 5)")
+    args = ap.parse_args(argv)
+    run_date = args.date or os.path.basename(
+        os.path.normpath(args.run_dir))
+    try:
+        date.fromisoformat(run_date)
+    except ValueError:
+        ap.error(f"--date {run_date!r} is not YYYY-MM-DD")
+    code, _report = run(args.run_dir, run_date,
+                        source=args.source, n=args.n)
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

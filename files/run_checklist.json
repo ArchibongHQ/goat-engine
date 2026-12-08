@@ -35,6 +35,14 @@
     },
     {
       "blocking": false,
+      "id": "acq-xg-fresh",
+      "rule": "F12 (8 Dec 2026): xG freshness gate — fail the xG step loudly on stale data, never silently reuse yesterday's values; degrade to goals-only",
+      "stage": "A. Acquisition & identity",
+      "title": "xG freshness: today's 22:00 prep fetch joined into verdicts (verdict[\"xg\"]), or the board shipped goals-only with the failure logged",
+      "verify": "xg_join_<date>.json exists with status ok (manifest run_date == today, no stopped_early) — PASS with coverage in evidence; status failed or report missing — FAIL (non-blocking: the board still ships, goals-only; the xG step failure is the loud signal, recorded here and in the run log)."
+    },
+    {
+      "blocking": false,
       "id": "acq-fd-proof",
       "rule": "Holistic plan E1 (1 Dec 2026): football-data six uses proved live",
       "stage": "A. Acquisition & identity",
@@ -228,5 +236,5 @@
   ],
   "name": "G.O.A.T. run checklist",
   "note": "The run's todo list AND its verification record. The coordinator works through it during the run; run_checklist.py verifies each item from the run folder's files and writes checklist.json; build_report.py appends the section to the end of the report. An item is PASS only with evidence named in the evidence field. A FAIL on a blocking item stops the run (no booking, no delivery of that part). Statuses: PASS, FAIL, WARN, PENDING, N/A.",
-  "version": "2"
+  "version": "3"
 }

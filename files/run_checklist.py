@@ -656,6 +656,43 @@ def main():
         for iid in ("acq-srl", "acq-count", "acq-identity", "acq-enrich"):
             set_(iid, "N/A", "events.json not in this run folder (re-run reusing an earlier acquisition)")
 
+    # --- A4b. xG freshness (F12, 8 Dec 2026; non-blocking by design) ---
+    # Reads xg_join_<date>.json written by xg_join.py (pipeline step 6a,
+    # after merge, before the story selector). PASS means today's prep
+    # fetch passed the freshness gate and joined into verdicts.json.
+    # FAIL means the xG step failed loudly (stale/missing manifest,
+    # stopped-early fetch, no rows) and the board shipped goals-only —
+    # recorded here so the failure is visible on the board checklist,
+    # never a silent reuse of yesterday's values. Non-blocking: xG
+    # coverage is partial by construction (top leagues only, free tier),
+    # so a failed xG step must not stop the board. A missing report is
+    # also FAIL: the join never ran at all, which is a wiring failure.
+    if "acq-xg-fresh" in items:
+        _xg_date = os.path.basename(os.path.normpath(run))
+        _xj, _xj_err = safe_load(os.path.join(
+            run, f"xg_join_{_xg_date}.json"))
+        if isinstance(_xj, dict) and _xj.get("status") == "ok":
+            _cov = _xj.get("coverage") or {}
+            set_("acq-xg-fresh", "PASS",
+                 f"xG joined fresh for {_xg_date}: "
+                 f"{_cov.get('verdicts_with_xg', '?')}/"
+                 f"{_cov.get('verdicts', '?')} verdicts with xG "
+                 f"({_cov.get('selections_with_xg', '?')}/"
+                 f"{_cov.get('selections', '?')} selections); "
+                 f"teams {_cov.get('teams_with_rows', '?')}/"
+                 f"{_cov.get('teams_requested', '?')}")
+        elif isinstance(_xj, dict) and _xj.get("status") == "failed":
+            _fails = ((_xj.get("freshness") or {}).get("failures") or [])
+            set_("acq-xg-fresh", "FAIL",
+                 "xG step failed loudly; board shipped goals-only: "
+                 + "; ".join(_fails))
+        elif _xj_err:
+            set_("acq-xg-fresh", "FAIL",
+                 f"xg_join_{_xg_date}.json corrupt, cannot verify: {_xj_err}")
+        else:
+            set_("acq-xg-fresh", "FAIL",
+                 f"xg_join_{_xg_date}.json missing — the xG join never ran")
+
     # --- A5. Football-data six uses (E1 proof; non-blocking on first runs) ---
     # Reads football_data_proof.json written by verify_football_data_uses.py
     # (Stage 5 emits it). A missing proof file is WARN, not FAIL: Stage 5
