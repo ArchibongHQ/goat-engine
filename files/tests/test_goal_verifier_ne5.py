@@ -1525,14 +1525,38 @@ class TestFullBoardDec2(unittest.TestCase):
         # produced 1, so this is not a skip effect; the cause of
         # the drift from the pinned 3 is not established — flagged
         # for the coordinator, not investigated in this slice.
+        # Weekly-review re-pin (8 Dec 2026, closeout): labels
+        # 34 -> 41, keep 148 -> 141. The seven legs that move
+        # KEEP -> KEEP_LABELLED under the GOAL_STORY trigger are
+        # sr:match:72962400 (Goal Bounds 1-4), sr:match:73658434
+        # (Handicap Home +1.0), sr:match:75011974 (2nd Half Total
+        # Over 0.5), sr:match:75024616 (Goal Bounds 1-4),
+        # sr:match:76126746 (Double Chance Home or Away),
+        # sr:match:76919378 (Goal Bounds 1-4), sr:match:77244670
+        # (1X2 Home). The formula changed, not the picks: the
+        # recalibrated bands (piece 1) + the dropped thin-data
+        # discount (piece 5) + the verifier band mirror (piece 6)
+        # recompute claimed confidence, so 120 of 184 legs gain
+        # only CONF_FORMULA_MISMATCH / SCORE_CONF_MISMATCH /
+        # THIN_DISCOUNT_INCONSISTENT flags; delta_pts changes on 0
+        # legs; audit tallies move 96 SUPPORTED / 67 WEAKLY / 15
+        # NOT_SUPPORTED -> 61 / 102 / 15 (6 skipped legs have no
+        # audit); every other summary number is unchanged (agree 3,
+        # mismatch 174, unverifiable 1, skipped 6, swaps 2). On a
+        # fresh board produced by the new engine the claimed
+        # confidences are computed with the new formula, so the
+        # mismatch — and these 7 labels — do not fire. Same
+        # precedent as the F4 re-pin: re-pin, do not relax the
+        # trigger. Verified by diffing the full-board result JSONs
+        # (branch run vs main run, 2 Dec board).
         self.assertEqual(result["verdict"], "PASS_LABELLED")
         self.assertEqual(result["summary"]["agree"], 3)
         self.assertEqual(result["summary"]["mismatch"], 174)
         self.assertEqual(result["summary"]["unverifiable"], 1)
         self.assertEqual(result["summary"]["skipped"], 6)
         self.assertEqual(result["summary"]["swaps"], 2)
-        self.assertEqual(result["summary"]["labels"], 34)
-        self.assertEqual(result["summary"]["keep"], 148)
+        self.assertEqual(result["summary"]["labels"], 41)
+        self.assertEqual(result["summary"]["keep"], 141)
         self.assertEqual(result.get("reverted_swaps"), [])
         # NE21: the frozen-clock leg — Sporting CP v Uniao de Leiria,
         # Goal Bounds 3-5+ @1.38, kickoff 12:00 WAT. At the frozen
