@@ -24,9 +24,9 @@ STAGE = os.path.dirname(HERE)
 sys.path.insert(0, STAGE)  # INTEGRATION: goat_merge.py is at the tree root
 
 from goat_merge import (  # noqa: E402
-    MergeValidationError, corners_citation_ok, dc_ev, dnb_ev,
-    drop_phantom_fixtures, find_market_outcomes, has_plain_1x2,
-    is_phantom, margin_removed_implied, normalise_board,
+    MergeValidationError, capture_pick_specifier, corners_citation_ok,
+    dc_ev, dnb_ev, drop_phantom_fixtures, find_market_outcomes,
+    has_plain_1x2, is_phantom, margin_removed_implied, normalise_board,
     normalise_verdict)
 
 
@@ -658,6 +658,130 @@ class TestFindMarket(unittest.TestCase):
         outs, why = find_market_outcomes(
             event, {"market": "1X2", "outcome": "Nope", "odds": 3.50})
         self.assertIsNone(outs)
+
+
+class TestF233SpecifierCapture(unittest.TestCase):
+    """F-233: an empty pick-level specifier is filled from the pick's
+    own family best_line -- but ONLY when the best_line IS the pick
+    (same market + outcome + odds)."""
+
+    def _both_halves_verdict(self):
+        # 7 Dec 2026 sr:match:72735958, Esenler Erokspor v Pendikspor:
+        # the pick IS the both_halves best_line (total=1.5) but the
+        # pick-level specifier is "". The result_and_totals family is
+        # flagged selected (verifier-swap leftover) with a different
+        # best_line -- the capture must NOT copy from it.
+        return _verdict(
+            eventId="sr:match:72735958", home="Esenler Erokspor",
+            away="Pendikspor", market="Both Halves Under X.5",
+            market_id="59", market_family="both_halves", specifier="",
+            outcome="No", odds=1.34,
+            bookAs={"market_id": "59", "market_name": "Both Halves Under X.5",
+                    "selection_desc": "No", "specifier": ""},
+            evaluated_families={
+                "both_halves": {
+                    "selected": False,
+                    "reason": "Both Halves Under 1.5 - No @1.34",
+                    "combined_score": 56.09,
+                    "best_line": {
+                        "market": "Both Halves Under X.5", "market_id": "59",
+                        "outcome": "No", "odds": 1.34,
+                        "specifier": "total=1.5", "combined_score": 56.09}},
+                "result_and_totals": {
+                    "selected": True,
+                    "reason": "top",
+                    "combined_score": 57.95,
+                    "best_line": {
+                        "market": "Away Team Or Under X.5",
+                        "market_id": "859", "outcome": "Yes", "odds": 1.77,
+                        "specifier": "total=2.5", "combined_score": 57.95}}})
+
+    def test_both_halves_best_line_captured(self):
+        v = self._both_halves_verdict()
+        res = normalise_verdict(v, _event_1x2())
+        self.assertEqual(v["specifier"], "total=1.5")
+        self.assertEqual(v["bookAs"]["specifier"], "total=1.5")
+        self.assertTrue(any("specifier '' -> total=1.5" in c
+                            for c in res["corrections"]))
+
+    def test_capture_counts_in_board_report(self):
+        v = self._both_halves_verdict()
+        # Audit mode (strict=False): the fixture has no event packet, so
+        # Fix 2 records a problem instead of failing the run.
+        rep = normalise_board([v], {}, {}, strict=False)
+        self.assertEqual(v["specifier"], "total=1.5")
+        self.assertEqual(rep["counts"]["specifier_captured"], 1)
+
+    def test_dc_pick_not_mislabelled_by_other_line(self):
+        # 7 Dec 2026 sr:match:72735948, Igdir FK v Sivasspor: the pick
+        # is a 2nd Half DC leg (Draw or Away @1.95) while the halves
+        # best_line is a 2H Total line (Over 0.5 @1.18). A blind copy
+        # would stamp total=0.5 onto a DC pick; the gated copy must
+        # leave the specifier empty.
+        v = _verdict(
+            eventId="sr:match:72735948", home="Igdir FK", away="Sivasspor",
+            market="2nd Half - Double Chance", market_id="85",
+            market_family="halves", specifier="", outcome="Draw or Away",
+            odds=1.95,
+            bookAs={"market_id": "85",
+                    "market_name": "2nd Half - Double Chance",
+                    "selection_desc": "Draw or Away", "specifier": ""},
+            evaluated_families={
+                "halves": {
+                    "selected": True, "reason": "top",
+                    "combined_score": 60.82,
+                    "best_line": {
+                        "market": "2nd Half - Total", "market_id": "85",
+                        "outcome": "Over 0.5", "odds": 1.18,
+                        "specifier": "total=0.5", "combined_score": 60.82}}})
+        normalise_verdict(v, _event_1x2())
+        self.assertEqual(v["specifier"], "")
+        self.assertEqual(v["bookAs"]["specifier"], "")
+
+    def test_market14_best_line_captured(self):
+        # Market 14 Handicap 3-way: best_line hcp=0:2 matches the pick.
+        v = _verdict(
+            eventId="sr:match:72814334", home="FC Dinamo City",
+            away="Vllaznia Shkoder", market="Handicap", market_id="14",
+            market_family="handicap_3way", specifier="", outcome="Away (0:2)",
+            odds=1.16,
+            bookAs={"market_id": "14", "market_name": "Handicap",
+                    "selection_desc": "Away (0:2)", "specifier": ""},
+            evaluated_families={
+                "handicap_3way": {
+                    "selected": True, "reason": "top",
+                    "combined_score": 76.4,
+                    "best_line": {
+                        "market": "Handicap", "market_id": "14",
+                        "outcome": "Away (0:2)", "odds": 1.16,
+                        "specifier": "hcp=0:2", "combined_score": 76.4}}})
+        normalise_verdict(v, _event_1x2())
+        self.assertEqual(v["specifier"], "hcp=0:2")
+        self.assertEqual(v["bookAs"]["specifier"], "hcp=0:2")
+
+    def test_nonempty_specifier_never_overwritten(self):
+        v = self._both_halves_verdict()
+        v["specifier"] = "total=2.5"
+        v["bookAs"]["specifier"] = "total=2.5"
+        self.assertIsNone(capture_pick_specifier(v))
+        self.assertEqual(v["specifier"], "total=2.5")
+
+    def test_empty_best_line_specifier_captures_nothing(self):
+        v = self._both_halves_verdict()
+        v["evaluated_families"]["both_halves"]["best_line"]["specifier"] = ""
+        self.assertIsNone(capture_pick_specifier(v))
+        self.assertEqual(v["specifier"], "")
+
+    def test_stale_bookas_left_alone(self):
+        # bookAs describes a different market than the pick: the
+        # top-level capture still fires, but the stale bookAs is not
+        # rewritten (that is a different defect, not this fix's).
+        v = self._both_halves_verdict()
+        v["bookAs"]["market_name"] = "Away Team Or Under X.5"
+        v["bookAs"]["selection_desc"] = "Yes"
+        normalise_verdict(v, _event_1x2())
+        self.assertEqual(v["specifier"], "total=1.5")
+        self.assertEqual(v["bookAs"]["specifier"], "")
 
 
 if __name__ == "__main__":

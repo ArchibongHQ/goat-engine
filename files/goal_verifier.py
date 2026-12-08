@@ -1218,6 +1218,17 @@ def promote_swapped_board(run_dir, date):
         raise RuntimeError(
             "promotion refused: %s does not hold a verdicts list"
             % swapped_verdicts_path)
+    # F-233: a verifier swap can reintroduce an empty pick specifier
+    # (the swap record carries the target's specifier, which may be
+    # ""). Re-capture from the pick's own family best_line before the
+    # promoted board is written -- the same gated copy merge_main
+    # applies, so a non-matching line is never stamped onto a pick.
+    # Local import: goat_merge is stdlib-only, but the verifier's
+    # module load must stay untouched by this promotion step.
+    from goat_merge import capture_pick_specifier as _capture_spec
+    for _v in swapped_verdicts:
+        if isinstance(_v, dict):
+            _capture_spec(_v)
     with open(swapped_slips_path, encoding="utf-8") as fh:
         swapped_slips = json.load(fh)
     if isinstance(swapped_slips, list):

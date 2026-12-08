@@ -92,6 +92,40 @@ class PromoteCase(unittest.TestCase):
                          os.path.join(self.dir, "verdicts.json"))
         self.assertEqual(out["slips"], os.path.join(self.dir, "slips.json"))
 
+    def test_promote_recaptures_empty_pick_specifier(self):
+        # F-233: a swapped board whose pick specifier is "" but whose
+        # own-family best_line carries it must promote with the
+        # specifier filled in, top-level and bookAs. Shape is the 7 Dec
+        # 2026 sr:match:72735958 both-halves leg.
+        verdict = {
+            "eventId": "sr:match:72735958", "home": "Esenler Erokspor",
+            "away": "Pendikspor", "market": "Both Halves Under X.5",
+            "market_id": "59", "market_family": "both_halves",
+            "specifier": "", "outcome": "No", "odds": 1.34,
+            "bookAs": {"market_id": "59",
+                       "market_name": "Both Halves Under X.5",
+                       "selection_desc": "No", "specifier": ""},
+            "evaluated_families": {
+                "both_halves": {
+                    "selected": False, "combined_score": 56.09,
+                    "best_line": {
+                        "market": "Both Halves Under X.5",
+                        "market_id": "59", "outcome": "No", "odds": 1.34,
+                        "specifier": "total=1.5",
+                        "combined_score": 56.09}}}}
+        _write(os.path.join(self.dir, "verifier_result_%s.json" % DATE),
+               {"verdict": "PASS_LABELLED", "exit_code": 0})
+        _write(os.path.join(self.dir, "swapped_verdicts_%s.json" % DATE),
+               [verdict])
+        _write(os.path.join(self.dir, "swapped_slips_%s.json" % DATE),
+               {"date": DATE, "generated_at": DATE,
+                "note": "Leg lists for booking.",
+                "slips": [{"name": "new"}]})
+        gv.promote_swapped_board(self.dir, DATE)
+        promoted = self._load("verdicts.json")["verdicts"][0]
+        self.assertEqual(promoted["specifier"], "total=1.5")
+        self.assertEqual(promoted["bookAs"]["specifier"], "total=1.5")
+
     def test_pass_family_variants_promote(self):
         for verdict_word in ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED"):
             self._stage_swapped(verdict_word)

@@ -822,6 +822,54 @@ def _refresh_score_edge(v, old_implied, fresh_implied):
                old_implied, fresh_implied))
 
 
+def capture_pick_specifier(v):
+    """F-233: fill an empty pick-level specifier from the pick's own
+    family best_line. Returns the correction string, or None when
+    nothing was captured.
+
+    The analysis records the specifier in the selected family's
+    best_line but drops it at pick level for some markets (market 14
+    Handicap 3-way, halves/both_halves totals), so an exact bind on
+    (market + specifier + outcome) can never match and the leg is
+    dropped at booking. The copy is GATED: it fires only when the
+    best_line IS the pick -- same market, outcome and odds, in the
+    pick's own market_family. best_line is the family's best line, not
+    necessarily the pick's line (7 Dec 2026 sr:match:72735948: the
+    halves best_line is a 2H Total line while the pick is a 2H DC leg
+    -- a blind copy would stamp total=0.5 onto a DC pick). The family
+    flagged `selected` is not a safe source either: verifier swaps
+    leave that flag on the pre-swap family (7 Dec sr:match:72735958).
+    A non-empty pick specifier is never overwritten, and a bookAs
+    whose market/outcome do not match the pick is left alone.
+    """
+    if (v.get("specifier") or "") != "":
+        return None
+    fam = v.get("market_family")
+    if not fam:
+        return None
+    fams = v.get("evaluated_families") or {}
+    entry = fams.get(fam)
+    if not isinstance(entry, dict):
+        return None
+    best = entry.get("best_line")
+    if not isinstance(best, dict):
+        return None
+    spec = best.get("specifier") or ""
+    if not spec:
+        return None
+    if (best.get("market") != v.get("market")
+            or str(best.get("outcome")) != str(v.get("outcome"))
+            or _num(best.get("odds")) != _num(v.get("odds"))):
+        return None
+    v["specifier"] = spec
+    book_as = v.get("bookAs")
+    if isinstance(book_as, dict):
+        if ((book_as.get("market_name") or v.get("market")) == v.get("market")
+                and (book_as.get("selection_desc") or v.get("outcome")) == v.get("outcome")):
+            book_as["specifier"] = spec
+    return "specifier '' -> %s (from %s best_line)" % (spec, fam)
+
+
 def normalise_verdict(v, event=None, enrichment=None):
     """Normalise and audit ONE verdict in place (fix 2/5/6/7/9/12/15).
 
@@ -875,6 +923,16 @@ def normalise_verdict(v, event=None, enrichment=None):
     elif fam not in WHITELIST_FAMILIES:
         problems.append("%s: market_family %r is not a canonical "
                         "whitelist family" % (tag, fam))
+
+    # --- F-233: pick-level specifier capture ---
+    # A pick whose specifier is empty but whose own family's best_line
+    # IS the pick (same market + outcome + odds) takes the specifier
+    # from that line, top-level and bookAs. The gate is in
+    # capture_pick_specifier: a best_line from another line, or from the
+    # family flagged `selected` after a verifier swap, never matches.
+    captured = capture_pick_specifier(v)
+    if captured:
+        corrections.append("%s: %s" % (tag, captured))
 
     # --- Fix 2: implied_prob / value_edge / raw_edge, one definition ---
     # (EV families exempt from the edge rewrite — D2 fix, 3 Dec 2026;
@@ -1101,6 +1159,7 @@ def normalise_board(verdicts, events_by_id=None, enrichment_by_id=None,
                          "ev_negative": 0, "corners_uncited": 0,
                          "pivot_gate_failed": 0, "pivot_boilerplate_fixed": 0,
                          "weh_missing_fields": 0, "phantom": 0,
+                         "specifier_captured": 0,
                          "best_pick_not_top": 0, "best_pick_unverifiable": 0,
                          "proxy_note_removed": 0, "proxy_note_kept": 0}}
     for v in verdicts:
@@ -1123,6 +1182,8 @@ def normalise_board(verdicts, events_by_id=None, enrichment_by_id=None,
                 c["score_edge_refreshed"] += 1
             elif ": ev_value " in corr:
                 c["ev_labelled"] += 1
+            elif "specifier '' -> " in corr:
+                c["specifier_captured"] += 1
             elif "false proxy-priced note removed" in corr:
                 c["proxy_note_removed"] += 1
             elif "false pivot boilerplate" in corr:
