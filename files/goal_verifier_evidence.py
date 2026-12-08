@@ -436,9 +436,12 @@ def normalise_family(verdict):
     # D5 fix (3 Dec 2026): the OR-markets ("Home/Away/Draw Team Or
     # Over/Under X.5", "Or GG", "Or Any Clean Sheet") and the & Over
     # combos are result-or-goals combos — they map to
-    # result_and_totals, never "unknown". (The audit still has no
-    # independent recompute for this family — _recompute says so
-    # explicitly — so these picks audit UNVERIFIABLE, not wrong.)
+    # result_and_totals, never "unknown". (C-Fix 2, 3 Dec 2026, added
+    # the independent recompute for this family — recompute_result_and_totals
+    # on the exact 0-12 grid — so these picks are judged, not
+    # UNVERIFIABLE by default; F3, 8 Dec 2026, completed the last arm,
+    # Or-Clean-Sheet. NO_BASIS remains only when no lambdas are cited
+    # or the market is genuinely unparseable.)
     market = verdict.get("market", "")
     if " Or " in market and ("Over" in market or "Under" in market
                              or "GG" in market or "Clean Sheet" in market):
@@ -1664,6 +1667,47 @@ def _rt_total_prob(lam_h, lam_a, line, over):
     return tot
 
 
+def _rt_clean_sheet_prob(lam_h, lam_a):
+    """P(at least one team keeps a clean sheet) from the same 0-12 grid.
+
+    A clean sheet is a team scoring 0 goals, so "any clean sheet" is
+    the event (home goals == 0) OR (away goals == 0) on the grid.
+    """
+    pmf_h = [_poisson_pmf(k, lam_h) for k in range(13)]
+    pmf_a = [_poisson_pmf(k, lam_a) for k in range(13)]
+    tot = 0.0
+    for gh in range(13):
+        for ga in range(13):
+            if gh == 0 or ga == 0:
+                tot += pmf_h[gh] * pmf_a[ga]
+    return tot
+
+
+def _rt_grid_cs_joint(lam_h, lam_a, sides):
+    """Exact P(result in `sides` AND at least one clean sheet).
+
+    Same 0-12 grid as the other R&T helpers. Note the Draw case:
+    a drawn scoreline with a clean sheet is only 0-0, so the joint
+    for "draw" is P(0-0); the grid sum handles that with no special
+    case.
+    """
+    pmf_h = [_poisson_pmf(k, lam_h) for k in range(13)]
+    pmf_a = [_poisson_pmf(k, lam_a) for k in range(13)]
+    tot = 0.0
+    for gh in range(13):
+        for ga in range(13):
+            if gh == 0 or ga == 0:
+                if gh > ga:
+                    s = "home"
+                elif gh < ga:
+                    s = "away"
+                else:
+                    s = "draw"
+                if s in sides:
+                    tot += pmf_h[gh] * pmf_a[ga]
+    return tot
+
+
 def recompute_result_and_totals(verdict, lam_h, lam_a):
     """Result & Total Goals joints and Result-or-Total unions.
 
@@ -1677,9 +1721,15 @@ def recompute_result_and_totals(verdict, lam_h, lam_a):
         Total' / '1X2 & GG/NG', outcome 'Home & Over 2.5',
         'Home/Draw & Over 1.5', 'Home & yes' (GG) / 'Home & no' (NG).
       * 'or' unions: market 'Home/Away/Draw Team Or Over/Under X.5'
-        (outcome Yes/No, specifier total=X) and '... Or GG'.
-    Or-Clean-Sheet has no recompute yet (NO_BASIS, named). Keeps the
-    NO_BASIS return when no lambdas are cited. No change to the
+        (outcome Yes/No, specifier total=X), '... Or GG', and
+        '... Or Any Clean Sheet' (outcome Yes/No): the clean-sheet
+        union is P(side) + P(any clean sheet) - P(side AND any clean
+        sheet), all three terms on the same exact 0-12 grid (F3,
+        8 Dec 2026 — the Or-Clean-Sheet arm the 3 Dec audit left as
+        NO_BASIS; the engine does not price these markets yet, so no
+        such pick exists on the 3 Dec board, but the verifier can now
+        judge one if it ever appears).
+    Keeps the NO_BASIS return when no lambdas are cited. No change to the
     delta thresholds: the existing >=10 NOT_SUPPORTED / >=5 WEAKLY
     bands apply to R&T legs for the first time.
     """
@@ -1692,8 +1742,38 @@ def recompute_result_and_totals(verdict, lam_h, lam_a):
     # ---- 'or' unions ------------------------------------------------
     if " or " in low_market:
         if "clean sheet" in low_market:
-            return None, ("result_and_totals: no independent recompute "
-                          "for Or Clean Sheet yet"), ["NO_BASIS"]
+            # F3 (8 Dec 2026): Or-Clean-Sheet recompute on the same
+            # exact 0-12 grid as the other OR arms. "Any Clean Sheet"
+            # is (home scores 0) OR (away scores 0); the union is
+            # P(side) + P(any clean sheet) - P(side AND any clean
+            # sheet). No total line is involved, so no specifier
+            # parse is needed.
+            if low_market.startswith("home"):
+                side = "home"
+            elif low_market.startswith("away"):
+                side = "away"
+            elif low_market.startswith("draw"):
+                side = "draw"
+            else:
+                return None, ("result_and_totals: unparseable OR market %r"
+                              % market), ["NO_BASIS"]
+            p_side = _rt_side_prob(lam_h, lam_a, side)
+            p_line = _rt_clean_sheet_prob(lam_h, lam_a)
+            p_joint = _rt_grid_cs_joint(lam_h, lam_a, [side])
+            union = p_side + p_line - p_joint
+            if low_outcome in ("yes", "y"):
+                value, which = union, "Yes"
+            elif low_outcome in ("no", "n"):
+                value, which = 1.0 - union, "No"
+            else:
+                return None, ("result_and_totals: unparseable OR outcome %r"
+                              % outcome), ["NO_BASIS"]
+            basis = ("result or totals %s or Any Clean Sheet (%s): "
+                     "lambda %.2f/%.2f, P(side) %.1f%% + P(clean sheet) "
+                     "%.1f%% - P(joint) %.1f%% -> %.1f%%"
+                     % (side, which, lam_h, lam_a, p_side * 100,
+                        p_line * 100, p_joint * 100, value * 100))
+            return value * 100.0, basis, []
         if low_market.startswith("home"):
             side = "home"
         elif low_market.startswith("away"):
