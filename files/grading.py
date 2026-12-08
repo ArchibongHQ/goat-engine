@@ -338,6 +338,29 @@ def grade_goat_pick(pick, result_row):
             return _grade_via_leg(f"gb_{scope}_{lo}_{hi}", mr, odds)
         if fam == "result_and_totals":
             # Bookie "Result & Total Goals" is an AND: side wins AND total.
+            # The side is a plain result (Home/Draw/Away) or a double
+            # chance (Home/Draw = 1X, Home/Away = 12, Draw/Away = X2).
+            # (F-234: the old regex only accepted a plain side, so the
+            # three "Double Chance & Total" legs on 7 Dec 2026 stayed
+            # unscored.)
+            m_dc = re.match(
+                r"(Home/Draw|Home/Away|Draw/Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)",
+                outcome)
+            if m_dc:
+                won_side = {
+                    "Home/Draw": mr.home_goals >= mr.away_goals,
+                    "Home/Away": mr.home_goals != mr.away_goals,
+                    "Draw/Away": mr.home_goals <= mr.away_goals,
+                }[m_dc.group(1)]
+                line = float(m_dc.group(3))
+                total = mr.home_goals + mr.away_goals
+                won_total = total > line if m_dc.group(2) == "Over" else total < line
+                word = "win" if (won_side and won_total) else "loss"
+                frac = STAKE_FRACTION[word]
+                return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
+                        "profit_fraction": frac,
+                        "profit_units": profit_units(frac, odds) if odds is not None else None,
+                        "reason": None}
             m = re.match(r"(Home|Draw|Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)", outcome)
             if not m:
                 return _not_gradeable(
