@@ -1535,15 +1535,141 @@ def load_football_charts(cur):
 
 
 def load_archangel_placeholder(cur):
-    """external_prices stays EMPTY: archangel is NOT downloaded — licence
+    """external_prices reset: archangel is NOT downloaded — licence
     gate is UNCLEAR (re-checked 3 Dec 2026, see licence_check_2026-12-03.md).
-    The table + this log row record the gate; nothing is fetched."""
+    The table + this log row record the gate; nothing is fetched.
+
+    NOTE (F4b, 8 Dec 2026): the table is no longer empty by design.
+    This DELETE is the reset; load_football_data_prices() runs right
+    after it in main() and fills the table from the football-data
+    corpus (the only price-replayable source). Archangel itself stays
+    undownloaded — its 63,597 matches / ~37M Pinnacle updates stay
+    off-disk."""
     cur.execute("DELETE FROM external_prices")
     log_ingest(cur, "databases", None, "external_prices", 0, 0,
                {"licence_gate": "closed — UNCLEAR, no licence text on Kaggle page (re-checked 3 Dec 2026)"},
                os.path.join(DATABASES, "archangel/LICENCE_VERDICT.json"),
                "archangel NOT downloaded (63,597 matches / ~37M Pinnacle updates stay off-disk); external_prices left empty by design")
     return 0
+
+
+# Odds-column -> (market, line, outcome) mapping for the football-data
+# closing prices carried in external_matches.odds_json. Bookmaker is
+# the column family: bet365 / max / avg, with a _close suffix for the
+# explicit closing variants (B365CH ... AvgC>2.5). Asian-handicap odds
+# are NOT carried: the loader keeps AHh/AHCh (the handicap LINES),
+# not B365AHH/B365AHA, so no AH price rows are produced — recorded,
+# not silently treated as missing data.
+#
+# SCHEMA NOTE (measured 8 Dec 2026): external_prices has NO outcome
+# column — its PK is (match_id, source, bookmaker, price_ts, market,
+# line). A totals over/under pair would collide on (totals, '2.5')
+# and INSERT OR REPLACE would silently drop one side (proven by the
+# unit test: 10 columns -> 9 rows before this encoding). The outcome
+# is therefore encoded IN `line`: 1X2 carries line 'H'/'D'/'A'
+# (the outcome IS the line for a 3-way market), totals carries
+# '2.5 over' / '2.5 under'. The encoding is reversible (line parses
+# back to (line, outcome)) and documented here; whether the schema
+# should gain a real `outcome` column is an open question for the
+# coordinator (Phase C), NOT decided by this loader.
+_FD_PRICE_COLUMNS = (
+    # (column, bookmaker, market, line, outcome)
+    ("B365H", "bet365", "1x2", "H", "H"),
+    ("B365D", "bet365", "1x2", "D", "D"),
+    ("B365A", "bet365", "1x2", "A", "A"),
+    ("MaxH", "max", "1x2", "H", "H"),
+    ("MaxD", "max", "1x2", "D", "D"),
+    ("MaxA", "max", "1x2", "A", "A"),
+    ("AvgH", "avg", "1x2", "H", "H"),
+    ("AvgD", "avg", "1x2", "D", "D"),
+    ("AvgA", "avg", "1x2", "A", "A"),
+    ("B365CH", "bet365_close", "1x2", "H", "H"),
+    ("B365CD", "bet365_close", "1x2", "D", "D"),
+    ("B365CA", "bet365_close", "1x2", "A", "A"),
+    ("MaxCH", "max_close", "1x2", "H", "H"),
+    ("MaxCD", "max_close", "1x2", "D", "D"),
+    ("MaxCA", "max_close", "1x2", "A", "A"),
+    ("AvgCH", "avg_close", "1x2", "H", "H"),
+    ("AvgCD", "avg_close", "1x2", "D", "D"),
+    ("AvgCA", "avg_close", "1x2", "A", "A"),
+    ("B365>2.5", "bet365", "totals", "2.5 over", "over"),
+    ("B365<2.5", "bet365", "totals", "2.5 under", "under"),
+    ("Max>2.5", "max", "totals", "2.5 over", "over"),
+    ("Max<2.5", "max", "totals", "2.5 under", "under"),
+    ("Avg>2.5", "avg", "totals", "2.5 over", "over"),
+    ("Avg<2.5", "avg", "totals", "2.5 under", "under"),
+    ("B365C>2.5", "bet365_close", "totals", "2.5 over", "over"),
+    ("B365C<2.5", "bet365_close", "totals", "2.5 under", "under"),
+    ("MaxC>2.5", "max_close", "totals", "2.5 over", "over"),
+    ("MaxC<2.5", "max_close", "totals", "2.5 under", "under"),
+    ("AvgC>2.5", "avg_close", "totals", "2.5 over", "over"),
+    ("AvgC<2.5", "avg_close", "totals", "2.5 under", "under"),
+)
+
+
+def load_football_data_prices(cur):
+    """F4b: fill external_prices from the football-data corpus — the
+    only price-replayable source (price_basis='closing_avg').
+
+    Reads external_matches rows with source='football-data' and an
+    odds_json blob, and explodes each closing column into one
+    external_prices row (match_id, source='football-data', bookmaker,
+    price_ts=match_date, market, line, odds,
+    settlement_label='closing_avg'). price_ts is the match DATE: the
+    CSVs carry no intra-day timestamp, so no finer time is claimed.
+    Idempotent: the table was DELETEed by load_archangel_placeholder
+    just before this runs (main() order); re-running this function
+    alone replaces the football-data rows only (DELETE WHERE
+    source='football-data' first). Rows without odds_json, and
+    unplayed (blank-FTR) rows, contribute nothing — counted, never
+    imputed. Asian-handicap odds are not in the corpus (see
+    _FD_PRICE_COLUMNS) and produce no rows."""
+    cur.execute("DELETE FROM external_prices WHERE source='football-data'")
+    n_rows = n_prices = n_no_odds = 0
+    # fetchall FIRST: inserting on the same cursor while iterating the
+    # SELECT would reset the iteration after the first row (sqlite3
+    # cursor reuse) and silently load only one match.
+    source_rows = cur.execute(
+        "SELECT match_id, match_date, odds_json FROM external_matches"
+        " WHERE source='football-data'").fetchall()
+    for match_id, mdate, odds_json in source_rows:
+        n_rows += 1
+        if not odds_json:
+            n_no_odds += 1
+            continue
+        try:
+            odds = json.loads(odds_json)
+        except ValueError:
+            n_no_odds += 1
+            continue
+        if not isinstance(odds, dict) or not odds:
+            n_no_odds += 1
+            continue
+        for col, bookmaker, market, line, outcome in _FD_PRICE_COLUMNS:
+            value = odds.get(col)
+            if value is None:
+                continue
+            try:
+                price = float(value)
+            except (TypeError, ValueError):
+                continue
+            if price <= 1.0 or price != price or price in (float("inf"),
+                                                           float("-inf")):
+                continue
+            cur.execute(
+                "INSERT OR REPLACE INTO external_prices (match_id, source,"
+                " bookmaker, price_ts, market, line, odds,"
+                " settlement_label) VALUES (?,?,?,?,?,?,?,?)",
+                (match_id, "football-data", bookmaker, mdate, market,
+                 line, price, "closing_avg"))
+            n_prices += 1
+    log_ingest(cur, "databases", None, "external_prices", n_prices, 0,
+               {"source": "football-data",
+                "matches_read": n_rows, "matches_without_odds": n_no_odds},
+               None, "football-data closing prices: %d rows from %d"
+               " matches (%d without odds_json); AH odds not in corpus"
+               % (n_prices, n_rows, n_no_odds))
+    return n_prices
 
 
 # ---------------------------------------------------------------- calibration / gate / golden master
@@ -2031,6 +2157,7 @@ def main():
     print("  adamgbor:", load_adamgbor(cur))
     print("  football-charts:", load_football_charts(cur))
     print("  archangel:", load_archangel_placeholder(cur))
+    print("  football-data prices:", load_football_data_prices(cur))
     con.commit()
     print("== calibration/gate/golden ==")
     print("  calibration:", load_calibration(cur))
