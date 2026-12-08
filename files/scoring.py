@@ -54,13 +54,16 @@ import math
 import os
 import re
 import sys
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import closing_odds as co_mod
 import clv as clv_mod
 import grading
+import oracle_clv as oclv_mod
 import panel as panel_mod
 import sharp_closing as sharp_mod
+from call_counter import CallCounter
 
 LETTER_TO_WORD = {"W": "win", "V": "half-win", "P": "push", "U": "half-loss", "L": "loss"}
 DECIDED = ("W", "L", "V", "U")
@@ -385,7 +388,8 @@ def closing_entry_for_pick(pick, closing_prices, closing_rows):
 
 
 def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=None,
-                sharp_config=None, sharp_fetch=None, sharp_history=None):
+                sharp_config=None, sharp_fetch=None, sharp_history=None,
+                sharp_quota=None, sharp_counter=None, sharp_date_iso=None):
     """Score every SELECTION verdict. Returns (pick_rows, summary).
 
     CLV is computed BEFORE the result is consulted (ORACLE settle_leg):
@@ -398,8 +402,18 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
     dict {eventId: sharp_close} from the OddsPapi HISTORY pull after
     settlement (priority 2, primary sharp path); live sampling via
     sharp_config is priority 3. sharp_fetch is the injectable HTTP
-    callable; None means no live sharp fetch is attempted (keys are not
-    in this env).
+    callable; None means the helper-mode default fetch is used (in
+    helper mode a live fetch IS attempted — the old docstring claim
+    that None means "no live fetch" was wrong in helper mode and is
+    corrected here). sharp_quota (SharpQuotaTracker) and sharp_counter
+    (CallCounter) are REQUIRED for any live sampling: the quota tracker
+    enforces the 7/day live budget and the counter records every
+    discovery + live-board call. Live sampling is attempted ONLY for
+    picks whose kickoff is still in the future (F5a): scoring runs
+    after settlement, so a settled fixture must never be live-sampled
+    — its sharp close comes from history only. Unbudgeted live
+    sampling of settled fixtures burned ~232 quota calls in December
+    2026 and exhausted the 250/month cap (see the F5a landing record).
     """
     closing_rows = closing_rows or []
     rows = []
@@ -427,7 +441,29 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
                      "reason": "sharp tier inactive (no provider configured/confirmed)"}
         sharp_close = (sharp_history or {}).get(v.get("eventId"))
         if sharp_close is None and sharp_config:
-            sharp_close = sharp_mod.fetch_sharp_close(sharp_config, v, fetch=sharp_fetch)
+            # F5a: live sampling is PRE-KICKOFF ONLY. Scoring runs after
+            # settlement; sampling a settled fixture's /v4/odds board
+            # can never yield a close (finished fixtures carry no live
+            # board) and costs 2 quota calls per pick (discovery +
+            # board) with no budget and no record — that is what
+            # exhausted the December 2026 quota. A pick whose kickoff
+            # has passed (or is unparseable) is never live-sampled.
+            ko = oclv_mod.parse_utc(v.get("kickoff_wat"))
+            if ko is not None and ko > datetime.now(timezone.utc):
+                sharp_close = sharp_mod.fetch_sharp_close(
+                    sharp_config, v, fetch=sharp_fetch, quota=sharp_quota,
+                    date_iso=sharp_date_iso, counter=sharp_counter)
+                if sharp_close is None:
+                    sharp_row = {
+                        "sharp_clv": clv_mod.NOT_AVAILABLE,
+                        "reason": "live sampling attempted, no Pinnacle "
+                                  "price returned for this pick"}
+            else:
+                sharp_row = {
+                    "sharp_clv": clv_mod.NOT_AVAILABLE,
+                    "reason": "live sampling skipped — fixture settled "
+                              "(kickoff passed); sharp close comes from "
+                              "history only"}
         if sharp_close is not None:
             sharp_row = clv_mod.sharp_clv_for_pick(v, sharp_close)
         # Then the grade (result-dependent).
@@ -479,6 +515,20 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             "outcomes_coverage": round(overall["n_graded"] / len(rows), 4) if rows else 0.0,
         },
     }
+    # F5a named WARN (same code as the pull): the sharp tier is active
+    # and the day has 1X2 SELECTION picks, but none has a sharp price.
+    # Carried in scores.json so the morning run can see it without
+    # re-running the pull. A day with no 1X2 picks at all is not a warn.
+    n_1x2 = sum(1 for r in rows
+                if (co_mod.family_for_pick(r) or "").lower() == "1x2")
+    if (sharp_config and n_1x2 > 0
+            and summary["sharp_clv"]["n_with_sharp_price"] == 0):
+        summary["sharp_clv"]["warn"] = {
+            "code": "F5a-SHARP-EMPTY",
+            "message": ("no Pinnacle close for any of the %d 1X2 SELECTION "
+                        "picks on this board (history pull empty or "
+                        "missing); sharp CLV is not_available for the day"
+                        % n_1x2)}
     return rows, summary
 
 
@@ -820,12 +870,44 @@ def main(argv=None):
     else:
         sharp_cfg = None
 
+    # F5a: live sampling is budgeted and recorded. The counter merges
+    # into the run's existing call_log_<date>.json (the pull's records
+    # are preserved — write_call_log merges, never overwrites), and the
+    # tracker enforces the 7/day live budget in <run-dir>/sharp_quota.json
+    # (shared by every run against this run folder). Counting must never
+    # fail scoring: the log write is best-effort, guarded below.
+    sharp_counter = None
+    sharp_quota = None
+    if sharp_cfg:
+        try:
+            sharp_counter = CallCounter(date_iso, run_dir=args.run_dir)
+        except Exception as exc:
+            print("scoring: could not create call counter (%s: %s)"
+                  % (type(exc).__name__, exc), file=sys.stderr)
+        try:
+            sharp_quota = sharp_mod.SharpQuotaTracker(
+                os.path.join(args.run_dir, "sharp_quota.json"))
+        except Exception as exc:
+            print("scoring: could not create sharp quota tracker (%s: %s)"
+                  % (type(exc).__name__, exc), file=sys.stderr)
     rows, summary = score_board(verdicts, results_by_id, closing_prices,
                                 closing_rows=closing_rows, fd=fd,
                                 sharp_config=sharp_cfg,
                                 sharp_history=(json.load(open(args.sharp_history))
                                                if args.sharp_history and os.path.exists(args.sharp_history)
-                                               else None))
+                                               else None),
+                                sharp_quota=sharp_quota,
+                                sharp_counter=sharp_counter,
+                                sharp_date_iso=date_iso)
+    if sharp_counter is not None:
+        try:
+            sharp_counter.write_call_log()
+        except Exception as exc:
+            # Counting must never fail scoring: the scores are written
+            # regardless; the missing log entries are a quota-audit gap,
+            # not a scoring failure.
+            print("scoring: could not write call log (%s: %s)"
+                  % (type(exc).__name__, exc), file=sys.stderr)
     slips_out = {}
     verdicts_by_id = {v.get("eventId"): v for v in verdicts
                       if isinstance(v, dict) and v.get("eventId")}
