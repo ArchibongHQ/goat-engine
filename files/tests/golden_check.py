@@ -155,7 +155,14 @@ def instrument_and_run(name, script, dump_name):
     """Batches 4/5 emit no candidate dump: run a scratch copy with dump
     code injected (verdict logic untouched) and return the dump. The
     copy's verdict output must be byte-identical to the staged driver's
-    (hash-checked) — the instrumentation changes nothing else."""
+    (hash-checked) — the instrumentation changes nothing else.
+    NOTE (story-wiring branch, 8 Dec 2026): the staged drivers now
+    persist their own batch_N_candidates.json in the merge shape
+    ({eid: {"model", "cands"}}) AFTER the injected DIAG dump runs, so
+    the file read back here is the branch's dump, not the DIAG dump.
+    That is fine — eligible_best normalises both shapes (see
+    _normalise_cands) — and the injected dump stays as a fallback for
+    a driver that ever stops persisting candidates."""
     src = open(os.path.join(STAGE, script)).read()
     if name == "batch_4":
         anchor = "    if pick is None:"
@@ -271,6 +278,50 @@ def oracle_family_of_label(label):
     return None
 
 
+def _normalise_cands(name, cands):
+    """One fixture's candidate dump in EITHER persisted shape.
+
+    The NE13 oracle was written against the flat shape
+    ({eid: [candidate dicts]}) that instrument_and_run's DIAG dump
+    writes. The story-wiring branch persists the same candidates in
+    the merge shape ({eid: {"model": {...}, "cands": [...]}}) and its
+    own _write_candidates runs AFTER the injected DIAG dump, so the
+    file on disk after a branch run is the merge shape — the DIAG
+    dump is overwritten, not missing. Normalise here so
+    eligible_best works on either shape:
+
+    - flat list -> as-is;
+    - {"cands": [...]} -> the list (batch 5 raw scored cands already
+      carry the fields eligible_best needs);
+    - batch 4 decide_pick-shaped entries ({"ref": <raw candidate>})
+      -> project the raw candidate's fields into the flat DIAG shape
+      (family / not_lose / total / value_edge / market_name /
+      outcome / in_set), exactly the projection instrument_and_run
+      injects. The ref IS the raw candidate, so this is a
+      re-projection, not a reinterpretation.
+    """
+    if isinstance(cands, dict):
+        cands = cands.get("cands", [])
+    if name == "batch_4":
+        flat = []
+        for c in cands:
+            if isinstance(c, dict) and "ref" in c:
+                r = c["ref"]
+                flat.append({
+                    "family": r["family"],
+                    "in_set": r.get("in_set"),
+                    "total": r["score"]["total"],
+                    "not_lose": r["not_lose"],
+                    "market_name": r.get("market_name"),
+                    "outcome": r.get("outcome"),
+                    "value_edge": r["score"]["value_edge"],
+                })
+            else:
+                flat.append(c)
+        return flat
+    return list(cands)
+
+
 def eligible_best(name, cands, fam):
     """The combined score the driver records for a non-selected family:
     its MAX-EDGE pick-eligible line's combined score, or 0.0 when it
@@ -284,7 +335,10 @@ def eligible_best(name, cands, fam):
     over its in-set candidates (it creates no Under-direction
     candidates), so its oracle uses in_set with the driver's
     label->family map (oracle_family_of_label). `cands` is the
-    driver's own candidate dump, in that driver's shape."""
+    driver's own candidate dump, in that driver's shape. `_normalise_cands`
+    above accepts both the flat shape and the merge shape
+    ({eid: {"model", "cands"}}) — see its docstring."""
+    cands = _normalise_cands(name, cands)
     if name == "batch_6":
         elig = [c for c in cands
                 if c["family"] == fam and c["raw"] >= 50.0

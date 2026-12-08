@@ -30,6 +30,9 @@ normaliser:
       implied) — the published pick stands, counted;
   (h) missing story file / missing candidates / NO_BET / early
       verdicts are counted no-ops, never failures.
+  (j) golden_check.eligible_best accepts both candidate-dump shapes
+      (the flat DIAG shape and the branch's merge shape
+      {eid: {"model", "cands"}}) — the NE13 collision fix.
 """
 import copy
 import os
@@ -38,6 +41,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # files/: goat_merge, goat_scoring
+sys.path.insert(0, HERE)  # tests/: golden_check (NE13 oracle)
 
 import goat_merge as gm
 import goat_scoring as gs
@@ -642,6 +646,48 @@ class TestSkipsAndLoaders(unittest.TestCase):
     def test_load_batch_candidates_missing(self):
         by_eid, status = gm.load_batch_candidates("/nonexistent", 1)
         self.assertEqual(status, "missing")
+
+
+class TestGoldenCheckNormalise(unittest.TestCase):
+    """golden_check.eligible_best on both candidate-dump shapes.
+
+    The branch's _write_candidates runs AFTER golden_check's injected
+    DIAG dump, so the file on disk after a branch run is the merge
+    shape ({eid: {"model", "cands"}}), not the flat shape. The
+    oracle must read either — these tests pin the normaliser.
+    """
+
+    def test_flat_list_passthrough(self):
+        import golden_check
+        cands = [{"family": "totals", "in_set": True, "total": 55.0,
+                  "not_lose": 0.60, "market_name": "Over/Under",
+                  "outcome": "Over 2.5", "value_edge": 2.0}]
+        self.assertEqual(
+            golden_check.eligible_best("batch_4", cands, "totals"), 55.0)
+
+    def test_batch4_merge_shape_projects_ref(self):
+        import golden_check
+        raw = {"family": "totals", "in_set": True,
+               "score": {"total": 55.0, "value_edge": 2.0},
+               "not_lose": 0.60, "market_name": "Over/Under",
+               "outcome": "Over 2.5"}
+        entry = {"model": MODEL,
+                 "cands": [{"key": 0, "edge": 2.0, "raw_prob": 60.0,
+                            "eligible": True, "market": "Over/Under",
+                            "outcome": "Over 2.5", "label": "Over 2.5",
+                            "ref": raw}]}
+        self.assertEqual(
+            golden_check.eligible_best("batch_4", entry, "totals"), 55.0)
+
+    def test_batch5_merge_shape_unwraps(self):
+        import golden_check
+        entry = {"model": MODEL,
+                 "cands": [{"family": "totals", "raw_pct": 60.0,
+                            "direction": "goals", "combined_score": 55.0,
+                            "market": "Over/Under", "outcome": "Over 2.5",
+                            "value_edge": 2.0}]}
+        self.assertEqual(
+            golden_check.eligible_best("batch_5", entry, "totals"), 55.0)
 
 
 if __name__ == "__main__":
