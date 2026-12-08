@@ -162,6 +162,26 @@ class TestLoadFootballDataPrices(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertEqual(self._prices()[0][1], "avg")
 
+    def test_multi_match_load(self):
+        # Regression: inserting on the SELECT cursor while iterating
+        # it resets the iteration (sqlite3) and loads only the first
+        # match. Two matches must both land.
+        for mid in ("m1", "m2"):
+            self.cur.execute(
+                "INSERT INTO external_matches (match_id, source, season,"
+                " division, match_date, home, away, ft_home, ft_away,"
+                " ht_home, ht_away, ftr, stats_json, odds_json,"
+                " price_basis, licence, provenance, quarantined,"
+                " source_file) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                _ext(mid, "football-data", "15/08/2026",
+                     {"B365H": 2.5, "B365D": 3.4, "B365A": 2.9}))
+        self.conn.commit()
+        self.assertEqual(LGH.load_football_data_prices(self.cur), 6)
+        self.assertEqual(
+            self.cur.execute(
+                "SELECT COUNT(DISTINCT match_id) FROM external_prices")
+            .fetchone()[0], 2)
+
     def test_idempotent_and_replaces_only_football_data(self):
         self.cur.execute(
             "INSERT INTO external_prices (match_id, source, bookmaker,"

@@ -1626,9 +1626,13 @@ def load_football_data_prices(cur):
     _FD_PRICE_COLUMNS) and produce no rows."""
     cur.execute("DELETE FROM external_prices WHERE source='football-data'")
     n_rows = n_prices = n_no_odds = 0
-    for match_id, mdate, odds_json in cur.execute(
-            "SELECT match_id, match_date, odds_json FROM external_matches"
-            " WHERE source='football-data'"):
+    # fetchall FIRST: inserting on the same cursor while iterating the
+    # SELECT would reset the iteration after the first row (sqlite3
+    # cursor reuse) and silently load only one match.
+    source_rows = cur.execute(
+        "SELECT match_id, match_date, odds_json FROM external_matches"
+        " WHERE source='football-data'").fetchall()
+    for match_id, mdate, odds_json in source_rows:
         n_rows += 1
         if not odds_json:
             n_no_odds += 1
