@@ -55,6 +55,26 @@ import sharp_history_pull as pull
 import t30m_snapshot_driver as t30m
 from call_counter import CallCounter, QuotaExceededError
 
+# Suite-health fix (F5a Phase C): the LIVE_DIR insert above puts the
+# LIVE goal-dir ahead of the worktree files/ dir on sys.path, so the
+# LIVE (pre-branch) copies of sharp_history_pull / sharp_closing /
+# capture_fixture_ids / t30m_snapshot_driver / call_counter (and the
+# modules they pull in) are cached in sys.modules, and every later
+# test module imports the LIVE code instead of the branch code — the
+# 7 F5a full-suite errors in Phase B. This module keeps its own
+# (already-imported) references; the path entries and the cached LIVE
+# modules are evicted here, so a later import re-resolves from the
+# worktree files/ dir. Verified: all 9 modules this suite imports
+# from LIVE_DIR exist in the repo tree, so nothing later can go
+# missing for the eviction.
+while LIVE_DIR in sys.path:
+    sys.path.remove(LIVE_DIR)
+for _name in [n for n, m in list(sys.modules.items())
+              if getattr(m, "__file__", "")
+              and os.path.abspath(m.__file__).startswith(
+                  os.path.abspath(LIVE_DIR) + os.sep)]:
+    del sys.modules[_name]
+
 
 def _ko(iso):
     return datetime.fromisoformat(iso.replace("Z", "+00:00"))

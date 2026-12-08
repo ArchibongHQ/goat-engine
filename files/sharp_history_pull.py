@@ -36,12 +36,21 @@ Steps:
      discovery call is recorded too (kind "discovery", cost 1).
   4. Write sharp_closing.json {eventId: sharp_close} (the flat mapping
      scoring.py --sharp-history reads) and sharp_closing_stats.json.
+     F5a: BOTH files are ALWAYS written, even when the scope is empty
+     (3 Dec 2026: scope 0 wrote nothing, so "no 1X2 picks" was
+     indistinguishable from "the pull never ran"). An empty scope is
+     recorded in the stats with its reason; a day with settled 1X2
+     picks but zero closes is a named WARN (SHARP_WARN F5a-SHARP-EMPTY)
+     in the log and the stats — never an exit-0 silence.
 
 The sharp tier is an ENHANCEMENT: Bookie's own close is the default
 and scoring degrades to it whenever a close is missing. A discovery or
 pull failure is therefore loud in the log but never fails the morning --
 this script exits 0 with empty closes and the stats explaining why,
-unless its own inputs are unreadable (exit 2).
+unless its own inputs are unreadable (exit 2). F5a: "loud" now means a
+named WARN (stats["warn"] + a SHARP_WARN line) when a day with settled
+1X2 picks yields zero closes — the old design printed the stats and
+nothing else, so 5/6/7 Dec passed silently.
 
 Usage:
     python3 sharp_history_pull.py --run-dir ~/workspace/daily-runs/2026-12-02
@@ -58,7 +67,8 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sharp_closing as sharp
 import oracle_clv as oclv
-from call_counter import CallCounter
+from call_counter import (CallCounter, QuotaBaselineUnknownError,
+                          QuotaExceededError)
 from closing_odds import family_for_pick
 
 
@@ -161,7 +171,10 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
     Returns (closes, stats): closes is {eventId: sharp_close}; stats
     counts discovered/matched/pulled/unmatched/no_close plus with_close
     and pct_1x2_with_close (share of in-scope 1X2 fixtures with a
-    close) plus the failure reason when discovery fails.
+    close) plus the failure reason when discovery fails, plus
+    "failures": [{eventId, reason}] — one entry per fixture that
+    produced no close (reasons: unmatched / transport / no_history /
+    no_pre_kickoff_point / shape — see the F5a landing record §0.6).
     """
     config = sharp.production_sharp_config()
     if not config:
@@ -169,13 +182,19 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
                     "reason": "sharp tier inert (helper missing)",
                     "scoped": len(scope), "discovered": 0, "matched": 0,
                     "pulled": 0, "unmatched": 0, "no_close": 0,
-                    "with_close": 0, "pct_1x2_with_close": None}
+                    "with_close": 0, "pct_1x2_with_close": None,
+                    "failures": []}
     fetch = fetch or sharp.fetch_via_helper
     open_stream = open_stream or sharp.open_stream_via_helper
     sleep = sleep if sleep is not None else time.sleep
     stats = {"discovery": "ok", "reason": "", "scoped": len(scope),
              "discovered": 0, "matched": 0, "pulled": 0, "unmatched": 0,
-             "no_close": 0, "with_close": 0, "pct_1x2_with_close": None}
+             "no_close": 0, "with_close": 0, "pct_1x2_with_close": None,
+             # F5a: one entry per fixture that produced no close, with
+             # the reason (§0.6 of the F5a landing record) — the old
+             # single "failed" status conflated transport failure with
+             # no-pre-kickoff-point and hid the 5/6 Dec cause.
+             "failures": []}
     capture_map = load_capture_map(run_dir)
     doc = None
     if capture_map:
@@ -204,6 +223,8 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
                                                 fx["kickoff_utc"])
         if fid is None:
             stats["unmatched"] += 1
+            stats["failures"].append(
+                {"eventId": fx["eventId"], "reason": "unmatched"})
             continue
         stats["matched"] += 1
         if not first:
@@ -215,8 +236,8 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
             # propagates -- a refused pull is never caught-and-continued.
             counter.check_before_quota_call(
                 "oddspapi", "/v4/historical-odds", quota_cost=0)
-        close = sharp.fetch_sharp_history(config, fid, fx["kickoff_utc"],
-                                          open_stream=open_stream)
+        close, fetch_reason = sharp.fetch_sharp_history_detailed(
+            config, fid, fx["kickoff_utc"], open_stream=open_stream)
         if counter is not None:
             counter.record(
                 "oddspapi", "/v4/historical-odds", kind="history",
@@ -226,6 +247,8 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
                 status="ok" if close is not None else "failed")
         if close is None:
             stats["no_close"] += 1
+            stats["failures"].append(
+                {"eventId": fx["eventId"], "reason": fetch_reason})
             continue
         closes[fx["eventId"]] = close
         stats["pulled"] += 1
@@ -233,6 +256,33 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
     stats["pct_1x2_with_close"] = (
         round(len(closes) / len(scope), 4) if scope else None)
     return closes, stats
+
+
+def _empty_warn(stats):
+    """The named WARN (F5a): a day with settled 1X2 picks but zero
+    Pinnacle closes must be loud, never an exit-0 silence. Returns the
+    warn dict {"code", "message"} or None. An empty scope is NOT a warn
+    (3 Dec 2026: the board genuinely had no 1X2 picks); a day with
+    scope but no closes is."""
+    if not stats.get("scoped"):
+        return None
+    if stats.get("with_close"):
+        return None
+    if stats.get("discovery") == "failed":
+        message = ("sharp history pull produced 0 Pinnacle closes for "
+                   "%d settled 1X2 picks: discovery failed (%s). Re-run "
+                   "sharp_history_pull.py --run-dir <run-dir> after the "
+                   "egress/quota recovers; history stays available for "
+                   "settled fixtures."
+                   % (stats["scoped"], stats.get("reason") or ""))
+    else:
+        by_reason = {}
+        for f in stats.get("failures") or []:
+            by_reason[f.get("reason")] = by_reason.get(f.get("reason"), 0) + 1
+        message = ("sharp history pull produced 0 Pinnacle closes for "
+                   "%d settled 1X2 picks (failures by reason: %s)."
+                   % (stats["scoped"], by_reason or "none recorded"))
+    return {"code": "F5a-SHARP-EMPTY", "message": message}
 
 
 def main(argv=None):
@@ -273,12 +323,46 @@ def main(argv=None):
         scope = scope[:args.limit]
     print("sharp_history_pull: %d in-scope settled 1X2 fixtures for %s"
           % (len(scope), date_iso))
-    if args.dry_run or not scope:
+    if args.dry_run:
         return 0
-    counter = CallCounter(date_iso, run_dir=args.run_dir)
-    closes, stats = pull_sharp_history(scope, date_iso,
-                                       run_dir=args.run_dir,
-                                       counter=counter)
+    closes, stats, counter = {}, None, None
+    if not scope:
+        # F5a: always write the outputs, even with an empty scope.
+        # Before this, scope 0 returned before writing anything, so a
+        # missing sharp_closing.json could mean "no 1X2 picks" or "the
+        # pull never ran" (3 Dec 2026). The stats record the reason;
+        # an empty scope is informational, not a WARN.
+        stats = {"discovery": "not_needed",
+                 "reason": "no settled 1X2 SELECTION picks in scope",
+                 "scoped": 0, "discovered": 0, "matched": 0, "pulled": 0,
+                 "unmatched": 0, "no_close": 0, "with_close": 0,
+                 "pct_1x2_with_close": None, "failures": []}
+    else:
+        counter = CallCounter(date_iso, run_dir=args.run_dir)
+        try:
+            closes, stats = pull_sharp_history(scope, date_iso,
+                                               run_dir=args.run_dir,
+                                               counter=counter)
+        except (QuotaExceededError, QuotaBaselineUnknownError) as exc:
+            # Quota-refusal path (F5a Phase C, /review Finding 1): the
+            # guard refuses the first history call when the monthly
+            # quota is used up (or no baseline resolves), so without
+            # this the pull exits with a traceback and writes NEITHER
+            # output file. Write empty outputs with the refusal as the
+            # reason and the named WARN instead — the pull is
+            # enhancement-only; scoring continues and its own WARN
+            # still fires from the missing sharp prices.
+            closes = {}
+            stats = {"discovery": "refused",
+                     "reason": "quota refused (%s): %s"
+                               % (type(exc).__name__, exc),
+                     "scoped": len(scope), "discovered": 0, "matched": 0,
+                     "pulled": 0, "unmatched": 0, "no_close": 0,
+                     "with_close": 0, "pct_1x2_with_close": None,
+                     "failures": [{"eventId": fx["eventId"],
+                                   "reason": "quota_refused"}
+                                  for fx in scope]}
+    stats["warn"] = _empty_warn(stats)
     print("sharp_history_pull: discovery=%s discovered=%d matched=%d "
           "pulled=%d unmatched=%d no_close=%d with_close=%d "
           "pct_1x2_with_close=%s %s"
@@ -286,6 +370,9 @@ def main(argv=None):
              stats["pulled"], stats["unmatched"], stats["no_close"],
              stats["with_close"], stats["pct_1x2_with_close"],
              stats["reason"]))
+    if stats["warn"] is not None:
+        print("SHARP_WARN %s: %s"
+              % (stats["warn"]["code"], stats["warn"]["message"]))
     with open(out_p, "w") as f:
         json.dump(closes, f, indent=1)
     stats_p = os.path.join(os.path.dirname(out_p),
@@ -294,12 +381,13 @@ def main(argv=None):
         json.dump({"date": date_iso, "stats": stats}, f, indent=1)
     print("sharp_history_pull: wrote %s (%d closes) and %s"
           % (out_p, len(closes), stats_p))
-    try:
-        counter.write_call_log()
-    except Exception as exc:
-        # Counting must never fail the pull: the closes are written.
-        print("sharp_history_pull: could not write call log (%s: %s)"
-              % (type(exc).__name__, exc), file=sys.stderr)
+    if counter is not None:
+        try:
+            counter.write_call_log()
+        except Exception as exc:
+            # Counting must never fail the pull: the closes are written.
+            print("sharp_history_pull: could not write call log (%s: %s)"
+                  % (type(exc).__name__, exc), file=sys.stderr)
     return 0
 
 
