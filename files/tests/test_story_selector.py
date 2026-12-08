@@ -890,6 +890,20 @@ class TestSelection(unittest.TestCase):
         sb = ss.combined_score(leg_b, feats)
         self.assertGreater(sa["edge"], sb["edge"])
         self.assertEqual(sa["confidence"], sb["confidence"])
+        # F1 (8 Dec 2026): a NEGATIVE-edge leg must score BELOW a zero-edge
+        # leg, on both edge and combined. The old clip(..., 0.0, 20.0)
+        # floored both to 0, so they tied; the signed edge_component
+        # (goat_scoring) scores -5 pts at 37.5/100, below 0 pts at 50/100.
+        leg_neg = {"story": "GOALS", "odds": 1.50, "p_stats": 0.55,
+                   "final_p": 0.68, "p_fair": 0.60}
+        leg_zero = {"story": "GOALS", "odds": 1.50, "p_stats": 0.60,
+                    "final_p": 0.68, "p_fair": 0.60}
+        s_neg = ss.combined_score(leg_neg, feats)
+        s_zero = ss.combined_score(leg_zero, feats)
+        self.assertLess(s_neg["edge"], s_zero["edge"])
+        self.assertLess(s_neg["combined"], s_zero["combined"])
+        self.assertAlmostEqual(s_zero["edge"], 20.0, places=6)
+        self.assertAlmostEqual(s_neg["edge"], 15.0, places=6)
         # Corner picks take a further -4.
         leg_c = dict(leg_a, story="CORNERS")
         sc = ss.combined_score(leg_c, feats)

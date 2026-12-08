@@ -109,6 +109,8 @@ import re
 import sys
 from datetime import datetime, timezone
 
+from goat_scoring import edge_component
+
 # --- Phase 1 Slice C (D4/D17/D18/D19, 3 Dec 2026) -------------------------
 # New modules land alongside this file; the import is guarded so the
 # selector still runs standalone where they are absent (the adjustments
@@ -313,9 +315,9 @@ SIGNAL_ONLY_STORIES = ["CORRECT_SCORE"]
 ALL_STORIES = SELECTABLE_STORIES + SIGNAL_ONLY_STORIES
 COUNT_STORIES = ["CORNERS", "CARDS", "SHOTS", "FOULS", "OFFSIDES"]
 
-# Combined-score weights (rule 22): Edge 30 / Confidence 30 / Data 15 /
+# Combined-score weights (rule 22): Edge 40 / Confidence 20 / Data 15 /
 # LowVar 15 / News 10. Edge is a RANKING input, never a filter (rule 21).
-W_EDGE, W_CONF, W_DATA, W_LOWVAR, W_NEWS = 30.0, 30.0, 15.0, 15.0, 10.0
+W_EDGE, W_CONF, W_DATA, W_LOWVAR, W_NEWS = 40.0, 20.0, 15.0, 15.0, 10.0
 CORNER_COMBINED_DISCOUNT = 4.0  # corner picks -4 (plan SS15)
 # §3(d) corners investigation (5 Dec 2026, measured on the 4 Dec board,
 # story_verdicts.json, 229 fixtures — see findings_register.md):
@@ -3087,8 +3089,8 @@ def combined_score(leg, feats):
     p_stats, final_p, p_fair, odds, story, and (for the pivot exception)
     pivoted. Returns the breakdown dict; the leg's "combined" is set by
     the caller. Corner picks take a further -4 (plan SS15)."""
-    edge_pts = clip((leg["p_stats"] - leg["p_fair"]) * 100.0, 0.0, 20.0)
-    edge = W_EDGE * edge_pts / 20.0
+    edge_pts = (leg["p_stats"] - leg["p_fair"]) * 100.0
+    edge = W_EDGE * edge_component(edge_pts) / 100.0
     conf_adj = max(0.0, leg["final_p"] - band_discount(leg["final_p"]))
     confidence = W_CONF * conf_adj
     data100 = data_score_100(feats)
