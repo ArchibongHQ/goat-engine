@@ -14,6 +14,7 @@ import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
 # re-implement the split (the old 0.44 constant for matches<5 used no signal).
 import draw_rule as _dr  # F9: published draw rule (flagged OFF by default)
+import independent_lambda as _il  # F6: independent lambda (flagged OFF by default)
 from math import exp, factorial
 
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
@@ -557,6 +558,15 @@ for eid in ORDER:
     halves_quarantined = min(hh.get('matches', 0) or 0, ha.get('matches', 0) or 0) < 3
     # ---- blended 1X2 ----
     ph_p, pd_p, pa_p = p_1x2(lh, la)
+    # F6: when the flag is on, the model 1X2 comes from the fitted
+    # Dixon-Coles grid (pooled rho — batch 6 holds no division) instead
+    # of the inline independent Poisson. Lambdas are unchanged here:
+    # batch 6 holds no fd block (its packets carry football_data=None),
+    # so the lambda substitution is a follow-up once fd is loaded into
+    # its packets; the F3-verified exact joint grid below is untouched.
+    if _il.is_enabled():
+        _mp = _il.model_probabilities(lh, la, _il.rho_for(None)[0])
+        ph_p, pd_p, pa_p = _mp["p_home"], _mp["p_draw"], _mp["p_away"]
     if ph_b is not None:
         ph = 0.5*ph_p + 0.5*ph_b
         pd = 0.5*pd_p + 0.5*pd_b
