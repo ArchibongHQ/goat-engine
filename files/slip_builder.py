@@ -175,6 +175,22 @@ except ImportError:  # pragma: no cover - missing sibling module
     _HONESTY_AVAILABLE = False
 
 try:
+    # F5b sharp edge (Week 2): sharp_edge.py annotates legs with the
+    # Pinnacle sharp edge + the report-only flag, and supplies the
+    # "sharp_edge" rank key. Defensive like slip_honesty: if the
+    # module is not beside this one (a partial landing), slips still
+    # build -- sharp_closes are ignored and each slip records that
+    # the sharp edge was unavailable instead of crashing the run.
+    # The ranker itself reads only leg dicts, so a config naming
+    # "sharp_edge" still builds (legs without a record rank by
+    # combined_score, exactly as unmapped legs do).
+    import sharp_edge
+    _SHARP_EDGE_AVAILABLE = True
+except ImportError:  # pragma: no cover - missing sibling module
+    sharp_edge = None
+    _SHARP_EDGE_AVAILABLE = False
+
+try:
     # Tier 1 calibrated pool (4 Dec 2026, C2/C5): the ratings module
     # (Dixon-Coles attack x defence lambda + calibrated P(Over 1.5))
     # and the stakes module (six-pointer / dead-rubber labels +
@@ -206,7 +222,7 @@ VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
-                   "calibrated_p")
+                   "calibrated_p", "sharp_edge")
 VALID_POOLS = ("eligible", "eligible_early")
 
 # 5 Dec 2026 value fix (FIX_PLAN §5/§9, Peter-approved D-a A2 / D-b B2 /
@@ -652,6 +668,46 @@ def _rank_calibrated_p(legs):
 
 
 RANKERS["calibrated_p"] = _rank_calibrated_p
+
+
+def _sharp_edge_pct(v):
+    """A leg's sharp-edge percent, or None when it has none.
+
+    The record is attached by sharp_edge.attach_sharp_edges(); a leg
+    without one (no Pinnacle close, or an unmapped family) has no
+    sharp edge -- missing is never zero, so it sorts last, never
+    first. Reads only the leg dict, so the ranker works whether or
+    not sharp_edge.py is importable."""
+    rec = v.get("sharp_edge") or {}
+    if not isinstance(rec, dict):
+        return None
+    if rec.get("sharp_edge") != "available":
+        return None
+    pct = rec.get("sharp_edge_pct")
+    try:
+        return float(pct) if pct is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _rank_sharp_edge(legs):
+    """F5b rank key: rank by sharp edge descending (best sharp price
+    first), tiebreak combined_score, then kickoff. Legs without a
+    sharp edge sort last (never zero-filled). The weight itself is a
+    Loop-tunable program.md hypothesis -- this key only exposes the
+    input; no shipped category uses it yet, so landing it changes no
+    slip until a config names it."""
+    def key(x):
+        pct = _sharp_edge_pct(x)
+        if pct is None:
+            return (1, 0.0, -(x.get("combined_score") or 0),
+                    x["kickoff_wat"])
+        return (0, -pct, -(x.get("combined_score") or 0),
+                x["kickoff_wat"])
+    return sorted(legs, key=key)
+
+
+RANKERS["sharp_edge"] = _rank_sharp_edge
 
 
 # ------------------------------------------------------- family matching
@@ -1270,7 +1326,7 @@ def _best_line_of(v):
     return clean, None
 
 
-def _synthetic_leg(v, line):
+def _synthetic_leg(v, line, sharp_closes=None):
     """A verdict-shaped leg for a totals best line (NE25).
 
     The leg is NOT the verdict's selection: its market fields come from
@@ -1316,11 +1372,17 @@ def _synthetic_leg(v, line):
         leg["raw_edge"] = line["raw_edge"]
     if v.get("track") is not None:
         leg["track"] = v["track"]
+    # F5b: a synthetic totals leg gets its sharp edge + report-only
+    # flag exactly like a selected leg (the line is an Over 1.5
+    # totals leg, so the Pinnacle 1X2 mapping covers it). With
+    # sharp_closes None the feature is inert and nothing is attached.
+    if sharp_closes is not None and _SHARP_EDGE_AVAILABLE:
+        sharp_edge.attach_sharp_edges([leg], sharp_closes)
     return leg
 
 
 def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
-                            exclude_event_ids=None):
+                            exclude_event_ids=None, sharp_closes=None):
     """NE25: build three_odds from the WHOLE day's fixtures — every
     fixture whose evaluated totals line is Over 1.5 — instead of only
     from the board's selected legs.
@@ -1394,7 +1456,7 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
                 reasons["story_disagrees_on_line"] = reasons.get(
                     "story_disagrees_on_line", 0) + 1
                 continue
-        pool.append(_synthetic_leg(v, line))
+        pool.append(_synthetic_leg(v, line, sharp_closes=sharp_closes))
     ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
     legs, prod, stopped, nxt = _accumulate_take(
         ranked, target, cap, build.get("ceiling"))
@@ -1637,7 +1699,7 @@ def _tier1_competition_excluded(league_name, league_table):
     return False, ""
 
 
-def _tier1_synthetic_leg(v, r):
+def _tier1_synthetic_leg(v, r, sharp_closes=None):
     """A verdict-shaped leg for a Tier 1 calibrated-pool fixture.
 
     The leg is NOT the verdict's selection: it books full-time
@@ -1718,6 +1780,11 @@ def _tier1_synthetic_leg(v, r):
     }
     if v.get("track") is not None:
         leg["track"] = v["track"]
+    # F5b: a Tier 1 synthetic leg is an Over 1.5 totals leg, so the
+    # Pinnacle 1X2 mapping covers it -- same attach as every other
+    # leg (sharp_closes None keeps the feature inert).
+    if sharp_closes is not None and _SHARP_EDGE_AVAILABLE:
+        sharp_edge.attach_sharp_edges([leg], sharp_closes)
     return leg
 
 
@@ -2083,7 +2150,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  stakes_as_of=None, team_mapping=None,
                                  regen_time=None,
                                  exclude_event_ids=None,
-                                 enforce_strict_tier=None):
+                                 enforce_strict_tier=None,
+                                 sharp_closes=None):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
 
@@ -2182,7 +2250,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         shortfall = ("no slip: book test failed — "
                      + "; ".join(acc["failed_tests"]) + "; " + acc_txt)
         return [], qualified, shortfall, notes
-    legs = [_tier1_synthetic_leg(verdict_by_id[r["eventId"]], r)
+    legs = [_tier1_synthetic_leg(verdict_by_id[r["eventId"]], r,
+                                 sharp_closes=sharp_closes)
             for r in would_be]
     notes.append(
         "three_odds sourced from the Tier 1 calibrated pool: "
@@ -2347,11 +2416,25 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
-                team_mapping=None, enforce_strict_tier=None):
+                team_mapping=None, enforce_strict_tier=None,
+                sharp_closes=None):
     """Build the 11 approved slips from verdicts carrying goal_verifier
     blocks. board_lists is accepted and IGNORED (the old merge board
     lists no longer exist; pools are computed here among eligible legs
     only) — kept so existing callers keep working.
+
+    ``sharp_closes`` (optional, F5b): {eventId: sharp_close} in the
+    scoring.py sharp_history shape. When given, every SELECTION
+    verdict is annotated with its sharp edge + the report-only flag
+    (sharp_edge.attach_sharp_edges) BEFORE eligibility and ranking,
+    so the "sharp_edge" rank key can order on it and the flag rides
+    on the leg into slips.json and the report. With None (the
+    default) the feature is inert: no leg is annotated, no ranking
+    changes, no flag is set. The flag never changes membership --
+    eligibility() does not read sharp_edge, and a flagged leg stays
+    eligible. The sharp closes at selection time are the F5a live
+    samples (at most 7 fixtures/day within quota); legs without a
+    close carry sharp_edge "not_available", never zero.
 
     ``consensus`` (optional): a loaded consensus dict, a path to a
     consensus file, or None — passed to the D8 slip-level consensus
@@ -2399,6 +2482,20 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     retired = set(cfg.get("retired") or [])
     build_order = (cfg.get("global") or {}).get("build_order") or approved
     cats = {c["name"]: c for c in cfg["categories"]}
+    # F5b: annotate SELECTION verdicts with their sharp edge + the
+    # report-only flag BEFORE eligibility and ranking (the legs ARE
+    # these dicts, so the annotation rides into the pools, the slips,
+    # and -- via build_report -- slips.json and the report). The flag
+    # never changes membership: eligibility() does not read it.
+    sharp_summary = None
+    if sharp_closes is not None:
+        if _SHARP_EDGE_AVAILABLE:
+            sharp_summary = sharp_edge.attach_sharp_edges(
+                [v for v in verdicts
+                 if isinstance(v, dict) and v.get("verdict") == "SELECTION"],
+                sharp_closes)
+        else:
+            sharp_summary = {"sharp_edge_unavailable": True}
     eligible, _ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
@@ -2410,6 +2507,22 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         assert len({v["eventId"] for v in legs}) == len(legs), (
             f"{name}: a fixture appears twice in one slip")
         combined = combined_odds(legs) if legs else None
+        notes = list(notes or [])
+        # F5b: one board-visible line per slip when sharp closes were
+        # supplied (or when the module was missing, saying so).
+        if sharp_summary is not None:
+            if sharp_summary.get("sharp_edge_unavailable"):
+                notes.append(
+                    "sharp edge unavailable (sharp_edge.py not beside "
+                    "slip_builder.py -- legs built without it)")
+            else:
+                notes.append(
+                    "sharp edge: %d/%d legs with a Pinnacle close, "
+                    "%d flagged strongly negative (< %.1f%%)"
+                    % (sharp_summary["n_available"],
+                       sharp_summary["n_legs"],
+                       sharp_summary["n_flagged"],
+                       sharp_edge.SHARP_EDGE_FLAG_THRESHOLD_PCT))
         # D8: honesty diagnostics are report-only and attached here so
         # every slip carries them whatever its build kind was.
         if _HONESTY_AVAILABLE:
@@ -2451,7 +2564,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 # and carries its own exclusion reasons as notes.
                 legs, qualified, shortfall, notes = _build_totals_best_line(
                     cat, verdicts, cfg, regen_time=regen_time,
-                    exclude_event_ids=exclude_event_ids)
+                    exclude_event_ids=exclude_event_ids,
+                    sharp_closes=sharp_closes)
                 _record(name, legs, qualified, shortfall, notes)
             elif cat["build"].get("pool_source") == "tier1_calibrated_pool":
                 # Tier 1 calibrated pool (4 Dec 2026, C2/C5): every
@@ -2472,7 +2586,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     team_mapping=team_mapping,
                     regen_time=regen_time,
                     exclude_event_ids=exclude_event_ids,
-                    enforce_strict_tier=enforce_strict_tier)
+                    enforce_strict_tier=enforce_strict_tier,
+                    sharp_closes=sharp_closes)
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
@@ -2515,7 +2630,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                 consensus=None, events=None, enrichment=None,
                 league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
-                team_mapping=None, enforce_strict_tier=None):
+                team_mapping=None, enforce_strict_tier=None,
+                sharp_closes=None):
     """Full build with pools, eligibility funnel and exposure.
 
     Returns {"slips": <build_slips() output>, "pools": {pool_name:
@@ -2551,7 +2667,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                         stakes_parsed_path=stakes_parsed_path,
                         stakes_as_of=stakes_as_of,
                         team_mapping=team_mapping,
-                        enforce_strict_tier=enforce_strict_tier)
+                        enforce_strict_tier=enforce_strict_tier,
+                        sharp_closes=sharp_closes)
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
