@@ -49,7 +49,7 @@ import os
 import re
 import sys
 
-sys.path.insert(0, "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goat_scoring as gs       # band_gap, band_label, margin_removed_implied
 import goat_pricing as gp       # halves_rate_shrunk (shrinkage form)
 import model_core as mc         # dixon_coles_tau (rho correction)
