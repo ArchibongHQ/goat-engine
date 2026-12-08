@@ -1578,14 +1578,60 @@ def rationale_text(eid, M, pick_c, pivoted, orig_under, tier):
     return core
 
 # ------------------------------------------------------------- main
+# Story at merge time (Option A, 8 Dec 2026): persist the full scored
+# candidate list per fixture so the merge can run decide_pick's near-tie
+# rule over it. The merge CANNOT reconstruct candidates from
+# evaluated_families best_lines (measured on the 8 Dec board: the
+# best_line pool misses 12/23 story candidates on the batch-6 oracle).
+# This is data plumbing, NOT a story-logic change: this driver still
+# loads story_verdicts.json only at its own batch time (when the file
+# does not exist yet) and the merge-time application is the single point.
+def _snapshot_candidates(model, cands):
+    """JSON round-trip snapshot: deep-copies + proves serialisability.
+    Returns the payload dict, or None (fail-open: the fixture is
+    skipped at merge time, counted — never fails the batch)."""
+    try:
+        return json.loads(json.dumps({"model": model, "cands": cands}))
+    except (TypeError, ValueError):
+        return None
+
+
+def _write_candidates(batch_no, all_cands):
+    """Guarded atomic write of batch_N_candidates.json — a dump
+    failure must never fail the batch (the verdicts are already
+    written by then)."""
+    try:
+        path = os.path.join(BASE, "analysis_results",
+                            "batch_%d_candidates.json" % batch_no)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(all_cands, f, indent=1)
+        os.replace(tmp, path)
+        print("candidates: %d fixtures -> %s" % (len(all_cands), path))
+    except Exception as e:  # noqa: BLE001
+        print("WARNING: candidates dump failed (%s) — batch verdicts unaffected" % e)
+
+
 def main():
     verdicts = []
     diag = []
+    ALL_CANDS = {}
     for eid in IDS:
         fx = FIX[eid]
         M = build_model(eid)
         cands = build_cands(eid, M)
         pick_c, orig_under, scored, data, tier, decision = pick(eid, M, cands)
+        # Story at merge time (Option A): snapshot the full scored list
+        # now (pick() has attached breakdown+combined to every scored
+        # candidate) so the merge has every candidate with its
+        # calibrated edge. Captured before the NO_BET branch so a
+        # data-void fixture still records its (empty) candidate list.
+        _snap = _snapshot_candidates(
+            {"ph": M["ph"], "pd": M["pd"], "pa": M["pa"]}, scored)
+        if _snap is not None:
+            ALL_CANDS[eid] = _snap
+        else:
+            print("WARNING: candidates snapshot failed for %s — merge-time story skipped" % eid)
         pivoted = orig_under is not None
         pv = PREV.get(eid, _PREV_MISSING)
         thin = data < 40
@@ -1716,6 +1762,7 @@ def main():
     with open(tmp, "w") as f: json.dump(out, f, indent=2)
     os.replace(tmp, fin)
     print("WROTE", fin)
+    _write_candidates(5, ALL_CANDS)
 
 if __name__ == "__main__":
     main()

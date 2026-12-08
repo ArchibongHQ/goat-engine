@@ -1170,6 +1170,40 @@ def level_of(league, home="", away=""):
     return "Senior"
 
 verdicts = []
+# Story at merge time (Option A, 8 Dec 2026): persist the full scored
+# candidate list per fixture so the merge can run decide_pick's near-tie
+# rule over it. The merge CANNOT reconstruct candidates from
+# evaluated_families best_lines (measured on the 8 Dec board: the
+# best_line pool misses 12/23 story candidates on the batch-6 oracle).
+# This is data plumbing, NOT a story-logic change: this driver still
+# never loads story_verdicts.json and still never calls decide_pick.
+def _snapshot_candidates(model, cands):
+    """JSON round-trip snapshot: deep-copies + proves serialisability.
+    Returns the payload dict, or None (fail-open: the fixture is
+    skipped at merge time, counted — never fails the batch)."""
+    try:
+        return json.loads(json.dumps({"model": model, "cands": cands}))
+    except (TypeError, ValueError):
+        return None
+
+
+def _write_candidates(batch_no, all_cands):
+    """Guarded atomic write of batch_N_candidates.json — a dump
+    failure must never fail the batch (the verdicts are already
+    written by then)."""
+    try:
+        path = os.path.join(BASE, "analysis_results",
+                            "batch_%d_candidates.json" % batch_no)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(all_cands, f, indent=1)
+        os.replace(tmp, path)
+        print("candidates: %d fixtures -> %s" % (len(all_cands), path))
+    except Exception as e:  # noqa: BLE001
+        print("WARNING: candidates dump failed (%s) — batch verdicts unaffected" % e)
+
+
+ALL_CANDS = {}
 for eid in IDS:
     fx = FIX[eid]
     ev = EV_BY_ID[eid]
@@ -1193,6 +1227,15 @@ for eid in IDS:
         c["eligible"] = elig
         scored.append(c)
     elig = [c for c in scored if c["eligible"]]
+    # Story at merge time (Option A): snapshot the full scored list
+    # now (before pick/pivot logic) so the merge has every candidate
+    # with its calibrated edge.
+    _snap = _snapshot_candidates(
+        {"ph": md["ph"], "pd": md["pd"], "pa": md["pa"]}, scored)
+    if _snap is not None:
+        ALL_CANDS[eid] = _snap
+    else:
+        print("WARNING: candidates snapshot failed for %s — merge-time story skipped" % eid)
     # NE31: the NE28 F5 halves-shippable exclusion is gone with the
     # 65% bar (a halves candidate on a small sample no longer needs
     # a shrunk rate >= 65% to ship; the shrinkage itself stays).
@@ -1381,6 +1424,7 @@ tmp = os.path.join(BASE, "analysis_results/batch_1.json.tmp")
 with open(tmp, "w") as f:
     json.dump(out, f, indent=1)
 os.replace(tmp, os.path.join(BASE, "analysis_results/batch_1.json"))
+_write_candidates(1, ALL_CANDS)
 print("WROTE", len(verdicts), "verdicts;",
       sum(1 for v in verdicts if v["verdict"] == "SELECTION"), "SELECTION /",
       sum(1 for v in verdicts if v["verdict"] == "NO_BET"), "NO_BET")
