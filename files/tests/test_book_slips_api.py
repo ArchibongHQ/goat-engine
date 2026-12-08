@@ -177,5 +177,105 @@ class BookSlipsApiCase(unittest.TestCase):
                              str(sl["specifier"] or ""))
 
 
+class BookSlipsApiRepriceCase(BookSlipsApiCase):
+    """F5c: bind_leg re-prices against morning + Pinnacle fair close.
+
+    Reuses the stubbed network from BookSlipsApiCase (no live call).
+    """
+
+    def _ctx(self, fair_closes=None, shifts=None):
+        return {"fair_closes": fair_closes or {},
+                "lineup_shifts": shifts or {},
+                "lineup_status": {}}
+
+    def test_bind_drops_leg_below_fair_close(self):
+        self._stub_network()
+        listing = BSA.fetch_listing()
+        # 1X2 Home leg: morning 2.00, live 2.00, fair close 2.20 —
+        # live below fair -> drop, booking decision, not a gate.
+        sel, reason, audit = BSA.bind_leg(
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00),
+            {}, listing,
+            self._ctx({"sr:match:2": {"Home": 2.20}}))
+        self.assertIsNone(sel)
+        self.assertEqual(reason, "repriced_below_fair_close")
+        self.assertEqual(audit["reprice"]["action"], "drop")
+
+    def test_bind_records_reprice_without_dropping(self):
+        self._stub_network()
+        listing = BSA.fetch_listing()
+        # Morning 2.10, live 2.00, fair 1.90: shortened toward the
+        # close but still above fair -> binds, record attached.
+        sel, reason, audit = BSA.bind_leg(
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.10),
+            {}, listing,
+            self._ctx({"sr:match:2": {"Home": 1.90}}))
+        self.assertIsNotNone(sel)
+        self.assertIsNone(reason)
+        self.assertEqual(sel["_reprice"]["action"], "reprice")
+        self.assertEqual(sel["odds"], 2.00)
+
+    def test_bind_without_context_books_at_live_as_before(self):
+        self._stub_network()
+        listing = BSA.fetch_listing()
+        sel, reason, audit = BSA.bind_leg(
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00),
+            {}, listing)
+        self.assertIsNotNone(sel)
+        self.assertIsNone(reason)
+        self.assertNotIn("_reprice", sel)
+
+    def test_bind_drops_on_adverse_lineup_plus_shortening(self):
+        self._stub_network()
+        listing = BSA.fetch_listing()
+        # No fair close; adverse lineup (-0.015 = one missing core
+        # starter, shrunk) + live shortened 2.10 -> 2.00 -> drop.
+        sel, reason, audit = BSA.bind_leg(
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.10),
+            {}, listing,
+            self._ctx(shifts={"sr:match:2": -0.015}))
+        self.assertIsNone(sel)
+        self.assertEqual(reason, "repriced_lineup_adverse")
+
+    def test_book_with_fair_close_file_drops_below_fair_leg(self):
+        # main() loads sharp_closing.json from the run dir; a 1X2 leg
+        # below its fair close is unmatched with the re-price reason
+        # and the re-price record, while the other leg still books.
+        self._stub_network()
+        with open(os.path.join(self.run_dir, "sharp_closing.json"),
+                  "w") as f:
+            json.dump({"sr:match:2": {
+                "fair_odds": {"Home": 2.20, "Draw": 3.40,
+                              "Away": 3.60},
+                "bookmaker": "pinnacle",
+                "source": "oddspapi:pinnacle:history"}}, f)
+        self._write_slips([{"name": "Test slip", "legs": [
+            leg(),
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self.assertEqual(entry["booked"], 1)
+        self.assertEqual(len(entry["unmatched"]), 1)
+        self.assertEqual(entry["unmatched"][0]["reason"],
+                         "repriced_below_fair_close")
+        self.assertEqual(entry["unmatched"][0]["reprice"]["action"],
+                         "drop")
+        # NOTE: the stubbed share-read always returns both legs, so
+        # the 1-leg code reloads as "trimmed" and the entry carries
+        # no booked_legs (a stub artifact, not a re-price finding).
+        # The drop itself is proven above: bound 1/2, unmatched
+        # reason + re-price record.
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,15 @@ Rules (runbook + pipeline AGENTS.md):
 - 10-minute kickoff buffer: drop any leg whose kickoff is inside
   10 min (kickoff_too_close). Never disable this gate.
 - Book at live price (no EV gate, no odds band, no engine veto).
+  F5c exception (8 Dec 2026): at bind time each leg is re-priced
+  against the morning price and the Pinnacle fair close when F5a
+  has one (`reprice.py`); a leg whose live price has fallen below
+  the fair close — or whose lineup turned adverse and whose price
+  shortened — is dropped as `repriced_below_fair_close` /
+  `repriced_lineup_adverse`. That drop is a BOOKING decision (the
+  market moved after the board was built), not a board gate and not
+  the D1 gate. With no fair close the leg books at live as before;
+  a re-price failure never blocks a booking (fail open).
 - Zero bookable legs -> no code, no share POST.
 - RELOAD-VERIFY every code before reporting: GET
   /api/ng/orders/share/<code>, check legs.length matches what was
@@ -92,6 +101,17 @@ import time
 import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+
+# F5c re-price + F13 lineup feed (guarded: the booker must keep
+# booking at live price if the modules are absent — fail open).
+try:
+    import reprice as _reprice_mod
+except ImportError:
+    _reprice_mod = None
+try:
+    import lineup_feed as _lineup_feed_mod
+except ImportError:
+    _lineup_feed_mod = None
 
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 # Non-negotiable headers (runbook §2): without the full Chrome UA +
@@ -462,7 +482,32 @@ def _kickoff_ok(leg, data):
     return True, None
 
 
-def bind_leg(leg, event_cache, listing):
+def _reprice_for_leg(leg, live_odds, reprice_ctx):
+    """F5c re-price decision for one bound leg, or None.
+
+    reprice_ctx: {"fair_closes": {event_id: {outcome: fair_odds}},
+    "lineup_shifts": {event_id: shift_against_pick},
+    "lineup_status": {event_id: "ok"|"not_available: ..."}} — built
+    once in main(). Returns the `reprice.reprice_decision` record
+    (with a "drop_reason" short token when action is "drop"), or
+    None when the re-price module is absent / the context is empty.
+    Never raises: any failure here is fail-open (book at live).
+    """
+    if _reprice_mod is None or not reprice_ctx:
+        return None
+    try:
+        fair_closes = reprice_ctx.get("fair_closes") or {}
+        fair, _why = _reprice_mod.fair_close_for_leg(fair_closes, leg)
+        shift = (reprice_ctx.get("lineup_shifts") or {}).get(
+            str(leg.get("eventId") or ""))
+        return _reprice_mod.reprice_decision(
+            leg.get("odds"), live_odds, fair_close_odds=fair,
+            lineup_shift_against_pick=shift)
+    except Exception:
+        return None
+
+
+def bind_leg(leg, event_cache, listing, reprice_ctx=None):
     """Bind one slip leg to a live selection.
 
     Returns (selection_or_None, reason_or_None, audit). The audit
@@ -555,6 +600,20 @@ def bind_leg(leg, event_cache, listing):
     status = str(data.get("matchStatus") or "")
     if status and status.lower() not in ("not start", "not started", ""):
         return None, f"already_started:{status}", audit
+    # --- F5c re-price: morning vs live vs Pinnacle fair close. ---
+    # Runs only when main() supplied a context; without one the leg
+    # books at live exactly as before (fail open). A drop here is a
+    # booking decision, recorded in the audit + booking log — not a
+    # board gate and not the D1 gate.
+    reprice_record = _reprice_for_leg(leg, odds, reprice_ctx)
+    if reprice_record is not None:
+        audit["reprice"] = reprice_record
+        if (reprice_ctx or {}).get("lineup_status"):
+            audit["lineup"] = (reprice_ctx["lineup_status"].get(eid)
+                               or "not_available: no packet row")
+        if reprice_record.get("action") == "drop":
+            return None, reprice_record.get(
+                "drop_reason") or "repriced_below_fair_close", audit
     selection = {
         "eventId": eid,
         "gameId": str(data.get("gameId")),
@@ -568,6 +627,8 @@ def bind_leg(leg, event_cache, listing):
         "_market_id": want_mid,
         "_analysed_odds": leg.get("odds"),
     }
+    if reprice_record is not None:
+        selection["_reprice"] = reprice_record
     return selection, None, audit
 
 
@@ -800,6 +861,55 @@ def _leg_key(leg):
             str(leg.get("outcome") or ""))
 
 
+def _build_reprice_ctx(run_dir, date):
+    """F5c re-price context for one booking run (best-effort).
+
+    {"fair_closes": ..., "lineup_shifts": {}, "lineup_status": {...}}.
+    Fair closes come from the run-folder sharp_closing.json (F5a
+    contract); lineup_status comes from the in-pipeline livescore
+    packet (ok / not_available + reason per fixture). lineup_shifts
+    is EMPTY in the morning booking call: computing a shift needs an
+    expected-XI baseline to diff the confirmed XI against, and the
+    morning pipeline carries none — the shift is supplied by the
+    pre-kickoff pass (Phase C follow-up), never guessed here. Any
+    failure returns a context with empty maps, never an exception —
+    booking proceeds at live price.
+    """
+    ctx = {"fair_closes": {}, "lineup_shifts": {}, "lineup_status": {}}
+    if _reprice_mod is not None:
+        try:
+            closes, note = _reprice_mod.load_fair_closes(run_dir)
+            ctx["fair_closes"] = closes
+            print(f"re-price: {note}")
+        except Exception as e:
+            print(f"re-price: fair-close load failed ({e}); "
+                  "booking at live price")
+    if _lineup_feed_mod is not None:
+        packet_path = os.path.join(run_dir,
+                                   f"livescore_packet_{date}.json")
+        try:
+            with open(packet_path, encoding="utf-8") as f:
+                packet = json.load(f)
+            live = (packet or {}).get("livescore") or {}
+            for event_id in live:
+                row = _lineup_feed_mod.lineups_from_livescore_packet(
+                    packet, event_id)
+                ctx["lineup_status"][str(event_id)] = (
+                    "ok" if row.get("status") == "ok"
+                    else "not_available: %s" % row.get("reason", "?"))
+            n_ok = sum(1 for v in ctx["lineup_status"].values()
+                       if v == "ok")
+            print(f"re-price: livescore lineups for {len(live)} fixtures "
+                  f"({n_ok} with a confirmed XI); shifts need an "
+                  "expected-XI baseline (pre-kickoff pass), none applied")
+        except FileNotFoundError:
+            print("re-price: no livescore packet in run dir "
+                  "(lineup status unavailable)")
+        except Exception as e:
+            print(f"re-price: livescore packet unreadable ({e})")
+    return ctx
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Book slips on Bookie Nigeria via the API "
@@ -918,6 +1028,8 @@ def main():
             print(f"FATAL: listing fetch failed: {e}")
             return 1
         print(f"listing: {len(listing)} events")
+        # F5c re-price context (best-effort; never blocks booking).
+        reprice_ctx = _build_reprice_ctx(run_dir, date)
         # Deduplicate legs by (eventId, market triple) for binding.
         event_cache = {}
         bound = {}
@@ -930,11 +1042,21 @@ def main():
                     order.append((key, leg))
         print(f"unique legs to bind: {len(order)}")
         for key, leg in order:
-            sel, reason, audit = bind_leg(leg, event_cache, listing)
+            sel, reason, audit = bind_leg(leg, event_cache, listing,
+                                          reprice_ctx)
             bound[key] = (sel, reason, audit, leg)
         n_bound = sum(1 for s, _, _, _ in bound.values() if s is not None)
         print(f"bound: {n_bound}/{len(bound)}; "
               f"dropped: {len(bound) - n_bound}")
+        n_repriced = sum(
+            1 for _, _, a, _ in bound.values()
+            if (a or {}).get("reprice", {}).get("action") == "reprice")
+        n_redropped = sum(
+            1 for _, _, a, _ in bound.values()
+            if (a or {}).get("reprice", {}).get("action") == "drop")
+        if n_repriced or n_redropped:
+            print(f"re-price: {n_repriced} repriced, {n_redropped} dropped "
+                  "(below fair close / adverse lineup)")
         for key, (sel, reason, audit, leg) in bound.items():
             if sel is None:
                 print(f"  dropped: {leg.get('home')} v {leg.get('away')} "
@@ -1008,7 +1130,12 @@ def main():
                                       "market": leg.get("market"),
                                       "outcome": leg.get("outcome"),
                                       "market_id": leg.get("market_id"),
-                                      "reason": reason})
+                                      "reason": reason,
+                                      # F5c: the full re-price record when
+                                      # the drop (or the fail-open) came
+                                      # from the re-price check; None for
+                                      # every other drop reason.
+                                      "reprice": audit.get("reprice")})
                 else:
                     sels.append(sel)
             if not sels:
@@ -1113,7 +1240,11 @@ def main():
                                      "bound_outcome": s["_outcome"],
                                      "bound_outcome_id": s["outcomeId"],
                                      "bound_odds": s["odds"],
-                                     "analysed_odds": s["_analysed_odds"]}
+                                     "analysed_odds": s["_analysed_odds"],
+                                     # F5c: keep/reprice record when the
+                                     # re-price ran; None when no context
+                                     # was supplied (fail-open booking).
+                                     "reprice": s.get("_reprice")}
                                     for s in chunk],
                     "unmatched": unmatched, "error": None,
                     "verified": True}
