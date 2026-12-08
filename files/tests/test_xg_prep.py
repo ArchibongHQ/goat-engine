@@ -55,6 +55,18 @@ class TestSelectTeams(unittest.TestCase):
         self.assertEqual(len(selected), 40)
         self.assertTrue(all(s["reason"] == "over_team_cap" for s in skipped))
 
+    def test_cup_first_team_still_selected(self):
+        # F12 review finding: a top-league team whose first fixture is
+        # a non-top-league cup tie must still be selected when its
+        # league fixture appears later — and must not keep the stale
+        # non_top_league skip record.
+        fx = fixtures(("Arsenal", "Liverpool", "FA Cup"),
+                      ("Arsenal", "Chelsea", "Premier League"))
+        selected, skipped = xg_prep.select_teams(fx)
+        self.assertIn("Arsenal", selected)
+        self.assertNotIn("Arsenal", [s["team"] for s in skipped])
+        self.assertEqual([s["team"] for s in skipped], ["Liverpool"])
+
     def test_empty_fixtures(self):
         selected, skipped = xg_prep.select_teams([])
         self.assertEqual((selected, skipped), ([], []))

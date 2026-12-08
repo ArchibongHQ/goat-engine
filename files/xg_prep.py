@@ -105,7 +105,7 @@ def select_teams(fixtures, leagues=TOP_LEAGUES, max_teams=DEFAULT_MAX_TEAMS):
     """
     league_set = {xf.norm_name(lg) for lg in leagues}
     selected, seen = [], set()
-    skipped = []
+    skipped, skipped_seen = [], set()
     for fx in fixtures:
         league = fx.get("league") or ""
         top = xf.norm_name(league) in league_set
@@ -116,16 +116,28 @@ def select_teams(fixtures, leagues=TOP_LEAGUES, max_teams=DEFAULT_MAX_TEAMS):
             norm = xf.norm_name(name)
             if norm in seen:
                 continue
-            seen.add(norm)
             if not top:
-                skipped.append({"team": name, "league": league,
-                                "reason": "non_top_league"})
+                # Cup-first ordering (F12 review finding): a top-league
+                # team whose first fixture is a non-top-league cup tie
+                # must NOT be marked seen here, or its later league
+                # fixture can never select it. Record the skip once,
+                # and let the league fixture supersede it below.
+                if norm not in skipped_seen:
+                    skipped_seen.add(norm)
+                    skipped.append({"team": name, "league": league,
+                                    "reason": "non_top_league"})
                 continue
+            seen.add(norm)
             if len(selected) >= max_teams:
                 skipped.append({"team": name, "league": league,
                                 "reason": "over_team_cap"})
                 continue
             selected.append(name)
+    # A team first skipped as non-top-league and later selected keeps
+    # no stale skip record (wrong skip reason in the manifest).
+    selected_norms = {xf.norm_name(n) for n in selected}
+    skipped = [s for s in skipped
+               if xf.norm_name(s["team"]) not in selected_norms]
     return selected, skipped
 
 
