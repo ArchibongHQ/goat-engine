@@ -133,6 +133,49 @@ class TestPullAlwaysWritesFiles(unittest.TestCase):
             self.assertIsNone(stats["warn"])
 
 
+class TestPullQuotaRefusal(unittest.TestCase):
+    def test_quota_refusal_writes_empty_outputs_and_warn(self):
+        # /review Finding 1 (F5a Phase C): with the December quota
+        # exhausted the guard raises on the first history call; main()
+        # must write empty outputs + the named WARN, not exit with a
+        # traceback and no files. The refusal is forced by raising the
+        # genuine guard error (a counter at the 250 cap refuses a
+        # quota-free history call) — no live call is made.
+        real_pull = pull.pull_sharp_history
+
+        def _refused(*args, **kwargs):
+            counter = CallCounter("2026-12-01", month_to_date=250)
+            counter.check_before_quota_call(
+                "oddspapi", "/v4/historical-odds", quota_cost=0)
+
+        pull.pull_sharp_history = _refused
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir = os.path.join(tmp, "2026-12-01")
+                os.makedirs(run_dir)
+                with open(os.path.join(run_dir, "verdicts.json"), "w") as f:
+                    json.dump(VERDICTS, f)
+                with open(os.path.join(run_dir, "results.json"), "w") as f:
+                    json.dump(RESULTS, f)
+                rc = pull.main(["--run-dir", run_dir])
+                self.assertEqual(rc, 0)
+                with open(os.path.join(run_dir, "sharp_closing.json")) as f:
+                    self.assertEqual(json.load(f), {})
+                with open(os.path.join(run_dir, "sharp_closing_stats.json")) as f:
+                    stats = json.load(f)["stats"]
+                self.assertEqual(stats["scoped"], 1)
+                self.assertEqual(stats["with_close"], 0)
+                self.assertEqual(stats["discovery"], "refused")
+                self.assertIn("quota refused", stats["reason"])
+                self.assertEqual(stats["failures"], [
+                    {"eventId": "sr:match:111", "reason": "quota_refused"}])
+                warn = stats["warn"]
+                self.assertIsNotNone(warn)
+                self.assertEqual(warn["code"], "F5a-SHARP-EMPTY")
+        finally:
+            pull.pull_sharp_history = real_pull
+
+
 class TestPullFailureReasons(unittest.TestCase):
     def _scope(self):
         return pull.load_scope(VERDICTS, RESULTS)

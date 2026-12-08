@@ -67,7 +67,8 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sharp_closing as sharp
 import oracle_clv as oclv
-from call_counter import CallCounter
+from call_counter import (CallCounter, QuotaBaselineUnknownError,
+                          QuotaExceededError)
 from closing_odds import family_for_pick
 
 
@@ -338,9 +339,29 @@ def main(argv=None):
                  "pct_1x2_with_close": None, "failures": []}
     else:
         counter = CallCounter(date_iso, run_dir=args.run_dir)
-        closes, stats = pull_sharp_history(scope, date_iso,
-                                           run_dir=args.run_dir,
-                                           counter=counter)
+        try:
+            closes, stats = pull_sharp_history(scope, date_iso,
+                                               run_dir=args.run_dir,
+                                               counter=counter)
+        except (QuotaExceededError, QuotaBaselineUnknownError) as exc:
+            # Quota-refusal path (F5a Phase C, /review Finding 1): the
+            # guard refuses the first history call when the monthly
+            # quota is used up (or no baseline resolves), so without
+            # this the pull exits with a traceback and writes NEITHER
+            # output file. Write empty outputs with the refusal as the
+            # reason and the named WARN instead — the pull is
+            # enhancement-only; scoring continues and its own WARN
+            # still fires from the missing sharp prices.
+            closes = {}
+            stats = {"discovery": "refused",
+                     "reason": "quota refused (%s): %s"
+                               % (type(exc).__name__, exc),
+                     "scoped": len(scope), "discovered": 0, "matched": 0,
+                     "pulled": 0, "unmatched": 0, "no_close": 0,
+                     "with_close": 0, "pct_1x2_with_close": None,
+                     "failures": [{"eventId": fx["eventId"],
+                                   "reason": "quota_refused"}
+                                  for fx in scope]}
     stats["warn"] = _empty_warn(stats)
     print("sharp_history_pull: discovery=%s discovered=%d matched=%d "
           "pulled=%d unmatched=%d no_close=%d with_close=%d "
