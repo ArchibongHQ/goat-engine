@@ -349,11 +349,18 @@ def murphy_diagram(pairs, thetas=None):
 # Per-family triptych (the 06:30 review report)
 # --------------------------------------------------------------------------
 
-def triptych_for_family(picks):
-    """The full triptych for one family's pick rows (or one day's)."""
-    pairs, skipped = decisive_pairs(picks)
+def triptych_for_family(picks, p_field="raw_prob"):
+    """The full triptych for one family's pick rows (or one day's).
+
+    p_field: which probability the triptych is computed on — "raw_prob"
+    (the model's probability, the default) or "confidence" (the board's
+    band-discounted stated confidence). Recorded in the report as
+    "p_field" so a reader can tell which number the triptych tests.
+    """
+    pairs, skipped = decisive_pairs(picks, p_field=p_field)
     n = len(pairs)
     report = {"n_picks": len(picks or []), "n_decisive": n,
+              "p_field": p_field,
               "skipped": skipped, "status": "ok" if n >= MIN_N
               else "insufficient_data"}
     if n < MIN_N:
@@ -390,19 +397,21 @@ def triptych_for_family(picks):
     return report
 
 
-def triptych_for_picks(picks):
+def triptych_for_picks(picks, p_field="raw_prob"):
     """{"families": {family: triptych}, "ALL": triptych} for pick rows.
 
     Families come from row["market_family"] (missing -> "unknown").
     "ALL" is the whole board, computed on the same population rules.
+    p_field is threaded to every family triptych (see
+    triptych_for_family).
     """
     by_family = {}
     for row in picks or []:
         by_family.setdefault(row.get("market_family") or "unknown",
                              []).append(row)
-    out = {"families": {fam: triptych_for_family(rows)
+    out = {"families": {fam: triptych_for_family(rows, p_field=p_field)
                         for fam, rows in sorted(by_family.items())},
-           "ALL": triptych_for_family(picks)}
+           "ALL": triptych_for_family(picks, p_field=p_field)}
     return out
 
 

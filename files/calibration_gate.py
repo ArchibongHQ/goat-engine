@@ -349,7 +349,17 @@ def mcb_dsc_unc(probs, outcomes):
     rate, DSC the discrimination (resolution) of the recalibrated
     forecasts, and MCB the miscalibration. A deliberately miscalibrated
     pick set shows up as MCB, not DSC — that is the test this exists for.
-    (Dimitriadis et al. 2023 triptych; Foulley 2021.)"""
+    (Dimitriadis et al. 2023 triptych; Foulley 2021.)
+
+    The identity holds exactly only when the PAV cross-term vanishes.
+    It does NOT vanish when forecasts pooled into one PAV block differ
+    (e.g. many picks sharing one confidence value): then Brier exceeds
+    UNC − DSC + MCB by twice the cross-term, and ``identity_holds`` is
+    False. The residual is reported as ``identity_residual`` (same name
+    as calibration_diagnostics.mcb_dsc_unc, whose MCB/DSC are defined
+    via brier_recal so its identity is exact by construction) — never
+    hidden, never rounded away.
+    """
     n = len(outcomes)
     if n == 0:
         raise ValueError("mcb_dsc_unc: no rows")
@@ -365,6 +375,7 @@ def mcb_dsc_unc(probs, outcomes):
         "dsc": round(dsc, 6),
         "mcb": round(mcb, 6),
         "identity_holds": abs((unc - dsc + mcb) - brier) < 1e-9,
+        "identity_residual": round(brier - (unc - dsc + mcb), 6),
     }
 
 
