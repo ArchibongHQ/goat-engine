@@ -239,6 +239,48 @@ class TestGradeGoatPickDispatch(unittest.TestCase):
         pick = self._pick("result_and_totals", "Result & Total Goals",
                           "Home & Over 1.5", "total=1.5")
         self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"], "L")
+    def test_handicap_3way_grades_from_outcome_label(self):
+        # F-235: 3-way handicap (market 14 "Handicap"). The (h:a) in the
+        # outcome label is a starting score added to the FT scoreline;
+        # Draw (h:a) is a payable outcome, not a push. All 8 legs are the
+        # 7 Dec 2026 board's handicap_3way picks, graded here against
+        # their delivered final scores.
+        cases = [
+            # (outcome, specifier, home, away, expected)
+            ("Away (0:2)", "", 3, 0, "L"),   # Dinamo City 3-0: adj 3-2 Home
+            ("Away (0:2)", "", 3, 1, "L"),   # Netanya 3-1: adj 3-3 Draw
+            ("Away (0:2)", "", 2, 0, "L"),   # Viborg 2-0: adj 2-2 Draw
+            ("Away (0:2)", "", 3, 0, "L"),   # Dinamo Bucuresti 3-0: adj 3-2 Home
+            ("Home (3:0)", "hcp=3:0", 1, 6, "L"),  # Als Omonia 1-6: adj 4-6 Away
+            ("Home (3:0)", "", 2, 3, "W"),   # Anorthosis 2-3: adj 5-3 Home
+            ("Home (2:0)", "", 3, 1, "W"),   # Jong Utrecht 3-1: adj 5-1 Home
+            ("Home (2:0)", "", 3, 1, "W"),   # Jong PSV 3-1: adj 5-1 Home
+        ]
+        for outcome, spec, hg, ag, expected in cases:
+            res = {"home_score": hg, "away_score": ag,
+                   "ht_home": 0, "ht_away": 0, "source": "gismo:match_info"}
+            pick = self._pick("handicap_3way", "Handicap", outcome, spec)
+            self.assertEqual(
+                grading.grade_goat_pick(pick, res)["outcome"], expected,
+                f"{outcome} {spec} {hg}-{ag}")
+
+    def test_handicap_3way_draw_and_refusals(self):
+        # Draw (0:2) wins exactly when the adjusted score is level.
+        res = {"home_score": 2, "away_score": 0,
+               "ht_home": 0, "ht_away": 0, "source": "gismo:match_info"}
+        pick = self._pick("handicap_3way", "Handicap", "Draw (0:2)")
+        self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"], "W")
+        # A specifier that disagrees with the outcome label is a
+        # contradictory record: refuse, never guess which one is right.
+        pick = self._pick("handicap_3way", "Handicap", "Home (3:0)", "hcp=0:2")
+        grade = grading.grade_goat_pick(pick, res)
+        self.assertEqual(grade["outcome"], "not_gradeable")
+        self.assertIn("disagrees", grade["reason"])
+        # An outcome without the (h:a) handicap cannot be graded.
+        pick = self._pick("handicap_3way", "Handicap", "Away")
+        grade = grading.grade_goat_pick(pick, res)
+        self.assertEqual(grade["outcome"], "not_gradeable")
+        self.assertIn("unparseable handicap_3way outcome", grade["reason"])
 
     def test_to_qualify_not_gradeable(self):
         pick = self._pick("to_qualify", "To Qualify", "Home")
