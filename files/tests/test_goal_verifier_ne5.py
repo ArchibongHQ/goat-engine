@@ -1655,7 +1655,17 @@ class TestFullBoardDec2(unittest.TestCase):
         # (sr:match:76990444, sr:match:77233898, sr:match:77253748),
         # verified against the pre-skip run. NOT_SUPPORTED stays 15.
         # The tally now covers 178 audited legs + 6 skipped.
-        self.assertEqual(audits, {"SUPPORTED": 96, "WEAKLY_SUPPORTED": 67,
+        # Weekly-review re-pin (8 Dec 2026, closeout): SUPPORTED
+        # 96 -> 61, WEAKLY 67 -> 102, NOT_SUPPORTED stays 15. The
+        # recalibrated bands (piece 1) + the dropped thin-data
+        # discount (piece 5) + the verifier band mirror (piece 6)
+        # recompute claimed confidence, so 35 legs move SUPPORTED
+        # -> WEAKLY on net (plus a handful WEAKLY -> SUPPORTED) —
+        # the same formula change behind the labels re-pin above
+        # (34 -> 41). The tally still covers 178 audited legs + 6
+        # skipped. Verified by diffing the full-board result JSONs
+        # (branch run vs main run, 2 Dec board).
+        self.assertEqual(audits, {"SUPPORTED": 61, "WEAKLY_SUPPORTED": 102,
                                   "NOT_SUPPORTED": 15})
         # S6 ran on every MISMATCH leg (leg-level s6_evaluation) and
         # found no outlier on this board. D2 power re-pin (6 Dec
