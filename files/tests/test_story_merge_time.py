@@ -30,6 +30,9 @@ normaliser:
       implied) — the published pick stands, counted;
   (h) missing story file / missing candidates / NO_BET / early
       verdicts are counted no-ops, never failures.
+  (i) the apply_story_merge CLI --in-place round trip preserves
+      every top-level key of the input doc (date, generated_at_utc,
+      run, slip keys) and replaces only the verdicts;
   (j) golden_check.eligible_best accepts both candidate-dump shapes
       (the flat DIAG shape and the branch's merge shape
       {eid: {"model", "cands"}}) — the NE13 collision fix.
@@ -688,6 +691,47 @@ class TestGoldenCheckNormalise(unittest.TestCase):
                             "value_edge": 2.0}]}
         self.assertEqual(
             golden_check.eligible_best("batch_5", entry, "totals"), 55.0)
+
+
+class TestCliInPlace(unittest.TestCase):
+    """apply_story_merge --in-place preserves the input doc's keys."""
+
+    def test_in_place_preserves_top_level_keys(self):
+        import json
+        import tempfile
+        import apply_story_merge
+        doc = {"date": "2026-12-08",
+               "generated_at_utc": "2026-12-08T02:30:00Z",
+               "run": "2026-12-08", "verdicts": [verdict()],
+               "strongest_5": ["sr:match:100"]}
+        with tempfile.TemporaryDirectory() as d:
+            vpath = os.path.join(d, "verdicts.json")
+            spath = os.path.join(d, "story_verdicts.json")
+            with open(vpath, "w") as f:
+                json.dump(doc, f)
+            with open(spath, "w") as f:
+                json.dump({"verdicts": [{"eventId": "sr:match:100",
+                                         "market": "1X2",
+                                         "outcome": "Home"}]}, f)
+            argv = ["apply_story_merge", "--verdicts", vpath,
+                    "--story-verdicts", spath,
+                    "--candidates-dir", os.path.join(d, "analysis_results"),
+                    "--in-place"]
+            old_argv = sys.argv
+            try:
+                sys.argv = argv
+                rc = apply_story_merge.main()
+            finally:
+                sys.argv = old_argv
+            self.assertEqual(rc, 0)
+            with open(vpath) as f:
+                out = json.load(f)
+            self.assertEqual(out["date"], "2026-12-08")
+            self.assertEqual(out["generated_at_utc"], "2026-12-08T02:30:00Z")
+            self.assertEqual(out["run"], "2026-12-08")
+            self.assertEqual(out["strongest_5"], ["sr:match:100"])
+            self.assertEqual(len(out["verdicts"]), 1)
+            self.assertEqual(out["verdicts"][0]["market"], "1X2")
 
 
 if __name__ == "__main__":

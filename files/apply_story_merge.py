@@ -100,15 +100,16 @@ def main():
     report["candidates_status"] = cand_status
     out_path = verdicts_path if args.in_place else (
         args.out or (verdicts_path + ".story-applied.json"))
-    out_doc = {"date": doc.get("date") if isinstance(doc, dict) else None,
-               "run": "story-applied",
-               "verdicts": verdicts}
-    if isinstance(doc, dict):
-        for k in ("strongest_5", "top_3_treble", "three_odds_slip",
-                  "best_value_5", "value_acca_10", "defensible_10",
-                  "top_best_20", "forty_best"):
-            if k in doc:
-                out_doc[k] = doc[k]
+    # Preserve every top-level key of the input doc (date,
+    # generated_at_utc, run, any slip keys): start from a copy and
+    # replace only the verdicts. An earlier version rebuilt the doc
+    # from scratch and silently dropped generated_at_utc and overwrote
+    # run with "story-applied" — destructive on --in-place, the
+    # midday-hook path. The story application itself is recorded on
+    # the verdicts (story_applied / decision_reason) and in the
+    # printed report; the doc's own provenance stays untouched.
+    out_doc = dict(doc) if isinstance(doc, dict) else {}
+    out_doc["verdicts"] = verdicts
     with open(out_path, "w") as f:
         json.dump(out_doc, f, indent=2)
     report["out"] = out_path
