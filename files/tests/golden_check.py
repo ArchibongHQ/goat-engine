@@ -119,6 +119,16 @@ def setup_scratch():
     staged_gp = os.path.join(STAGE, "goat_pricing.py")
     tmp_gp = os.path.join(TMP, "goat_pricing.py")
     shutil.copyfile(staged_gp, tmp_gp)
+    # F9: same for draw_rule — the F9 branch adds `import draw_rule`
+    # to batches 1-6, and the instrumented batch_4/5 copies import it
+    # from their own dir (TMP). Without this copy the instrumented
+    # driver dies with ModuleNotFoundError and the whole ne13 module
+    # errors in setUpModule (17 tests never run). NOTE: any future
+    # driver import must be staged here too — this list is a silent
+    # tripwire (NE31, F-225, F9).
+    staged_dr = os.path.join(STAGE, "draw_rule.py")
+    tmp_dr = os.path.join(TMP, "draw_rule.py")
+    shutil.copyfile(staged_dr, tmp_dr)
 
 
 def _run(script_path, cwd):
