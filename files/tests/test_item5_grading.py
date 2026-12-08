@@ -203,6 +203,43 @@ class TestGradeGoatPickDispatch(unittest.TestCase):
                 "outcome": "Home", "specifier": "", "odds": 1.50}
         self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"], "W")
 
+    def test_result_and_totals_dc_sides(self):
+        # F-234: "Double Chance & Total" legs. The side is a DC pair
+        # (Home/Draw = 1X, Home/Away = 12, Draw/Away = X2) AND the total
+        # must land. All three legs are the 7 Dec 2026 board's DC-side
+        # picks, graded against their delivered final scores.
+        cases = [
+            # (outcome, home, away, expected)
+            ("Draw/Away & Over 1.5", 0, 2, "W"),   # Plymouth 0-2: X2 + total 2
+            ("Home/Away & Over 1.5", 1, 2, "W"),   # Sheff Utd U21 1-2: 12 + total 3
+            ("Home/Draw & Over 1.5", 6, 1, "W"),   # Molynes 6-1: 1X + total 7
+            ("Home/Away & Over 1.5", 1, 1, "L"),   # draw kills 12
+            ("Draw/Away & Over 1.5", 0, 0, "L"),   # total 0 kills Over
+            ("Draw/Away & Under 1.5", 2, 0, "L"),  # home win kills X2
+            ("Home/Draw & Under 1.5", 0, 0, "W"),  # 1X + total 0
+        ]
+        for outcome, hg, ag, expected in cases:
+            res = {"home_score": hg, "away_score": ag,
+                   "ht_home": 0, "ht_away": 0, "source": "gismo:match_info"}
+            pick = self._pick("result_and_totals", "Double Chance & Total",
+                              outcome, "total=1.5")
+            self.assertEqual(
+                grading.grade_goat_pick(pick, res)["outcome"], expected,
+                f"{outcome} {hg}-{ag}")
+
+    def test_result_and_totals_plain_side_still_grades(self):
+        # Guard: the plain-side AND path is unchanged by the DC extension.
+        res = {"home_score": 2, "away_score": 1,
+               "ht_home": 1, "ht_away": 0, "source": "gismo:match_info"}
+        pick = self._pick("result_and_totals", "Result & Total Goals",
+                          "Home & Over 2.5", "total=2.5")
+        self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"], "W")
+        res = {"home_score": 1, "away_score": 1,
+               "ht_home": 0, "ht_away": 0, "source": "gismo:match_info"}
+        pick = self._pick("result_and_totals", "Result & Total Goals",
+                          "Home & Over 1.5", "total=1.5")
+        self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"], "L")
+
     def test_to_qualify_not_gradeable(self):
         pick = self._pick("to_qualify", "To Qualify", "Home")
         grade = grading.grade_goat_pick(pick, self.res_21)
