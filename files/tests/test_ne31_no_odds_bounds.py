@@ -151,7 +151,7 @@ class TestSlipEligibilityNoBounds(unittest.TestCase):
     sub-65% leg are both eligible like any other supported leg."""
 
     def _verdict(self, odds, raw_prob, raw_edge, action="KEEP",
-                 audit="SUPPORTED", target_audit=None):
+                 audit="SUPPORTED", target_audit=None, value_edge=1.0):
         gv = {"action": action,
               "evidence_audit": {"verdict": audit}}
         if target_audit is not None:
@@ -161,10 +161,13 @@ class TestSlipEligibilityNoBounds(unittest.TestCase):
         # calibrated edge above the -5 floor, so the NE31 assertions —
         # no raw-edge gate, no 65% bar — still hold under the new
         # contract; the floor itself is pinned by
-        # tests/test_value_floor_slips.py.
+        # tests/test_value_floor_slips.py. Weekly-review item 4
+        # (6 Dec 2026): the floor tightened to 0, and long odds
+        # (>= 2.00) need calibrated edge >= +5 — a long-odds fixture
+        # must clear +5 for this test to speak about the 65% bar.
         return {"verdict": "SELECTION", "market": "1X2",
                 "outcome": "Home", "odds": odds, "raw_prob": raw_prob,
-                "raw_edge": raw_edge, "value_edge": 1.0,
+                "raw_edge": raw_edge, "value_edge": value_edge,
                 "goal_verifier": gv}
 
     def test_gate_failing_and_sub65_legs_are_eligible(self):
@@ -174,7 +177,11 @@ class TestSlipEligibilityNoBounds(unittest.TestCase):
         self.assertEqual(slip_builder.eligibility(v, {}),
                          (True, "eligible"))
         # The 65% bar would have excluded this leg (raw_prob 60).
-        v = self._verdict(odds=2.95, raw_prob=60.0, raw_edge=1.0)
+        # value_edge 6.0 clears the weekly-review item-4 long-odds
+        # floor (+5 at odds >= 2.00), so the assertion still tests
+        # the 65% bar, not the new floor.
+        v = self._verdict(odds=2.95, raw_prob=60.0, raw_edge=1.0,
+                          value_edge=6.0)
         self.assertEqual(slip_builder.eligibility(v, {}),
                          (True, "eligible"))
         # SWAP leg whose target is SUPPORTED, raw_edge 1.0.

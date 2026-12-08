@@ -72,16 +72,18 @@ def fire_variant(dnb_odds):
 
 def score_route_fixture(over_odds, h1=1.50, h2=1.60):
     """Score-route floor case (M3, review 2 Dec 2026): the Over 2.5
-    candidate clears the SCORE margin (+7.3/+7.4 pts at 1.20/1.23) but
+    candidate clears the SCORE margin (+8.8/+8.9 pts at 1.20/1.23) but
     NOT p_mm (p_mm is None for totals), so only the score route can
     admit it. With require_improvement=False (the Goal Verifier's call)
     the old code floored only margin-clearing candidates through the
     combined check — a below-floor candidate clearing NEITHER margin
     fell through to the pool. The h1/h2 halves rates select the shape:
     (1.50, 1.60) clears the score margin; (0.90, 1.00) clears neither
-    (score_gain -3.2 at 1.20). Numbers verified against the staged
-    verifier: Over@1.20 blocked (score +7.3, route "score"), @1.23
-    blocked (+7.4, "score"), @1.25 admitted (score +7.5)."""
+    (score_gain -1.7 at 1.20). Numbers verified against the staged
+    verifier: Over@1.20 blocked (score +8.8, route "score"), @1.23
+    blocked (+8.9, "score"), @1.25 admitted (score +9.0). Weekly-review
+    item 1 (6 Dec 2026): the 70-80% band gap 12->7 adds +1.5 to every
+    gain here (was +7.3/+7.4/+7.5/-3.2)."""
     ev = make_event("sr:match:2998", "Alpha FC", "Beta FC", "Test League", [
         {"id": "1", "name": "1X2", "specifier": "",
          "outcomes": {"Home": 1.30, "Draw": 5.00, "Away": 11.00}},
@@ -161,12 +163,17 @@ class TestFloorBothRoutes(unittest.TestCase):
     def test_score_route_admits_below_1_25_now(self):
         # NE31: the floor is removed. With require_improvement=False
         # (the Goal Verifier's call) a below-1.25 candidate that clears
-        # the SCORE margin (+7.3/+7.4 pts) ENTERS the pool at 1.20/1.23
+        # the SCORE margin (+8.8/+8.9 pts) ENTERS the pool at 1.20/1.23
         # with those same gains — and a below-1.25 candidate that
-        # clears NEITHER margin enters it too (score -3.2): with
+        # clears NEITHER margin enters it too (score -1.7): with
         # require_improvement=False the margin filter is skipped, so
         # the pool admits it (the screen, not a floor, decides).
-        for odds, gain in ((1.20, 7.3), (1.23, 7.4)):
+        # Weekly-review item 1 (6 Dec 2026): the 70-80% band gap
+        # moved 12 -> 7, so this fixture's confidence is 60.0 (was
+        # 55.0) and every score_gain here is +1.5 (7.3->8.8, 7.4->8.9,
+        # 7.5->9.0, -3.2->-1.7) — verified main-vs-branch on the
+        # fixture (confidence +5.0, calibrated edge +5.0).
+        for odds, gain in ((1.20, 8.8), (1.23, 8.9)):
             ev, v, enrichment = score_route_fixture(odds)
             red, ctx = rederive(ev, v, enrichment, None)
             cands = evaluate_candidates(
@@ -186,8 +193,8 @@ class TestFloorBothRoutes(unittest.TestCase):
         over = [c for c in cands if c["market"] == "Over/Under"
                 and c["outcome"] == "Over"]
         self.assertEqual(len(over), 1)
-        self.assertAlmostEqual(over[0]["score_gain"], 7.5, places=1)
-        # Neither-margin shape: clears neither margin (score -3.2) and
+        self.assertAlmostEqual(over[0]["score_gain"], 9.0, places=1)
+        # Neither-margin shape: clears neither margin (score -1.7) and
         # still enters the pool at 1.20 — require_improvement=False
         # skips the margin filter, and there is no floor any more.
         ev, v, enrichment = score_route_fixture(1.20, h1=0.90, h2=1.00)
@@ -199,7 +206,7 @@ class TestFloorBothRoutes(unittest.TestCase):
                 and c["outcome"] == "Over"]
         self.assertEqual(len(over), 1)
         self.assertEqual(over[0]["odds"], 1.20)
-        self.assertAlmostEqual(over[0]["score_gain"], -3.2, places=1)
+        self.assertAlmostEqual(over[0]["score_gain"], -1.7, places=1)
         self.assertLess(over[0]["score_gain"], 2.0)
         self.assertTrue(over[0]["pmm_gain_pp"] is None
                         or over[0]["pmm_gain_pp"] < 4.0)
