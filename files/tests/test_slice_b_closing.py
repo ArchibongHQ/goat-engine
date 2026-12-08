@@ -15,8 +15,21 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
 import clv as clv_mod  # noqa: E402
 import closing_odds as co_mod  # noqa: E402
-import closing_odds_snapshot as snap_mod  # noqa: E402
 import scoring  # noqa: E402
+# Load the STAGING copy explicitly (importlib, same pattern as
+# test_fix3_c7.py): a plain `import closing_odds_snapshot` reuses
+# whichever copy an earlier suite module cached in sys.modules, and
+# test_e2_real_shape imports the LIVE copy (which predates the
+# list-outcomes fix and crashes on list-shaped outcomes). This file
+# passed targeted but failed 2 tests in the full suite on exactly
+# that stale copy (weekly-review fix round, 8 Dec 2026).
+import importlib.util
+_spec = importlib.util.spec_from_file_location(
+    "closing_odds_snapshot_staging",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                 "closing_odds_snapshot.py"))
+snap_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(snap_mod)
 
 KO = "2026-12-05T16:00:00Z"  # kickoff (UTC)
 
