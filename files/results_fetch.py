@@ -55,8 +55,14 @@ Output: <run-dir>/results.json with BOTH shapes:
 
 Usage:
   python3 results_fetch.py --run-dir <run folder> [--date YYYY-MM-DD]
-      [--events-file events.json] [--out results.json] [--limit N]
+      [--events-file events.json] [--include-events early_events.json]
+      [--out results.json] [--limit N]
       [--workers 8] [--no-cache] [--no-second-source]
+
+The fetch input is events.json plus every --include-events file, merged
+by eventId (F-238): the 01:00 sweep drops already-kicked-off fixtures
+from events.json as "early-pass owned", so without the merge their legs
+stay no_result forever.
 """
 
 import argparse
@@ -745,11 +751,54 @@ def fetch_all(events, run_dir, date, workers=8, limit=None, use_cache=True,
     return doc, counts
 
 
+def _load_event_list(path):
+    """Load an event list file (bare list, or a dict with events/fixtures)."""
+    with open(path) as f:
+        doc = json.load(f)
+    if isinstance(doc, dict):
+        return doc.get("events") or doc.get("fixtures") or []
+    return doc
+
+
+def merge_event_lists(primary, *extras):
+    """Union event lists by eventId (F-238 late settlement).
+
+    The morning fetch used to read events.json only, so fixtures the
+    01:00 sweep had dropped as "already kicked off (early-pass owned)"
+    were never in the fetch input and their legs stayed no_result forever
+    (7 Dec 2026: 9 of the 10 no-result legs). Extras (e.g. the run's
+    early_events.json) only ADD fixtures the primary list lacks; on an
+    id clash the primary entry wins, so the merged list can never
+    silently replace a fixture the main sweep acquired. Returns
+    (merged_list, n_added). Entries without an eventId are skipped.
+    """
+    merged = list(primary)
+    seen = {str(ev.get("eventId") or "") for ev in merged
+            if isinstance(ev, dict)}
+    added = 0
+    for extra in extras:
+        for ev in extra or []:
+            if not isinstance(ev, dict):
+                continue
+            eid = str(ev.get("eventId") or "")
+            if not eid or eid in seen:
+                continue
+            seen.add(eid)
+            merged.append(ev)
+            added += 1
+    return merged, added
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Fetch final scores for a run date (gismo chain + BetExplorer).")
     ap.add_argument("--run-dir", default=DEFAULT_RUN_DIR)
     ap.add_argument("--date", default=None)
     ap.add_argument("--events-file", default=None)
+    ap.add_argument("--include-events", action="append", default=None,
+                    help="extra event-list file merged into the fetch input "
+                         "by eventId (repeatable; e.g. early_events.json -- "
+                         "F-238: fixtures the 01:00 sweep dropped from "
+                         "events.json as early-pass owned)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--workers", type=int, default=8)
@@ -760,10 +809,11 @@ def main(argv=None):
     events_path = args.events_file or os.path.join(args.run_dir, "events.json")
     out_path = args.out or os.path.join(args.run_dir, "results.json")
     date = args.date or os.path.basename(os.path.normpath(args.run_dir))
-    with open(events_path) as f:
-        events = json.load(f)
-    if isinstance(events, dict):
-        events = events.get("events") or events.get("fixtures") or []
+    events = _load_event_list(events_path)
+    for extra_path in args.include_events or []:
+        events, added = merge_event_lists(events, _load_event_list(extra_path))
+        print(f"results: merged {added} extra fixtures from {extra_path} "
+              f"(total input {len(events)})")
     doc, counts = fetch_all(events, args.run_dir, date, workers=args.workers,
                             limit=args.limit, use_cache=not args.no_cache,
                             use_second_source=not args.no_second_source)
