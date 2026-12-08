@@ -184,7 +184,10 @@ from goat_verifier_swap import (  # noqa: E402
     validate_log,
     write_swap_log_atomic,
 )
-from goal_verifier_evidence import audit_pick  # noqa: E402
+from goal_verifier_evidence import (  # noqa: E402
+    audit_board_priced_lines,
+    audit_pick,
+)
 import goat_scoring as gs  # noqa: E402  (NE32: ĉ via confidence_from_raw)
 from goal_verifier_story import (  # noqa: E402
     canonical_key,
@@ -1942,6 +1945,44 @@ def run_goal_verifier(args, params, timestamp):
         verdict_word = "PASS"
         label = None
     would_block = bool(engine_mismatch and args["blocking"])
+    # --- priced-lines audit (F3, 8 Dec 2026; A-F9) -------------------
+    # audit_board_priced_lines checks the reason-text P on priced
+    # non-selected 1X2 / DNB / DC / handicap-3way / AH lines — the
+    # check that catches the batch 1-4 DNB text defect (reason text
+    # understated every DNB line ~11pts while no DNB pick existed to
+    # audit). It runs once per board over every verdict, not just slip
+    # legs. Fail-safe: an error here is recorded, never a crash and
+    # never a withhold — per audit_priced_lines, a wrong printed P in
+    # another family is a board defect, not evidence about the picked
+    # leg, so it does not feed the board verdict; it is surfaced in
+    # priced_lines_summary for the checklist / human review.
+    priced_lines = []
+    priced_lines_error = None
+    try:
+        priced_lines = audit_board_priced_lines(verdicts)
+    except Exception as exc:  # noqa: BLE001 — recorded, not raised
+        priced_lines_error = "%s: %s" % (type(exc).__name__, exc)
+        print("goal_verifier: priced-lines audit error (%s) — recorded, "
+              "board verdict unaffected" % priced_lines_error)
+    pl_checked = pl_mismatch = pl_dnb = 0
+    for _entry in priced_lines:
+        for _line in _entry.get("priced_lines") or []:
+            pl_checked += 1
+            _fl = _line.get("flags") or []
+            if "PRICED_LINE_MISMATCH" in _fl:
+                pl_mismatch += 1
+            if ("PRICED_DNB_IS_WIN_PROB" in _fl
+                    or "PRICED_DNB_IS_NOT_LOSE" in _fl):
+                pl_dnb += 1
+    priced_lines_summary = {
+        "lines_checked": pl_checked,
+        "mismatches": pl_mismatch,
+        "dnb_text_defects": pl_dnb,
+        "error": priced_lines_error,
+    }
+    print("goal_verifier: priced-lines audit — %d lines checked, "
+          "%d mismatches (%d DNB text defects)"
+          % (pl_checked, pl_mismatch, pl_dnb))
     result = {
         "verdict": verdict_word,
         "exit_code": 0,
@@ -1980,6 +2021,8 @@ def run_goal_verifier(args, params, timestamp):
         "d12_findings": d12_findings,
         "reverted_swaps": reverted,
         "legs": results,
+        "priced_lines": priced_lines,
+        "priced_lines_summary": priced_lines_summary,
         "swap_log": swaps_path,
         "swapped_verdicts": swapped_verdicts_path,
         "swapped_slips": swapped_slips_path,
