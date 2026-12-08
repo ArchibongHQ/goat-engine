@@ -162,10 +162,25 @@ def main():
             if _cstatus != 'ok':
                 corrections.append(('story', 'batch_%d_candidates.json %s' % (_n, _cstatus),
                                     'candidates unavailable — picks stand'))
-        story_report = apply_story_at_merge(
-            verdicts, story_by_eid, candidates_by_batch,
-            events_by_id=_ev, decide_pick=_decide_pick,
-            final_story_flags=_final_story_flags, story_status=story_status)
+        try:
+            story_report = apply_story_at_merge(
+                verdicts, story_by_eid, candidates_by_batch,
+                events_by_id=_ev, decide_pick=_decide_pick,
+                final_story_flags=_final_story_flags, story_status=story_status)
+        except Exception as e:  # noqa: BLE001
+            # A malformed candidates/model record (e.g. a string-valued
+            # model triple, which passes the _num() guards elsewhere
+            # but raises in round()) must never fail the whole merge:
+            # the story application is additive, the published picks
+            # stand, and the failure is counted. Missing files are
+            # already fail-open inside apply_story_at_merge; this
+            # covers the malformed-record case the loaders cannot.
+            story_report = {"status": "story_apply_failed",
+                            "story_status": story_status, "counts": {},
+                            "error": "%s" % e}
+            corrections.append(('story', 'apply_story_at_merge failed (%s)' % e,
+                                'story not applied — picks stand'))
+            print("WARNING: story application failed (%s) — picks stand" % e)
         print("story: status=%s story_verdicts=%d swaps=%d agrees=%d too_far=%d "
               "not_a_candidate=%d g2_blocked=%d no_story=%d no_candidates=%d pre_mismatch=%d"
               % (story_report['status'], len(story_by_eid),
