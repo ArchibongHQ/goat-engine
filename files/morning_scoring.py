@@ -12,6 +12,10 @@ For a date D (default: yesterday, Africa/Lagos):
      ("nothing to score") -- an honest guard, not a failure.
   2. Fetch final results: results_fetch.py --run-dir <run> --date D
      (gismo + BetExplorer second source, matched by sr:match: id only).
+     The fetch input is events.json + early_events.json merged by eventId
+     (F-238): the 01:00 sweep drops already-kicked-off fixtures from
+     events.json, so without the merge their legs stay no_result forever.
+     Re-running --date for a prior day late-settles that day the same way.
      If the fetch fails but results.json already exists, the loop scores
      from the existing file and flags the fetch failure in the day record
      and the strip. If it fails and no results.json exists, exit 1:
@@ -963,6 +967,26 @@ def plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note):
     return "\n".join(lines)
 
 
+def results_fetch_argv(run_dir, date_iso):
+    """argv for the morning results fetch (F-238 late settlement).
+
+    The fetch input is the run's events.json PLUS its early_events.json
+    when one exists: the 01:00 sweep drops already-kicked-off fixtures
+    from events.json as "early-pass owned", so events.json alone never
+    contains them and their legs stayed no_result forever (7 Dec 2026:
+    9 of the 10 no-result legs). Merging them here is the standing
+    late-settlement pass — every future morning fetch covers the
+    delivered board, and re-running morning_scoring.py --date <a prior
+    day> late-settles that day too.
+    """
+    argv = [sys.executable, os.path.join(FILES, "results_fetch.py"),
+            "--run-dir", run_dir, "--date", date_iso]
+    early_path = os.path.join(run_dir, "early_events.json")
+    if os.path.exists(early_path):
+        argv += ["--include-events", early_path]
+    return argv
+
+
 # ---------------------------------------------------------------- main
 def main(argv=None):
     ap = argparse.ArgumentParser(description="G.O.A.T. morning scoring loop")
@@ -1015,8 +1039,7 @@ def main(argv=None):
             return 1
     elif not args.no_fetch:
         rc, _tail = run_cmd(
-            [sys.executable, os.path.join(FILES, "results_fetch.py"),
-             "--run-dir", run_dir, "--date", date_iso],
+            results_fetch_argv(run_dir, date_iso),
             cwd=FILES, timeout=1200, label="results_fetch")
         if rc != 0:
             if os.path.exists(results_path):
