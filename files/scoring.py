@@ -56,6 +56,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import calibration_diagnostics as cal_diag_mod
 import closing_odds as co_mod
 import clv as clv_mod
 import grading
@@ -309,10 +310,28 @@ def _band_midpoint(band):
     return round((lo + 5) / 100.0, 4)
 
 
+def _wilson_ci(k, n, z=1.96):
+    """Wilson 95% confidence interval for a hit rate (k wins in n
+    decisive picks). Returns (lo, hi) as 0-1 fractions, or
+    (None, None) when n == 0. The interval is what the scorecard and
+    the Calibration Space quote beside every band hit rate, so a band
+    is never read as precise when it is thin."""
+    if not n:
+        return None, None
+    p = k / n
+    denom = 1.0 + z * z / n
+    centre = p + z * z / (2.0 * n)
+    margin = z * math.sqrt(p * (1.0 - p) / n + z * z / (4.0 * n * n))
+    return (round(max(0.0, (centre - margin) / denom), 4),
+            round(min(1.0, (centre + margin) / denom), 4))
+
+
 def by_confidence_band_split(rows):
     """One row per 10-point confidence band that has picks (bands are
     the interim calibration map's bands; the discounts are not used
-    here). Rows carry claimed (band midpoint), hit_rate and gap."""
+    here). Rows carry claimed (band midpoint), hit_rate, gap, and the
+    Wilson 95% CI on the hit rate ("ci95": [lo, hi] over decisive
+    picks; [None, None] when the band has no decisive pick)."""
     fraction_scale = _confidence_scale_is_fraction(rows)
     groups = {}
     for r in rows:
@@ -327,6 +346,9 @@ def by_confidence_band_split(rows):
         row["claimed"] = claimed
         row["gap"] = (round(hit_rate - claimed, 4)
                       if hit_rate is not None and claimed is not None else None)
+        lo, hi = _wilson_ci(stats["n_win"],
+                            stats["n_win"] + stats["n_loss"])
+        row["ci95"] = [lo, hi]
         out.append(row)
     out.sort(key=lambda r: (r["band"] == "unknown",
                             int(r["band"].split("-")[0]) if r["band"] != "unknown" else 0))
@@ -471,6 +493,19 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
         "clv": clv_mod.mean_clv([r["clv"] for r in rows]),
         "sharp_clv": clv_mod.mean_sharp_clv([r["sharp_clv"] for r in rows]),
         "calibration": panel_mod.calibration_block_for_picks(rows),
+        "diagnostics": {
+            # P5 triptych (calibration_diagnostics), computed twice: once
+            # on the board's stated confidence (what §7 of the scorecard
+            # tests) and once on the raw model probability (what the
+            # Brier / log-loss panel already uses). Each entry is the
+            # whole-board triptych; per-family triptychs are available
+            # via triptych_for_picks and are intentionally not stored
+            # here, to keep scores.json small.
+            "claimed": cal_diag_mod.triptych_for_family(
+                rows, p_field="confidence"),
+            "raw_prob": cal_diag_mod.triptych_for_family(
+                rows, p_field="raw_prob"),
+        },
         "coverage": {
             "n_selections": len(rows),
             "n_graded": overall["n_graded"],

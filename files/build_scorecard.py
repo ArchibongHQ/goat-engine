@@ -1456,24 +1456,96 @@ def section_s7(data):
         "<p>Claimed is what the board said it expected to win. Actual is what "
         "really happened. Gap is actual minus claimed. A negative gap means "
         "the board was too sure of itself in that band. Legs are the legs picked in "
-        "each band; Pending are the ones still waiting on a result.</p>")
+        "each band; Pending are the ones still waiting on a result. The 95% CI "
+        "is the Wilson interval on the actual hit rate — where it does not "
+        "contain the claimed value, the miscalibration in that band is "
+        "statistically real at this sample size, not noise.</p>")
     html_out.append(
         "<table><tr><th>Confidence band</th><th>Legs</th><th>Pending</th><th>Claimed</th>"
-        "<th>Actual hit rate</th><th>Gap</th></tr>")
+        "<th>Actual hit rate</th><th>Gap</th><th>95% CI on actual</th></tr>")
     for row in bands:
         gap = row.get("gap")
         gap_cls = "neg" if (gap or 0) < 0 else ("pos" if (gap or 0) > 0 else "")
         gap_text = "—" if gap is None else f"{'+' if gap > 0 else '−' if gap < 0 else ''}{abs(gap) * 100:.1f} pts"
         pending = pending_legs(row)
+        ci = row.get("ci95")
+        if (isinstance(ci, (list, tuple)) and len(ci) == 2
+                and ci[0] is not None and ci[1] is not None):
+            ci_text = f"{fmt_pct(ci[0])} – {fmt_pct(ci[1])}"
+        else:
+            ci_text = "—"
         html_out.append(
             f"<tr><td>{esc(str(row.get('band')))}</td>"
             f"<td class=\"num\">{num_cell(row.get('n'))}</td>"
             f"<td class=\"num\">{num_cell(pending)}</td>"
             f"<td class=\"num\">{fmt_pct(row.get('claimed'))}</td>"
             f"<td class=\"num\">{fmt_pct(row.get('hit_rate'))}</td>"
-            f"<td class=\"num {gap_cls}\">{gap_text}</td></tr>")
+            f"<td class=\"num {gap_cls}\">{gap_text}</td>"
+            f"<td class=\"num\">{ci_text}</td></tr>")
     html_out.append("</table>")
     return "\n".join(html_out) + "\n"
+
+
+def diagnostics_triptych_html(diagnostics):
+    """Brier triptych block for §8, from scores["summary"]["diagnostics"].
+
+    Returns "" when the diagnostics are absent (scores files written
+    before the wiring landed) — the section degrades to the CLV panel
+    alone instead of failing. Each triptych is the whole-board report
+    from calibration_diagnostics.triptych_for_family: "claimed" tests
+    the board's stated confidence, "raw_prob" the model probability
+    before the discount.
+    """
+    if not isinstance(diagnostics, dict):
+        return ""
+    rows = []
+    for label, key in (("Board's claimed confidence", "claimed"),
+                       ("Raw model probability", "raw_prob")):
+        rep = diagnostics.get(key) or {}
+        if not isinstance(rep, dict) or not rep:
+            continue
+        rows.append((label, rep))
+    if not rows:
+        return ""
+    out = ["<h3>Brier, taken apart</h3>",
+           "<p>The Brier score splits into three parts: uncertainty (how "
+           "hard the picks were — the base rate), resolution (how much the "
+           "forecasts separated winners from losers), and miscalibration "
+           "(how far the stated probabilities sat from the observed "
+           "rates). Lower Brier is better; lower miscalibration is "
+           "better; higher resolution is better.</p>",
+           "<table><tr><th>Forecast</th><th>Brier</th><th>Uncertainty</th>"
+           "<th>Resolution</th><th>Miscalibration</th><th>SmoothECE</th></tr>"]
+    notes = []
+    for label, rep in rows:
+        def _num(v):
+            return f"{v:.3f}" if v is not None else "—"
+        out.append(
+            f"<tr><td>{esc(label)}</td>"
+            f"<td class=\"num\">{_num(rep.get('brier'))}</td>"
+            f"<td class=\"num\">{_num(rep.get('unc'))}</td>"
+            f"<td class=\"num\">{_num(rep.get('dsc'))}</td>"
+            f"<td class=\"num\">{_num(rep.get('mcb'))}</td>"
+            f"<td class=\"num\">{_num(rep.get('smooth_ece'))}</td></tr>")
+        status = rep.get("status")
+        if status == "insufficient_data":
+            notes.append(
+                f"{label}: too few decisive picks for a decomposition "
+                f"(n = {rep.get('n_decisive')}, need 10).")
+        elif status == "thin":
+            notes.append(
+                f"{label}: n = {rep.get('n_decisive')} decisive — "
+                "diagnostics computed but thin, indicative only.")
+    out.append("</table>")
+    residual = rows[0][1].get("identity_residual")
+    if residual is not None:
+        notes.append(
+            "The three parts sum to the Brier score exactly by "
+            "construction (identity residual "
+            f"{residual:.4f}).")
+    if notes:
+        out.append("<p class=\"small\">" + " ".join(notes) + "</p>")
+    return "\n".join(out) + "\n"
 
 
 def section_s8(data, clv):
@@ -1500,6 +1572,8 @@ def section_s8(data, clv):
     html_out.append(
         f"<div class=\"stat\"><b>{n_with} of {n_picks}</b>Legs with a closing price</div>")
     html_out.append("</div>")
+    diagnostics = ((data.get("scores") or {}).get("summary") or {}).get("diagnostics")
+    html_out.append(diagnostics_triptych_html(diagnostics))
     if usable:
         best_pct, best_pick = max(usable, key=lambda t: t[0])
         worst_pct, worst_pick = min(usable, key=lambda t: t[0])
