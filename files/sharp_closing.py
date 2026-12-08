@@ -511,6 +511,7 @@ def parse_live_board_stream(stream, chunk_size=65536):
         return None
     fair, book = devig_1x2_proportional(odds)
     out = {"odds": odds, "changed_at": changed_at, "active": active,
+           "market": "1X2", "market_id": PINNACLE_MARKET_1X2, "markets": {},
            "bookmaker": "pinnacle", "provider": "oddspapi",
            "quality": QUALITY_KICKOFF_PROXY,
            "source": "oddspapi:pinnacle:live"}
@@ -548,6 +549,7 @@ def parse_oddspapi_odds_doc(doc):
         return None
     fair, book = devig_1x2_proportional(odds)
     out = {"odds": odds, "changed_at": changed_at, "active": active,
+           "market": "1X2", "market_id": PINNACLE_MARKET_1X2, "markets": {},
            "bookmaker": "pinnacle", "provider": "oddspapi",
            "quality": QUALITY_KICKOFF_PROXY,
            "source": "oddspapi:pinnacle:live"}
@@ -633,6 +635,12 @@ def _assemble_close(per_outcome, kickoff_utc):
     out = {"odds": odds,
            "created_at": created_at,
            "n_points_before_kickoff": n_before,
+           "market": "1X2", "market_id": PINNACLE_MARKET_1X2,
+           # Extension point for non-1X2 Pinnacle closes (F5a groundwork):
+           # {"asian_handicap": {...}, "totals": {...}} keyed by the
+           # SportyBet canonical family key. Empty until F5b verifies the
+           # Pinnacle market ids and populates it; the loader ignores it.
+           "markets": {},
            "bookmaker": "pinnacle", "provider": "oddspapi",
            "quality": QUALITY_KICKOFF_PROXY,
            "source": "oddspapi:pinnacle:history"}
@@ -864,46 +872,89 @@ def _close_two(reader):
         reader.skip(1)
     return True
 
-def sharp_close_from_history_stream(stream, kickoff_utc, chunk_size=65536):
+def sharp_close_from_history_stream(stream, kickoff_utc, chunk_size=65536,
+                                    market_id=PINNACLE_MARKET_1X2):
     """Streaming Pinnacle history close from a /v4/historical-odds body.
 
-    Navigates bookmakers -> pinnacle -> markets -> "101" -> outcomes,
-    then scans the outcomes object key-by-key (keys are unordered in
-    the real responses) and streams each outcome's points array one
-    point at a time. Closing = last ACTIVE market-101 point with
-    createdAt STRICTLY before Bookie's kickoff, per outcome.
+    Navigates bookmakers -> pinnacle -> markets -> "<market_id>" ->
+    outcomes, then scans the outcomes object key-by-key (keys are
+    unordered in the real responses) and streams each outcome's points
+    array one point at a time. Closing = last ACTIVE market-<market_id>
+    point with createdAt STRICTLY before Bookie's kickoff, per outcome.
     Returns the close dict or None (wrong shape / no pre-kickoff active
-    point -> degrade, never invent).
+    point -> degrade, never invent). `market_id` defaults to "101"
+    (1X2); other Pinnacle market ids are F5b's to verify before use.
+    """
+    close, _reason, _detail = sharp_close_from_history_stream_detailed(
+        stream, kickoff_utc, chunk_size=chunk_size, market_id=market_id)
+    return close
+
+
+def sharp_close_from_history_stream_detailed(stream, kickoff_utc,
+                                             chunk_size=65536,
+                                             market_id=PINNACLE_MARKET_1X2):
+    """(close, reason, detail) version of sharp_close_from_history_stream.
+
+    F5a: the plain parser returns None for three different failures and
+    the pull used to record all three as one undifferentiated "failed".
+    The reasons are: "ok"; "no_history" (no Pinnacle section, or no
+    market-<market_id> section / incomplete outcomes — the fixture has
+    no 1X2 history on OddsPapi's side); "no_pre_kickoff_point" (history
+    exists but some leg has no ACTIVE point strictly before kickoff —
+    market opened late or never opened pre-kickoff); "shape" (the
+    payload is not the verified shape — navigation inside an outcome
+    fails). `detail` carries per-outcome point counts for the audit
+    trail. The close dict is identical to the plain parser's on success.
     """
     reader = _ChunkReader(stream, chunk_size=chunk_size)
-    for needle in ('"bookmakers"', '"pinnacle"', '"markets"',
-                   '"%s"' % PINNACLE_MARKET_1X2, '"outcomes"'):
+    for needle in ('"bookmakers"', '"pinnacle"'):
         if not reader.find(needle):
-            return None
+            return None, "no_history", {"stage": needle}
+        reader.skip(len(needle))
+    for needle in ('"markets"', '"%s"' % market_id, '"outcomes"'):
+        if not reader.find(needle):
+            return None, "no_history", {"stage": needle}
         reader.skip(len(needle))
     if not _open_outcomes(reader):
-        return None
+        return None, "shape", {"stage": "outcomes-open"}
     per_outcome = {}
     while len(per_outcome) < 3:
         key = _next_key(reader)
         if key is None:
-            return None  # outcomes ended before all 3 legs were found
+            # Outcomes ended before all 3 legs were found: the market
+            # section is incomplete, not a parse error.
+            return None, "no_history", {
+                "stage": "outcomes-ended",
+                "found": sorted(per_outcome)}
         if key not in OUTCOME_IDS:
             reader.raw_object()  # skip an unknown outcome's value
             continue
         if not reader.find('"players"'):
-            return None
+            return None, "shape", {"stage": "players", "outcome": key}
         reader.skip(len('"players"'))
         if not reader.find('"0"'):
-            return None
+            return None, "shape", {"stage": "players-0", "outcome": key}
         reader.skip(3)
         per_outcome[OUTCOME_IDS[key]] = _read_points_array(
             reader, kickoff_utc)
         if not _close_two(reader):
-            return None
-    return _assemble_close(per_outcome, kickoff_utc)
+            return None, "shape", {"stage": "close-two", "outcome": key}
+    detail = {}
+    for label, points in per_outcome.items():
+        pre = [(dt, p) for (dt, p, active) in points
+               if dt is not None and dt < kickoff_utc]
+        active_pre = [(dt, p) for (dt, p, active) in points
+                      if dt is not None and dt < kickoff_utc and active]
+        detail[label] = {"points_total": len(points),
+                         "points_before_kickoff": len(pre),
+                         "active_before_kickoff": len(active_pre)}
+    close = _assemble_close(per_outcome, kickoff_utc)
+    if close is None:
+        return None, "no_pre_kickoff_point", detail
+    return close, "ok", detail
 
-def fetch_sharp_history(config, fixture_id, kickoff_utc, open_stream=None):
+def fetch_sharp_history(config, fixture_id, kickoff_utc, open_stream=None,
+                        market_id=PINNACLE_MARKET_1X2):
     """Fetch the Pinnacle history close for one settled fixture.
 
     `open_stream` is an injectable callable url -> binary stream (the
@@ -919,12 +970,30 @@ def fetch_sharp_history(config, fixture_id, kickoff_utc, open_stream=None):
     required; when it is missing the call degrades to None with a loud
     stderr warning (M4, security review 2 Dec 2026 — same rationale as
     fetch_sharp_close: the sharp tier is an enhancement, never a
-    reason to fail the morning).
+    reason to fail the morning). `market_id` defaults to "101" (1X2);
+    other Pinnacle market ids are F5b's to verify before use.
+    """
+    close, _reason = fetch_sharp_history_detailed(
+        config, fixture_id, kickoff_utc, open_stream=open_stream,
+        market_id=market_id)
+    return close
+
+
+def fetch_sharp_history_detailed(config, fixture_id, kickoff_utc,
+                                 open_stream=None,
+                                 market_id=PINNACLE_MARKET_1X2):
+    """(close, reason) version of fetch_sharp_history (F5a).
+
+    Reasons: "ok"; "config" (tier inert — no provider/key); "transport"
+    (the stream could not be opened — helper failure, timeout, bad
+    exit); "no_history" / "no_pre_kickoff_point" / "shape" (see
+    sharp_close_from_history_stream_detailed). The pull records the
+    reason per fixture instead of one undifferentiated "failed".
     """
     if not config or config.get("provider") != "oddspapi":
-        return None
+        return None, "config"
     if not config.get("api_key") and not _is_helper_mode(config):
-        return None
+        return None, "config"
     if open_stream is None:
         if _is_helper_mode(config):
             open_stream = open_stream_via_helper
@@ -933,13 +1002,15 @@ def fetch_sharp_history(config, fixture_id, kickoff_utc, open_stream=None):
                   "open_stream callable in key-value mode — degrading to "
                   "None (no sharp close for this fixture)",
                   file=sys.stderr)
-            return None
+            return None, "transport"
     url = _with_key(oddspapi_history_url(fixture_id), config)
     stream = open_stream(url)
     if stream is None:
-        return None
+        return None, "transport"
     try:
-        return sharp_close_from_history_stream(stream, kickoff_utc)
+        close, reason, _detail = sharp_close_from_history_stream_detailed(
+            stream, kickoff_utc, market_id=market_id)
+        return close, reason
     finally:
         try:
             stream.close()
@@ -1067,6 +1138,26 @@ def record_discovery_call(counter, ok):
         counter.record("oddspapi", "/v4/fixtures", **kwargs)
 
 
+def record_live_call(counter, ok):
+    """Record one /v4/odds live-board call on a CallCounter, if given.
+
+    F5a: the live-board call was never recorded anywhere — the December
+    2026 quota exhaustion (§0.8) was invisible to every ledger because
+    scoring.py's live sampling bypassed the counter entirely. Same
+    after-the-fact pattern as record_discovery_call (the call was
+    already made when the status is known; a guard refusal falls back
+    to record() so consumed quota is never silently dropped).
+    """
+    if counter is None:
+        return
+    kwargs = {"kind": "live", "quota_cost": 1,
+              "status": "ok" if ok else "failed"}
+    try:
+        counter.record_checked("oddspapi", "/v4/odds", **kwargs)
+    except (QuotaExceededError, QuotaBaselineUnknownError):
+        counter.record("oddspapi", "/v4/odds", **kwargs)
+
+
 def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
                       counter=None, open_stream=None):
     """Fetch the sharp (Pinnacle) closing 1X2 for one pick, or None.
@@ -1080,7 +1171,11 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
     open_stream_via_helper and the ~63 MB board is streamed through
     parse_live_board_stream, never held whole. `counter` is an
     optional CallCounter: the discovery call is recorded on it via
-    record_checked() (kind "discovery", cost 1). Returns {"odds":
+    record_checked() (kind "discovery", cost 1) and the live-board call
+    likewise (kind "live", cost 1 — F5a; the board call was never
+    recorded before, which is how the December 2026 quota exhaustion
+    stayed invisible). A live-sampling caller MUST pass a counter.
+    Returns {"odds":
     {Home, Draw, Away}, "provider": ..., "bookmaker": "pinnacle",
     "quality": "KICKOFF_PROXY", "source": ...} or None. 1X2 picks
     only -- other families return None (the sharp tier does not supply
@@ -1164,6 +1259,11 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
             odds_doc = fetch(_with_key(oddspapi_odds_url(fid), config))
             parsed = (parse_oddspapi_odds_doc(odds_doc)
                       if odds_doc is not None else None)
+        # F5a: the live-board call costs 1 quota unit and is recorded
+        # on the counter when one is given (it never was before — see
+        # record_live_call). Without a counter the call still happens;
+        # callers that sample live MUST pass one (scoring.py does).
+        record_live_call(counter, parsed is not None)
         if parsed is None:
             return None
         parsed["quality"] = QUALITY_KICKOFF_PROXY
