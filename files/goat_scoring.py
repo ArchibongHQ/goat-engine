@@ -92,6 +92,37 @@ PLAN_BANDS = [
     # interim map; highest defined discount (12) applied and flagged.
 ]
 
+# F7-interim backtest-fitted calibration map (8 Dec 2026): same shape
+# as PLAN_BANDS — (low, high, label, discount_pts) — fitted on the
+# walk-forward re-run of the book-derived engine over the football-data
+# corpus (38,642 matches, seasons 2122-2627; see
+# week3/f7-interim/LANDING-RECORD-F7-INTERIM.md). The fitted discounts
+# are ~identity because the blended engine is already near-calibrated
+# (mean stated 49.86 vs hit rate 50.84); the interim map over-discounts
+# by ~10 points. The 0-30% rows carry the POOLED fitted discount
+# (-1.0): no 1X2 argmax pick in the corpus has implied < 30%, so there
+# is no band-specific evidence below 30% — those rows are the pooled
+# estimate, not fitted values.
+F7_INTERIM_BANDS = [
+    (0.00, 0.10, "0-10%", -1.0),
+    (0.10, 0.20, "10-20%", -1.0),
+    (0.20, 0.30, "20-30%", -1.0),
+    (0.30, 0.40, "30-40%", 0.7),
+    (0.40, 0.50, "40-50%", -0.3),
+    (0.50, 0.60, "50-60%", -2.0),
+    (0.60, 0.70, "60-70%", -3.0),
+    (0.70, 0.80, "70-80%", -3.8),
+    (0.80, 1.0001, "80%+", -3.8),
+]
+
+# F7-interim activation flag. False (default) = the interim band map
+# (PLAN_BANDS) stays live. Set True ONLY by a deliberate edit under
+# Phase B/C review + Peter's approval of the fitted map — never by the
+# Loop, never by environment. When True, band_gap() returns the fitted
+# discount for the band; every caller (batch drivers, tier1_ratings,
+# verifier swap) moves together through this one seam.
+F7_INTERIM_ENABLED = False
+
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see
 # value_gate_passes() for the deliberate exception.
@@ -145,12 +176,17 @@ def band_gap(implied_pct):
     A fraction (0..1) passed by mistake lands in the 0-10% band and
     returns 33 — the tests pin the percent unit at the boundaries, so
     a unit error is caught, not silently absorbed.
+
+    F7-interim: when F7_INTERIM_ENABLED is True, the discount comes
+    from the backtest-fitted F7_INTERIM_BANDS table instead (same
+    bands, fitted discounts). Default False — the interim map stays.
     """
+    table = F7_INTERIM_BANDS if F7_INTERIM_ENABLED else PLAN_BANDS
     imp = float(implied_pct)
-    for low, high, _label, discount in PLAN_BANDS:
+    for low, high, _label, discount in table:
         if low * 100 <= imp < high * 100:
             return discount
-    return PLAN_BANDS[-1][3]
+    return table[-1][3]
 
 
 def band_label(implied_pct):
