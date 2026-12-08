@@ -1,10 +1,10 @@
 {
  "baseline_name": "pinned baseline \u2014 current engine, cumulative held-out archive",
  "brier": {
-  "market": 0.142972,
-  "model": 0.1431,
-  "note": "Model ahead on log-loss but microscopically behind on Brier (skill -0.000893); the two metrics disagree in sign at this margin. Log-loss stays primary and Brier is co-reported, as before.",
-  "skill": -0.000893
+  "model": 0.175692,
+  "market": 0.173424,
+  "skill": -0.013077,
+  "note": "Log-loss stays primary and Brier is co-reported, as before."
  },
  "calibration_hit_rate_vs_confidence": {
   "claimed_edge": -0.025867,
@@ -64,14 +64,14 @@
   "projected": "gate first met at this re-pin (6 Dec 2026 Sunday review); held-out grows by one scored day at a time from here"
  },
  "held_out_n": {
-  "decisive_win_loss": 926,
-  "loss": 171,
-  "no_result_excluded": 24,
-  "note": "2 Dec 96 decisive (68 W / 28 L) + 3 Dec 87 decisive (76 W / 11 L) + 4 Dec 199 decisive (161 W / 38 L) + 5 Dec 544 decisive (450 W / 94 L); cumulative from 2 Dec 2026 (approved 4 Dec 2026). Held-out rows 1093 = 926 decisive + 5 push + 138 not_gradeable + 24 no_result. The 4 Dec verdicts main board carries 229 rows vs 228 pick_grades (1 extra verdict row, no matching pick_grade, not joined); 5 Dec carries 720 vs 615 (105 extra, not joined) \u2014 the join yields exactly the pick_grades counts, so no duplication.",
-  "picks": 1093,
-  "push_excluded": 5,
-  "ungraded_excluded": 138,
-  "win": 755
+  "decisive_win_loss": 1334,
+  "win": 988,
+  "loss": 346,
+  "picks": 1814,
+  "push_excluded": 6,
+  "ungraded_excluded": 415,
+  "no_result_excluded": 59,
+  "note": "Cumulative held-out from 2 Dec 2026 (approved 4 Dec 2026). Re-pinned 2026-12-08 WAT (Decision 9 re-pin workflow): new scored day 2026-12-07 landed; held-out now 1334 decisive (988 W / 346 L)."
  },
  "overall_scored_days": {
   "dec_1": "65 W / 61 L / 2 push, hit rate 51.6%, ROI -12.0%",
@@ -79,7 +79,9 @@
   "dec_3": "76 W / 11 L / 0 push, hit rate 87.4%, ROI +1.7% (morning board; 37 not_gradeable = 11 halves + 26 unknown market_family)",
   "dec_4": "161 W / 38 L / 1 push, hit rate 80.9%, ROI -4.2% (228 selections; 20 not_gradeable = 18x halves sh_over5 + 2x fh_over5)",
   "dec_5": "450 W / 94 L / 2 push, hit rate 82.7%, ROI -3.0% (615 selections; 55 not_gradeable = 42x halves sh_over5 + 7x unknown market_family + 4x fh_over5 + 2x unparseable)",
-  "graded_picks_total": 1059
+  "graded_picks_total": 1460,
+  "dec_06": "202 W / 151 L / 0 push, hit rate 57.2%, ROI -12.0% (flat 1 unit, recomputed at re-pin)",
+  "dec_07": "31 W / 24 L / 1 push, hit rate 56.4%, ROI -21.5% (flat 1 unit, recomputed at re-pin)"
  },
  "per_day": {
   "2026-12-02": {
@@ -121,25 +123,40 @@
    "loss": 94,
    "n_decisive": 544,
    "win": 450
+  },
+  "2026-12-06": {
+   "n_decisive": 353,
+   "win": 202,
+   "loss": 151,
+   "logloss_model": 0.699999,
+   "logloss_market": 0.691263,
+   "brier_model": 0.251732,
+   "brier_market": 0.247604,
+   "hit_rate": 0.572238
+  },
+  "2026-12-07": {
+   "n_decisive": 55,
+   "win": 31,
+   "loss": 24,
+   "logloss_model": 0.66365,
+   "logloss_market": 0.603684,
+   "brier_model": 0.236377,
+   "brier_market": 0.210015,
+   "hit_rate": 0.563636
   }
  },
- "pinned": "2026-12-06 WAT by the Karpathy Loop restart (slice 3 re-pin, v1.0.5, executing program.md \u00a71.4: re-pin at the Sunday weekly review)",
+ "pinned": "2026-12-08 WAT by the Decision 9 re-pin workflow (new scored day 2026-12-07 landed; evaluator v1.0.5, expected-value advance only \u2014 no scoring arithmetic, gate, bootstrap, or seed change)",
  "previous_baseline": {
-  "brier_market": 0.151155,
-  "brier_model": 0.157123,
-  "evaluator_version": "evaluator-v1.0.4-2026-12-04",
-  "held_out": "2026-12-02 + 2026-12-03 (cumulative from 2 Dec 2026), n=183 decisive (144 W / 39 L)",
-  "hit_rate": 0.786885,
-  "logloss_market": 0.478724,
-  "logloss_model": 0.490177,
-  "logloss_skill_vs_market": -0.011453,
-  "note": "Preserved here and as baseline.v1.0.4.json in the same directory. The old baseline is NOT overwritten in the pin history \u2014 evaluator_pin.v1.0.4.json records it, and the v1.0.5 pin records both."
+  "held_out_n_decisive": 1279,
+  "logloss_model": 0.523694,
+  "logloss_market": 0.523216,
+  "pinned": "2026-12-07 WAT by the Decision 9 re-pin workflow (new scored day 2026-12-06 landed; evaluator v1.0.5, expected-value advance only \u2014 no scoring arithmetic, gate, bootstrap, or seed change)"
  },
  "primary_gate_metric_log_loss": {
-  "market_raw_implied_1_over_odds": 0.459155,
-  "model": 0.456485,
-  "reproduced_from": "evaluator.py score_picks() over cumulative held-out p_raw vs fair=1/odds; 2 Dec portion alone reproduces the v1.0.3 baseline exactly (0.595985/0.598242, n=96), 3 Dec alone matches calibration_tracker.json (0.373423/0.346841, n=87), 4 Dec alone matches calibration_daily (0.470650/0.477046, n=199) and 5 Dec alone matches calibration_daily (0.439970/0.446028, n=544); the 2+3 Dec subset reproduces the v1.0.4 baseline exactly (0.490177/0.478724, n=183)",
-  "skill_vs_market": 0.00267
+  "model": 0.529465,
+  "market_raw_implied_1_over_odds": 0.526534,
+  "skill_vs_market": -0.002931,
+  "reproduced_from": "evaluator.py score_picks() over cumulative held-out p_raw vs fair=1/odds; recomputed at re-pin"
  },
  "retrospective_halves_sensitivity": {
   "brier_market": 0.143449,

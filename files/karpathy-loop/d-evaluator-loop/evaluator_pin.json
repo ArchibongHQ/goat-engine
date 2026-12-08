@@ -82,7 +82,7 @@
   "secondary_metric": "brier"
  },
  "golden_master": "E7 harness + frozen golden master (1 Dec corrected board, 124 verdicts, status KNOWN_FAILING) \u2014 pointer only, see plan \u00a78.6 golden_master table",
- "heldout_content_digest": "9b0f5d305ca493741edefe0caa66bfb8b7b84c74a2e1407e38b171fa11005d43",
+ "heldout_content_digest": "f7dd8e017b1cacfb97f73c58223020f55789955756c3d0c820a24418e980c47c",
  "heldout_content_digest_note": "SHA-256 over the decisive held-out rows' scoring-relevant fields (date, eventId, family, odds, p_raw, outcome), sorted \u2014 see evaluator.heldout_content_digest(). Computed 6 Dec 2026 from the live DB and from scored_picks_snapshot.json v1.2.0: IDENTICAL both ways. market_type is excluded (DB 'Goal Bounds' vs snapshot 'goal_bounds_1-5+' spell the same pick differently; scoring depends only on p_raw, fair=1/odds and outcome). Recomputed at every load_picks and warned on mismatch (warn-only); recorded in every experiment log entry from the review fix onward.",
  "landing_2026-12-03": {
   "baseline_reproduction": "LANDED evaluator vs LANDED DB, 3 Dec ~23:49 WAT: log-loss model 0.595985 / market 0.598242, n=96 decisive (68 W / 28 L), Brier model 0.199919 / market 0.196696, hit rate 0.708333 \u2014 EXACT match to the pinned baseline. Sensitivity (retrospective halves): n=122, log-loss 0.549988 / 0.553508.",
@@ -426,10 +426,82 @@
  },
  "test_suite": "Ran 2518 tests in 833.141s (single serialised run by Slice D, 3 Dec 2026, log full_suite_run1.log): FAILED (errors=1, skipped=3), exit 1. The 1 error is test_ne13_family_scores setUpModule (golden_check: instrumented analyse_batch4 changed verdict output \u2014 instrumentation not neutral). Pre-existing: Slice D touched no live file (verified by mtime scan) and never imported analyse_batch4.py; flagged for the coordinator/owner, not re-run (suite runs once only).",
  "expected_input": {
-  "n_picks": 1227,
-  "heldout_date": "2026-12-05",
-  "heldout_decisive": 926,
-  "updated": "2026-12-06T12:00:00+01:00",
-  "note": "Source of truth for what the evaluator input should look like (Decision 9, Peter approved 6 Dec 2026). Advances on every re-pin. Values: DB 1227 picks (1 Dec v1_raw 134 + 2 Dec main 125 + 3 Dec main 125 + 4 Dec main 228 + 5 Dec main 615); held-out decisive 926 (2+3+4+5 Dec)."
+  "n_picks": 1948,
+  "heldout_date": "2026-12-07",
+  "heldout_decisive": 1334,
+  "updated": "2026-12-08T06:56:22.732425+01:00",
+  "note": "Source of truth for what the evaluator's input should look like (Decision 9). Advances on every re-pin."
+ },
+ "repin_2026-12-07": {
+  "when": "2026-12-07T06:56:50.023589+01:00",
+  "source": "db:/home/hatch/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db[delivered-grades]",
+  "old_expected_input": {
+   "n_picks": 1227,
+   "heldout_date": "2026-12-05",
+   "heldout_decisive": 926,
+   "updated": "2026-12-06T12:00:00+01:00",
+   "note": "Source of truth for what the evaluator input should look like (Decision 9, Peter approved 6 Dec 2026). Advances on every re-pin. Values: DB 1227 picks (1 Dec v1_raw 134 + 2 Dec main 125 + 3 Dec main 125 + 4 Dec main 228 + 5 Dec main 615); held-out decisive 926 (2+3+4+5 Dec)."
+  },
+  "new_expected_input": {
+   "n_picks": 1839,
+   "heldout_date": "2026-12-06",
+   "heldout_decisive": 1279,
+   "updated": "2026-12-07T06:56:50.023589+01:00",
+   "note": "Source of truth for what the evaluator's input should look like (Decision 9). Advances on every re-pin."
+  },
+  "old_heldout_decisive": 926,
+  "new_heldout_decisive": 1279,
+  "new_baseline_logloss": {
+   "model": 0.523694,
+   "market": 0.523216
+  },
+  "new_baseline_brier": {
+   "model": 0.173082,
+   "market": 0.17185
+  },
+  "new_baseline_hit_rate": 0.748241,
+  "evaluator_version": "evaluator-v1.0.5-2026-12-06",
+  "version_note": "Evaluator version UNCHANGED (v1.0.5): expected-value advance only, not a code change.",
+  "backups": {
+   "evaluator_pin": "evaluator_pin.json.bak.2026-12-07T065650p023589p0100",
+   "baseline": "baseline.json.bak.2026-12-07T065650p023589p0100"
+  },
+  "what": "New scored day 2026-12-06 landed: n_picks 1227 -> 1839, heldout_date 2026-12-05 -> 2026-12-06, held-out decisive 926 -> 1279. Baseline recomputed; pin + baseline updated with backups."
+ },
+ "repin_2026-12-08": {
+  "when": "2026-12-08T06:56:22.732425+01:00",
+  "source": "db:/home/hatch/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db[delivered-grades]",
+  "old_expected_input": {
+   "n_picks": 1839,
+   "heldout_date": "2026-12-06",
+   "heldout_decisive": 1279,
+   "updated": "2026-12-07T06:56:50.023589+01:00",
+   "note": "Source of truth for what the evaluator's input should look like (Decision 9). Advances on every re-pin."
+  },
+  "new_expected_input": {
+   "n_picks": 1948,
+   "heldout_date": "2026-12-07",
+   "heldout_decisive": 1334,
+   "updated": "2026-12-08T06:56:22.732425+01:00",
+   "note": "Source of truth for what the evaluator's input should look like (Decision 9). Advances on every re-pin."
+  },
+  "old_heldout_decisive": 1279,
+  "new_heldout_decisive": 1334,
+  "new_baseline_logloss": {
+   "model": 0.529465,
+   "market": 0.526534
+  },
+  "new_baseline_brier": {
+   "model": 0.175692,
+   "market": 0.173424
+  },
+  "new_baseline_hit_rate": 0.74063,
+  "evaluator_version": "evaluator-v1.0.5-2026-12-06",
+  "version_note": "Evaluator version UNCHANGED (v1.0.5): expected-value advance only, not a code change.",
+  "backups": {
+   "evaluator_pin": "evaluator_pin.json.bak.2026-12-08T065622p732425p0100",
+   "baseline": "baseline.json.bak.2026-12-08T065622p732425p0100"
+  },
+  "what": "New scored day 2026-12-07 landed: n_picks 1839 -> 1948, heldout_date 2026-12-06 -> 2026-12-07, held-out decisive 1279 -> 1334. Baseline recomputed; pin + baseline updated with backups."
  }
 }
