@@ -338,11 +338,30 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             self.assertEqual(three["sr:match:90000001"]["bound_outcome"],
                              "Over 1.5")
             defen = {b["eventId"]: b for b in
-                     log["slips"]["defensible_10"]["booked_legs"]}
+                     log["slips"]["hundred_odds"]["booked_legs"]}
+            # F10 Opp-1 (option b): on this 3-fixture board hundred_odds
+            # takes all 3 legs (first in slip order keeps) and
+            # defensible_10 holds the same set, so it is a marked
+            # duplicate — the 1X2/Home booking assertions move to the
+            # keeper (hundred_odds); the duplicate books nothing.
             self.assertEqual(defen["sr:match:90000001"]["bound_market"],
                              "1X2")
             self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
                              "Home")
+            dup = log["slips"]["defensible_10"]
+            self.assertIsNone(dup.get("booked_legs"))
+            self.assertEqual(dup["requested"], 0)
+            self.assertEqual(dup["booked"], 0)
+            self.assertEqual(dup["error"], "no picks could be mapped")
+            built = booker.slip_builder.build_slips(
+                self._verdicts(), {"verdicts": self._verdicts()}, cfg,
+                regen_time=REGEN_TIME, events=self._events())
+            self.assertEqual(built["defensible_10"]["legs"], [])
+            self.assertEqual(built["defensible_10"]["duplicate_of"],
+                             "hundred_odds")
+            self.assertEqual(len(built["defensible_10"]["duplicate_legs"]),
+                             3)
+            self.assertEqual(len(built["hundred_odds"]["legs"]), 3)
         finally:
             shutil.rmtree(parent, ignore_errors=True)
 
