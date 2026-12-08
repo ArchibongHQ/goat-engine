@@ -785,12 +785,13 @@ def recorded_calibrated_edge(verdict, family):
     home win prob otherwise), so it is the wrong input here.
     DC: the EV edge with the band-discounted DC-outcome
     probability (raw_prob/100). The discount is rebuilt from its
-    components — band_gap(implied) + the thin-data -5 when the
-    verdict is thin — because the confidence basis is P(win) of
-    the favoured side, which the verdict does not record: the old
-    discount (raw_prob - confidence) counted the not-lose-to-win
-    basis change as a discount and overstated it by up to ~27pts
-    (a real DC line at -19.8 recomputed as -53.5). The weather
+    components — band_gap(implied) + the thin-data discount (0
+    since the weekly-review fix round dropped it, item 5, 6 Dec
+    2026) when the verdict is thin — because the confidence basis
+    is P(win) of the favoured side, which the verdict does not
+    record: the old discount (raw_prob - confidence) counted the
+    not-lose-to-win basis change as a discount and overstated it
+    by up to ~27pts (a real DC line at -19.8 recomputed as -53.5). The weather
     penalty (at most 3pts, batch 6 only) is not recorded on the
     verdict, so the DC discount can be up to 3pts light on a
     heavy-rain/high-wind fixture — documented, not hidden. The DC

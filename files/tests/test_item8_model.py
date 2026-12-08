@@ -453,10 +453,12 @@ class TestFitRho(unittest.TestCase):
 
 class TestCalibrationByBand(unittest.TestCase):
     def test_bands_match_plan_map(self):
-        # Plan SS15 interim discounts, in order.
+        # Plan SS15 interim discounts, in order. Weekly-review item 1
+        # (6 Dec 2026): 20-30% 18->23, 30-40% 15->20, 70-80% 12->7,
+        # 80%+ pinned 12 (was None).
         self.assertEqual(
             [d for (_, _, _, d) in mc.PLAN_BANDS],
-            [33, 23, 18, 15, 11, 11, 9, 12, None])
+            [33, 23, 23, 20, 11, 11, 9, 7, 12])
 
     def test_cell_arithmetic(self):
         rows = [{"model_prob": 0.55, "outcome": 1}] * 6 + \

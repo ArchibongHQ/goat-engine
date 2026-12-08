@@ -108,22 +108,28 @@ class TestRecordedCalibratedEdgeDC(unittest.TestCase):
     # Real DC best_line numbers (proof-3 board): DC 12 @1.25,
     # P(DC) 76.1%, margin-removed implied 74.0%, confidence 37.2
     # (= P(win) of the favoured side 49.2 - 12 band gap), true
-    # calibrated EV edge -19.8. Old code: -53.5.
+    # calibrated EV edge -13.6 under the recalibrated 70-80% band gap
+    # 7 (weekly-review item 1, 6 Dec 2026; was -19.8 at gap 12).
+    # Old code: -53.5.
     DC = {"confidence": 37.2, "raw_prob": 76.1, "odds": 1.25,
           "implied_prob": 74.0, "thin_data": False}
 
     def test_dc_recomputes_true_edge(self):
         self.assertAlmostEqual(
             gs.recorded_calibrated_edge(self.DC, "double_chance"),
-            -19.8, delta=0.5)
+            -13.6, delta=0.5)
 
-    def test_dc_thin_adds_five_to_discount(self):
+    def test_dc_thin_adds_nothing_to_discount(self):
         thin = dict(self.DC, thin_data=True)
-        # Discount 12 -> 17: p_cal 0.641 -> 0.591, fair 1.560 ->
-        # 1.692, EV -19.9 -> -26.1.
+        # Weekly-review item 5 (6 Dec 2026): the thin-data
+        # confidence discount is dropped (flag kept) — a thin
+        # verdict recomputes exactly like a non-thin one.
+        # Discount 7 either way (the 70-80% band gap): p_cal
+        # 0.691, fair 1.447, EV -13.6. Old pin was -26.1
+        # (discount 12 + 5 thin).
         self.assertAlmostEqual(
             gs.recorded_calibrated_edge(thin, "double_chance"),
-            -26.1, delta=0.5)
+            -13.6, delta=0.5)
 
     def test_second_half_dc_under_halves(self):
         # sr:match:72478746 2H-DC best_line: Draw or Away @1.57,
@@ -215,9 +221,12 @@ class TestValueGateRenameS4(unittest.TestCase):
     def test_score_from_raw_gate_still_works(self):
         # score_from_raw calls the gate positionally (goat_scoring
         # internal call site); the rename must not disturb it.
+        # Weekly-review item 1 (6 Dec 2026): the 70-80% band gap
+        # moved 12 -> 7, so the confidence here is 78.5 (was 73.5)
+        # and the calibrated edge -0.6 (was -5.6).
         out = gs.score_from_raw(85.5, 79.1, 40, 100)
         self.assertTrue(out["gate_passes"])
-        self.assertAlmostEqual(out["calibrated_edge"], -5.6, delta=0.2)
+        self.assertAlmostEqual(out["calibrated_edge"], -0.6, delta=0.2)
 
 
 class TestRawEdgeHeaderS1(unittest.TestCase):
