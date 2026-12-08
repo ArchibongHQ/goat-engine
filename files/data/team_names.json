@@ -1,0 +1,88 @@
+{
+ "canonical": {
+  "ajax": [
+   "ajax"
+  ],
+  "athletic club": [
+   "athletic bilbao"
+  ],
+  "besiktas": [
+   "besiktas"
+  ],
+  "borussia dortmund": [
+   "dortmund"
+  ],
+  "borussia monchengladbach": [
+   "gladbach",
+   "monchengladbach"
+  ],
+  "brighton and hove albion": [
+   "brighton"
+  ],
+  "celtic": [
+   "celtic"
+  ],
+  "fenerbahce": [
+   "fenerbahce"
+  ],
+  "feyenoord": [
+   "feyenoord"
+  ],
+  "galatasaray": [
+   "galatasaray"
+  ],
+  "inter": [
+   "inter milan",
+   "internazionale"
+  ],
+  "manchester city": [
+   "man city"
+  ],
+  "manchester united": [
+   "man united",
+   "man utd"
+  ],
+  "newcastle united": [
+   "newcastle"
+  ],
+  "nottingham forest": [
+   "nottingham",
+   "nottm forest"
+  ],
+  "paris saint germain": [
+   "paris sg",
+   "psg"
+  ],
+  "psv": [
+   "psv eindhoven"
+  ],
+  "rangers": [
+   "rangers"
+  ],
+  "real sociedad": [
+   "la real"
+  ],
+  "sl benfica": [
+   "benfica"
+  ],
+  "sporting cp": [
+   "sporting",
+   "sporting lisbon"
+  ],
+  "tottenham hotspur": [
+   "spurs",
+   "tottenham"
+  ],
+  "west ham united": [
+   "west ham"
+  ],
+  "wolverhampton wanderers": [
+   "wolverhampton",
+   "wolves"
+  ]
+ },
+ "generated": "2026-12-08",
+ "man_utd_resolution": "The 3 Dec false zero is RESOLVED: external spelling 'Man United' (991 rows) canonicalises to 'manchester united', as does SportyBet 'Man Utd' (46 fixtures). The join no longer returns a false zero. Verified 8 Dec 2026 against goat_history.db.",
+ "provenance": "F10 Phase 0 seed: inverted from history_lookup SLUG_ALIASES (entries only from observed mismatches, never guessed). The canonical name is the full official-style name the corpora use (e.g. 'manchester united'); every source variant is an alias. Human-edited source of truth going forward: add a mapping here, never by guessing in code. An unmapped name is NEVER silently matched to a similar name and NEVER silently dropped — the affected fixture records team_unmapped: true and its history is treated as not-available (dossier plan §1A).",
+ "version": 1
+}
