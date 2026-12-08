@@ -331,12 +331,22 @@ class TestTier4Quota(unittest.TestCase):
         vs += [make_verdict(300 + i, action="KEEP_LABELLED",
                             audit="SUPPORTED") for i in range(30)]
         out = slip_builder.build_slips(vs, None, self.cfg)
+        # F10 Opp-1 (option b): on a 12-leg pool hundred_odds takes
+        # all 12 (first-reach never reaches ~100) and thousand_odds,
+        # lottery_ticket and twenty_thousand_odds hold the same set,
+        # so the ticket is a marked duplicate of hundred_odds — the
+        # first in board order keeps. The ticket's shortfall and
+        # qualified count survive the dedup (only legs/combined_odds
+        # are emptied), and nothing pads anywhere.
         ticket = out["lottery_ticket"]
-        self.assertEqual(len(ticket["legs"]), 12)
+        self.assertEqual(ticket["legs"], [])
+        self.assertEqual(ticket["duplicate_of"], "hundred_odds")
+        self.assertEqual(len(ticket["duplicate_legs"]), 12)
         self.assertIsNotNone(ticket["shortfall"])
         self.assertIn("books short", ticket["shortfall"])
         self.assertIn("never pads", ticket["shortfall"])
         self.assertEqual(ticket["qualified"], 12)
+        self.assertEqual(len(out["hundred_odds"]["legs"]), 12)
 
     def test_tier4_takes_top_40_overall_not_goals_only(self):
         # 7 Dec 2026, issue #7 (Peter's slip-structure model): the
@@ -351,15 +361,22 @@ class TestTier4Quota(unittest.TestCase):
                            odds=1.30, raw_prob=70.0),   # 1X2, now in
               goals_leg(4)]                              # goals, 1.30/70
         out = slip_builder.build_slips(vs, None, self.cfg)
-        ticket = out["lottery_ticket"]
+        # F10 Opp-1 (option b): on a 4-leg pool hundred_odds takes
+        # all 4 and every later slip holding the same set is a marked
+        # duplicate — so the order assertion moves to the keeper
+        # (hundred_odds); the ticket carries the duplicate marking.
         # All combined 60.0: rank by raw_prob desc, then kickoff
         # (stable input order): 1, 3, 4 (raw 70), then 2 (raw 60).
-        self.assertEqual([v["eventId"] for v in ticket["legs"]],
+        kept = out["hundred_odds"]
+        self.assertEqual([v["eventId"] for v in kept["legs"]],
                          ["sr:match:90000001", "sr:match:90000003",
                           "sr:match:90000004", "sr:match:90000002"])
-        # The 1X2 leg is in the ticket now.
+        # The 1X2 leg is in the kept slip now.
         self.assertIn("sr:match:90000003",
-                      {v["eventId"] for v in ticket["legs"]})
+                      {v["eventId"] for v in kept["legs"]})
+        ticket = out["lottery_ticket"]
+        self.assertEqual(ticket["legs"], [])
+        self.assertEqual(ticket["duplicate_of"], "hundred_odds")
 
 
 class TestTier1(unittest.TestCase):
@@ -949,12 +966,21 @@ class TestTwentyThousandAccumulate(unittest.TestCase):
         vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
               for i in range(12)]
         out = slip_builder.build_slips(vs, None, self.cfg)
+        # F10 Opp-1 (option b): on a 12-leg pool hundred_odds takes
+        # all 12 and twenty_thousand_odds holds the same set, so the
+        # 20,000-odds slip is a marked duplicate of hundred_odds.
+        # Its shortfall survives the dedup; the honest total lives
+        # on the keeper.
         slip = out["twenty_thousand_odds"]
-        self.assertEqual(len(slip["legs"]), 12)
-        self.assertAlmostEqual(slip["combined_odds"], 1.30 ** 12, places=6)
+        self.assertEqual(slip["legs"], [])
+        self.assertEqual(slip["duplicate_of"], "hundred_odds")
+        self.assertEqual(len(slip["duplicate_legs"]), 12)
         self.assertIsNotNone(slip["shortfall"])
         self.assertIn("target not reached", slip["shortfall"])
         self.assertIn("books short", slip["shortfall"])
+        kept = out["hundred_odds"]
+        self.assertEqual(len(kept["legs"]), 12)
+        self.assertAlmostEqual(kept["combined_odds"], 1.30 ** 12, places=6)
 
     def test_accumulate_cap_40_when_target_never_reached(self):
         # 50 legs at 1.10: 1.10^40 = 45.3 < 20,000 — stops at the
@@ -962,12 +988,20 @@ class TestTwentyThousandAccumulate(unittest.TestCase):
         vs = [goals_leg(i, combined=90.0 - i, odds=1.10, raw_prob=70.0)
               for i in range(50)]
         out = slip_builder.build_slips(vs, None, self.cfg)
+        # F10 Opp-1 (option b): hundred_odds takes the same top 40
+        # (first-reach never reaches ~100), so twenty_thousand_odds
+        # is a marked duplicate of hundred_odds. Its shortfall
+        # survives the dedup; the cap lives on the keeper.
         slip = out["twenty_thousand_odds"]
-        self.assertEqual(len(slip["legs"]), 40)
-        self.assertLess(slip["combined_odds"], 20000)
+        self.assertEqual(slip["legs"], [])
+        self.assertEqual(slip["duplicate_of"], "hundred_odds")
+        self.assertEqual(len(slip["duplicate_legs"]), 40)
         self.assertIsNotNone(slip["shortfall"])
         self.assertIn("target not reached", slip["shortfall"])
         self.assertIn("cap 40", slip["shortfall"])
+        kept = out["hundred_odds"]
+        self.assertEqual(len(kept["legs"]), 40)
+        self.assertLess(kept["combined_odds"], 20000)
 
     def test_accumulate_takes_top_by_score_skips_ineligible(self):
         # An ineligible leg with the highest combined score and the
@@ -978,11 +1012,19 @@ class TestTwentyThousandAccumulate(unittest.TestCase):
         vs.append(goals_leg(99, combined=999.0, edge=999.0,
                             audit="NOT_SUPPORTED"))
         out = slip_builder.build_slips(vs, None, self.cfg)
+        # F10 Opp-1 (option b): hundred_odds takes the same 12 legs,
+        # so twenty_thousand_odds is a marked duplicate of it. The
+        # top-by-score take and the ineligible exclusion live on the
+        # keeper; the 20,000-odds slip keeps its shortfall.
         slip = out["twenty_thousand_odds"]
-        ids = {v["eventId"] for v in slip["legs"]}
+        self.assertEqual(slip["legs"], [])
+        self.assertEqual(slip["duplicate_of"], "hundred_odds")
+        self.assertEqual(len(slip["duplicate_legs"]), 12)
+        kept = out["hundred_odds"]
+        ids = {v["eventId"] for v in kept["legs"]}
         self.assertNotIn("sr:match:90000099", ids)
-        self.assertEqual(len(slip["legs"]), 12)
-        self.assertEqual([v["eventId"] for v in slip["legs"]],
+        self.assertEqual(len(kept["legs"]), 12)
+        self.assertEqual([v["eventId"] for v in kept["legs"]],
                          [f"sr:match:900000{i:02d}" for i in range(12)])
         self.assertIn("target not reached", slip["shortfall"])
 
