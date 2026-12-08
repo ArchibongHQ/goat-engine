@@ -8,7 +8,7 @@ Covers the three NE19 fixes against the STAGED copies in this directory:
      build_features reads. These tests pin the evidence so the block
      cannot be silently "fixed" by an unwrap-only patch.
   2. D12 STALE "APPROVED 22" LISTS (verify_board.py +
-     goat_verifier_rederive.py): the approved 10 slip names, the old 22
+     goat_verifier_rederive.py): the approved 11 slip names, the old 22
      retired, "approved 22" wording gone, D12 arithmetic untouched.
   3. V-N1 STALE SENIOR-SLIP NAMES (story_validator.py): the small
      high-conviction slip is Tier 1 "3 odds".
@@ -52,14 +52,15 @@ vb = _load_staged("verify_board")
 sv = _load_staged("story_validator")
 import goat_verifier_rederive as rd  # staged copy wins via sys.path order
 
-APPROVED_10_DISPLAY = (
+APPROVED_11_DISPLAY = (
     "3 odds", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",
     "Defensible 10", "Match result 10", "Halves 10", "Corners 10",
-    "Overnight",
+    "xG 10", "Overnight",
 )
-APPROVED_10_NORM = (
+APPROVED_11_NORM = (
     "3odds", "100odds", "1000odds", "lotteryticket", "20000odds",
-    "defensible10", "matchresult10", "halves10", "corners10", "overnight",
+    "defensible10", "matchresult10", "halves10", "corners10", "xg10",
+    "overnight",
 )
 RETIRED_22_DISPLAY = (
     "Strongest 5", "Top 3 treble", "3 odds slip", "Top 10 singles",
@@ -69,7 +70,7 @@ RETIRED_22_DISPLAY = (
     "Night", "Overnight", "High-odds acca",
 )
 # The 20 old names that are retired outright ("Defensible 10" and
-# "Overnight" carry over into the approved 10).
+# "Overnight" carry over into the approved 11).
 RETIRED_20_NORM = (
     "strongest5", "top3treble", "3oddsslip", "top10singles",
     "bestvalue5", "valueaccamax10", "topbest20",
@@ -157,9 +158,9 @@ class TestFix1BlockedByRowShape(unittest.TestCase):
 
 
 class TestFix2VerifyBoardD12(unittest.TestCase):
-    def test_approved_list_is_exactly_the_ten(self):
+    def test_approved_list_is_exactly_the_eleven(self):
         self.assertEqual(tuple(vb.APPROVED_SLIP_CATEGORIES),
-                         APPROVED_10_NORM)
+                         APPROVED_11_NORM)
 
     def test_retired_list_holds_the_old_22_minus_carryovers(self):
         for name in RETIRED_20_NORM:
@@ -179,14 +180,14 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
         # Slip presence is data-dependent (a slip with 0 legs is omitted):
         # dry-run 1 had 7 slips, dry-run 2 has 9 ('3 odds' + 'Halves 10'
         # gained legs). Pin the set, not the count: every slip name must
-        # be one of the approved 10, and the board must not be empty.
+        # be one of the approved 11, and the board must not be empty.
         self.assertGreater(len(names), 0)
-        self.assertLessEqual(len(names), 10)
+        self.assertLessEqual(len(names), 11)
         for name in names:
-            self.assertIn(name, APPROVED_10_DISPLAY)
+            self.assertIn(name, APPROVED_11_DISPLAY)
         rep = vb.check_slip_arithmetic(slips_raw, names, by_id)
         self.assertEqual(
-            [f for f in rep["findings"] if "approved 10" in f], [])
+            [f for f in rep["findings"] if "approved 11" in f], [])
         for name in names:
             self.assertTrue(rep["categories"][name]["category_ok"], name)
 
@@ -199,7 +200,7 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
                 {"slips": [{"name": name, "legs": []}]}, [name], by_id)
             self.assertTrue(
                 any("retired slip category" in f
-                    or "approved 10" in f for f in rep["findings"]),
+                    or "approved 11" in f for f in rep["findings"]),
                 name)
             self.assertFalse(rep["categories"][name]["category_ok"], name)
 
@@ -223,9 +224,9 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
 
 
 class TestFix2RederiveD12(unittest.TestCase):
-    def test_approved_set_is_exactly_the_ten_display_names(self):
+    def test_approved_set_is_exactly_the_eleven_display_names(self):
         self.assertEqual(rd.APPROVED_CATEGORIES,
-                         set(APPROVED_10_DISPLAY))
+                         set(APPROVED_11_DISPLAY))
 
     def test_no_approved_22_wording_left(self):
         with open(os.path.join(MODULES, "goat_verifier_rederive.py")) as fh:
@@ -234,7 +235,7 @@ class TestFix2RederiveD12(unittest.TestCase):
 
     def test_each_approved_name_passes_the_name_check(self):
         _slips, by_id = _regen_slips_and_verdicts()
-        for name in APPROVED_10_DISPLAY:
+        for name in APPROVED_11_DISPLAY:
             findings = rd.check_slip_arithmetic(name, [], by_id)
             self.assertEqual(
                 [f for f in findings if "approved" in f], [], name)
@@ -251,7 +252,7 @@ class TestFix2RederiveD12(unittest.TestCase):
     def test_retired_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         findings = rd.check_slip_arithmetic("Strongest 5", [], by_id)
-        self.assertTrue(any("not in the approved 10" in f
+        self.assertTrue(any("not in the approved 11" in f
                             for f in findings))
 
     def test_d12_arithmetic_untouched(self):
