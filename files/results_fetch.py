@@ -438,22 +438,55 @@ def _same_team(a, b):
     return bool(ia and ib and (ia <= ib or ib <= ia))
 
 
+#: League tier/kind qualifiers: if one side has one and the other does not,
+#: the competitions differ -- even when the remaining tokens nest
+#: ("Bundesliga" vs "Bundesliga 2", "Premier League" vs "Premier League
+#: Cup", "Serie A" vs "Serie A Women" / "Serie B"). Country qualifiers
+#: ("Jamaica", "Spain") are NOT in this set: those are why subset
+#: matching exists at all.
+_LEAGUE_TIER_TOKENS = frozenset({
+    "2", "3", "ii", "iii", "iv", "a", "b", "c", "d",
+    "women", "ladies", "fem", "youth",
+    "u17", "u18", "u19", "u20", "u21", "u23",
+    "res", "reserves", "cup",
+    "north", "south", "east", "west",
+    "northern", "southern", "eastern", "western", "central",
+})
+
+
+def _league_tokens(s):
+    """League-name tokens: NFKD/ascii/lower like _name_tokens, plus a
+    camelCase split so a concatenated name ("LaLiga") tokenises as the
+    words it is ("la", "liga") and matches "Spain La Liga"."""
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode()
+    tokens = []
+    for word in re.findall(r"[A-Za-z0-9]+", s):
+        # Split camelCase humps: LaLiga -> La, Liga; UEFA stays one token.
+        tokens.extend(re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+", word))
+    return [t.lower() for t in tokens]
+
+
 def _same_league(a, b):
     """Same competition: normalized identity tokens contain each other.
 
     BetExplorer tournament names and SportyBet league names differ in
     prefixes/suffixes ("Jamaica Premier League" vs "Premier League"), so
     exact equality is too strict; token-subset matching is the
-    discriminator. Unlike _same_team, kind markers are NOT dropped here:
-    "UEFA Youth League" and "UEFA Champions League" share {uefa, league}
-    but differ on {youth} vs {champions}, and must never match -- on
-    8 Dec 2026 the same pairing played in both on one day and the
-    teams+date-only matcher took the wrong row. Single-letter tokens are
-    kept, so "Serie A" never matches "Serie B".
+    discriminator. Tier/kind qualifiers must AGREE on both sides (see
+    _LEAGUE_TIER_TOKENS): "UEFA Youth League" and "UEFA Champions
+    League" share {uefa, league} but differ on {youth} vs {champions},
+    and must never match -- on 8 Dec 2026 the same pairing played in
+    both on one day and the teams+date-only matcher took the wrong row.
+    Single-letter tokens are kept, so "Serie A" never matches "Serie B".
     """
-    ta = {t for t in _name_tokens(a) if t not in _NAME_STOP}
-    tb = {t for t in _name_tokens(b) if t not in _NAME_STOP}
-    return bool(ta and tb and (ta <= tb or tb <= ta))
+    ta = {t for t in _league_tokens(a) if t not in _NAME_STOP}
+    tb = {t for t in _league_tokens(b) if t not in _NAME_STOP}
+    if not (ta and tb):
+        return False
+    if ({t for t in ta if t in _LEAGUE_TIER_TOKENS}
+            != {t for t in tb if t in _LEAGUE_TIER_TOKENS}):
+        return False
+    return ta <= tb or tb <= ta
 
 
 def _day_gap(a, b):
