@@ -29,6 +29,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import clv as clv_mod
@@ -376,14 +377,29 @@ class TestHelperModePlumbing(unittest.TestCase):
     """
 
     def test_production_sharp_config_is_helper_mode(self):
-        cfg = sharp.production_sharp_config()
-        self.assertEqual(cfg["provider"], "oddspapi")
-        self.assertTrue(cfg["pinnacle_confirmed"])
-        self.assertEqual(cfg["key_source"], "oddspapi_helper")
-        self.assertNotIn("api_key", cfg)
+        # Exercise both branches portably instead of skipping when the
+        # helper is absent: the helper CLI lives outside the repo and
+        # is absent on the GitHub runner, so point the module at a temp
+        # file (helper present) and a missing path (helper absent).
+        with tempfile.TemporaryDirectory() as td:
+            present = os.path.join(td, "oddspapi.py")
+            open(present, "w").close()
+            with mock.patch.object(sharp, "ODDSPAPI_HELPER", present):
+                cfg = sharp.production_sharp_config()
+            self.assertEqual(cfg["provider"], "oddspapi")
+            self.assertTrue(cfg["pinnacle_confirmed"])
+            self.assertEqual(cfg["key_source"], "oddspapi_helper")
+            self.assertNotIn("api_key", cfg)
+            with mock.patch.object(sharp, "ODDSPAPI_HELPER",
+                                   os.path.join(td, "missing.py")):
+                self.assertEqual(sharp.production_sharp_config(), {})
 
     def test_helper_mode_live_fetch_carries_no_key(self):
-        cfg = sharp.production_sharp_config()
+        # Use the module's helper-mode config literal, not the live
+        # production_sharp_config(): the helper CLI lives outside the
+        # repo and is absent on the GitHub runner, but the behaviour
+        # under test (key-free URLs) is identical either way.
+        cfg = dict(sharp.HELPER_MODE_CONFIG)
         seen = []
 
         def stub_fetch(url):
@@ -404,7 +420,7 @@ class TestHelperModePlumbing(unittest.TestCase):
             self.assertNotIn("apikey", url.lower())
 
     def test_helper_mode_history_carries_no_key(self):
-        cfg = sharp.production_sharp_config()
+        cfg = dict(sharp.HELPER_MODE_CONFIG)
         seen = []
 
         def stub_stream(url):
@@ -422,7 +438,7 @@ class TestHelperModePlumbing(unittest.TestCase):
         # fetch=None / open_stream=None in helper mode must default to the
         # helper fetchers, not raise the old RuntimeError. Monkeypatch the
         # helper fetchers so no network or real helper is touched.
-        cfg = sharp.production_sharp_config()
+        cfg = dict(sharp.HELPER_MODE_CONFIG)
         real_fetch = sharp.fetch_via_helper
         real_stream = sharp.open_stream_via_helper
         try:

@@ -19,6 +19,20 @@ import sys
 import tempfile
 import unittest
 
+
+def _usable_tmpdir():
+    """TMPDIR for this module's TemporaryDirectory calls.
+
+    test_ne13_family_scores sets TMPDIR at import time to its own VM-only
+    scratch tmp dir; these tests only need *some* writable tmp dir, so use
+    TMPDIR when it exists and fall back to /tmp otherwise. That keeps the
+    tests portable instead of skipping them on machines without the
+    ne13 scratch dir.
+    """
+    tmpdir = os.environ.get("TMPDIR", "/tmp")
+    return tmpdir if os.path.isdir(tmpdir) else "/tmp"
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
 sys.path.insert(0, STAGE)  # INTEGRATION: goat_merge.py is at the tree root
@@ -331,7 +345,7 @@ class TestFix8Phantoms(unittest.TestCase):
                               _verdict(eventId="sr:match:111111114714242",
                                        home="Magesi", away="Hope")]}
         with tempfile.TemporaryDirectory(
-                dir=os.environ.get("TMPDIR", "/tmp")) as td:
+                dir=_usable_tmpdir()) as td:
             path = os.path.join(td, "board.json")
             _write(board, path)
             proc = subprocess.run(
@@ -345,7 +359,7 @@ class TestFix8Phantoms(unittest.TestCase):
     def test_validate_board_passes_clean_board(self):
         board = {"verdicts": [_verdict()]}
         with tempfile.TemporaryDirectory(
-                dir=os.environ.get("TMPDIR", "/tmp")) as td:
+                dir=_usable_tmpdir()) as td:
             path = os.path.join(td, "board.json")
             _write(board, path)
             proc = subprocess.run(
@@ -612,11 +626,11 @@ class TestMergeMainWiring(unittest.TestCase):
 
     def test_merge_main_normalises_and_exits_zero(self):
         with tempfile.TemporaryDirectory(
-                dir=os.environ.get("TMPDIR", "/tmp")) as td:
+                dir=_usable_tmpdir()) as td:
             v = _verdict(implied_prob=50.0, value_edge=5.0, raw_edge=5.0)
             self._mini_run(td, [v], [])
             env = dict(os.environ, GOAT_RUN_DIR=td,
-                       TMPDIR=os.environ.get("TMPDIR", "/tmp"))
+                       TMPDIR=_usable_tmpdir())
             proc = subprocess.run(
                 [sys.executable, os.path.join(STAGE, "merge_main.py")],
                 capture_output=True, text=True, env=env, cwd=td)
@@ -629,11 +643,11 @@ class TestMergeMainWiring(unittest.TestCase):
 
     def test_merge_main_fails_on_phantom(self):
         with tempfile.TemporaryDirectory(
-                dir=os.environ.get("TMPDIR", "/tmp")) as td:
+                dir=_usable_tmpdir()) as td:
             v = _verdict(eventId="sr:match:111111114752459")
             self._mini_run(td, [v], [])
             env = dict(os.environ, GOAT_RUN_DIR=td,
-                       TMPDIR=os.environ.get("TMPDIR", "/tmp"))
+                       TMPDIR=_usable_tmpdir())
             proc = subprocess.run(
                 [sys.executable, os.path.join(STAGE, "merge_main.py")],
                 capture_output=True, text=True, env=env, cwd=td)

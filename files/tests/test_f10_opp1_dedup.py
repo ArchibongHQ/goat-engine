@@ -38,6 +38,7 @@ import math
 import os
 import sys
 import unittest
+from ci_skip import requires_fixture
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNS = "/home/hatch/workspace/daily-runs"
@@ -93,9 +94,16 @@ def load_day(day):
     box): three_odds builds empty with events=None, the builder's
     documented degraded behaviour.
     """
-    with open(os.path.join(RUNS, day, "verdicts.json"),
-              encoding="utf-8") as f:
-        verdicts = json.load(f)["verdicts"]
+    # The 7 Dec verdicts file now exists only gzipped (like the 4 Dec
+    # file): read the .gz when the plain file is absent.
+    plain = os.path.join(RUNS, day, "verdicts.json")
+    if os.path.exists(plain):
+        with open(plain, encoding="utf-8") as f:
+            verdicts = json.load(f)["verdicts"]
+    else:
+        with gzip.open(os.path.join(RUNS, day, "verdicts.json.gz"),
+                       "rt", encoding="utf-8") as f:
+            verdicts = json.load(f)["verdicts"]
     cfg = slip_builder.load_config(CFG_PATH)
     with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
         league_table = json.load(f)
@@ -234,6 +242,7 @@ class TestReplay(unittest.TestCase):
     def tearDown(self):
         unpin_booker_context(slip_builder, self._saved_pin)
 
+    @requires_fixture("runs_2026_12_02")
     def test_recorded_boards_ground_truth(self):
         # The defect, straight from the recorded slips.json files:
         # 2 Dec and 5 Dec hold identical 20k / Defensible sets
@@ -250,6 +259,7 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(len(rec4_def), 10)
         self.assertNotEqual(rec4_20k, rec4_def)
 
+    @requires_fixture("runs_2026_12_02")
     def test_2dec_triple_dedups_and_others_untouched(self):
         # Under the CURRENT rules the 2 Dec defect is a TRIPLE, not
         # the staged pairs (the 5 Dec rules are gone): thousand_odds,
@@ -302,6 +312,7 @@ class TestReplay(unittest.TestCase):
                       by_name["20,000 odds"]["note"])
         self.assertEqual(len(by_name["1000 odds"]["legs"]), 15)
 
+    @requires_fixture("runs_2026_12_07")
     def test_7dec_pair_dedups(self):
         # Under the current rules the 7 Dec defect is a different
         # pair: hundred_odds == defensible_10 (10 legs). Board order
@@ -331,6 +342,7 @@ class TestReplay(unittest.TestCase):
             self.assertEqual(len(built[name]["legs"]), want, name)
             self.assertNotIn("duplicate_of", built[name], name)
 
+    @requires_fixture("runs_2026_12_04")
     def test_4dec_recorded_sets_differ_and_dedup_is_inert(self):
         # The recorded 4 Dec board differs (20k 11 legs, Def 10
         # legs, Def a strict subset — one leg only in 20k). Rebuild

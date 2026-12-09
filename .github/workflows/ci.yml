@@ -1,0 +1,40 @@
+# G.O.A.T. — continuous integration.
+#
+# Runs the same regression suite the team runs locally
+# (python3 files/tests/run_tests.py) on every push and pull request
+# to main. No deploy step: GitHub holds code only, never a deployment.
+# The golden-master fixture (176 MB, Git LFS) IS fetched here
+# (checkout lfs: true): the object was uploaded to the LFS server on
+# 9 Dec 2026, so checkout restores the real file and the two
+# golden-master tests run. The rest of the suite must be green.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Cancel a queued/running CI run when a newer push lands on the same
+# ref: rapid pushes otherwise queue redundant runs, each fetching the
+# 176 MB LFS golden-master fixture.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run regression suite
+        run: python3 files/tests/run_tests.py

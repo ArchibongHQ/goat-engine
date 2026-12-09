@@ -242,6 +242,16 @@ def open_stream_via_helper(url, helper=ODDSPAPI_HELPER):
     return tmp
 
 
+# The helper-mode config for the OddsPapi sharp tier: provider oddspapi,
+# Pinnacle confirmed, key resolved by the vaulted helper at call time
+# (no key value anywhere). production_sharp_config() returns this when
+# the helper CLI exists; callers that inject transport doubles (unit
+# tests) use it directly, since the doubles ARE the transport and the
+# config only selects provider/mode.
+HELPER_MODE_CONFIG = {"provider": "oddspapi", "pinnacle_confirmed": True,
+                      "key_source": "oddspapi_helper"}
+
+
 def production_sharp_config():
     """The live-run config for the OddsPapi sharp tier: provider oddspapi,
     Pinnacle confirmed, key resolved by the vaulted helper at call time
@@ -249,8 +259,7 @@ def production_sharp_config():
     process. Returns {} if the helper script is missing (tier inert)."""
     if not os.path.exists(ODDSPAPI_HELPER):
         return {}
-    return {"provider": "oddspapi", "pinnacle_confirmed": True,
-            "key_source": "oddspapi_helper"}
+    return dict(HELPER_MODE_CONFIG)
 
 
 def load_sharp_config(config=None):

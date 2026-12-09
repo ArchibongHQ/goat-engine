@@ -16,6 +16,7 @@ import os
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -623,6 +624,7 @@ class TestEvidenceBlock(unittest.TestCase):
         self.assertIn("Slip all_early: rank 1 of 6 legs, combined odds "
                       "4.31.", evidence["text"])
 
+    @requires_fixture("runs_2026_12_02")
     def test_real_enrichment_shape_rendered(self):
         # The real enrichment record (not the synthetic shape): the
         # last-5 corner rates must be rendered, not six false
@@ -684,6 +686,7 @@ class TestFullPass(unittest.TestCase):
         else:
             os.environ["GOAT_READER_ENABLED"] = old
 
+    @requires_fixture("runs_2026_12_02")
     def test_real_early_board_grounded(self):
         # Integration test: the real 2 Dec early board (6 legs) with
         # the grounded FakeModel. The reader must read all 6 legs,
@@ -723,6 +726,7 @@ class TestFullPass(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(fh.read()).hexdigest(),
                                  digest, "reader modified %s" % path)
 
+    @requires_fixture("runs_2026_12_02")
     def test_veto_rate_flag_end_to_end(self):
         # 2 of 6 legs vetoed (33%) through run_reader with an
         # injected per-leg model: the flag must be set, and the
@@ -761,6 +765,7 @@ class TestFullPass(unittest.TestCase):
                    if leg["decision"] == "VETO"),
             sorted(veto_ids))
 
+    @requires_fixture("runs_2026_12_02")
     def test_scope_subset_and_unknown(self):
         # A whitespace-padded scope name still matches; an unknown
         # name is recorded and warned, not silently dropped.
@@ -784,6 +789,7 @@ class TestFullPass(unittest.TestCase):
         self.assertEqual(result["legs_read"], 3)
         self.assertEqual(result["scope_unknown"], ["no_such_slip"])
 
+    @requires_fixture("runs_2026_12_02")
     def test_empty_board(self):
         verdicts_path = os.path.join(self.tmp, "verdicts_empty.json")
         with open(verdicts_path, "w", encoding="utf-8") as fh:
@@ -807,6 +813,7 @@ class TestFullPass(unittest.TestCase):
         self.assertEqual(result["legs_read"], 0)
         self.assertEqual(len(result["skipped"]), 6)
 
+    @requires_fixture("runs_2026_12_02")
     def test_dedup_across_slips(self):
         # Every early leg is in all_early; three are also in
         # strongest_early. record["slip"] is the alphabetically
@@ -845,6 +852,7 @@ class TestFullPass(unittest.TestCase):
         self.assertIn("Slip all_early:", evidence["text"])
         self.assertIn("Slip strongest_early:", evidence["text"])
 
+    @requires_fixture("runs_2026_12_02")
     def test_echo_cli_via_run_reader(self):
         # --fake-model echo:<json> works through the CLI (it used to
         # crash with a ValueError). Scope to one leg: the echo reply
@@ -899,6 +907,7 @@ class TestFullPass(unittest.TestCase):
             self._restore_enabled(old_enabled)
         self.assertEqual(rc, 2)
 
+    @requires_fixture("runs_2026_12_02")
     def test_leg_verdict_mismatch_recorded(self):
         # A slip leg whose odds differ from its verdict is not
         # judged: it is recorded evidence_mismatch and kept.
@@ -980,6 +989,7 @@ class TestFullPass(unittest.TestCase):
         self.assertEqual(result["status"], "reader_disabled")
         self.assertEqual(result["legs_read"], 0)
 
+    @requires_fixture("runs_2026_12_02")
     def test_no_key_skips_without_fake_fallback(self):
         old_key = os.environ.pop("GOAT_LLM_API_KEY", None)
         old_enabled = os.environ.get("GOAT_READER_ENABLED")
@@ -1009,6 +1019,7 @@ class TestFullPass(unittest.TestCase):
         self.assertEqual(result["skip_reason"], "no_key")
         self.assertEqual(result["legs_read"], 0)
 
+    @requires_fixture("runs_2026_12_02")
     def test_key_without_adapter_skips(self):
         # A key with no live provider wired is a skipped pass, not a
         # "complete" board of per-leg model errors.
@@ -1093,6 +1104,7 @@ class TestFullPass(unittest.TestCase):
             self._restore_enabled(old_enabled)
         self.assertEqual(rc, 2)
 
+    @requires_fixture("runs_2026_12_02")
     def test_out_collides_with_input_exit_2(self):
         verdicts_path, slips_path, enrich_path, _ = self._early_paths()
         with open(verdicts_path, "rb") as fh:
@@ -1112,6 +1124,7 @@ class TestFullPass(unittest.TestCase):
         with open(verdicts_path, "rb") as fh:
             self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), before)
 
+    @requires_fixture("runs_2026_12_02")
     def test_attach_sidecar(self):
         verdicts_path = os.path.join(EARLY_DIR, "early_verdicts.json")
         with open(verdicts_path, "r", encoding="utf-8") as fh:
@@ -1153,6 +1166,7 @@ class TestFullPass(unittest.TestCase):
         with open(verdicts_path, "rb") as fh:
             self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), before)
 
+    @requires_fixture("runs_2026_12_02")
     def test_attach_rejects_string_haircut(self):
         verdicts_path = os.path.join(EARLY_DIR, "early_verdicts.json")
         with open(verdicts_path, "r", encoding="utf-8") as fh:
@@ -1167,6 +1181,7 @@ class TestFullPass(unittest.TestCase):
             attach_annotations(verdicts_path, reader_path,
                                os.path.join(self.tmp, "ann.json"))
 
+    @requires_fixture("runs_2026_12_02")
     def test_attach_unknown_event_id_warned(self):
         verdicts_path = os.path.join(EARLY_DIR, "early_verdicts.json")
         reader_path = os.path.join(self.tmp, "reader_unknown.json")
@@ -1182,6 +1197,7 @@ class TestFullPass(unittest.TestCase):
         self.assertEqual(len(sidecar["warnings"]), 1)
         self.assertIn("sr:match:99999999", sidecar["warnings"][0])
 
+    @requires_fixture("runs_2026_12_02")
     def test_attach_duplicate_event_id_rejected(self):
         verdicts_path = os.path.join(EARLY_DIR, "early_verdicts.json")
         with open(verdicts_path, "r", encoding="utf-8") as fh:
@@ -1199,6 +1215,7 @@ class TestFullPass(unittest.TestCase):
             attach_annotations(verdicts_path, reader_path,
                                os.path.join(self.tmp, "ann_dup.json"))
 
+    @requires_fixture("runs_2026_12_02")
     def test_attach_non_list_legs_rejected(self):
         verdicts_path = os.path.join(EARLY_DIR, "early_verdicts.json")
         reader_path = os.path.join(self.tmp, "reader_nolist.json")
@@ -1208,6 +1225,7 @@ class TestFullPass(unittest.TestCase):
             attach_annotations(verdicts_path, reader_path,
                                os.path.join(self.tmp, "ann_nolist.json"))
 
+    @requires_fixture("runs_2026_12_02")
     def test_veto_is_label_never_drop(self):
         # A vetoed leg stays in the verdicts and in every slip; the
         # sidecar carries the label and nothing else changes.

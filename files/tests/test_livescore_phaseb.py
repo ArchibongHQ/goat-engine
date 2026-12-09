@@ -318,10 +318,14 @@ class StepTests(unittest.TestCase):
                 "away": {"startinglineup": {"formation": None, "players": []},
                          "substitutes": []}}}]}
             dl = _daylist_doc([_daylist_match(GOLDEN, 2, 1796565600)])
+            # Pin "now" to the run date (2026-12-05 03:00 UTC): the
+            # not_yet_published call is relative to the wall clock,
+            # so without the pin this test goes red once the 6 Dec
+            # kickoff passes.
             packet, _gate, _path = run_morning(
                 "2026-12-05", tmp, fx,
                 fetcher=self._fake({"match_squads": empty}),
-                daylist_fetcher=lambda _d: dl)
+                daylist_fetcher=lambda _d: dl, now_uts=1796439600)
             sq = packet["livescore"]["sr:match:72221462"]["squads"]
             self.assertEqual(sq["coverage"], "not_yet_published")
 

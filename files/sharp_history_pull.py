@@ -176,17 +176,35 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
     produced no close (reasons: unmatched / transport / no_history /
     no_pre_kickoff_point / shape — see the F5a landing record §0.6).
     """
-    config = sharp.production_sharp_config()
-    if not config:
-        return {}, {"discovery": "failed",
-                    "reason": "sharp tier inert (helper missing)",
-                    "scoped": len(scope), "discovered": 0, "matched": 0,
-                    "pulled": 0, "unmatched": 0, "no_close": 0,
-                    "with_close": 0, "pct_1x2_with_close": None,
-                    "failures": []}
     fetch = fetch or sharp.fetch_via_helper
     open_stream = open_stream or sharp.open_stream_via_helper
     sleep = sleep if sleep is not None else time.sleep
+    # The tier gate applies only to the production path: when the caller
+    # supplies explicit fetch/open_stream doubles, no live call and no
+    # credential is involved, so the helper-presence gate must not
+    # short-circuit the pull -- and the config the history fetch needs
+    # is the helper-mode literal (the doubles ARE the transport; the
+    # config only selects provider/mode). (CI: the vaulted helper CLI
+    # lives outside the repo at ODDSPAPI_HELPER and is absent on the
+    # runner; the unit tests inject fakes and must stay portable.
+    # Production callers pass no doubles, so the gate still applies to
+    # every live pull.)
+    # NOTE: the identity check below is load-bearing. A wrapper around
+    # the real helper (e.g. a logging/retry decorator) is not identical
+    # to fetch_via_helper, so it skips the gate -- production wrappers
+    # must go through fetch_via_helper by identity, or the gate must be
+    # re-checked. No production caller wraps the transports today.
+    if fetch is sharp.fetch_via_helper or open_stream is sharp.open_stream_via_helper:
+        config = sharp.production_sharp_config()
+        if not config:
+            return {}, {"discovery": "failed",
+                        "reason": "sharp tier inert (helper missing)",
+                        "scoped": len(scope), "discovered": 0, "matched": 0,
+                        "pulled": 0, "unmatched": 0, "no_close": 0,
+                        "with_close": 0, "pct_1x2_with_close": None,
+                        "failures": []}
+    else:
+        config = dict(sharp.HELPER_MODE_CONFIG)
     stats = {"discovery": "ok", "reason": "", "scoped": len(scope),
              "discovered": 0, "matched": 0, "pulled": 0, "unmatched": 0,
              "no_close": 0, "with_close": 0, "pct_1x2_with_close": None,

@@ -16,6 +16,7 @@ import json
 import os
 import sys
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # staging dir: patched modules
@@ -299,6 +300,7 @@ class AuditV4EdgeCase(unittest.TestCase):
         self.assertNotIn("SCORE_EDGE_MISMATCH", flags)
 
 
+@requires_fixture("runs_2026_12_02", "backups_goat_run_2026_12_02")
 class AuditBoardCase(unittest.TestCase):
     """The patched audit on the real boards (read-only)."""
 

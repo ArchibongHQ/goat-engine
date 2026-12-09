@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)
@@ -56,6 +57,7 @@ class TestBuildBatch5CandWrapper(unittest.TestCase):
         "print('CANDS=3')\n"
     )
 
+    @requires_fixture("runs_2026_12_02")
     def test_build_cands_runs_without_unbound_local_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             driver = os.path.join(tmp, "run_build_cands.py")
@@ -131,6 +133,7 @@ assert p is not None and p['lv_pct'] == 55 and tier == 1, (p, tier)
 print('PICK_C=sub65')
 """
 
+    @requires_fixture("runs_2026_12_02")
     def test_1_05_and_2_95_and_sub65_all_selectable(self):
         with tempfile.TemporaryDirectory() as tmp:
             driver = os.path.join(tmp, "run_pick_ne31.py")

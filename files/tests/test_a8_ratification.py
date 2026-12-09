@@ -24,6 +24,7 @@ import os
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVE = os.path.dirname(HERE)
@@ -260,6 +261,7 @@ class TestMutationCalibrationGateCanGoRed(unittest.TestCase):
         ok, _ = mc.calibration_factor_accepted(0.9, 0.24, 0.24)
         self.assertFalse(ok)
 
+    @requires_fixture("live_files")
     def test_mutant_without_brier_condition_accepts_same_brier(self):
         mutant = load_mutant([
             ('''    if brier_after >= brier_before:
@@ -284,6 +286,7 @@ class TestMutationUnderNeverSurfaces(unittest.TestCase):
     bare selectable key must be CAUGHT by the source scan and the
     output-shape assertions."""
 
+    @requires_fixture("live_files")
     def test_live_source_has_no_bare_under_key(self):
         with open(LIVE_MODEL_CORE) as f:
             src = f.read()
@@ -304,6 +307,7 @@ class TestMutationUnderNeverSurfaces(unittest.TestCase):
             self.assertNotIn("selection", key)
             self.assertNotIn("select", key)
 
+    @requires_fixture("live_files")
     def test_mutant_with_bare_under_key_is_caught(self):
         mutant = load_mutant([
             ('"p_under_2_5_internal": 1.0 - p_over_2_5,',
@@ -344,6 +348,7 @@ class TestMutationNoFlipGateCanGoRed(unittest.TestCase):
         self.assertEqual(out["verdict"], "insufficient-data")
         self.assertFalse(out["ship"])
 
+    @requires_fixture("live_files")
     def test_mutant_with_minn_10_ships_on_263_rows(self):
         mutant = load_mutant([
             ("MIN_N_GATE = 300", "MIN_N_GATE = 10"),
@@ -358,6 +363,7 @@ class TestMutationBlendCanGoRed(unittest.TestCase):
     """The HFPTS blend tests must discriminate: a mutant that swaps the
     market and stats weights must fail the hand-computed values."""
 
+    @requires_fixture("live_files")
     def test_mutant_swapped_weights_fails_hand_computed(self):
         # The blend lives only in the PATCHED source, so the mutant is
         # built from the staged copy, not the live file.
@@ -380,6 +386,7 @@ class TestMutationSkellamCanGoRed(unittest.TestCase):
     """The Skellam cross-check must discriminate: a mutant with a broken
     Bessel series must fail the grid comparison."""
 
+    @requires_fixture("live_files")
     def test_mutant_bessel_fails_cross_check(self):
         mutant = load_mutant([
             ("term = (half ** (2 * m + n)) / (",
@@ -598,6 +605,7 @@ class TestMutationTemperatureCanGoRed(unittest.TestCase):
     """A mutant that multiplies by T instead of dividing must be caught
     by the hand-computed temperature values."""
 
+    @requires_fixture("live_files")
     def test_mutant_multiply_fails_hand_value(self):
         mutant = load_mutant([
             ("scaled = logit / temperature",
@@ -615,6 +623,7 @@ class TestMutationPlattCanGoRed(unittest.TestCase):
     """A mutant that drops the Platt intercept must be caught: the
     intercept is the whole point of Platt over temperature."""
 
+    @requires_fixture("live_files")
     def test_mutant_without_intercept_fails_hand_value(self):
         mutant = load_mutant([
             ("z = a * math.log(p / (1.0 - p)) + b",

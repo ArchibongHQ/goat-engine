@@ -6,6 +6,7 @@ and the real run folder is never touched. Covers the regen wiring:
 --journal / --out-dir / --regen-time, and the Overnight skip when its
 pool is empty (early fixtures kicked off; delivered code KWTDBC stands).
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,12 +38,39 @@ def _matching_slips_md5(tmp, verdicts_doc, cfg, regen_time, events=None):
     dir, md5-pinned (SLIPS_JSON_MD5), and asserts the rebuild reproduces
     it leg-for-leg before any E3 call. These wiring tests cover the
     regen/journal/Overnight behaviour, not the pin, so build the slips
-    doc from the same rebuild main() runs (same honesty-fallback
-    context) and return its md5 for the test to patch in.
+    doc from the same rebuild main() runs and return its md5 for the
+    test to patch in.
+
+    The build AND the rebuild run in the run folder's honesty-fallback
+    context: slip_honesty.py is not beside slip_builder.py in a run
+    folder, so _HONESTY_AVAILABLE is False there and the
+    edge-winsorized ranker falls back to plain edge at call time
+    (slip_builder.py:652). The flag is patched, never assigned: a raw
+    module-level assignment used to leak into the rest of the suite and
+    break test_slip_builder_honesty with KeyError 'acca_gap' (the
+    fallback honesty dict carries no acca_gap). Callers must patch the
+    flag around booker.main() the same way; see _honesty_fallback.
     """
-    booker.slip_builder._HONESTY_AVAILABLE = False
-    booker.slip_builder.RANKERS["edge_winsorized"] = (
-        booker.slip_builder._rank_edge)
+    with _honesty_fallback():
+        return _matching_slips_md5_inner(
+            tmp, verdicts_doc, cfg, regen_time, events)
+
+
+@contextlib.contextmanager
+def _honesty_fallback():
+    """Scope the run-folder honesty-fallback context to one block.
+
+    Patches slip_builder._HONESTY_AVAILABLE to False (the run-folder
+    state) and restores it on exit. The edge-winsorized ranker reads
+    the flag at call time, so no RANKERS change is needed.
+    """
+    with mock.patch.object(
+            booker.slip_builder, "_HONESTY_AVAILABLE", False):
+        yield
+
+
+def _matching_slips_md5_inner(tmp, verdicts_doc, cfg, regen_time,
+                              events=None):
     verdicts = verdicts_doc["verdicts"]
     cats, _top10, _bookable = booker.categories(
         verdicts, verdicts_doc, cfg, regen_time=regen_time, events=events)
@@ -70,6 +99,7 @@ def fake_create_code(selections):
             "ticket_legs": len(selections)}, {"bizCode": 10000}
 
 
+@requires_fixture("scratch_neural_engine", "runs_2026_12_02")
 class TestBookingDriverRegenWiring(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="ne14-book-")
@@ -117,7 +147,8 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                 "--journal", self.journal,
                 "--out-dir", self.out_dir]
         with mock.patch.object(sys, "argv", argv), \
-             mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5):
+             mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5), \
+             _honesty_fallback():
             rc = booker.main()
         self.assertEqual(rc, 0)
         # Dry-run writes no journal and no booking/codes files (the
@@ -144,7 +175,8 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
              mock.patch.object(booker, "create_code",
                                side_effect=fake_create_code), \
              mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5), \
-             mock.patch.object(sys, "argv", argv):
+             mock.patch.object(sys, "argv", argv), \
+             _honesty_fallback():
             rc = booker.main()
         self.assertEqual(rc, 0)
         log = json.load(open(os.path.join(
@@ -164,7 +196,8 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
              mock.patch.object(booker, "create_code",
                                side_effect=fake_create_code), \
              mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5), \
-             mock.patch.object(sys, "argv", argv):
+             mock.patch.object(sys, "argv", argv), \
+             _honesty_fallback():
             rc = booker.main()
         self.assertEqual(rc, 0)
         log = json.load(open(os.path.join(
@@ -291,6 +324,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
         self.assertEqual(
             {x["market"] for x in fixture1}, {"1X2", "Over/Under"})
 
+    @requires_fixture("runs_2026_12_02")
     def test_each_slip_books_its_own_market(self):
         parent = tempfile.mkdtemp(prefix="ne25-book-")
         # Canonical booker derives the run date from the run folder
@@ -326,7 +360,8 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                  mock.patch.object(booker, "create_code",
                                    side_effect=fake_create_code), \
                  mock.patch.object(booker, "SLIPS_JSON_MD5", slips_md5), \
-                 mock.patch.object(sys, "argv", argv):
+                 mock.patch.object(sys, "argv", argv), \
+                 _honesty_fallback():
                 rc = booker.main()
             self.assertEqual(rc, 0)
             log = json.load(open(os.path.join(

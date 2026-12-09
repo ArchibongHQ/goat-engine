@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
@@ -36,6 +37,7 @@ RUN_DIR = os.path.expanduser("~/workspace/backups/goat-run-2026-12-02")
 # folder: the regen overwrites it on every run.
 
 
+@requires_fixture("backups_goat_run_2026_12_02")
 class EvidenceBoardCase(unittest.TestCase):
     """Board-backed tests (module fixtures in the pytest original)."""
 

@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import unittest
+from ci_skip import requires_fixture
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
@@ -273,6 +274,7 @@ class TestXgSlipSynthetic(unittest.TestCase):
         self.assertIsNotNone(slip["shortfall"])
 
 
+@requires_fixture("runs_2026_12_05")
 class TestXgSlipProof(unittest.TestCase):
     """Proof on the real 5 Dec board (read-only): the recorded verdicts
     carry no xG field, so the test enriches them with the run folder's

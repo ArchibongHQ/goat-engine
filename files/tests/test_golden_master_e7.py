@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
@@ -106,6 +107,7 @@ def run(cmd, **kw):
 
 
 class TestGoldenMasterCorpus(unittest.TestCase):
+    @requires_fixture("runs_2026_12_01")
     def test_manifest_hashes_match(self):
         """(a) Every corpus file hashes to its manifest entry."""
         manifest = load_json(os.path.join(CORPUS, "manifest.json"))
@@ -213,6 +215,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         self.assertLessEqual(len(top40), 40)
 
     @unittest.skipUnless(RUN_E2E, "GOAT_GOLDEN_E2E=0 (slow end-to-end test)")
+    @requires_fixture("live_files")
     def test_reproduce_byte_for_byte(self):
         """(c) The live gate reproduces the frozen outputs byte-for-byte,
         verify run twice (C1 12.3). Slow (~2.5 min): the gate parses the
@@ -297,6 +300,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
 
 
 class TestAsofPatch(unittest.TestCase):
+    @requires_fixture("live_files")
     def test_patch_applies_and_pins_wall_clock(self):
         """(h) The staged patch applies cleanly to a temp copy of the live
         validate_board.py, and --as-of makes the kicked_off cross-check

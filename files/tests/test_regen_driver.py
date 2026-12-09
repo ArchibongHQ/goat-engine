@@ -17,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,8 +33,10 @@ MORNING_RUN = "/home/hatch/workspace/backups/goat-run-2026-12-02"
 NE5 = os.path.expanduser(
     "~/workspace/scratch/neural-engine/ne5-goal-verifier/fullboard4")
 sys.path.insert(0, STAGE)
-# NE15 landing layout: regenerate_board.py is a run-folder script.
-sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+# NE15 landing layout: regenerate_board.py is staged into the run
+# folder at run time; the canonical copy lives in the files dir.
+# (The old files/run-folder/ sys.path entry never existed in this
+# repo, so it is dropped rather than kept as a no-op.)
 
 import regenerate_board as rb  # noqa: E402
 import slip_builder  # noqa: E402
@@ -48,6 +51,7 @@ def ne5_verdicts():
     return data if isinstance(data, list) else data["verdicts"]
 
 
+@requires_fixture("scratch_neural_engine")
 class TestRegenDriverWiring(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="ne14-regen-")
@@ -92,8 +96,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         script_dir = tempfile.mkdtemp(prefix="ne15-b5-script-")
         fake_home = tempfile.mkdtemp(prefix="ne15-b5-home-")
         try:
-            shutil.copy(os.path.join(STAGE, "run-folder",
-                                     "regenerate_board.py"),
+            shutil.copy(os.path.join(STAGE, "regenerate_board.py"),
                         os.path.join(script_dir, "regenerate_board.py"))
             live = os.path.join(
                 fake_home, "workspace",
@@ -161,6 +164,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         data = json.load(open(os.path.join(self.tmp, "verdicts.json")))
         self.assertEqual(len(data["strongest_5"]), 5)
 
+    @requires_fixture("backups_goat_run_2026_12_02")
     def test_write_pool_lists_skipped_without_goal_verifier(self):
         morning = json.load(open(os.path.join(MORNING_RUN, "verdicts.json")))
         # Verdicts only: the morning file's own board lists must not be

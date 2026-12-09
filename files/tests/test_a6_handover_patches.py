@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATCHED = os.path.join(HERE, "..", "verify_board.py")  # live file (A6 patches landed 1 Dec 2026)
@@ -342,6 +343,7 @@ class TestHandoverPatches(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     # (r) Real-board regression: the patches change NO slice-1 verdict.
+    @requires_fixture("runs_2026_12_01")
     def test_r_real_board_unchanged_by_patches(self):
         with open(os.path.join(RUN_DIR, "verdicts_v6_corrected.json")) as fh:
             verdicts = json.load(fh)

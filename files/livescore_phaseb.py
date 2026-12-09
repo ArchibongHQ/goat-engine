@@ -972,7 +972,8 @@ def run_prep_phaseb(date, run_dir, fixtures_path, limiter=None,
 # ---------------------------------------------------------------- morning step (rank 3 attempt)
 
 def run_morning(date, run_dir, fixtures_path, limiter=None, sleep_fn=None,
-                daylist_fetcher=None, fetcher=None, wall_cap_s=None):
+                daylist_fetcher=None, fetcher=None, wall_cap_s=None,
+                now_uts=None):
     """Morning squads attempt (03:00 enrich window, audit §10.2).
 
     Day-list re-fetch for fresh coverage, then match_squads for gated
@@ -982,6 +983,9 @@ def run_morning(date, run_dir, fixtures_path, limiter=None, sleep_fn=None,
     Writes/merges livescore_packet_<date>.json. Never raises: failures
     are recorded per fixture; the gate is morning_ok or morning_partial.
     Returns (packet, gate, packet_path).
+    now_uts: wall clock for the kickoff comparison (default: now).
+    Tests pin it to the run date — the classification is relative to
+    "now", so an unpinned test goes red once the kickoff passes.
     """
     import time as _time
     from datetime import datetime, timezone as _tz
@@ -991,7 +995,7 @@ def run_morning(date, run_dir, fixtures_path, limiter=None, sleep_fn=None,
     wall_cap_hit = False
     log_entries = []
     fixtures, fx_warnings = load_fixtures(fixtures_path)
-    now_uts = int(_time.time())
+    now_uts = int(_time.time()) if now_uts is None else now_uts
     packet = load_packet(run_dir, date)
     counts = {"fixtures": len(fixtures), "gated": 0, "squads_ok": 0,
               "squads_not_yet_published": 0, "squads_no_coverage": 0,
