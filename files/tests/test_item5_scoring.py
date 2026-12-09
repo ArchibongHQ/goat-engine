@@ -695,6 +695,42 @@ class TestBetExplorerLeagueDisambiguation(unittest.TestCase):
             self._be_rows(), "Bayern Munich", "Slavia Prague", "2026-12-08")
         self.assertIsNone(row)
 
+    def test_same_league_tier_tokens_must_agree(self):
+        # Adversarial review (9 Dec 2026): token-subset matching alone
+        # has proven false positives -- a tier/kind qualifier one side
+        # has and the other lacks means a different competition, even
+        # when the remaining tokens nest.
+        fps = [
+            ("Bundesliga", "Bundesliga 2"),
+            ("Erovnuli Liga", "Erovnuli Liga 2"),
+            ("Premier League", "Premier League Cup"),
+            ("National League", "National League North"),
+            ("Serie A", "Serie A Women"),
+            ("Serie A", "Serie B"),
+            ("UEFA Youth League", "UEFA Champions League"),
+        ]
+        for a, b in fps:
+            self.assertFalse(rf._same_league(a, b), f"{a!r} vs {b!r}")
+            self.assertFalse(rf._same_league(b, a), f"{b!r} vs {a!r}")
+
+    def test_same_league_allows_country_qualifiers_and_concat_names(self):
+        # Same competition, different prefixes: country qualifiers are
+        # the reason subset matching exists. "LaLiga" is a genuine
+        # SportyBet league name and must match BE's "Spain La Liga"
+        # (camelCase split before tokenising).
+        tps = [
+            ("Premier League", "Jamaica Premier League"),
+            ("Champions League", "UEFA Champions League"),
+            ("LaLiga", "Spain La Liga"),
+            ("La Liga", "Spain La Liga"),
+            ("Bundesliga", "Bundesliga"),
+        ]
+        for a, b in tps:
+            self.assertTrue(rf._same_league(a, b), f"{a!r} vs {b!r}")
+            self.assertTrue(rf._same_league(b, a), f"{b!r} vs {a!r}")
+        self.assertFalse(rf._same_league("League One", "League Two"))
+        self.assertFalse(rf._same_league("Primera Division", "La Liga"))
+
     def test_apply_second_source_youth_no_false_dispute(self):
         from datetime import datetime, timezone
         now = datetime(2026, 12, 9, 5, 0, tzinfo=timezone.utc)
