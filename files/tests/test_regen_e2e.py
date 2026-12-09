@@ -43,7 +43,6 @@ SCRATCH = os.environ.get(
     "/home/hatch/workspace/scratch/neural-engine/ne15-landing-merge/test-tmp")
 os.makedirs(SCRATCH, exist_ok=True)
 sys.path.insert(0, STAGE)
-sys.path.insert(0, os.path.join(STAGE, "run-folder"))
 
 import regenerate_board as rb  # noqa: E402
 
