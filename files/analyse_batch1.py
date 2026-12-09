@@ -13,6 +13,7 @@ import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
 import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
 # re-implement the split (the old w=n/(n+3) copy drifted from it).
+import draw_rule as _dr  # F9: published draw rule (flagged OFF by default)
 
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
@@ -568,7 +569,7 @@ def build_cands(eid, md):
         ol = [o["Home"], o["Draw"], o["Away"]]
         add("1X2 Home", "1x2", "1X2", "", "Home", ph, ol, 0, in_set=(ph >= 0.55))
         add("1X2 Away", "1x2", "1X2", "", "Away", pa, ol, 2, in_set=(pa >= 0.55))
-        add("1X2 Draw", "1x2", "1X2", "", "Draw", pd, ol, 1, in_set=False)
+        add("1X2 Draw", "1x2", "1X2", "", "Draw", pd, ol, 1, in_set=_dr.draw_eligible(ph, pd, pa))
     # DNB (EV). NE28 (F3): the DNB chance is the PUSH-ADJUSTED win
     # probability p_win/(1-p_draw) (rule 25) — never P(not lose) =
     # p_win + p_draw, which the old code recorded as raw_prob and
@@ -1231,7 +1232,7 @@ for eid in IDS:
     # now (before pick/pivot logic) so the merge has every candidate
     # with its calibrated edge.
     _snap = _snapshot_candidates(
-        {"ph": md["ph"], "pd": md["pd"], "pa": md["pa"]}, scored)
+        {"ph": md["ph"], "pd": md["pd"], "pa": md["pa"], "lh": md["lh"], "la": md["la"]}, scored)
     if _snap is not None:
         ALL_CANDS[eid] = _snap
     else:

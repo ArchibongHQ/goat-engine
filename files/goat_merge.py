@@ -128,6 +128,7 @@ import json
 import math
 import os
 import re
+import coherence_check as _cc  # F9: market-coherence check (check_views at the merge)
 
 try:
     import goat_scoring  # NE16 (B11): market-aware margin removal.
@@ -1536,6 +1537,12 @@ def normalise_candidates(entry):
     if model is None and all(k in entry for k in ("ph", "pd", "pa")):
         model = {"ph": entry.get("ph"), "pd": entry.get("pd"),
                  "pa": entry.get("pa")}
+        # F9: batch 6 records (lh, la) as top-level "lam" — carry
+        # it into the model so the future grid check (check_fixture,
+        # OWED until F6 lands) sees one shape for every batch.
+        if isinstance(entry.get("lam"), (list, tuple)) \
+                and len(entry["lam"]) == 2:
+            model["lh"], model["la"] = entry["lam"]
     dp = []
     for c in cands:
         if not isinstance(c, dict):
@@ -1914,6 +1921,44 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
         story_edge = _num(story_cand.get("edge"))
         if board_edge is not None and story_edge is not None \
                 and story_edge >= board_edge - STORY_NEAR_TIE_PTS:
+            # F9: coherence check — the engine pick and the story
+            # pick must not be disjoint full-time scoreline views
+            # (e.g. Over 2.5 vs a 0-0 view). On a violation the
+            # merge surfaces it and keeps the engine pick; the
+            # swap does NOT apply. The grid check (check_fixture)
+            # is OWED until F6 lands (no rho table on main) —
+            # see DECISIONS §54; do not wire it with an invented
+            # rho.
+            _coh = _cc.check_views([
+                ("engine", v.get("market"), v.get("outcome"),
+                 v.get("specifier") or ""),
+                ("story", story_cand.get("market"),
+                 story_cand.get("outcome"),
+                 story_cand.get("specifier") or "")])
+            if _coh:
+                counts.setdefault("coherence_violations", []).append(
+                    {"eventId": eid,
+                     "engine": "%s %s" % (v.get("market") or "",
+                                          v.get("outcome") or ""),
+                     "story": "%s %s" % (story_cand.get("market") or "",
+                                         story_cand.get("outcome") or "")})
+                reason = ("coherence: engine pick %s %s and story pick "
+                          "%s %s are disjoint scoreline views; published "
+                          "pick stands"
+                          % (v.get("market"), v.get("outcome"),
+                             story_cand.get("market"),
+                             story_cand.get("outcome")))
+                _a, disagrees, abstains = _set_story_flags(
+                    v, story_verdict, False, final_story_flags, True,
+                    reason)
+                if disagrees:
+                    _record_engine_stands(v, story_verdict, story_cand,
+                                          reason)
+                    counts["engine_stands"] = \
+                        counts.get("engine_stands", 0) + 1
+                elif abstains:
+                    counts["abstentions"] = counts.get("abstentions", 0) + 1
+                return "swap_blocked"
             old_pick = "%s %s" % (v.get("market") or "",
                                   v.get("outcome") or "")
             if _swap_pick(v, story_cand, model, event,
@@ -2012,7 +2057,8 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
               "story_candidate_found": 0, "story_not_a_candidate": 0,
               "story_agrees_with_board": 0, "story_too_far": 0,
               "g2_blocked": 0, "swaps": 0, "pre_mismatch": 0,
-              "engine_stands": 0, "abstentions": 0, "swapped": []}
+              "engine_stands": 0, "abstentions": 0, "swapped": [],
+              "coherence_violations": []}
     report = {"status": "ok", "story_status": story_status,
               "counts": counts}
     if decide_pick is None or final_story_flags is None:

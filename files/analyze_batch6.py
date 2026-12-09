@@ -13,6 +13,7 @@ import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
 import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
 # re-implement the split (the old 0.44 constant for matches<5 used no signal).
+import draw_rule as _dr  # F9: published draw rule (flagged OFF by default)
 from math import exp, factorial
 
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
@@ -731,7 +732,7 @@ for eid in ORDER:
     if m1 is not None:
         add('1x2', m1, 'Home', ph, (ph - ti['Home'])*100, inset=True)
         add('1x2', m1, 'Away', pa, (pa - ti['Away'])*100, inset=True)
-        add('1x2', m1, 'Draw', pd, (pd - ti['Draw'])*100, inset=False)
+        add('1x2', m1, 'Draw', pd, (pd - ti['Draw'])*100, inset=_dr.draw_eligible(ph, pd, pa))
     # Double Chance
     for m in find_markets(p, 'Double Chance'):
         # Dead-odds guard (5 Dec 2026): the old `t, _ =
