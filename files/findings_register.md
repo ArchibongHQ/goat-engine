@@ -2980,7 +2980,7 @@
 - Status: open
 - Fix: make the post-mortem strip consume only graded legs from scores.json (never re-grade from a single source); regression test with a DISPUTED fixture.
 - Verifier: (pending) a re-score in which the strip's worst-miss list matches scores.json exactly.
-- Correction (9 Dec 2026, see F-243): the claim is REFUTED by evidence. The strip already consumes only scores.json graded legs (`build_postmortem` reads scores picks; `leg_line` only reads `pick["grade"]`; `build_scorecard.py` never grades). The Bayern-Slavia corners LOSS is the SENIOR leg (`sr:match:74166062`, UEFA Champions League 21:00, graded from gismo counts with away corners 1, BE-confirmed); the youth leg (`sr:match:74560736`, UEFA Youth League midday) is correctly held `no_result`. Samtredia is already #3 in the strip's worst_misses, not the correct #2. The real defect was display ambiguity: `leg_line` carried no eventId, so the two same-name fixtures were indistinguishable at a glance. Fix: `leg_line` now carries eventId (JSON + HTML) with a regression test; this entry is corrected, not closed as written.
+- Correction (9 Dec 2026, see F-249): the claim is REFUTED by evidence. The strip already consumes only scores.json graded legs (`build_postmortem` reads scores picks; `leg_line` only reads `pick["grade"]`; `build_scorecard.py` never grades). The Bayern-Slavia corners LOSS is the SENIOR leg (`sr:match:74166062`, UEFA Champions League 21:00, graded from gismo counts with away corners 1, BE-confirmed); the youth leg (`sr:match:74560736`, UEFA Youth League midday) is correctly held `no_result`. Samtredia is already #3 in the strip's worst_misses, not the correct #2. The real defect was display ambiguity: `leg_line` carried no eventId, so the two same-name fixtures were indistinguishable at a glance. Fix: `leg_line` now carries eventId (JSON + HTML) with a regression test; this entry is corrected, not closed as written.
 
 ### F-241 — "Team Or Under X.5 / Yes" result-and-totals selections: rule-17 "Under combos" ambiguity (validator passes, prose bans)
 
@@ -3004,7 +3004,73 @@
 - Fix: land GOAT_RUN_DIR-awareness in the canonical `extract_batch6.py` in the goal files dir (and audit the other synced scripts for the same drift); add a sync-time check that no run-folder copy carries a stale-date BASE.
 - Verifier: (pending) a fresh sync in which `extract_batch6.py` in the run folder is already GOAT_RUN_DIR-aware with the current date as default.
 
-### F-243 — oracle `_grade_full` routes Under unions through the OVER union: an Under-union leg with a losing side and a low total mis-grades as a loss
+### F-243 — Live slip-build check demands combined-score order for the ĉ-ranked Tier 1 "3 odds" slip (repo has the 7 Dec exemption; live does not)
+
+- Date: 2026-12-09 (found 9 Dec ~07:05 WAT, board re-derivation agent, 9 Dec withheld-board investigation)
+- Severity: HIGH
+- Source: 9 Dec board, `~/workspace/daily-runs/2026-12-09/slips.json` ("3 odds" legs) vs `~/workspace/goals/daily-oracle-report-pipeline/files/run_checklist.py` slip-build check
+- Claim: The live slip-build check requires every slip's legs in combined_score descending order. The Tier 1 "3 odds" slip is ranked by c_hat (the band-discounted calibrated P(Over 1.5)) per the Peter-approved C2/C5 Tier 1 spec — its legs run 87.9/83.0/82.9/80.8/80.5 by p_model_pct and 75.9/71.0/70.9/68.8/68.5 by confidence (= c_hat), both descending, while combined_score runs 64.93/62.56/46.31/62.13/62.88, not descending, because a Tier 1 leg's combined_score is borrowed from the verdict's totals family, not the Over 1.5 line. The repo checklist already carries the 7 Dec slip-ranking ruling exempting Tier 1 (check confidence as c_hat); the live copy does not — live-vs-repo drift. The "1000 odds" half of the same FAIL is a real builder bug already fixed by F10 Opp-2 (global `_rank_combined` in `_build_composite`, synced to live 9 Dec ~06:52 WAT).
+- Evidence: live `run_checklist.py:913-925` (no Tier 1 branch); repo `files/run_checklist.py:927-942` (Tier 1 branch) + `:49-60` docstring; `slips.json` "3 odds" leg 1 `{"combined_score": 64.93, "confidence": 75.9, "p_model_pct": 87.9, "sourced_from": "tier1_calibrated_pool"}`; ORACLE audit 9 Dec ~06:57 WAT confirms the slip is built right.
+- Status: open
+- Fix: port the repo Tier-1 exemption block into live `run_checklist.py` (check `confidence` as c_hat for `three_odds` synthetic legs; fall through to combined_score otherwise). Do NOT re-sort Tier 1 legs by combined_score — that would break the Tier 1 recipe.
+- Verifier: (pending) checklist --final on the re-derived 9 Dec board: slip-build PASS with "3 odds by c_hat" in the evidence.
+
+### F-244 — Booker records already-booked slips with booked_legs [] and an "error" (Overnight early-pass + journal-skipped slips)
+
+- Date: 2026-12-09 (found 9 Dec ~07:05 WAT, board re-derivation agent, 9 Dec withheld-board investigation)
+- Severity: HIGH
+- Source: 9 Dec booking, `~/workspace/daily-runs/2026-12-09/booking_2026-12-09.json` Overnight entry
+- Claim: When a slip is already booked — Overnight by the early pass (code KAPKNG, requested 2, booked 2, totalOdds 4.73) or any slip skipped by the journal guard — the booker writes `booked_legs: []`, `unmatched: []` and an `error` string. The checklist then fails slip-merge ("shortfall not accounted: slip legs [...] vs unmatched []") and book-verify ("booking error recorded"; "recomputed 1.0 != recorded 4.73"), even though the booking itself is faithful. The journal holds code/odds only, so the legs must come from the recorded booking: the early-pass legs from `early_booking.json`, journal-skipped legs from the existing booking file.
+- Evidence: `booking_2026-12-09.json` Overnight entry (`code KAPKNG, requested 2, booked 2, totalOdds 4.73, booked_legs [], unmatched [], error "already booked by early pass — not re-booked"`); `early_booking.json` Overnight `booked_legs` (2 legs, bound 1X2 id 1, specifier "", odds 2.2/2.15, product 4.73); live `book_slips_api.py:1117-1126` (journal-skip) and `:1286-1294` (NEVER_REBOOK); same branches in `book_main_slips.py:936` / `:1040`.
+- Status: open
+- Fix: in both bookers, copy the recorded booked legs + unmatched into the entry (early_booking.json for NEVER_REBOOK, existing booking file for journal-skipped), set `error: None` with a `note`. Fall back to the error shape only when no recorded legs exist.
+- Verifier: (pending) checklist --final on the re-derived 9 Dec board: slip-merge + book-verify PASS with Overnight legs recorded.
+
+### F-245 — Booker + checklist have no faithful-drop shape for a slip whose every leg vanished at booking
+
+- Date: 2026-12-09 (found 9 Dec ~07:05 WAT, board re-derivation agent, 9 Dec withheld-board investigation)
+- Severity: HIGH
+- Source: 9 Dec booking, `~/workspace/daily-runs/2026-12-09/booking_2026-12-09.json` Match result 10 entry
+- Claim: Match result 10's only leg (PAOK Kristonis 1X2 Home) was no longer offered at booking, so the booker wrote `code: None, booked: 0, booked_legs: null, error: "no picks could be mapped"` with the leg faithfully in `unmatched` (reason BOOK_AS_NOT_OFFERED). Slip-merge passes that shape, but book-verify fails it three ways ("booking error recorded", "no booking code (code is None)", "booked slip has no codes.json entry") — yet the pipeline rule is "never create a code with zero legs", so a code for this slip cannot exist. The booker must record the drop faithfully (booked_legs [], unmatched with allowed reasons, no error) and the check must exempt exactly that shape (booked 0, shortfall fully accounted in unmatched under allowed reasons, no code, no totalOdds).
+- Evidence: `booking_2026-12-09.json` Match result 10 entry; `codes.json` `"Match result 10": ""`; live `book_slips_api.py:1141-1147` (zero-mappable branch); live `run_checklist.py:1107-1114` (error/code/codes-entry problems, no faithful-drop exemption).
+- Status: open
+- Fix: booker writes the faithful-drop entry (no error, booked_legs []); checklist exempts the faithful-drop shape from the no-code / no-codes-entry problems only. The error problem stays unguarded (fail closed).
+- Verifier: (pending) checklist --final on the re-derived 9 Dec board: book-verify PASS with Match result 10 recorded as a faithful drop (or booked, if the re-derived slip has bookable legs).
+
+### F-246 — slips.json envelope date hardcoded "2026-12-02" in build_report.py
+
+- Date: 2026-12-09 (found 9 Dec ~07:05 WAT, board re-derivation agent; also flagged by the ORACLE audit 9 Dec ~06:57 WAT)
+- Severity: LOW
+- Source: 9 Dec board, `~/workspace/daily-runs/2026-12-09/slips.json`
+- Claim: `slips.json` for the 9 Dec board carries `"date": "2026-12-02", "generated_at": "2026-12-02"`. Root cause is a hardcoded literal in the slips writer, `build_report.py:1855` (the repo has the same literal at `build_report.py:1966`). The verifier's promote path copies the envelope verbatim, so the stale date flows through promotion.
+- Evidence: `slips.json` top-level `date`/`generated_at` fields; live `build_report.py:1849-1850`; `verdicts.json` carries the correct `"date": "2026-12-09"` and `"generated_at_utc": "2026-12-09T01:43:00Z"`.
+- Status: open
+- Fix: derive the envelope date from `verdicts_data["date"]` and `generated_at` from `verdicts_data["generated_at_utc"]` (fresh timestamp fallback). Repo follow-up owed (same literal at repo `build_report.py:1966`).
+- Verifier: (pending) re-derived 9 Dec `slips.json` carries `"date": "2026-12-09"`.
+
+### F-247 — F7 fitted bands carry negative discounts, so band-discounted confidence can exceed 100% (Esperance 101.2)
+
+- Date: 2026-12-09 (found 9 Dec ~07:20 WAT, board re-derivation agent, re-running the merge with F7 ON)
+- Severity: HIGH
+- Source: re-derived 9 Dec merge (`merge_main.py` PROBLEMS: `sr:match:77107218: score component confidence=101.2 out of range`); verdict Esperance v Hammam Sousse, 2nd Half Double Chance Home or Draw @1.04, raw_prob 97.4, confidence 101.2, combined_score 90.9
+- Claim: The F7 fitted table (`goat_scoring.py` F7_INTERIM_BANDS) carries NEGATIVE discounts at 70%+ (-3.8), so `confidence_from_raw` returns raw - gap = 97.4 - (-3.8) = 101.2. The correction itself is legitimate (the engine under-claims at high implied probability), but the corrected value is a probability and must stay in [0, 100]. The interim PLAN_BANDS discounts were all positive, so this could never fire before the flag flip. Tier 1 already clips its c_hat to [1, 99] (`tier1_ratings.py:444`); the batch-driver seam did not clip at all.
+- Evidence: live `goat_scoring.py:869-887` (`confidence_from_raw` returned the unclipped sum); re-derived `verdicts.json` Esperance verdict (`confidence: 101.2`, `score_breakdown.confidence: 101.2`); merge log PROBLEMS count rose 58 -> 59 vs the 03:06 run, the only new line being the 101.2 one.
+- Status: open
+- Fix: clip `confidence_from_raw` to [0, 100] in live `goat_scoring.py` (the ONE place the band gap is subtracted — every batch driver moves through it); same clip on the three inline `cand_conf = prob*100 - gap` sites in live `goat_verifier_swap.py` (DNB / double_chance / else branches). Owed, not fixed: `build_early_analysis.py:306` computes `conf = raw_pct - band_gap(...)` inline for the early pass (already ran for today; same clip belongs there before the next early pass).
+- Verifier: (pending) re-derived 9 Dec `verdicts.json`: every verdict confidence in [0, 100]; merge PROBLEMS back to 58 (57 cut-family + 1 Universitario).
+
+### F-248 — F7/F9/F10 live sync leaves 31 suite tests failing on stale expectations (suite gate blocks the board)
+
+- Date: 2026-12-09 (found 9 Dec ~07:35 WAT, board re-derivation agent, full regression suite run on the synced live code)
+- Severity: HIGH
+- Source: full suite `python3 ~/workspace/goals/daily-oracle-report-pipeline/files/tests/run_tests.py`, 9 Dec ~07:12-07:23 WAT: Ran 3173 tests, FAILED (failures=36, skipped=4). The 03:06 run of the same suite had 1 failure (livescore, known).
+- Claim: 31 of the 36 failures are stale test expectations from the approved F7/F9/F10 sync, not defects in the board logic. 29 pin the interim PLAN_BANDS map and fail because band_gap() now returns the fitted F7 values (every numeric diff equals the interim-to-fitted gap delta, 12-20pts: e.g. test_band_table band_gap(5) -1.0 vs 33; test_value_edge_has_one_definition 10.0 vs -2.0; the goal_verifier_ne5 / ne3_p8 / p8 swap decisions flip because calibrated edges shifted past thresholds; the regen e2e and the 184-selection board expect SWAP=2, get 0). 1 is the rating-rules tripwire pinning analyse_batch4.py lines 459/460 for two ppg/league_position reads that the F9 port's added `import draw_rule` line moved to 460/461 (same two reads, no new use). 1 is the acca honesty test on the 12-leg golden board: Opp-1 exact-duplicate dedup empties defensible_10 because its set exactly equals twenty_thousand_odds' union on that degenerate board (verified by probe: F7 ON/OFF identical; on the real 9 Dec board the sets differ — 03:06 Defensible 10 had 10 legs, 20,000 odds 12). The other 5 failures are separate: 2 are this agent's own register severity strings (fixed this run — see F-243-F-247 severity lines, now bare HIGH/LOW; both register tests re-pass), 2 are the known Opp-1 nest-cap replay drift, 1 is the known livescore failure.
+- Evidence: `~/workspace/scratch/goat-fix-plan-2026-12-08/week3/phase-c-round2/rederive/logs/regression_suite.log` (36 FAIL lines, Ran 3173 tests, FAILED failures=36 skipped=4); per-failure AssertionError deltas extracted in RESULT.md; toggle probe (F7 ON vs OFF) on the honesty golden board gives identical empty defensible_10; tripwire scan shows the two reads at 460/461 in live analyse_batch4.py.
+- Status: open
+- Fix: fix team updates the 31 tests to the fitted map / F9 line numbers / Opp-1 golden board (or the repo PRs that landed F7/F9/F10 carry the test updates and the live sync ports them). The re-derivation agent must NOT edit test expectations to pass the gate.
+- Verifier: (pending) full suite re-run after the test updates: only the 3 known non-blocking failures remain (2 Opp-1 replay, 1 livescore).
+
+### F-249 — oracle `_grade_full` routes Under unions through the OVER union: an Under-union leg with a losing side and a low total mis-grades as a loss
 
 - Date: 2026-12-09 (~06:45 WAT, found while landing the 8 Dec grading-gap fixes)
 - Severity: MEDIUM
@@ -3016,4 +3082,4 @@
 - Status: open
 - Fix: DONE in this PR (branch `fix/grading-gaps-f236-f238-f239-f240`): `grade_side_or_total` takes a `direction` ("over"/"under", default "over" for the single existing caller); `_grade_full` passes the direction parsed from the market type (`parse_total_line` returns it). `grading.py` `result_and_totals` OR handling builds `{side}_or_{direction}{line}` so Under unions reach the oracle with the right direction.
 - Verifier: (pending) the new regression test passes in the full suite run; no 8 Dec grade changes (the one 8 Dec Under-union leg grades W either way).
-- Register note: F-224 through F-242 were backfilled into this repo copy from the live register in this PR (they had existed live-only since 6-9 Dec; the gap broke test_real_register_parses_clean, which derives the expected count from the id range). F-240's claim in the live register is REFUTED by evidence (see the Correction line on the F-240 entry above); the live F-240 entry should be corrected the same way.
+- Register note: F-224 through F-242 were backfilled into this repo copy from the live register in this PR (they had existed live-only since 6-9 Dec; the gap broke test_real_register_parses_clean, which derives the expected count from the id range). F-243 through F-248 were likewise synced from live in this PR. This finding was first filed as F-243 in this branch, then renumbered to F-249: live had filed its own F-243 (slip-build check) plus F-244-F-248 while the branch was in flight, so keeping F-243 would have duplicated the heading and hidden the live HIGH/blocking F-243. F-240's claim in the live register is REFUTED by evidence (see the Correction line on the F-240 entry above); the live F-240 entry should be corrected the same way.

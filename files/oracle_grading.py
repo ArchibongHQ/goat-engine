@@ -515,7 +515,7 @@ def grade_side_or_total(
     `"home" if startswith("home") else "away"` choice in `_grade_full` and was
     graded as `away_or_over25`, i.e. every "Draw or Over N - No" learning row
     carried the wrong outcome.
-    [2026-12-09 F-243] `direction` added: Under unions are NOT the same as
+    [2026-12-09 F-249] `direction` added: Under unions are NOT the same as
     over unions -- a low total with a losing side is a WIN for an Under
     union. The old code routed both directions through the over union.
     """
