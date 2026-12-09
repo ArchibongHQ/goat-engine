@@ -58,9 +58,15 @@ import model_core as mc         # dixon_coles_tau (rho correction)
 # Plan values. "STARTING VALUE" = unvalidated, labelled, to be fitted on
 # scored data (plan §3). Everything else traces to a cited source.
 HOME_TERM = 0.2            # P7 starting value (+0.2 home / -0.2 away)
-RHO = -0.1                 # STARTING VALUE: Dixon & Coles fitted magnitude
-                           # (rho < 0 inflates 0-0/1-1 in model_core's sign
-                           # convention; raises P(Over 1.5) ~+1-1.5pts)
+RHO = -0.042               # F6 (8 Dec 2026): FITTED pooled rho — conditional
+                           # MLE on 241,559 backfill matches (adamgbor +
+                           # football-data, 38 divisions; LL +139.83 vs
+                           # rho=0). Replaces the hand-set -0.1. Per-division
+                           # values live in files/data/f6_tables.json
+                           # (range -0.117..+0.034); the batch drivers use
+                           # rho_for(division) there. (rho < 0 inflates 0-0/1-1
+                           # in model_core's sign convention; raises
+                           # P(Over 1.5) ~+1-1.5pts)
 DISAGREE_PTS = 10.0        # STARTING VALUE (plan §2.3 step 4)
 SHRINK_K = 6               # pipeline convention (goat_pricing, k=6)
 SHAPE_UNDERDOG_MIN = 0.50  # STARTING VALUE (P5)

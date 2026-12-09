@@ -129,6 +129,21 @@ def setup_scratch():
     staged_dr = os.path.join(STAGE, "draw_rule.py")
     tmp_dr = os.path.join(TMP, "draw_rule.py")
     shutil.copyfile(staged_dr, tmp_dr)
+    # F6: same for independent_lambda — the F6 branch adds
+    # `import independent_lambda` to batches 1-6, and the instrumented
+    # batch_4/5 copies import it from their own dir (TMP). Without
+    # this copy the instrumented driver dies with ModuleNotFoundError
+    # and the whole ne13 module errors in setUpModule (17 tests never
+    # run). independent_lambda loads its fitted tables lazily via a
+    # __file__-relative path, so the tables must be staged at
+    # TMP/data/f6_tables.json too.
+    staged_il = os.path.join(STAGE, "independent_lambda.py")
+    tmp_il = os.path.join(TMP, "independent_lambda.py")
+    shutil.copyfile(staged_il, tmp_il)
+    staged_il_tables = os.path.join(STAGE, "data", "f6_tables.json")
+    tmp_il_tables = os.path.join(TMP, "data", "f6_tables.json")
+    os.makedirs(os.path.dirname(tmp_il_tables), exist_ok=True)
+    shutil.copyfile(staged_il_tables, tmp_il_tables)
 
 
 def _run(script_path, cwd):

@@ -15,6 +15,7 @@ import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
 # re-implement the split.
 import draw_rule as _dr  # F9: published draw rule (flagged OFF by default)
+import independent_lambda as _il  # F6: independent lambda (flagged OFF by default)
 
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
@@ -455,6 +456,21 @@ def build_model(eid):
         lh = 0.7 * lh + 0.3 * pxh; la = 0.7 * la + 0.3 * pxa
     # Poisson 1X2 blended 50/50 with book
     ph_p, pd_p, pa_p = p_1x2(lh, la)
+    # F6 (independent lambda): when the flag is on, replace the
+    # data+book (lh, la) with the independent ensemble (DC rates +
+    # Elo + xG where available, fitted rho) and take the model 1X2
+    # from the fitted Dixon-Coles grid instead of the inline
+    # independent Poisson. Flag OFF = the old path exactly.
+    _ind = None
+    if _il.is_enabled():
+        _ind = _il.lambdas_for_fixture(
+            fd_block=fd, prev_xg=(pv.get("xg") if isinstance(pv, dict) else None),
+            elo=enc.get("elo", {}), league_mean=lg_total,
+            division=(fd or {}).get("division"), enrichment=en)
+        if not _ind.get("abstained"):
+            lh, la = _ind["lambda_home"], _ind["lambda_away"]
+            _mp = _il.model_probabilities(lh, la, _ind["rho"])
+            ph_p, pd_p, pa_p = _mp["p_home"], _mp["p_draw"], _mp["p_away"]
     if book1x2:
         ph = 0.5 * ph_p + 0.5 * book1x2[0]
         pd = 0.5 * pd_p + 0.5 * book1x2[1]
@@ -538,6 +554,7 @@ def build_model(eid):
         fd_xg = True  # league xG + division rates present; team xG from gismo is FotMob (down)
     return dict(eid=eid, lh=lh, la=la, ph=ph, pd=pd, pa=pa, book1x2=book1x2,
                 book_lam=book_lam, lg_total=lg_total, lg_hx=lg_hx, lg_ax=lg_ax,
+                independent_lambda=_ind,
                 halves_n=halves_n, halves_quarantined=halves_quarantined,
                 ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note,
                 h1=h1s, h2=h2s, a1=a1s, a2=a2s, ch=ch, ca=ca,

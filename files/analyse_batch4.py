@@ -14,6 +14,7 @@ import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
 # re-implement the split (the old w=n/(n+3) copy drifted from it).
 import draw_rule as _dr  # F9: published draw rule (flagged OFF by default)
+import independent_lambda as _il  # F6: independent lambda (flagged OFF by default)
 
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
@@ -373,6 +374,21 @@ def build_model(eid):
         la = 0.6 * la + 0.4 * pxg[1]
         lam = lh + la
     ph_p, pd_p, pa_p = p_1x2(lh, la)
+    # F6 (independent lambda): when the flag is on, replace the
+    # book-derived (lh, la) with the independent ensemble (DC rates +
+    # Elo + xG where available, fitted rho) and take the model 1X2
+    # from the fitted Dixon-Coles grid instead of the inline
+    # independent Poisson. Flag OFF = the old path exactly.
+    _ind = None
+    if _il.is_enabled():
+        _ind = _il.lambdas_for_fixture(
+            fd_block=fd, prev_xg=pxg, elo=enc.get("elo", {}), league_mean=league_lam,
+            division=(fd or {}).get("division"), enrichment=enr)
+        if not _ind.get("abstained"):
+            lh, la = _ind["lambda_home"], _ind["lambda_away"]
+            lam = lh + la
+            _mp = _il.model_probabilities(lh, la, _ind["rho"])
+            ph_p, pd_p, pa_p = _mp["p_home"], _mp["p_draw"], _mp["p_away"]
     # blend model 1X2: 60% Poisson + 40% book
     ph = 0.6 * ph_p + 0.4 * ph0
     pd = 0.6 * pd_p + 0.4 * pd0
@@ -500,6 +516,7 @@ def build_model(eid):
                 h2h=h2h, weather=weather, data=data, thin=thin, fd_covered=bool(fd and fd.get("covered")),
                 fd=fd, halves_n=wh[4], halves_quarantined=halves_quarantined,
                 lam_book=lam_book, league_lam=league_lam,
+                independent_lambda=_ind,
                 ah_margin=(margin_dist(ah_lh, ah_la) if ah_ok else None),
                 ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note)
 

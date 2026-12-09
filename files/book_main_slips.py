@@ -126,7 +126,13 @@ MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
 # — tier1_ratings could not import goat_scoring, so the report
 # rebuild built three_odds empty while the booker rebuilt it with
 # 5 legs and refused the mismatch. Do not re-pin to e5bed4e7.
-SLIPS_JSON_MD5 = "3e851fd992e3d7339188e639a15004fd"
+# F6 re-pin (9 Dec 2026): the fitted pooled RHO -0.042 (was hand-set
+# -0.1) changes the Tier 1 ratings (league-mean p_model 74.5 -> 73.8),
+# so the rebuilt slips.json differs. Measured fresh on the F6 branch
+# via the regen e2e probe (slips rebuilt + verify promoted, hashed at
+# the book step): 19,443 bytes. Do not re-pin to 3e851fd9 — that pin
+# is main's value without the F6 change.
+SLIPS_JSON_MD5 = "5b1886260fc022a54bec0c25bec295a4"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.
