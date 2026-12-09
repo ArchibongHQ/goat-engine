@@ -38,11 +38,14 @@ NEW_VERDICT_KEYS = {
     "fallback_below_floor", "fallback_below_floor_reason",
     "decision_reason", "pick_changed_from",
 }
+# F-226 (7 Dec 2026): 18 keys — the 16 whitelist keys plus the two
+# cut families, now RECORDED as evaluated-not-selected (F-228 ruling).
 CANONICAL_FAMILIES = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
                       "handicap_3way", "totals", "team_totals", "btts",
                       "both_halves", "halves", "result_and_totals",
                       "goal_bounds", "to_qualify", "corners",
-                      "second_half_goals", "excluded_number_of_goals"]
+                      "second_half_goals", "excluded_number_of_goals",
+                      "asian_totals", "cards_shots_fouls_offsides"]
 
 
 def _read_driver():
