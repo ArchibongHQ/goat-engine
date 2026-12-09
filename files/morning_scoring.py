@@ -506,8 +506,16 @@ def best_worst(picks, limit=3):
 
 
 def leg_line(pick):
+    # F-240 correction (9 Dec 2026): the strip consumes only scores.json
+    # graded legs (build_postmortem filters on grade outcome), and leg_line
+    # now carries eventId so two same-name fixtures are distinguishable
+    # at a glance. The 8 Dec strip's Bayern-Slavia corners LOSS is the
+    # SENIOR leg (sr:match:74166062, gismo counts, BE-confirmed); the youth
+    # leg (sr:match:74560736) is correctly held no_result and never
+    # surfaces here.
     return {"fixture": f"{pick.get('home')} v {pick.get('away')}",
             "league": pick.get("league"),
+            "eventId": pick.get("eventId"),
             "market": pick.get("market"),
             "outcome": pick.get("outcome"),
             "specifier": pick.get("specifier"),
@@ -614,7 +622,10 @@ def strip_html(date_iso, strip, weekday):
         rows.append(f"<h2>{title}</h2><div class=\"scroll\"><table>"
                     "<tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Score</th></tr>")
         for leg in legs:
-            rows.append(f"<tr><td>{esc(leg['fixture'])}<br><span class=\"meta\">{esc(leg.get('league'))}</span></td>"
+            meta = esc(leg.get('league'))
+            if leg.get('eventId'):
+                meta += f" · {esc(leg.get('eventId'))}"
+            rows.append(f"<tr><td>{esc(leg['fixture'])}<br><span class=\"meta\">{meta}</span></td>"
                         f"<td>{esc(leg.get('market') or '')} — {esc(leg.get('outcome') or '')}</td>"
                         f"<td class=\"num\">{fmt_odds(leg.get('odds'))}</td>"
                         f"<td class=\"num\">{esc(leg.get('result') or '—')}</td></tr>")

@@ -133,8 +133,13 @@ def _digits_line(value):
     if value is None:
         return None
     if abs(value * 10 - round(value * 10)) < 1e-9:
-        return str(int(round(value * 10)))
-    return str(int(round(value * 100)))
+        # Zero-pad: a half line is two digits ('05'), never one ('5').
+        # oracle parse_total_line requires >= 2 digits, so '5' made every
+        # 0.5-line leg unparseable (8 Dec 2026: 6 fh/sh Over 0.5 legs).
+        return str(int(round(value * 10))).zfill(2)
+    # Zero-pad to 3 digits as well: 0.25 -> '025' parses as 0.25 in the
+    # oracle (len 3 -> n/100); '25' would parse as 2.5.
+    return str(int(round(value * 100))).zfill(3)
 
 
 def _grade_via_leg(market_type, mr, odds, line=None):
@@ -269,6 +274,23 @@ def grade_goat_pick(pick, result_row):
                     return _not_gradeable(f"unparseable Win Either Half market: {market!r}")
                 # ORACLE weh_*: outscore in EITHER half (not "led at HT or FT").
                 return _grade_via_leg(f"weh_{side}", mr, odds)
+            if "Double Chance" in market:
+                # 2nd Half Double Chance (14 legs on 8 Dec 2026): a DC pick
+                # has no total specifier, so it must be graded BEFORE the
+                # totals path demands one. The oracle settles dc_1x/dc_12/
+                # dc_x2, and the sh_/fh_ prefix selects the half score.
+                dc = {"Home or Draw": "dc_1x", "Home or Away": "dc_12",
+                      "Draw or Away": "dc_x2"}.get(outcome)
+                if dc is None:
+                    return _not_gradeable(
+                        f"unparseable halves DC outcome: {outcome!r}")
+                prefix = ("fh_" if "1st Half" in market else
+                          "sh_" if "2nd Half" in market else None)
+                if prefix is None:
+                    return _not_gradeable(
+                        f"halves DC market is neither 1st nor 2nd half: "
+                        f"{market!r}")
+                return _grade_via_leg(f"{prefix}{dc}", mr, odds)
             total = _spec_value(spec, "total")
             if total is None:
                 return _not_gradeable(f"halves pick without total specifier: {spec!r}")
@@ -279,6 +301,33 @@ def grade_goat_pick(pick, result_row):
             if prefix is None:
                 return _not_gradeable(f"halves market is neither 1st nor 2nd half: {market!r}")
             return _grade_via_leg(f"{prefix}{side}{_digits_line(total)}", mr, odds, line=total)
+        if fam == "second_half_goals":
+            # 2nd-half goals = FT minus HT (closes F-239; 8 legs on 8 Dec
+            # 2026). Needs the HT score: without it the 2nd-half goals are
+            # unknowable and the leg stays not_gradeable, never graded
+            # from the FT score alone.
+            if mr.home_goals_ht is None or mr.away_goals_ht is None:
+                return _not_gradeable(
+                    "second-half goals need the half-time score")
+            if (mr.home_goals_ht < 0 or mr.away_goals_ht < 0
+                    or mr.home_goals_ht > mr.home_goals
+                    or mr.away_goals_ht > mr.away_goals):
+                # A half-time score above the full-time score is corrupt
+                # data; grading it off FT-HT arithmetic would silently
+                # mis-grade. Fail closed.
+                return _not_gradeable(
+                    "half-time score exceeds the full-time score -- corrupt data, refusing to guess")
+            total = _spec_value(spec, "total")
+            if total is None:
+                return _not_gradeable(
+                    f"second-half-goals pick without total specifier: {spec!r}")
+            direction = ("over" if outcome.startswith("Over") else
+                         "under" if outcome.startswith("Under") else None)
+            if direction is None:
+                return _not_gradeable(
+                    f"unparseable second-half-goals outcome: {outcome!r}")
+            return _grade_via_leg(
+                f"sh_{direction}{_digits_line(total)}", mr, odds, line=total)
         if fam == "both_halves":
             total = _spec_value(spec, "total")
             if total is None:
@@ -343,6 +392,46 @@ def grade_goat_pick(pick, result_row):
             # (F-234: the old regex only accepted a plain side, so the
             # three "Double Chance & Total" legs on 7 Dec 2026 stayed
             # unscored.)
+            # OR markets: "X Team Or Over/Under X.5" with outcome Yes/No.
+            # The side wins OR the total clears/fails the line (a union).
+            # Graded mechanically here; whether such picks may be SELECTED
+            # at all is the open rule-17 decision (F-241) -- this branch
+            # does not decide it.
+            m_or = re.match(
+                r"(Home|Away|Draw)(?: Team)? Or (Over|Under)\s+(?:X\.5|[\d.]+)",
+                market)
+            if m_or and outcome in ("Yes", "No"):
+                total = _spec_value(spec, "total")
+                if total is None:
+                    return _not_gradeable(
+                        f"OR market without total specifier: {spec!r}")
+                if not og.is_half(total):
+                    # A union is strictly W/L only on a half line. On a
+                    # whole (or quarter) line the total leg can push, so
+                    # the union/No settlement is undefined -- fail closed
+                    # instead of complementing a pushable union.
+                    return _not_gradeable(
+                        f"OR market needs a half line (unions can push on whole lines): {spec!r}")
+                side = m_or.group(1).lower()
+                direction = m_or.group(2).lower()
+                g = _grade_via_leg(
+                    f"{side}_or_{direction}{_digits_line(total)}",
+                    mr, odds, line=total)
+                if g["outcome"] == "not_gradeable":
+                    return g
+                if outcome == "Yes":
+                    return g
+                # "No" is the complement of the union: neither condition held.
+                flipped = {"W": "L", "L": "W"}.get(g["outcome"])
+                if flipped is None:
+                    return _not_gradeable(
+                        f"OR No market graded {g['outcome']} -- cannot complement")
+                word = "win" if flipped == "W" else "loss"
+                frac = STAKE_FRACTION[word]
+                return {"outcome": flipped, "outcome_word": word,
+                        "profit_fraction": frac,
+                        "profit_units": profit_units(frac, odds) if odds is not None else None,
+                        "reason": None}
             m_dc = re.match(
                 r"(Home/Draw|Home/Away|Draw/Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)",
                 outcome)
@@ -407,6 +496,76 @@ def grade_goat_pick(pick, result_row):
             won_side = ("home" if adj_home > adj_away
                         else "away" if adj_away > adj_home else "draw")
             word = "win" if won_side == side else "loss"
+            frac = STAKE_FRACTION[word]
+            return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
+                    "profit_fraction": frac,
+                    "profit_units": profit_units(frac, odds) if odds is not None else None,
+                    "reason": None}
+        if fam == "excluded_number_of_goals":
+            # "Not k" (closes F-236; 7 legs on 8 Dec 2026). The engine's own
+            # pricing definition (analyse_batch1.py:754-760,
+            # analyse_batch4.py:646-653): the bet wins when the goal count
+            # in scope is NOT the named number. Book bands are exhaustive
+            # (e.g. 0/1/2/3+), so a top band like '3+' reads as 3 or more --
+            # confirmed from the book's outcome ladder for the Koldingq leg
+            # (sr:match:72652524, "Excluded Goals - Away" outcomes 0/1/2/3+).
+            # Scope is decided by the market suffix. Half variants grade
+            # on the HALF total (a 1st Half variant graded on FT goals is
+            # a silent mis-grade -- adversarial review 9 Dec 2026); an
+            # unrecognised suffix fails closed instead of defaulting to
+            # the match total. Top bands are per scope: match 5+,
+            # team/half 3+; a '+' that is not the scope's top band is not
+            # a real book band.
+            low = market.lower()
+            if "1st half" in low or "first half" in low:
+                scope = "first_half"
+            elif "2nd half" in low or "second half" in low:
+                scope = "second_half"
+            elif market.endswith(" - Home"):
+                scope = "home"
+            elif market.endswith(" - Away"):
+                scope = "away"
+            elif market in ("Excluded Goals", "Excluded Number of Goals"):
+                scope = "match"
+            else:
+                return _not_gradeable(
+                    f"unrecognised excluded-goals market: {market!r}")
+            if scope == "first_half":
+                if mr.home_goals_ht is None or mr.away_goals_ht is None:
+                    return _not_gradeable(
+                        "excluded 1st-half goals need the half-time score")
+                count = mr.home_goals_ht + mr.away_goals_ht
+            elif scope == "second_half":
+                if mr.home_goals_ht is None or mr.away_goals_ht is None:
+                    return _not_gradeable(
+                        "excluded 2nd-half goals need the half-time score")
+                if (mr.home_goals_ht > mr.home_goals
+                        or mr.away_goals_ht > mr.away_goals):
+                    return _not_gradeable(
+                        "half-time score exceeds the full-time score -- corrupt data, refusing to guess")
+                count = ((mr.home_goals - mr.home_goals_ht)
+                         + (mr.away_goals - mr.away_goals_ht))
+            elif scope == "home":
+                count = mr.home_goals
+            elif scope == "away":
+                count = mr.away_goals
+            else:
+                count = mr.home_goals + mr.away_goals
+            m = re.fullmatch(r"(\d+)\+?", outcome.strip())
+            if not m:
+                return _not_gradeable(
+                    f"unparseable excluded-goals outcome: {outcome!r}")
+            excluded = int(m.group(1))
+            top_band = {"match": 5, "home": 3, "away": 3,
+                        "first_half": 3, "second_half": 3}[scope]
+            if outcome.strip().endswith("+"):
+                if excluded != top_band:
+                    return _not_gradeable(
+                        f"excluded-goals top band for {scope} is {top_band}+, not {outcome!r}")
+                won = count < excluded
+            else:
+                won = count != excluded
+            word = "win" if won else "loss"
             frac = STAKE_FRACTION[word]
             return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
                     "profit_fraction": frac,

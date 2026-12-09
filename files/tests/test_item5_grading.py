@@ -353,5 +353,298 @@ class TestDevigTrapAndEv(unittest.TestCase):
             grading.profit_units(1.0, 1.0)
 
 
+class TestGradeGoatPickDec2026Gaps(unittest.TestCase):
+    """8 Dec 2026 board legs that stayed not_gradeable (F-236/F-237/F-239).
+
+    Every case is a real leg from the 8 Dec board, graded here against its
+    delivered final score (FT/HT from scores.json). Expected outcomes were
+    hand-verified from the scores, not copied from the investigation's
+    summary: halves DC 10W/4L; fh_over5 5W; sh_over5 1L; second_half_goals
+    3W/5L; handicap_3way 9W/1L; excluded 5W/2L; result_and_totals 5W/1L.
+    """
+
+    def _res(self, hg, ag, ht_hg=0, ht_ag=0):
+        return {"home_score": hg, "away_score": ag,
+                "ht_home": ht_hg, "ht_away": ht_ag,
+                "source": "gismo:match_info"}
+
+    def _pick(self, fam, market, outcome, spec="", odds=1.80):
+        return {"market_family": fam, "market": market, "outcome": outcome,
+                "specifier": spec, "odds": odds}
+
+    def test_digits_line_zero_pads_half_lines(self):
+        # Fix 2: the docstring promises 0.5 -> '05'; the code returned '5',
+        # which oracle parse_total_line refuses (< 2 digits).
+        self.assertEqual(grading._digits_line(0.5), "05")
+        self.assertEqual(grading._digits_line(1.5), "15")
+        self.assertEqual(grading._digits_line(2.0), "20")
+        self.assertEqual(grading._digits_line(2.25), "225")
+
+    def test_digits_line_zero_pads_quarter_lines(self):
+        # Adversarial review (9 Dec 2026): sub-1.0 quarter lines
+        # mis-encoded -- 0.25 -> '25' parses as 2.5 in the oracle.
+        # The x100 branch is zero-padded to 3 digits so '025' parses
+        # as 0.25 (oracle _digits_line: len 3 -> n/100).
+        self.assertEqual(grading._digits_line(0.25), "025")
+        self.assertEqual(grading._digits_line(0.75), "075")
+        self.assertEqual(grading._digits_line(2.25), "225")
+        self.assertEqual(grading._digits_line(1.5), "15")
+
+    def test_halves_double_chance_8dec(self):
+        # Fix 1: 2nd Half Double Chance has no total specifier; the halves
+        # branch bailed before the DC logic. (FT, HT) -> SH score decides.
+        cases = [
+            # (outcome, ft_h, ft_a, ht_h, ht_a, expected)
+            ("Draw or Away", 3, 0, 3, 0, "W"),   # SH 0-0 draw
+            ("Home or Draw", 2, 2, 0, 0, "W"),   # SH 2-2 draw
+            ("Home or Draw", 1, 0, 0, 0, "W"),   # SH 1-0 home
+            ("Home or Draw", 3, 1, 1, 1, "W"),   # SH 2-0 home
+            ("Home or Draw", 0, 4, 0, 2, "L"),   # SH 0-2 away
+            ("Draw or Away", 3, 2, 2, 1, "W"),   # SH 1-1 draw
+            ("Draw or Away", 2, 2, 1, 2, "L"),   # SH 1-0 home
+            ("Draw or Away", 2, 2, 2, 0, "W"),   # SH 0-2 away
+            ("Home or Draw", 2, 1, 2, 0, "L"),   # SH 0-1 away
+            ("Home or Draw", 3, 0, 2, 0, "W"),   # SH 1-0 home
+            ("Home or Draw", 1, 1, 1, 1, "W"),   # SH 0-0 draw
+            ("Home or Draw", 3, 0, 0, 0, "W"),   # SH 3-0 home
+            ("Home or Draw", 3, 2, 2, 1, "W"),   # SH 1-1 draw
+            ("Draw or Away", 1, 0, 0, 0, "L"),   # SH 1-0 home
+        ]
+        for outcome, fh, fa, hh, ha, expected in cases:
+            pick = self._pick("halves", "2nd Half - Double Chance", outcome)
+            got = grading.grade_goat_pick(pick, self._res(fh, fa, hh, ha))
+            self.assertEqual(got["outcome"], expected,
+                             f"{outcome} FT {fh}-{fa} HT {hh}-{ha}: {got}")
+
+    def test_first_half_over_05_8dec(self):
+        # Fix 2: fh_over5 never parsed. All five 1st Half Over 0.5 legs won.
+        cases = [(0, 1, 0, 1), (1, 0, 1, 0), (5, 2, 2, 2),
+                 (1, 4, 0, 4), (0, 1, 0, 1)]
+        for fh, fa, hh, ha in cases:
+            pick = self._pick("halves", "1st Half - Over/Under",
+                              "Over 0.5", "total=0.5")
+            got = grading.grade_goat_pick(pick, self._res(fh, fa, hh, ha))
+            self.assertEqual(got["outcome"], "W", f"FT {fh}-{fa} HT {hh}-{ha}")
+
+    def test_second_half_over_05_8dec(self):
+        # Fix 2, second half: FT 2-0, HT 2-0 -> SH 0-0, Over 0.5 loses.
+        pick = self._pick("halves", "2nd Half - Total", "Over 0.5", "total=0.5")
+        got = grading.grade_goat_pick(pick, self._res(2, 0, 2, 0))
+        self.assertEqual(got["outcome"], "L")
+
+    def test_second_half_goals_8dec(self):
+        # Fix 3 (F-239): 2nd-half goals = FT - HT.
+        cases = [
+            # (outcome, spec, ft_h, ft_a, ht_h, ht_a, expected)
+            ("Over 0.5", "total=0.5", 0, 0, 0, 0, "L"),  # SH 0
+            ("Over 1.5", "total=1.5", 8, 0, 3, 0, "W"),  # SH 5
+            ("Over 2", "total=2", 0, 1, 0, 1, "L"),      # SH 0
+            ("Over 1.5", "total=1.5", 5, 1, 4, 1, "L"),  # SH 1
+            ("Over 1.5", "total=1.5", 1, 1, 0, 1, "L"),  # SH 1
+            ("Over 0.5", "total=0.5", 1, 6, 0, 2, "W"),  # SH 5
+            ("Over 1.5", "total=1.5", 2, 1, 1, 0, "W"),  # SH 2
+            ("Over 1.5", "total=1.5", 1, 1, 1, 0, "L"),  # SH 1
+        ]
+        for outcome, spec, fh, fa, hh, ha, expected in cases:
+            pick = self._pick("second_half_goals", "2nd Half - Total",
+                              outcome, spec)
+            got = grading.grade_goat_pick(pick, self._res(fh, fa, hh, ha))
+            self.assertEqual(got["outcome"], expected,
+                             f"{outcome} FT {fh}-{fa} HT {hh}-{ha}: {got}")
+
+    def test_second_half_goals_needs_half_time(self):
+        # No HT score -> not_gradeable, never graded from FT alone.
+        res = {"home_score": 2, "away_score": 1,
+               "ht_home": None, "ht_away": None, "source": "gismo:match_info"}
+        pick = self._pick("second_half_goals", "2nd Half - Total",
+                          "Over 0.5", "total=0.5")
+        self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"],
+                         "not_gradeable")
+
+    def test_second_half_goals_corrupt_half_time_refused(self):
+        # Adversarial review (9 Dec 2026): HT must be plausible
+        # (0 <= HT <= FT per side). FT 1-0 with HT 2-0 is impossible;
+        # grading it off FT-HT arithmetic would silently mis-grade.
+        res = {"home_score": 1, "away_score": 0,
+               "ht_home": 2, "ht_away": 0, "source": "gismo:match_info"}
+        pick = self._pick("second_half_goals", "2nd Half - Total",
+                          "Under 0.5", "total=0.5")
+        got = grading.grade_goat_pick(pick, res)
+        self.assertEqual(got["outcome"], "not_gradeable", got)
+
+    def test_handicap_3way_8dec(self):
+        # Fix 4 (already in repo main via F-235): the 10 8 Dec legs.
+        cases = [
+            # (outcome, ft_h, ft_a, expected)
+            ("Away (0:3)", 4, 2, "W"),   # adj 4-5 away
+            ("Away (0:2)", 2, 2, "W"),   # adj 2-4 away
+            ("Away (0:1)", 1, 0, "L"),   # adj 1-1 draw
+            ("Away (0:3)", 3, 2, "W"),   # adj 3-5 away
+            ("Home (2:0)", 1, 2, "W"),   # adj 3-2 home
+            ("Away (0:2)", 2, 2, "W"),   # adj 2-4 away
+            ("Away (0:2)", 0, 1, "W"),   # adj 0-3 away
+            ("Away (0:2)", 2, 1, "W"),   # adj 2-3 away
+            ("Away (0:2)", 1, 1, "W"),   # adj 1-3 away
+            ("Away (0:2)", 1, 3, "W"),   # adj 1-5 away
+        ]
+        for outcome, fh, fa, expected in cases:
+            pick = self._pick("handicap_3way", "Handicap", outcome)
+            got = grading.grade_goat_pick(pick, self._res(fh, fa))
+            self.assertEqual(got["outcome"], expected,
+                             f"{outcome} FT {fh}-{fa}: {got}")
+
+    def test_excluded_number_of_goals_8dec(self):
+        # Fix 5 (F-236): "not k" from the engine's own pricing definition.
+        # Bands are exhaustive: '3+' reads as 3 or more, confirmed from the
+        # book's outcome ladder for the Koldingq leg (0/1/2/3+).
+        cases = [
+            # (market, outcome, ft_h, ft_a, expected)
+            ("Excluded Goals", "2", 1, 0, "W"),        # total 1 != 2
+            ("Excluded Goals", "3", 3, 2, "W"),        # total 5 != 3
+            ("Excluded Goals - Away", "1", 3, 1, "L"), # away 1 == 1
+            ("Excluded Goals - Away", "0", 4, 0, "L"), # away 0 == 0
+            ("Excluded Goals - Away", "3+", 2, 0, "W"),  # away 0 < 3
+            ("Excluded Goals - Away", "1", 4, 0, "W"), # away 0 != 1
+            ("Excluded Goals - Home", "1", 2, 3, "W"), # home 2 != 1
+        ]
+        for market, outcome, fh, fa, expected in cases:
+            pick = self._pick("excluded_number_of_goals", market, outcome)
+            got = grading.grade_goat_pick(pick, self._res(fh, fa))
+            self.assertEqual(got["outcome"], expected,
+                             f"{market} {outcome} FT {fh}-{fa}: {got}")
+
+    def test_excluded_band_top_is_three_or_more(self):
+        # The '3+' band: away 3, 4, 5 goals all lose; away 2 wins.
+        for away, expected in ((3, "L"), (4, "L"), (5, "L"), (2, "W")):
+            pick = self._pick("excluded_number_of_goals",
+                              "Excluded Goals - Away", "3+")
+            got = grading.grade_goat_pick(pick, self._res(1, away))
+            self.assertEqual(got["outcome"], expected, f"away {away}")
+
+    def test_excluded_half_variants_grade_on_the_half_total(self):
+        # Adversarial review (9 Dec 2026, CRITICAL): half variants must
+        # grade on the HALF total, never the FT total. "Excluded Goals -
+        # 1st Half" is a real priced market (analyse_batch4, build_batch5,
+        # 8 Dec verdicts.json); the old code fell through to the match
+        # total and silently mis-graded it.
+        cases = [
+            # (market, outcome, ft_h, ft_a, ht_h, ht_a, expected)
+            ("Excluded Goals - 1st Half", "1", 1, 0, 0, 0, "W"),  # 1H 0 != 1
+            ("Excluded Goals - 1st Half", "0", 1, 0, 0, 0, "L"),  # 1H 0 == 0
+            ("Excluded Goals - 1st Half", "3+", 2, 1, 3, 0, "L"),  # 1H 3 >= 3
+            ("Excluded Goals - 1st Half", "3+", 2, 1, 1, 0, "W"),  # 1H 1 < 3
+            ("Excluded Goals - 2nd Half", "3", 2, 1, 1, 0, "W"),  # SH 2 != 3
+            ("Excluded Goals - 2nd Half", "2", 2, 1, 1, 0, "L"),  # SH 2 == 2
+            ("Excluded Number of Goals - First Half", "1", 1, 0, 0, 0, "W"),
+        ]
+        for market, outcome, fh, fa, hh, ha, expected in cases:
+            pick = self._pick("excluded_number_of_goals", market, outcome)
+            got = grading.grade_goat_pick(pick, self._res(fh, fa, hh, ha))
+            self.assertEqual(got["outcome"], expected,
+                             f"{market} {outcome} FT {fh}-{fa} HT {hh}-{ha}: {got}")
+
+    def test_excluded_half_variant_without_half_time_is_not_gradeable(self):
+        res = {"home_score": 1, "away_score": 0,
+               "ht_home": None, "ht_away": None, "source": "gismo:match_info"}
+        pick = self._pick("excluded_number_of_goals",
+                          "Excluded Goals - 1st Half", "1")
+        self.assertEqual(grading.grade_goat_pick(pick, res)["outcome"],
+                         "not_gradeable")
+
+    def test_excluded_unknown_suffix_fails_closed(self):
+        # An unrecognised market suffix must never default to the match
+        # total -- fail closed instead of guessing the scope.
+        pick = self._pick("excluded_number_of_goals",
+                          "Excluded Goals - Extra Time", "1")
+        got = grading.grade_goat_pick(pick, self._res(1, 0))
+        self.assertEqual(got["outcome"], "not_gradeable", got)
+
+    def test_excluded_top_band_must_match_the_scope(self):
+        # Top bands are per scope: match 5+, team/half 3+. A '+' outcome
+        # that is not the scope's top band is not a real book band --
+        # never guess it as one.
+        pick = self._pick("excluded_number_of_goals", "Excluded Goals", "3+")
+        got = grading.grade_goat_pick(pick, self._res(1, 0))
+        self.assertEqual(got["outcome"], "not_gradeable", got)
+        pick = self._pick("excluded_number_of_goals", "Excluded Goals", "5+")
+        got = grading.grade_goat_pick(pick, self._res(3, 2))
+        self.assertEqual(got["outcome"], "L", got)  # total 5 >= 5
+        got = grading.grade_goat_pick(pick, self._res(2, 1))
+        self.assertEqual(got["outcome"], "W", got)  # total 3 < 5
+
+    def test_result_and_totals_or_markets_8dec(self):
+        # Fix 6: "Team Or Over/Under X.5" Yes is a union (side wins OR
+        # total clears); the 8 Dec legs, plus the DC+total leg (already
+        # handled by the F-234 DC-AND path in repo main).
+        cases = [
+            # (market, outcome, spec, ft_h, ft_a, expected)
+            ("Away Team Or Over X.5", "Yes", "total=2.5", 4, 2, "W"),
+            ("Home Team Or Over X.5", "Yes", "total=2.5", 0, 2, "L"),
+            ("Away Team Or Under X.5", "Yes", "total=2.5", 3, 5, "W"),
+            ("Away Team Or Over X.5", "Yes", "total=2.5", 1, 2, "W"),
+            ("Home Team Or Over X.5", "Yes", "total=2.5", 1, 0, "W"),
+            ("Double Chance & Total", "Home/Away & Over 1.5",
+             "total=1.5", 0, 3, "W"),
+        ]
+        for market, outcome, spec, fh, fa, expected in cases:
+            pick = self._pick("result_and_totals", market, outcome, spec)
+            got = grading.grade_goat_pick(pick, self._res(fh, fa, 1, 1))
+            self.assertEqual(got["outcome"], expected,
+                             f"{market} {outcome} FT {fh}-{fa}: {got}")
+
+    def test_result_and_totals_or_under_union_is_not_over(self):
+        # F-249: oracle _grade_full routed _or_under through the OVER
+        # union. Home loses 0-1 with total 1 < 2.5: the Under union wins.
+        pick = self._pick("result_and_totals", "Home Team Or Under X.5",
+                          "Yes", "total=2.5")
+        got = grading.grade_goat_pick(pick, self._res(0, 1, 0, 1))
+        self.assertEqual(got["outcome"], "W", got)
+        # And the complement: same scores, outcome No -> the union held,
+        # so No loses.
+        pick = self._pick("result_and_totals", "Home Team Or Under X.5",
+                          "No", "total=2.5")
+        got = grading.grade_goat_pick(pick, self._res(0, 1, 0, 1))
+        self.assertEqual(got["outcome"], "L", got)
+        # Over union, No: home loses and total stays under -> No wins.
+        pick = self._pick("result_and_totals", "Home Team Or Over X.5",
+                          "No", "total=2.5")
+        got = grading.grade_goat_pick(pick, self._res(0, 2, 0, 1))
+        self.assertEqual(got["outcome"], "W", got)
+
+    def test_result_and_totals_draw_or_markets(self):
+        # Adversarial review (9 Dec 2026): the Draw form has no "Team"
+        # ("Draw Or Over X.5", build_batch5.py:1433) and the old regex
+        # missed it, leaving the leg not_gradeable though the oracle
+        # settles draw_or_over/draw_or_under.
+        cases = [
+            # (market, outcome, spec, ft_h, ft_a, expected)
+            ("Draw Or Over X.5", "Yes", "total=2.5", 1, 1, "W"),  # draw
+            ("Draw Or Over X.5", "No", "total=2.5", 1, 1, "L"),   # union held
+            ("Draw Or Over X.5", "Yes", "total=2.5", 3, 0, "W"),  # total 3
+            ("Draw Or Over X.5", "Yes", "total=2.5", 1, 0, "L"),  # neither
+            ("Draw Or Under X.5", "Yes", "total=2.5", 0, 0, "W"),  # draw
+            ("Draw Or Under X.5", "Yes", "total=2.5", 3, 0, "L"),  # neither
+        ]
+        for market, outcome, spec, fh, fa, expected in cases:
+            pick = self._pick("result_and_totals", market, outcome, spec)
+            got = grading.grade_goat_pick(pick, self._res(fh, fa, 1, 1))
+            self.assertEqual(got["outcome"], expected,
+                             f"{market} {outcome} FT {fh}-{fa}: {got}")
+
+    def test_result_and_totals_or_whole_line_is_not_gradeable(self):
+        # Adversarial review (9 Dec 2026): a union can only be strictly
+        # W/L on a half line. On a whole line the total leg can push, so
+        # the union/No settlement is undefined -- fail closed instead of
+        # complementing a pushable union.
+        pick = self._pick("result_and_totals", "Home Team Or Over X.5",
+                          "Yes", "total=2.0")
+        got = grading.grade_goat_pick(pick, self._res(0, 2, 0, 1))
+        self.assertEqual(got["outcome"], "not_gradeable", got)
+        pick = self._pick("result_and_totals", "Home Team Or Over X.5",
+                          "No", "total=2.0")
+        got = grading.grade_goat_pick(pick, self._res(0, 2, 0, 1))
+        self.assertEqual(got["outcome"], "not_gradeable", got)
+
+
 if __name__ == "__main__":
     unittest.main()

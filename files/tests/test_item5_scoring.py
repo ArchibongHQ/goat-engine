@@ -17,6 +17,8 @@ markets); BetExplorer parsing (synthetic + the live 1 Dec page);
 closing-snapshot parsing.
 """
 
+import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -29,6 +31,31 @@ import closing_odds_snapshot as snap_mod
 import clv as clv_mod
 import grading
 import results_fetch as rf
+
+
+def _load_local_module(name):
+    """Load <name>.py from THIS repo's files dir by path.
+
+    The full suite loads test_e3_score_path.py first, which imports
+    results_fetch from the LIVE pipeline dir (E3_MODULES_DIR defaults
+    to live) -- so a plain `import results_fetch` here would get the
+    live copy, which has no `league` parameter on find_betexplorer_row,
+    and the league-disambiguation tests would error in the suite while
+    passing standalone. Same trap test_f238_late_settlement.py already
+    works around for merge_event_lists. Loading by path guarantees this
+    file tests the repo code.
+    """
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        name + ".py")
+    spec = importlib.util.spec_from_file_location(name + "_local", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+if "league" not in inspect.signature(rf.find_betexplorer_row).parameters:
+    rf = _load_local_module("results_fetch")
 import scoring
 import learning_health_check as lhc
 
@@ -615,6 +642,166 @@ class TestHealthCheck(unittest.TestCase):
             self.assertIn("NOISE", report["roi_postmortem"]["note"])
         finally:
             os.unlink(path)
+
+
+class TestBetExplorerLeagueDisambiguation(unittest.TestCase):
+    """Fix 8: BetExplorer rows must match by league as well as teams+date.
+
+    On 8 Dec 2026 the same pairing played twice (UEFA Youth League
+    midday, UEFA Champions League 21:00). The teams+date-only matcher
+    took the senior 3-5 row for the youth fixture (gismo 2-2) and raised
+    a false D7 dispute on 7 legs. League matching resolves it: the BE
+    rows carry the tournament name, and the fixture carries its league.
+    BE day-page rows carry no kickoff time, so kickoff preference is not
+    implementable from row data -- league is the disambiguator.
+    """
+
+    def _be_rows(self):
+        return [
+            {"teams": "Bayern Munich - Slavia Prague",
+             "league": "UEFA Youth League", "date": "2026-12-08",
+             "hg": 2, "ag": 2, "hg_ht": 1, "ag_ht": 1},
+            {"teams": "Bayern Munich - Slavia Prague",
+             "league": "UEFA Champions League", "date": "2026-12-08",
+             "hg": 3, "ag": 5, "hg_ht": 1, "ag_ht": 3},
+        ]
+
+    def test_league_picks_youth_row(self):
+        row = rf.find_betexplorer_row(
+            self._be_rows(), "Bayern Munich", "Slavia Prague", "2026-12-08",
+            league="UEFA Youth League")
+        self.assertIsNotNone(row)
+        self.assertEqual((row["hg"], row["ag"]), (2, 2))
+
+    def test_league_picks_senior_row(self):
+        row = rf.find_betexplorer_row(
+            self._be_rows(), "Bayern Munich", "Slavia Prague", "2026-12-08",
+            league="UEFA Champions League")
+        self.assertIsNotNone(row)
+        self.assertEqual((row["hg"], row["ag"]), (3, 5))
+
+    def test_league_mismatch_is_none_never_guess(self):
+        # Only the senior row exists, but the fixture is the youth one:
+        # no match, never the other league's score.
+        row = rf.find_betexplorer_row(
+            self._be_rows()[1:], "Bayern Munich", "Slavia Prague",
+            "2026-12-08", league="UEFA Youth League")
+        self.assertIsNone(row)
+
+    def test_no_league_keeps_old_ambiguity_rule(self):
+        # Without a league the old behaviour stands: two different scores
+        # on the nearest date is ambiguous and yields None.
+        row = rf.find_betexplorer_row(
+            self._be_rows(), "Bayern Munich", "Slavia Prague", "2026-12-08")
+        self.assertIsNone(row)
+
+    def test_same_league_tier_tokens_must_agree(self):
+        # Adversarial review (9 Dec 2026): token-subset matching alone
+        # has proven false positives -- a tier/kind qualifier one side
+        # has and the other lacks means a different competition, even
+        # when the remaining tokens nest.
+        fps = [
+            ("Bundesliga", "Bundesliga 2"),
+            ("Erovnuli Liga", "Erovnuli Liga 2"),
+            ("Premier League", "Premier League Cup"),
+            ("National League", "National League North"),
+            ("Serie A", "Serie A Women"),
+            ("Serie A", "Serie B"),
+            ("UEFA Youth League", "UEFA Champions League"),
+        ]
+        for a, b in fps:
+            self.assertFalse(rf._same_league(a, b), f"{a!r} vs {b!r}")
+            self.assertFalse(rf._same_league(b, a), f"{b!r} vs {a!r}")
+
+    def test_same_league_allows_country_qualifiers_and_concat_names(self):
+        # Same competition, different prefixes: country qualifiers are
+        # the reason subset matching exists. "LaLiga" is a genuine
+        # SportyBet league name and must match BE's "Spain La Liga"
+        # (camelCase split before tokenising).
+        tps = [
+            ("Premier League", "Jamaica Premier League"),
+            ("Champions League", "UEFA Champions League"),
+            ("LaLiga", "Spain La Liga"),
+            ("La Liga", "Spain La Liga"),
+            ("Bundesliga", "Bundesliga"),
+        ]
+        for a, b in tps:
+            self.assertTrue(rf._same_league(a, b), f"{a!r} vs {b!r}")
+            self.assertTrue(rf._same_league(b, a), f"{b!r} vs {a!r}")
+        self.assertFalse(rf._same_league("League One", "League Two"))
+        self.assertFalse(rf._same_league("Primera Division", "La Liga"))
+
+    def test_apply_second_source_youth_no_false_dispute(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 9, 5, 0, tzinfo=timezone.utc)
+        event = {"eventId": "sr:match:74560736", "home": "Bayern Munich",
+                 "away": "Slavia Prague", "league": "UEFA Youth League",
+                 "kickoff_wat": "2026-12-08 12:00:00+01:00"}
+        fixtures = [{"eventId": "sr:match:74560736", "home": "Bayern Munich",
+                     "away": "Slavia Prague", "home_score": 2, "away_score": 2,
+                     "ht_home": 1, "ht_away": 1, "status": "Ended",
+                     "source": "gismo:match_info", "counts": {}}]
+        out, disputed, delta = rf.apply_second_source(
+            [event], fixtures, self._be_rows(), "2026-12-08",
+            {"sr:match:74560736": "resolved"}, now)
+        self.assertEqual(disputed, [])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].get("confirmed_by"), "betexplorer")
+        self.assertEqual(delta["confirmed"], 1)
+
+
+class TestPostmortemStripOnlyGradedLegs(unittest.TestCase):
+    """Fix 9 (F-240): the strip consumes only scores.json graded legs.
+
+    The 8 Dec strip's Bayern-Slavia corners LOSS is the SENIOR leg
+    (sr:match:74166062, gismo counts, BE-confirmed); the youth leg
+    (sr:match:74560736) is correctly held no_result. The strip was
+    right, but leg_line carried no eventId, so the two same-name
+    fixtures were indistinguishable at a glance -- that confusion
+    produced the false F-240 finding. leg_line now carries eventId.
+    """
+
+    def _scores_doc(self, picks):
+        return {
+            "picks": picks,
+            "summary": {"overall": {"hit_rate": 0.5, "profit_units": -1.0,
+                                    "roi": -0.1}, "clv": {}},
+            "by_confidence_band": [],
+        }
+
+    def _day_record(self, picks):
+        return {
+            "picks": {"selections": len(picks), "graded": 1, "win": 0,
+                      "loss": 1, "push": 0, "not_gradeable": 0},
+            "claimed_confidence_vs_hit_rate": {
+                "mean_claimed_confidence_graded": 55.0},
+            "slips_won": [],
+            "not_gradeable_picks": "none",
+        }
+
+    def test_ungraded_same_name_leg_never_surfaces(self):
+        import morning_scoring as ms_mod
+        senior = {"eventId": "sr:match:74166062", "home": "Bayern Munich",
+                  "away": "Slavia Prague", "league": "UEFA Champions League",
+                  "market": "Away Team Total Corners", "outcome": "Over 3.5",
+                  "specifier": "total=3.5", "odds": 3.10, "result": "3-5",
+                  "confidence": 55,
+                  "grade": {"outcome": "L", "profit_units": -1.0}}
+        youth = {"eventId": "sr:match:74560736", "home": "Bayern Munich",
+                 "away": "Slavia Prague", "league": "UEFA Youth League",
+                 "market": "2nd Half - Double Chance", "outcome": "Draw or Away",
+                 "specifier": "", "odds": 9.0, "result": None,
+                 "confidence": 60,
+                 "grade": {"outcome": "no_result", "profit_units": None}}
+        scores = self._scores_doc([senior, youth])
+        strip = ms_mod.build_postmortem(
+            "2026-12-08", "/tmp", scores, {"missing": []},
+            self._day_record([senior, youth]))
+        worst = strip["worst_misses"]
+        self.assertEqual(len(worst), 1)
+        self.assertEqual(worst[0]["fixture"], "Bayern Munich v Slavia Prague")
+        self.assertEqual(worst[0].get("eventId"), "sr:match:74166062")
+        self.assertEqual(worst[0]["grade"], "LOSS")
 
 
 if __name__ == "__main__":
