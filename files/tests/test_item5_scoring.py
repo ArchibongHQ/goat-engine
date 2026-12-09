@@ -17,6 +17,8 @@ markets); BetExplorer parsing (synthetic + the live 1 Dec page);
 closing-snapshot parsing.
 """
 
+import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -29,6 +31,31 @@ import closing_odds_snapshot as snap_mod
 import clv as clv_mod
 import grading
 import results_fetch as rf
+
+
+def _load_local_module(name):
+    """Load <name>.py from THIS repo's files dir by path.
+
+    The full suite loads test_e3_score_path.py first, which imports
+    results_fetch from the LIVE pipeline dir (E3_MODULES_DIR defaults
+    to live) -- so a plain `import results_fetch` here would get the
+    live copy, which has no `league` parameter on find_betexplorer_row,
+    and the league-disambiguation tests would error in the suite while
+    passing standalone. Same trap test_f238_late_settlement.py already
+    works around for merge_event_lists. Loading by path guarantees this
+    file tests the repo code.
+    """
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        name + ".py")
+    spec = importlib.util.spec_from_file_location(name + "_local", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+if "league" not in inspect.signature(rf.find_betexplorer_row).parameters:
+    rf = _load_local_module("results_fetch")
 import scoring
 import learning_health_check as lhc
 
