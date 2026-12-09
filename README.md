@@ -26,7 +26,7 @@ Verified 8 Dec 2026.
 | Grading coverage | Gaps F-233–F-238 being closed through the closeout queue (F-235 and F-238 merged 8 Dec). |
 | Live-vs-repo sync | F1, F2 and F3 live-synced and diff-verified 8 Dec. PRs #56 (F1) and #57 (F3) open, awaiting the merge decision. |
 | Test suite | 3,328 tests (9 Dec, PR #83). |
-| CI | Live — GitHub Actions runs the suite on push/PR to main. |
+| CI | Live — GitHub Actions runs the portable subset on push/PR to main. Tests that need VM-only fixtures (live pipeline files, daily run folders, scratch boards, run backups) skip when those fixtures are absent; the full 3,328-test suite runs locally on the dev VM. |
 | Releases | None yet — v0.1.0 release notes are prepared, held until the closeout queue finishes merging. |
 
 Open item (8 Dec): the corrected 8 Dec board's Telegram re-delivery.
