@@ -87,19 +87,42 @@ def has_fixture(name):
     A directory counts only when it is non-empty: the CI mimic hides a
     fixture root by bind-mounting an empty directory over it, so a bare
     exists() check would wrongly report a hidden root as present.
+    An unknown name is a bug in the guard, not a missing fixture: raise
+    ValueError naming the valid fixtures, so the typo is visible instead
+    of erroring the whole module with a bare KeyError.
     """
+    if name not in _CANDIDATES:
+        raise ValueError(
+            "unknown VM fixture %r (valid: %s)"
+            % (name, ", ".join(sorted(_CANDIDATES))))
     for p in _CANDIDATES[name]:
         path = os.path.expanduser(p)
-        if os.path.isfile(path):
-            return True
-        if os.path.isdir(path) and os.listdir(path):
-            return True
+        if not os.path.isdir(path):
+            continue
+        try:
+            if os.listdir(path):
+                return True
+        except OSError:
+            continue
     return False
 
 
 def has_path(path):
-    """True when the given path ("~" is expanded) exists."""
-    return os.path.exists(os.path.expanduser(path))
+    """True when the given path ("~" is expanded) exists.
+
+    Same rule as has_fixture: a directory counts only when it is
+    non-empty, so an empty-but-present directory never passes a guard
+    and lets the guarded test fail reading from it instead of skipping.
+    """
+    path = os.path.expanduser(path)
+    if os.path.isfile(path):
+        return True
+    if os.path.isdir(path):
+        try:
+            return bool(os.listdir(path))
+        except OSError:
+            return False
+    return False
 
 
 def requires_fixture(*names):
@@ -128,14 +151,6 @@ def require_fixture_or_skip(*names):
     if missing:
         raise unittest.SkipTest(
             "VM-only fixture absent: %s" % ", ".join(missing))
-
-
-def requires_any_fixture(*names):
-    """Decorator: skip the test unless at least one named fixture exists."""
-    found = [n for n in names if has_fixture(n)]
-    return unittest.skipUnless(
-        found,
-        "VM-only fixture absent: none of %s" % ", ".join(names))
 
 
 def require_path_or_skip(*paths):

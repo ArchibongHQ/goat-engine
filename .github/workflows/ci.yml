@@ -16,6 +16,13 @@ on:
   pull_request:
     branches: [main]
 
+# Cancel a queued/running CI run when a newer push lands on the same
+# ref: rapid pushes otherwise queue redundant runs, each fetching the
+# 176 MB LFS golden-master fixture.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
