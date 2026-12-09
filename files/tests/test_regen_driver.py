@@ -32,8 +32,10 @@ MORNING_RUN = "/home/hatch/workspace/backups/goat-run-2026-12-02"
 NE5 = os.path.expanduser(
     "~/workspace/scratch/neural-engine/ne5-goal-verifier/fullboard4")
 sys.path.insert(0, STAGE)
-# NE15 landing layout: regenerate_board.py is a run-folder script.
-sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+# NE15 landing layout: regenerate_board.py is staged into the run
+# folder at run time; the canonical copy lives in the files dir.
+# (The old files/run-folder/ sys.path entry never existed in this
+# repo, so it is dropped rather than kept as a no-op.)
 
 import regenerate_board as rb  # noqa: E402
 import slip_builder  # noqa: E402
@@ -92,8 +94,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         script_dir = tempfile.mkdtemp(prefix="ne15-b5-script-")
         fake_home = tempfile.mkdtemp(prefix="ne15-b5-home-")
         try:
-            shutil.copy(os.path.join(STAGE, "run-folder",
-                                     "regenerate_board.py"),
+            shutil.copy(os.path.join(STAGE, "regenerate_board.py"),
                         os.path.join(script_dir, "regenerate_board.py"))
             live = os.path.join(
                 fake_home, "workspace",

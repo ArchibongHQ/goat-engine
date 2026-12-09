@@ -422,8 +422,7 @@ class TestConvertFamiliesIdempotent(unittest.TestCase):
             json.dump(list_form, f)
         env = dict(os.environ, GOAT_RUN_DIR=td, TMPDIR=TMP)
         proc = subprocess.run(
-            [sys.executable, os.path.join(STAGE, "run-folder",  # INTEGRATION: run-folder script
-                                          "convert_families.py")],
+            [sys.executable, os.path.join(STAGE, "convert_families.py")],
             capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         with open(os.path.join(td, "early_analysis.json")) as f:

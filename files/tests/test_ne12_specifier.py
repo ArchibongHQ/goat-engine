@@ -398,8 +398,11 @@ class TestD7D8(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 def load_book_main():
-    # INTEGRATION: book_main_slips.py is a run-folder script.
-    path = os.path.join(STAGING, "run-folder", "book_main_slips.py")
+    # INTEGRATION: book_main_slips.py is a run-folder script at run
+    # time (a copy is staged into the run folder at prep); the
+    # canonical copy lives in the files dir, which is what this
+    # test loads. files/run-folder/ never existed in this repo.
+    path = os.path.join(STAGING, "book_main_slips.py")
     spec = importlib.util.spec_from_file_location("book_main_ne12", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
