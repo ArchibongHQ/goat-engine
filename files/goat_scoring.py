@@ -121,7 +121,11 @@ F7_INTERIM_BANDS = [
 # Loop, never by environment. When True, band_gap() returns the fitted
 # discount for the band; every caller (batch drivers, tier1_ratings,
 # verifier swap) moves together through this one seam.
-F7_INTERIM_ENABLED = False
+# FLIPPED ON 9 Dec 2026 (PR #77 merged, Phase B review GO, Peter's approval):
+# the fitted map is live. REVERT RULE: if after >=7 scored days (~1,000 picks)
+# the cumulative fitted-vs-band log-loss improvement is <= 0 or its 95% CI
+# includes zero in the wrong direction, one-line revert to False.
+F7_INTERIM_ENABLED = True
 
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see

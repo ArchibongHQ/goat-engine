@@ -34,8 +34,10 @@ class TestF7InterimCalibration(unittest.TestCase):
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
 
-    def test_flag_defaults_off(self):
-        self.assertFalse(gs.F7_INTERIM_ENABLED)
+    def test_flag_is_on_after_activation(self):
+        # Pinned ON by the 9 Dec 2026 flip (PR #77 merged, Phase B GO).
+        # The pin stays: nobody flips this silently either way.
+        self.assertTrue(gs.F7_INTERIM_ENABLED)
 
     def test_band_gap_off_is_the_interim_map(self):
         gs.F7_INTERIM_ENABLED = False
