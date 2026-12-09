@@ -69,11 +69,22 @@ class TestRegenEndToEnd(unittest.TestCase):
         # league_base_rates.json from the same dir — all three must be
         # staged with it or _TIER1_RATINGS is None and three_odds
         # builds empty (the slip is then absent from slips.json).
+        # tier1_ratings itself imports goat_scoring, goat_pricing and
+        # model_core (all stdlib-only) — they must be staged too, or
+        # the staged tier1_ratings dies on ImportError and Tier 1 is
+        # silently unavailable: the report rebuild then builds
+        # three_odds empty while the booker (which puts the files dir
+        # on sys.path) rebuilds it with 5 legs and refuses to book
+        # (F-250, 9 Dec 2026 — the staged layout must be
+        # self-contained, never depend on the launching shell's
+        # PYTHONPATH).
         for name in ("build_report.py", "slips_config.json",
                      "slip_builder.py", "goal_verifier_story.py",
                      "goat_verifier_rederive.py",
                      "goat_verifier_market_model.py",
                      "tier1_ratings.py", "tier1_stakes.py",
+                     "goat_scoring.py", "goat_pricing.py",
+                     "model_core.py",
                      "league_base_rates.json"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
@@ -152,6 +163,17 @@ class TestRegenEndToEnd(unittest.TestCase):
         # sr:match:73160512 flips MISMATCH -> AGREE (D6 ev_mm
         # clears the -3.0% floor under power). The M1 leg
         # (sr:match:72221448) stays KEEP_LABELLED.
+        # F7 re-pin (9 Dec 2026, fitted map live — measured by running
+        # the regen on this board, three runs agreeing): swaps 2 -> 0,
+        # KEEP_LABELLED 34 -> 53. The fitted map's smaller (at 70%+
+        # negative) discounts raise every ĉ, so more story/audit
+        # triggers fire — and both interim swaps are blocked at the
+        # target-audit gate (76512772 and 77398818 audit
+        # WEAKLY_SUPPORTED; the audit's confidence-formula check still
+        # uses its own interim BAND_DISCOUNTS table,
+        # goal_verifier_evidence.py:192, owed as F-249 — the outcome
+        # is fail-closed). The M1 leg (sr:match:72221448) stays
+        # KEEP_LABELLED.
         with open(os.path.join(run_dir, "verdicts.json"),
                   encoding="utf-8") as fh:
             promoted = json.load(fh)
@@ -164,10 +186,10 @@ class TestRegenEndToEnd(unittest.TestCase):
         actions = {v["goal_verifier"].get("action") for v in gv_blocks}
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "SWAP"), 2)
+                if v["goal_verifier"].get("action") == "SWAP"), 0)
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 34)
+                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 53)
         # The M1 leg is KEEP_LABELLED under NE32 (it swapped under
         # NE31): no target's ĉ beats the engine pick's ĉ (76.0%) by
         # > 2pts, so no swap is proposed; trigger GOAL_AUDIT.
@@ -197,11 +219,23 @@ class TestRegenEndToEnd(unittest.TestCase):
         # calibrated pool — fixtures rated by tier1_ratings, gated by
         # the §2.1/§2.2 support test, booked as FT Over 1.5 from
         # events.json. (The W pool it replaced ranked Over 2.5 edges
-        # from the totals reason; gate run 3 Dec: 6 legs @3.43.) The
-        # pool is fine on this board (28 fixtures pass the gates), so
-        # the slip builds here too. 'Match result 10' is BACK (NE31):
-        # F7's removal restores the board's 10 SUPPORTED match-result
-        # legs (raw_edge < +3), so the slip builds with 10 legs.
+        # from the totals reason; gate run 3 Dec: 6 legs @3.43.)
+        # F7 re-pin (9 Dec 2026, fitted map live — measured by running
+        # the regen on this board, runs agreeing on md5 1b0ff26e): the
+        # report rebuild produces 9 slips, '3 odds' at 5 legs.
+        # CORRECTION (F-250): the earlier reading — 8 slips, no '3
+        # odds', "the fitted labels starve the Tier-1 pool" — was
+        # wrong. It was measured with Tier 1 silently unavailable in
+        # the staged layout (tier1_ratings could not import
+        # goat_scoring, so three_odds built empty) while the booker
+        # rebuilt it with 5 legs and refused the mismatch. With the
+        # Tier-1 chain staged (goat_scoring/goat_pricing/model_core),
+        # three_odds builds 5 legs on the fitted board too.
+        # thousand_odds is 23 legs (was 22 on the interim board).
+        # 'Match result 10' is BACK (NE31) but short: 4 legs on the
+        # fitted board (was 10 on the interim board — the fitted
+        # verifier labels 53 legs, so fewer match-result legs stay
+        # slip-eligible).
         with open(os.path.join(run_dir, "slips.json"),
                   encoding="utf-8") as fh:
             slips = json.load(fh)["slips"]

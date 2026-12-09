@@ -391,7 +391,8 @@ class TestTier1(unittest.TestCase):
         # FT Over 1.5 at live book odds. The six fixtures rate
         # IDENTICALLY here: the synthetic board carries no enrichment,
         # so every rating falls back to league means (lam 1.50/1.10,
-        # p_model 74.5, c_hat 62.5, band C, xg acceptable) — the edge
+        # p_model 74.5, c_hat 78.3 with the F7 fitted map live, band C,
+        # xg acceptable) — the edge
         # values (10..5) no longer rank anything, and the leg order is
         # Python's stable sort preserving input order, NOT a ranking
         # signal. (Real boards, where ratings differ, are covered by
@@ -439,7 +440,7 @@ class TestTier1(unittest.TestCase):
         self.assertEqual(jr["joint_input"], "p_model")
         self.assertAlmostEqual(jr["joint_hit_rate"], 0.745 ** 4,
                                places=4)
-        self.assertAlmostEqual(jr["joint_c_hat"], 0.625 ** 4, places=4)
+        self.assertAlmostEqual(jr["joint_c_hat"], 0.783 ** 4, places=4)
         self.assertAlmostEqual(jr["market_implied_joint"], 0.729 ** 4,
                                places=4)
         self.assertAlmostEqual(jr["break_even"], 1.0 / 1.30 ** 4,
@@ -466,8 +467,8 @@ class TestTier1(unittest.TestCase):
                 "selection_desc": "Over 1.5", "market_id": "18"})
             self.assertNotIn("goal_verifier", v)
             self.assertEqual(v["p_model_pct"], 74.5)
-            self.assertEqual(v["c_hat"], 62.5)
-            self.assertEqual(v["confidence"], 62.5)
+            self.assertEqual(v["c_hat"], 78.3)
+            self.assertEqual(v["confidence"], 78.3)
 
     def test_empty_when_no_qualifying_over_1_5(self):
         # No totals reason at all -> empty. A selected Over 1.5 pick
@@ -504,7 +505,8 @@ class TestTier1Accumulate(unittest.TestCase):
     fails the book test returns EMPTY legs with a "no slip: book test
     failed" shortfall — the recipe NEVER books short. (On these
     synthetic boards there is no enrichment, so every fixture rates
-    the league-mean fallback: p_model 74.5, c_hat 62.5, band C.)"""
+    the league-mean fallback: p_model 74.5, c_hat 78.3 with the F7
+    fitted map live, band C.)"""
 
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)

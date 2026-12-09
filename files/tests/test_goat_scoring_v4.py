@@ -30,6 +30,16 @@ import goat_scoring as gs
 
 
 class TestV4GateIsRaw(unittest.TestCase):
+    # These scenarios pin band-map values (written before the F7 flip).
+    # Force the flag off so the scenario is exact; the fitted map is
+    # covered by test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
+
     def test_a_raw_edge_plus7_calibrated_minus2_passes_gate_ranks_low(self):
         # raw 74% vs margin-removed implied 67%: raw edge +7 -> gate PASSES.
         # Band gap at 67% implied is 9 -> confidence 65, calibrated edge
@@ -206,6 +216,16 @@ class TestMarginRemovalShared(unittest.TestCase):
 
 
 class TestCornerDiscountOnce(unittest.TestCase):
+    # This scenario pins band-map values (written before the F7 flip).
+    # Force the flag off so the scenario is exact; the fitted map is
+    # covered by test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
+
     def test_d_corner_minus4_applies_once(self):
         # Bucaramanga v Cali, 2 Dec early pass (real verdict):
         # raw 70.6%, margin-removed implied 61.7%, corner pick.
@@ -288,6 +308,16 @@ class TestEvMarkets(unittest.TestCase):
 
 
 class TestScoreShape(unittest.TestCase):
+    # These scenarios pin band-map values (written before the F7 flip).
+    # Force the flag off so the scenario is exact; the fitted map is
+    # covered by test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
+
     def test_edge_component_clips(self):
         # FIX 5 Dec 2026 (§2(a)): signed Edge on [-20,+20] -> [0,100];
         # 0 edge scores 50, negative value loses points.
@@ -363,6 +393,16 @@ class TestScoreShape(unittest.TestCase):
 class TestRecordedCalibratedEdge(unittest.TestCase):
     """recorded_calibrated_edge(): the verdict-side calibrated edge the
     verifier's D4 and swap paths share — one definition, in gs."""
+
+    # These scenarios pin band-map values (written before the F7 flip).
+    # Force the flag off so the scenario is exact; the fitted map is
+    # covered by test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
 
     def test_non_ev_is_confidence_minus_implied(self):
         v = {"confidence": 58, "implied_prob": 61.7, "raw_prob": 70.6,

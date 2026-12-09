@@ -40,6 +40,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import goat_scoring as _goat_scoring  # noqa: E402  (F7 flag for pre-flip pins)
 import goat_verifier
 from goat_verifier_p8 import _s6_params, evaluate_s6
 from goat_verifier_swap import (
@@ -127,6 +128,17 @@ def pmm_accept_fixture():
 
 
 class TestFloorBothRoutes(unittest.TestCase):
+    # These scenarios pin band-map values (written before the F7 flip:
+    # score_gain / p_mm margins move with the fitted map). Force the
+    # flag off so the scenario is exact; the fitted map is covered by
+    # test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = _goat_scoring.F7_INTERIM_ENABLED
+        _goat_scoring.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        _goat_scoring.F7_INTERIM_ENABLED = self._saved
+
     def test_floor_admits_1_20_and_1_23_now(self):
         # NE31: the F-191 floor is removed. Under the v4 combined score
         # the floor fixture's DC 1X clears ONLY the p_mm margin (+17.2

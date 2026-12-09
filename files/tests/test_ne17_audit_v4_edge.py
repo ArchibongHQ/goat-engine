@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(HERE))  # staging dir: patched modules
 
 import goal_verifier_evidence as ge  # noqa: E402
 from goal_verifier_evidence import _check_arithmetic, audit_board  # noqa: E402
+import goat_scoring as gs  # noqa: E402
 from goat_merge import normalise_verdict  # noqa: E402
 
 RUN_DIR = os.path.expanduser("~/workspace/daily-runs/2026-12-02")
@@ -76,6 +77,16 @@ def _arith(v, family=None):
 
 class AuditV4EdgeCase(unittest.TestCase):
     """(i)-(iii): the SCORE_EDGE check accepts either definition."""
+
+    # These scenarios pin band-map values (written before the F7 flip).
+    # Force the flag off so the scenario is exact; the fitted map is
+    # covered by test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
 
     def test_v4_only_edge_audits_clean(self):
         # (i) Edge 70.0 matches ONLY the v4 formula (5 x calibrated
@@ -290,6 +301,16 @@ class AuditV4EdgeCase(unittest.TestCase):
 
 class AuditBoardCase(unittest.TestCase):
     """The patched audit on the real boards (read-only)."""
+
+    # The recorded board is a band-map-era board; the audit must run
+    # under the band map to check consistency. Force the flag off;
+    # the fitted map is covered by test_f7_interim_calibration.py.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
 
     @classmethod
     def setUpClass(cls):
