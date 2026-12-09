@@ -95,7 +95,37 @@ class TestArms(unittest.TestCase):
                          st.consensus_trial(books_b, "sportybet_ng"))
 
 
+def _r2_corpus_missing():
+    """2-4 Dec run folders whose replication inputs are absent.
+
+    Mirrors shadow_trial_f8._load_json: events.json, else events.json.gz,
+    plus results.json, for each day. The corpus is VM-only daily run
+    data (2 Dec events.json alone is ~186 MB) and must stay off GitHub,
+    so on the runner -- where none of it exists -- the replication test
+    skips instead of failing on 0 rows. Follows the ci_skip pattern
+    (path-based skipUnless at the narrowest level: this one test; the
+    other 8 tests in this module are pure and keep running on CI).
+    """
+    missing = []
+    for day in ("2026-12-02", "2026-12-03", "2026-12-04"):
+        d = os.path.join(st.DEFAULT_RUN_ROOT, day)
+        has_events = (os.path.isfile(os.path.join(d, "events.json"))
+                      or os.path.isfile(os.path.join(d, "events.json.gz")))
+        has_results = os.path.isfile(os.path.join(d, "results.json"))
+        if not (has_events and has_results):
+            missing.append(day)
+    return missing
+
+
+_R2_CORPUS_MISSING = _r2_corpus_missing()
+
+
 class TestR2Replication(unittest.TestCase):
+    @unittest.skipUnless(
+        not _R2_CORPUS_MISSING,
+        "VM-only fixture absent: 2-4 Dec run folders %s "
+        "(events.json[.gz] + results.json)"
+        % ", ".join(_R2_CORPUS_MISSING))
     def test_replication_reproduces_r2_numbers(self):
         # R2 published (474 fixtures, 2-4 Dec): LL prop 0.9728, power
         # 0.9744, mean diff +0.0016, z +0.60. The harness must land
