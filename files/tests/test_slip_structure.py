@@ -147,10 +147,11 @@ def _strong_event(ev):
     """Attach a football-data block that rates the fixture strong:
     home attack 2.6 goals/match at home (raw 2.0 vs the league-mean
     1.30), everything else league-average. lam_h ~2.31 / lam_a ~1.10
-    -> p_model ~86, so the leg passes the 5th-leg quality gate
-    (p_model >= 75) and ranks above the 74.5 league-mean legs. Used
+    -> p_model ~85.8 (F6 re-pin 9 Dec 2026: fitted RHO -0.042,
+    was ~86), so the leg passes the 5th-leg quality gate
+    (p_model >= 75) and ranks above the 73.8 league-mean legs. Used
     by the cap test: on a no-enrichment board every fixture rates
-    p_model 74.5, below the gate, so the 5th leg is never taken and
+    p_model 73.8, below the gate, so the 5th leg is never taken and
     the quality gate binds before the cap."""
     ev["football_data"] = {
         "teams": {
@@ -392,14 +393,17 @@ class TestTier1(unittest.TestCase):
         # FT Over 1.5 at live book odds. The six fixtures rate
         # IDENTICALLY here: the synthetic board carries no enrichment,
         # so every rating falls back to league means (lam 1.50/1.10,
-        # p_model 74.5, c_hat 78.3 with the F7 fitted map live, band C,
-        # xg acceptable) — the edge
+        # p_model 73.8, c_hat 77.6 with the F7 fitted map live and the
+        # F6 fitted RHO -0.042, band C, xg acceptable) — the edge
         # values (10..5) no longer rank anything, and the leg order is
         # Python's stable sort preserving input order, NOT a ranking
         # signal. (Real boards, where ratings differ, are covered by
-        # compiler/test_tier1_compiler.py.) Accumulate: 1.30^4 =
+        # compiler/test_tier1_compiler.py.) F6 re-pin (9 Dec 2026):
+        # the fitted pooled RHO -0.042 (was hand-set -0.1) lowers the
+        # league-mean p_model 74.5 -> 73.8 and c_hat 78.3 -> 77.6; the
+        # joint rates move with them. Accumulate: 1.30^4 =
         # 2.8561 first reaches the 2.50 target, so 4 legs book; joint
-        # prod(p_model) = 0.745^4 = 30.8% >= 25% floor.
+        # prod(p_model) = 0.738^4 = 29.7% >= 25% floor.
         fixtures = [w_fixture(i, edge=11.0 - i, combined=90.0 - i)
                     for i in range(1, 7)]
         # 7: thin_data -> OUT
@@ -436,12 +440,12 @@ class TestTier1(unittest.TestCase):
         self.assertIsNone(t1["shortfall"])
         self.assertEqual(t1["qualified"], 6)
         # The book test runs on prod(p_model), not prod(c_hat):
-        # joint_hit_rate 0.745^4 = 30.8% >= 25% floor.
+        # joint_hit_rate 0.738^4 = 29.7% >= 25% floor.
         jr = t1["joint_rates"]
         self.assertEqual(jr["joint_input"], "p_model")
-        self.assertAlmostEqual(jr["joint_hit_rate"], 0.745 ** 4,
+        self.assertAlmostEqual(jr["joint_hit_rate"], 0.738 ** 4,
                                places=4)
-        self.assertAlmostEqual(jr["joint_c_hat"], 0.783 ** 4, places=4)
+        self.assertAlmostEqual(jr["joint_c_hat"], 0.776 ** 4, places=4)
         self.assertAlmostEqual(jr["market_implied_joint"], 0.729 ** 4,
                                places=4)
         self.assertAlmostEqual(jr["break_even"], 1.0 / 1.30 ** 4,
@@ -467,9 +471,9 @@ class TestTier1(unittest.TestCase):
                 "market_name": "Over/Under", "specifier": "total=1.5",
                 "selection_desc": "Over 1.5", "market_id": "18"})
             self.assertNotIn("goal_verifier", v)
-            self.assertEqual(v["p_model_pct"], 74.5)
-            self.assertEqual(v["c_hat"], 78.3)
-            self.assertEqual(v["confidence"], 78.3)
+            self.assertEqual(v["p_model_pct"], 73.8)
+            self.assertEqual(v["c_hat"], 77.6)
+            self.assertEqual(v["confidence"], 77.6)
 
     def test_empty_when_no_qualifying_over_1_5(self):
         # No totals reason at all -> empty. A selected Over 1.5 pick
@@ -506,8 +510,8 @@ class TestTier1Accumulate(unittest.TestCase):
     fails the book test returns EMPTY legs with a "no slip: book test
     failed" shortfall — the recipe NEVER books short. (On these
     synthetic boards there is no enrichment, so every fixture rates
-    the league-mean fallback: p_model 74.5, c_hat 78.3 with the F7
-    fitted map live, band C.)"""
+    the league-mean fallback: p_model 73.8, c_hat 77.6 with the F7
+    fitted map live and the F6 fitted RHO -0.042, band C.)"""
 
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
@@ -522,8 +526,8 @@ class TestTier1Accumulate(unittest.TestCase):
     def test_accumulate_stops_at_first_product_at_or_above_target(self):
         # 1.50^2 = 2.25 < 2.50; 1.50^3 = 3.375 >= 2.50: stops at 3 legs
         # even though 6 eligible legs exist — the 4th leg is NOT taken.
-        # Book test: 3 legs, product 3.375 >= 2.00, joint 0.745^3 =
-        # 41.4% >= 25% -> books.
+        # Book test: 3 legs, product 3.375 >= 2.00, joint 0.738^3 =
+        # 40.2% >= 25% -> books.
         out = self._build(6, 1.50)
         t1 = out["three_odds"]
         self.assertEqual([v["eventId"] for v in t1["legs"]],
@@ -538,7 +542,7 @@ class TestTier1Accumulate(unittest.TestCase):
         # exhausted. The book test fails on legs (2 < 3) and product
         # (1.69 < 2.00) — under C2/C5 the slip returns EMPTY legs
         # with the honest shortfall, never a 2-leg slip. (The joint
-        # 0.745^2 = 55.5% would have passed on its own.)
+        # 0.738^2 = 54.5% would have passed on its own.)
         out = self._build(2, 1.30)
         t1 = out["three_odds"]
         self.assertEqual(t1["legs"], [])
@@ -583,13 +587,15 @@ class TestTier1Accumulate(unittest.TestCase):
         # 1.02^5 = 1.10 < 2.50: the product never reaches the target,
         # so accumulation runs to the cap — exactly 5 legs, no more.
         # The first 5 fixtures are rated strong via football-data
-        # goals (p_model ~86), so they pass the 5th-leg quality gate
+        # goals (p_model ~85.8, F6 re-pin 9 Dec 2026: the fitted pooled
+        # RHO -0.042, was hand-set -0.1, lowers the strong rating from
+        # ~86), so they pass the 5th-leg quality gate
         # (p_model >= 75); the remaining 45 rate the league-mean
-        # 74.5 and are never reached. The book test then fails on
-        # product (1.10 < 2.00) — the joint (47.9%) passes — so the
+        # 73.8 and are never reached. The book test then fails on
+        # product (1.10 < 2.00) — the joint (46.5%) passes — so the
         # slip returns EMPTY legs with the honest shortfall. (On a
         # no-enrichment board the quality gate binds first: every
-        # fixture rates 74.5, the 5th leg is never taken and
+        # fixture rates 73.8, the 5th leg is never taken and
         # accumulation stops at 4 legs @1.08.)
         fixtures = []
         for i in range(50):
@@ -607,7 +613,7 @@ class TestTier1Accumulate(unittest.TestCase):
         self.assertIn("no slip: book test failed", t1["shortfall"])
         self.assertIn("product 1.10 < 2.00", t1["shortfall"])
         self.assertIn("accumulated 5 leg(s) @1.10", t1["shortfall"])
-        self.assertIn("joint prod(p_model) 47.9%", t1["shortfall"])
+        self.assertIn("joint prod(p_model) 46.5%", t1["shortfall"])
 
     def test_ceiling_stops_before_three(self):
         # The ceiling (3.50) bites before the target: first leg 2.00
@@ -874,7 +880,7 @@ class TestTier3Composite(unittest.TestCase):
         # 1.30 legs: fixtures 1-3 (combined 50/49/48, below the Tier 5
         # cutoff) rate into the Tier 1 pool, and the 4th accumulated
         # leg is filler 10 (1.30^4 = 2.86 first reaches 2.50; joint
-        # 0.745^4 = 30.8% >= 25% -> books). Fixture 4 is a goals_leg
+        # 0.738^4 = 29.7% >= 25% -> books). Fixture 4 is a goals_leg
         # with combined 97.0 and NO event, so it is not Tier 1-rated
         # at all — it enters Tier 3 as a Tier 5 rest leg (top
         # combined score). Fixtures 1-3 reach Tier 3 with only Tier 1
@@ -1097,7 +1103,7 @@ class TestNesting(unittest.TestCase):
         # removed from the board. C2/C5 (4 Dec 2026): Tier 1 needs
         # >= 3 rated fixtures to book (book test legs >= 3), so the
         # board carries three Tier 1 fixtures (combined 99/98/97):
-        # 1.30^3 = 2.197 >= 2.00 floor, joint 0.745^3 = 41.4% >= 25%
+        # 1.30^3 = 2.197 >= 2.00 floor, joint 0.738^3 = 40.2% >= 25%
         # floor -> books all three, and the top leg lands in
         # three_odds.
         top, top_ev = w_fixture(0, edge=12.0, combined=99.0)
