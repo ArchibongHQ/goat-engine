@@ -628,7 +628,19 @@ class TestSwapTargetAuditGate(unittest.TestCase):
 
 class TestGoalBoundsParse(unittest.TestCase):
     """NE5: the book's Goal Bounds outcomes include "+" ranges and
-    exact totals; the old regex accepted only "N-M"."""
+    exact totals; the old regex accepted only "N-M".
+
+    FIX 1 (6 Dec 2026) changed the re-derivation itself: a Goal
+    Bounds probability is the BOOK's margin-removed exact-total
+    probability for the range, read off the live inventory — NOT the
+    Poisson lambda sum the old tests pinned. Poisson overstates
+    P(1-3) by ~4pts, so a Poisson re-derivation would flag every
+    Goal Bounds leg as a disagreement. Without a live inventory the
+    branch abstains (None), never Poisson. These tests pin the FIX 1
+    behaviour: abstain with no inventory, book-partition values with
+    one. Expected values below are hand-computed from the odds
+    (margin-removed over the partition), not copied from the code.
+    """
 
     def test_parse_variants(self):
         parse = rd._parse_goal_bounds
@@ -642,54 +654,72 @@ class TestGoalBoundsParse(unittest.TestCase):
         self.assertIsNone(parse("Over 2.5"))
         self.assertIsNone(parse(""))
 
-    def _bounds_record(self):
-        # h1: 0.5 for / 0.5 against per team; h2: 1.5 / 1.5 per team.
-        # Home lambda 2.0, away lambda 2.0, match total 4.0, h1 total 1.0.
-        return {"goal_timing_halves": {
-            "home": halves_record(0.5, 0.5, 1.5, 1.5),
-            "away": halves_record(0.5, 0.5, 1.5, 1.5)},
-            "matches": 10}
-
     @staticmethod
-    def _pmf_range(lam, lo, hi):
-        def pmf(k):
-            return math.exp(-lam) * (lam ** k) / math.factorial(k)
-        if hi is None:
-            return 1.0 - sum(pmf(k) for k in range(lo))
-        return sum(pmf(k) for k in range(lo, hi + 1))
+    def _live_event(market, outcomes):
+        return {"odds": {"markets": [{"name": market,
+                                      "outcomes": outcomes}]}}
 
-    def _rederive(self, market, outcome):
-        rec = self._bounds_record()
-        means = rd.league_half_means({"sr:match:9001": rec})
-        corner = rd.league_corner_mean({"sr:match:9001": rec})
+    def _rederive(self, market, outcome, event=None):
         return rd.rederive_probability(
-            "goal_bounds", market, outcome, "", None, rec,
-            means, corner, "Alpha FC", "Beta FC")
+            "goal_bounds", market, outcome, "", event, {},
+            {}, None, "Alpha FC", "Beta FC")
 
-    def test_plus_range_uses_match_lambda(self):
-        prob, _reason = self._rederive("Goal Bounds", "2-5+")
-        self.assertIsNotNone(prob)
-        self.assertAlmostEqual(prob, self._pmf_range(4.0, 2, 5), places=4)
+    def test_no_live_inventory_abstains(self):
+        # No live inventory -> abstain, never a Poisson fallback.
+        for market, outcome in (("Goal Bounds", "2-5+"),
+                                ("Goal Bounds - Home", "1-3+"),
+                                ("Goal Bounds - Away", "3+")):
+            prob, reason = self._rederive(market, outcome, event=None)
+            self.assertIsNone(prob, (market, outcome))
+            self.assertIn("live inventory", reason)
 
-    def test_team_bounds_use_team_lambda_not_match_total(self):
-        prob, _reason = self._rederive("Goal Bounds - Home", "1-3+")
+    def test_book_partition_match_total(self):
+        # Match partition 0,1,2,3,4,5+ at 10/5/4/5/10/8:
+        # inv = .1+.2+.25+.2+.1+.125 = .975; exact 2 = .25/.975.
+        # "2-5+" covers 2,3,4,5+: (.25+.2+.1+.125)/.975 = .6923.
+        # (The range outcome itself is listed in the market — as the
+        # book lists it — but its own odds do not enter the value:
+        # the value is the sum of the covered exact-total probs.)
+        event = self._live_event("Goal Bounds", {
+            "0": 10.0, "1": 5.0, "2": 4.0,
+            "3": 5.0, "4": 10.0, "5+": 8.0, "2-5+": 1.4})
+        prob, _reason = self._rederive("Goal Bounds", "2-5+", event)
         self.assertIsNotNone(prob)
-        self.assertAlmostEqual(prob, self._pmf_range(2.0, 1, 3), places=4)
-        # The match-total value (0.4152) is clearly different.
-        self.assertNotAlmostEqual(prob, self._pmf_range(4.0, 1, 3), places=2)
+        self.assertAlmostEqual(prob, 0.6923, places=4)
+        prob, _reason = self._rederive("Goal Bounds", "2", event)
+        self.assertIsNotNone(prob)
+        self.assertAlmostEqual(prob, 0.2564, places=4)
 
-    def test_half_bounds_use_half_lambda(self):
-        prob, _reason = self._rederive("Goal Bounds - 1st Half", "1-3+")
+    def test_book_partition_team_total(self):
+        # Team partition 0,1,2,3+ at 4/2.5/3/2: inv = .25+.4+.3333+.5
+        # = 1.4833; "1-3+" (open-ended [1, inf)) covers 1,2,3+:
+        # (.4+.3333+.5)/1.4833 = .8315. The team value differs from
+        # the match-partition value for the same range: FIX 1 de-vigs
+        # team markets over their own partition, not the match one.
+        event = self._live_event("Goal Bounds - Home", {
+            "0": 4.0, "1": 2.5, "2": 3.0, "3+": 2.0, "1-3+": 1.18})
+        prob, _reason = self._rederive("Goal Bounds - Home", "1-3+",
+                                       event)
         self.assertIsNotNone(prob)
-        self.assertAlmostEqual(prob, self._pmf_range(1.0, 1, 3), places=4)
+        self.assertAlmostEqual(prob, 0.8315, places=4)
 
-    def test_open_tail_and_exact_total(self):
-        prob, _reason = self._rederive("Goal Bounds - Away", "3+")
+    def test_book_partition_half_and_open_tail(self):
+        # Half partition 0,1,2,3+ at 2/3/6/4: inv = .5+.3333+.1667+.25
+        # = 1.25; "1-3+" covers 1,2,3+: (.3333+.1667+.25)/1.25 = .6.
+        event = self._live_event("Goal Bounds - 1st Half", {
+            "0": 2.0, "1": 3.0, "2": 6.0, "3+": 4.0, "1-3+": 1.5})
+        prob, _reason = self._rederive("Goal Bounds - 1st Half",
+                                       "1-3+", event)
         self.assertIsNotNone(prob)
-        self.assertAlmostEqual(prob, self._pmf_range(2.0, 3, None), places=4)
-        prob, _reason = self._rederive("Goal Bounds", "2")
+        self.assertAlmostEqual(prob, 0.6, places=4)
+        # Open tail "3+" on the team partition is just exact["3+"]:
+        # .5/1.4833 = .3371.
+        team = self._live_event("Goal Bounds - Away", {
+            "0": 4.0, "1": 2.5, "2": 3.0, "3+": 2.0})
+        prob, _reason = self._rederive("Goal Bounds - Away", "3+",
+                                       team)
         self.assertIsNotNone(prob)
-        self.assertAlmostEqual(prob, self._pmf_range(4.0, 2, 2), places=4)
+        self.assertAlmostEqual(prob, 0.3371, places=4)
 
 
 class TestCapBasis(unittest.TestCase):
