@@ -504,9 +504,10 @@ def grade_side_or_total(
     away: int,
     side: Literal["home", "away", "draw"],
     line: float,
+    direction: Literal["over", "under"] = "over",
 ) -> Outcome:
-    """`Home/Away/Draw or Over n` — the side wins the match (or, for `draw`, the
-    match is drawn) OR the total clears n.
+    """`Home/Away/Draw or Over/Under n` — the side wins the match (or, for `draw`, the
+    match is drawn) OR the total clears n (over) / fails n (under).
 
     A union of two mutually exclusive legs, so it can never push: exactly one of
     the two conditions holds or neither does. `line` is the total-goals line.
@@ -514,10 +515,13 @@ def grade_side_or_total(
     `"home" if startswith("home") else "away"` choice in `_grade_full` and was
     graded as `away_or_over25`, i.e. every "Draw or Over N - No" learning row
     carried the wrong outcome.
+    [2026-12-09 F-243] `direction` added: Under unions are NOT the same as
+    over unions -- a low total with a losing side is a WIN for an Under
+    union. The old code routed both directions through the over union.
     """
     side_won = {"home": home > away, "away": away > home, "draw": home == away}[side]
-    total_over = (home + away) > line
-    return "win" if (side_won or total_over) else "loss"
+    total_hit = (home + away) > line if direction == "over" else (home + away) < line
+    return "win" if (side_won or total_hit) else "loss"
 
 
 _MS_SCORE = re.compile(r"(\d+)\s*:\s*(\d+)")
@@ -1136,8 +1140,9 @@ def _grade_full(h: int, a: int, mt: str, line: Optional[float]) -> Optional[Outc
         parsed_union = parse_total_line(mt.split("_or_", 1)[1])
         if parsed_union is None:
             return None
-        ln = line if line is not None else parsed_union[0]
-        return grade_side_or_total(h, a, side, ln)
+        ln, direction = parsed_union
+        ln = line if line is not None else ln
+        return grade_side_or_total(h, a, side, ln, direction)
     if mt == "dc_1x":
         return grade_double_chance(h, a, frozenset({"home", "draw"}))
     if mt == "dc_12":
