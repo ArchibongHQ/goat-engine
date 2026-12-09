@@ -336,7 +336,11 @@ class TestEvidenceAudit(unittest.TestCase):
         self.assertEqual(audit["verdict"], "WEAKLY_SUPPORTED")
         self.assertAlmostEqual(audit["recomputed_prob"], 77.1, delta=0.1)
         self.assertAlmostEqual(audit["delta_pts"], 6.5, delta=0.1)
-        self.assertEqual(audit["flags"], [])
+        # F-249 re-pin (9 Dec 2026): the fitted audit now also flags
+        # CONF_FORMULA_MISMATCH + SCORE_CONF_MISMATCH — the recorded
+        # confidence on this 2 Dec pick is interim-era.
+        self.assertEqual(audit["flags"], ["CONF_FORMULA_MISMATCH",
+                                          "SCORE_CONF_MISMATCH"])
 
     def test_not_supported_when_delta_at_least_10(self):
         rec = totals_record(1.0)  # recomputed 48.2%
@@ -472,9 +476,13 @@ class TestTargetReaudit(unittest.TestCase):
         audit = gv.audit_swap_target(verdict, target, totals_record(1.0))
         self.assertAlmostEqual(audit["recomputed_prob"], 73.3, delta=0.1)
         self.assertAlmostEqual(audit["delta_pts"], 1.7, delta=0.1)
-        # The synthetic verdict's own consistency flags downgrade it to
-        # WEAKLY; the point is the target IS auditable (not NO_BASIS).
-        self.assertEqual(audit["verdict"], "WEAKLY_SUPPORTED")
+        # F-249 re-pin (9 Dec 2026): the target now audits SUPPORTED —
+        # the fitted confidence-formula check agrees with the
+        # synthetic verdict's fitted confidence, so the only flag left
+        # is IMPLIED_NOT_MARGIN_REMOVED. The point stands: the target
+        # IS auditable (not NO_BASIS).
+        self.assertEqual(audit["verdict"], "SUPPORTED")
+        self.assertEqual(audit["flags"], ["IMPLIED_NOT_MARGIN_REMOVED"])
         self.assertNotIn("NO_BASIS", audit["flags"])
 
     def test_audit_swap_target_exotic_family_unverifiable(self):
@@ -1581,13 +1589,28 @@ class TestFullBoardDec2(unittest.TestCase):
         # Agree 3 / mismatch 174 / unverifiable 1 / skipped 6 and the
         # audit tally 96 SUPPORTED / 67 WEAKLY / 15 NOT_SUPPORTED are
         # unchanged from the interim run.
+        # F-249 re-pin (9 Dec 2026, audit table fixed — _band_discount
+        # now delegates to goat_scoring.band_gap, probe
+        # /tmp/f249-probe-fullboard-wofdr9xt): swaps 0 -> 4, labels
+        # 53 -> 49, keep 131 unchanged. The 4 swaps are 76512772,
+        # 73842754, 74289560 and 77398818 — their targets now audit
+        # SUPPORTED at the M1 gate, so the swaps ship. (68380682,
+        # which ships as a swap on the live tree, does not swap on
+        # this tree — trigger NONE, no target is proposed for it —
+        # a pre-existing tree difference in the swap proposal, not
+        # an F-249 effect.) The audit tally is now 0 SUPPORTED /
+        # 163 WEAKLY / 15 NOT_SUPPORTED over the 178 audited legs:
+        # every leg on this 2 Dec board carries an interim-era
+        # recorded confidence, so the fitted audit flags
+        # CONF_FORMULA_MISMATCH on all of them. Agree 3 / mismatch
+        # 174 / unverifiable 1 / skipped 6 are unchanged.
         self.assertEqual(result["verdict"], "PASS_LABELLED")
         self.assertEqual(result["summary"]["agree"], 3)
         self.assertEqual(result["summary"]["mismatch"], 174)
         self.assertEqual(result["summary"]["unverifiable"], 1)
         self.assertEqual(result["summary"]["skipped"], 6)
-        self.assertEqual(result["summary"]["swaps"], 0)
-        self.assertEqual(result["summary"]["labels"], 53)
+        self.assertEqual(result["summary"]["swaps"], 4)
+        self.assertEqual(result["summary"]["labels"], 49)
         self.assertEqual(result["summary"]["keep"], 131)
         self.assertEqual(result.get("reverted_swaps"), [])
         # NE21: the frozen-clock leg — Sporting CP v Uniao de Leiria,
@@ -1637,15 +1660,22 @@ class TestFullBoardDec2(unittest.TestCase):
         # RESULT-2.md) — the outcome here is fail-closed (no swap
         # ships on a disagreeing audit), so the test pins the
         # measured behaviour rather than the table being fixed here.
+        # F-249 re-pin (9 Dec 2026, audit table fixed — probe
+        # /tmp/f249-probe-fullboard-wofdr9xt): the F7 paragraph above
+        # is superseded. The 1X2 Home @1.15 target now audits
+        # SUPPORTED (recomputed 86.0, delta 1.9, flag
+        # MODEL_INCONSISTENT only), so the M1 gate lets the swap
+        # SHIP. Trigger stays GOAL_STORY; the leg's own verdict stays
+        # UNVERIFIABLE (its D7 AGREE is pinned above).
         leg_76512772 = next(
             leg for leg in result["legs"]
             if leg["eventId"] == "sr:match:76512772")
         block_76512772 = leg_76512772.get("goal_verifier") or {}
-        self.assertEqual(block_76512772.get("action"), "KEEP_LABELLED")
+        self.assertEqual(block_76512772.get("action"), "SWAP")
         self.assertEqual(block_76512772.get("trigger"), "GOAL_STORY")
         self.assertEqual(
             (block_76512772.get("swap_target_audit") or {}).get("verdict"),
-            "WEAKLY_SUPPORTED")
+            "SUPPORTED")
         # Gate invariant (NE28 F1): a SHIPPED swap's target audit is
         # SUPPORTED — UNVERIFIABLE, WEAKLY_SUPPORTED and NOT_SUPPORTED
         # targets never ship.
@@ -1696,7 +1726,14 @@ class TestFullBoardDec2(unittest.TestCase):
         # (sr:match:76990444, sr:match:77233898, sr:match:77253748),
         # verified against the pre-skip run. NOT_SUPPORTED stays 15.
         # The tally now covers 178 audited legs + 6 skipped.
-        self.assertEqual(audits, {"SUPPORTED": 96, "WEAKLY_SUPPORTED": 67,
+        # F-249 re-pin (9 Dec 2026, audit table fixed — probe
+        # /tmp/f249-probe-fullboard-wofdr9xt): audit tallies are now
+        # 0 SUPPORTED / 163 WEAKLY / 15 NOT_SUPPORTED. All 96
+        # SUPPORTED legs move to WEAKLY: their recorded confidences
+        # are interim-era, so the fitted audit flags
+        # CONF_FORMULA_MISMATCH on every one. NOT_SUPPORTED is
+        # unchanged at 15.
+        self.assertEqual(audits, {"WEAKLY_SUPPORTED": 163,
                                   "NOT_SUPPORTED": 15})
         # S6 ran on every MISMATCH leg (leg-level s6_evaluation) and
         # found no outlier on this board. D2 power re-pin (6 Dec

@@ -180,6 +180,12 @@ class TestRegenEndToEnd(unittest.TestCase):
         # goal_verifier_evidence.py:192, owed as F-249 — the outcome
         # is fail-closed). The M1 leg (sr:match:72221448) stays
         # KEEP_LABELLED.
+        # F-249 re-pin (9 Dec 2026, audit table fixed — _band_discount
+        # now delegates to goat_scoring.band_gap, live run
+        # ne15-e2e-nsp7o68y): swaps 0 -> 4, KEEP_LABELLED 53 -> 49.
+        # The 4 swaps are 76512772, 73842754, 74289560 and 77398818
+        # (same four as the ne5 full-board re-pin). The M1 leg
+        # (sr:match:72221448) stays KEEP_LABELLED.
         with open(os.path.join(run_dir, "verdicts.json"),
                   encoding="utf-8") as fh:
             promoted = json.load(fh)
@@ -192,10 +198,10 @@ class TestRegenEndToEnd(unittest.TestCase):
         actions = {v["goal_verifier"].get("action") for v in gv_blocks}
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "SWAP"), 0)
+                if v["goal_verifier"].get("action") == "SWAP"), 4)
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 53)
+                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 49)
         # The M1 leg is KEEP_LABELLED under NE32 (it swapped under
         # NE31): no target's ĉ beats the engine pick's ĉ (76.0%) by
         # > 2pts, so no swap is proposed; trigger GOAL_AUDIT.
@@ -242,14 +248,21 @@ class TestRegenEndToEnd(unittest.TestCase):
         # fitted board (was 10 on the interim board — the fitted
         # verifier labels 53 legs, so fewer match-result legs stay
         # slip-eligible).
+        # F-249 re-pin (9 Dec 2026, audit table fixed — live run
+        # ne15-e2e-nsp7o68y): 5 slips. 'Lottery ticket', '20,000
+        # odds', 'Defensible 10' and 'Corners 10' drop out (0 legs):
+        # on this interim-era board no leg audits SUPPORTED under
+        # the fitted audit, so only the Tier-1 '3 odds' pool and the
+        # pivot-fed categories build. thousand_odds is 9 legs (was
+        # 23); 'Match result 10' builds short: 2 legs (was 4).
+        # '3 odds' still builds with 5 legs.
         with open(os.path.join(run_dir, "slips.json"),
                   encoding="utf-8") as fh:
             slips = json.load(fh)["slips"]
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["100 odds", "1000 odds", "Lottery ticket",
-                    "20,000 odds", "Defensible 10", "3 odds",
-                    "Halves 10", "Corners 10", "Match result 10"]))
+            sorted(["100 odds", "1000 odds", "3 odds",
+                    "Halves 10", "Match result 10"]))
         # The checklist step ran and recorded the verifier outcome
         # (even though it then failed the run on pre-existing FAILs).
         with open(os.path.join(run_dir, "checklist.json"),
