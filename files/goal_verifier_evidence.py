@@ -189,6 +189,9 @@ __all__ = ["audit_pick", "audit_board", "audit_priced_lines",
 # stated confidence is discounted by the band gap for the band the
 # (margin-removed) implied probability falls in; corner picks take a
 # further -4. Bands are keyed by the band floor in percent.
+# F-249 (9 Dec 2026): this literal is now ONLY the fallback inside
+# _band_discount. The live table is goat_scoring.band_gap, which follows
+# the F7 flag (fitted map live since PR #77) and any future flip.
 BAND_DISCOUNTS = {0: 33, 10: 23, 20: 18, 30: 15, 40: 11, 50: 11, 60: 9,
                   70: 12, 80: 12, 90: 12}
 
@@ -266,11 +269,21 @@ def _norm_implied(implied):
 
 
 def _band_discount(implied_pct):
-    """Calibration band discount for an implied probability (percent)."""
+    """Calibration band discount for an implied probability (percent).
+
+    F-249 (9 Dec 2026): delegates to goat_scoring.band_gap, the single
+    source of truth — it follows the F7 flag (fitted map live) and any
+    future flip, so the audit recomputes confidence with the same map
+    the engine priced it with. Falls back to the BAND_DISCOUNTS
+    literal only if the delegate is unavailable.
+    """
     if implied_pct is None:
         return 12.0
-    band = int(implied_pct // 10) * 10
-    return float(BAND_DISCOUNTS.get(band, 12))
+    try:
+        return float(goat_scoring.band_gap(implied_pct))
+    except Exception:
+        band = int(implied_pct // 10) * 10
+        return float(BAND_DISCOUNTS.get(band, 12))
 
 
 _LAM_PATTERNS = [

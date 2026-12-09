@@ -126,7 +126,7 @@ MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
 # — tier1_ratings could not import goat_scoring, so the report
 # rebuild built three_odds empty while the booker rebuilt it with
 # 5 legs and refused the mismatch. Do not re-pin to e5bed4e7.
-SLIPS_JSON_MD5 = "1b0ff26edb8554121fae5fcd2f197bb4"
+SLIPS_JSON_MD5 = "3e851fd992e3d7339188e639a15004fd"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.

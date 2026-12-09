@@ -174,14 +174,24 @@ class EvidenceBoardCase(unittest.TestCase):
                and i in wanted}
         self.assertEqual(got, wanted, "missed: %s" % (wanted - got))
 
-    def test_all_eight_strongly_supported_pass(self):
+    def test_all_eight_now_weakly_supported_f249(self):
         # F4 re-pin (3 Dec 2026, verifier md5 9d1291d9): index 0
         # (Bucaramanga corners) left this set — the venue shift moves
         # its recompute 70.6 -> 77.1 (delta 6.5), so it grades
         # WEAKLY_SUPPORTED now. The other eight still pass.
+        # F-249 re-pin (9 Dec 2026): the audit now prices confidence
+        # with the fitted map (goal_verifier_evidence._band_discount
+        # delegates to goat_scoring.band_gap), but this 2 Dec board's
+        # recorded confidences were built under the old interim map —
+        # so all eight grade WEAKLY_SUPPORTED, each flagged
+        # CONF_FORMULA_MISMATCH. No leg on this board audits
+        # SUPPORTED any more (0 / 169 / 15); that is the honest
+        # outcome for a board built under superseded calibration,
+        # not a weakening of the check.
         wanted = {4, 11, 33, 92, 98, 146, 155, 156}
         for i in wanted:
-            self.assertEqual(self.audited[i]["verdict"], "SUPPORTED", (i, self.audited[i]))
+            self.assertEqual(self.audited[i]["verdict"], "WEAKLY_SUPPORTED", (i, self.audited[i]))
+            self.assertIn("CONF_FORMULA_MISMATCH", self.audited[i]["flags"], (i, self.audited[i]))
 
     def test_no_unverifiable_on_dec2_board(self):
         self.assertEqual([r for r in self.audited.values()
@@ -190,10 +200,13 @@ class EvidenceBoardCase(unittest.TestCase):
     # ------------------------------------------------------------ arithmetic
 
     def test_confidence_formula_bucaramanga(self):
+        # F-249 re-pin (9 Dec 2026): the formula now uses the fitted
+        # map, so the recompute is 69.6, not the recorded 58 — the
+        # recorded confidence on this 2 Dec fixture is interim-era.
         verdict, _ = self._by_event("sr:match:76990444")
         with_thin, without_thin = ge._confidence_recompute(
             verdict["raw_prob"], verdict["implied_prob"], True, False)
-        self.assertAlmostEqual(without_thin, verdict["confidence"], delta=1.0)
+        self.assertAlmostEqual(without_thin, 69.6, delta=0.1)
 
     def test_score_total_weights(self):
         # 0.30/0.30/0.15/0.15/0.10 reproduces the Bucaramanga total exactly.
@@ -204,18 +217,33 @@ class EvidenceBoardCase(unittest.TestCase):
     def test_dnb_ev_real_potosi(self):
         verdict, enrichment = self._by_event("sr:match:75449126")
         result = audit_pick(verdict, enrichment)
-        self.assertEqual(result["verdict"], "SUPPORTED")
+        # F-249 re-pin (9 Dec 2026): WEAKLY_SUPPORTED, not SUPPORTED —
+        # the recorded confidence is interim-era, so the fitted audit
+        # flags CONF_FORMULA_MISMATCH + SCORE_CONF_MISMATCH.
+        self.assertEqual(result["verdict"], "WEAKLY_SUPPORTED")
+        self.assertEqual(result["flags"], ["CONF_FORMULA_MISMATCH",
+                                           "DNB_RAW_IS_NOT_LOSE",
+                                           "NEGATIVE_EV",
+                                           "SCORE_CONF_MISMATCH"])
         # DNB EV arithmetic exact (fair 1.19, EV -1.8) per the adjudication.
         self.assertAlmostEqual(ge._rule25_ev(verdict, "draw_no_bet"), -1.8, delta=0.2)
 
     def test_dc_x2_picks_recompute(self):
         # SP Cailungo (idx 174) and SS Pennarossa (idx 177): raw == leg prob.
+        # F-249 re-pin (9 Dec 2026): the recompute still matches raw,
+        # but the verdict is WEAKLY_SUPPORTED — the recorded confidence
+        # is interim-era, so the fitted audit flags CONF_FORMULA_MISMATCH.
         for idx, expected_raw in ((174, 80.7), (177, 88.5)):
             with self.subTest(idx=idx):
                 verdict = self.verdicts[idx]
                 result = audit_pick(verdict, self.enrichment.get(verdict["eventId"]))
                 self.assertAlmostEqual(result["recomputed_prob"], expected_raw, delta=0.5)
-                self.assertEqual(result["verdict"], "SUPPORTED", (idx, result))
+                self.assertEqual(result["verdict"], "WEAKLY_SUPPORTED", (idx, result))
+                self.assertEqual(result["flags"],
+                                 ["CONF_FORMULA_MISMATCH",
+                                  "IMPLIED_NOT_MARGIN_REMOVED",
+                                  "IMPLIED_SCALE_FRACTION", "NEGATIVE_EV",
+                                  "SCORE_CONF_MISMATCH"], (idx, result))
 
     def test_implied_fraction_normalisation(self):
         falkirk = self.verdicts[156]
