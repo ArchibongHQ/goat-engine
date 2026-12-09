@@ -2757,6 +2757,253 @@
 - Fix: DONE 6 Dec ~13:49 WAT (Peter approved): separate cron `goat-all-fixtures-builder` created (goal-owned, interval 1h, first run Sun 6 Dec 14:01:54 WAT, timeout 3600s). It runs hourly and, for today's date, builds the file only if report.html + codes.json exist and all_fixtures_<date>.html is missing; it syncs the builder + verifier from the live files dir, builds, runs all 9 checks, delivers to main chat + Telegram + WhatsApp on success, and on failure writes all_fixtures_withheld_<date>.json (marker prevents an hourly retry loop) and reports the failing check. OOM caution (never json.load the 877 MB events.json) is in the job body. The job does NOT fix the pipeline's step 9B itself — step 9B remains in the pipeline body, and this job is the safety net that catches it when step 9B is skipped.
 - Verifier: (pending) the job builds and delivers all_fixtures_<date>.html (all 9 checks pass) on a future run; until then the fix is not verified.
 
+### F-224 — book_slips_api.py records bound_market_id but never bound_specifier, so run_checklist.py book-verify FAILs every leg with a non-empty specifier
+
+- Date: 2026-12-07 (~02:37 WAT, found by the 7 Dec withheld-board fix coordinator from checklist.json + booking_2026-12-07.json)
+- Severity: HIGH
+- Source: 7 Dec withheld-board fix (checklist.json book-verify evidence + booking file inspection)
+- Claim: The main-run API booker (`book_slips_api.py`, live files dir) records `bound_market_id`, `bound_market`, `bound_outcome` and `bound_odds` on every booked leg, but never records `bound_specifier`. `run_checklist.py` book-verify (C9 triple check, `run_checklist.py:1093-1104`) compares each booked leg's `(bound_market_id, bound_specifier)` against the slip leg's `(market_id, specifier)`; a missing specifier reads as `""`, so every leg whose slip specifier is non-empty FAILs the comparison. The early-pass booker (`book_early_slips.py`) DOES record `bound_specifier` (see `early_booking_journal.json`: `total=1.5`, `""`, `hcp=0.5` on the 3 Overnight legs), so this is a main-run booker recording gap, not a checklist bug.
+- Evidence:
+  - `python3 -c` count over `~/workspace/daily-runs/2026-12-07/booking_2026-12-07.json`: 67 booked legs, 67 without `bound_specifier`; `grep -c bound_specifier booking_2026-12-07.json` = 0.
+  - Checklist book-verify evidence flags EXACTLY the legs with non-empty slip specifiers (all 5 Tier-1 `total=1.5` legs, all `total=0.5`/`total=2.5` team-total legs, `total=3.5`/`total=2.5`/`total=4.5` corners legs, `hcp=-0.5` Al Sadd leg) and flags NONE of the specifier-`""` legs (Match result 10, Halves 10, the `""`-specifier legs inside 1000/20000/Defensible) — the pattern is a perfect match for a missing-specifier record, not for wrong-market bookings.
+  - Live-code proof (share-read of each code vs slips.json) by the fix's book-verify agent (report in `~/workspace/scratch/fix-2026-12-07-board/book-verify/REPORT.md`, ~03:55-04:00 WAT, read-only GETs on all 9 unique codes): ZERO live legs mismatch a slip leg on (marketId, specifier, outcome desc); live combined odds equal the recorded totals exactly on every slip. The 46 flagged pairs are precisely the non-empty-specifier legs — a recording gap, not wrong bookings. The one REAL fault found is separate: the market-14 leg (sr:match:73160524, Handicap 3-way "Home (3:0)") has an empty specifier in verdicts.json bookAs, so the booker correctly recorded BOOK_AS_NOT_OFFERED and dropped it from 1000 odds / 20,000 odds / Defensible 10. That fault is a verdicts-data error (specifier never captured for market 14), not a booker binding error.
+- Status: fixed
+- Fix: LANDED 7 Dec 2026 (sibling staged-fixes agent): branch `feat/f224-booker-bound-specifier` on origin, 2 signed commits (`8272ba9` test, `8eee95d` fix) — `book_slips_api.py` now records `bound_specifier` and `bound_outcome_id` on every booked leg, mirroring `book_early_slips.py`. MERGED 7 Dec 2026 ~17:30 WAT: PR #34 (Closes #14), merge commit `8c1b9b6`, main now `622c76b`; issue #14 closed (verified via API). Branch deleted.
+- Verifier: (pending) checklist `--final` book-verify PASS on the repaired 7 Dec board + a fresh share-read proving live codes match slips.json on (marketId, specifier, outcome).
+
+### F-225 — Al Sadd AH leg edge overstated: claimed raw_edge +94.5, re-check puts true edge around -12 to -14; the Goal Verifier kept it
+
+- Date: 2026-12-07 (~03:42 WAT, flagged by the 7 Dec pipeline run; found by the withheld-board fix from slips.json + the pipeline worker report)
+- Severity: HIGH
+- Source: 7 Dec pipeline worker report + `slips.json` inspection
+- Claim: The Asian Handicap leg on sr:match:73836128 (Al Sadd SC v Al Quwa Al Jawiya, market 16, outcome "Away (+0.5)", specifier `hcp=-0.5`, odds 3.1, raw_prob 62.7, raw_edge 94.5, thin_data true) sits on 3 slips (1000 odds, 20,000 odds, Defensible 10). The claimed edge is arithmetically consistent with raw_prob 62.7% (EV edge = 0.627 x (3.1 - 1/0.627) = +94.4), so the error is in the probability, not the edge formula: the model's 62.7% for the away side at +0.5 is roughly double the book-implied ~32% and the re-checked ~28% (true edge -12 to -14 implies P ≈ 0.28). Proven cause (Al Sadd re-derivation, `~/workspace/scratch/fix-2026-12-07-board/al-sadd/REPORT.md`): NOT a sign flip. Season attack data is absent slate-wide (`goals_scored_per_match` occurs 0 times in enrichment_v2.json), so the model's lambda split came from a 5-match halves sample saying the away team scores more; the AH family is priced off the pure, unblended Poisson grid while the 1X2 uses the 50/50 Poisson/book blend — so the fixture simultaneously claims P(home win) 53.6% and P(away not-lose) 62.7%, summing to 116.3%. The Goal Verifier's evidence audit recomputes the same 62.7% from the rationale's cited lambda pair (delta 0.0, SUPPORTED) and never interrogates the inputs; its market-model pass DID catch it (D5 gap +35.0pp, D6 ev_mm -14.2%, verdict MISMATCH) but only labelled it (PASS_LABELLED, would_block false) — see F-229. The Goal Verifier KEPT the leg (verifier_result_2026-12-07.json PASS_LABELLED, 3 swaps elsewhere), so the verifier's AH re-derivation did not catch this class of error.
+- Evidence:
+  - `slips.json` 1000 odds / 20,000 odds / Defensible 10 legs: eventId sr:match:73836128, market_id 16, specifier `hcp=-0.5`, outcome "Away (+0.5)", odds 3.1, raw_edge 94.5, raw_prob 62.7, thin_data true.
+  - Pipeline worker report 7 Dec 03:42 WAT: "Al Sadd AH leg on 3 slips has true EV ≈ -12 to -14 pts (claimed +94.5) — verifier kept it".
+  - Full re-derivation (step-by-step arithmetic + replacement leg) in `~/workspace/scratch/fix-2026-12-07-board/al-sadd/REPORT.md` (fix's Al Sadd agent).
+- Status: fixed
+- Fix: DECIDED 7 Dec ~04:05 WAT (Al Sadd re-derivation): NO same-fixture replacement exists — every alternative line goes negative once corrected (best of the rest -4 to -7). Remove the leg from all 3 slips; the fixture becomes NO_BET (data_void — season attack data absent, lambda from a 5-match halves sample contradicted by the book and all 5 previews). Rebuild 1000 odds from the Tier-5 pool (removal alone drops it to 394.33, below its 800-1250 band); 20,000 odds books short at 9-10 legs; Defensible 10 takes a 10th leg from the pool. Re-book the 3 slips with --force; old codes ZT8T8Q / HVARAM / Y66BM2 are superseded, never-to-use. Live-code follow-ups (staged for the parent, branch/PR): the AH pricer must use the same blended basis as the 1X2 (invariant P(home win) + P(away not-lose) = 100% per fixture); the verifier's blended-basis check must cover AH, not just DNB/DC/handicap-3way. LANDED + MERGED 7 Dec 2026 ~17:28 WAT: PR #37 (Closes #20, #23), merge commit `ffa3578`, main now `622c76b`; issue #20 closed (verified via API). The blended-basis AH pricer (`goat_pricing.py` `resolve_blended_lambdas`) is now on main; the 7 Dec full-suite verification on the new main shows no new failures.
+- Verifier: (pending) replacement legs re-derived with sane edges; checklist --final exit 0; Goal Verifier PASS on the rebuilt board.
+
+### F-226 — Analysis batches 4/5/6 (+ early) never write the cut-family keys, so 13 fixtures offer cards/shots/fouls/offsides but never price it
+
+- Date: 2026-12-07 (~04:05 WAT, found by the withheld-board fix's checklist-items agent re-running run_checklist.py an-checklist logic)
+- Severity: HIGH
+- Source: 7 Dec withheld-board fix (checklist-items agent REPORT.md + EDITS.json)
+- Claim: `analyse_batch4.py` `build_families` FAM_KEYS excludes both cut families and never writes them; same in `build_batch5.py`, `analyze_batch6.py`, `build_early_analysis.py`. Batches 1-3 always write both keys. The 13 affected verdicts (early 2, batch 4: 4, batch 5: 2, batch 6: 5) all have full 5-match `non_goal_rates`, so the correct record is evaluated-not-selected with a reason, exactly as the 48 passing verdicts do. `asian_totals` is not flaggable anywhere (0/98 events offer an Asian Total market).
+- Evidence:
+  - `run_checklist.py` ~683-726: gap = offered - set(evaluated_families); evidence shows first 3 only (`missing_cov[:3]`). Re-running its exact logic finds 13 gaps: sr:match:77358556, sr:match:77357952, sr:match:72723360, sr:match:72936174, sr:match:71945464, sr:match:72477658, sr:match:71925130, sr:match:72388138, sr:match:71945448, sr:match:72037484, sr:match:72478762, sr:match:75574848, sr:match:72531036.
+  - Method validated: recomputing sibling sr:match:70381774 reproduces its recorded reason character-for-character.
+  - Exact per-fixture rates + edit spec in `~/workspace/scratch/fix-2026-12-07-board/checklist-items/EDITS.json` (`cards_verdicts`).
+- Status: open
+- Fix: (board) add the evaluated-not-selected entry to all 13 verdicts. (Live code) LANDED 7 Dec 2026 (closeout coordinator, branch `closeout/f226` on origin, 3 signed commits: `68de159` the four drivers, `b601890` golden_check + convert_families canonical 18 keys, `c950249` tests): batch 4/5/6 + early now write both cut-family keys as evaluated-not-selected (selected false, combined_score 0.0, reason recorded), mirroring batches 1-3. PR spec prepared for browser creation (head `closeout/f226`, Closes #15); merges AFTER PR #32 (decisions) — main's `_best_pick` still flags cut families until #32 lands. Targeted tests 31/31 pass (`test_f226_cut_family_keys` 6 new + `test_fix_dec5_engine` 25). Golden check on the 2 Dec folder (log `~/workspace/scratch/goat-closeout-2026-12-07/coordinator/f226-golden.log`): all 4 drivers rc=0, 93 verdicts, 18-key shape passes, score_mismatches=0, fix9_pass=0 — the 93 fix-9 problems are ALL the known F-228 cut-family complaint, which #32 fixes.
+- Verifier: (pending) checklist --final an-checklist PASS on the repaired 7 Dec board.
+
+### F-227 — Story classifier substring-matches "junior" in "Boca Juniors", misclassifying a senior fixture as development
+
+- Date: 2026-12-07 (~04:05 WAT, found by the withheld-board fix's checklist-items agent)
+- Severity: MEDIUM
+- Source: 7 Dec withheld-board fix (checklist-items agent REPORT.md)
+- Claim: `classify_fixture` substring-matches the dev marker "junior" in the team name "Boca Juniors", so sr:match:77358556 (CA Rosario Central v Boca Juniors, Primera LPF) is classified development with routing senior_eligible=false. The fixture is genuinely senior. The fix is a routing correction, not a leg removal.
+- Evidence:
+  - `story_verdicts.json` /verdicts/18 (sr:match:77358556): classification `{"class": "development", "reason": "development/reserve/youth marker in competition or team name"}`, routing `{"senior_eligible": false, "slips": ["Non-senior"]}`.
+  - `story_validator.check_story_rules` V-N1 fails any leg whose story routing.senior_eligible is false in any slip except one literally named "non-senior"; evidence shows first 5 only (`s_fails[:5]`), so this 7th failure was hidden (st-story-rules is 7 failures, not 5).
+- Status: fixed
+- Fix: LANDED 7 Dec 2026 (sibling staged-fixes agent): branch `feat/f227-classifier-whole-word-level` on origin, 3 signed commits (`3c37a1b` whole-word dev-marker matching, `8ba578e` team-name-aware level derivation, `ef15a5f` regressions incl. Boca Juniors senior + U21 level). MERGED 7 Dec 2026 ~17:21 WAT: PR #35 (Closes #17), merge commit `d63bc46`, main now `622c76b`; issue #17 closed (verified via API). Branch deleted.
+- Verifier: (pending) checklist --final st-story-rules PASS on the repaired 7 Dec board.
+
+### F-228 — Checklist and goat_merge contradict each other on cut families
+
+- Date: 2026-12-07 (~04:05 WAT, found by the withheld-board fix's checklist-items agent)
+- Severity: MEDIUM
+- Source: 7 Dec withheld-board fix (checklist-items agent REPORT.md)
+- Claim: The checklist REQUIRES a cut family (cards_shots_fouls_offsides) to be recorded when offered (an-checklist gap = offered - evaluated_families), while `goat_merge.normalise_board` FORBIDS recording it (`merge_main_report.json` already has 48 cut-family problems; merge exits 1 on them). The 7 Dec fix follows the checklist (the delivery-blocking gate). The contradiction needs a ruling: either the merge rule is wrong (the family must be recorded evaluated-not-selected) or the checklist rule is wrong (cut families must not be recorded).
+- Evidence:
+  - `run_checklist.py` ~683-726 (gap logic) vs `goat_merge.normalise_board` (48 cut-family problems in `merge_main_report.json`, merge exit 1).
+- Status: open
+- Fix: RULED 7 Dec 2026 (closeout decisions slice, PR #32 `closeout/decisions`, 4 signed commits, branch pushed to origin): CHECKLIST WINS. Cut families must be RECORDED evaluated-not-selected when the book offers them; the whitelist bans only the SELECTION. `goat_merge._best_pick` conflated "may not be selected" with "may not be recorded" — fixed so a cut key in `evaluated_families` (selected false, combined_score 0.0, reason recorded) is accepted, while a cut family as `market_family` stays a problem. Cut-family problems on the 7 Dec verdicts: 64 → 0. The sibling staged-fixes agent's F-226/F-229 work was built on this ruling. Merge pending (browser); PR #32 merges after the run-folder-tests PR (it fixes tests #32 fails on).
+- Verifier: (pending) a run where merge and checklist agree on cut-family recording — the decisions slice verified 0 problems over the 7 Dec verdicts on its branch; independent re-check owed after merge.
+
+### F-229 — Goal Verifier market-model MISMATCH never blocks: it caught the Al Sadd leg (D5 +35pp, D6 -14.2%) and only labelled it
+
+- Date: 2026-12-07 (~04:05 WAT, found by the withheld-board fix's Al Sadd agent)
+- Severity: HIGH
+- Source: 7 Dec withheld-board fix (Al Sadd agent REPORT.md §6)
+- Claim: The verifier has two paths that disagreed on the Al Sadd leg. The evidence audit resolved lambdas from the rationale's cited pair (1.50/1.53) and recomputed the same 62.7% (delta 0.0, SUPPORTED), never interrogating the inputs; the blended-basis check covers DNB/DC/handicap-3way only, not AH, and the independence payload was missing (NO_INDEPENDENCE_PAYLOAD). The separate market-model pass returned MISMATCH (D5: analysis probability 62.7% vs p_mm 27.7%, gap +35.0pp > 8pp; D6: ev_mm -14.2% < floor -3.0%; D4: re-derived combined score 54.8 vs recorded 71.6) — but the overall verdict is PASS_LABELLED with would_block false. Mismatches only label legs; nothing swaps or removes them.
+- Evidence:
+  - `verifier_result_2026-12-07.json` legs[85]: verdict MISMATCH, "disagrees on D10, D4, D5, D6", p_mm 0.2768, ev_mm -0.142, devig "power", p_mm_lambdas (2.64, 1.00); overall PASS_LABELLED, would_block false.
+  - `goal_verifier_evidence.py::resolve_lambdas` (rationale pair first), `_parse_1x2_triple` (blended basis for DNB/DC/3-way only).
+- Status: open
+- Fix: PARTLY LANDED + MERGED 7 Dec 2026 (sibling staged-fixes agent): commits 1+2 on branch `feat/f229-verifier-market-model-blocks` — `b7fce00` resolve_lambdas prefers lambda_total + Skellam inversion of the blended 1X2 over the rationale pair; `7db009f` blended-basis priced-lines check covers Asian Handicap. MERGED 7 Dec 2026 ~17:31 WAT: PR #36 (Closes #19), merge commit `9c63697`, main now `622c76b`; issue #19 closed (verified via API). Branch deleted. The early-pass re-audit stop half of the planned commit 3 was landed separately via PR #37 (merge-early / F-225-F-230: the main-run verifier skips already-booked early-pass legs). COMMIT 3 RULING (coordinator, 7 Dec 2026): the "+35pp force swap/remove" half is NOT IMPLEMENTED. Reasons: (1) commits 1+2 already close the structural gap — the evidence audit now recomputes an Al Sadd-type AH leg off the blended basis, so it audits NOT_SUPPORTED (delta >= 10) and clause (A) of the exact NE32 swap rule fires through the existing path; a separate market-model trigger is redundant. (2) A forced swap would have been wrong on the very case that motivated it: every sibling line on Al Sadd inherits the same inflated inputs, and the Al Sadd report's own recommendation was removal with NO replacement — but the verifier never removes a leg, so a forced swap would have booked a bad leg. (3) A market-model gap is a model disagreement, the same class as C1 MISMATCH, which is explicitly NOT a swap trigger (coordinator rule, 2 Dec 2026, instability); escalating a label to a forced swap would rewrite the NE32 exact swap rule Peter decided 2 Dec 2026. If Peter wants a harder block, the options are his: (a) make a >=35pp D5 gap a WITHHELD trigger at the board level (not a swap), or (b) add a market-model clause-(A) trigger to the NE32 rule — both change Peter-decided behaviour and need his explicit call.
+- Verifier: (pending) a re-run where a D5/D6 mismatch of this size blocks or swaps the leg.
+
+### F-230 — Season attack data absent slate-wide: goals_scored_per_match occurs 0 times in enrichment_v2.json
+
+- Date: 2026-12-07 (~04:05 WAT, found by the withheld-board fix's Al Sadd agent)
+- Severity: HIGH
+- Source: 7 Dec withheld-board fix (Al Sadd agent REPORT.md §3, §8.1)
+- Claim: `lam_side()` needs `goals_scored_per_match` from the enrichment `attacking` block. That key occurs 0 times in the whole `enrichment_v2.json` — the season attack input is missing slate-wide, not just for the Al Sadd fixture. So every fixture's season lambda was None and the split fell back to halves-only data (n = 5). Whether the enrich step never wrote the key or the gismo call never returned it is a separate diagnosis; the effect is proven on the Al Sadd fixture (lambda 1.50/1.53 from halves only, contradicted by the book and all 5 previews).
+- Evidence:
+  - `enrichment_v2.json` grep: 0 occurrences of `goals_scored_per_match`.
+  - Al Sadd derivation: halves n=5 (Al Sadd for 0.4/match, against 1.6; Al Quwa for 1.4, against 2.0) -> lambda (1.50, 1.53) after book-total + preview-xG blends; pure Poisson grid gives P(away +0.5) 62.7% vs the book's 28.5%.
+- Status: fixed
+- Fix: DIAGNOSED + FIXED 7 Dec 2026 (closeout enrich-v2 slice, PR #21 `closeout/enrich-v2`, 6 signed commits, branch pushed to origin): root cause proven — the gismo call was fine; the enrichment WRITER never wrote `goals_scored_per_match` (the attacking block wrote xg/npxg/psxg/big_chances/field_tilt/ppda/set_piece_xg/progressive_passes but not the goals key). Fix mirrors `goals_conceded_per_match` exactly, in `enrich_v2.py` + `early_enrich_v2.py`. Dry run (2 fixtures, staging): exit 0 in 26 s; key present 4/4 team-slots. Gate check 8 `season_attack_coverage` added; gate matrix 10/10 PASS. Pre-existing gap found, not fixed by the slice: the real 7 Dec folder fails the gate even earlier on fixture match (101 enrichment records for 102 events; `sr:match:76911478` missing). MERGED 7 Dec 2026 ~17:28 WAT as part of PR #37 (Closes #20, #23), merge commit `ffa3578`, main now `622c76b`; issue #23 closed (verified via API). Cron edits are NOT in PR #37 by design — the gate step wiring (draft in `docs/enrich-v2-gate-cron-step.md`) and enabling the watchdog cron are coordinator steps after merge.
+- Verifier: (pending) a run where `goals_scored_per_match` is present for the fixtures that need it — the slice verified 4/4 team-slots on a staging dry run; independent re-check owed after merge (live enrichment run + gate check 8).
+
+### F-231 — acceptance.py reports FAIL on a good board: three false-FAIL modes (suite known failure, DNB-mutant inapplicability, checklist-final missing booking/verifier)
+
+- Date: 2026-12-07 (~05:13 WAT, found by the parent's acceptance run + repro)
+- Severity: MEDIUM
+- Source: acceptance.py run on the delivered 7 Dec board (05:02 WAT) + mutant_repro.py
+- Claim: acceptance.py FAILs on a board whose own gates are green, in three ways. (1) Suite: requires exit 0 with no exemption for the 1 known pre-existing Livescore failure (test_morning_empty_shell_future_kickoff_is_not_yet_published). (2) Mutant-red: build_mutant_board raises ValueError when the board has no in-slip DNB SELECTION — today's board has 0 DNB selections among 106, so the mutant cannot be built and the step FAILs without the validator ever being tested. (3) Checklist-final: the temp copy is run without --booking (acceptance defaults --booking to booking.json, but the run folder's file is booking_2026-12-07.json, so it is neither copied nor passed) and without --verifier, so book-verify and verifier-dependent checks fail/pend; the live checklist with full inputs is 24 PASS, 0 FAIL.
+- Evidence:
+  - acceptance.py run 05:02 WAT: ACCEPTANCE: FAIL — suite, mutant-red, checklist-final; temp-copy checklist counts 13 PASS, 2 FAIL, 5 PENDING, 5 N/A.
+  - mutant_repro.py (~/workspace/scratch/fix-2026-12-07-board/mutant_repro.py + mutant_repro_2026-12-07.log): ValueError mutant: no in-slip Draw No Bet SELECTION found; independent check: 0 DNB selections on the board, 27 in-slip eventIds.
+  - Live checklist.json: 24 PASS, 0 FAIL, 3 WARN, 1 N/A, 0 PENDING (validator exit 0, verifier PASS_LABELLED).
+- Status: open
+- Fix: LANDED 7 Dec 2026 (coordinator, from the acceptance slice's complete fix design): branch `closeout/acceptance`, 4 signed commits (`8ed5007` suite exemption, `ad5e709` DNB UNCOVERED, `536978c` checklist wiring, `f081070` regression tests), pushed to origin. (1) `KNOWN_SUITE_FAILURES` + `parse_suite_failures` + `suite_step_ok`: step 2 exempts the exact known test id only; a crash/timeout/other failure still FAILs. (2) `build_mutant_board` reports DNB (and Under) as UNCOVERED when the board lacks the shape; raises only when neither exists; step 4 requires each kill only when built. (3) `--verifier` arg + booking/verifier filename resolution (explicit wins, else dated names) + pass-through to the temp-copy checklist. (4) Regression tests (`test_item3_acceptance` 19/19 pass). PR spec prepared for browser creation (merge queue).
+- Verifier: (pending) an acceptance run on a good board that passes, or flags only a real defect. HONEST PARTIAL 7 Dec ~16:00 WAT (log `~/workspace/scratch/goat-closeout-2026-12-07/acceptance/verify_2026-12-07.log`, exit 1): mutant-red PASS (DNB UNCOVERED as designed, Under killed R17, R11/R21 killed) and the checklist command now carries `--booking booking_2026-12-07.json --verifier verifier_result_2026-12-07.json` (mode 3 wiring correct). What still FAILs is pre-existing clone-vs-live drift, NOT F-231: suite 14 failures + 17 errors in a bare clone (run-folder gap + golden-master corpus drift) and checklist-final rep-build (stale morning report vs post-midday verdicts) — both addressed by the run-folder-tests PR + live-sync PR. ACCEPTANCE: PASS needs a re-run on the merged tree; do NOT claim it until that re-run passes.
+
+### F-232 — Midday value gate mis-fires DROP on DC / 1UP / Tier 1 non-pick legs (3 false alarms 7 Dec; same defect as 6 Dec Asteras)
+
+- Date: 2026-12-07 (~12:52–13:05 WAT, midday refresh value-gate runs)
+- Severity: MEDIUM
+- Source: midday/value_gate_7dec.py (adapted from value_gate_6dec.py), first run on the delivered 7 Dec board
+- Claim: the v4 gate's live-edge computation is wrong in four ways. (1) Double Chance legs: the EV branch uses the verdict's p_win, which for 2nd-Half DC legs is the underlying half win probability (e.g. 0.485), not the DC outcome probability — so live_edge is hugely negative even when the price has not moved (Mirandes 1.51 → 1.51, gate live_edge −26.8 vs booking +21.8). (2) 1X2-1UP legs (market 60200): the booking edge is implied-basis but the gate applies the EV formula with p_win, contradicting the booking edge even at unchanged odds (Al Qadsiah 1.15 → 1.18, gate −12.0 vs true +13.6). (3) Tier 1 non-pick legs: a leg whose market differs from the verdict's pick (e.g. an Over 1.5 leg on a fixture whose pick is Over 2.5) borrows the pick's raw_edge as its booking edge (Al Wasl Over 1.5 borrowed +6.4; its true booking edge is −4.3). (4) Implied-basis legs: live_edge computed as raw_prob×100 − live_implied although raw_prob is already a percent (Bnei Yehuda live_edge 7976.1; true −3.3). A fifth defect in the same area: margin-removing over the three overlapping DC outcomes gives a meaningless live implied (Sepsi 36.5%); the correct live implied for a DC outcome comes from the 1X2 market (P(X2) = 1 − P(Home 2H)).
+- Evidence:
+  - First run `midday/value_gate.json.first-run.bak` (drop=3: Mirandes, Karagumruk, Al Qadsiah) + `midday/midday_flags.json.first-run.bak`.
+  - Second run `midday/value_gate.json.second-run.bak` (drop=2: Al Wasl, Sepsi — the DC/1UP fixes unmasked the Tier 1 borrowing + DC-implied defects).
+  - Final run `midday/value_gate.json` (drop=0, flag=0, below_gate=4, kicked_off=6, pending=0).
+  - Re-derivations (all from the morning + midday S4 raw files in the run folder): Mirandes EV with P=raw_prob 80.7% at 1.51 = +21.9; Karagumruk +13.2 at 1.53; Al Qadsiah implied-basis 74.8 − 61.2 = +13.6; Sepsi via 2H 1X2 market 83 (Home prob 0.258063 midday vs 0.276391 morning) → live edge +4.9; Al Wasl Over 1.5 via morning S4 prob 0.8531 → booking edge −4.3 (below gate, no action).
+  - Same defect fired on 6 Dec (Asteras Tripolis 2nd Half DC, gate −44.4 vs true ≈ +24, price move only −4.2%) and was recorded in the 6 Dec midday memory entry but never registered — this entry covers both days.
+- Evidence doc: `~/workspace/daily-runs/2026-12-07/evidence/evidence_value_gate_false_drops_2026-12-07.md`
+- Status: fixed
+- Fix: value_gate_7dec.py — (a) DC EV-basis legs use P=raw_prob/100; (b) 1UP legs use the implied basis; (c) implied-basis legs use raw_prob − live_implied (percent, no ×100); (d) DC implied-basis legs derive the live implied from the 1X2 market (83 for 2H DC, 1 for FT DC); (e) booking-edge fallback borrows the verdict's edge only when the leg IS the verdict's pick, else computes it from the morning S4 probability fields (SportyBet's own margin-removed probabilities) or leaves it unknown (booked_below_gate). MERGED 7 Dec 2026 ~17:34 WAT: PR #40 (Closes #28), merge commit `622c76b` (the merge that moved main to `622c76b`); issue #28 closed (verified via API). The canonical fix (`files/midday_value_gate.py`, 23 regression tests) is now in the repo. Live-files follow-up still open: the midday-refresh cron step 4 must be wired to call `midday_value_gate.py` (the live goal-files gate script is the run-folder copy, not the canonical file) — a coordinator step, not a code change.
+- Verifier: (pending) a midday gate run on a board with DC/1UP/Tier 1 legs that reports 0 false DROP; regression test with the 7 Dec midday_odds.json fixture set.
+
+### F-233 — Pick-level specifier never captured for some markets: market-14 legs carry specifier "" so the exact bind can never match; same shape on halves/both_halves picks
+
+- Date: 2026-12-08 (~06:40 WAT, found by the 06:25 WITHHELD watcher from the live share-read of all 8 codes + a verdicts.json scan)
+- Severity: HIGH
+- Source: 8 Dec withheld-board fix (live share-read `~/workspace/scratch/fix-2026-12-08/book-verify/` + verdicts.json scan)
+- Claim: The analysis records the specifier in the selected family's `best_line` but drops it at the pick level (top-level `specifier` + `bookAs.specifier`) for some markets. (1) Market 14 (Handicap 3-way): 10 verdicts carry specifier "" — the market has 5 specifier variants (hcp=0:1, 1:0, 2:0, 3:0, 4:0 per the 7 Dec live E2 read), so an exact bind on (market name + "" + outcome) can never match. 2 of the 10 are on slips (Macclesfield FC v Marine FC and Hereford FC v Buxton FC, both Away (0:2)) and were dropped BOOK_AS_NOT_OFFERED on 1000 odds / 20,000 odds / Defensible 10 (9 dropped leg-instances). (2) Halves/both_halves: 7 verdicts carry "" at pick level while the selected family's best_line records the specifier (6x halves total=0.5, 1x both_halves total=1.5). Only the both_halves one is on a slip (Atletico Madrid W v CD Tenerife, market 59) — and the live ticket proves it booked as total=1.5, so the slip/bookAs record was wrong, not the booking. Same root-cause class as the 7 Dec market-14 leg (sr:match:73160524, recorded inside F-224's evidence, never given its own number and never fixed in live code).
+- Evidence:
+  - Live share-read 8 Dec ~06:50 WAT (`book-verify/verdicts.json` + `comparison_detail.txt`): 74/75 booked legs MATCH live on (marketId, specifier, outcome desc); the 1 mismatch is sr:match:72523578 (live market 59 specifier total=1.5 outcome No vs slip specifier "").
+  - verdicts.json scan: 10 market-14 empty-specifier verdicts (77192578 Bradford v Nottm Forest U21 Away (0:3); 72340132 Millwall v Sheffield Utd Away (0:2); 72740910 Aldershot v Altrincham Away (0:1); 72740924 Southend v Boston Away (0:3); 72759564 Bedford v Oxford City Home (2:0); 72759570 Harborough v Kings Lynn Away (0:2); 72759574 Hereford v Buxton Away (0:2); 72759576 Macclesfield v Marine Away (0:2); 72759582 Spalding v Radcliffe Away (0:2); 72759586 Worksop v Darlington Away (0:2)).
+  - events.json inventory for 72759574/72759576: market 14 offered in variants (0:1), (0:2), (1:0) with the Away (0:2) outcome present — the outcome exists, the verdict records no specifier for it. The E2 specifier form hcp=0:2 follows the 7 Dec mapping (Home (3:0) -> hcp=3:0, verified by live E2 read then); no live E2 read was done for these two fixtures in this window.
+  - booking_2026-12-08.json: 9 dropped leg-instances, all BOOK_AS_NOT_OFFERED (the 3 unique Handicap legs x 3 slips each); slip-merge and book-buffer PASS (drops accounted).
+  - Validator R26 catch: after the 72523578 slip-leg + bookAs correction, validate_board.py failed R26 because the verdict TOP-LEVEL specifier was still "" — the validator compares the slip leg triple against the top-level pick fields, not bookAs. Fixed by correcting the top-level specifier too; validator then exit 0.
+- Evidence doc: `~/workspace/daily-runs/2026-12-08/evidence/evidence_empty_specifier_2026-12-08.md`
+- Status: open
+- Fix: (board) sr:match:72523578 corrected to total=1.5 in the slip leg + verdict top-level specifier + bookAs + booking bound_specifier (live-verified). The 2 market-14 slip legs NOT corrected: they stay dropped and accounted; correcting without re-booking changes no gate and the watcher may not mint codes — re-book needs Peter's call. (Live code) capture the specifier at pick level for market 14 + halves/both_halves (copy the family best_line specifier into the pick/bookAs); regression test: 0 verdicts with an empty pick-level specifier where the selected family's best_line specifier is non-empty. R26 already enforces slip-leg/verdict consistency — the gap is that the analysis writes "" upstream.
+- Verifier: (pending) a run where 0 verdicts carry an empty pick-level specifier on a market whose best_line specifier is non-empty; and the 2 market-14 legs either book or are excluded upstream.
+
+### F-234 — Grader cannot parse result-and-totals outcomes: 'Yes' and double-chance sides (13 legs unscored on 7 Dec)
+
+- Date: 2026-12-08 (found 8 Dec ~08:10 WAT by the main agent from the 7 Dec morning-scoring strip)
+- Severity: HIGH
+- Source: 7 Dec morning scoring, `~/workspace/daily-runs/2026-12-07/postmortem_2026-12-07.json` `unscored.not_gradeable_breakdown`
+- Claim: The grader's result-and-totals parser only handles a plain side AND total. 13 finished legs stay unscored: 10 with outcome 'Yes' (the parser needs a side and a total and 'Yes' supplies neither), and 3 with double-chance sides — 'Draw/Away & Over 1.5', 'Home/Away & Over 1.5', 'Home/Draw & Over 1.5' (the parser does not recognise a double-chance side combined with a total).
+- Evidence: postmortem_2026-12-07.json: not_gradeable 43; the breakdown lists exactly these 13. The 7 Dec board was scored 8 Dec 06:43 WAT (morning scoring, exit 0); the 13 legs stay unscored, never guessed.
+- Status: open
+- Fix: extend the result-and-totals parser to (a) resolve 'Yes' outcomes against the market's stated combo (from the market name/specifier — investigate first; do not guess the combo), and (b) accept double-chance sides (1X/12/X2) combined with a total. Regression tests: one per outcome shape above, grading against known final scores.
+- Verifier: (pending) a re-score of the 7 Dec board in which these 13 legs grade (or are individually shown ungradeable for a stated reason, not a parser gap).
+
+### F-235 — No grading rule for handicap_3way (8 legs unscored on 7 Dec)
+
+- Date: 2026-12-08 (found 8 Dec ~08:10 WAT by the main agent from the 7 Dec morning-scoring strip)
+- Severity: HIGH
+- Source: 7 Dec morning scoring, `~/workspace/daily-runs/2026-12-07/postmortem_2026-12-07.json` `unscored.not_gradeable_breakdown`
+- Claim: The grader has no rule for market_family 'handicap_3way' (3-way handicap, market 14). 8 finished legs stay unscored. (F-126 covers the family's offered-rate measurement, not grading; F-233 covers the missing specifier on the same market — this finding is the missing grading rule itself, which bites even when the specifier is present.)
+- Evidence: postmortem_2026-12-07.json: not_gradeable 43; the breakdown lists: "8 unknown market_family: 'handicap_3way'".
+- Status: open
+- Fix: write the grading rule — apply the handicap to the final scoreline and compare against the outcome side (Home/Draw/Away). Regression tests against known scores, including the hcp variants in the 7 Dec inventory.
+- Verifier: (pending) a re-score of the 7 Dec board in which these 8 legs grade.
+
+### F-236 — No grading rule for excluded_number_of_goals (1 leg unscored on 7 Dec)
+
+- Date: 2026-12-08 (found 8 Dec ~08:10 WAT by the main agent from the 7 Dec morning-scoring strip)
+- Severity: MEDIUM
+- Source: 7 Dec morning scoring, `~/workspace/daily-runs/2026-12-07/postmortem_2026-12-07.json` `unscored.not_gradeable_breakdown`
+- Claim: The grader has no rule for market_family 'excluded_number_of_goals' (Excluded Goals family). 1 finished leg stays unscored. (The gates-excluded closeout item covers recognising the family in merge, not grading it.)
+- Evidence: postmortem_2026-12-07.json: not_gradeable 43; the breakdown lists: "1 unknown market_family: 'excluded_number_of_goals'".
+- Status: open
+- Fix: write the grading rule for the family (define won/lost/push from the final score per the family's meaning; read the market definition first, do not guess).
+- Verifier: (pending) a re-score of the 7 Dec board in which this leg grades.
+
+### F-237 — No grading rule for sh_over5 / fh_over5 (2 legs unscored on 7 Dec)
+
+- Date: 2026-12-08 (found 8 Dec ~08:10 WAT by the main agent from the 7 Dec morning-scoring strip)
+- Severity: MEDIUM
+- Source: 7 Dec morning scoring, `~/workspace/daily-runs/2026-12-07/postmortem_2026-12-07.json` `unscored.not_gradeable_breakdown`
+- Claim: The grader has no rule for market types 'sh_over5' (second-half over 5) and 'fh_over5' (first-half over 5). 2 finished legs stay unscored.
+- Evidence: postmortem_2026-12-07.json: not_gradeable 43; the breakdown lists: "1 market type 'sh_over5' has no grading rule; 1 market type 'fh_over5' has no grading rule".
+- Status: open
+- Fix: write the grading rules — compare the half's goals against the total. Regression tests against known half-time/full-time scores.
+- Verifier: (pending) a re-score of the 7 Dec board in which these 2 legs grade.
+
+### F-238 — Results fetch never covers early-pass fixtures, and no day is ever re-scored (10 no-result legs on 7 Dec stay unscored forever)
+
+- Date: 2026-12-08 (found 8 Dec ~08:25 WAT by the grading-gaps coordinator's no-result investigation; registered by the main agent)
+- Severity: HIGH
+- Source: 7 Dec morning scoring, `~/workspace/daily-runs/2026-12-07/postmortem_2026-12-07.json` `unscored.no_result` (10) + evidence in `~/workspace/scratch/grading-gaps-2026-12-08/EVIDENCE.md` Part 5
+- Claim: The results fetch input is `events.json` only, and the acquisition step drops already-kicked-off fixtures into the early pass — so the 9 early-pass fixtures are never in any fetch input, and no retry can ever reach them. Separately, no past day was ever re-scored, so a leg with no result at scoring time stays unscored forever. This is systematic, not timing: the 9 finished ~28h before the scoring fetch and 6 were already "Ended" in the feed by midday 7 Dec.
+- Evidence:
+  - `results_fetch.py:760`: `events_path = args.events_file or os.path.join(args.run_dir, "events.json")` — reads only events.json; the 9 exist only in `early_events.json` / `verdicts.json`. `raw/gismo_results/` has zero cache files for any of the 9.
+  - `acquire.py:373`: `EARLY_IDS = {r["eventId"] for r in today if r.get("early_pass_done")}`; line 387 excludes them from the fresh sweep.
+  - `sweep_summary.json:21` documents the drop verbatim: "-9 already kicked off (all 9 in early-pass verdicts, early-pass owned)".
+  - No `*rescored*` files anywhere in `daily-runs/`, no "rescor" in any run log; every day's scoring files written once, never modified. 6 Dec precedent: no_result 24, never revisited. Only scoring jobs are morning scoring (yesterday only) and nightly scorecard (today so far) — nothing revisits an older day.
+  - The exception proves the shape: Molynes v Humble Lions was filled by the feed between the 01:07 and 06:42 WAT fetches — a same-morning progressive retry of a fixture *in* the input list. The 9 were never in the list.
+  - Mardin 1969 Spor v Sariyer SK (sr:match:72735964) is a different case: attempted 3 times, the feed returned no played result each time; genuinely postponed is NOT established by any file (fetcher VOID RULE) — needs a postponed-vs-feed-gap check, not a re-fetch.
+- Status: open
+- Fix: (a) fetch from the merged `verdicts.json` list (or `events.json` + `early_events.json` deduped) so early-pass fixtures are in the input; (b) one-off `morning_scoring.py --date 2026-12-07` re-score to settle the 10; (c) a standing late-settlement pass (merged list permanently, or a second-day re-fetch of any day with `no_result > 0`). Note: the planned 7 Dec re-score targets the 43 not_gradeable legs, not these 10 — settling the 10 needs the fetch-input fix first. Regression test: a day with early-pass fixtures scores them (no_result 0 where results exist).
+- Verifier: (pending) a 7 Dec re-score in which the 9 early-pass legs carry final results and grade, and a run in which a day with `no_result > 0` is re-fetched the next day.
+
+### F-239 — No grading rule for second_half_goals (8 legs unscored on 8 Dec)
+
+- Date: 2026-12-09 (found 9 Dec ~01:05 WAT by Agent C, 8 Dec morning scoring)
+- Severity: MEDIUM
+- Source: 8 Dec morning scoring, `~/workspace/daily-runs/2026-12-08/postmortem_2026-12-08.json` `not_gradeable_picks`
+- Claim: The grader has no rule for market_family 'second_half_goals' (Second Half Goals family). 8 finished legs stay unscored — a new family class with no grading rule, same shape as F-233–F-238.
+- Evidence: postmortem_2026-12-08.json: not_gradeable 51; the breakdown lists: "8 unknown market_family: 'second_half_goals'". Scoring summary: `~/workspace/scratch/goat-2026-12-09/agent-c/summary.md`.
+- Status: open
+- Fix: write the grading rule for the family (define won/lost/push from the final score per the family's meaning; read the market definition first, do not guess).
+- Verifier: (pending) a re-score of the 8 Dec board in which these 8 legs grade.
+
+### F-240 — Post-mortem strip worst-miss #2 contradicts scores.json (DISPUTED leg graded from BetExplorer on its own path)
+
+- Date: 2026-12-09 (found 9 Dec ~01:05 WAT by Agent C, 8 Dec morning scoring)
+- Severity: LOW
+- Source: 8 Dec morning scoring, `~/workspace/daily-runs/2026-12-08/postmortem_2026-12-08.json` vs `scores.json`
+- Claim: The post-mortem strip lists Bayern v Slavia corners @3.10 as worst-miss #2 ("LOSS"), but scores.json records that fixture DISPUTED and the leg as no_result. The strip builder graded it from the BetExplorer score on its own path, bypassing the D7 agree-or-dispute hold. Correct #2 is FC Samtredia v FC Spaeri 1X2 Home @2.45 (2-3).
+- Evidence: postmortem_2026-12-08.json worst-miss list vs scores.json DISPUTED status for the Bayern v Slavia fixture; Agent C summary `~/workspace/scratch/goat-2026-12-09/agent-c/summary.md`.
+- Status: open
+- Fix: make the post-mortem strip consume only graded legs from scores.json (never re-grade from a single source); regression test with a DISPUTED fixture.
+- Verifier: (pending) a re-score in which the strip's worst-miss list matches scores.json exactly.
+- Correction (9 Dec 2026, see F-243): the claim is REFUTED by evidence. The strip already consumes only scores.json graded legs (`build_postmortem` reads scores picks; `leg_line` only reads `pick["grade"]`; `build_scorecard.py` never grades). The Bayern-Slavia corners LOSS is the SENIOR leg (`sr:match:74166062`, UEFA Champions League 21:00, graded from gismo counts with away corners 1, BE-confirmed); the youth leg (`sr:match:74560736`, UEFA Youth League midday) is correctly held `no_result`. Samtredia is already #3 in the strip's worst_misses, not the correct #2. The real defect was display ambiguity: `leg_line` carried no eventId, so the two same-name fixtures were indistinguishable at a glance. Fix: `leg_line` now carries eventId (JSON + HTML) with a regression test; this entry is corrected, not closed as written.
+
+### F-241 — "Team Or Under X.5 / Yes" result-and-totals selections: rule-17 "Under combos" ambiguity (validator passes, prose bans)
+
+- Date: 2026-12-09 (found 9 Dec ~02:42 WAT, replacement coordinator, 9 Dec merge verification)
+- Severity: LOW
+- Source: 9 Dec main-run batch verdicts, `~/workspace/daily-runs/2026-12-09/analysis_results/batch_*.json`
+- Claim: 4 selections are "X Team Or Under X.5" with outcome Yes (sr:match:77396300 Siarka Tarnobrzeg, sr:match:72304394 OFK Petrovac, sr:match:77600360 Deportivo Mixco, sr:match:77648702 AmaZulu) — the bet wins if the named team wins OR the total is under X.5, so an Under outcome is part of the win condition. Plan §6 rule 17 bans "Under combos" in prose, but `validate_board.py:120-162` `is_under()` returns False for these (outcome "Yes", no Total/O-U marker, family result_and_totals), so the machine gate passes them. Same grey area occurred once on 8 Dec (sr:match:73684664 Bolton U21 v Blackburn Rovers U21, recorded in the 8 Dec run log with no F-number).
+- Evidence: batch verdicts (market "Home Team Or Under X.5" / "Draw Or Under X.5" / "Away Team Or Under X.5", outcome "Yes", market_family "result_and_totals"); `validate_board.py:120-162` `is_under()` — no branch matches these; merge log `~/workspace/scratch/goat-2026-12-09/agent-analysis/logs/merge_main.log` records 0 Under-direction selections.
+- Status: open
+- Fix: decide (fix team): either extend `is_under()` to flag "Or Under" combos as Under-direction (then batches must pivot them), or amend rule 17 prose to explicitly allow "Or Under" Yes combos as Over-leaning. Record the decision; regression test with one such combo.
+- Verifier: (pending) a run in which the chosen rule and the validator agree on an "Or Under" combo.
+
+### F-242 — Run-folder sync missed extract_batch6.py's hardcoded 2026-12-06 BASE; batch 6 failed until patched
+
+- Date: 2026-12-09 (found 9 Dec ~02:44 WAT, replacement coordinator, 9 Dec batch runs)
+- Severity: MEDIUM
+- Source: 9 Dec main-run batch 6 run, `~/workspace/daily-runs/2026-12-09/analysis_results/`
+- Claim: The 02:2x coordinator sync claimed "Zero 2026-12-06/2026-12-08 refs remain" in the run-folder copies, but `extract_batch6.py:5` still had `BASE = "/home/hatch/workspace/daily-runs/2026-12-06"`. The 8 Dec agent-analysis summary had already noted this file needed GOAT_RUN_DIR-awareness, but the fix lived only in the 8 Dec run-folder copy, never the canonical goal files dir, so the 9 Dec sync (from goal files) reintroduced the stale BASE. `analyze_batch6.py` then failed with FileNotFoundError on `analysis_results/batch_6_packets.json` (never generated for 9 Dec). The replacement coordinator patched the RUN-FOLDER copy only to `os.environ.get("GOAT_RUN_DIR", ".../2026-12-09")`, re-ran extract (20 packets) and batch 6 (exit 0). No other run-folder script has a bare hardcoded BASE (checked: only `season_warm.py:30` PREV, prep-time only).
+- Evidence: `extract_batch6.py:5` before the patch; `~/workspace/scratch/goat-2026-12-09/agent-analysis/logs/batch_6.log` first run FileNotFoundError; 8 Dec summary line "extract_batch6.py: BASE hardcoded 2026-12-06 → GOAT_RUN_DIR-aware (default 2026-12-08)".
+- Status: open
+- Fix: land GOAT_RUN_DIR-awareness in the canonical `extract_batch6.py` in the goal files dir (and audit the other synced scripts for the same drift); add a sync-time check that no run-folder copy carries a stale-date BASE.
+- Verifier: (pending) a fresh sync in which `extract_batch6.py` in the run folder is already GOAT_RUN_DIR-aware with the current date as default.
+
 ### F-243 — oracle `_grade_full` routes Under unions through the OVER union: an Under-union leg with a losing side and a low total mis-grades as a loss
 
 - Date: 2026-12-09 (~06:45 WAT, found while landing the 8 Dec grading-gap fixes)
@@ -2769,4 +3016,4 @@
 - Status: open
 - Fix: DONE in this PR (branch `fix/grading-gaps-f236-f238-f239-f240`): `grade_side_or_total` takes a `direction` ("over"/"under", default "over" for the single existing caller); `_grade_full` passes the direction parsed from the market type (`parse_total_line` returns it). `grading.py` `result_and_totals` OR handling builds `{side}_or_{direction}{line}` so Under unions reach the oracle with the right direction.
 - Verifier: (pending) the new regression test passes in the full suite run; no 8 Dec grade changes (the one 8 Dec Under-union leg grades W either way).
-- Register note: F-224 through F-242 exist only in the live files-dir register (`~/workspace/goals/daily-oracle-report-pipeline/files/findings_register.md`), not in this repo copy -- a sync gap to backfill. F-240's claim in the live register (post-mortem strip re-graded from BetExplorer alone) is REFUTED by evidence: the strip already consumes only `scores.json` graded legs, and the Bayern-Slavia corners LOSS is the senior leg (`sr:match:74166062`, gismo counts, BE-confirmed); the youth leg (`sr:match:74560736`) is correctly held `no_result`. The real defect was display ambiguity (no eventId in `leg_line`), fixed in this PR; the live F-240 entry should be corrected, not closed as written.
+- Register note: F-224 through F-242 were backfilled into this repo copy from the live register in this PR (they had existed live-only since 6-9 Dec; the gap broke test_real_register_parses_clean, which derives the expected count from the id range). F-240's claim in the live register is REFUTED by evidence (see the Correction line on the F-240 entry above); the live F-240 entry should be corrected the same way.
