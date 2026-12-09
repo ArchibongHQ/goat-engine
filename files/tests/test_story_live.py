@@ -20,6 +20,7 @@ import os
 import sys
 import tempfile
 import unittest
+from ci_skip import require_fixture_or_skip
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARENT = os.path.dirname(HERE)
@@ -39,6 +40,8 @@ def _load_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
+
+require_fixture_or_skip("live_files")
 
 ss = _load("story_selector_ne2", os.path.join(PARENT, "story_selector.py"))
 adapter = _load("ne2_packet_adapter",

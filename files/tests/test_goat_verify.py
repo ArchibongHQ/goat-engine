@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture, requires_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
@@ -114,6 +115,8 @@ if __name__ == "__main__":
 '''
 
 
+@requires_fixture("live_files")
+@requires_path(SCRATCH)
 class CliTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="gv_test_", dir=SCRATCH)
@@ -423,6 +426,7 @@ class TestRealBoardDryRun(unittest.TestCase):
     Slow (~3 min) and network-dependent (D7 live inventory); asserts
     CLI behaviour, not a specific verdict."""
 
+    @requires_fixture("runs_2026_12_02", "live_files")
     def test_end_to_end_over_2dec_board_dry_run(self):
         live_hashes = {}
         for name in ("verdicts.json", "slips.json", "events.json",

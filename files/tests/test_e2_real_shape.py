@@ -42,6 +42,7 @@ import os
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -608,6 +609,7 @@ class TestMergedBehaviour(unittest.TestCase):
         self.assertIsNone(close)
         self.assertEqual(calls, [])  # gate refuses before any network
 
+    @requires_fixture("live_files")
     def test_history_pull_uses_capture_map_and_records(self):
         # M2: with a capture map present, no discovery fetch runs, the
         # captured fixtureId is used, and the history call is recorded.

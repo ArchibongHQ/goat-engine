@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVE = "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files"
@@ -99,6 +100,7 @@ def _non_senior_verdict(eid="sr:match:1"):
             "thin_data": False, "data_100": 80}
 
 
+@requires_fixture("runs_2026_12_02")
 class TestFix1BlockedByRowShape(unittest.TestCase):
     """Fix 1 is BLOCKED: the envelope unwrap alone is not a fix.
 
@@ -174,6 +176,7 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
             src = fh.read()
         self.assertNotIn("approved 22", src)
 
+    @requires_fixture("runs_2026_12_02")
     def test_regen_slips_get_zero_approved_name_findings(self):
         slips_raw, by_id = _regen_slips_and_verdicts()
         names = [s["name"] for s in slips_raw["slips"]]
@@ -191,6 +194,7 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
         for name in names:
             self.assertTrue(rep["categories"][name]["category_ok"], name)
 
+    @requires_fixture("runs_2026_12_02")
     def test_each_retired_display_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         for name in RETIRED_22_DISPLAY:
@@ -204,6 +208,7 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
                 name)
             self.assertFalse(rep["categories"][name]["category_ok"], name)
 
+    @requires_fixture("runs_2026_12_02")
     def test_d12_arithmetic_untouched(self):
         # 41 legs still flagged; misranking still flagged.
         _slips, by_id = _regen_slips_and_verdicts()
@@ -233,6 +238,7 @@ class TestFix2RederiveD12(unittest.TestCase):
             src = fh.read()
         self.assertNotIn("approved 22", src)
 
+    @requires_fixture("runs_2026_12_02")
     def test_each_approved_name_passes_the_name_check(self):
         _slips, by_id = _regen_slips_and_verdicts()
         for name in APPROVED_11_DISPLAY:
@@ -240,6 +246,7 @@ class TestFix2RederiveD12(unittest.TestCase):
             self.assertEqual(
                 [f for f in findings if "approved" in f], [], name)
 
+    @requires_fixture("runs_2026_12_02")
     def test_regen_slips_get_zero_approved_name_findings(self):
         slips_raw, by_id = _regen_slips_and_verdicts()
         total = 0
@@ -249,12 +256,14 @@ class TestFix2RederiveD12(unittest.TestCase):
             total += len([f for f in findings if "approved" in f])
         self.assertEqual(total, 0)
 
+    @requires_fixture("runs_2026_12_02")
     def test_retired_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         findings = rd.check_slip_arithmetic("Strongest 5", [], by_id)
         self.assertTrue(any("not in the approved 11" in f
                             for f in findings))
 
+    @requires_fixture("runs_2026_12_02")
     def test_d12_arithmetic_untouched(self):
         _slips, by_id = _regen_slips_and_verdicts()
         legs41 = ["sr:match:x%02d" % i for i in range(41)]

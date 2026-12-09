@@ -25,6 +25,7 @@ import os
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 from contextlib import redirect_stdout
 
 LIVE_FILES = os.path.expanduser(
@@ -411,6 +412,7 @@ class TestCodesMessageBuilder(unittest.TestCase):
                 bcm.main(["--run-dir", run,
                           "--out", os.path.join(tmp, "msg.txt")])
 
+    @requires_fixture("runs_2026_12_01")
     def test_builds_from_the_real_1_dec_run_folder(self):
         run = os.path.expanduser(
             "~/workspace/daily-runs/2026-12-01")

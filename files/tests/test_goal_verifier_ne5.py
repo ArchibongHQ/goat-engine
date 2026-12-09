@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture, requires_path
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
@@ -318,6 +319,8 @@ class TestEvidenceAudit(unittest.TestCase):
         return make_verdict(raw_prob=raw_prob, confidence=confidence,
                             rationale=self._RAT, specifier="total=2.5")
 
+    @requires_path(SCRATCH)
+    @requires_fixture("backups_goat_run_2026_12_02")
     def test_weakly_supported_when_recomputed_drifts_real_pick(self):
         # NE4 golden: Bucaramanga corners Over 3.5, claimed raw 70.6%.
         # F4 re-pin (3 Dec 2026, verifier md5 9d1291d9): the home
@@ -401,6 +404,8 @@ class TestEvidenceAudit(unittest.TestCase):
         self.assertEqual(audit["verdict"], "UNVERIFIABLE")
         self.assertIn("NO_BASIS", audit["flags"])
 
+    @requires_path(SCRATCH)
+    @requires_fixture("backups_goat_run_2026_12_02")
     def test_audit_return_shape(self):
         with open(os.path.join(LIVE_RUN, "verdicts.json")) as fh:
             verdicts = json.load(fh)["verdicts"]
@@ -569,6 +574,7 @@ class TestSwapTargetAuditGate(unittest.TestCase):
                 json.dump(data, fh)
         return run_dir, verdict[0]
 
+    @requires_path(SCRATCH)
     def test_not_supported_target_reverts_to_keep_labelled(self):
         run_dir, orig = self._one_fixture_run_dir()
         out_dir = tempfile.mkdtemp(prefix="ne5-m1-out-", dir=SCRATCH)
@@ -1059,6 +1065,7 @@ class TestVerifyBoardAll(unittest.TestCase):
         report = json.load(open(out, encoding="utf-8")) if os.path.exists(out) else None
         return proc.returncode, proc.stdout, report
 
+    @requires_path(SCRATCH)
     def test_all_covers_board_only_selection(self):
         code, _out, report = self._run(["--slips", "all"])
         self.assertIsNotNone(report)
@@ -1070,6 +1077,7 @@ class TestVerifyBoardAll(unittest.TestCase):
         slips_seen = {leg.get("slip") for leg in report["legs"]}
         self.assertIn("board-only", slips_seen)
 
+    @requires_path(SCRATCH)
     def test_default_slice_still_top10_only(self):
         code, out, report = self._run(["--slips", "top_10"])
         self.assertIsNotNone(report)
@@ -1142,6 +1150,7 @@ class TestChecklistWiring(unittest.TestCase):
             json.dump(doc, fh)
         return path
 
+    @requires_path(SCRATCH)
     def test_fields_populate_with_goal_verifier_file(self):
         run_dir, _ = self._run_dir()
         # The extra leg needs to be a board verdict for the coverage rule.
@@ -1161,6 +1170,7 @@ class TestChecklistWiring(unittest.TestCase):
         self.assertEqual(item["status"], "PASS")
         self.assertIn("Goal Verifier", item["evidence"])
 
+    @requires_path(SCRATCH)
     def test_schema_mismatched_file_fails_loud(self):
         run_dir, _ = self._run_dir()
         # A verify_board_report-shaped file: "result", no verdict/exit_code.
@@ -1175,6 +1185,7 @@ class TestChecklistWiring(unittest.TestCase):
         self.assertEqual(item["status"], "FAIL")
         self.assertIn("no 'verdict'/'exit_code'", item["evidence"])
 
+    @requires_path(SCRATCH)
     def test_no_verifier_flag_is_the_2_dec_shape(self):
         run_dir, _ = self._run_dir()
         _code, data = self._checklist(run_dir, [])
@@ -1412,6 +1423,8 @@ class TestFullBoardDec2(unittest.TestCase):
     CONSENSUS = ("/home/hatch/workspace/scratch/neural-engine/integration/"
                  "proof-run/consensus_2026-12-02.json")
 
+    @requires_path(SCRATCH)
+    @requires_fixture("backups_goat_run_2026_12_02", "runs_2026_12_02")
     def test_all_184_selections_reviewed(self):
         out_dir = tempfile.mkdtemp(prefix="ne5-fullboard-", dir=SCRATCH)
         cmd = [sys.executable, os.path.join(STAGE, "goal_verifier.py"),

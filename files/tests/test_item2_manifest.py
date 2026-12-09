@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
@@ -65,6 +66,7 @@ class RealBoardMixin:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
+@requires_fixture("runs_2026_12_01")
 class TestManifestFromRealBoard(RealBoardMixin, unittest.TestCase):
     def test_builds_from_real_1dec_corrected_board(self):
         m = build_manifest(self.tmp, self.verdicts, self.slips,

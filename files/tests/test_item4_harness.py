@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ITEM4 = os.path.dirname(HERE)
@@ -41,6 +42,7 @@ class TestReplaySnapshot(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    @requires_fixture("runs_2026_12_01")
     def test_unscored_replay_reproduces_ranking_no_roi(self):
         # One-day archive, no results file: ranking only, no ROI claimed.
         out = replay_snapshot(self.tmp)
@@ -58,6 +60,7 @@ class TestReplaySnapshot(unittest.TestCase):
         self.assertEqual(out["top_40"][0], ranked[0]["eventId"])
         self.assertEqual(out["top_40"][-1], ranked[39]["eventId"])
 
+    @requires_fixture("runs_2026_12_01")
     def test_scored_replay_reproduces_known_totals(self):
         # SYNTHETIC results: every selection WINS at its own odds.
         # Known totals: hit rate 1.0; ROI = mean(odds) - 1.
@@ -77,6 +80,7 @@ class TestReplaySnapshot(unittest.TestCase):
         band_n = sum(b["n"] for b in out["by_odds_band"].values())
         self.assertEqual(band_n, len(self.selections))
 
+    @requires_fixture("runs_2026_12_01")
     def test_scored_replay_mixed_outcomes_and_pushes(self):
         rows = []
         for i, v in enumerate(self.selections):
@@ -103,6 +107,7 @@ class TestReplaySnapshot(unittest.TestCase):
                         - len(self.selections)) / len(self.selections)
         self.assertAlmostEqual(out["overall"]["roi"], round(expected_roi, 4))
 
+    @requires_fixture("runs_2026_12_01")
     def test_sharp_close_optional_passthrough(self):
         # SYNTHETIC results + an optional sharp-closing map: scored rows
         # carry it, the totals are unchanged, and without it sharp_rows=0.
@@ -122,6 +127,7 @@ class TestReplaySnapshot(unittest.TestCase):
 
 
 class TestFootballDataAdapter(unittest.TestCase):
+    @requires_fixture("runs_2026_12_01")
     def test_adapter_runs_on_real_corpus_one_season(self):
         # Real parsed.json / raw CSVs, one season (2526) to keep the test
         # fast. Must return bands without crashing and label the corpus.
@@ -177,6 +183,7 @@ class TestFootballDataLoader(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    @requires_fixture("runs_2026_12_01")
     def test_loader_reads_real_1dec_outputs(self):
         # Point the loader at the real 1 Dec module WITHOUT re-running
         # refresh (no download): simulate a completed refresh by
@@ -209,6 +216,7 @@ class TestFootballDataLoader(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+@requires_fixture("runs_2026_12_01")
 class TestPacketBlockFourUses(unittest.TestCase):
     """The canonical packet block carries all four uses (Use 1-4)."""
 

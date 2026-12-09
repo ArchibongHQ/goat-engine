@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import unittest
+from ci_skip import requires_fixture
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
@@ -1162,6 +1163,7 @@ class TestPreviewData(unittest.TestCase):
     """Golden preview: real 2 Dec morning verdicts joined with NE5's
     full-board goal_verifier output (stub-based audit/story). Read-only."""
 
+    @requires_fixture("runs_2026_12_02", "scratch_neural_engine")
     def test_preview_builds_eleven_slips_and_reports_shortfalls(self):
         with open(os.path.join(NE5,
                                "swapped_verdicts_2026-12-02.json")) as f:

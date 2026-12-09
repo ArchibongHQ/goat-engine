@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -288,6 +289,7 @@ class TestBuildCapReportSynthetic(unittest.TestCase):
         self.assertEqual(report["totals"]["parts_total"], 3)
 
 
+@requires_fixture("runs_2026_12_01")
 class TestDec1Regression(unittest.TestCase):
     """The 1 Dec corrected board is the regression fixture: Top 40
     HQS04D has exactly 40 legs, Top 10 QV2EF0 has 10. Both must report
@@ -373,6 +375,7 @@ class TestFromFilesAndCLI(unittest.TestCase):
                 cap_reports.build_cap_report_from_files(tmp, "slips.json")
             self.assertIn("not valid JSON", str(cm.exception))
 
+    @requires_fixture("runs_2026_12_01")
     def test_run_date_defaults_to_folder_basename(self):
         report = cap_reports.build_cap_report_from_files(
             RUN_FOLDER_2026_12_01, "slips_v6_corrected.json")
@@ -874,6 +877,7 @@ class TestFromFilesExtra(unittest.TestCase):
                     sub, "slips.json")
                 self.assertIsNone(report["run_date"], folder)
 
+    @requires_fixture("runs_2026_12_01")
     def test_run_date_explicit_override_wins(self):
         report = cap_reports.build_cap_report_from_files(
             RUN_FOLDER_2026_12_01, "slips_v6_corrected.json",

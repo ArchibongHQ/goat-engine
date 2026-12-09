@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import require_fixture_or_skip
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
@@ -26,6 +27,8 @@ _CANDIDATES = [
     STAGING,
     os.path.expanduser("~/workspace/daily-runs/2026-12-01/builds/holistic/E1"),
 ]
+require_fixture_or_skip("runs_2026_12_01")
+
 def _find_script(name):
     for _d in _CANDIDATES:
         _p = os.path.join(_d, name)

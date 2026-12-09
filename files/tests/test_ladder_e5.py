@@ -19,6 +19,7 @@ import math
 import random
 import sys
 import unittest
+from ci_skip import requires_fixture
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -354,6 +355,7 @@ class TestMutation(unittest.TestCase):
 
 
 class TestDetectionOnRealBoard(unittest.TestCase):
+    @requires_fixture("runs_2026_12_01")
     def test_detect_finds_kiel_corners_ladder(self):
         events = json.loads(
             (Path.home() / "workspace/daily-runs/2026-12-01/events.json"

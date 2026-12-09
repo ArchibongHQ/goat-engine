@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
@@ -326,6 +327,7 @@ class TestFix8Phantoms(unittest.TestCase):
         res = normalise_verdict(v, _event_1x2())
         self.assertTrue(any("phantom 11111111" in p for p in res["problems"]))
 
+    @requires_path("/home/hatch/workspace/scratch/neural-engine/ne13-family-scores/tmp")
     def test_validate_board_backstop_fails_phantom(self):
         board = {"verdicts": [_verdict(),
                               _verdict(eventId="sr:match:111111114714242",
@@ -342,6 +344,7 @@ class TestFix8Phantoms(unittest.TestCase):
         self.assertIn("RESULT: FAIL", proc.stdout)
         self.assertIn("11111111", proc.stdout)
 
+    @requires_path("/home/hatch/workspace/scratch/neural-engine/ne13-family-scores/tmp")
     def test_validate_board_passes_clean_board(self):
         board = {"verdicts": [_verdict()]}
         with tempfile.TemporaryDirectory(
@@ -610,6 +613,7 @@ class TestMergeMainWiring(unittest.TestCase):
         _write({"sr:match:1": _corners_enrichment()},
                os.path.join(td, "enrichment_v2.json"))
 
+    @requires_path("/home/hatch/workspace/scratch/neural-engine/ne13-family-scores/tmp")
     def test_merge_main_normalises_and_exits_zero(self):
         with tempfile.TemporaryDirectory(
                 dir=os.environ.get("TMPDIR", "/tmp")) as td:
@@ -627,6 +631,7 @@ class TestMergeMainWiring(unittest.TestCase):
             rep = _read(os.path.join(td, "merge_main_report.json"))
             self.assertEqual(rep["ne6"]["implied_corrected"], 1)
 
+    @requires_path("/home/hatch/workspace/scratch/neural-engine/ne13-family-scores/tmp")
     def test_merge_main_fails_on_phantom(self):
         with tempfile.TemporaryDirectory(
                 dir=os.environ.get("TMPDIR", "/tmp")) as td:

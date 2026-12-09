@@ -17,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +51,7 @@ def ne5_verdicts():
     return data if isinstance(data, list) else data["verdicts"]
 
 
+@requires_fixture("scratch_neural_engine")
 class TestRegenDriverWiring(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="ne14-regen-")
@@ -162,6 +164,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         data = json.load(open(os.path.join(self.tmp, "verdicts.json")))
         self.assertEqual(len(data["strongest_5"]), 5)
 
+    @requires_fixture("backups_goat_run_2026_12_02")
     def test_write_pool_lists_skipped_without_goal_verifier(self):
         morning = json.load(open(os.path.join(MORNING_RUN, "verdicts.json")))
         # Verdicts only: the morning file's own board lists must not be

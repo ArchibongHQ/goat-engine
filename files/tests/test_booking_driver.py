@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -98,6 +99,7 @@ def fake_create_code(selections):
             "ticket_legs": len(selections)}, {"bizCode": 10000}
 
 
+@requires_fixture("scratch_neural_engine", "runs_2026_12_02")
 class TestBookingDriverRegenWiring(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="ne14-book-")
@@ -322,6 +324,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
         self.assertEqual(
             {x["market"] for x in fixture1}, {"1X2", "Over/Under"})
 
+    @requires_fixture("runs_2026_12_02")
     def test_each_slip_books_its_own_market(self):
         parent = tempfile.mkdtemp(prefix="ne25-book-")
         # Canonical booker derives the run date from the run folder

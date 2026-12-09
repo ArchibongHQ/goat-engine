@@ -14,7 +14,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import require_fixture_or_skip
 from datetime import datetime, timezone, timedelta
+
+require_fixture_or_skip("runs_2026_12_01")
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-01"
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

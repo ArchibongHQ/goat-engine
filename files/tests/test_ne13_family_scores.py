@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import require_path_or_skip, require_fixture_or_skip
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRATCH = os.environ.get(
@@ -44,6 +45,9 @@ CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
 
 GOLDEN = None
 
+
+require_path_or_skip(RUN)
+require_fixture_or_skip("runs_2026_12_02")
 
 def setUpModule():
     global GOLDEN

@@ -36,12 +36,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import require_any_fixture_or_skip
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
 sys.path.insert(0, STAGING)
 
 from verifier_agent_audit import load_log, replay_agent_run  # noqa: E402
+
+require_any_fixture_or_skip("runs_2026_12_01", "live_files")
 
 C1_PARAMS_CANDIDATES = (
     "/home/hatch/workspace/daily-runs/2026-12-01/builds/holistic/C1/verifier_params.json",

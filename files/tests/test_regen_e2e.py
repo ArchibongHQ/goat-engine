@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import require_path_or_skip
 from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,6 +42,12 @@ BOARD_PROOF = "/home/hatch/workspace/scratch/neural-engine/integration/board-pro
 SCRATCH = os.environ.get(
     "NE15_SCRATCH",
     "/home/hatch/workspace/scratch/neural-engine/ne15-landing-merge/test-tmp")
+# Guard BEFORE the makedirs below: importing this module must not
+# create scratch dirs on a machine without the fixtures. The CI mimic
+# hides the fixture roots by bind-mounting an empty dir over them; a
+# makedirs here would write into that mount and un-hide the root.
+require_path_or_skip(PROOF, BOARD_PROOF)
+
 os.makedirs(SCRATCH, exist_ok=True)
 sys.path.insert(0, STAGE)
 

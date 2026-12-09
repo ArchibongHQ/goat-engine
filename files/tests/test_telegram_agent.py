@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -662,6 +663,7 @@ class TestResend(AgentTestCase):
 
 
 class TestChatIdLoading(unittest.TestCase):
+    @requires_fixture("live_files")
     def test_env_chat_id_wins_over_missing_file(self):
         # TELEGRAM_CHAT_ID is an identifier, not a secret; setting it
         # in the process env is how goat_env prefers it, and the

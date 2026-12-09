@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ITEM4 = os.path.dirname(HERE)
@@ -259,6 +260,7 @@ class TestCompareDevigAndRun(unittest.TestCase):
 
 
 class TestFootballDataAdapter(unittest.TestCase):
+    @requires_fixture("live_files")
     def test_adapter_replays_only_1x2_ou25_ah(self):
         days, counts, meta = v6.fd_csv_to_days(FD_DIR, seasons=("2526",))
         self.assertIn("METHOD VALIDATION ONLY", meta["label"])

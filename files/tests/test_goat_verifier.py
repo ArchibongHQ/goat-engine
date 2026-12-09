@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -540,6 +541,7 @@ class TestMutations(GateTestCase):
         self.assertNotEqual(swapped[0]["outcome"], "Under")
         self.assert_no_removal(board, result)
 
+    @requires_fixture("live_files")
     def test_m2_deleted_specifier_fails_r24(self):
         """M2: delete the totals specifier — P1 R24 must fail; the leg
         must not silently ship as a clean PASS. The board is the 10-leg
@@ -1039,6 +1041,7 @@ class TestSwapLogSchema(GateTestCase):
 
 
 class TestConfigParity(GateTestCase):
+    @requires_fixture("live_files")
     def test_live_params_and_validator_present(self):
         """Config parity: the tests run with the live flags on — the
         real verifier_params.json and the live validate_board.py."""
@@ -1050,6 +1053,7 @@ class TestConfigParity(GateTestCase):
         self.assertEqual(params["devig_method"], "power")
         self.assertTrue(os.path.exists(self.validator_path))
 
+    @requires_fixture("live_files")
     def test_good_board_is_p1_clean(self):
         board = good_board()
         self.write_board(board)

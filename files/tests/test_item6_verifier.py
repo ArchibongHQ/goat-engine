@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from ci_skip import requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERIFY = os.path.join(HERE, "..", "verify_board.py")
@@ -173,6 +174,7 @@ def one_leg_board(tmp, verdicts, events=None, enrichment=None, extra_args=None):
 
 class TestVerifier(unittest.TestCase):
     # (a) The verifier CATCHES Bradford.
+    @requires_fixture("runs_2026_12_01")
     def test_a_bradford_caught(self):
         """Original v6 Bradford: recorded H1 34% / H2 55% (P(either) 70.3%)
         against raw half-level data that implies the true rates (~20%/35%,
@@ -553,6 +555,7 @@ class TestVerifier(unittest.TestCase):
             self.assertIn("BOARD_CHANGED", out)
 
     # (h) Real-board regression anchor (copies in a temp dir; read-only).
+    @requires_fixture("runs_2026_12_01")
     def test_h_real_board_engine_mismatch(self):
         """The 1 Dec corrected board's Top 10/Top 40, run from temp copies,
         must come back ENGINE_MISMATCH with FCSB on the mismatch list.
