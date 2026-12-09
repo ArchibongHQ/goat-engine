@@ -118,7 +118,15 @@ MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
 # 4 Dec 2026: the slip SOURCE is the verified slips.json — membership is
 # authoritative. Its md5 is pinned; booking from any other slips file is
 # refused outright.
-SLIPS_JSON_MD5 = "56f6e3a99a301cda9938dde97202fed5"
+# F7 re-pin (9 Dec 2026): the 2 Dec regen board's report rebuild now
+# yields 9 slips ('3 odds' at 5 legs, thousand_odds 23) with the
+# fitted map live AND Tier 1 available in the staged layout.
+# CORRECTION (F-250): the earlier e5bed4e7 pin (8 slips, no '3 odds')
+# was measured with Tier 1 silently unavailable in the staged layout
+# — tier1_ratings could not import goat_scoring, so the report
+# rebuild built three_odds empty while the booker rebuilt it with
+# 5 legs and refused the mismatch. Do not re-pin to e5bed4e7.
+SLIPS_JSON_MD5 = "1b0ff26edb8554121fae5fcd2f197bb4"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.

@@ -105,6 +105,16 @@ class TestRecordedCalibratedEdgeNonEV(unittest.TestCase):
 
 
 class TestRecordedCalibratedEdgeDC(unittest.TestCase):
+    # These scenarios pin band-map values (written before the F7 flip).
+    # Force the flag off so the scenario is exact; the fitted map is
+    # covered by test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
+
     # Real DC best_line numbers (proof-3 board): DC 12 @1.25,
     # P(DC) 76.1%, margin-removed implied 74.0%, confidence 37.2
     # (= P(win) of the favoured side 49.2 - 12 band gap), true
@@ -198,6 +208,17 @@ class TestRecordedCalibratedEdgeAH(unittest.TestCase):
 
 
 class TestValueGateRenameS4(unittest.TestCase):
+    # test_score_from_raw_gate_still_works pins a band-map value
+    # (written before the F7 flip). Force the flag off so the
+    # scenario is exact; the fitted map is covered by
+    # test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = gs.F7_INTERIM_ENABLED
+        gs.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        gs.F7_INTERIM_ENABLED = self._saved
+
     def test_parameter_is_named_edge_pts(self):
         params = list(inspect.signature(gs.value_gate_passes).parameters)
         self.assertEqual(params[0], "edge_pts")

@@ -53,6 +53,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import goat_scoring as _goat_scoring  # noqa: E402  (F7 flag for pre-flip pins)
 import goat_verifier
 import goat_verifier_market_model as mm
 import goat_verifier_rederive as rd
@@ -775,6 +776,17 @@ class TestS6Params(unittest.TestCase):
 
 
 class TestS6Swap(unittest.TestCase):
+    # These scenarios pin band-map values (written before the F7 flip:
+    # candidate score_gain moves with the fitted map). Force the flag
+    # off so the scenario is exact; the fitted map is covered by
+    # test_f7_interim_calibration.py. Never delete a pin.
+    def setUp(self):
+        self._saved = _goat_scoring.F7_INTERIM_ENABLED
+        _goat_scoring.F7_INTERIM_ENABLED = False
+
+    def tearDown(self):
+        _goat_scoring.F7_INTERIM_ENABLED = self._saved
+
     def test_s6_fires_to_the_outlier(self):
         ev, v, consensus = fire_fixture()
         enrichment = make_enrichment(ev["eventId"])

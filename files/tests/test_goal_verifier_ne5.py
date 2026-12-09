@@ -47,6 +47,7 @@ sys.path.insert(0, STAGE)
 import goal_verifier as gv  # noqa: E402
 import goal_verifier_evidence as ge  # noqa: E402
 import goal_verifier_story as gs  # noqa: E402
+import goat_scoring as _goat_scoring  # noqa: E402  (F7 flag for pre-flip pins)
 from goal_verifier import (  # noqa: E402
     _goal_base,
     _swap_write_edge,
@@ -793,6 +794,12 @@ class TestDeterministicChecks(unittest.TestCase):
 
 class TestDecideGoalAction(unittest.TestCase):
     def setUp(self):
+        # These scenarios pin band-map values (written before the F7
+        # flip: ĉ / calibrated edges move with the fitted map). Force
+        # the flag off so the scenario is exact; the fitted map is
+        # covered by test_f7_interim_calibration.py. Never delete a pin.
+        self._saved_f7 = _goat_scoring.F7_INTERIM_ENABLED
+        _goat_scoring.F7_INTERIM_ENABLED = False
         # Engine pick: totals Over 2.5 @2.00, confidence 50 -> ĉ 50.0
         # (not thin, so no thin correction), edge 0.0.
         self.verdict = make_verdict(odds=2.00, confidence=50,
@@ -803,6 +810,9 @@ class TestDecideGoalAction(unittest.TestCase):
         self.audit_bad = {"recomputed_prob": 50.0, "delta_pts": -20.0,
                           "verdict": "NOT_SUPPORTED",
                           "flags": ["delta_-20.0pts"], "evidence": "x"}
+
+    def tearDown(self):
+        _goat_scoring.F7_INTERIM_ENABLED = self._saved_f7
 
     def _story(self, market="BTTS", outcome="Yes", odds=1.80, edge_pts=12.0,
                final_p=0.62, implied_prob=None):
@@ -1514,14 +1524,28 @@ class TestFullBoardDec2(unittest.TestCase):
         # produced 1, so this is not a skip effect; the cause of
         # the drift from the pinned 3 is not established — flagged
         # for the coordinator, not investigated in this slice.
+        # F7 re-pin (9 Dec 2026, fitted map live — measured by running
+        # goal_verifier.py on this board, probe /tmp/fb-probe/repo):
+        # swaps 2 -> 0, labels 34 -> 53, keep 148 -> 131. The fitted
+        # map's smaller (at 70%+ negative) discounts raise every ĉ,
+        # so more story/audit triggers fire (labels rise) — and both
+        # interim swaps are now blocked at the target-audit gate
+        # (76512772: WEAKLY_SUPPORTED; 77398818: WEAKLY_SUPPORTED;
+        # 76942650 was already blocked and stays KEEP_LABELLED). The
+        # 76512772 block is the audit's own interim BAND_DISCOUNTS
+        # table (goal_verifier_evidence.py:192) disagreeing with the
+        # fitted confidence — owed as F-249, outcome fail-closed.
+        # Agree 3 / mismatch 174 / unverifiable 1 / skipped 6 and the
+        # audit tally 96 SUPPORTED / 67 WEAKLY / 15 NOT_SUPPORTED are
+        # unchanged from the interim run.
         self.assertEqual(result["verdict"], "PASS_LABELLED")
         self.assertEqual(result["summary"]["agree"], 3)
         self.assertEqual(result["summary"]["mismatch"], 174)
         self.assertEqual(result["summary"]["unverifiable"], 1)
         self.assertEqual(result["summary"]["skipped"], 6)
-        self.assertEqual(result["summary"]["swaps"], 2)
-        self.assertEqual(result["summary"]["labels"], 34)
-        self.assertEqual(result["summary"]["keep"], 148)
+        self.assertEqual(result["summary"]["swaps"], 0)
+        self.assertEqual(result["summary"]["labels"], 53)
+        self.assertEqual(result["summary"]["keep"], 131)
         self.assertEqual(result.get("reverted_swaps"), [])
         # NE21: the frozen-clock leg — Sporting CP v Uniao de Leiria,
         # Goal Bounds 3-5+ @1.38, kickoff 12:00 WAT. At the frozen
@@ -1534,42 +1558,51 @@ class TestFullBoardDec2(unittest.TestCase):
             leg_76512772["checks"]["D7"]["status"], "AGREE")
         self.assertEqual(leg_76512772["verdict"], "UNVERIFIABLE")
         self.assertIsNone(leg_76512772.get("s6_evaluation"))
-        # NE32 (2 Dec 2026): sr:match:72221448 is KEEP_LABELLED — the
-        # NE31 story above is superseded. No target clears clause (C)
-        # on the full-board run: the GG/NG target's ĉ (20.8%) is far
-        # below the engine pick's ĉ (76.0%), so the swap is never
-        # proposed and there is no swap_target_audit at all. Trigger
-        # is GOAL_AUDIT, not GOAL_BOTH — the story pick (Total Shots
-        # Over 8.5) does not bind, so (A-story) cannot fire. The
-        # 1-fixture M1 test still covers the gate itself (now on
-        # sr:match:76942650, where a target DOES clear (C) and audits
-        # NOT_SUPPORTED, and reverts — see TestSwapTargetAuditGate;
-        # D2 power, 6 Dec 2026: the old 76512772 fixture now swaps,
-        # its target auditing SUPPORTED, delta 8.9 -> 1.9).
-        # On this fixture the one-fixture run also proposes no swap
-        # (no target clears (C) there either — the pool differs by
-        # slip membership, a pre-existing quirk, not an NE32 change).
+        # F7 re-pin (9 Dec 2026, fitted map live — measured by running
+        # goal_verifier.py on this board): sr:match:72221448 is still
+        # KEEP_LABELLED, but now WITH a swap_target_audit. Under the
+        # fitted map the target's ĉ rises (smaller discounts), so the
+        # 1X2-2UP Home @1.28 target now clears clause (C) and is
+        # proposed — then audited NOT_SUPPORTED (delta 11.4, flags
+        # CONF_FORMULA_MISMATCH + MODEL_INCONSISTENT), so the M1 gate
+        # blocks the swap and the leg ships labelled. Trigger stays
+        # GOAL_AUDIT. (Under the interim map no target cleared (C)
+        # here, so there was no swap_target_audit at all.)
         leg_72221448 = next(
             leg for leg in result["legs"]
             if leg["eventId"] == "sr:match:72221448")
         block_72221448 = leg_72221448.get("goal_verifier") or {}
         self.assertEqual(block_72221448.get("action"), "KEEP_LABELLED")
         self.assertEqual(block_72221448.get("trigger"), "GOAL_AUDIT")
-        self.assertIsNone(block_72221448.get("swap_target_audit"))
-        # D2 power (6 Dec 2026): the old M1 fixture sr:match:76512772
-        # now SHIPS as a swap — its 1X2 Home @1.15 target audits
-        # SUPPORTED (delta 8.9 -> 1.9), so the M1 gate lets it through.
-        # Pin it by name so the old fixture's new outcome is not lost
-        # to the summary counts alone.
+        self.assertEqual(
+            (block_72221448.get("swap_target_audit") or {}).get("verdict"),
+            "NOT_SUPPORTED")
+        # F7 re-pin (9 Dec 2026, fitted map live — measured by running
+        # goal_verifier.py on this board): the old M1 fixture
+        # sr:match:76512772 no longer SHIPS as a swap. Its 1X2 Home
+        # @1.15 target still audits delta 1.9, but now grades
+        # WEAKLY_SUPPORTED instead of SUPPORTED: the audit's
+        # confidence-formula check still prices confidence with its
+        # own interim BAND_DISCOUNTS table
+        # (goal_verifier_evidence.py:192 — it does not follow
+        # goat_scoring.band_gap), so the fitted confidence 87.9
+        # mismatches the interim formula value 72.1 and the
+        # CONF_FORMULA_MISMATCH flag forces WEAKLY. The M1 gate
+        # requires SUPPORTED, so the swap is reverted and the leg
+        # ships KEEP_LABELLED with trigger GOAL_STORY. The stale
+        # audit table is owed to the fix team as F-249 (see
+        # RESULT-2.md) — the outcome here is fail-closed (no swap
+        # ships on a disagreeing audit), so the test pins the
+        # measured behaviour rather than the table being fixed here.
         leg_76512772 = next(
             leg for leg in result["legs"]
             if leg["eventId"] == "sr:match:76512772")
         block_76512772 = leg_76512772.get("goal_verifier") or {}
-        self.assertEqual(block_76512772.get("action"), "SWAP")
+        self.assertEqual(block_76512772.get("action"), "KEEP_LABELLED")
         self.assertEqual(block_76512772.get("trigger"), "GOAL_STORY")
         self.assertEqual(
             (block_76512772.get("swap_target_audit") or {}).get("verdict"),
-            "SUPPORTED")
+            "WEAKLY_SUPPORTED")
         # Gate invariant (NE28 F1): a SHIPPED swap's target audit is
         # SUPPORTED — UNVERIFIABLE, WEAKLY_SUPPORTED and NOT_SUPPORTED
         # targets never ship.

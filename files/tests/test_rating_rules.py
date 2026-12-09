@@ -44,13 +44,18 @@ EXPECTED_LIVE_HITS = {
     "learning.py": [],
     "goat_verifier_rederive.py": [],
     "verify_board.py": [],
-    "analyse_batch4.py": [(459, "ppg"), (460, "league_position")],  # net +71 vs the
+    "analyse_batch4.py": [(460, "ppg"), (461, "league_position")],  # net +72 vs the
                         # pre-07:35 live file: the 6 Dec driver added code above these
                         # lines (NE13/story-selector); the PREV splice removed 71 lines.
-                        # Same two reads, no new use, verified by grep + scan.
-    "build_batch5.py": [(531, "ppg"),
-                        (532, "league_position")],  # +8 from the 5 Dec 2026
-                        # _PREV_MISSING insert above these lines (gate fix)
+                        # F9 (9 Dec 2026): the added `import draw_rule` line moved
+                        # the reads 459/460 -> 460/461. Same two reads, no new use,
+                        # verified by grep + scan.
+    "build_batch5.py": [(532, "ppg"),
+                        (533, "league_position")],  # +8 from the 5 Dec 2026
+                        # _PREV_MISSING insert above these lines (gate fix).
+                        # F9 (9 Dec 2026): the added `import draw_rule`
+                        # line moved the reads 531/532 -> 532/533. Same
+                        # two reads, no new use, verified by grep + scan.
 }
 # Re-pinned 5 Dec 2026 (value-fix landing): the merged drivers shifted
 # the reads (analyse_batch4 358/359 -> 388/389, +30 from the story-loader

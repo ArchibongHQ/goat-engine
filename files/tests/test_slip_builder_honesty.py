@@ -75,7 +75,23 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
 
 
 def board_verdicts(n=12):
-    return [make_verdict(i) for i in range(1, n + 1)]
+    verdicts = [make_verdict(i) for i in range(1, n + 1)]
+    # F10 (9 Dec 2026): the board must NOT be degenerate for Opp-1
+    # exact-duplicate dedup. With all 12 legs uniform, the live v2.0
+    # twenty_thousand_odds (pool union: strongest_5 + top_3 +
+    # best_value_5 + top_10_singles) holds exactly the same 10 legs
+    # as defensible_10 (top 10 by combined score), so Opp-1 empties
+    # defensible_10 as a duplicate and the acca-gap test has no legs
+    # to check. One leg with a HIGH value edge but a LOW combined
+    # score separates the pools: best_value_5 (ranked by edge) takes
+    # it, top_10_singles (ranked by combined score) does not, so the
+    # union holds 11 legs and defensible_10 keeps its own 10. The
+    # leg itself never enters defensible_10 (combined 10.0 ranks
+    # 11th), so the acca-gap numbers the test pins are unchanged.
+    verdicts[10]["combined_score"] = 10.0
+    verdicts[10]["value_edge"] = 50.0
+    verdicts[10]["score_breakdown"] = {"edge": 50.0}
+    return verdicts
 
 
 class TestHonestyAttached(unittest.TestCase):
