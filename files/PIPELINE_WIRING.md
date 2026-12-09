@@ -51,7 +51,15 @@ median fair probs (mean of 2), `min_books` 2. On 2 Dec: 168 fixtures
 built, 16 skipped (< 2 books — including 4 of the 5 `11111111`
 phantoms). **If consensus cannot be built, S6 stays disabled-safe
 (never a block) and the fact is logged**; the Goal Verifier still runs
-clauses (A)/(B) without it. Honest limits (NE3): 2 books only;
+clauses (A)/(B) without it. `msport_comparison.json` is produced by
+`msport.py` (match/detail GET first, POST fallback — run as
+`python3 <run-dir>/msport.py > <run-dir>/msport_main.log 2>&1` before
+this step, and verify the log ends `DONE msport: N/M priced`). If the
+file is `{}` the capture never ran — re-run it; never hand-create `{}`
+as a placeholder (6–8 Dec 2026: placeholder files sailed silently
+through consensus with 0 fixtures and froze the F8 trial corpus). A
+POST 403 (bizCode 19003, since 1 Dec 2026) alone is not a capture
+failure — GET is the live route. Honest limits (NE3): 2 books only;
 Bookie's own price is in the consensus, which halves detectable
 edges; sister countries excluded.
 
