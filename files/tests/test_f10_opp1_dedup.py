@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""F10 Opp-1 — exact-duplicate slip dedup (option b, decided 5 Dec 2026).
+
+Ported from the staged R3 proof
+(~/workspace/scratch/research-engine-2026-12-05/R3-engine-fixes/opp1-dedup/)
+and RE-BASELINED to current main (d74e4b3): the staged replay
+expectations were derived under the 5 Dec rules (pool-union 20,000-odds
+slip, nesting cap 5). Under the current rules (7 Dec slip-structure
+model: accumulate-to-first-reach 20,000-odds, no nesting cap, 11 slips)
+the duplicate PAIR MOVES with the pool — the defect is the same
+(thin eligible pool, several slips take the same top legs) but the
+members differ per day, so the replay tests pin the CURRENT pairs,
+measured by the F10 baseline probe (staging probe_baseline.py /
+probe_days.py, 8 Dec 2026):
+
+- 2 Dec verdicts: thousand_odds == lottery_ticket ==
+  twenty_thousand_odds (15 legs each); thousand_odds keeps (first in
+  board order), the other two are marked.
+- 7 Dec verdicts: hundred_odds == defensible_10 (10 legs).
+- 8 Dec verdicts: no duplicate pair (dedup inert).
+
+Decision: when two slips hold the same leg set, book only one (the
+first in slip order) and mark the other "identical to <slip>, not
+booked separately". Leg identity is the booker's _leg_key (eventId +
+market_id + specifier + outcome) — the selection that would be bound
+— not the builder's coarser _dedup_key (eventId + market), which
+would collide two different selections on one fixture+market.
+
+Fix (slip_builder.py): apply_exact_duplicate_dedup(), called at the
+end of build_slips() so every downstream consumer (slips.json, the
+booker, the report) sees the same board.
+
+Run from files/tests: python3 -m unittest test_f10_opp1_dedup -v
+"""
+import gzip
+import json
+import math
+import os
+import sys
+import unittest
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNS = "/home/hatch/workspace/daily-runs"
+sys.path.insert(0, STAGE)
+
+import slip_builder  # noqa: E402
+
+CFG_PATH = os.path.join(STAGE, "slips_config.json")
+LEAGUE_TABLE_PATH = os.path.join(STAGE, "league_base_rates.json")
+
+
+def leg(eid, market="Over/Under", outcome="Over 2.5",
+        specifier="total=2.5", market_id="18", odds=1.90):
+    return {"eventId": eid, "market": market, "outcome": outcome,
+            "specifier": specifier, "market_id": market_id,
+            "odds": odds, "combined_score": 70.0, "raw_prob": 80.0,
+            "kickoff_wat": "2026-12-02 16:00:00+01:00"}
+
+
+def built_from(legs_by_slip):
+    """A build_slips-shaped ordered dict from {name: [legs]}."""
+    out = {}
+    for name, legs in legs_by_slip.items():
+        out[name] = {
+            "legs": list(legs), "qualified": len(legs),
+            "category": {"build": {"joint_input": None}},
+            "combined_odds": (round(math.prod(float(v["odds"])
+                                    for v in legs), 4) if legs else None),
+            "shortfall": None, "notes": [], "honesty": {},
+            "joint_rates": {}}
+    return out
+
+
+def recorded_leg_ids(day, display_name):
+    """The recorded slips.json leg eventIds for one slip (2/4/5 Dec
+    carry bare eventId strings; 5 Dec carries full leg objects)."""
+    with open(os.path.join(RUNS, day, "slips.json"),
+              encoding="utf-8") as f:
+        doc = json.load(f)
+    for s in doc["slips"]:
+        if s["name"] == display_name:
+            legs = s.get("legs") or []
+            if legs and isinstance(legs[0], str):
+                return frozenset(legs)
+            return frozenset(l["eventId"] for l in legs)
+    return frozenset()
+
+
+def load_day(day):
+    """(verdicts list, cfg dict, league-table dict) for one day.
+
+    events.json is NOT loaded (185 MB on 2 Dec — too big for this
+    box): three_odds builds empty with events=None, the builder's
+    documented degraded behaviour.
+    """
+    with open(os.path.join(RUNS, day, "verdicts.json"),
+              encoding="utf-8") as f:
+        verdicts = json.load(f)["verdicts"]
+    cfg = slip_builder.load_config(CFG_PATH)
+    with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
+        league_table = json.load(f)
+    return verdicts, cfg, league_table
+
+
+def pin_booker_context(mod):
+    """The booker's pinned build context (book_main_slips.main):
+    slips.json was built in the run-folder context where
+    slip_honesty was not importable, so the plain-edge ranker is
+    forced. The pin is applied in setUp and RESTORED in tearDown —
+    it must never leak into other test modules sharing this module
+    (the F5a suite-pollution lesson)."""
+    saved = (mod._HONESTY_AVAILABLE,
+             mod.RANKERS.get("edge_winsorized"))
+    mod._HONESTY_AVAILABLE = False
+    mod.RANKERS["edge_winsorized"] = mod._rank_edge
+    return saved
+
+
+def unpin_booker_context(mod, saved):
+    mod._HONESTY_AVAILABLE, ranker = saved
+    if ranker is None:
+        mod.RANKERS.pop("edge_winsorized", None)
+    else:
+        mod.RANKERS["edge_winsorized"] = ranker
+
+
+class TestDedupUnit(unittest.TestCase):
+    def test_identical_pair_first_kept_second_marked(self):
+        a = [leg("sr:match:1"), leg("sr:match:2"), leg("sr:match:3")]
+        b = [leg("sr:match:1"), leg("sr:match:2"), leg("sr:match:3")]
+        built = built_from({"twenty_thousand_odds": a,
+                            "defensible_10": b})
+        dups = slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+        self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 3)
+        dup = built["defensible_10"]
+        self.assertEqual(dup["legs"], [])
+        self.assertIsNone(dup["combined_odds"])
+        self.assertEqual(dup["duplicate_of"], "twenty_thousand_odds")
+        self.assertEqual(len(dup["duplicate_legs"]), 3)
+        self.assertEqual(dup["joint_rates"],
+                         {"joint_input": None, "joint_hit_rate": None,
+                          "joint_c_hat": None,
+                          "market_implied_joint": None,
+                          "break_even": None})
+        self.assertIn("Identical to twenty_thousand_odds — "
+                      "not booked separately", dup["notes"])
+
+    def test_order_insensitive(self):
+        a = [leg("sr:match:1"), leg("sr:match:2")]
+        b = [leg("sr:match:2"), leg("sr:match:1")]
+        built = built_from({"twenty_thousand_odds": a,
+                            "defensible_10": b})
+        dups = slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+
+    def test_differing_sets_both_kept(self):
+        a = [leg("sr:match:1"), leg("sr:match:2")]
+        b = [leg("sr:match:1"), leg("sr:match:3")]
+        built = built_from({"twenty_thousand_odds": a,
+                            "defensible_10": b})
+        self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
+        self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 2)
+        self.assertEqual(len(built["defensible_10"]["legs"]), 2)
+
+    def test_subset_not_duplicate(self):
+        a = [leg("sr:match:1"), leg("sr:match:2"), leg("sr:match:3")]
+        b = [leg("sr:match:1"), leg("sr:match:2")]
+        built = built_from({"twenty_thousand_odds": a,
+                            "defensible_10": b})
+        self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
+        self.assertEqual(len(built["defensible_10"]["legs"]), 2)
+
+    def test_empty_slips_never_duplicates(self):
+        built = built_from({"three_odds": [], "match_result_10": []})
+        self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
+        self.assertNotIn("duplicate_of", built["three_odds"])
+        self.assertNotIn("duplicate_of", built["match_result_10"])
+
+    def test_one_empty_one_full_no_dedup(self):
+        built = built_from({"three_odds": [],
+                            "twenty_thousand_odds": [leg("sr:match:1")]})
+        self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
+
+    def test_three_slips_two_identical(self):
+        a = [leg("sr:match:1"), leg("sr:match:2")]
+        b = [leg("sr:match:1"), leg("sr:match:2")]
+        c = [leg("sr:match:1"), leg("sr:match:9")]
+        built = built_from({"twenty_thousand_odds": a,
+                            "defensible_10": b,
+                            "match_result_10": c})
+        dups = slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+        self.assertEqual(len(built["match_result_10"]["legs"]), 2)
+
+    def test_same_fixture_market_different_selection_not_identical(self):
+        # Over 2.5 vs Over 3.5 on the same fixture+market: the
+        # builder's coarse (eventId, market) key would collide them;
+        # the booking key (market_id, specifier, outcome) must not.
+        a = [leg("sr:match:1", outcome="Over 2.5", specifier="total=2.5")]
+        b = [leg("sr:match:1", outcome="Over 3.5", specifier="total=3.5")]
+        built = built_from({"twenty_thousand_odds": a,
+                            "defensible_10": b})
+        self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
+
+    def test_odds_not_part_of_identity(self):
+        # Same selection at a refreshed price is still the same leg.
+        a = [leg("sr:match:1", odds=1.90)]
+        b = [leg("sr:match:1", odds=1.85)]
+        built = built_from({"twenty_thousand_odds": a,
+                            "defensible_10": b})
+        dups = slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+
+
+class TestReplay(unittest.TestCase):
+    """Full-board replays on the recorded verdicts, run through the
+    CURRENT rules (repo config + this module).
+
+    Honest framing: a bit-for-bit replay of the recorded 2/4 Dec
+    boards is NOT expected, and is not asserted. The recorded boards
+    were built under the pre-value-fix rules (no D-a calibrated-edge
+    floor, no supported-only rule); the value fix landed 5 Dec
+    ~21:00, after those boards. What the replays DO prove: the
+    defect reproduces under the current rules (the duplicate pair
+    moves with the pool — a triple on 2 Dec, a pair on 7 Dec), the
+    patched builder dedups it and changes nothing else, and the
+    dedup is inert on the recorded 4 Dec sets, which differ.
+    """
+
+    def setUp(self):
+        self._saved_pin = pin_booker_context(slip_builder)
+
+    def tearDown(self):
+        unpin_booker_context(slip_builder, self._saved_pin)
+
+    def test_recorded_boards_ground_truth(self):
+        # The defect, straight from the recorded slips.json files:
+        # 2 Dec and 5 Dec hold identical 20k / Defensible sets
+        # (same legs, same combined odds); 4 Dec differs.
+        self.assertEqual(recorded_leg_ids("2026-12-02", "20,000 odds"),
+                         recorded_leg_ids("2026-12-02", "Defensible 10"))
+        self.assertEqual(len(recorded_leg_ids("2026-12-02", "20,000 odds")), 10)
+        self.assertEqual(recorded_leg_ids("2026-12-05", "20,000 odds"),
+                         recorded_leg_ids("2026-12-05", "Defensible 10"))
+        self.assertEqual(len(recorded_leg_ids("2026-12-05", "20,000 odds")), 10)
+        rec4_20k = recorded_leg_ids("2026-12-04", "20,000 odds")
+        rec4_def = recorded_leg_ids("2026-12-04", "Defensible 10")
+        self.assertEqual(len(rec4_20k), 11)
+        self.assertEqual(len(rec4_def), 10)
+        self.assertNotEqual(rec4_20k, rec4_def)
+
+    def test_2dec_triple_dedups_and_others_untouched(self):
+        # Under the CURRENT rules the 2 Dec defect is a TRIPLE, not
+        # the staged pairs (the 5 Dec rules are gone): thousand_odds,
+        # lottery_ticket and twenty_thousand_odds all hold the same
+        # 15 legs — the eligible pool is 15 legs, so first-reach,
+        # top-40 and accumulate all take all of it. Board order keeps
+        # thousand_odds; the other two are marked.
+        verdicts, cfg, league_table = load_day("2026-12-02")
+        built = slip_builder.build_slips(verdicts, None, cfg,
+                                         league_table=league_table)
+        kept = built["thousand_odds"]
+        self.assertEqual(len(kept["legs"]), 15)
+        kept_set = {v["eventId"] for v in kept["legs"]}
+        for dup_name, kept_name in (("lottery_ticket", "thousand_odds"),
+                                    ("twenty_thousand_odds",
+                                     "thousand_odds")):
+            dup = built[dup_name]
+            self.assertEqual(dup["legs"], [])
+            self.assertIsNone(dup["combined_odds"])
+            self.assertEqual(dup["duplicate_of"], kept_name)
+            self.assertEqual(len(dup["duplicate_legs"]), 15)
+            self.assertEqual({v["eventId"] for v in dup["duplicate_legs"]},
+                             kept_set)
+            self.assertIn("Identical to thousand_odds — "
+                          "not booked separately", dup["notes"])
+        # Every other slip is untouched by the dedup: leg counts as
+        # measured on the pristine builder (F10 baseline probe), and
+        # no duplicate marking on any of them.
+        expected_counts = {"three_odds": 0, "hundred_odds": 12,
+                           "defensible_10": 10, "match_result_10": 0,
+                           "halves_10": 4, "corners_10": 5,
+                           "xg_10": 0, "overnight": 0}
+        for name, want in expected_counts.items():
+            self.assertEqual(len(built[name]["legs"]), want, name)
+            self.assertNotIn("duplicate_of", built[name], name)
+            self.assertNotIn("duplicate_legs", built[name], name)
+        # The document the booker reads carries both markings: each
+        # duplicate slip has no legs, so _book_one mints no code.
+        # (Document keys are display names, not internal names.)
+        doc = slip_builder.slips_document(
+            built, slip_builder.display_map(cfg))
+        by_name = {s["name"]: s for s in doc["slips"]}
+        self.assertEqual(by_name["Lottery ticket"]["legs"], [])
+        self.assertIsNone(by_name["Lottery ticket"]["combined_odds"])
+        self.assertIn("Identical to thousand_odds",
+                      by_name["Lottery ticket"]["note"])
+        self.assertEqual(by_name["20,000 odds"]["legs"], [])
+        self.assertIsNone(by_name["20,000 odds"]["combined_odds"])
+        self.assertIn("Identical to thousand_odds",
+                      by_name["20,000 odds"]["note"])
+        self.assertEqual(len(by_name["1000 odds"]["legs"]), 15)
+
+    def test_7dec_pair_dedups(self):
+        # Under the current rules the 7 Dec defect is a different
+        # pair: hundred_odds == defensible_10 (10 legs). Board order
+        # keeps hundred_odds; defensible_10 is marked. This is the
+        # generality check: the fix is not a one-pair patch.
+        verdicts, cfg, league_table = load_day("2026-12-07")
+        built = slip_builder.build_slips(verdicts, None, cfg,
+                                         league_table=league_table)
+        kept = built["hundred_odds"]
+        self.assertEqual(len(kept["legs"]), 10)
+        kept_set = {v["eventId"] for v in kept["legs"]}
+        dup = built["defensible_10"]
+        self.assertEqual(dup["legs"], [])
+        self.assertIsNone(dup["combined_odds"])
+        self.assertEqual(dup["duplicate_of"], "hundred_odds")
+        self.assertEqual(len(dup["duplicate_legs"]), 10)
+        self.assertEqual({v["eventId"] for v in dup["duplicate_legs"]},
+                         kept_set)
+        self.assertIn("Identical to hundred_odds — "
+                      "not booked separately", dup["notes"])
+        expected_counts = {"three_odds": 0, "thousand_odds": 17,
+                           "lottery_ticket": 28,
+                           "twenty_thousand_odds": 25,
+                           "match_result_10": 1, "halves_10": 10,
+                           "corners_10": 3, "xg_10": 0, "overnight": 1}
+        for name, want in expected_counts.items():
+            self.assertEqual(len(built[name]["legs"]), want, name)
+            self.assertNotIn("duplicate_of", built[name], name)
+
+    def test_4dec_recorded_sets_differ_and_dedup_is_inert(self):
+        # The recorded 4 Dec board differs (20k 11 legs, Def 10
+        # legs, Def a strict subset — one leg only in 20k). Rebuild
+        # the two slips' leg dicts from the recorded verdicts (the
+        # 4 Dec verdicts file is gzipped now) and show the dedup
+        # leaves both alone.
+        with gzip.open(os.path.join(RUNS, "2026-12-04",
+                                    "verdicts.json.gz"),
+                       "rt", encoding="utf-8") as f:
+            by_id = {x["eventId"]: x
+                     for x in json.load(f)["verdicts"]}
+        with open(os.path.join(RUNS, "2026-12-04", "slips.json"),
+                  encoding="utf-8") as f:
+            doc = json.load(f)
+        slips = {s["name"]: s for s in doc["slips"]}
+        legs_20k = [by_id[e] for e in slips["20,000 odds"]["legs"]]
+        legs_def = [by_id[e] for e in slips["Defensible 10"]["legs"]]
+        self.assertEqual(len(legs_20k), 11)
+        self.assertEqual(len(legs_def), 10)
+        built = built_from({"twenty_thousand_odds": legs_20k,
+                            "defensible_10": legs_def})
+        self.assertEqual(
+            slip_builder.apply_exact_duplicate_dedup(built), [])
+        self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 11)
+        self.assertEqual(len(built["defensible_10"]["legs"]), 10)
+        self.assertNotIn("duplicate_of", built["twenty_thousand_odds"])
+        self.assertNotIn("duplicate_of", built["defensible_10"])
+
+
+if __name__ == "__main__":
+    unittest.main()

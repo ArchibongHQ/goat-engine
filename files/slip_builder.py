@@ -2391,6 +2391,15 @@ def _build_composite(cat, built, tier5_legs, cfg):
         seen_keys.add(_dedup_key(v))
         seen_events.add(v["eventId"])
         prod *= float(v["odds"])
+    # R3 Opp-2 (5 Dec 2026): the composite was base-first then
+    # rest-by-score, so the highest-score rest legs sat at the END of
+    # the list (5 Dec: three legs scoring 81.3/80.7/75.7 sat at
+    # positions 38-40 behind base legs scoring ~60). The floor logic
+    # has already run and the set and product are fixed by now, so
+    # re-rank for display/bind order: strongest first, matching every
+    # other slip. The booker binds in listed order, so any truncation
+    # or partial bind now keeps the best legs instead of the weakest.
+    legs = _rank_combined(legs)
     shortfall = None
     notes = list(excluded_notes)
     if not legs:
@@ -2410,6 +2419,94 @@ def _build_composite(cat, built, tier5_legs, cfg):
                      f"{ceiling} — reported honestly, not trimmed")
     qualified = len(base) + len(rest_pool)
     return legs, qualified, shortfall, notes
+
+
+# ------------------------------------------- Opp-1 exact-duplicate dedup
+#
+# 5 Dec 2026, decided (option b): when two
+# slips hold the same leg set, book only one — the first in slip order
+# — and mark the other "identical to <slip>, not booked separately".
+# Root cause (research R3 Opp-1, proven): the big slips all draw from
+# the same ranked eligible pool, so when the pool is thin they take
+# the same legs — on the recorded 5 Dec board twenty_thousand_odds
+# and defensible_10 held the same 10 legs and were booked twice
+# (shared code YZ36X0; the same duplication showed on hundred_odds /
+# lottery_ticket, shared code Y1W4XM). Under the current rules the
+# pair moves with the pool: on the 2 Dec verdicts thousand_odds,
+# lottery_ticket and twenty_thousand_odds hold the same 15 legs, and
+# on the 7 Dec verdicts hundred_odds == defensible_10 (10 legs). The
+# dedup changes no pool, no ranker and no slip definition: it only
+# stops a duplicate code being booked. It runs here, at the end of
+# build_slips(), so every downstream consumer (slips.json, the
+# booker, the report) sees the same board — the booker's rebuild
+# must reproduce slips.json leg-for-leg, so the dedup cannot live
+# in the document writer alone.
+
+
+def _booking_leg_key(v):
+    """One leg's booking identity: the fixture plus the selection.
+
+    Identical to book_main_slips._leg_key (and the (market_id,
+    specifier, outcome) triple the validator's R26 checks): the
+    fixture plus the market being booked. Two legs are the same
+    selection when they bind to the same SportyBet market line —
+    odds are NOT part of the identity (the same selection at a
+    refreshed price is still the same selection). The slip
+    builder's own _dedup_key (eventId + market) is deliberately NOT
+    used here: it is too coarse — two different selections on one
+    fixture+market (Over 2.5 vs Over 3.5) would collide."""
+    return (v["eventId"], str(v.get("market_id") or ""),
+            str(v.get("specifier") or ""), str(v.get("outcome") or ""))
+
+
+def _slip_leg_set(legs):
+    """A slip's leg set as a frozenset of booking identities.
+
+    Order-insensitive: two slips are identical when they hold the
+    same selections, whatever order the builder listed them in."""
+    return frozenset(_booking_leg_key(v) for v in legs)
+
+
+def apply_exact_duplicate_dedup(built):
+    """Drop exact-duplicate slips from a built board (Opp-1, option b).
+
+    ``built`` is the ordered dict build_slips() returns (name ->
+    {"legs": [...], ...}), in board order. When two slips hold the
+    same leg set (same selections, order-insensitive), the first in
+    slip order keeps its legs and every later one is marked as a
+    duplicate: its legs are emptied (an empty slip mints no code —
+    _book_one with no legs records code None, as today for an empty
+    slip), its combined_odds and joint_rates become the empty-slip
+    values, and its notes record "Identical to <kept slip> — not
+    booked separately". The original legs are kept under
+    "duplicate_legs" and the kept slip under "duplicate_of", so the
+    audit trail survives. Empty slips are never duplicates of each
+    other (two empty slips are both just empty), and a slip that is
+    only a subset of another is not a duplicate. Mutates ``built``
+    in place and returns the list of (duplicate, kept) pairs found.
+    """
+    seen = {}
+    dups = []
+    for name, info in built.items():
+        legs = info.get("legs") or []
+        if not legs:
+            continue
+        key = _slip_leg_set(legs)
+        if key in seen:
+            kept = seen[key]
+            info["duplicate_legs"] = list(legs)
+            info["duplicate_of"] = kept
+            info["legs"] = []
+            info["combined_odds"] = None
+            info["joint_rates"] = slip_joint_rates(
+                [], (info.get("category") or {}).get("build", {}).get(
+                    "joint_input"))
+            info.setdefault("notes", []).append(
+                f"Identical to {kept} — not booked separately")
+            dups.append((name, kept))
+        else:
+            seen[key] = name
+    return dups
 
 
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
@@ -2623,6 +2720,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         f"slip list {list(out)} != approved {approved}")
     assert not (set(out) & retired), (
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
+    # Opp-1 (5 Dec 2026, option b): exact-duplicate slips book once.
+    # Runs here so every downstream consumer (slips.json, the booker,
+    # the report) sees the same board.
+    apply_exact_duplicate_dedup(out)
     return out
 
 

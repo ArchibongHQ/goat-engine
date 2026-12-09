@@ -220,12 +220,22 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(6)]
         out = slip_builder.build_slips(vs, None, self.cfg)
+        # F10 Opp-1 (option b): on a 6-leg pool hundred_odds takes
+        # all 6 and xg_10 holds the same set, so xg_10 is a marked
+        # duplicate of hundred_odds. Its shortfall survives the
+        # dedup; the 6 legs (all with xG) live on the keeper.
         slip = out["xg_10"]
-        self.assertEqual(len(slip["legs"]), 6)
+        self.assertEqual(slip["legs"], [])
+        self.assertEqual(slip["duplicate_of"], "hundred_odds")
+        self.assertEqual(len(slip["duplicate_legs"]), 6)
         self.assertIsNotNone(slip["shortfall"])
         self.assertIn("books short", slip["shortfall"])
         self.assertIn("6 of 10", slip["shortfall"])
         self.assertIn("with xG data", slip["shortfall"])
+        kept = out["hundred_odds"]
+        self.assertEqual(len(kept["legs"]), 6)
+        for v in kept["legs"]:
+            self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 
     def test_ineligible_xg_legs_stay_out(self):
         # An xG leg that fails the global contract must not enter:
@@ -239,8 +249,16 @@ class TestXgSlipSynthetic(unittest.TestCase):
                                action="KEEP_LABELLED", audit="SUPPORTED"))
         vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
         out = slip_builder.build_slips(vs, None, self.cfg)
+        # F10 Opp-1 (option b): on a 3-leg pool hundred_odds takes
+        # all 3 eligible legs and xg_10 holds the same set, so xg_10
+        # is a marked duplicate of hundred_odds. The ineligible
+        # exclusion lives on the keeper.
         slip = out["xg_10"]
-        self.assertEqual([v["eventId"] for v in slip["legs"]],
+        self.assertEqual(slip["legs"], [])
+        self.assertEqual(slip["duplicate_of"], "hundred_odds")
+        self.assertEqual(len(slip["duplicate_legs"]), 3)
+        kept = out["hundred_odds"]
+        self.assertEqual([v["eventId"] for v in kept["legs"]],
                          ["sr:match:91000000", "sr:match:91000001",
                           "sr:match:91000002"])
 

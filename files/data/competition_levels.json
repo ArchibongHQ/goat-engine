@@ -1,0 +1,6347 @@
+{
+ "fail_closed": "A league NOT in this table is 'unclassified' and is EXCLUDED from first-team history until a human classifies it (dossier plan §1A).",
+ "generated": "2026-12-08",
+ "levels": [
+  "senior",
+  "u21",
+  "u23",
+  "youth",
+  "reserve",
+  "women",
+  "srl",
+  "unclassified"
+ ],
+ "overrides": {
+  "II Liga": "senior",
+  "II Lyga": "senior",
+  "II. Liga": "senior",
+  "III Liga": "senior",
+  "III. Liga": "senior",
+  "NB III": "senior",
+  "NB III.": "senior"
+ },
+ "provenance": "F10 Phase 0 seed: distinct league values from goat_history.db (fixtures.league 1450 + external_matches.division 130); marker rules from history_lookup NON_FIRST_TEAM_MARKERS; explicit overrides for Roman-numeral senior leagues the 'ii ' marker misflags. Regenerate, do not hand-edit generated rows; add new leagues via the generator.",
+ "table": {
+  "1 Lyga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. CFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "1. Lig": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. Liga Classic": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "1. MFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. Nationale, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "1. SZNL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "1. Slovenska Mladinska Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. ZFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. ZFL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "1. deild": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1. deild, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "1.Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1st Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1st Division League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "1st Division, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "1st deild": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Bundesliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Bundesliga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "2. CFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Division A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Lig": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga, Division A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga, Division B, Group 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga, Division B, Group 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga, Division B, Group 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga, Division B, Group 4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga, Division B, Promotion Playoffs": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "2. MFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2. deild": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2nd Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2nd Division Group 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2nd Division Group 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "2nd division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Division, Group 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Division, Group 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Division, Group 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Division, Group 4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Division, Group 5": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Division, Group 6": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Lig": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Lig, Group 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Lig, Group 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Lig, Group 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Lig, Group 4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Lig, Playoffs": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. SNL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3. deild": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3rd Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "3rd Division, Final Stage": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "4. deild": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "A Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "A Lyga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "A Lyga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "A-League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "A-League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "AFC Asian Cup QF": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "AFC Asian Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "AFC Challenge League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "AFC Champions League Elite": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "AFC Champions League Two": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "AFC U23 Asian Cup": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "AFC Women's Champions League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "AFF Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "ARG": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "ASEAN Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "ASEAN Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "ASEAN Club Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "AUT": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Acreano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Addis Ababa Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Adran Premier, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Africa Cup of Nations": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Africa Cup of Nations Qualification": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Africa Cup of Nations, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Airtel Malawi Top 8 Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Alagoano, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Alagoano, Serie B U23": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "Alagoano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Algeria Cup U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Algerian Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "All Island Cup Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Allsvenskan": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Amapaense, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Amazonense": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Amazonense, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Amir Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Arab Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Arabian Gulf League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Arena Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Argentina Liga Professional U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Argentina Liga Sanjuanina Division A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Argentina Primera B Metropolitana U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Argentina Primera C Metropolitana U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Argentina Primera Division A Chaco": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Argentina Primera Division C Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Argentina Primera Nacional U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Argentina Supercopa Entre Ríos": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Armenian Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ascenso Femenino": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Asian Games": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Asian Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Atlantic Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Australia Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Australia Cup, Preliminary": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Australian Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Austria BFV-Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Azadegan League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Azerbaijan Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "B Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "B1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "BFV Supercup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "BRA": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Baiano, 2nd Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Baiano, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Baiano, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Baiano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Baltic Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Baltic League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Bangalore A Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Bangalore Super Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Barbados Prime Minister Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Bayernliga North": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Bayernliga South": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Beker van Belgie": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Beker van Belgie, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Belarus Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Belarus Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Bengal Super League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Benin Ligue 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Besta deild": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Besta deild, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Big League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Botola Pro D1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Botola Pro D2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brasil Ladies Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brasileiro A1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Brasileiro A3, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Brasileiro Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brasileiro Serie A2, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Brasileiro Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brasileiro Serie C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brasileiro Serie D": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brazil Amapaense U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Brazil Copa Sul U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Brazil Paraense Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Bremen Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brunei FA Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Brunei Super League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Bulgarian Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Bundesliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Bundesliga SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Bundesliga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Burgenlandliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CAF Champions League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CAF Champions League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CAF Confederations Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CAF Olympic Qualification, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CAF Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CECAFA Champions League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CECAFA Kagame Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CFU Club Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CHN": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CLJ": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CONCACAF Caribbean Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CONCACAF Central American Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CONCACAF Champions Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CONCACAF Champions Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CONCACAF Championship Qualification, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CONCACAF Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CONCACAF Nations League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CONMEBOL Libertadores": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CONMEBOL Libertadores, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CONMEBOL Nations League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "CONMEBOL Recopa": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "CONMEBOL Sudamericana": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "COSAFA Champions League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "COSAFA Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Calcutta 1st Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Calcutta Premier Div.": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cambodia Development League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cambodia League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cambodian Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeon de Campeones Liga Expansion MX": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeon de Campeones, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Campeonato Acreano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeonato Amapaense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Campeonato Capixaba": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeonato De Reserva De Primera Division C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeonato Femenino, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Campeonato Nacional, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Campeonato Rondoniense": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeonato Tocantinense": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeonato de Portugal": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campeones Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campionato Primavera 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campionato Primavera 4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Campionato Sammarinese": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Canadian Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Canadian Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Candango, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Candango, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Candango, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Capital NPL 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Capital NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Capixaba, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Capixaba, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Carioca, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Carioca, Serie A2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Carioca, Serie B1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Carioca, Serie B2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Carioca, Serie C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Carioca, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Catarinense, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Catarinense, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Catarinense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Cearense, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cearense, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cearense, Serie C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cearense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Central American and Caribbean Games": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Central American and Caribbean Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Central League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Central League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Challenge Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Challenge Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Challenge League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Challenger Pro League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Champion of Champions": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Championnat Feminin Division 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Championnat National Division 1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Championnat National Division 2, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Championnat National Feminin": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Championnat National de Football, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Championnat National de Premiere Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Champions League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Championship League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Chang U Champion Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Chatham Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Chibuku Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "China League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "China League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "China League One Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "China League U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "China Super League SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Chinese Football League One, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Chinese Football League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Chinese Super League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Chinese Super League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Club Friendly Games": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Club Friendly Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Colombia Liga Antioqueña de Fútbol": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Community Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Argentina": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Bolivia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Catalunya": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Chile": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Colombia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Conecta": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Constitucio": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Costa Rica": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa DIMAYOR": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa EFE, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Copa Ecuador": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Espirito Santo": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa FGF": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa FMF (Mato Grosso)": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Federacion": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Governo do Estado de Sergipe": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Grao Para": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Libertadores SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Copa Paraense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Copa Paraguay": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Paraguay, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Copa Paraiba": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Parana": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Paulista": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Peru": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Premiera": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Presidente": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Rio": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Rio Feminina": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Rio U20, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Copa Santa Catarina": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Santa Fe": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Simon Bolivar": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Sul-Sudeste": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Uruguay": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Venezuela": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa Verde": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa de Catalunya": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa de La Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa de SM La Reina": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa de Verano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa de la Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa del Rey": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa del Rey Juvenil": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Copa do Brasil": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Copa do Brasil, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Copa do Nordeste": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coppa Italia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coppa Italia Primavera": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coppa Italia Serie C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coppa Italia Serie D": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coppa Italia, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Coppa Titano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "County Antrim Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "County Antrim Shield Challenge Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Coupe LFFP, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Coupe Nationale": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe d'Algerie": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe de Cameroon": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe de France": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe de France, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Coupe de Luxembourg": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe de la LFFP, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Coupe de la Ligue": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe du Faso": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe du Mali": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe du Mali, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Coupe du President": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe du Senegal": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Coupe du Trone": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Croatia Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Croatia Youth Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Croatian Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Crown Prince Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup Crne Gore": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup EPS Achaias": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup EPSA (Athens zone)": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup EPSANA (East Attica zone)": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup EPSDA (West Attika zone)": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup EPSI (Creta zone)": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup EPSP (Piraeus zone)": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cup of Bulgaria, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Cupa Moldova, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Cupa Moldovei": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cupa Romaniei, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Cymru Championship South": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cymru Championship, North": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cymru Premier": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Cyprus Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Czech Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Czech Republic Cup Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "D1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "D2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "DBU Pokalen": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "DEN": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "DFB Pokal": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "DFB Pokal Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "DFB-Pokal Junioren": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Damallsvenskan": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Danmarksserien": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Delhi League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Delhi Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Derbyshire Senior Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Derde Divisie": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Diski Challenge, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Division 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division 1 Ligue Haitienne": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division 1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Division 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division Honor": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division Intermedia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division Nationale": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division One": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division Profesional": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division de Honor": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Division de Honor, Promotion to Tercera Federacion": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Divize A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Divize B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Divize C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Divize D": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Divize E": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Divize F": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Divizia Nationala Feminin": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Dockerty Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Druga Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Druga NL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Durand Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "E0": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "E1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "E2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "E3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "EC": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "EFL Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "EFL Trophy": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Eerste Divisie": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Egypt Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Egypt Second Division B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ekstraklasa": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ekstraliga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Elite One": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Elite Two": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Elite U19": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Eliteliga Vorarlberg": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Eliteserien": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Elitettan, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Emir Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Emirates Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Emperor Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Empress Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "England Isthmian League North Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Eredivisie": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Eredivisie SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Eredivisie, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Erovnuli Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Erovnuli Liga 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Esiliiga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Esiliiga B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ettan": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "European Universities Games": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "F1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "F2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FA Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FA Cup, Junior Division": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "FA Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FA Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FA Trophy": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FA Vase": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FA Womens League Cup": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FAI Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FAI Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FAI Presidents Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FAW Welsh Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FF Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FIFA ASEAN Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FIFA Champions Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FIFA Intercontinental Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FIFA Series": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FIFA Series, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FIFA World Cup Qualification, Inter-Confederation Playoffs": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FIFA World Cup Qualification, UEFA": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FIFA World Cup, Women, Qualification": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FIFA World Cup, Women, Qualification, OFC": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FIFA World Cup, Women, Qualification, UEFA": {
+   "level": "women",
+   "source": "marker"
+  },
+  "FIN": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FKF Presidents Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "FNL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Federation Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Fiji Battle of the Giants": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Fiji Inter-District Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Finalissima": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "First Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "First Division, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "First League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "First League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "First Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Football League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Football League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Future Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "G1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "GFA League First Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Gamma Ethniki": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Gaucho, Serie A1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Gaucho, Serie A2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Gaucho, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Gaucho, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Girabola": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Goa Pro League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Goa Professional League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Goiano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Goiano, 2. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Goiano, 3. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Goiano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Golden Ring Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Greece Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Greece Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Greek Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Guangdong Hong Kong Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Guatemala Reserves League": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Gulf Club Champions League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Gulf Club Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Gulf Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Guwahati Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "HNL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Hazfi Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Heroes Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Hessenliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Higher League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Higher League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Honduras Reserve League": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Hongkong League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Hun Sen Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "I-League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "I-League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "I-League 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "I1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "I2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "IFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "II Divisao, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "II Liga": {
+   "level": "senior",
+   "source": "override"
+  },
+  "II Liiga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "II Liiga B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "II Lyga": {
+   "level": "senior",
+   "source": "override"
+  },
+  "III Liga, Group 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "III Liga, Group 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "III Liga, Group 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "III Liga, Group 4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "IRL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Iceland Bose Tournament": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Iceland Faxafloi Cup U19": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Iceland Fifth Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Iceland League U20 Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Iceland Lower League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Iceland Second Division Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "India IFA Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "India Mumbai Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "India Mumbai Super Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "India Sikkim Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Indian Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Indian Super League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Indonesia League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Int. Friendly Games": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Int. Friendly Games W": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Intermediate Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Intermediate League 1st Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ireland FAI Intermediate Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Irish Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Israel League Cup Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Israel Liga Leumit North U19": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Israel Liga Leumit South U19": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Isthmian League, Pr. Div": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "J.League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "J.League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "J1 League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "J2 League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "J2/J3 League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "J3 League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "JAP": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "JFL CUP": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Japan Football League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Japan Prime Minister Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Japan University Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Japan University Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Johan Cruijff Schaal": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Jordan Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Jordan Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Jordan League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Jordan Reserve League": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Jordan U19 League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Jordan U19 League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Jordan U20 League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "K-League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "K-League 1 SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "K-League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "K-League Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "K3 League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "K3/K4 Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "K4 League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "KCC Pre-Season Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "KFV Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "KNVB beker": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "KNVB beker, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "KSAFA Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kakkonen": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kakkonen, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Kansallinen Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Kansallinen Liiga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Karnten, Unterliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Karntner Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kate Sheppard Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Kategoria Superiore": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kategoria e Pare": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kazakhstan Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kerala League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Kerala Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Khalid bin Hamad Al Khalifa Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "King of Bahrain Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kings Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kings League Brazil": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kings League Spain": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kings World Cup Nations": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Knockout Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kolmonen": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Korea Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Korea Republic K3/K4 Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Korea Republic K4 League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kosovo FA Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kosovo Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Krajsky prebor": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Krasnodar Krai Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kup BiH": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Kupa e Shqiperise": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "LALIGA HYPERMOTION": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "LFF Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "LPR Pro": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "LaLiga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "LaLiga 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "LaLiga SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Landesliga Niederösterreich": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Landesliga Oberösterreich": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Laos Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Laos Prime Minister Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Latvijas Kauss": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League 1 British Columbia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League 1 Ontario Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League Cup A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League Cup A, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "League Cup B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League Cup, National": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League Cup, Premier": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "League One": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "League Two": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Leagues Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Lebanon Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Leinster Senior Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Leinster Senior League Senior Division 1B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Leinster Senior League, Senior Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Leinster Senior League, Senior Division 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Leinster Senior League, Senior Division 1A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga 1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga 2 Women, Seria 1": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga 2 Women, Seria 2": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga 3, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga 4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga A1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga A2 Amateur": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Al, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga Alef": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Bet North A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Bet South A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Bet South B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Bola Sepak IPT": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga DIMAYOR": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Dominicana de Futbol": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga FUTVE Femenina": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Femenina": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Femenina, Apertura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Feminina, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Feminino, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga IV": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga MX": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga MX, Apertura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga MX, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga MX, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga MX, Women, Clausura": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga Mayor": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Nacional": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Nacional, Apertura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Nacional, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Nacional, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga Nacional. Apertura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Nacional. Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Nasional, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Liga Nusantara": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Panamena": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Panamena, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Portugal": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Portugal 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Portugal 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Premier Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Premier Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Primera Premier": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga Prom": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga de Ascenso": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga de Ascenso, Apertura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga de Ascenso, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga de Expansion MX": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga de Expansion MX, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga de Futbol Nacional": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga e Dyte": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liga e Pare": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "LigaPro Primera A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ligue 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ligue 1 Quebec": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ligue 1 SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Ligue 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ligue 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ligue A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Liigacup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Logmanssteypid": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MEX": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MFA Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MFF League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "MFL, Division A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MFL, Division B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MLS": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MLS All Star Game": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MLS Next Pro": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MLS Preseason": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MSFL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "MTN 8": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Macedonia Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Magyar Kupa": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Magyar Kupa, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Major League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Malaysia National Games U21": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "Malta Challenge League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Malta First Division Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Malta Jubilee Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Manipur Senior League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Mapinduzi Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Maranhense Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Maranhense, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Maranhense, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Maranhense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Mato-Grossense, 1. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mato-Grossense, 2. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mato-Grossense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Mauritanian Presidents Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mediterranean Games": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mediterranean Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Meghalaya State League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Meistriliiga Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Mexico Copa Promesas MX": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mexico Liga TDP": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mid-Ulster Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mineiro League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mineiro, Modulo I": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mineiro, Modulo II": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mineiro, Segunda Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mineiro, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Mittelrheinliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mizoram Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mocambola": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Moscow Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Moscow Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mulan Football League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Mumbai Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Mumbai Super League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Munster Senior League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "N1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NB I": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NB I, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NB II": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NB II, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NB III": {
+   "level": "senior",
+   "source": "override"
+  },
+  "NCAA Division I National Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NCAA Regular Season, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NCAA, Division I National Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NIFL Charity Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NIFL Premiership Development League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NLB, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NM Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NM Cup Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NM Cup, Qualification": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NOR": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NRFL Premier League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NSW League One": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NSW League One, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NSW League Two": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NSW NPL 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "NSW NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "NWSL Challenge Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Nadeshiko League, Div 2, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Nadeshiko League, Div. 1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "National": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "National Conference League Premier": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League North": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League South": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League, Division One, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "National League, First Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League, Second Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "National Premier Soccer League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National Second Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "National Sports Festival, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "National Women League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "National Womens Soccer League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Nationale 1 ACFF": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Nationale 1 VV": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Nationalliga B, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Netherlands Eredivisie Cup Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "New Zealand NRFL Premiership Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Nicaragua Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Niederosterreich, 1. Landesliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Nizhny Novgorod Region Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Nizhny Novgorod Region Higher League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "North Macedonia U19 League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Northern NSW League One": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Northern NSW League One, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Northern NSW League One, Reserves, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Northern NSW NPL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Northern NSW NPL, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Northern NSW NPL, Reserves, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Northern NSW NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Northern Premier League Premier": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Northern Super League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Northern Territory Division 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Northern Territory Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Northern Territory Premier League, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Northern Territory Premier League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "OFB Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "OFB Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "OFC Pro League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga Baden-Wurttemberg": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga Hamburg": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga NOFV North": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga NOFV South": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga Niederrhein": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga Niedersachsen": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga Rheinland-Pfalz": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga Schleswig-Holstein": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberliga Westfalen": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oberosterreich, OO Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Oman Championship U21": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "Omani League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ontario League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ontario Premier League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "P1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "POL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paraense, Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paraense, Serie A2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paraense, Serie A3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paraense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Paraguay Primera Division C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paraibano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paraibano, 2. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paraibano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Paranaense, 1. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paranaense, 2. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paranaense, 3. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paranaense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Parva Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paulista, Segunda Divisao U23": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "Paulista, Serie A1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paulista, Serie A2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paulista, Serie A3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paulista, Serie A4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Paulista, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Peace Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Peace Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Pepe Reyes Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Perm Krai Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Perm Krai SuperCup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Pernambucano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Persha Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Peru Liga 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Pervaya Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Philippines Footb. League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Philippines UAAP Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Piala Malaysia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Piala Presiden": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Piauiense": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Piauiense, Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Piauiense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Popeyes Challenge Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Potiguar, 1. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Potiguar, 2. Divisao": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Potiguar, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Premier Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premier Division League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premier Division, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premier League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premier League 2, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Premier League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premier League Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Premier League SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Premier League, Qualifiers": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premier League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Premier Soccer League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premiere Ligue, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Premiership": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premiership, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Premijer Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Premium Liiga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "President Federation Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "President Federation Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Presidents Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primavera 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primavera 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera A, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera B, Reserve": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Primera B, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Primera C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Divisio": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Division Amateur": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Division B (APF)": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Division Reserve, Apertura": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Primera Division Reserve, Clausura": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Primera Division Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Primera Division, Apertura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Division, Clausura": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Division, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Primera Division, Reserves, Apertura": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Primera Division, Reserves, Clausura": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Primera Division, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Primera Divisional C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Federacion": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Federacion, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Primera LPF": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera LPF, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Primera Nacional": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Primera Nacional, Reserve": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Privolzhye Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Pro Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Pro League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Pro League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Pro League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Pro Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Professional League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Prome Divishon": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Promotion League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Promotion d'Honneur": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Provincial League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Prva HNL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Prva Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Prva Liga, Fed BiH": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Prva Liga, Rep of Srpska": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Prva Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Prva NL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "PrvaLiga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Puchar Polski": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Puchar Polski, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Puerto Rico Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "QSL 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "QSL Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Qatar Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Qatar-UAE Challenge Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Qatar-UAE Challenge Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Qatar-UAE Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Qatar-UAE Super Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Queensland NPL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Queensland NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Queensland Premier League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Queensland Premier League 1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Queensland Premier League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Queensland Premier League 3 Metro": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Queensland Pro Series": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Queensland Pro Series, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "ROM": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "RUS": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Recopa": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Recopa Catarinense": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Recopa Gaucha": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regional Cup, Final round": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regional Football Champions League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regional Football Leagues": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Bavaria": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Centre": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Nord": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga North": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Northeast": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Ost": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Playoffs": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Southwest": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga Sud": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Regionalliga West": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Reserveligaen": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Reykjavik Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Reykjavik Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Rock Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Romania Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Roraimense": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Russian Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Russian Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "S-league Premier Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SAFA Second Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SAFF Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SAFF Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "SAFF Club Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "SC0": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SC1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SC2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SC3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SP1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SP2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SRL Club Friendlies": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "SRL International Friendlies": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "SUI": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SVB Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SVB President Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SWE": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Saint Petersburg Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Saint Petersburg First League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Saint Petersburg Higher League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Saint-Petersburg U22 Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Salzburger Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Santosh Trophy": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sapphire Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Saudi Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Saudi Pro League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Schweizer Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Scottish Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Scottish Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Second Divisio": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Second Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Second League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Seconde Ligue, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Segunda Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Segunda Division de Ascenso": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Segunda Division, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Segunda Federacion": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Senior Shield": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serbia Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Serbian Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sergipano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sergipano, Serie A2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sergipano, Serie A3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sergipano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Serie A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie A Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Serie A SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Serie A, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Serie A2, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Serie B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie B, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Serie C,  Promotion Playoffs": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie C,  Relegation Playoffs": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie C, Group A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie C, Group B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie C, Group C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group C": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group D": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group E": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group F": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group G": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group H": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Group I": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Serie D, Poule Scudetto": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "SheBelieves Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Shield Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Shillong Champions Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Shillong First Divison League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Shillong Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Shillong Second Divison": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Shillong Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sikkim Governors Gold Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Singapore Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Singapore NFL Division 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Slovenia Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Slovenia Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Slovenian Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Slovenska Nogometna Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Slovensky Pohar": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Solomon Islands S league": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "South Australia NPL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "South Australia NPL, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "South Australia NPL, Reserves, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "South Australia NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "South Australia State League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "South Australia State League 1, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "South Australia State League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "South Australia State League 2, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "South Australia State League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "South Australia, WNPL/WSL Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Southeast Asian Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Southern League Premier Central": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Southern League Premier South": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Srpska Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Stars League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "State Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Steel & Sons Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Steiermark, Landesliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sul-Mato-Grossense": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sul-Mato-Grossense, Series B": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Sul-Mato-Grossense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Sultan Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Suomen Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Suomen Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Super 8": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Copa Grao Para": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Coupe": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Cup of Champions": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Super D1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super D2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Kup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Kupa": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super League 2 Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super League 2, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Super League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Super League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Super Lig": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Lig, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Super Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Super Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Super Ligue": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercopa": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercopa Internacional": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercopa Juvenil U19": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Supercopa Juvenil U20": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Supercopa Paraguay": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercopa Uruguaya": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercopa do Brasil": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercopa dos Campeoes Capixabas": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercopa, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Supercoppa": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercoppa Primavera": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercoppa Primavera 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercoppa di Lega Pro": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercoppa, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Supercoupe": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supercup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Superettan": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Superkupa e Shqiperise": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Superleague, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Superliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Superliga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Superpuchar Polski": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Supertaca, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Suriname Major League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Svenska Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Svenska Cup Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Svenska Cupen, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "T1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "TOPLYGA": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "TT Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Taca AF Porto, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Taca Fares Lopes": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Taca Paulistana Petrobas, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Taca da Liga, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Taca de Portugal": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Taca de Portugal, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Tasmania NPL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tasmania Northern Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tasmania Southern Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tasmania Super League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Telekom Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Division": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Division, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 10": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 11": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 12": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 13": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 14": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 15": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 16": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 17": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 18": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 5": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 6": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 7": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 8": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Group 9": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tercera Federacion, Playoffs": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Thai League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Thai League 1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Thai League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Thai League 3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Thai League 3 Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Thai League Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Thai Womens League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Thailand League U21": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "Thailand Semi-pro League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tirol Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tirol, Regionalliga Tirol": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Top 8 National Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Toppserien, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Torneo DIMAYOR": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Torneo Federal A": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Torneo Regional Federal Amateur": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Torneo de Verano": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Toulon Tournament": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Treta Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Treta Liga South West , Promotion Playoff": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Trofeo Angelo Dossena U19": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "Trofeo de Campeon de Campeones": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Trofeo de Campeonas, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Trofeo de Campeones": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Trofeo de Campeones, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Trophee des Champions": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tunisian Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Turkey Kadinlar 1. Ligi Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Turkey Super Lig SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Turkiye Kupasi": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Tweede Divisie": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "U17 AFC Asian Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U17 AFC Asian Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U17 European Championship": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U17 FIFA World Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 1. Liga": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 1. Slovenska Mladinska Liga": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 AFF Championship": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Allsvenskan": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Baltic Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Campeonato Nacional": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Campionato Nazionale": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Copa Atlantico": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 DFB Nachwuchsliga": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Division 2": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Division de Honor Juvenil": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Elite": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Eredivisie": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 European Championship": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 European Championship, Women, Qualification": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U19 Friendly Games": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Friendly Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U19 Gelisim Ligi": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Indonesia Soccer Championship": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Jordan Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U19 Leagues": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Liga MX": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Liga MX, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U19 Liga Nacional": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Liga Ulatina": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Ligaen": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 NM Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Nasjonal": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Nasjonal, Group stage": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 National": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 National Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U19 National Leagues": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Nazionale": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 PAF Ligi": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Premier Division 1": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Premier League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Prva NL Juniori": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 South American Games": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 State Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Super League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Super League 2": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Supercopa": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Torneo UNCAF": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 Torneo UNCAF, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U19 UEFA European Championship, Qualification": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 UEFA European Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U19 V-League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U19 league": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20  Mato-Grossense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 AFC Asian Cup, Qualification": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 AFC Asian Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Acreano": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Africa Cup of Nations NIU": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Alagoano, Serie A1": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Alagoano, Serie A2": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Amazonense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Amazonense, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Baiano": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Baiano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Brasileiro Serie A": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Brasileiro Serie B": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Brasiliense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 CAFA Youth Championship": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 CONCACAF Championship": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 CONMEBOL Libertadores": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 CONMEBOL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 COSAFA Championship, Playoffs": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Campeonato Brasileiro, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Campeonato Cearense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Campeonato Gaucho, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Campeonato Paraense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Capixaba": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Carioca, Serie A": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Carioca, Serie A2": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Carioca, Serie B1": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Carioca, Serie B2": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Carioca, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Catarinense, Serie A": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Cearense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 China League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Alagoas": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Goiano": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Goias": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Goias, 2nd Division": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Ouro": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Paraense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Paranaense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Pernambuco": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Rio": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Santa Catarina": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Sao Paulo de Juniores": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Sao Paulo de Juniores, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Copa Sul": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa Xerem": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa do Brasil": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Copa do Nordeste": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Coupe de Algerie": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Elite Premier League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 FIFA World Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Friendly Games": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Friendly Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Gaucho, Serie A1": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Gaucho, Serie A2": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Goiano, 1. Divisao": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Goiano, 2 Divisao": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Goiano, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Intercontinental Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Jeunes Elites": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Liga Menor": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Maranhense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Mato-Grossense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Mineiro": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Mineiro, 1. Divisao": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 NSW League One": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 NSW League Two": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 NSW NPL": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Paraibano": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Paranaense, 1. Divisao": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Paulista": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Paulista, Serie B": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Paulista, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Pernambucano": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Piauiense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Potiguar": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Premier": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 President Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Roraimense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 SM": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 SVB Elite Youth": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Sergipano A1": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Sergipano A2": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 South American Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 Sul-Mato-Grossense": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Super League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Tournament Otavio Pinto Guimaraes": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 UNAF Tournament": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 Victoria NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 WAFF Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U20 WAFU Cup of Nations Qualifiers Zone A": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20 WAFU Zone B Cup": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U20, Liga 1": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "U21": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Baltic Cup": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Catarinense": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Central American and Caribbean Games": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Cup": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Development League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Elite League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Friendly Games": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Iraqi League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 J League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 JFA Shield": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 KNVB, Divisie 2": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 KNVB, Divisie 3": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 KNVB, Divisie 4": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Liga MX": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Liga Ulatina": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Ligacupen Elit": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 National Sports Festival": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Premier League 2": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Premier League International Cup": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Premier Liga 2": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Pro League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Professional Development League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Reliance Foundation Development League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 SM": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Supercopa": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Superliga": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 UEFA European Championship, Qualification": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 V-league": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Ykkonen": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21 Youngster League": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U21, Divisie 1": {
+   "level": "u21",
+   "source": "marker"
+  },
+  "U22 FA Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "U22 Premier League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "U22 Southeast Asian Games": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "U23 Africa Cup of Nations": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Capital NPL": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Club Friendly Games": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Friendly Games": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Friendly Games, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U23 Gulf Cup": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Liga Next Gen": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Liga Revelacao": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 NSW League One, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U23 NSW NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U23 Northern Territory Premier League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "U23 Olympic League": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Pro League": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Queensland NPL": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Queensland Premier League 1": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Taca Revelacao": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Victoria NPL": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Victoria Premier League 1": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "U23 Western Australia NPL": {
+   "level": "u23",
+   "source": "marker"
+  },
+  "UEFA Champions League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "UEFA Champions League SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "UEFA Champions League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "UEFA Conference League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "UEFA Europa Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "UEFA Europa League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "UEFA Europa League SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "UEFA Nations League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "UEFA Nations League SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "UEFA Regions Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "UEFA Super Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "UEFA Youth League": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "UNIFFAC U20 Tournament Qualifiers": {
+   "level": "youth",
+   "source": "marker"
+  },
+  "US Open Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "US Premier Soccer League Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "USA": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "USL Championship": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "USL Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "USL League One": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "USL League Two": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "USL Super League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "USL W League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Uganda Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Ukraine Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "United Premier Soccer League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "United Women's Soccer": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Uruguay Copa Nacional de Clubes": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Uruguay Copa Nacional de Selecciones": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "V-League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "V-League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "VFV Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Veikkausliiga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Viareggio Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Victoria NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Victoria Premier League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Victoria Premier League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Victoria Premier League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Victoria, NPL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Vietnam Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Vietnam Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Virsliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Vtora Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Vtoraya Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Vysshaya Liga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "WAFF Clubs Championship, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "WE League Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "WE League, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "WK-League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Western Australia Division 1, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Western Australia NPL": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Western Australia NPL Night Series": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Western Australia NPL Night Series, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Western Australia NPL, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Western Australia Night Series State League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Western Australia State Cup, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Western Australia State League 1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Western Australia State League 1, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Western Australia State League 2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Western Australia State League 2, Reserves": {
+   "level": "reserve",
+   "source": "marker"
+  },
+  "Wiener Stadtliga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Winter Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Winter League": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Winter Tournament": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Women 1st": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Women Bundesliga": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Women Cup": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Women League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Women Profesional Soccer League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Women's League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Women's League 2": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Womens Premier Soccer League": {
+   "level": "women",
+   "source": "marker"
+  },
+  "World Cup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "World Cup Qualifiers SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "World Cup SRL": {
+   "level": "srl",
+   "source": "marker"
+  },
+  "Ykkonen": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ykkonen, Women": {
+   "level": "women",
+   "source": "marker"
+  },
+  "Ykkosliiga": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Ykkosliigacup": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Zone Golden Ring": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Zone Moscow": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Zone SFD/NCFD": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "Zone Siberia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "algir1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "australia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "austria1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "austria2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "azer": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "belgium1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "brazil1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "brazil2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "bulgaria1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "cha": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "china": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "czech1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "czech2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "czech3a": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "czech3b": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "denmark1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "denmark2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "egypt": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "eng1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "eng2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "estonia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "finland1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "finland2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "france1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "france2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "france3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "germany-north": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "germany1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "germany2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "germany3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "greece1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "greece2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "holland1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "holland2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "holland3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "hungary1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "hungary2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "india1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "ireland1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "ireland2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "italy1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "italy19": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "italy2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "italy3a": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "italy3b": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "japan1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "japan2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "korea1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "korea2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "kuwait": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "latvia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "lithuania": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "morocco": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "national": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "north": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "norway": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "poland1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "poland2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "portugal1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "portugal2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "premier": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "primera1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "primera2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "romania1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "russia": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "saudi1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "saudi2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "scot-champ": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "scot-premier": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "scot1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "scot2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "segunda1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "segunda2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "segunda3": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "segunda4": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "segunda5": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "serbia1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "slovenia1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "south": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "spain1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "spain2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "sweden1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "sweden2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "swiss1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "swiss2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "thai1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "turkey1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "turkey2": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "wbelgium1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "wfrance1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "wgermany1": {
+   "level": "senior",
+   "source": "marker"
+  },
+  "wsweden": {
+   "level": "senior",
+   "source": "marker"
+  }
+ },
+ "version": 1
+}
