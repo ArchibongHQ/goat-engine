@@ -831,7 +831,7 @@ def pct(x):
     return round(x * 100, 1)
 
 def build_families(eid):
-    """16 canonical keys, every family priced or explicitly not offered."""
+    """18 canonical keys, every family priced or explicitly not offered."""
     md, r = MODEL[eid], results[eid]
     ev = EV_BY_ID[eid]
     # NE13: the pick's family, needed by the reason text below — a
@@ -947,9 +947,13 @@ def build_families(eid):
     F["totals"] = fam("totals", PICKS[eid]["label"] in ("Over 1.5", "Over 2.5"),
         "Poisson lambda_total %.2f: " % r["lam"] + "; ".join(tlines) + "." + under_note
         + (" Selected: Over 1.5." if PICKS[eid]["label"] == "Over 1.5" else ""))
-    # asian_totals: CUT 5 Dec 2026 (§6 step 3, D-b/B2) — whole-number
+    # asian_totals: CUT 5 Dec 2026 (§6 step 3, D-b/B2) — but RECORDED
+    # evaluated-not-selected (F-226 / F-228 ruling). Whole-number
     # lines are recorded under "totals" only (see the totals block
-    # above); no separate family entry any more.
+    # above); no separate family entry is priced, so this entry is
+    # never selected.
+    F["asian_totals"] = fam("asian_totals", False,
+        "No distinct Asian Totals market offered (Over/Under covers the lines). Not selected.")
     # team_totals
     tt = []
     for mname, lam_t, side in (("Home O/U", md["lh"], "Home"), ("Away O/U", md["la"], "Away")):
@@ -1181,7 +1185,18 @@ def build_families(eid):
         ("Priced from the scoreline matrix (1 - P(exactly N)): " + "; ".join(exl) + ". Not selected.")
         if exl else "No Excluded Goals market offered on this fixture.")
     # cards_shots_fouls_offsides: CUT 5 Dec 2026 (§6 step 3, D-b/B2) —
-    # no family entry any more.
+    # but RECORDED evaluated-not-selected (F-226 / F-228 ruling). This
+    # driver loads no enrichment, so it cannot carry the batch 1-3
+    # last-5 rates text; the record is offered / not-offered only.
+    _cut_offered = any(
+        any(t in (m.get("name") or "")
+            for t in ("Booking", "Fouls", "Shots", "Offsides", "Cards"))
+        for m in ev.get("odds", {}).get("markets", []))
+    F["cards_shots_fouls_offsides"] = fam("cards_shots_fouls_offsides", False,
+        ("Cards/shots/fouls/offsides markets offered but not priced in this driver "
+         "(no last-5 rates in its inputs); evaluated, not selected.")
+        if _cut_offered else
+        "No cards/shots/fouls/offsides market offered on this fixture; evaluated, not selected.")
     # NE13 (fix 9): record a numeric combined_score on every family and
     # return the canonical DICT shape the merge requires (the old list
     # shape is what convert_families.py used to convert; the merge's
@@ -1209,7 +1224,8 @@ def build_families(eid):
     return {k: F[k] for k in ("1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
                            "totals", "team_totals", "btts", "both_halves", "halves",
                            "result_and_totals", "goal_bounds", "to_qualify", "corners",
-                           "second_half_goals", "excluded_number_of_goals")}
+                           "second_half_goals", "excluded_number_of_goals", "asian_totals",
+                           "cards_shots_fouls_offsides")}
 
 ORDER = (["sr:match:76990444", "sr:match:77233898", "sr:match:76244862",
          "sr:match:75449126", "sr:match:76990446", "sr:match:77253748"]
@@ -1317,13 +1333,14 @@ for v in verdicts:
         errs.append(f"{eid}: specifier is null")
     if v["bookAs"].get("specifier") is None:
         errs.append(f"{eid}: bookAs specifier is null")
-    # 16 canonical family keys (NE13: evaluated_families is a dict now,
+    # 18 canonical family keys (NE13: evaluated_families is a dict now,
     # not the old list of {family, selected, reason} entries).
     keys = list(v["evaluated_families"])
     want = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "team_totals", "btts", "both_halves", "halves", "result_and_totals",
             "goal_bounds", "to_qualify", "corners", "second_half_goals",
-            "excluded_number_of_goals"]
+            "excluded_number_of_goals", "asian_totals",
+            "cards_shots_fouls_offsides"]
     if keys != want:
         errs.append(f"{eid}: family keys mismatch: {keys}")
     # no Under-direction selection (rule 17)

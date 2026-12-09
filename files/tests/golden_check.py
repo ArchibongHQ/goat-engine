@@ -51,14 +51,16 @@ TMP = os.path.join(SCRATCH, "tmp")
 CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
              "handicap_3way", "totals", "team_totals", "btts",
              "both_halves", "halves", "result_and_totals", "goal_bounds",
-             "to_qualify", "corners", "excluded_number_of_goals",
-             "second_half_goals"]
-# 5 Dec 2026 (gate fix): the value-fix landing changed the engine's
-# evaluated_families to exactly the merge whitelist — the two cut
-# families (asian_totals, cards_shots_fouls_offsides) are no longer
-# recorded, and the two Fix-4 families are recorded under the merge's
-# keys (excluded_number_of_goals, second_half_goals). The old list
-# above is stale; the live drivers record exactly these 16 keys.
+             "to_qualify", "corners", "second_half_goals",
+             "excluded_number_of_goals", "asian_totals",
+             "cards_shots_fouls_offsides"]
+# F-226 (7 Dec 2026): the 18-key union — 16 whitelist keys (incl.
+# second_half_goals + excluded_number_of_goals, per Peter's taxonomy
+# ruling) + the 2 cut families (asian_totals,
+# cards_shots_fouls_offsides), which all four drivers now record as
+# evaluated-not-selected (F-228 ruling). The 16-key list above was
+# the 5 Dec value-fix shape, when the cut families were not recorded
+# by these drivers at all.
 
 DRIVERS = [
     # NOTE (NE13, 2 Dec): the early driver is listed LAST because NE1's
