@@ -178,12 +178,18 @@ class TestLedgerOverride(LedgerTestBase):
         self.assertEqual(prior, 2828)
         entry = dl.load_ledger(self.ledger)["entries"][key]
         self.assertEqual(entry["status"], dl.SUPERSEDED)
-        # The morning delivery stays in the attempts history.
+        # The morning delivery stays in the attempts history: intent,
+        # result, then the override. (D-30: the old entry has 3 attempts
+        # — intent + result + manual-override — not 2; the design doc's
+        # §3 "2 attempts" miscounts the intent attempt.)
         kinds = [a["kind"] for a in entry["attempts"]]
         self.assertIn("manual-override", kinds)
-        self.assertEqual(entry["attempts"][0]["message_ids"], [2828])
-        self.assertEqual(entry["attempts"][1]["note"], note)
-        # A fresh intent is now allowed, and the new send lands as SENT.
+        self.assertEqual(entry["attempts"][1]["message_ids"], [2828])
+        self.assertEqual(entry["attempts"][2]["note"], note)
+        self.assertEqual(entry["message_id"], 2828)
+        # Snapshot the old entry: a re-send must never touch it again.
+        before = json.dumps(entry, sort_keys=True)
+        # A fresh intent is now allowed, and it creates a NEW entry.
         allowed, _, existing = dl.check_before_send(
             dl.load_ledger(self.ledger), "2026-12-04",
             dl.ARTIFACT_CODES_TEXT, self.chat)
@@ -191,13 +197,27 @@ class TestLedgerOverride(LedgerTestBase):
         self.assertEqual(existing, dl.SUPERSEDED)
         key2 = dl.record_intent(self.ledger, "2026-12-04",
                                 dl.ARTIFACT_CODES_TEXT, self.chat)
-        self.assertEqual(key2, key)
+        self.assertNotEqual(key2, key)
         status = dl.record_result(self.ledger, key2, ok=True,
                                   message_id=2901)
         self.assertEqual(status, dl.SENT)
-        entry = dl.load_ledger(self.ledger)["entries"][key]
-        self.assertEqual(entry["message_id"], 2901)
-        self.assertEqual(len(entry["attempts"]), 3)
+        # The old entry is byte-identical after the re-send.
+        after = json.dumps(
+            dl.load_ledger(self.ledger)["entries"][key], sort_keys=True)
+        self.assertEqual(after, before)
+        # The new entry is its own send: attempt 2, linked to the old.
+        new_entry = dl.load_ledger(self.ledger)["entries"][key2]
+        self.assertEqual(new_entry["status"], dl.SENT)
+        self.assertEqual(new_entry["message_id"], 2901)
+        self.assertEqual(len(new_entry["attempts"]), 2)  # intent + result
+        self.assertEqual(new_entry["attempt_number"], 2)
+        self.assertEqual(new_entry["prior_key"], key)
+        # The family has 2 entries; the latest is SENT, so no more sends.
+        allowed, _, existing = dl.check_before_send(
+            dl.load_ledger(self.ledger), "2026-12-04",
+            dl.ARTIFACT_CODES_TEXT, self.chat)
+        self.assertFalse(allowed)
+        self.assertEqual(existing, dl.SENT)
 
     def test_override_requires_sent_entry_and_note(self):
         # No entry at all.
