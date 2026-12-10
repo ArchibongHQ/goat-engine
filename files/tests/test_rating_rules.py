@@ -50,11 +50,15 @@ EXPECTED_LIVE_HITS = {
                         # F9 (9 Dec 2026): the added `import draw_rule` line moved
                         # the reads 459/460 -> 460/461. Same two reads, no new use,
                         # verified by grep + scan.
-    "build_batch5.py": [(532, "ppg"),
-                        (533, "league_position")],  # +8 from the 5 Dec 2026
+    "build_batch5.py": [(535, "ppg"),
+                        (536, "league_position")],  # +8 from the 5 Dec 2026
                         # _PREV_MISSING insert above these lines (gate fix).
                         # F9 (9 Dec 2026): the added `import draw_rule`
                         # line moved the reads 531/532 -> 532/533. Same
+                        # two reads, no new use, verified by grep + scan.
+                        # F-250 (10 Dec 2026): live file moved the reads
+                        # 532/533 -> 535/536 (+3, live-only lines above
+                        # them, incl. the F-233 recurrence block). Same
                         # two reads, no new use, verified by grep + scan.
 }
 # Re-pinned 5 Dec 2026 (value-fix landing): the merged drivers shifted
