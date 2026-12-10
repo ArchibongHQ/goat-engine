@@ -6,7 +6,7 @@ Ported from the staged R3 proof
 and RE-BASELINED to current main (d74e4b3): the staged replay
 expectations were derived under the 5 Dec rules (pool-union 20,000-odds
 slip, nesting cap 5). Under the current rules (7 Dec slip-structure
-model: accumulate-to-first-reach 20,000-odds, no nesting cap, 11 slips)
+model: accumulate-to-first-reach 20,000-odds, no nesting cap, 12 slips)
 the duplicate PAIR MOVES with the pool — the defect is the same
 (thin eligible pool, several slips take the same top legs) but the
 members differ per day, so the replay tests pin the CURRENT pairs,
@@ -313,34 +313,70 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(len(by_name["1000 odds"]["legs"]), 15)
 
     @requires_fixture("runs_2026_12_07")
-    def test_7dec_pair_dedups(self):
-        # Under the current rules the 7 Dec defect is a different
-        # pair: hundred_odds == defensible_10 (10 legs). Board order
-        # keeps hundred_odds; defensible_10 is marked. This is the
-        # generality check: the fix is not a one-pair patch.
+    def test_7dec_nonsenior_routing(self):
+        # D-17 changed this board: the 7 Dec lottery pool used to hold
+        # non-senior legs (Premier League Cup / U21 / U23), and the
+        # hundred_odds first-reach walk stopped at 10 legs — the same
+        # 10 legs defensible_10 holds, so the pair deduped. With the
+        # non-senior legs routed to NONSENIOR, the walk takes 11 legs
+        # to reach 100 odds, so hundred_odds (11) and defensible_10
+        # (10) are different sets and no longer dedup. The pair is
+        # gone; what this test pins is the new shape: the 11 hundred
+        # legs are all senior, defensible_10 is their top-10 prefix,
+        # the 4 eligible non-senior legs are on NONSENIOR, and no
+        # non-senior leg sits on any other slip. (The 7 further
+        # non-senior verdicts stay off every slip on the calibrated
+        # edge floor, value < -5 — an eligibility rule, not routing;
+        # they stay selections on the board.)
         verdicts, cfg, league_table = load_day("2026-12-07")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
         kept = built["hundred_odds"]
-        self.assertEqual(len(kept["legs"]), 10)
-        kept_set = {v["eventId"] for v in kept["legs"]}
+        self.assertEqual(len(kept["legs"]), 11)
+        prod = 1.0
+        for v in kept["legs"]:
+            prod *= float(v["odds"])
+        self.assertGreaterEqual(prod, 100.0)
+        kept_ids = [v["eventId"] for v in kept["legs"]]
         dup = built["defensible_10"]
-        self.assertEqual(dup["legs"], [])
-        self.assertIsNone(dup["combined_odds"])
-        self.assertEqual(dup["duplicate_of"], "hundred_odds")
-        self.assertEqual(len(dup["duplicate_legs"]), 10)
-        self.assertEqual({v["eventId"] for v in dup["duplicate_legs"]},
-                         kept_set)
-        self.assertIn("Identical to hundred_odds — "
-                      "not booked separately", dup["notes"])
+        self.assertEqual(len(dup["legs"]), 10)
+        self.assertNotIn("duplicate_of", dup)
+        self.assertEqual([v["eventId"] for v in dup["legs"]],
+                         kept_ids[:10])
+        ns = built["nonsenior"]
+        self.assertEqual(len(ns["legs"]), 4)
+        self.assertTrue(all("Premier League Cup" in (v.get("league") or "")
+                            for v in ns["legs"]))
+        # No non-senior leg on any other slip (overnight included:
+        # the main build's overnight is senior early legs only).
+        for name, slip in built.items():
+            if name == "nonsenior":
+                continue
+            for v in slip["legs"]:
+                self.assertTrue(slip_builder.senior_eligible(v)[0],
+                                (name, v["eventId"]))
+        # Full board counts, verified on the rebuilt board: lottery
+        # lost exactly the 4 non-senior legs to NONSENIOR (28 -> 24),
+        # and the 20,000-odds accumulate walk now exhausts the smaller
+        # senior-only pool without reaching 20,000, so its set equals
+        # the lottery set and Opp-1 dedup marks it a duplicate of the
+        # lottery (it books nothing separately) instead of 25 legs.
         expected_counts = {"three_odds": 0, "thousand_odds": 17,
-                           "lottery_ticket": 28,
-                           "twenty_thousand_odds": 25,
+                           "lottery_ticket": 24,
+                           "twenty_thousand_odds": 0,
                            "match_result_10": 1, "halves_10": 10,
                            "corners_10": 3, "xg_10": 0, "overnight": 1}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
-            self.assertNotIn("duplicate_of", built[name], name)
+        for name in expected_counts:
+            if name != "twenty_thousand_odds":
+                self.assertNotIn("duplicate_of", built[name], name)
+        self.assertEqual(built["twenty_thousand_odds"]["duplicate_of"],
+                         "lottery_ticket")
+        self.assertEqual(
+            {v["eventId"]
+             for v in built["twenty_thousand_odds"]["duplicate_legs"]},
+            {v["eventId"] for v in built["lottery_ticket"]["legs"]})
 
     @requires_fixture("runs_2026_12_04")
     def test_4dec_recorded_sets_differ_and_dedup_is_inert(self):

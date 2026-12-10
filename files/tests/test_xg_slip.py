@@ -151,7 +151,7 @@ class TestXgConfig(unittest.TestCase):
         self.cfg = slip_builder.load_config(CONFIG)
 
     def test_config_loads_and_has_11_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 11)
+        self.assertEqual(len(self.cfg["approved_slips"]), 12)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -170,21 +170,22 @@ class TestXgConfig(unittest.TestCase):
         self.assertEqual(cat["rank_key"], "combined_score")
         self.assertEqual(cat["max_legs"], 10)
         self.assertEqual(cat["tier"], 5)
-        # Board position: after corners_10, before overnight.
+        # Board position: after corners_10, before nonsenior (D-17
+        # inserts NONSENIOR between xg_10 and overnight).
         self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
                          self.cfg["approved_slips"].index("corners_10") + 1)
         self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
-                         self.cfg["approved_slips"].index("overnight") - 1)
+                         self.cfg["approved_slips"].index("nonsenior") - 1)
 
     def test_build_order_matches_board_position(self):
-        # xg_10 builds 7th of 11 (after corners_10, before overnight),
+        # xg_10 builds 7th of 12 (after corners_10, before nonsenior),
         # so it builds before the lottery, the 100-odds slip and the
         # composite build.
         order = self.cfg["global"]["build_order"]
         self.assertEqual(order.index("xg_10"),
                          order.index("corners_10") + 1)
         self.assertEqual(order.index("xg_10"),
-                         order.index("overnight") - 1)
+                         order.index("nonsenior") - 1)
 
 
 class TestXgSlipSynthetic(unittest.TestCase):
@@ -313,7 +314,7 @@ class TestXgSlipProof(unittest.TestCase):
 
     def test_board_has_11_slips_in_board_order(self):
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 11)
+        self.assertEqual(len(self.built), 12)
 
 
 if __name__ == "__main__":
