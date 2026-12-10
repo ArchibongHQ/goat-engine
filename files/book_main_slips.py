@@ -687,7 +687,7 @@ def categories(vs, full, cfg, regen_time=None, events=None,
     source of slip definitions). Returns (cats, top10, bookable) in the
     original shape: cats maps internal name -> legs, top10 is the
     ranked top-10 list booked as separate 1-leg codes (empty under the
-    12-slip structure — Top 10 singles is a pool, not separate codes),
+    13-slip structure — Top 10 singles is a pool, not separate codes),
     bookable is the deduplicated union of all slip legs (the legs the
     binder must bind; NE14 replaces the old global bookable rule, which
     no longer exists — slip-eligibility is the Q1+Q2 contract inside
@@ -1394,18 +1394,20 @@ def main():
             "ticket_legs": code_info["ticket_legs"],
             "totalOdds": total,
             "display_name": disp_name,
-            # F-251: record the bound ids on every booked leg, mirroring
-            # book_slips_api.py — without bound_market_id /
-            # bound_specifier / bound_outcome_id the checklist's C9
-            # triple check cannot verify the leg against the slip.
-            # This booker has no re-price context, so reprice is None.
             "booked_legs": [{"eventId": s["eventId"], "match": s["_match"],
                              "bound_market": s["_market"],
+                             "bound_outcome": s["_outcome"],
+                             "bound_odds": s["odds"],
+                             # F-251: record the bound ids on every booked
+                             # leg, mirroring book_slips_api.py — without
+                             # bound_market_id / bound_specifier /
+                             # bound_outcome_id the checklist's C9 triple
+                             # check cannot verify the leg against the
+                             # slip. This booker has no re-price context,
+                             # so reprice is None.
                              "bound_market_id": s["marketId"],
                              "bound_specifier": s["specifier"],
-                             "bound_outcome": s["_outcome"],
                              "bound_outcome_id": s["outcomeId"],
-                             "bound_odds": s["odds"],
                              "analysed_odds": s["_analysed_odds"],
                              "reprice": None}
                             for s in sels],

@@ -152,7 +152,7 @@ LISTING_PACE = 2.0    # seconds between listing pages — 0.5s triggered
 MAX_LEGS_PER_SLIP = 50  # Bookie site cap; split above this at booking
 NEVER_REBOOK = {"Overnight"}  # early-pass slip names (display names)
 
-# Display name -> normalized (config) name for the approved 11 slips.
+# Display name -> normalized (config) name for the approved 12 slips.
 # Mirrors run_checklist.SLIP_DISPLAY_TO_NORMALIZED (slips_config.json
 # categories[].display / [].name is the source of truth). A booking
 # file can hold either spelling: this booker keys by display name,
@@ -170,6 +170,7 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
     "xG 10": "xg_10",
+    "NONSENIOR": "nonsenior",
     "Overnight": "overnight",
 }
 
