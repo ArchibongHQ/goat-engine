@@ -56,18 +56,28 @@ class PreflightCase(unittest.TestCase):
                          ["PASS"] * len(checks), self._faults(checks))
 
     def test_stale_template_fails_naming_it(self):
-        """Seeded fault (F-257 shape): live template says 10 slips,
-        config approves 11 — pre-flight fails fast naming it."""
+        """Seeded fault (F-257 shape): live template says one fewer
+        slip than the config approves — pre-flight fails fast naming
+        it. The count is derived from the template itself (12 at the
+        time of writing), never hardcoded: the template moved 10 -> 11
+        -> 12 as slips were approved, and a hardcoded seed silently
+        becomes a no-op when the count moves again."""
+        import re
         path = os.path.join(self.live, "run_checklist.json")
         tpl = json.load(open(path))
         sb = next(i for i in tpl["items"] if i["id"] == "slip-build")
-        sb["title"] = sb["title"].replace("11 categories", "10 categories")
-        sb["verify"] = sb["verify"].replace("approved 11 (", "approved 10 (")
+        m = re.search(r"(\d+) categories", sb["title"])
+        self.assertIsNotNone(m, sb["title"])
+        n = int(m.group(1))
+        sb["title"] = sb["title"].replace(
+            "%d categories" % n, "%d categories" % (n - 1))
+        sb["verify"] = sb["verify"].replace(
+            "approved %d (" % n, "approved %d (" % (n - 1))
         json.dump(tpl, open(path, "w"))
         checks = pf.run_all(self.run, self.live, self.repo)
         faults = self._faults(checks)
-        self.assertTrue(any("slip-build" in f and "10" in f for f in faults),
-                        faults)
+        self.assertTrue(any("slip-build" in f and str(n - 1) in f
+                            for f in faults), faults)
 
     def test_drifted_file_fails_naming_it(self):
         """Seeded fault (F-262 shape): live goat_merge.py edited after
