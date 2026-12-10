@@ -572,6 +572,214 @@ def display_map(cfg):
     return {c["name"]: c["display"] for c in cfg["categories"]}
 
 
+# ------------------------------------------- D-21 product identity (10 Dec 2026)
+#
+# One name, one definition, one code per product (ORACLE vs G.O.A.T.
+# decisions report D-21; ORACLE-AUDIT.md §6 item 15, A6 item 14).
+# The audit's evidence: on the 30 Nov board one code (TBH3MK) served
+# two different products (Top 20 and "1000 odds", both 19 legs at
+# 835.00), three different products were all called "Top 40", and the
+# two board files disagreed on basic counts. G.O.A.T. had its own
+# instance on 5 Dec: twenty_thousand_odds and defensible_10 held the
+# same 10 legs and were booked twice under shared code YZ36X0
+# (hundred_odds / lottery_ticket shared Y1W4XM) — the Opp-1
+# exact-duplicate dedup stops that shape at build time. What was
+# still open: an odds-target slip that falls short keeps its target
+# name — the 9 Dec "20,000 odds" slip booked 12 legs at 99.59 and was
+# delivered as "20,000 odds". The rule: a slip's name, definition and
+# code are one-to-one, and an odds-target slip that falls short is
+# renamed to what it actually achieved.
+#
+# The internal name (config "name", e.g. "twenty_thousand_odds") is
+# the stable key through the whole pipeline. The display name is what
+# the user sees — slips.json "name", the report table, codes.json
+# keys, the delivered message. The two must never be re-derived from
+# each other by a second map: slips.json carries BOTH ("name" is the
+# display name, "category" is the internal name) so every downstream
+# consumer reads the identity off the file instead of reconstructing
+# it from the config display map.
+
+def odds_target_band(cat):
+    """The odds-target band of one category, or None.
+
+    Returns (floor, ceiling) — the accepted landing zone for the
+    slip's combined odds. first_reach / composite_first_reach
+    categories carry an explicit floor/ceiling band in the config
+    (100 odds: 80–125; 1000 odds: 800–1250). accumulate categories
+    carry a target and an optional product_floor / ceiling (3 odds:
+    target 2.50, floor 2.00, ceiling 3.50; 20,000 odds: target
+    20,000, no floor or ceiling, so the floor IS the target). top_n
+    and pool_union categories have no odds target and return None —
+    their name never renames.
+    """
+    if not isinstance(cat, dict):
+        return None
+    build = cat.get("build") or {}
+    kind = build.get("kind")
+    if kind in ("first_reach", "composite_first_reach"):
+        floor = build.get("floor")
+        ceiling = build.get("ceiling")
+        if (isinstance(floor, (int, float))
+                and isinstance(ceiling, (int, float))):
+            return (float(floor), float(ceiling))
+        return None
+    if kind == "accumulate":
+        target = build.get("target")
+        if not isinstance(target, (int, float)):
+            return None
+        floor = build.get("product_floor", target)
+        ceiling = build.get("ceiling")
+        if not isinstance(floor, (int, float)):
+            floor = target
+        return (float(floor),
+                float(ceiling) if isinstance(ceiling, (int, float)) else None)
+    return None
+
+
+def _fmt_achieved_odds(odds):
+    """An achieved combined odds as a display name ("99.59 odds").
+
+    Two decimals, thousands-separated at 1,000 and above — so an
+    achieved name can never collide with a config display name
+    ("100 odds", "20,000 odds" carry no decimals) and two slips
+    landing on the same figure to the penny are the only collision
+    left, which ensure_unique_display_names disambiguates.
+    """
+    return f"{float(odds):,.2f} odds"
+
+
+def achieved_display_name(internal_name, combined_odds, cfg):
+    """The user-facing name for one built slip (D-21).
+
+    Returns (display_name, renamed, note): the config display name
+    when the slip is not an odds-target slip, when it has no combined
+    odds (empty slip — no product, nothing is sold), or when the
+    achieved odds land inside the band; the achieved-odds name when
+    an odds-target slip falls short of its band floor. Overshoot
+    above the ceiling keeps the target name — the user gets MORE than
+    the label promises, which is not the deception the audit targets
+    (the builder already records the overshoot in the shortfall
+    text). ``note`` is the rename record for the slip notes, or None.
+    """
+    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+    cat = cats.get(internal_name)
+    display = (cat or {}).get("display") or internal_name
+    band = odds_target_band(cat)
+    odds = None
+    if (isinstance(combined_odds, (int, float))
+            and not isinstance(combined_odds, bool)):
+        odds = float(combined_odds)
+    if band is None or odds is None:
+        return display, False, None
+    floor, _ceiling = band
+    if odds >= floor:
+        return display, False, None
+    achieved = _fmt_achieved_odds(odds)
+    note = (f"renamed from '{display}': achieved {odds:.2f}, below "
+            f"the {floor:g} floor — sold as '{achieved}'")
+    return achieved, True, note
+
+
+def ensure_unique_display_names(built):
+    """Disambiguate display names across one built board (D-21).
+
+    Two products must never share one user-facing name. A rename
+    collision — two odds-target slips landing on the same achieved
+    figure to the penny — renames the LATER slip (board order) to
+    "<achieved> (target <config display>)", so the name stays honest
+    about the achieved odds and unique on the board. Mutates
+    ``built`` in place and returns the list of (category, old, new)
+    renames it made.
+    """
+    seen = {}
+    made = []
+    for name, info in (built or {}).items():
+        disp = info.get("display_name")
+        if disp is None:
+            continue
+        if disp in seen:
+            cat = (info.get("category") or {})
+            target = cat.get("display") or name
+            new = f"{disp} (target {target})"
+            info["display_name"] = new
+            info["renamed"] = True
+            note = (f"display name collided with '{seen[disp]}' — "
+                    f"disambiguated to '{new}'")
+            info.setdefault("notes", []).append(note)
+            made.append((name, disp, new))
+        else:
+            seen[disp] = name
+    return made
+
+
+def validate_product_identity(products, leg_key=None):
+    """The one-to-one check for a board's products (D-21).
+
+    ``products`` is an iterable of dicts with keys ``category``
+    (internal name), ``name`` (display/achieved name), ``code`` (str,
+    "" or None) and ``legs`` (iterable of leg dicts, or None when the
+    leg set is unknown). ``leg_key`` is the leg-identity function
+    (default _booking_leg_key, for analysis legs); the booker passes
+    its booked-leg key, whose records carry bound_market /
+    bound_outcome instead of market_id / specifier / outcome.
+    Returns the list of problem strings — empty when name, definition
+    and code are one-to-one. Rules:
+      * two different categories must not share a display name;
+      * two different categories must not share a non-empty code
+        (the 5 Dec YZ36X0 shape: one code, two products);
+      * one category must not carry two different non-empty codes;
+      * a code must always name the same leg set (same code, different
+        legs = one code serving two products).
+    Leg identity is _booking_leg_key (eventId + market_id + specifier
+    + outcome) — the selection that would be bound. Callers raise on
+    a non-empty return; the checklist reports it as a FAIL instead.
+    """
+    key_fn = leg_key or _booking_leg_key
+    problems = []
+    by_name = {}
+    by_code = {}
+    by_cat_code = {}
+    code_legs = {}
+    for p in products or []:
+        if not isinstance(p, dict):
+            continue
+        cat = p.get("category")
+        name = p.get("name")
+        code = (p.get("code") or "")
+        if isinstance(code, str):
+            code = code.strip()
+        if name and cat:
+            if name in by_name and by_name[name] != cat:
+                problems.append(
+                    f"display name {name!r} serves two products: "
+                    f"{by_name[name]} and {cat}")
+            else:
+                by_name[name] = cat
+        if cat and code:
+            if cat in by_cat_code and by_cat_code[cat] != code:
+                problems.append(
+                    f"product {cat} carries two codes: "
+                    f"{by_cat_code[cat]} and {code}")
+            else:
+                by_cat_code[cat] = code
+            if code in by_code and by_code[code] != cat:
+                problems.append(
+                    f"code {code} serves two products: "
+                    f"{by_code[code]} and {cat}")
+            else:
+                by_code[code] = cat
+            legs = p.get("legs")
+            if legs:
+                key = frozenset(key_fn(v) for v in legs)
+                if code in code_legs and code_legs[code] != key:
+                    problems.append(
+                        f"code {code} names two different leg sets "
+                        f"({by_code.get(code)} vs {cat})")
+                else:
+                    code_legs[code] = key
+    return problems
+
+
 def singles_categories(cfg):
     # The 12-slip structure has no singles categories (Top 10 singles is
     # a pool inside the 20,000-odds slip, not separate codes). Kept so the
@@ -2971,6 +3179,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             f"{name}: a fixture appears twice in one slip")
         combined = combined_odds(legs) if legs else None
         notes = list(notes or [])
+        # D-21: rename an odds-target slip that fell short to what it
+        # actually achieved. The internal name stays the stable key;
+        # display_name is what slips.json, the report, the booker and
+        # the delivered message show.
+        disp_name, renamed, rename_note = achieved_display_name(
+            name, combined, cfg)
+        if renamed:
+            notes.append(rename_note)
         # F5b: one board-visible line per slip when sharp closes were
         # supplied (or when the module was missing, saying so).
         if sharp_summary is not None:
@@ -3006,6 +3222,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             "qualified": qualified,
             "category": cats[name],
             "combined_odds": combined,
+            "display_name": disp_name,
+            "renamed": renamed,
             "shortfall": shortfall,
             "notes": list(notes or []),
             "honesty": honesty,
@@ -3114,6 +3332,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # Runs here so every downstream consumer (slips.json, the booker,
     # the report) sees the same board.
     apply_exact_duplicate_dedup(out)
+    # D-21: display names must be unique across the board (a rename
+    # collision is disambiguated, never silently shared).
+    ensure_unique_display_names(out)
     return out
 
 
@@ -3253,6 +3474,10 @@ def slips_document(built, display=None):
     eventId strings. hit_rate is the joint confidence product, as the
     report writer computes it; None for an empty slip. The envelope
     (date / generated_at / note) is the writer's, not the builder's.
+    D-21: "name" is the user-facing (possibly renamed) display name
+    and "category" is the stable internal name, so downstream
+    consumers never re-derive the mapping from the config display
+    map.
     """
     slips = []
     for name, info in built.items():
@@ -3263,7 +3488,9 @@ def slips_document(built, display=None):
             for v in legs:
                 hit *= float(v.get("confidence") or 0) / 100.0
         slips.append({
-            "name": (display or {}).get(name, name),
+            "name": info.get("display_name")
+                    or (display or {}).get(name, name),
+            "category": name,
             "note": "; ".join(
                 [s for s in (list(info.get("notes") or [])
                              + ([info["shortfall"]]

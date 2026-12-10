@@ -198,6 +198,13 @@ def build(run_dir, date):
     for s in slips_list:
         if isinstance(s, dict) and s.get("name"):
             slips_by_name[s["name"]] = s
+    # D-21: the internal names this board actually carries. A
+    # canonical target name the board does not carry (e.g. "100
+    # odds" when the slip was renamed to its achieved odds) must
+    # not inherit that slip's booking through the BOOKING_KEYS
+    # fallback below.
+    cats_in_slips = {s.get("category") for s in slips_list
+                     if isinstance(s, dict) and s.get("category")}
     booking = {}
     if os.path.exists(booking_path):
         booking_raw = load_json(booking_path)
@@ -256,8 +263,21 @@ def build(run_dir, date):
         slip = slips_by_name.get(name) or {}
         legs = slip.get("legs", [])
         n_intended = len(legs) if isinstance(legs, list) else 0
-        booked = booking.get(BOOKING_KEYS.get(name)
-                             or _norm_key(name)) or {}
+        # D-21: resolve the booking-file key from slips.json
+        # "category" (internal name) first — a renamed slip's display
+        # name ("99.59 odds") is not in BOOKING_KEYS and _norm_key
+        # would derive a wrong key ("99_59_odds"). And when the name
+        # is a canonical target this board does not carry ("100
+        # odds"), the BOOKING_KEYS fallback must NOT attach the
+        # renamed slip's booking to it — the booking belongs to the
+        # achieved name, and attaching it here would make the build
+        # refuse ("2 legs but no code") on a board that is fine.
+        slip_cat = slip.get("category")
+        booked_key = (slip_cat if isinstance(slip_cat, str) and slip_cat
+                      else BOOKING_KEYS.get(name) or _norm_key(name))
+        booked = booking.get(booked_key) or {}
+        if not slip_cat and booked_key in cats_in_slips:
+            booked = {}
         n_legs = n_intended
         if isinstance(booked, dict) and booked.get("booked") is not None:
             n_legs = booked.get("booked", n_legs)

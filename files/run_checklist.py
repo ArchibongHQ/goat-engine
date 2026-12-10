@@ -159,6 +159,11 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Overnight": "overnight",
 }
 SLIP_NORMALIZED_TO_DISPLAY = {v: k for k, v in SLIP_DISPLAY_TO_NORMALIZED.items()}
+# D-21 (10 Dec 2026): the internal (normalized) names are approved
+# too — slips.json now keys slips by "category", so a renamed slip
+# ("99.59 odds") arrives at the slip-build check under its internal
+# name, not its display name.
+APPROVED_INTERNAL = set(SLIP_NORMALIZED_TO_DISPLAY)
 
 
 def slip_canonical(name):
@@ -295,7 +300,11 @@ def slip_legs_by_name(sdata):
     if isinstance(sdata, dict) and isinstance(sdata.get("slips"), list):
         for s in sdata["slips"]:
             if isinstance(s, dict) and isinstance(s.get("legs"), list):
-                out[s.get("name") or "?"] = s["legs"]
+                # D-21: slips.json carries "category" (internal name)
+                # beside "name" (display name, possibly renamed to
+                # the achieved odds) — key by the internal name so a
+                # rename never breaks the join to the booking file.
+                out[s.get("category") or s.get("name") or "?"] = s["legs"]
     elif isinstance(sdata, dict):
         for name, s in sdata.items():
             if isinstance(s, dict) and isinstance(s.get("legs"), list):
@@ -308,7 +317,8 @@ def slip_legs_by_name(sdata):
     elif isinstance(sdata, list):
         for s in sdata:
             if isinstance(s, dict) and isinstance(s.get("legs"), list):
-                out[s.get("name") or "?"] = s["legs"]
+                # D-21: prefer "category" (internal name) over "name".
+                out[s.get("category") or s.get("name") or "?"] = s["legs"]
     return out
 
 
@@ -955,7 +965,7 @@ def main():
                   or "all selections" in n.lower() or "ladder" in n.lower()]
         if banned:
             fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
-        unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in RERUN_CATEGORIES]
+        unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
         if unknown:
             fail_problems.append(f"category names not in the approved 12: {unknown}")
         rank_keys = {}
@@ -1143,16 +1153,46 @@ def main():
         # empty-string code means "no code for this slip" and is skipped
         # too, so it cannot read as a codes.json/booking mismatch (""
         # vs None) for a slip that genuinely has no code.
+        # D-21: resolve codes.json keys to internal names through
+        # slips.json's own display -> category map first — a renamed
+        # slip's key ("99.59 odds") is not in the config display map,
+        # so slip_canonical alone would pass it through unchanged and
+        # the slip would false-mismatch as "no codes.json entry".
+        # The config map is the fallback for boards whose slips.json
+        # carries no "category" (pre-D-21 files).
+        disp_to_cat = {}
+        if isinstance(sdata, dict) and isinstance(sdata.get("slips"), list):
+            for s in sdata["slips"]:
+                if (isinstance(s, dict) and s.get("name")
+                        and s.get("category")):
+                    disp_to_cat[s["name"]] = s["category"]
         code_by_cat = {}
         for c in codes_list:
             if isinstance(c, dict) and c.get("category") is not None:
+                # D-21: a codes.json slips[] entry's "category" is
+                # the internal name from this change on; pre-D-21
+                # entries carry the display name there, which
+                # slip_canonical still resolves.
                 code_by_cat.setdefault(slip_canonical(c.get("category")), c)
         codes_dict = codes.get("codes", {}) if isinstance(codes, dict) else {}
         if isinstance(codes_dict, dict):
             for disp, code in codes_dict.items():
-                canon = slip_canonical(disp)
+                canon = disp_to_cat.get(disp) or slip_canonical(disp)
                 if canon in SLIP_NORMALIZED_TO_DISPLAY and code:
                     code_by_cat.setdefault(canon, {"category": canon, "code": code})
+        # D-21: one code, one product — a code naming two different
+        # products in codes.json is a FAIL, not a silent overwrite
+        # (the 5 Dec YZ36X0 shape: one code, two products).
+        code_to_cats = {}
+        for cat, c in code_by_cat.items():
+            code = c.get("code") if isinstance(c, dict) else None
+            if code:
+                code_to_cats.setdefault(code, set()).add(cat)
+        for code, cats in sorted(code_to_cats.items()):
+            if len(cats) > 1:
+                problems.append(
+                    f"code {code} serves two products in codes.json: "
+                    f"{sorted(cats)}")
         booking_names = set(booking.get("slips", {}).keys())
         booking_names_canon = {slip_canonical(n) for n in booking_names}
         for c in codes_list:

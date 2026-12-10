@@ -94,8 +94,17 @@ def fake_selection(x, _cache=None):
     }, None
 
 
+_FAKE_CODE_SEQ = [0]
+
+
 def fake_create_code(selections):
-    return {"code": "FAKE01", "loadUrl": "https://example.invalid/FAKE01",
+    # D-21: the real E3 mints a distinct code per slip — the mock
+    # must too, or the one-code-one-product rule (correctly) refuses
+    # the booking. One shared "FAKE01" for every slip is the 5 Dec
+    # YZ36X0 shape (one code, two products).
+    _FAKE_CODE_SEQ[0] += 1
+    code = "FAKE%02d" % _FAKE_CODE_SEQ[0]
+    return {"code": code, "loadUrl": "https://example.invalid/" + code,
             "ticket_legs": len(selections)}, {"bizCode": 10000}
 
 
