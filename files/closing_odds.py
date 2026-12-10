@@ -151,6 +151,7 @@ from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle_clv as oclv
+import closing_sweep_summary as sweep_summary
 
 EVENT_URL = "https://www.sportybet.com/api/ng/factsCenter/event?eventId={eid}&productId=3"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
@@ -459,6 +460,49 @@ def due_verdicts(verdicts, now, window_min=DEFAULT_WINDOW_MIN):
         if 0.0 < mins <= window_min:
             due.append((v, ko, mins))
     return due
+
+
+def due_fixtures(fixtures, now, window_min, window_max):
+    """Fixtures whose kickoff is in (now + window_min, now + window_max].
+
+    D-14: the sweep is due on every scored candidate, not only on
+    fixtures with a shipped pick -- so the due universe is the
+    fixture list (events.json + early_events.json), with the verdicts
+    only annotating the capture (odds_taken). A fixture without a
+    parseable kickoff is never due (it cannot be placed on the
+    timeline); a fixture without an eventId is skipped and reported.
+    Returns [(fixture, kickoff, minutes_to_kickoff)].
+    """
+    due = []
+    for fx in fixtures or []:
+        if not isinstance(fx, dict):
+            continue
+        if not fx.get("eventId"):
+            print(f"due_fixtures: skipping fixture with no eventId: "
+                  f"{str(fx)[:120]!r}", file=sys.stderr)
+            continue
+        ko = oclv.parse_utc(fx.get("kickoff_wat"))
+        if ko is None:
+            ko = oclv.parse_utc(fx.get("kickoff_utc"))
+        if ko is None:
+            continue
+        mins = (ko - now).total_seconds() / 60.0
+        if window_min < mins <= window_max:
+            due.append((fx, ko, mins))
+    return due
+
+
+def _load_json_list(path):
+    """Events/verdicts file -> list. A missing or corrupt file
+    degrades to [] (a missing board is normal before it exists)."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if isinstance(doc, dict):
+        return doc.get("events") or doc.get("verdicts") or doc.get("fixtures") or []
+    return doc if isinstance(doc, list) else []
 
 
 # Market-name -> canonical family, for verdicts that do not carry
@@ -821,8 +865,20 @@ def resolve_market_id(market_id, market_name, spec, picks):
 
 
 def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
-                deadline=None, on_event_rows=None, breaker=None):
+                deadline=None, on_event_rows=None, breaker=None,
+                fixtures=None, attempted_out=None):
     """Capture closing rows for due verdicts. Returns list of row dicts.
+
+    fixtures (D-14): when given, the due universe is the fixture
+    list, not the verdicts -- every scored candidate gets a capture
+    attempt, not only fixtures with a shipped pick. The verdicts then
+    only annotate the rows (odds_taken for the due pick's shape); a
+    fixture with no verdict is captured with odds_taken None on every
+    row. When fixtures is None, the old verdicts-only behaviour
+    applies. attempted_out, when given, is filled with the eventIds
+    the tick actually attempted to fetch (a deadline break before the
+    fetch leaves the event out -- due but unattempted, which the tick
+    record counts as missed).
 
     fetch defaults to None, resolved to fetch_event at call time (not
     bound at def time): mock.patch.object(closing_odds, "fetch_event")
@@ -870,8 +926,22 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
     """
     rows = []
     by_event = {}
-    for v, ko, mins in due_verdicts(verdicts, now, window_min):
-        by_event.setdefault(v.get("eventId"), []).append((v, ko, mins))
+    if fixtures is not None:
+        # D-14: due on every fixture in the window; the verdicts only
+        # annotate (odds_taken). A fixture with no verdict at all
+        # carries an empty verdict dict -- its rows still capture the
+        # full book, with odds_taken None throughout.
+        verdict_by_event = {}
+        for v in verdicts or []:
+            if isinstance(v, dict) and v.get("eventId"):
+                verdict_by_event.setdefault(v["eventId"], []).append(v)
+        for fx, ko, mins in due_fixtures(fixtures, now, 0.0, window_min):
+            eid = fx.get("eventId")
+            vs = verdict_by_event.get(eid) or [{}]
+            by_event.setdefault(eid, []).extend((v, ko, mins) for v in vs)
+    else:
+        for v, ko, mins in due_verdicts(verdicts, now, window_min):
+            by_event.setdefault(v.get("eventId"), []).append((v, ko, mins))
     if fetch is None:
         fetch = fetch_event
     breaker_passed = breaker is not None
@@ -911,6 +981,8 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
     for event_id, picks in ordered:
         if deadline is not None and time.monotonic() >= deadline:
             break
+        if attempted_out is not None:
+            attempted_out.append(event_id)
         payload = effective_fetch(event_id)
         if payload is None:
             continue  # retried next tick
@@ -1097,6 +1169,15 @@ def main(argv=None):
         if isinstance(extra_verdicts, dict):
             extra_verdicts = extra_verdicts.get("verdicts") or []
         verdicts.extend(extra_verdicts)
+    # D-14: the due universe is the fixture list. The next day's
+    # early files are loaded too -- a 00:00-00:35 kickoff's capture
+    # windows fall before midnight, when this tick still reads
+    # today's folder.
+    nd_fixtures, nd_verdicts = sweep_summary.load_next_day_early(args.run_dir)
+    fixtures = _load_json_list(os.path.join(args.run_dir, "events.json"))
+    fixtures += _load_json_list(os.path.join(args.run_dir, "early_events.json"))
+    fixtures += nd_fixtures
+    verdicts += nd_verdicts
     now = (datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now
            else datetime.now(timezone.utc))
     if now.tzinfo is None:
@@ -1213,13 +1294,18 @@ def main(argv=None):
         print("closing capture: tick lock held, skipping")
         return 0
     try:
+        attempted = []
         if args.dry_run:
             rows = capture_due(verdicts, now, window_min=args.window_min,
-                               deadline=deadline, breaker=breaker)
+                               deadline=deadline, breaker=breaker,
+                               fixtures=fixtures if fixtures else None,
+                               attempted_out=attempted)
             display_rows = [r for r in rows if _row_key(r) not in seen]
         else:
             rows = capture_due(verdicts, now, window_min=args.window_min,
                                deadline=deadline, breaker=breaker,
+                               fixtures=fixtures if fixtures else None,
+                               attempted_out=attempted,
                                on_event_rows=_append_event_rows)
             # Safety net: the callback above is what makes the write
             # incremental (kill-safe), but the returned rows are still
@@ -1276,6 +1362,29 @@ def main(argv=None):
     for r in display_rows:
         print(f"  {r['eventId']} {r['market_family']} {r['outcome']} close {r['odds_closing']} "
               f"taken {r['odds_taken']} usable={r['usable']} ({r['usable_why']})")
+    if not args.dry_run:
+        # D-14: every tick records its coverage, and once the day's
+        # kickoffs have all passed the per-run summary is finalized
+        # with an explicit missing count (zero is a real number, not
+        # an absence of reporting).
+        if fixtures:
+            due_ids = [fx.get("eventId") for fx, _ko, _mins
+                       in due_fixtures(fixtures, now, 0.0, args.window_min)]
+        else:
+            due_ids = [v.get("eventId") for v, _ko, _mins
+                       in due_verdicts(verdicts, now, args.window_min)]
+        captured_ids = {r["eventId"] for r in rows}
+        sweep_summary.append_tick_record(args.run_dir, {
+            "driver": "t20",
+            "window_min": args.window_min,
+            "due_events": len(due_ids),
+            "attempted_events": len(attempted),
+            "captured_events": len(captured_ids),
+            "missed_event_ids": sorted(set(due_ids) - captured_ids),
+            "breaker_skipped": breaker.skipped,
+            "deadline_hit": time.monotonic() >= deadline,
+        })
+        sweep_summary.maybe_finalize(args.run_dir, now=now)
     if args.dry_run or not display_rows:
         return 0
     print(f"-> appended to {out_path}")

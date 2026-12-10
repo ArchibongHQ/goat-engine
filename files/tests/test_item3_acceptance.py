@@ -39,6 +39,10 @@ REGISTER = os.path.join(ITEM3, "findings_register.md")
 # check below derives the expected heading count from the ids themselves
 # instead of hardcoding it, so the next filed finding cannot stale it.
 KNOWN_UNASSIGNED_IDS = {"F-081", "F-082", "F-083", "F-084"}
+# D-14 (10 Dec 2026): no extension needed — F-271–F-278 were claimed by
+# parallel decisions branches at filing time, but all eight merged before
+# this branch rebased onto origin/main, so F-279 files contiguously
+# after F-278.
 
 
 def sha256(path):
