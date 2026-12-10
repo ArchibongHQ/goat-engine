@@ -445,10 +445,10 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             # settlement; sampling a settled fixture's /v4/odds board
             # can never yield a close (finished fixtures carry no live
             # board) and costs 2 quota calls per pick (discovery +
-            # board) with no value. Before F-286 those calls were also
+            # board) with no value. Before F-287 those calls were also
             # unrecorded (live sampling passed no counter) — that is
             # what exhausted the December 2026 quota. The transports
-            # now count every call (F-286), but the pre-kickoff-only
+            # now count every call (F-287), but the pre-kickoff-only
             # rule still stands: a pick whose kickoff has passed (or
             # is unparseable) is never live-sampled.
             ko = oclv_mod.parse_utc(v.get("kickoff_wat"))

@@ -49,7 +49,7 @@ LIVE PATH (sampling only):
 QUOTA MATH (December 2026, reconciled 1 Dec ~22:30 WAT): 13 of 250
 used (8 Pinnacle-verification calls + 4 E2 calls + 1 OD20 call), 237
 left. Every OddsPapi call is guarded and counted by the transports
-themselves (fetch_via_helper / open_stream_via_helper, F-286): the
+themselves (fetch_via_helper / open_stream_via_helper, F-287): the
 quota check runs BEFORE the helper is invoked and the call is recorded
 on the CallCounter exactly once AFTER it is made. A caller that passes
 no counter gets no call at all — the transport refuses loudly — so the
@@ -222,7 +222,7 @@ def fetch_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
     body, so no caller may ever reach the helper with it, in any
     spelling (call_counter._is_account_endpoint semantics).
 
-    F-286 (10 Dec 2026): this function and open_stream_via_helper are
+    F-287 (10 Dec 2026): this function and open_stream_via_helper are
     the ONLY code that invokes the helper CLI, and they are the ONE
     counting boundary for OddsPapi calls. Every call is guarded by
     the counter's quota check BEFORE it is made and recorded on the
@@ -248,7 +248,7 @@ def fetch_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
     if counter is None:
         print("sharp_closing: fetch_via_helper: refusing %s — no "
               "CallCounter supplied; every OddsPapi call must be "
-              "counted (F-286)" % endpoint, file=sys.stderr)
+              "counted (F-287)" % endpoint, file=sys.stderr)
         return None
     if not os.path.exists(helper):
         # The helper script itself is missing: python would exit 2
@@ -310,7 +310,7 @@ def open_stream_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
     H2 (security review 2 Dec 2026): /v4/account is refused here too,
     before the helper is invoked (see fetch_via_helper).
 
-    F-286 (10 Dec 2026): same counting boundary as fetch_via_helper —
+    F-287 (10 Dec 2026): same counting boundary as fetch_via_helper —
     the call is guarded by the counter's quota check before it is made
     and recorded exactly once after the helper exits (status ok /
     failed / timeout from the helper's outcome; a downstream parse
@@ -329,7 +329,7 @@ def open_stream_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
     if counter is None:
         print("sharp_closing: open_stream_via_helper: refusing %s — no "
               "CallCounter supplied; every OddsPapi call must be "
-              "counted (F-286)" % endpoint, file=sys.stderr)
+              "counted (F-287)" % endpoint, file=sys.stderr)
         return None
     if not os.path.exists(helper):
         # See fetch_via_helper: a missing helper script never makes
@@ -1119,7 +1119,7 @@ def fetch_sharp_history(config, fixture_id, kickoff_utc, open_stream=None,
     reason to fail the morning). `market_id` defaults to "101" (1X2);
     other Pinnacle market ids are F5b's to verify before use.
 
-    F-286: `counter` is the CallCounter the transport counts the call
+    F-287: `counter` is the CallCounter the transport counts the call
     on. Without one the transport refuses the call and this returns
     None — a history pull can no longer happen uncounted (the old
     fetch_sharp_history had no counter parameter at all). An injected
@@ -1163,7 +1163,7 @@ def fetch_sharp_history_detailed(config, fixture_id, kickoff_utc,
             return None, "transport"
     elif open_stream is open_stream_via_helper:
         # The caller passed the real transport: route through it with
-        # the counter (F-286 — the transport counts, the caller must
+        # the counter (F-287 — the transport counts, the caller must
         # not). A wrapper around the real transport is NOT identical
         # to it and is treated as a double below: it must pass the
         # counter through itself, or the transport refuses the call.
@@ -1299,7 +1299,7 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
     CallCounter the transports count on: in helper mode the default
     fetch and the default stream are the counting transports, so a
     live-sampling call without a counter is refused by the transport
-    and this returns None (F-286 — the December 2026 exhaustion was
+    and this returns None (F-287 — the December 2026 exhaustion was
     live sampling with no counter at all). An injected fetch /
     open_stream double is the transport in tests and is called as-is
     (no real call, nothing to count).

@@ -108,7 +108,7 @@ def _fake_helper_script(docs):
     """Source for a fake oddspapi.py serving docs per endpoint.
 
     docs: {"/v4/fixtures": doc, "/v4/odds": doc, ...}. The helper exits
-    1 when FAKE_HELPER_FAIL=1 (a failed call still counts). F-286: the
+    1 when FAKE_HELPER_FAIL=1 (a failed call still counts). F-287: the
     counting boundary is the real transport, so tests that assert a
     call is recorded must drive the real transport at a fake helper —
     a stub fetch double is not a call and is not counted."""
@@ -133,7 +133,7 @@ class _FakeHelper:
     Patches the BRANCH sharp_closing transports (resolved via
     _branch_modules — this file's module-level `real` is the LIVE
     module) to delegate to the real transports with helper=<fake>.
-    The real transports guard and count (F-286); the fake serves
+    The real transports guard and count (F-287); the fake serves
     canned docs. Restores both functions on close (via addCleanup)."""
 
     def __init__(self, test, docs, fail=False):
@@ -439,7 +439,7 @@ class TestCaptureFixtureIds(unittest.TestCase):
     def test_capture_offline(self):
         doc = _load("fixtures_window_trimmed.json")
         with tempfile.TemporaryDirectory() as td:
-            # F-286: the discovery call is counted by the real
+            # F-287: the discovery call is counted by the real
             # transport, so the test drives it at a fake helper — a
             # stub fetch double is not a call and is not counted.
             # Branch modules: this file's module-level `capture` is
@@ -482,7 +482,7 @@ class TestCaptureFixtureIds(unittest.TestCase):
 
     def test_capture_discovery_failure_still_recorded(self):
         # A failed discovery still consumed the attempt: it is recorded
-        # with status "failed", never silently dropped. F-286: the
+        # with status "failed", never silently dropped. F-287: the
         # failure is a real transport failure (fake helper exits 1),
         # not a stub returning None.
         with tempfile.TemporaryDirectory() as td:
@@ -666,7 +666,7 @@ class TestMergedBehaviour(unittest.TestCase):
     def test_fetch_sharp_close_gate_uses_market_name(self):
         # M4: a real 1X2 pick (market "1X2", NO market_family) passes
         # the gate, and the discovery call is recorded on the counter.
-        # F-286: the discovery + live calls are counted by the real
+        # F-287: the discovery + live calls are counted by the real
         # transport, so the test drives it at a fake helper in
         # helper mode — a stub fetch double is not a call and is not
         # counted. Branch modules: this file's module-level `real` is
@@ -721,7 +721,7 @@ class TestMergedBehaviour(unittest.TestCase):
     def test_history_pull_uses_capture_map_and_records(self):
         # M2: with a capture map present, no discovery fetch runs, the
         # captured fixtureId is used, and the history call is recorded.
-        # F-286: the history call is counted by the real transport, so
+        # F-287: the history call is counted by the real transport, so
         # the test drives it at a fake helper — a stub stream double is
         # not a call and is not counted. Branch modules: this file's
         # module-level `pull` is the LIVE copy (see _branch_modules).

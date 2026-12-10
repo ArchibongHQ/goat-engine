@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the OddsPapi counting boundary (F-286).
+"""Tests for the OddsPapi counting boundary (F-287).
 
 December 2026 the quota (250/month) was exhausted without warning:
 ~232 unbudgeted, unrecorded quota calls from live-sampling settled

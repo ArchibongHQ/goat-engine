@@ -12,7 +12,7 @@ reads instead of re-discovering and re-matching by team name.
 Discovery is ONE quota call per run (a 3-day /v4/fixtures window via the
 vaulted helper; the key is never a value here). The call goes through
 sharp_closing.fetch_via_helper — the one counting boundary for
-OddsPapi calls (F-286) — which guards it against the monthly quota
+OddsPapi calls (F-287) — which guards it against the monthly quota
 and records it on the CallCounter exactly once; without a counter the
 transport refuses the call and discovery fails loudly instead of
 burning quota uncounted. The per-run call log is written beside the
@@ -84,7 +84,7 @@ def capture(fixtures, date_iso, fetch=None, counter=None):
 
     fetch: callable(date_iso) -> fixtures doc (default: the vaulted
     helper via sharp_closing.fetch_via_helper — the one counting
-    boundary, F-286 — with the counter threaded through, so the
+    boundary, F-287 — with the counter threaded through, so the
     discovery call is guarded and recorded exactly once; without a
     counter the transport refuses and discovery fails). counter:
     CallCounter or None. Returns (mapping, stats)."""

@@ -34,7 +34,7 @@ Steps:
      REFUSED once the monthly quota is used up, OddsPapi FAQ) and
      counted on it exactly once — the guard and the record both live
      in the transport (sharp_closing.fetch_via_helper /
-     open_stream_via_helper, F-286); the pull keeps one pre-call guard
+     open_stream_via_helper, F-287); the pull keeps one pre-call guard
      per matched fixture so a refusal still aborts the pull with the
      named "refused" stats instead of failing fixture by fixture. The
      fallback discovery call is counted the same way (kind "discovery",
@@ -150,7 +150,7 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
     made. `counter` is the CallCounter the transports count on: the
     discovery call (when the real transport is used) and every history
     pull are guarded and recorded exactly once inside the transports
-    (F-286); without a counter the transports refuse and the pull
+    (F-287); without a counter the transports refuse and the pull
     degrades to no closes instead of burning quota uncounted. The pull
     keeps one pre-call guard per matched fixture so a quota refusal
     still aborts the pull with the named "refused" stats (see main)
@@ -181,7 +181,7 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
     # to fetch_via_helper, so it skips the gate -- production wrappers
     # must go through fetch_via_helper by identity, or the gate must be
     # re-checked. No production caller wraps the transports today.
-    # F-286: the same identity check routes the counter into the real
+    # F-287: the same identity check routes the counter into the real
     # transports (a wrapper that calls the real transport without a
     # counter gets a refusal, not a silent uncounted call — so a
     # wrapper MUST pass the counter through itself).
@@ -216,7 +216,7 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
         url = sharp.oddspapi_fixtures_url(from_d, to_d)
         if fetch is sharp.fetch_via_helper:
             # Real transport: the counter goes in, the transport
-            # guards and counts (F-286). Without one it refuses and
+            # guards and counts (F-287). Without one it refuses and
             # discovery fails below — no uncounted call.
             doc = sharp.fetch_via_helper(url, counter=counter)
         else:
@@ -252,7 +252,7 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
             counter.check_before_quota_call(
                 "oddspapi", "/v4/historical-odds", quota_cost=0)
         if open_stream is sharp.open_stream_via_helper:
-            # Real transport: route through it with the counter (F-286).
+            # Real transport: route through it with the counter (F-287).
             # The transport guards and counts the pull exactly once.
             stream_fn = (lambda url, _fx=fx, _fid=fid:
                          sharp.open_stream_via_helper(
