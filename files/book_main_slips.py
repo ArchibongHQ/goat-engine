@@ -148,7 +148,21 @@ MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
 # via the regen e2e probe (slips rebuilt + verify promoted, hashed at
 # the book step): 19,443 bytes. Do not re-pin to 3e851fd9 — that pin
 # is main's value without the F6 change.
-SLIPS_JSON_MD5 = "5b1886260fc022a54bec0c25bec295a4"
+# Re-pin (10 Dec 2026, WITHHELD-fix branch): the D-26 staging fix in
+# tests/test_regen_e2e.py (stage xg_provenance.py — model_core imports
+# it since D-26, so the staged Tier-1 chain died on ModuleNotFoundError
+# and the report rebuild built three_odds empty) restores the 5-slip
+# rebuild. The new slips.json (18,371 bytes, md5 6798d11d) is the 9 Dec
+# output minus the approved main changes since: D-17 moves the 2
+# non-senior SWAP legs (sr:match:73842754, sr:match:76512772) from
+# '100 odds'/'1000 odds'/'Match result 10' into the new NONSENIOR
+# slip; D-21 renames the shortfalls to their achieved odds ('100 odds'
+# -> '1.95 odds', '1000 odds' -> '5.03 odds'); D-23 reorders by story
+# conviction. Verified leg-for-leg against the 9 Dec pin (live run
+# ne15-e2e-ecp4u21w): '3 odds' identical 5 legs, 'Halves 10' identical
+# 1 leg, the other 7 legs identical sets. Do not re-pin to 5b188626 —
+# that pin is the pre-D-17/pre-D-21/pre-D-23 output.
+SLIPS_JSON_MD5 = "6798d11d249ffbd94975784577a5c272"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.

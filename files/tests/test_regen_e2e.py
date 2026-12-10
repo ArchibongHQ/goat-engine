@@ -76,21 +76,28 @@ class TestRegenEndToEnd(unittest.TestCase):
         # staged with it or _TIER1_RATINGS is None and three_odds
         # builds empty (the slip is then absent from slips.json).
         # tier1_ratings itself imports goat_scoring, goat_pricing and
-        # model_core (all stdlib-only) — they must be staged too, or
-        # the staged tier1_ratings dies on ImportError and Tier 1 is
-        # silently unavailable: the report rebuild then builds
-        # three_odds empty while the booker (which puts the files dir
-        # on sys.path) rebuilds it with 5 legs and refuses to book
+        # model_core — they must be staged too, or the staged
+        # tier1_ratings dies on ImportError and Tier 1 is silently
+        # unavailable: the report rebuild then builds three_odds
+        # empty while the booker (which puts the files dir on
+        # sys.path) rebuilds it with 5 legs and refuses to book
         # (F-269, 9 Dec 2026 — the staged layout must be
         # self-contained, never depend on the launching shell's
-        # PYTHONPATH).
+        # PYTHONPATH). D-26 (10 Dec 2026): model_core now imports
+        # xg_provenance (E9 provenance weighting) at module level,
+        # so xg_provenance.py must be staged too — it is stdlib-only
+        # (imports os only), so it closes the chain with no further
+        # links. Without it the same F-269 failure returns:
+        # tier1_ratings dies on ModuleNotFoundError, Tier 1 builds
+        # empty, the report rebuild yields 3 slips and the book step
+        # refuses the md5 mismatch.
         for name in ("build_report.py", "slips_config.json",
                      "slip_builder.py", "goal_verifier_story.py",
                      "goat_verifier_rederive.py",
                      "goat_verifier_market_model.py",
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
-                     "model_core.py",
+                     "model_core.py", "xg_provenance.py",
                      "league_base_rates.json"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
@@ -256,13 +263,28 @@ class TestRegenEndToEnd(unittest.TestCase):
         # pivot-fed categories build. thousand_odds is 9 legs (was
         # 23); 'Match result 10' builds short: 2 legs (was 4).
         # '3 odds' still builds with 5 legs.
+        # Re-pin (10 Dec 2026, WITHHELD fix — live run
+        # ne15-e2e-ecp4u21w): same 5 slips, D-17/D-21/D-23 applied.
+        # D-26 broke the staged Tier-1 chain (model_core imports
+        # xg_provenance since D-26; it was not staged, so the report
+        # rebuild built three_odds empty and the book step refused
+        # the md5 mismatch — the F-269 failure mode again). With
+        # xg_provenance.py staged, the rebuild is 5 slips again:
+        # '3 odds' 5 legs (identical fixtures to the 9 Dec pin),
+        # '1.95 odds' 2 (hundred_odds renamed, D-21 — the 2 dropped
+        # legs are the non-senior SWAP legs, now in NONSENIOR),
+        # '5.03 odds' 7 (thousand_odds renamed, D-21 — same 2 legs
+        # moved), 'Halves 10' 1 (identical leg), 'NONSENIOR' 2
+        # (D-17 — the 2 legs 'Match result 10' held on 9 Dec).
+        # 'Match result 10' is empty on this board because its only
+        # legs were those 2 non-senior ones.
         with open(os.path.join(run_dir, "slips.json"),
                   encoding="utf-8") as fh:
             slips = json.load(fh)["slips"]
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["100 odds", "1000 odds", "3 odds",
-                    "Halves 10", "Match result 10"]))
+            sorted(["1.95 odds", "5.03 odds", "3 odds",
+                    "Halves 10", "NONSENIOR"]))
         # The checklist step ran and recorded the verifier outcome
         # (even though it then failed the run on pre-existing FAILs).
         with open(os.path.join(run_dir, "checklist.json"),
