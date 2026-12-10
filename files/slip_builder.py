@@ -1523,7 +1523,7 @@ def eligibility(v, cfg):
         # Phase 4 adopted slip list (Peter, 10 Dec 2026): a leg the
         # verifier flagged ships labelled on the board, but it is
         # NEVER slip-eligible — the flag is the evidence check, and
-        # the new list changes ordering, not eligibility. F-287: no
+        # the new list changes ordering, not eligibility. F-289: no
         # slip path excluded flagged legs before this gate (the label
         # was display-only); flag OFF keeps the old behaviour, so a
         # flagged leg stays eligible there.
