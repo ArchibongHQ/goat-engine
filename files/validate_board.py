@@ -352,7 +352,9 @@ def _r22_weights():
     False — the caller reports that loudly instead of failing
     silently on a stale weight set."""
     if goat_scoring is not None:
-        return goat_scoring.combined_weights(), True
+        _w = getattr(goat_scoring, "combined_weights", None)
+        if _w is not None:
+            return _w(), True
     return (0.40, 0.20, 0.15, 0.15, 0.10), False
 
 

@@ -1023,7 +1023,14 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             # Phase 7 (10 Dec 2026): the weights come from the single
             # home (goat_scoring.combined_weights) — LowVar 0.15 with
             # the flag OFF, 0.00 with it ON. Never a local copy.
-            w_e, w_c, w_d, w_l, w_n = goat_scoring.combined_weights()
+            # Defensive getattr: a pre-Phase-7 goat_scoring resolved
+            # from another layout has no combined_weights — fall
+            # back to the pre-Phase-7 weights (its own truth).
+            _w = getattr(goat_scoring, "combined_weights", None)
+            if _w is not None:
+                w_e, w_c, w_d, w_l, w_n = _w()
+            else:
+                w_e, w_c, w_d, w_l, w_n = 0.40, 0.20, 0.15, 0.15, 0.10
             verdict["combined_score"] = round(
                 w_e * bd.get("edge", 0) + w_c * bd.get("confidence", 0)
                 + w_d * bd.get("data", 0) + w_l * bd.get("lowvar", 0)

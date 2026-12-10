@@ -387,10 +387,12 @@ class FeelingLuckyTests(unittest.TestCase):
         # merge_main.py's correction pass must recompute from
         # combined_weights(), never a hardcoded weight tuple — a
         # hardcoded copy would "correct" a flag-ON board back to
-        # flag-OFF weights.
+        # flag-OFF weights. The access is a defensive getattr
+        # (the staged layout resolves goat_scoring from the live
+        # dir, whose pre-Phase-7 module has no combined_weights).
         with open(os.path.join(PARENT, "merge_main.py")) as f:
             text = f.read()
-        self.assertIn("combined_weights()", text)
+        self.assertIn("getattr(_gs, \"combined_weights\", None)", text)
         self.assertNotIn("0.40 * float(bd.get('edge'", text)
 
 

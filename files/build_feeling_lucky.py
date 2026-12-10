@@ -62,9 +62,13 @@ except ImportError:
 
 def _phase7_off():
     """True when the Phase 7 flag is OFF (or goat_scoring is
-    unavailable): the combined-score gate and tie-break apply
-    exactly as before."""
-    return not (_gs is not None and _gs.phase7_objective())
+    unavailable or pre-Phase-7): the combined-score gate and
+    tie-break apply exactly as before. Defensive getattr: this
+    module's goat_scoring resolves from the live dir in some
+    layouts, whose pre-Phase-7 module has no phase7_objective."""
+    fn = getattr(_gs, "phase7_objective", None) \
+        if _gs is not None else None
+    return not (fn and fn())
 
 EDGE_MIN = 8.0
 CONF_MIN = 70

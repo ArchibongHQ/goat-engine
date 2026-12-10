@@ -294,10 +294,19 @@ def main():
                 # LowVar 0.15 with the flag OFF, 0.00 with it ON.
                 # Never a local copy: a hardcoded copy here would
                 # "correct" a flag-ON board back to flag-OFF weights.
+                # Defensive getattr: in the staged worktree layout
+                # this module resolves goat_merge/goat_scoring from
+                # the LIVE dir (see the path loop above), whose
+                # pre-Phase-7 goat_scoring has no combined_weights —
+                # fall back to the pre-Phase-7 weights there (the
+                # live module's own truth). In the live layout
+                # post-sync both resolve to the new files.
                 _gs = globals().get("gs")
-                if _gs is not None:
-                    w_e, w_c, w_d, w_l, w_n = _gs.combined_weights()
-                else:  # goat_scoring unavailable: pre-Phase-7 weights.
+                _w = getattr(_gs, "combined_weights", None) \
+                    if _gs is not None else None
+                if _w is not None:
+                    w_e, w_c, w_d, w_l, w_n = _w()
+                else:  # goat_scoring unavailable or pre-Phase-7.
                     w_e, w_c, w_d, w_l, w_n = 0.40, 0.20, 0.15, 0.15, 0.10
                 recomputed = (w_e * float(bd.get('edge', 0)) + w_c * float(bd.get('confidence', 0))
                               + w_d * float(bd.get('data', 0)) + w_l * float(bd.get('lowvar', 0))

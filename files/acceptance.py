@@ -240,7 +240,11 @@ def rebaseline_c1_weights(path):
     """
     try:
         import goat_scoring as _gs
-        w_e, w_c, w_d, w_l, w_n = _gs.combined_weights()
+        _w = getattr(_gs, "combined_weights", None)
+        if _w is not None:
+            w_e, w_c, w_d, w_l, w_n = _w()
+        else:  # pre-Phase-7 goat_scoring: pre-Phase-7 weights.
+            w_e, w_c, w_d, w_l, w_n = 0.40, 0.20, 0.15, 0.15, 0.10
     except ImportError:
         w_e, w_c, w_d, w_l, w_n = 0.40, 0.20, 0.15, 0.15, 0.10
     with open(path, encoding="utf-8") as f:
