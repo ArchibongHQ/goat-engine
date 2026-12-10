@@ -138,6 +138,8 @@ def is_under(x):
     # X.5" / Yes) wins on the Under leg alone, so it is Under-direction
     # even though the outcome is just "Yes" and no family/outcome arm
     # below sees it. Any market whose name contains "Or Under" counts.
+    # D-51 (10 Dec 2026): disallowed until rule 17 is written down
+    # plainly — the plan's rule 17 now names these combos explicitly.
     if "Or Under" in m:
         return True
     # BTTS/GG direction is a family semantic, not an exact name: any
