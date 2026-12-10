@@ -26,8 +26,10 @@ class TestDrawRule(unittest.TestCase):
     def tearDown(self):
         dr.DRAW_RULE_ENABLED = self._saved
 
-    def test_flag_defaults_off(self):
-        self.assertFalse(dr.DRAW_RULE_ENABLED)
+    def test_flag_is_on(self):
+        # D-60 (10 Dec 2026): F9 activated together with the
+        # golden-master re-pin. Draw is eligible when the rule fires.
+        self.assertTrue(dr.DRAW_RULE_ENABLED)
 
     def test_rule_fires_on_an_even_likely_draw(self):
         # |0.38 - 0.35| = 0.03 <= 0.10 and pd 0.27 >= 0.25.

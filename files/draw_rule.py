@@ -30,11 +30,11 @@ DRAW_RULE_GAP = 0.10
 #: Minimum draw probability (fraction) for the rule to fire.
 #: Loop-tunable.
 DRAW_RULE_MIN_DRAW = 0.25
-#: Activation flag. False (default) = Draw stays out of set, exactly
-#: as today. Set True ONLY by a deliberate edit under Phase B/C
-#: review + Peter's approval of the fitted rule — never by the Loop,
-#: never by environment.
-DRAW_RULE_ENABLED = False
+#: Activation flag. True = Draw is eligible when the rule fires (see
+#: draw_rule_fires). Set True by D-60 (10 Dec 2026): Peter delegated
+#: the activation decision — activate F9 and re-pin the golden master
+#: together. Never by the Loop, never by environment.
+DRAW_RULE_ENABLED = True
 
 
 def draw_rule_fires(ph, pd, pa, gap=DRAW_RULE_GAP,
