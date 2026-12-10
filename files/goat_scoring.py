@@ -134,6 +134,7 @@ def phase1_new_families_enabled():
     return os.environ.get("GOAT_PHASE1_NEW_FAMILIES", "").strip().lower() in ("1", "true", "yes")
 
 
+
 # D-27 (10 Dec 2026) flag. False (default) = the old engine ships: no
 # D-27 candidate is ever built, so the board is byte-identical to today.
 # Set True ONLY via the GOAT_D27_NEW_MARKETS env var (1/true/yes),
@@ -147,6 +148,21 @@ def d27_new_markets_enabled():
     """True when the D-27 new-market candidates may be built."""
     return os.environ.get("GOAT_D27_NEW_MARKETS", "").strip().lower() in ("1", "true", "yes")
 
+# Phase 2 (story-first rebuild, 10 Dec 2026) flag. False (default) =
+# today's behaviour exactly: the story's market wins only within the
+# 5-point near-tie bar, corner picks take a further -4 on confidence,
+# and a corners pick vs a non-corners story market abstains instead
+# of disagreeing. Set True ONLY via the GOAT_PHASE2_STORY_FIRST env
+# var (1/true/yes), flipped after this phase's proof bar passes and
+# Peter approves the flip. Flag ON: the cap is gone (the story pick
+# wins outright), the corner -4 is not applied, and the corners
+# abstention is gone (a corners pick vs a non-corners story market
+# is a genuine disagreement). Same flag name and default in every
+# Phase 2 piece.
+def phase2_story_first():
+    """True when the Phase 2 story-first rules are live."""
+    return os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in ("1", "true", "yes")
+
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see
 # value_gate_passes() for the deliberate exception.
@@ -159,6 +175,11 @@ EDGE_CLIP = 20.0            # Edge component half-range: calibrated edge
                             # in [-20, +20] maps linearly to [0, 100]
                             # (FIX 5 Dec 2026 D-c/C1, signed — was [0, 20] x5)
 CORNER_DISCOUNT = 4.0       # corner picks: a further -4 on confidence
+# (Phase 2, 10 Dec 2026: NOT applied while GOAT_PHASE2_STORY_FIRST
+# is ON — corners compete on the same terms as every other family.
+# The constant stays defined: goat_verifier_swap.py reads it
+# (gs.CORNER_DISCOUNT) in its own re-derivation, and deleting it
+# would break that import. The verifier itself is Phase 5.)
 THIN_DISCOUNT = 5.0         # NE28 (F4): data-thin fixtures take a further
                             # -5 on confidence, applied ONLY via
                             # confidence_from_raw(thin=True) — never inline.
@@ -890,6 +911,10 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
                         extra_discount_pts=0.0, thin=False):
     """Band-discounted confidence (points) from a raw probability:
     raw - band_gap(implied) - (4 if corner) - (5 if thin) - extras.
+    Phase 2 (10 Dec 2026): while GOAT_PHASE2_STORY_FIRST is ON the
+    corner -4 is NOT subtracted — corners compete on the same terms
+    as every other family; only the penalties are removed, no bonus
+    is given. Flag OFF = the -4 applies exactly as before.
     This is the ONE place the band gap, the corner -4 and the thin-data
     -5 are subtracted. NE28 (F4, 2 Dec 2026): the thin-data -5 discount
     used to be applied in some batch drivers and not others (the Dec 2
@@ -901,7 +926,7 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
     the one deliberate exception, passing the calibrated edge derived
     from this confidence (see value_gate_passes())."""
     conf = (float(raw_pct) - band_gap(implied_pct)
-            - (CORNER_DISCOUNT if corner else 0.0)
+            - (CORNER_DISCOUNT if corner and not phase2_story_first() else 0.0)
             - (THIN_DISCOUNT if thin else 0.0)
             - float(extra_discount_pts))
     # F-247 (9 Dec 2026): clip to [0, 100] — a confidence IS a
@@ -1052,15 +1077,25 @@ def combined_score(calibrated_edge_pts, confidence_pct, data, lowvar,
 # be pick-eligible (raw_prob >= 50%, non-Under) to win; a story
 # market outside the eligible pool cannot win and is recorded as a
 # surviving disagreement.
+# PHASE 2 (10 Dec 2026, GOAT_PHASE2_STORY_FIRST=ON): the 5-point bar
+# is GONE — the story's market wins outright, however far behind the
+# max-EDGE candidate it sits. The story is the pick, not a suggestion.
+# Flag OFF = the bar above applies exactly as before. This is cap
+# site 2 of 3 (the others are story_selector.py and goat_merge.py).
 # STORY_DISAGREES (reconciled with D-d flag-only, unchanged): fires
 # when the FINAL pick differs from the story market AFTER the engine
 # has consumed the story input. It blocks booking until a re-pick is
 # recorded (handled downstream, not here). EXCEPTION (fix round 3,
-# F3/C9): a corners pick vs a non-corners story market is an
-# ABSTENTION, not a disagreement — the story has no view on corners,
-# so story_disagrees stays False and story_abstains is True (see
-# _story_abstains). A corners pick vs a corners story market is a
-# genuine disagreement and still fires.
+# F3/C9, flag OFF only): a corners pick vs a non-corners story market
+# is an ABSTENTION, not a disagreement — the story has no view on
+# corners, so story_disagrees stays False and story_abstains is True
+# (see _story_abstains). PHASE 2 (flag ON): the abstention is gone —
+# the story can hold a corners view, so a corners pick vs a
+# non-corners story market is a genuine disagreement and still fires.
+# A corners pick vs a corners story market is a genuine disagreement
+# under either flag. With NO story verdict at all, nothing disagrees
+# and nothing abstains: story_disagrees and story_abstains are both
+# False (fail-closed for a genuinely absent story).
 STORY_NEAR_TIE_PTS = 5.0
 PICK_RAW_PROB_FLOOR = 50.0
 
@@ -1159,8 +1194,17 @@ def _story_abstains(pick, story_verdict):
     verdict, or no pick, there is nothing to abstain on: False.
     Fail-closed: when the sibling cannot be loaded, no abstention
     is claimed and the disagreement stands (the D-d block is
-    unchanged)."""
+    unchanged).
+    PHASE 2 (10 Dec 2026): while GOAT_PHASE2_STORY_FIRST is ON this
+    corners-specific abstention is GONE — the story can hold a
+    corners view, so a corners pick vs a non-corners story market is
+    a genuine disagreement (this function returns False and the
+    disagreement stands). The no-verdict / no-pick guards above are
+    NOT gated: a genuinely absent story still abstains on nothing
+    and disagrees with nothing."""
     if not pick or not story_verdict:
+        return False
+    if phase2_story_first():
         return False
     _gm = _goat_merge_sibling()
     if _gm is None:
@@ -1191,7 +1235,10 @@ def decide_pick(cands, story_verdict=None):
     consumption — False when the story abstains, see below),
     story_abstains (fix round 3, F3: True when the pick is corners
     and the story market is not corners — the story has no view on
-    corners, so there is no disagreement to record), fallback_used
+    corners, so there is no disagreement to record; Phase 2 flag ON:
+    always False — the corners abstention is gone and a corners pick
+    vs a non-corners story market is a genuine disagreement),
+    fallback_used
     (no candidate cleared the 50% floor, so the pick is the max-EDGE
     line over all candidates — rule 21), reason (one line, auditable).
     The combined score plays no part here: it is kept for reporting,
@@ -1216,7 +1263,15 @@ def decide_pick(cands, story_verdict=None):
             if _story_matches(c, story_verdict):
                 story_candidate = c
                 break
-        if story_candidate is not None and float(story_candidate["edge"]) >= float(pre["edge"]) - STORY_NEAR_TIE_PTS:
+        # Phase 2 (10 Dec 2026): while GOAT_PHASE2_STORY_FIRST is ON
+        # the near-tie bar is gone — the story's market wins outright,
+        # however far behind the max-EDGE candidate it sits. Flag OFF
+        # = the 5-point bar applies exactly as before. This is cap
+        # site 2 of 3 (story_selector.py, goat_merge.py are the
+        # others, owned by other Phase 2 pieces).
+        if story_candidate is not None and (
+                phase2_story_first()
+                or float(story_candidate["edge"]) >= float(pre["edge"]) - STORY_NEAR_TIE_PTS):
             pick = story_candidate
             story_applied = (pick is not pre)
     if story_verdict:
@@ -1224,6 +1279,8 @@ def decide_pick(cands, story_verdict=None):
         # FIX (fix round 3, F3): a corners pick vs a non-corners story
         # market is an abstention, not a disagreement — the story has
         # no view on corners, so story_disagrees must not fire.
+        # Phase 2 (flag ON): _story_abstains returns False, so the
+        # abstention is gone and the disagreement stands.
         story_abstains = _story_abstains(pick, story_verdict)
         if story_abstains:
             story_disagrees = False
@@ -1235,14 +1292,24 @@ def decide_pick(cands, story_verdict=None):
                   "pre-story max-EDGE pick stands"
                   % (story_verdict.get("market"), story_verdict.get("outcome")))
     elif story_applied:
-        reason = ("story market %s %s within %.1f pts of max-EDGE "
-                  "(edge %+.1f vs %+.1f); story breaks the near-tie"
-                  % (story_verdict.get("market"), story_verdict.get("outcome"),
-                     STORY_NEAR_TIE_PTS, float(pick["edge"]), float(pre["edge"])))
+        if phase2_story_first():
+            reason = ("story market %s %s wins outright (Phase 2: no "
+                      "near-tie bar; edge %+.1f vs max-EDGE %+.1f)"
+                      % (story_verdict.get("market"), story_verdict.get("outcome"),
+                         float(pick["edge"]), float(pre["edge"])))
+        else:
+            reason = ("story market %s %s within %.1f pts of max-EDGE "
+                      "(edge %+.1f vs %+.1f); story breaks the near-tie"
+                      % (story_verdict.get("market"), story_verdict.get("outcome"),
+                         STORY_NEAR_TIE_PTS, float(pick["edge"]), float(pre["edge"])))
     elif story_verdict:
-        reason = ("story market within %.1f pts not met or story market "
-                  "is the max-EDGE pick; max-EDGE pick stands"
-                  % STORY_NEAR_TIE_PTS)
+        if phase2_story_first():
+            reason = ("story market is the max-EDGE pick; max-EDGE pick "
+                      "stands")
+        else:
+            reason = ("story market within %.1f pts not met or story market "
+                      "is the max-EDGE pick; max-EDGE pick stands"
+                      % STORY_NEAR_TIE_PTS)
     elif fallback_used:
         reason = "no candidate cleared the 50% raw-probability floor; max-EDGE over all candidates (rule 21)"
     else:
@@ -1270,14 +1337,18 @@ def final_story_flags(pick, story_verdict, story_applied_before=False,
 
     ``story_disagrees`` is recomputed from the final pick alone:
     True exactly when the final pick's market is not the story's
-    market — EXCEPT the corners abstention (fix round 3, F3): when
-    the final pick is corners and the story market is not corners,
-    the story abstains, so story_disagrees is False and the third
-    return value, ``story_abstains``, is True. A corners pick vs a
-    corners story market is a genuine disagreement and still fires.
+    market — EXCEPT the corners abstention (fix round 3, F3, flag OFF
+    only): when the final pick is corners and the story market is not
+    corners, the story abstains, so story_disagrees is False and the
+    third return value, ``story_abstains``, is True. Phase 2 (flag
+    ON): the abstention is gone — a corners pick vs a non-corners
+    story market is a genuine disagreement. A corners pick vs a
+    corners story market is a genuine disagreement and still fires
+    under either flag.
     ``story_applied`` stays True only when the story actually
     drove the final pick: the final pick is the story market AND the
-    story won it via the near-tie rule in ``decide_pick`` AND no pivot
+    story won it in ``decide_pick`` (via the near-tie rule, or
+    outright under Phase 2) AND no pivot
     replaced that pick afterwards. A pivot that happens to land on the
     story market records applied=False (the pivot put it there, not
     the story) with disagrees=False (the final pick agrees with the

@@ -135,13 +135,24 @@ def main():
         problems.append(f'extra fixtures not in universe: {len(extra)} {extra[:10]}')
 
     # Story at merge time (Option A, Week 2 fix, 8 Dec 2026): the story
-    # selector runs AFTER the batches, so decide_pick never received
-    # story_verdicts.json at batch time. Apply the near-tie rule here,
-    # once, over each fixture's persisted candidates + story verdict —
-    # BEFORE the REQUIRED-field loop below, so the loop validates the
-    # final pick (combined recompute, Under check, specifier check,
-    # DNB p_win/p_draw presence). Early verdicts are appended after
-    # this point and are never touched (already booked overnight).
+    # selector runs at cron step 5b (Amendment A1), BEFORE the step-6
+    # batch analysis and BEFORE this merge — so story_verdicts.json
+    # already exists when the batches call decide_pick, and this
+    # application settles the FINAL pick: it runs here, once, over
+    # each fixture's persisted candidates + story verdict, BEFORE the
+    # REQUIRED-field loop below, so the loop validates the final pick
+    # (combined recompute, Under check, specifier check,
+    # DNB p_win/p_draw presence). (The "story runs AFTER the batches"
+    # note this replaces predates A1: on the 8 Dec board the story
+    # file did not exist at batch time. The live order since A1 is
+    # story -> batches -> merge.)
+    # Phase 2 (story-first, GOAT_PHASE2_STORY_FIRST, 10 Dec 2026):
+    # this step is the BINDING final pick — the story pick binds
+    # (see goat_merge.apply_story_at_merge: the 5-point cap is gone
+    # and the corners abstention is gone); a board pick that already
+    # IS the story pick is a no-op consistency check, never a
+    # double-apply. Early verdicts are appended after this point and
+    # are never touched (already booked overnight).
     # A missing story file or missing candidates files is a counted
     # fail-open no-op, never a merge failure. The events map is loaded
     # here for market-id lookup on a swap (the canonical load for
@@ -188,12 +199,21 @@ def main():
             corrections.append(('story', 'apply_story_at_merge failed (%s)' % e,
                                 'story not applied — picks stand'))
             print("WARNING: story application failed (%s) — picks stand" % e)
-        print("story: status=%s story_verdicts=%d swaps=%d agrees=%d too_far=%d "
+        print("story: status=%s story_first=%s story_verdicts=%d swaps=%d binds=%d "
+              "agrees=%d too_far=%d ineligible=%d "
               "not_a_candidate=%d g2_blocked=%d no_story=%d no_candidates=%d pre_mismatch=%d"
-              % (story_report['status'], len(story_by_eid),
+              % (story_report['status'],
+                 story_report.get('story_first',
+                                  os.environ.get(
+                                      "GOAT_PHASE2_STORY_FIRST", ""
+                                      ).strip().lower() in (
+                                          "1", "true", "yes")),
+                 len(story_by_eid),
                  story_report['counts'].get('swaps', 0),
+                 story_report['counts'].get('story_first_binds', 0),
                  story_report['counts'].get('story_agrees_with_board', 0),
                  story_report['counts'].get('story_too_far', 0),
+                 story_report['counts'].get('story_ineligible', 0),
                  story_report['counts'].get('story_not_a_candidate', 0),
                  story_report['counts'].get('g2_blocked', 0),
                  story_report['counts'].get('no_story_verdict', 0),
@@ -319,6 +339,44 @@ def main():
     else:
         problems.append('events.json missing — implied_prob cannot be '
                         'margin-removed (fix 2 unverifiable)')
+
+    # D-67 early-pass story gap (Phase 2, flag ON —
+    # GOAT_PHASE2_STORY_FIRST): an early-pass verdict whose event or
+    # story record is missing must never ship as a complete, unflagged
+    # SELECTION. The verdict still ships — withholding every early
+    # verdict would break the overnight board — but the gap is named
+    # here, on the verdict and in the merge report, so no gap ever
+    # passes as complete again. (The build-side half of this fix
+    # lives in build_early_analysis.py: attach-at-build-time plus a
+    # completeness check; this is the ship-side half, which catches
+    # verdicts built before the fix or by any other path.)
+    if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+            "1", "true", "yes"):
+        for _ev in verdicts:
+            if not _ev.get('early_pass_done'):
+                continue
+            _eid = _ev.get('eventId')
+            _gaps = []
+            if _eid not in events:
+                _gaps.append('missing event record')
+            if story_status != 'unavailable' and _eid not in story_by_eid:
+                _gaps.append('no story record')
+            if _gaps:
+                _ev['early_gap'] = '; '.join(_gaps)
+                # Also on the verdict's visible flags list, so the gap
+                # is named wherever flags are shown (board, audit) and
+                # not only in the merge report.
+                _fl = _ev.get('flags')
+                if not isinstance(_fl, list):
+                    _fl = []
+                    _ev['flags'] = _fl
+                for _g in _gaps:
+                    if _g not in _fl:
+                        _fl.append(_g)
+                corrections.append((_eid,
+                                    'early-pass verdict %s' % '; '.join(_gaps),
+                                    '%s v %s' % (_ev.get('home') or '',
+                                                 _ev.get('away') or '')))
     enrichment = {}
     en_path = os.path.join(RUN, 'enrichment_v2.json')
     if os.path.exists(en_path):

@@ -230,22 +230,46 @@ class TestCornerDiscountOnce(unittest.TestCase):
         # Bucaramanga v Cali, 2 Dec early pass (real verdict):
         # raw 70.6%, margin-removed implied 61.7%, corner pick.
         raw, imp = 70.6, 61.7
-        conf = gs.confidence_from_raw(raw, imp, corner=True)
-        # 70.6 - 9 (band 60-70) - 4 (corners) = 57.6 — the recorded
-        # confidence is 58 (rounded). A double -4 would give 53.6.
-        self.assertAlmostEqual(conf, 57.6, places=9)
-        ce = gs.calibrated_edge(conf, imp)
-        self.assertAlmostEqual(ce, -4.1, places=9)
-        # The -4 flows through the calibrated edge exactly once:
-        self.assertAlmostEqual(ce, gs.raw_edge(raw, imp) - 9 - 4, places=9)
-        # FIX 5 Dec 2026 (§2(a)): -4.1 calibrated edge scores 39.75.
-        self.assertAlmostEqual(gs.edge_component(ce), 39.75, places=2)
-        # Non-corner twin: same raw/imp, no -4 -> conf 61.6, edge -0.1.
-        conf_nc = gs.confidence_from_raw(raw, imp, corner=False)
-        self.assertAlmostEqual(conf_nc, 61.6, places=9)
-        self.assertAlmostEqual(
-            gs.calibrated_edge(conf_nc, imp),
-            gs.calibrated_edge(conf, imp) + 4.0, places=9)
+        # Phase 2 (10 Dec 2026): the -4 corners discount is
+        # flag-gated. OFF pins the old behaviour; ON it is gone, so
+        # the corner twin agrees with the non-corner twin.
+        _prev = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        try:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            conf = gs.confidence_from_raw(raw, imp, corner=True)
+            # 70.6 - 9 (band 60-70) - 4 (corners) = 57.6 — the recorded
+            # confidence is 58 (rounded). A double -4 would give 53.6.
+            self.assertAlmostEqual(conf, 57.6, places=9)
+            ce = gs.calibrated_edge(conf, imp)
+            self.assertAlmostEqual(ce, -4.1, places=9)
+            # The -4 flows through the calibrated edge exactly once:
+            self.assertAlmostEqual(ce, gs.raw_edge(raw, imp) - 9 - 4, places=9)
+            # FIX 5 Dec 2026 (§2(a)): -4.1 calibrated edge scores 39.75.
+            self.assertAlmostEqual(gs.edge_component(ce), 39.75, places=2)
+            # Non-corner twin: same raw/imp, no -4 -> conf 61.6, edge -0.1.
+            conf_nc = gs.confidence_from_raw(raw, imp, corner=False)
+            self.assertAlmostEqual(conf_nc, 61.6, places=9)
+            self.assertAlmostEqual(
+                gs.calibrated_edge(conf_nc, imp),
+                gs.calibrated_edge(conf, imp) + 4.0, places=9)
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+            conf_on = gs.confidence_from_raw(raw, imp, corner=True)
+            # 70.6 - 9 (band 60-70), no corners discount: 61.6.
+            self.assertAlmostEqual(conf_on, 61.6, places=9)
+            ce_on = gs.calibrated_edge(conf_on, imp)
+            self.assertAlmostEqual(ce_on, -0.1, places=9)
+            self.assertAlmostEqual(gs.edge_component(ce_on), 49.75, places=2)
+            # Corner and non-corner twins now agree exactly.
+            conf_nc_on = gs.confidence_from_raw(raw, imp, corner=False)
+            self.assertAlmostEqual(conf_nc_on, conf_on, places=9)
+            self.assertAlmostEqual(
+                gs.calibrated_edge(conf_nc_on, imp),
+                gs.calibrated_edge(conf_on, imp), places=9)
+        finally:
+            if _prev is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _prev
 
     def test_d_bucaramanga_v4_total(self):
         # The real verdict's old combined score was 59.29 (raw-edge

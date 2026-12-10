@@ -945,10 +945,24 @@ class TestSelection(unittest.TestCase):
         self.assertLess(s_neg["combined"], s_zero["combined"])
         self.assertAlmostEqual(s_zero["edge"], 20.0, places=6)
         self.assertAlmostEqual(s_neg["edge"], 15.0, places=6)
-        # Corner picks take a further -4.
+        # Corner picks take a further -4 (flag OFF, the pre-Phase-2
+        # rule). Phase 2 story-first (flag ON) removes the -4.
         leg_c = dict(leg_a, story="CORNERS")
+        _saved_flag = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+
+        def _restore_flag():
+            if _saved_flag is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _saved_flag
+        self.addCleanup(_restore_flag)
+        os.environ["GOAT_PHASE2_STORY_FIRST"] = "0"
         sc = ss.combined_score(leg_c, feats)
         self.assertAlmostEqual(sc["combined"], sa["combined"] - 4.0, places=6)
+        os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+        sc_on = ss.combined_score(leg_c, feats)
+        self.assertAlmostEqual(sc_on["combined"], sa["combined"], places=6)
+        self.assertAlmostEqual(sc_on["corner_discount"], 0.0, places=6)
 
     def test_thin_data_flag_and_data_score(self):
         # Bare packet (no fd row, no last-5, no xG): thin_data + Data < 40.

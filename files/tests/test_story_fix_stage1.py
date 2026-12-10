@@ -602,6 +602,16 @@ class TestStoryVerdictHandoff(unittest.TestCase):
         self.assertFalse(v2["story_verdict"]["disagrees"])
 
     def test_near_tie_rule(self):
+        # Flag OFF (the pre-Phase-2 rule): the 5-pt near-tie cap applies.
+        _saved_flag = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+
+        def _restore_flag():
+            if _saved_flag is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _saved_flag
+        self.addCleanup(_restore_flag)
+        os.environ["GOAT_PHASE2_STORY_FIRST"] = "0"
         cands = [
             {"market": "Over/Under", "outcome": "Over 2.5",
              "value_edge": 4.0, "raw_prob": 60.0},
@@ -638,6 +648,14 @@ class TestStoryVerdictHandoff(unittest.TestCase):
             {"market": "Double Chance", "outcome": "Home or Draw"})
         self.assertIsNone(winner4)
         self.assertEqual(expl4["rule"], "no_eligible_candidate")
+        # Phase 2 story-first (flag ON): the 5-pt cap is gone -- a story
+        # market 6 pts behind max-EDGE now wins outright.
+        os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+        winner_on, expl_on = ss.apply_story_verdict_to_candidates(
+            cands2, {"market": "Double Chance",
+                     "outcome": "Home or Draw"})
+        self.assertEqual(winner_on["market"], "Double Chance")
+        self.assertEqual(expl_on["rule"], "story_pick")
 
     def test_pick_carries_handoff_and_book_odds(self):
         event = _event_with_new_arms()
@@ -709,7 +727,18 @@ class TestCornersInvestigation(unittest.TestCase):
         # distance line is excluded by the V-L1 rule even when its
         # combined score is the highest on the fixture — that exclusion
         # is the rule doing its job (near-certain short-odds lines),
-        # not a defect in the corner arm.
+        # not a defect in the corner arm. Flag OFF (the pre-Phase-2
+        # rule); Phase 2 story-first (flag ON) removes the rule for
+        # corners, so the same legs are selectable then (asserted below).
+        _saved_flag = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+
+        def _restore_flag():
+            if _saved_flag is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _saved_flag
+        self.addCleanup(_restore_flag)
+        os.environ["GOAT_PHASE2_STORY_FIRST"] = "0"
         v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
         corners = [l for l in v.get("legs") or []
                    if l.get("story") == "CORNERS"]
@@ -723,6 +752,10 @@ class TestCornersInvestigation(unittest.TestCase):
         self.assertTrue(below, "expected an off-distance corner leg")
         for leg in below:
             self.assertFalse(ss._line_rules_selectable(leg, v["legs"]))
+        # Flag ON: the distance-line rule no longer applies to corners.
+        os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+        for leg in below:
+            self.assertTrue(ss._line_rules_selectable(leg, v["legs"]))
 
     def test_corner_discount_is_the_only_corner_specific_penalty(self):
         # No thin-data subtraction exists in combined_score: thin data
