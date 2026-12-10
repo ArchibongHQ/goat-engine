@@ -427,6 +427,37 @@ def pattern_score_for_pick(pick, story_verdict, cands=None):
     return pattern_score(data_tier, strength, stats_chance,
                          consistency, peers=peers)
 
+
+def is_or_under_market(market, outcome=None):
+    """True when a market is an "Or Under" combo (F-250 rule, carried
+    into the story-first path by Phase 8, F-290).
+
+    The rule, exactly as the old path states it in
+    validate_board.is_under, goat_verifier_rederive.is_under_direction,
+    merge_main.is_under_direction and goat_merge._is_under_candidate:
+    any market whose name contains "Or Under" counts as
+    Under-direction, whatever the family or outcome — the combo wins
+    on the Under leg alone ("Home Team Or Under X.5" / Yes wins on a
+    1-1 draw), so the "Yes" outcome and the result_and_totals family
+    must not hide it. The outcome is accepted (and ignored) so the
+    signature matches the verifier's (family, market, outcome) form.
+    This is the ONE spelling of the rule in this module: the gate,
+    the pick and the fallback below all call it, so the three places
+    cannot drift apart."""
+    return "Or Under" in (market or "")
+
+
+def _cand_market(cand):
+    """The market name of a decide_pick candidate, from its own
+    "market" field or its driver ref's market_name (whichever the
+    caller built)."""
+    m = cand.get("market") or ""
+    if m:
+        return m
+    ref = cand.get("ref") or {}
+    return ref.get("market_name") or ref.get("market") or ""
+
+
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see
 # value_gate_passes() for the deliberate exception.
@@ -1566,6 +1597,17 @@ def _decide_pick_gated(cands, story_verdict):
     and goat_merge._dp_eligible build); with the Phase 7 flag OFF
     the floor still applies exactly as before."""
     pool = [c for c in cands if c.get("eligible")]
+    # Phase 8 (F-290): the gate applies the F-250 "Or Under" rule
+    # itself, not only through the "eligible" flag — a driver-built
+    # list can mark an Or Under combo eligible (the 9 Dec batch-4
+    # driver did exactly that), and the gate must not let it through
+    # on a stale flag. The merge recomputes eligibility, so on
+    # merge-time lists this drops nothing; on driver-direct lists it
+    # is the backstop. This function runs only while
+    # GOAT_PHASE3_EDGE_GATE is ON, so the filter is flag-gated by
+    # construction.
+    pool = [c for c in pool
+            if not is_or_under_market(_cand_market(c), c.get("outcome"))]
     gated = [c for c in pool if edge_gate_passes(float(c["edge"]))]
     if not gated:
         if not pool:
@@ -1746,10 +1788,54 @@ def decide_pick(cands, story_verdict=None):
                 decision.get("pick"), story_verdict, cands)
         return decision
     pool = [c for c in cands if c.get("eligible")]
+    if phase2_story_first():
+        # Phase 8 (F-290): the pick applies the F-250 "Or Under"
+        # rule itself — an Or Under combo must never be the pre-story
+        # max-EDGE pick or the story candidate on a stale driver
+        # "eligible" flag. The merge recomputes eligibility, so on
+        # merge-time lists this drops nothing; on driver-direct lists
+        # it is the backstop. Flag OFF: the pool is exactly as before.
+        pool = [c for c in pool
+                if not is_or_under_market(_cand_market(c),
+                                          c.get("outcome"))]
     fallback_used = False
     if not pool:
-        pool = list(cands)
-        fallback_used = True
+        if phase2_story_first():
+            # Phase 8 (F-290): the rule-21 fallback must not rescue
+            # an Or Under pick. The old fallback takes max-EDGE over
+            # ALL candidates, eligibility ignored, so a fixture whose
+            # only high-edge candidate is an Or Under combo would ship
+            # it. Under the story-first flags the fallback pool is
+            # filtered the same way, and when nothing non-Under is
+            # left there is no pick at all (the drivers write the
+            # No-bet path; no_bet_reason_code stays None so the
+            # drivers' permitted-code fallbacks apply — this is not
+            # an edge-gate outcome, so it must not wear the gate's
+            # code). Flag OFF: the fallback is exactly as before.
+            rescued = [c for c in cands
+                       if not is_or_under_market(_cand_market(c),
+                                                 c.get("outcome"))]
+            if not rescued:
+                return {"pick": None, "pre_story_pick": None,
+                        "pre_story_edge": None, "final_edge": None,
+                        "story_applied": False,
+                        "story_candidate_found": False,
+                        "story_disagrees": False,
+                        "story_abstains": False,
+                        "fallback_used": False,
+                        "reason": ("no non-Under-direction candidate "
+                                   "(rule 17: every priced candidate is "
+                                   "Under-direction or an Or Under combo); "
+                                   "no pick ships under the story-first "
+                                   "flags"),
+                        "story_fallthrough": [],
+                        "story_market_used": None, "gated_pool_size": 0,
+                        "no_bet_reason_code": None}
+            pool = rescued
+            fallback_used = True
+        else:
+            pool = list(cands)
+            fallback_used = True
     pre = max(pool, key=lambda c: (float(c["edge"]), float(c["raw_prob"])))
     pick = pre
     story_candidate = None

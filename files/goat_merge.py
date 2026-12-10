@@ -2103,6 +2103,119 @@ def _story_ineligible_why(story_cand):
     return "OR-market \"No\" complement"
 
 
+def _board_pick_is_under(v):
+    """True when a merged verdict's PUBLISHED pick is Under-direction
+    (Phase 8, F-290) — the verdict-level form of the F-250 rule.
+
+    The check is _is_under_candidate on a candidate-shaped view of
+    the verdict (family + market name + outcome), so it is the SAME
+    rule the merge already applies to candidates — including the
+    "Or Under" arm (any market whose name contains "Or Under" counts,
+    whatever the family or outcome). It agrees with
+    merge_main.is_under_direction on the same verdict by construction
+    (same arms, same order): the merge gate is the backstop that fails
+    the run when an Under pick survives here, so the two must never
+    disagree about a pick."""
+    return _is_under_candidate({
+        "family": v.get("market_family"),
+        "market_name": v.get("market"),
+        "market": v.get("market"),
+        "outcome": v.get("outcome")})
+
+
+def _try_under_pivot(v, pick, model, event, flags_verdict,
+                     decision_reason, final_story_flags, counts):
+    """Swap an Under-direction published pick to decide_pick's pick
+    (Phase 8, F-290). Returns True on a swap, False otherwise.
+
+    The published pick was built by a batch driver and can be stale:
+    the 9 Dec board shipped five "Or Under" picks the drivers had
+    marked eligible, and the story application let four of them stand
+    because no story market was gated — the "published pick stands"
+    branches never asked whether the pick itself was Under-direction.
+    Under the story-first flags that question is asked first, and an
+    Under pick is pivoted to decide_pick's pick — the best non-Under
+    gated (Phase 3) or max-EDGE (Phase 2) market, the same landing
+    the F-250 replay produces. The AH landing stays where it lives:
+    the drivers' NE28 pivot, which fires on the clean pick at batch
+    time (on the 9 Dec evidence it fires for one of the five and
+    lands on the fallback pool's best non-Under market because no AH
+    line clears the bars — the merge does not re-run it).
+
+    The swap re-uses _swap_pick, whose own _is_under_candidate guard
+    re-verifies the replacement is non-Under — the pivot can never
+    land on another Under pick. No coherence check runs here: the
+    check's stand-still outcome (keep the engine pick) is forbidden
+    for an Under pick, so there is nothing for it to protect; a
+    disagreement with the story is recorded instead, via
+    _record_engine_stands, so _resolve_story releases the leg. The
+    verdict is marked pivoted with the original Under market named,
+    so the merge gate's pivoted-without-original check passes.
+    _swap_pick appends the "story pick binds" sentence under the
+    Phase 2 flag; when the replacement is not the story pick that
+    sentence is false, so it is stripped and the pivot is named
+    instead."""
+    if pick is None:
+        return False
+    eid = v.get("eventId")
+    old_pick = "%s %s" % (v.get("market") or "",
+                          v.get("outcome") or "")
+    new_pick = "%s %s" % (pick.get("market") or "",
+                          pick.get("outcome") or "")
+    board_edge = _num(v.get("value_edge"))
+    pick_edge = _num(pick.get("edge"))
+    is_story_pick = _same_pick(
+        pick.get("market"), pick.get("outcome"),
+        flags_verdict.get("market"), flags_verdict.get("outcome"))
+    reason = ("Under-direction published pick %s (rule 17 — Phase 8 "
+              "under pivot): replaced with %s"
+              % (old_pick, new_pick))
+    if not _swap_pick(v, pick, model, event, reason, counts):
+        return False
+    new_family = v.get("market_family")
+    v["pivoted"] = True
+    v["original_under_market"] = old_pick
+    v["pivot_record"] = {
+        "original_under_market": old_pick,
+        "pivot_target": new_pick,
+        "pivot_target_family": new_family,
+        "reason": reason,
+        "source": "merge-time under pivot (Phase 8, F-290)"}
+    if not is_story_pick:
+        # _swap_pick appended the binding sentence under the Phase 2
+        # flag; the story did not drive this swap, so the sentence is
+        # false here — strip it (exact literal) and name the pivot.
+        bind_sentence = (" Story pick binds under story-first "
+                         "(Phase 2): the story's market is the pick.")
+        rat = v.get("rationale") or ""
+        if rat.endswith(bind_sentence):
+            rat = rat[:-len(bind_sentence)]
+        v["rationale"] = rat + (" Under-direction published pick "
+                                "pivoted at merge (Phase 8, F-290).")
+    applied, disagrees, abstains = _set_story_flags(
+        v, flags_verdict, is_story_pick, final_story_flags, True, reason)
+    if disagrees:
+        _record_engine_stands(v, flags_verdict, pick, reason)
+        counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+    elif abstains:
+        counts["abstentions"] = counts.get("abstentions", 0) + 1
+    else:
+        v["story_pick"] = {
+            "market": pick.get("market"),
+            "outcome": pick.get("outcome"),
+            "family": new_family}
+    counts["swaps"] = counts.get("swaps", 0) + 1
+    counts["under_pivots"] = counts.get("under_pivots", 0) + 1
+    if is_story_pick:
+        counts["story_first_binds"] = \
+            counts.get("story_first_binds", 0) + 1
+    counts.setdefault("swapped", []).append(
+        {"eventId": eid, "from": old_pick, "to": new_pick,
+         "story_edge": pick_edge, "board_edge": board_edge,
+         "under_pivot": True})
+    return True
+
+
 def _apply_story_phase3(v, story_verdict, dp_list, model, event,
                         decision, final_story_flags, counts):
     """Apply the story to ONE merged verdict under the Phase 3 flag
@@ -2135,6 +2248,27 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         eff_verdict["market"] = decision["story_market_used"]["market"]
         eff_verdict["outcome"] = decision["story_market_used"]["outcome"]
     v["story_fallthrough"] = decision.get("story_fallthrough") or []
+    # Phase 8 (F-290): the published pick is a batch-driver pick and
+    # can be stale — the 9 Dec board shipped five "Or Under" picks
+    # the drivers had marked eligible. The branches below let the
+    # published pick stand when no story market is gated (or no gated
+    # pick exists at all); they never asked whether the pick itself
+    # was Under-direction. When it is, try the Under pivot to
+    # decide_pick's pick first. The attempt runs only on the branches
+    # where the normal path would not swap anyway (no pick, or no
+    # gated story market): when a gated story market exists the swap
+    # below handles it, so the pivot is never attempted twice. On a
+    # failed pivot the code falls through to the existing branches,
+    # which record engine_stands — and the merge gate (rule 17) then
+    # fails the run rather than shipping the Under pick.
+    if _board_pick_is_under(v) and (
+            pick is None or not decision.get("story_candidate_found")):
+        if _try_under_pivot(v, pick, model, event, eff_verdict,
+                            decision.get("reason") or "",
+                            final_story_flags, counts):
+            return "swapped"
+        counts["under_unreplaced"] = \
+            counts.get("under_unreplaced", 0) + 1
     if pick is None:
         # No gated story-aligned market (or no gated pool at all):
         # no swap; the published pick stands, recorded as
@@ -2301,6 +2435,31 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
     board_is_story = found and _same_pick(
         story_cand.get("market"), story_cand.get("outcome"),
         v.get("market"), v.get("outcome"))
+    # Phase 8 (F-290): under the Phase 2 flag an Under-direction
+    # published pick must never stand — same hole as the Phase 3
+    # path (the 9 Dec board shipped five "Or Under" picks the
+    # drivers had marked eligible, and the "stands" branches below
+    # never asked whether the pick itself was Under-direction).
+    # Try the Under pivot to decide_pick's pick first; the binding
+    # branch below only runs when the story candidate is eligible,
+    # and the flag-OFF branches are untouched (flag OFF = the old
+    # path, byte-identical). On a failed pivot the code falls through
+    # to the existing branches, which record engine_stands — and the
+    # merge gate (rule 17) then fails the run rather than shipping
+    # the Under pick. (Narrow wart, documented: if the pivot was
+    # guard-blocked on the story candidate itself, the binding branch
+    # below re-attempts the same swap and counts the block a second
+    # time. The pick is unchanged; only the diagnostic counter
+    # double-counts.)
+    if (os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower()
+            in ("1", "true", "yes")) and _board_pick_is_under(v):
+        if _try_under_pivot(v, decision.get("pick"), model, event,
+                            story_verdict,
+                            decision.get("reason") or "",
+                            final_story_flags, counts):
+            return "swapped"
+        counts["under_unreplaced"] = \
+            counts.get("under_unreplaced", 0) + 1
     if not found:
         # The story market is not an eligible candidate: the
         # max-EDGE pick stands, recorded as engine_stands (unless
