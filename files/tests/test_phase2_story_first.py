@@ -686,22 +686,28 @@ _GAP_PHRASES = ("missing event", "missing story", "no event record",
 def _gap_recorded(verdict, report):
     """True when the verdict's missing event/story records are
     named for this fixture — on the verdict (flag reasons,
-    rationale) or in the merge report (problems/corrections)."""
+    rationale) or in the merge report (problems/corrections).
+
+    Report items count only when they name THIS fixture (eventId
+    or home team): the report is shared across the board, so an
+    unscoped scan would credit every verdict with another
+    fixture's gap."""
     texts = []
     for val in (verdict or {}).values():
         if isinstance(val, str):
             texts.append(val)
         elif isinstance(val, list):
             texts.extend(x for x in val if isinstance(x, str))
-    for key in ("problems", "corrections"):
-        for item in (report or {}).get(key) or []:
-            texts.append(str(item))
-    blob = " ".join(texts)
     ident = ((verdict or {}).get("eventId") or "")
     home = (verdict or {}).get("home") or ""
-    names = ident in blob or (home and home in blob)
+    for key in ("problems", "corrections"):
+        for item in (report or {}).get(key) or []:
+            item_s = str(item)
+            if (ident and ident in item_s) or (home and home in item_s):
+                texts.append(item_s)
+    blob = " ".join(texts)
     low = blob.lower()
-    return bool(names and any(p in low for p in _GAP_PHRASES))
+    return bool(any(p in low for p in _GAP_PHRASES))
 
 
 def _load_merge_main():

@@ -153,13 +153,31 @@ class TestDecidePick(unittest.TestCase):
         self.assertFalse(d["story_disagrees"])  # consumed: pick IS story
 
     def test_story_more_than_5_behind_loses(self):
-        story = {"market": "Over/Under", "outcome": "Over 2.5",
-                 "confidence": 60, "findings": [], "disagrees": True}
-        d = gs.decide_pick([_cand(12.0, 60.0, outcome="Over 3.5"),
-                            _cand(6.0, 62.0)], story)
-        self.assertEqual(d["pick"]["outcome"], "Over 3.5")
-        self.assertFalse(d["story_applied"])
-        self.assertTrue(d["story_disagrees"])  # surviving disagreement
+        # Phase 2 (10 Dec 2026): the 5-point cap is flag-gated. OFF
+        # pins the old behaviour (story >5pts behind loses); ON the
+        # cap is gone and the story pick binds.
+        _prev = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        try:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            story = {"market": "Over/Under", "outcome": "Over 2.5",
+                     "confidence": 60, "findings": [], "disagrees": True}
+            d = gs.decide_pick([_cand(12.0, 60.0, outcome="Over 3.5"),
+                                _cand(6.0, 62.0)], story)
+            self.assertEqual(d["pick"]["outcome"], "Over 3.5")
+            self.assertFalse(d["story_applied"])
+            self.assertTrue(d["story_disagrees"])  # surviving disagreement
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+            d = gs.decide_pick([_cand(12.0, 60.0, outcome="Over 3.5"),
+                                _cand(6.0, 62.0)], story)
+            self.assertEqual(d["pick"]["outcome"], "Over 2.5")
+            self.assertTrue(d["story_applied"])
+            self.assertEqual(d["pre_story_pick"]["outcome"], "Over 3.5")
+            self.assertFalse(d["story_disagrees"])  # consumed: pick IS story
+        finally:
+            if _prev is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _prev
 
     def test_story_market_ineligible_cannot_win(self):
         story = {"market": "Over/Under", "outcome": "Over 2.5",

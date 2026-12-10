@@ -93,23 +93,58 @@ class TestF2StaleDiscountComment(unittest.TestCase):
 # ---------------------------------------------------------------- F3
 class TestF3DecidePickAbstains(unittest.TestCase):
     def test_corners_pick_vs_non_corners_story_abstains(self):
-        cands = [CORNERS_PICK,
-                 _cand(-13.0, 70.0, "GG/NG", "Yes")]
-        d = gs.decide_pick(cands, GG_STORY)
-        self.assertIs(d["pick"], cands[0])
-        self.assertTrue(d["story_abstains"])
-        self.assertFalse(d["story_disagrees"])
-        self.assertFalse(d["story_applied"])
+        # Phase 2 (10 Dec 2026): the corners abstention is flag-gated.
+        # OFF pins the old behaviour (abstain); ON the story pick
+        # binds (no abstention, no cap).
+        _prev = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        try:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            cands = [CORNERS_PICK,
+                     _cand(-13.0, 70.0, "GG/NG", "Yes")]
+            d = gs.decide_pick(cands, GG_STORY)
+            self.assertIs(d["pick"], cands[0])
+            self.assertTrue(d["story_abstains"])
+            self.assertFalse(d["story_disagrees"])
+            self.assertFalse(d["story_applied"])
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+            d = gs.decide_pick(cands, GG_STORY)
+            self.assertEqual(d["pick"]["market"], "GG/NG")
+            self.assertEqual(d["pick"]["outcome"], "Yes")
+            self.assertFalse(d["story_abstains"])
+            self.assertFalse(d["story_disagrees"])
+            self.assertTrue(d["story_applied"])
+        finally:
+            if _prev is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _prev
 
     def test_corners_pick_vs_corners_story_disagrees(self):
         # Story corners candidate too far behind to win the near-tie,
-        # so the pick stands and the disagreement is genuine.
-        cands = [CORNERS_PICK,
-                 _cand(-20.0, 60.0, "Away Team Total Corners", "Over 4.5")]
-        d = gs.decide_pick(cands, CORNERS_STORY)
-        self.assertFalse(d["story_abstains"])
-        self.assertTrue(d["story_disagrees"])
-        self.assertFalse(d["story_applied"])
+        # so the pick stands and the disagreement is genuine — flag
+        # OFF. Flag ON the cap is gone and the story pick binds.
+        _prev = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        try:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            cands = [CORNERS_PICK,
+                     _cand(-20.0, 60.0, "Away Team Total Corners", "Over 4.5")]
+            d = gs.decide_pick(cands, CORNERS_STORY)
+            self.assertFalse(d["story_abstains"])
+            self.assertTrue(d["story_disagrees"])
+            self.assertFalse(d["story_applied"])
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+            d = gs.decide_pick(cands, CORNERS_STORY)
+            self.assertEqual(d["pick"]["market"],
+                             "Away Team Total Corners")
+            self.assertEqual(d["pick"]["outcome"], "Over 4.5")
+            self.assertFalse(d["story_abstains"])
+            self.assertFalse(d["story_disagrees"])
+            self.assertTrue(d["story_applied"])
+        finally:
+            if _prev is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _prev
 
     def test_non_corners_pick_unaffected(self):
         cands = [_cand(4.0, 60.0, "Over/Under", "Over 2.5"),
@@ -134,22 +169,56 @@ class TestF3DecidePickAbstains(unittest.TestCase):
 
 class TestF3FinalStoryFlagsAbstains(unittest.TestCase):
     def test_corners_final_pick_abstains(self):
-        applied, disagrees, abstains = gs.final_story_flags(
-            CORNERS_PICK, GG_STORY, story_applied_before=False,
-            pivoted=False)
-        self.assertFalse(applied)
-        self.assertFalse(disagrees)
-        self.assertTrue(abstains)
+        # Phase 2 (10 Dec 2026): flag OFF pins the abstention; flag
+        # ON it is gone, so the corners pick vs a non-corners story
+        # market is a genuine disagreement.
+        _prev = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        try:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            applied, disagrees, abstains = gs.final_story_flags(
+                CORNERS_PICK, GG_STORY, story_applied_before=False,
+                pivoted=False)
+            self.assertFalse(applied)
+            self.assertFalse(disagrees)
+            self.assertTrue(abstains)
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+            applied, disagrees, abstains = gs.final_story_flags(
+                CORNERS_PICK, GG_STORY, story_applied_before=False,
+                pivoted=False)
+            self.assertFalse(applied)
+            self.assertTrue(disagrees)
+            self.assertFalse(abstains)
+        finally:
+            if _prev is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _prev
 
     def test_corners_abstention_survives_a_pivot(self):
         # The pivot replaced the pick but the FINAL pick is still
-        # corners vs a non-corners story market: still an abstention.
-        applied, disagrees, abstains = gs.final_story_flags(
-            CORNERS_PICK, GG_STORY, story_applied_before=True,
-            pivoted=True)
-        self.assertFalse(applied)
-        self.assertFalse(disagrees)
-        self.assertTrue(abstains)
+        # corners vs a non-corners story market: still an abstention
+        # — flag OFF. Flag ON the abstention is gone (see above).
+        _prev = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        try:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            applied, disagrees, abstains = gs.final_story_flags(
+                CORNERS_PICK, GG_STORY, story_applied_before=True,
+                pivoted=True)
+            self.assertFalse(applied)
+            self.assertFalse(disagrees)
+            self.assertTrue(abstains)
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+            applied, disagrees, abstains = gs.final_story_flags(
+                CORNERS_PICK, GG_STORY, story_applied_before=True,
+                pivoted=True)
+            self.assertFalse(applied)
+            self.assertTrue(disagrees)
+            self.assertFalse(abstains)
+        finally:
+            if _prev is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = _prev
 
     def test_corners_vs_corners_is_genuine_disagreement(self):
         applied, disagrees, abstains = gs.final_story_flags(
