@@ -3245,6 +3245,44 @@ def apply_exact_duplicate_dedup(built):
     return dups
 
 
+def _early_overnight_legs():
+    """The early-pass Overnight slip's legs, carried verbatim (F-260).
+
+    Reads early_slips.json from the run folder (GOAT_RUN_DIR, falling
+    back to the working directory — the daily cron runs
+    build_report.py --slips-only with cwd=run_dir). Returns a list of
+    leg dicts (copies, with early_pass_done=True set so the composite
+    still excludes them — they belong to the early pass), or None when
+    no early slip exists (the caller then falls back to the pool
+    build). The legs are the early pass's own leg objects; the
+    builder's _record computes combined odds from them.
+    """
+    for base in (os.environ.get("GOAT_RUN_DIR"), os.getcwd()):
+        if not base:
+            continue
+        path = os.path.join(base, "early_slips.json")
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path) as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            return None
+        for s in doc.get("slips") or []:
+            if (s.get("category") or s.get("name")) == "Overnight":
+                legs = s.get("legs") or []
+                if not legs:
+                    return None
+                carried = []
+                for leg in legs:
+                    leg = dict(leg)
+                    leg["early_pass_done"] = True
+                    carried.append(leg)
+                return carried
+        return None
+    return None
+
+
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
@@ -3394,6 +3432,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     _cov_total = len(eligible)
     built = {}
 
+    # F-260 (10 Dec 2026): the Overnight slip is a RECORD of the
+    # already-booked early-pass code, not a fresh build — resolve the
+    # early slip's legs here so the category loop can carry them
+    # verbatim. None when no early slip exists (pool build fallback).
+    early_overnight_legs = _early_overnight_legs()
+
     def _record(name, legs, qualified, shortfall=None, notes=None):
         legs = _one_leg_per_fixture(list(legs))
         assert len({v["eventId"] for v in legs}) == len(legs), (
@@ -3466,7 +3510,26 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             continue
         cat = cats[name]
         kind = cat["build"]["kind"]
-        if kind == "top_n":
+        # F-260 (10 Dec 2026): the config carries "source": "early_pass"
+        # at the CATEGORY level (not inside build) — check both so a
+        # category-level source is honoured (F-266: the first carry
+        # never triggered because the check looked only inside build).
+        if ((cat.get("source") == "early_pass"
+             or cat["build"].get("source") == "early_pass")
+                and early_overnight_legs is not None):
+            # F-260: carry the early-pass Overnight slip verbatim.
+            # The kickoff-filtered pool cannot produce it (the early
+            # legs have kicked off by slip-build time), and a fixed
+            # top_n cannot either (the early slip's leg count varies
+            # by day). The carried legs keep early_pass_done=True so
+            # the composite still excludes them; the config's n /
+            # max_legs do not truncate a carried slip.
+            _record(name, list(early_overnight_legs),
+                    len(early_overnight_legs), None,
+                    ["Carried verbatim from the early pass "
+                     "(early_slips.json) — already booked, never "
+                     "re-booked."])
+        elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
                 cat, eligible, cfg)
             _record(name, legs, qualified, shortfall, notes)
