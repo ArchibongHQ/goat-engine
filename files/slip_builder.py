@@ -2421,6 +2421,13 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "kickoff_wat": v.get("kickoff_wat"),
         "verdict": "SELECTION",
         "market": "Over/Under", "market_id": "18",
+        # F-254 (10 Dec 2026): the synthetic leg IS a totals leg
+        # (full-time Over 1.5, market 18, specifier total=1.5), so it
+        # carries market_family "totals" — without it the grader fell
+        # through to not_gradeable, the 3-odds slip stayed "pending"
+        # on the 9 Dec board although every result was known, and the
+        # same legs copied into 1000 odds stayed unsettled there.
+        "market_family": "totals",
         "specifier": "total=1.5", "outcome": "Over 1.5",
         "odds": r.get("ft_over15_odds"),
         "raw_prob": p_model,
@@ -3686,10 +3693,13 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
 # slip's legs (the 22:00 early pass preserved them as objects). Fields
 # are read off the leg dict itself (verdict or synthetic leg); a field
 # the leg does not carry reads None and is never invented — that is
-# the case for exactly two fields on the synthetic three_odds legs:
-# market_family and raw_edge do not exist for a synthetic Over 1.5
-# line (the leg is a line, not a selection). Copied verbatim from the
-# Phase 4 fix (build_report._LEG_FIELDS) so the two can never drift.
+# the case for exactly one field on the synthetic three_odds legs:
+# raw_edge does not exist for a synthetic Over 1.5 line (the leg is
+# a line, not a selection). (F-254, 10 Dec 2026: market_family used
+# to be the second such field; the synthetic leg now carries
+# market_family "totals" from _tier1_synthetic_leg, so the grader
+# can grade it.) Copied verbatim from the Phase 4 fix
+# (build_report._LEG_FIELDS) so the two can never drift.
 LEG_FIELDS = (
     "away", "combined_score", "confidence", "eventId", "home",
     "kickoff_wat", "league", "market", "market_family", "market_id",
