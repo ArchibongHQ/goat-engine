@@ -76,6 +76,20 @@ def _is_under_leg(leg):
     return False
 
 
+def _is_nonsenior_slip(name):
+    """True when the slip is the non-senior slip, by any spelling of
+    its name. D-17 ships it as "NONSENIOR" (slips_config.json display
+    name); the story routing calls it "Non-senior" (slip_routing).
+    Hyphens, spaces and underscores are ignored when comparing, so
+    "NONSENIOR", "Non-senior" and "non-senior" all match. D-56
+    (10 Dec 2026): the old check compared against the literal
+    "non-senior", so the live "NONSENIOR" slip was treated as a senior
+    slip and every non-senior leg on it tripped V-N1 — the first board
+    with the slip would have failed its own checklist."""
+    return (str(name).strip().lower().replace("-", "").replace(" ", "")
+            .replace("_", "") == "nonsenior")
+
+
 def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
     """Check the B1 validator rules over story verdicts.
 
@@ -215,8 +229,9 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
         # "Top 3 treble", "3 odds slip") are retired. "20,000 odds" is
         # NOT listed: it is a 23-leg composite embedding the Strongest 5
         # / Top 3 pools, not a small high-conviction slip -- and the
-        # first loop below already fails for ANY slip (except one
-        # literally named "non-senior") containing a non-senior leg, so
+        # first loop below already fails for ANY slip (except the
+        # non-senior slip, matched by _is_nonsenior_slip on any
+        # spelling of its name) containing a non-senior leg, so
         # this second loop only adds the "small high-conviction slip"
         # wording for "3 odds"; coverage does not depend on it.
         senior_slips = ("3 odds",)
@@ -226,7 +241,7 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
         for name, legs in slips.items():
             if not isinstance(legs, list):
                 continue
-            if str(name).strip().lower() == "non-senior":
+            if _is_nonsenior_slip(name):
                 continue
             for leg in legs:
                 eid = leg.get("eventId") if isinstance(leg, dict) else None
