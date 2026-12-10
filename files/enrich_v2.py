@@ -1682,6 +1682,10 @@ def halves_split(ev, side):
     ko_uts = parse_ko(ev["kickoff_wat"]).timestamp()
     mine = last_played(season_matches(ev), uid, ko_uts, 10) if isinstance(uid, int) else []
     p1_for = p1_ags = p2_for = p2_ags = 0
+    # D-18 (10 Dec 2026): count matches in which at least one half had
+    # 2+ TOTAL goals (either team: 1H total h1+a1, 2H total
+    # (fh-h1)+(fa-a1)) — the measured Both Halves Under 1.5 "No" rate.
+    k = 0
     n = 0
     for m in mine:
         periods = m.get("periods") or {}
@@ -1698,13 +1702,17 @@ def halves_split(ev, side):
         p1_ags += ga1
         p2_for += (fh if is_home else fa) - gf1
         p2_ags += (fa if is_home else fh) - ga1
+        if h1 + a1 >= 2 or (fh - h1) + (fa - a1) >= 2:
+            k += 1
         n += 1
     if not n:
         return {"matches": 0, "avg_1h_goals_for": None, "avg_2h_goals_for": None,
                 "avg_1h_goals_against": None, "avg_2h_goals_against": None,
+                "two_plus_goal_half_matches": 0,
                 "scope": ev["league"],
                 "status": "Not publicly available - no played matches in season file"}
     return {"matches": n, "scope": ev["league"],
+            "two_plus_goal_half_matches": k,
             "avg_1h_goals_for": round(p1_for / n, 2), "avg_2h_goals_for": round(p2_for / n, 2),
             "avg_1h_goals_against": round(p1_ags / n, 2), "avg_2h_goals_against": round(p2_ags / n, 2),
             "status": "Verified" + (" - SMALL SAMPLE n<=2: competition-scoped, do not read as a season rate" if n <= 2 else "")}

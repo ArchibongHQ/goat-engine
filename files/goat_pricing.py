@@ -455,6 +455,81 @@ def halves_rate_shrunk(observed_rate, n, season_rate, k=6):
     return (n * observed_rate + k * season_rate) / (n + k), False
 
 
+# ------------------------------------------------------------------ Both Halves measured rate (D-18)
+# D-18 (10 Dec 2026): the Both Halves Under 1.5 "No" probability must
+# come from counted half-time scores, never from a Poisson total.
+# "No" wins when at least one half has 2+ total goals. The rate is the
+# plain mean of the two teams' empirical rates — the share of each
+# team's past matches in which at least one half had 2+ total goals.
+# Sources, in order:
+#   1. football-data measured per-team rates (fd_measured = the
+#      packet's "measured_both_halves" block: home_team/away_team
+#      dicts with "under_1_5_no_pct" — a 0-1 RATE despite the name,
+#      verified on the 10 Dec 2026 packet — and "matches") — season
+#      half-time scores, large n.
+#   2. goal-timing halves last-10 counts (goal_timing_halves side
+#      blocks with "two_plus_goal_half_matches" and "matches") — both
+#      sides need matches >= min_n (default 5: the H2H/Bradford floor
+#      already used across this codebase; a proportion from 3 matches
+#      swings 33 points per match).
+# Returns (rate, n_home, n_away, source) with rate a 0-1 probability
+# and source "football-data" or "goal-timing halves (last 10)"; or
+# None when neither source yields a rate for BOTH teams. Never invents
+# a rate: a missing rate means the market is unavailable, not priced
+# from the total.
+
+BH_MEASURED_MIN_N = 5
+
+
+def measured_both_halves_no_rate(goal_timing_halves, fd_measured=None,
+                                 min_n=BH_MEASURED_MIN_N):
+    # 1. football-data season rates. NOTE: the field is named
+    # "under_1_5_no_pct" but the packet stores a 0-1 RATE, not a
+    # 0-100 percentage (football_data_loader.compute_team_both_halves
+    # returns 1.0 - hits/n; verified on the 10 Dec 2026 packet:
+    # 0.7647, not 76.47). Do NOT divide by 100.
+    if isinstance(fd_measured, dict):
+        rates, ns = [], []
+        for side in ("home_team", "away_team"):
+            d = fd_measured.get(side)
+            if not isinstance(d, dict):
+                break
+            pct = d.get("under_1_5_no_pct")
+            n = d.get("matches")
+            if (isinstance(pct, bool) or not isinstance(pct, (int, float))
+                    or not 0 <= pct <= 1):
+                break
+            if (isinstance(n, bool) or not isinstance(n, (int, float))
+                    or n < min_n or n <= 0):
+                break
+            rates.append(pct)
+            ns.append(int(n))
+        else:
+            if len(rates) == 2:
+                return (sum(rates) / 2.0, ns[0], ns[1], "football-data")
+    # 2. goal-timing halves last-10 counts
+    if isinstance(goal_timing_halves, dict):
+        rates, ns = [], []
+        for side in ("home", "away"):
+            d = goal_timing_halves.get(side)
+            if not isinstance(d, dict):
+                break
+            k = d.get("two_plus_goal_half_matches")
+            n = d.get("matches")
+            if isinstance(k, bool) or not isinstance(k, (int, float)):
+                break
+            if (isinstance(n, bool) or not isinstance(n, (int, float))
+                    or n < min_n or n <= 0 or k < 0 or k > n):
+                break
+            rates.append(k / n)
+            ns.append(int(n))
+        else:
+            if len(rates) == 2:
+                return (sum(rates) / 2.0, ns[0], ns[1],
+                        "goal-timing halves (last 10)")
+    return None
+
+
 # ------------------------------------------------------------------ rule 25
 
 def dnb_ev(p_win, p_draw, odds):
