@@ -194,6 +194,11 @@ def best_line_dict(eid, c):
         "implied_prob": c["imp_pct"],
         "combined_score": round(c["combined_score"], 2),
         "confidence": c["conf"], "value_edge": c["value_edge"],
+        # D-75 (F-283): record the probability the confidence was
+        # computed from (cand() already stores it as conf_basis:
+        # P(win) for DC/DNB, raw otherwise), so the evidence audit
+        # can re-derive the confidence.
+        "conf_basis": c["conf_basis"],
         "raw_edge": c["raw_edge"],
         "score_breakdown": c["score_breakdown"],
     }

@@ -368,6 +368,10 @@ def score_cand(eid, c, raw_for_conf=None, data=None, news=None):
     total, ecomp = score(ce, conf, data if data is not None else md["data"],
                          lowvar(raw_pct), news if news is not None else c.get("news", 70))
     return dict(conf=conf, value_edge=ve, total=total, edge_comp=ecomp,
+                # D-75 (F-283): record the probability the confidence was
+                # computed from (raw_for_conf when given, else the
+                # candidate's raw), so the evidence audit can re-derive it.
+                conf_basis=round(raw_pct, 1),
                 breakdown=dict(edge=ecomp, confidence=conf, data=data if data is not None else md["data"],
                                lowvar=lowvar(raw_pct), news=news if news is not None else c.get("news", 70),
                                total=total))
@@ -1593,6 +1597,9 @@ for eid in ORDER:
         "outcome": book_outcome,
         "odds": b["odds"],
         "confidence": int(round(s["conf"])),
+        # D-75 (F-283): the probability the confidence was computed
+        # from — see score_cand.
+        "conf_basis": s.get("conf_basis"),
         "implied_prob": round(b["imp"] * 100, 1),
         "raw_prob": round(raw_pct, 1),
         "value_edge": s["value_edge"],

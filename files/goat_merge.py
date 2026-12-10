@@ -1536,6 +1536,9 @@ def _raw_to_dp(c):
     combined_score, score_breakdown, raw_edge, edge_basis, in_set,
     market_id) plus "ref" (the raw candidate, untouched) for the
     audit fields (p_win_h1/h2/match, p_push, ev_p_*).
+    D-75 (F-283): conf_basis rides along too — the probability the
+    confidence was computed from — so a story-swapped verdict still
+    carries the basis the evidence audit re-derives from.
     """
     market = c.get("market_name") or c.get("market")
     outcome = c.get("outcome")
@@ -1550,6 +1553,7 @@ def _raw_to_dp(c):
         combined = _num(c["score"].get("total"))
         breakdown = c["score"].get("breakdown")
         conf = _num(c["score"].get("conf"))
+        conf_basis = _num(c["score"].get("conf_basis"))
         raw_edge = _num(c.get("edge"))
         ev_flag = bool(c.get("ev"))
     elif "combined" in c:
@@ -1561,6 +1565,7 @@ def _raw_to_dp(c):
         combined = _num(c.get("combined"))
         breakdown = c.get("score_breakdown")
         conf = _num(c.get("conf"))
+        conf_basis = _num(c.get("conf_basis"))
         raw_edge = _num(c.get("edge"))
         ev_flag = bool(c.get("ev"))
     elif "combined_score" in c:
@@ -1572,6 +1577,7 @@ def _raw_to_dp(c):
         combined = _num(c.get("combined_score"))
         breakdown = c.get("score_breakdown")
         conf = _num(c.get("conf"))
+        conf_basis = _num(c.get("conf_basis"))
         raw_edge = _num(c.get("raw_edge"))
         ev_flag = bool(c.get("is_ev"))
     else:
@@ -1583,6 +1589,7 @@ def _raw_to_dp(c):
          "label": c.get("label") or "%s %s" % (market, outcome),
          "family": c.get("family"), "specifier": c.get("specifier"),
          "odds": _num(c.get("odds")), "confidence": conf,
+         "conf_basis": conf_basis,
          "implied_prob": imp_pct, "combined_score": combined,
          "score_breakdown": breakdown, "raw_edge": raw_edge,
          "edge_basis": "EV" if ev_flag else "implied",
@@ -1883,6 +1890,10 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
     v["outcome"] = new_outcome
     v["odds"] = odds
     v["confidence"] = story_cand.get("confidence")
+    # D-75 (F-283): the swapped pick's confidence basis rides with the
+    # swap, so the evidence audit re-derives from the right number.
+    if story_cand.get("conf_basis") is not None:
+        v["conf_basis"] = story_cand.get("conf_basis")
     imp_pct = story_cand.get("implied_prob")
     v["implied_prob"] = round(imp_pct, 1) if imp_pct is not None else None
     v["raw_prob"] = story_cand.get("raw_prob")
