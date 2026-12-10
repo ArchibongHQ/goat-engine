@@ -229,7 +229,7 @@ VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
-                   "calibrated_p")
+                   "calibrated_p", "story_conviction")
 # D-13 (10 Dec 2026): "sharp_edge" is deliberately NOT a valid rank
 # key. The Pinnacle sharp price is a closing-line-value REFERENCE
 # only -- it is recorded on the pick, never used to choose one. Any
@@ -723,6 +723,191 @@ def _rank_sharp_edge(legs):
 
 
 RANKERS["sharp_edge"] = _rank_sharp_edge
+
+
+# ------------------------------------------- story conviction (D-23)
+#
+# 10 Dec 2026, D-23 (adopted): the 100-odds and 1000-odds slips are
+# built greedily by story conviction, not by combined score. Story
+# conviction is a four-part tuple, in this order:
+#   (data tier, story strength, stats chance, edge)
+# - data tier: the story verdict's data_100 (0-100) for the fixture.
+# - story strength: the winning story's "strength" (0-1) from the
+#   story verdict's story_scores — the strength of the dominant
+#   pattern on that fixture. It is a fixture-level number: it does
+#   not depend on which market was picked.
+# - stats chance: the FINAL pick's raw_prob (0-1) from the leg
+#   itself — the stats-model chance of the selection being ranked,
+#   not the story's pick (the two can differ when the engine stands
+#   on a disagreement; the conviction must describe the leg).
+# - edge: the FINAL pick's calibrated edge from the leg's
+#   score_breakdown["edge"] (0-100 scale), falling back to
+#   value_edge when the breakdown is absent.
+# The tuple contains no price term: two legs with the same conviction
+# but different odds rank the same. A leg whose fixture has no story
+# verdict — or whose story verdict lacks a data tier or a winning
+# strength — carries NO conviction and sorts AFTER every convicted
+# leg (missing is never zero, never first — the same convention as
+# the sharp-edge ranker); among themselves those legs keep
+# combined-score order. The annotation rides on the leg dict into
+# slips.json, like the sharp-edge flag, so the board shows why the
+# order is what it is.
+
+
+def _load_story_verdicts(story_verdicts):
+    """story_verdicts input -> {eventId: story-verdict record}.
+
+    Accepts the shapes the selector and the merge accept: a
+    {"verdicts": [...]} doc, a bare list of records, a mapping
+    eventId -> record, or a path to a story_verdicts.json file in any
+    of those shapes. None (or a missing/unparseable path) means no
+    story data: {} — a fail-open no-op upstream, never an exception.
+    Unlike goat_merge.load_story_verdicts, the FULL record is kept,
+    not the "story_verdict" sub-dict: the sub-dict carries no
+    data_100, story_scores or selection, which is where the
+    conviction lives. A record that carries none of those falls back
+    to its "story_verdict" sub-dict when that is a dict.
+    """
+    if story_verdicts is None:
+        return {}
+    if isinstance(story_verdicts, (str, os.PathLike)):
+        try:
+            with open(story_verdicts, encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return _load_story_verdicts(doc)
+    records = []
+    if isinstance(story_verdicts, dict) and isinstance(
+            story_verdicts.get("verdicts"), list):
+        records = story_verdicts["verdicts"]
+    elif isinstance(story_verdicts, list):
+        records = story_verdicts
+    elif isinstance(story_verdicts, dict):
+        by_eid = {}
+        for eid, rec in story_verdicts.items():
+            if not isinstance(rec, dict):
+                continue
+            by_eid[eid] = _story_record(rec)
+        return by_eid
+    else:
+        return {}
+    by_eid = {}
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        eid = rec.get("eventId")
+        if not eid:
+            continue
+        by_eid[eid] = _story_record(rec)
+    return by_eid
+
+
+def _story_record(rec):
+    """One story-verdict record, as the conviction reader needs it.
+
+    The full record carries data_100, story, story_scores and
+    selection; the "story_verdict" sub-dict carries none of those,
+    so the full record wins whenever it has any of them."""
+    if any(k in rec for k in ("data_100", "story_scores", "selection",
+                              "story")):
+        return rec
+    sv = rec.get("story_verdict")
+    return sv if isinstance(sv, dict) else rec
+
+
+def _story_conviction_of_leg(v, story_by_eid):
+    """(data_tier, story_strength, stats_chance, edge) for one leg,
+    or None when the conviction cannot be formed honestly.
+
+    data_tier and story_strength come from the fixture's story
+    verdict; stats_chance and edge come from the leg itself (the
+    final pick). Any component missing or non-numeric means no
+    conviction — never a zero-filled guess."""
+    if not isinstance(v, dict):
+        return None
+    eid = v.get("eventId")
+    sv = (story_by_eid or {}).get(eid) if eid else None
+    if not isinstance(sv, dict):
+        return None
+    data_tier = sv.get("data_100")
+    if data_tier is None:
+        sel = sv.get("selection") or {}
+        data_tier = (sel.get("score") or {}).get("data_100") \
+            if isinstance(sel.get("score"), dict) else None
+    story = sv.get("story")
+    scores = sv.get("story_scores") or {}
+    strength = None
+    if isinstance(story, str) and isinstance(scores, dict):
+        entry = scores.get(story)
+        if isinstance(entry, dict):
+            strength = entry.get("strength")
+    raw_prob = v.get("raw_prob")
+    stats_chance = (raw_prob / 100.0
+                    if isinstance(raw_prob, (int, float)) else None)
+    sb = v.get("score_breakdown") or {}
+    edge = sb.get("edge") if isinstance(sb, dict) else None
+    if edge is None:
+        edge = v.get("value_edge")
+    try:
+        data_tier = float(data_tier)
+        strength = float(strength)
+        stats_chance = float(stats_chance)
+        edge = float(edge)
+    except (TypeError, ValueError):
+        return None
+    return (data_tier, strength, stats_chance, edge)
+
+
+def attach_story_conviction(legs, story_verdicts):
+    """Annotate legs with their story conviction, in place.
+
+    ``story_verdicts`` is anything _load_story_verdicts accepts
+    (None, a dict, a list, or a path). Every leg that forms a
+    conviction gets v["story_conviction"] = (data_tier,
+    story_strength, stats_chance, edge); a leg that cannot form one
+    keeps no key. Returns (n_with, n_total) so the caller can report
+    the coverage honestly instead of silently ranking the rest by
+    the fallback.
+    """
+    story_by_eid = _load_story_verdicts(story_verdicts)
+    n_with = 0
+    for v in legs or []:
+        conv = _story_conviction_of_leg(v, story_by_eid)
+        if conv is not None:
+            v["story_conviction"] = conv
+            n_with += 1
+    return n_with, len(legs or [])
+
+
+def _story_conviction_key(v):
+    """A leg's stored conviction tuple, or None. Reads only the leg
+    dict, so the ranker works whether or not the annotation ran."""
+    conv = v.get("story_conviction")
+    if (isinstance(conv, (list, tuple)) and len(conv) == 4
+            and all(isinstance(x, (int, float)) for x in conv)):
+        return tuple(conv)
+    return None
+
+
+def _rank_story_conviction(legs):
+    """D-23 rank key: rank by story conviction descending
+    (data tier, story strength, stats chance, edge), kickoff as the
+    final tiebreak. Legs without a conviction sort AFTER every
+    convicted leg, ordered among themselves by combined score —
+    the fallback is visible in the slip notes, never silent."""
+    def key(x):
+        conv = _story_conviction_key(x)
+        if conv is None:
+            return (1, 0.0, 0.0, 0.0, 0.0,
+                    -(x.get("combined_score") or 0),
+                    -(x.get("raw_prob") or 0), x["kickoff_wat"])
+        return (0, -conv[0], -conv[1], -conv[2], -conv[3],
+                x["kickoff_wat"])
+    return sorted(legs, key=key)
+
+
+RANKERS["story_conviction"] = _rank_story_conviction
 
 
 # ------------------------------------------------------- family matching
@@ -2447,12 +2632,15 @@ def _build_pool_union(cat, pools):
 
 
 def _build_first_reach(cat, source_legs):
-    """Accumulate source legs in combined-score order until the running
-    product first reaches the band floor. Report the actual product
-    honestly even if it overshoots the band ceiling."""
+    """Accumulate source legs in the category's rank-key order until
+    the running product first reaches the band floor. Report the
+    actual product honestly even if it overshoots the band ceiling.
+    Never padded: when the pool exhausts below the floor the slip
+    books short and the shortfall says so (D-23)."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
-    ranked = _rank_combined(source_legs)
+    ranker = RANKERS[cat.get("rank_key") or "combined_score"]
+    ranked = ranker(source_legs)
     legs, prod = [], 1.0
     for v in ranked:
         if len(legs) >= cap:
@@ -2483,11 +2671,13 @@ def _build_first_reach(cat, source_legs):
 def _build_composite(cat, built, tier5_legs, cfg):
     """Tier 3: base (Tier 1 + Tier 2 legs) + rest from the Tier 5 union.
 
-    Rest legs are low-variance, deduplicated by eventId+market against
-    the base, added in combined-score order until the running product
-    first reaches the band floor. Hard cap 25 legs. There is no nesting
-    cap (removed 7 Dec 2026): a fixture may appear in any number of
-    slips, so a base or rest leg is never skipped for nesting."""
+    Rest legs are deduplicated by eventId+market against the base,
+    added in the category's rank-key order until the running product
+    first reaches the band floor. Hard cap 40 legs (the "25" in the
+    old note was stale — the config cap has always been 40 here).
+    There is no nesting cap (removed 7 Dec 2026): a fixture may
+    appear in any number of slips, so a base or rest leg is never
+    skipped for nesting."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
     base, seen_keys, seen_events = [], set(), set()
@@ -2520,7 +2710,8 @@ def _build_composite(cat, built, tier5_legs, cfg):
         # 65% bar removed). The rest pool takes every Tier 5 leg.
         seen_rest.add(key)
         rest_pool.append(v)
-    rest_pool = _rank_combined(rest_pool)
+    rest_pool = RANKERS[cat.get("rank_key") or "combined_score"](
+        rest_pool)
     legs = list(base)
     for v in rest_pool:
         if len(legs) >= cap or prod >= floor:
@@ -2530,14 +2721,16 @@ def _build_composite(cat, built, tier5_legs, cfg):
         seen_events.add(v["eventId"])
         prod *= float(v["odds"])
     # R3 Opp-2 (5 Dec 2026): the composite was base-first then
-    # rest-by-score, so the highest-score rest legs sat at the END of
+    # rest-by-rank, so the highest-ranked rest legs sat at the END of
     # the list (5 Dec: three legs scoring 81.3/80.7/75.7 sat at
     # positions 38-40 behind base legs scoring ~60). The floor logic
     # has already run and the set and product are fixed by now, so
     # re-rank for display/bind order: strongest first, matching every
     # other slip. The booker binds in listed order, so any truncation
     # or partial bind now keeps the best legs instead of the weakest.
-    legs = _rank_combined(legs)
+    # D-23: "strongest" is the category's rank key, not combined
+    # score (a category without one keeps combined-score order).
+    legs = RANKERS[cat.get("rank_key") or "combined_score"](legs)
     shortfall = None
     notes = list(excluded_notes)
     if not legs:
@@ -2652,7 +2845,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 enrichment=None, league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
-                sharp_closes=None):
+                sharp_closes=None, story_verdicts=None):
     """Build the 12 approved slips from verdicts carrying goal_verifier
     blocks. board_lists is accepted and IGNORED (the old merge board
     lists no longer exist; pools are computed here among eligible legs
@@ -2670,6 +2863,20 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     eligible. The sharp closes at selection time are the F5a live
     samples (at most 7 fixtures/day within quota); legs without a
     close carry sharp_edge "not_available", never zero.
+
+    ``story_verdicts`` (optional, D-23): the story selector's
+    verdicts for the day — a loaded {eventId: story-verdict} dict,
+    a {"verdicts": [...]} doc, a bare list, or a path to
+    story_verdicts.json. When given, every SELECTION verdict is
+    annotated with its story conviction (data tier, story strength,
+    stats chance, edge) BEFORE eligibility and ranking, so the
+    "story_conviction" rank key can order on it and the annotation
+    rides on the leg into slips.json and the report. With None (the
+    default) no leg is annotated and a category ranked by
+    story_conviction falls back to combined-score order, recorded
+    on the slip — never silent. The conviction never changes
+    membership: eligibility() does not read story_conviction, and a
+    leg without one stays eligible.
 
     ``consensus`` (optional): a loaded consensus dict, a path to a
     consensus file, or None — passed to the D8 slip-level consensus
@@ -2731,10 +2938,26 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 sharp_closes)
         else:
             sharp_summary = {"sharp_edge_unavailable": True}
+    # D-23: annotate SELECTION verdicts with their story conviction
+    # BEFORE eligibility and ranking (same pattern as the sharp edge:
+    # the legs ARE these dicts, so the annotation rides into the
+    # pools, the slips, and -- via build_report -- slips.json and the
+    # report). The conviction never changes membership: eligibility()
+    # does not read story_conviction.
+    attach_story_conviction(
+        [v for v in verdicts
+         if isinstance(v, dict) and v.get("verdict") == "SELECTION"],
+        story_verdicts)
     eligible, _ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
     pools = compute_pools(eligible, cfg)
+    # D-23 coverage, over the legs that can actually enter a slip:
+    # how many eligible legs carry a conviction. The odds slips
+    # report this (see below); a silent fallback is not allowed.
+    _cov_with = sum(1 for v in eligible
+                    if _story_conviction_key(v) is not None)
+    _cov_total = len(eligible)
     built = {}
 
     def _record(name, legs, qualified, shortfall=None, notes=None):
@@ -2851,6 +3074,30 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _record(name, legs, qualified, shortfall, notes)
         else:  # pragma: no cover - load_config rejects unknown kinds
             raise SlipConfigError(f"unknown build kind {kind!r}")
+    # D-23: when an odds-target slip is ranked by story conviction,
+    # say on the slip how many of its pool legs actually carried one.
+    # A slip ranked with no conviction at all (no story verdicts
+    # supplied) says so too — the combined-score fallback is
+    # recorded, never silent. A fully-covered board carries no note.
+    _odds_conviction = [name for name in ("hundred_odds",
+                                          "thousand_odds")
+                        if (cats.get(name) or {}).get("rank_key")
+                        == "story_conviction"]
+    if _odds_conviction:
+        if story_verdicts is None:
+            _cov_note = ("story conviction unavailable (no story "
+                         "verdicts supplied) — ranked by combined score")
+        elif _cov_with < _cov_total:
+            _cov_note = ("story conviction on %d/%d eligible legs; "
+                         "%d leg(s) without a story verdict ranked by "
+                         "combined score" % (_cov_with, _cov_total,
+                                            _cov_total - _cov_with))
+        else:
+            _cov_note = None
+        if _cov_note:
+            for _name in _odds_conviction:
+                if _name in built:
+                    built[_name]["notes"].append(_cov_note)
     out = {name: built[name] for name in approved}
     # The output slip list is exactly the 12 approved slips, in board
     # order; no retired category may be built.
@@ -2870,7 +3117,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                 league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
-                sharp_closes=None):
+                sharp_closes=None, story_verdicts=None):
     """Full build with pools, eligibility funnel and exposure.
 
     Returns {"slips": <build_slips() output>, "pools": {pool_name:
@@ -2907,7 +3154,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                         stakes_as_of=stakes_as_of,
                         team_mapping=team_mapping,
                         enforce_strict_tier=enforce_strict_tier,
-                        sharp_closes=sharp_closes)
+                        sharp_closes=sharp_closes,
+                        story_verdicts=story_verdicts)
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
