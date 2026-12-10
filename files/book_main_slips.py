@@ -395,6 +395,30 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
     return kept
 
 
+# Fallback display -> internal name map (F-252). Used only when
+# merge_booking_log is called without internal_by_name (standalone /
+# unit-test calls). Mirrors slips_config.json categories (display /
+# name) and run_checklist.SLIP_DISPLAY_TO_NORMALIZED. The config-derived
+# internal_by_name takes precedence whenever it is given; this map is
+# a fallback so the canonical merge works without it. Keep in sync
+# with the config if a slip is added or renamed.
+_FALLBACK_DISPLAY_TO_INTERNAL = {
+    "3 odds": "three_odds",
+    "Top 5": "top_5",
+    "100 odds": "hundred_odds",
+    "1000 odds": "thousand_odds",
+    "Lottery ticket": "lottery_ticket",
+    "20,000 odds": "twenty_thousand_odds",
+    "Defensible 10": "defensible_10",
+    "Match result 10": "match_result_10",
+    "Halves 10": "halves_10",
+    "Corners 10": "corners_10",
+    "xG 10": "xg_10",
+    "NONSENIOR": "nonsenior",
+    "Overnight": "overnight",
+}
+
+
 def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
                       internal_by_name=None):
     """Merge this run's slips into the existing booking file (if any).
@@ -405,11 +429,12 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
     by the thin standing-code entry the loop builds. Top-level keys
     from the existing file are preserved (except date/booked_at_utc);
     when merging, "run" becomes "<existing>+main" so the merged file
-    says what it covers. D-77 (F-252): when internal_by_name is given,
-    a re-book REPLACES the old entries for the same slips — including
-    entries keyed under the other name form (a display-name entry
-    beside this run's internal-name key, or vice versa) — so the
-    9 Dec 20-entry merge cannot recur.
+    says what it covers. D-77 (F-252): a re-book REPLACES the old
+    entries for the same slips — including entries keyed under the
+    other name form (a display-name entry beside this run's
+    internal-name key, or vice versa) — so the 9 Dec 20-entry merge
+    cannot recur. The canonical map is internal_by_name when given,
+    else the built-in display map above (standalone / test calls).
     """
     booking_path = os.path.join(out_dir, f"booking_{date}.json")
     existing = _load_existing_json(
@@ -417,33 +442,31 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
     merged = {"date": date,
               "booked_at_utc": datetime.now(timezone.utc).isoformat(),
               "slips": {}}
+    # F-252 canonical map: the config-derived map when given, else the
+    # built-in fallback (standalone / test calls pass none).
+    _canon_map = (internal_by_name if internal_by_name is not None
+                  else _FALLBACK_DISPLAY_TO_INTERNAL)
     # D-77: never_rebook canons are protected in the drop AND in the
     # loop below — this booker's Overnight log entry can be the thin
     # pool-empty entry, and it must never displace (or delete) the
     # good early-pass record, whichever key form that record is under.
-    _protected = set()
-    if internal_by_name is not None:
-        _protected = {_canonical_slip_key(n, internal_by_name)
-                      for n in never_rebook}
+    _protected = {_canonical_slip_key(n, _canon_map)
+                  for n in never_rebook}
     if existing:
         for k, v in existing.items():
             if k not in ("date", "booked_at_utc", "slips"):
                 merged[k] = v
         merged["slips"].update(existing.get("slips") or {})
-        if internal_by_name is not None:
-            merged["slips"] = _drop_superseded_aliases(
-                merged["slips"], log["slips"], internal_by_name,
-                protected_canons=_protected)
+        merged["slips"] = _drop_superseded_aliases(
+            merged["slips"], log["slips"], _canon_map,
+            protected_canons=_protected)
         if "run" in existing:
             merged["run"] = f"{existing['run']}+main"
     for name, entry in log["slips"].items():
-        if internal_by_name is not None:
-            _canon = _canonical_slip_key(name, internal_by_name)
-            if _canon in _protected and any(
-                    _canonical_slip_key(k, internal_by_name) == _canon
-                    for k in merged["slips"]):
-                continue  # keep the existing (early-pass) record verbatim
-        elif name in never_rebook and name in merged["slips"]:
+        _canon = _canonical_slip_key(name, _canon_map)
+        if _canon in _protected and any(
+                _canonical_slip_key(k, _canon_map) == _canon
+                for k in merged["slips"]):
             continue  # keep the existing (early-pass) record verbatim
         merged["slips"][name] = entry
     return merged, booking_path, bool(existing)
@@ -1079,6 +1102,9 @@ def main():
     # found by its real category, never guessed.
     early = _load_early_codes()
     early_by_cat = {s.get("category"): s for s in early.get("slips") or []}
+    # F-244: the early pass's booking record (early_booking.json) holds
+    # the bound legs for the already-booked Overnight slip; early_codes
+    # holds code/odds only.
     early_booking = _load_early_booking()
     _eb_slips = early_booking.get("slips") or {}
     early_booking_by_cat = _eb_slips if isinstance(_eb_slips, dict) else {}
@@ -1427,10 +1453,15 @@ def main():
             eb_legs = (eb or {}).get("booked_legs") or []
             eb_unmatched = (eb or {}).get("unmatched") or []
             if eb_legs:
+                # F-259: for a carried slip, requested is the legs of
+                # the slip actually booked (the early code's legs), not
+                # the legs of the rebuilt slip handed in — otherwise
+                # requested != booked and book-verify's shortfall line
+                # fails.
                 log["slips"][name] = {"code": e["code"],
                                       "loadUrl": e.get("loadUrl") or
                                       f"https://www.sportybet.com/ng/?shareCode={e['code']}",
-                                      "requested": len(cats[name]),
+                                      "requested": len(eb_legs),
                                       "booked": len(eb_legs),
                                       "totalOdds": e.get("combined_odds"),
                                       "display_name": _display_name_for(
