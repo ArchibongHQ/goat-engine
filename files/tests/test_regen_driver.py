@@ -243,7 +243,7 @@ class TestRegenDriverWiring(unittest.TestCase):
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
                                  "story (story engine --live)", "consensus",
-                                 "verify (Goal Verifier)", "report", "book",
+                                 "verify (engine self-check)", "report", "book",
                                  "checklist (final gate)"])
         slips_calls = [cmd for name, cmd in calls
                        if name.startswith("slips")]

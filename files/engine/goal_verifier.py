@@ -1117,6 +1117,55 @@ def _goal_withheld(args, params, date, run_id, codes, reason, timestamp,
     return result
 
 
+def _write_early_canonical(result, results, swap_records, phase5,
+                           out_dir, date, result_prefix):
+    """Attach the per-leg results + the engine self-check block to an
+    early-WITHHELD result and write the canonical
+    engine_selfcheck_result_<date>.json alongside verifier_result.
+
+    Phase 5: the canonical result is written ALWAYS — the early
+    withhold paths (cannot-derive cap, coverage, timeout, crash,
+    no-removal, bad swap log) return before the main result dict is
+    built, so without this the checklist, the regen driver and the
+    crons would fail on a MISSING file instead of failing loudly on
+    a WITHHELD verdict. Best-effort: a write failure is printed,
+    never fatal — the withhold itself already stands. The C2 list
+    here comes from the per-leg blocks (the post-repair sweep has
+    not run yet on these paths); the main result path still uses
+    the swept list.
+    """
+    result["legs"] = results
+    if phase5:
+        c2 = []
+        for r in results:
+            sc = r.get("engine_selfcheck") or {}
+            d = sc.get("c2_disagreement")
+            if d:
+                c2.append(d)
+        result["engine_selfcheck"] = {
+            "phase5_foldin": True,
+            "flag": "GOAT_PHASE5_VERIFIER_FOLDIN",
+            "mismatch_bar_pts": MISMATCH_BAR_PTS,
+            "block_disagreement_share": BLOCK_DISAGREEMENT_SHARE,
+            "blocking": "always-on (no --blocking opt-in)",
+            "honest_counts": honest_counts(results),
+            "m1_swaps": sum(1 for r in swap_records
+                            if r.get("trigger") == SWAP_TRIGGER_M1
+                            and r.get("kind") == "swap"),
+            "m1_labels": sum(1 for r in swap_records
+                             if r.get("trigger") == SWAP_TRIGGER_M1
+                             and r.get("kind") == "label"),
+            "c2_disagreements": c2,
+        }
+    try:
+        atomic_write_json(
+            os.path.join(out_dir, "%sengine_selfcheck_result_%s.json"
+                         % (result_prefix, date)), result)
+    except Exception as exc:  # noqa: BLE001 — recorded, not fatal
+        print("goal_verifier: early engine_selfcheck result unwritable "
+              "(%s) — verifier_result stands" % exc)
+
+
 def _story_pick_as_candidate(story_pick, event):
     """The story pick as a swap-target candidate, or None.
 
@@ -1937,6 +1986,8 @@ def run_goal_verifier(args, params, timestamp):
             % (type(exc).__name__, exc), timestamp,
             extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_CRASH")
         return 1
 
@@ -1946,6 +1997,17 @@ def run_goal_verifier(args, params, timestamp):
         d12_findings.extend(_merged.check_slip_arithmetic(
             name, slips_by_name[name], verdicts_by_id))
 
+    # Phase 5: the early pass runs in the same dated folder as the
+    # main run, so its result files carry the early_ prefix (the
+    # 9 Dec folder already holds early_verifier_result_<date>.json
+    # on this convention) — otherwise the 01:00 main run would
+    # overwrite the early result, and the early checklist would
+    # later read the main run's file. Detected from the verdicts
+    # filename (early_verdicts.json), the same signal the early
+    # pass already uses for its other files.
+    result_prefix = ("early_"
+                     if os.path.basename(args["verdicts"] or "")
+                     .startswith("early_") else "")
     # --- coverage + cannot-derive cap (probability-based; see module docstring) ---
     legs_reviewed = len(results)
     legs_total = len(verdicts)
@@ -1991,6 +2053,8 @@ def run_goal_verifier(args, params, timestamp):
                    "unjudged_legs": unjudged,
                    "p1_findings": p1_findings})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — %s" % ", ".join(hard))
         return 1
 
@@ -2029,6 +2093,8 @@ def run_goal_verifier(args, params, timestamp):
                     % unbindable[:5], timestamp,
                     extra={"board_hash": digest, "scope": "all"})
                 _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+                _write_early_canonical(result, results, swap_records, phase5,
+                                             out_dir, date, result_prefix)
                 print("RESULT: WITHHELD — SWAP_LOOP_NONTERMINATION")
                 return 1
             p1b_exit, p1b_findings = p1c_exit, p1c_findings
@@ -2046,6 +2112,8 @@ def run_goal_verifier(args, params, timestamp):
             % (len(verdicts), len(in_ids), len(swapped_verdicts), len(out_ids)),
             timestamp, extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_CRASH (no-removal invariant)")
         return 1
 
@@ -2059,6 +2127,8 @@ def run_goal_verifier(args, params, timestamp):
             "swap log unwritable or schema-invalid: %s" % exc, timestamp,
             extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_LOG_INVALID")
         return 1
     log_problems = validate_log(swap_records)
@@ -2068,6 +2138,8 @@ def run_goal_verifier(args, params, timestamp):
             "swap log fails its own schema check: %s" % "; ".join(log_problems[:5]),
             timestamp, extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_LOG_INVALID")
         return 1
 
@@ -2224,17 +2296,6 @@ def run_goal_verifier(args, params, timestamp):
         "would_block": would_block,
         "timestamp": timestamp,
     }
-    # Phase 5: the early pass runs in the same dated folder as the
-    # main run, so its result files carry the early_ prefix (the
-    # 9 Dec folder already holds early_verifier_result_<date>.json
-    # on this convention) — otherwise the 01:00 main run would
-    # overwrite the early result, and the early checklist would
-    # later read the main run's file. Detected from the verdicts
-    # filename (early_verdicts.json), the same signal the early
-    # pass already uses for its other files.
-    result_prefix = ("early_"
-                     if os.path.basename(args["verdicts"] or "")
-                     .startswith("early_") else "")
     verdict_path = os.path.join(
         out_dir, "%sverifier_result_%s.json" % (result_prefix, date))
     # Phase 5 (step 1): the folded-in blocker. A board whose
