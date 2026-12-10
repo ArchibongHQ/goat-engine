@@ -428,7 +428,7 @@ class CliCase(unittest.TestCase):
         return run
 
     def test_cli_flag_off_leaves_inputs_byte_identical(self):
-        with tempfile.TemporaryDirectory(dir="/home/hatch/workspace/scratch/d66-lineup-rerun") as root:
+        with tempfile.TemporaryDirectory() as root:
             run = self._run_dir(root)
             before = {}
             for name in ("slips.json",
@@ -449,7 +449,7 @@ class CliCase(unittest.TestCase):
             self.assertEqual(report["status"], "flag_off")
 
     def test_cli_flag_on_writes_report(self):
-        with tempfile.TemporaryDirectory(dir="/home/hatch/workspace/scratch/d66-lineup-rerun") as root:
+        with tempfile.TemporaryDirectory() as root:
             run = self._run_dir(root)
             env = dict(os.environ)
             env["GOAT_D66_LINEUP_RERUN"] = "1"
