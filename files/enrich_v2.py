@@ -2956,7 +2956,12 @@ for ev in target:
             conflicts[v.get("status")] += 1
 
 coverage = {
-    "date": "2026-12-06",
+    # F-273: the coverage date is the run date (WORK basename), never a
+    # literal — the gate's staleness check requires coverage date == run
+    # date, and a repair re-run after midnight must still write the run
+    # date (RUN_TS is "now" and could be the next day). The rstrip guards
+    # a trailing slash on WORK, matching the gate's own handling.
+    "date": os.path.basename(WORK.rstrip(os.sep)),
     "generated_at_utc": RUN_TS,
     "events_total": N,
     "target_fixtures_non_goal_market": NT,
