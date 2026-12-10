@@ -698,6 +698,45 @@ def build_cands(eid, md):
             cands.append(dict(label=lbl, family="halves", market="2nd Half - Double Chance", specifier="",
                               outcome=out, raw=pout, odds=dc2_odds[idx], imp=dc2_tis[idx], edge=(pout - dc2_tis[idx]) * 100,
                               ev=False, conf_extra=0, in_set=True, not_lose=pout, market_name="2nd Half - Double Chance"))
+    # Half-scoped 1X2 — D-27 (10 Dec 2026): the book offers 1st/2nd
+    # Half 1X2 on ~167 fixtures and ORACLE prices it (audit A6 item
+    # 22); G.O.A.T. never built it. Priced off the half win
+    # probabilities (p_half_win on the half lambdas), de-vigged like
+    # the full-match 1X2. Family "halves". Flag-gated.
+    if gs.d27_new_markets_enabled():
+        for mname, hf, ha, half in (("1st Half - 1X2", md["h1f"], md["a1f"], "1H"),
+                                    ("2nd Half - 1X2", md["h2f"], md["a2f"], "2H")):
+            m = get_markets(eid, mname)
+            if m and all(k in m for k in ("Home", "Draw", "Away")):
+                pwh, pwa = p_half_win(hf, ha), p_half_win(ha, hf)
+                pdh = max(0.0, 1.0 - pwh - pwa)
+                ol = [m["Home"], m["Draw"], m["Away"]]
+                add(f"{half} 1X2 Home", "halves", mname, "", "Home", pwh, ol, 0)
+                add(f"{half} 1X2 Away", "halves", mname, "", "Away", pwa, ol, 2)
+                add(f"{half} 1X2 Draw", "halves", mname, "", "Draw", pdh, ol, 1)
+    # 1st Half Double Chance — D-27 (10 Dec 2026): the 1H twin of the
+    # 2nd Half DC block above (same lambda basis, same overlap de-vig,
+    # same family "halves"; non-EV like the 2H block in this driver —
+    # the rule-25 EV edge is defined on full-match p_win/p_draw, which
+    # do not exist for a half). The merge used to file 1H DC under
+    # double_chance while batch 6 filed it under halves — D-27 aligns
+    # them on halves, and the grading key halves:dc:fh already existed.
+    # Flag-gated.
+    if gs.d27_new_markets_enabled():
+        dc1 = get_markets(eid, "1st Half - Double Chance")
+        if dc1 and all(k in dc1 and _is_live(dc1[k]) for k in ("Home or Draw", "Home or Away", "Draw or Away")):
+            p_h1 = p_half_win(md["h1f"], md["a1f"])
+            p_a1 = p_half_win(md["a1f"], md["h1f"])
+            p_d1 = 1 - p_h1 - p_a1
+            dc1_odds = [dc1["Home or Draw"], dc1["Home or Away"], dc1["Draw or Away"]]
+            dc1_tis, _ = ti(dc1_odds)
+            dc1_tis = [t * 2.0 for t in dc1_tis]
+            for lbl, pout, out in (("1H DC 1X", p_h1 + p_d1, "Home or Draw"), ("1H DC 12", 1 - p_d1, "Home or Away"),
+                                   ("1H DC X2", p_d1 + p_a1, "Draw or Away")):
+                idx = {"1H DC 1X": 0, "1H DC 12": 1, "1H DC X2": 2}[lbl]
+                cands.append(dict(label=lbl, family="halves", market="1st Half - Double Chance", specifier="",
+                                  outcome=out, raw=pout, odds=dc1_odds[idx], imp=dc1_tis[idx], edge=(pout - dc1_tis[idx]) * 100,
+                                  ev=False, conf_extra=0, in_set=True, not_lose=pout, market_name="1st Half - Double Chance"))
     # Totals Over (incl whole lines with push value)
 
     tot = get_markets(eid, "Over/Under")
@@ -740,6 +779,24 @@ def build_cands(eid, md):
             if k in m and ("Under %s" % line) in m:
                 add(f"{side} Team Total Over {line}", fam, mname, spec_total(line), k,
                     p, [m[k], m["Under %s" % line]], 0)
+    # Half-scoped team totals — D-27 (10 Dec 2026): the book offers
+    # 1st/2nd-half team totals (1st Half - Home/Away O/U, 2nd Half -
+    # Home/Away Team Total) and ORACLE prices them (audit A6 item 22:
+    # half DC/1X2/team goals priced but 0 legs); G.O.A.T. never built
+    # them. Same Poisson team-total pricing as the full-match loop,
+    # off the half lambdas (h1f/a1f for 1H, h2f/a2f for 2H). Over only
+    # (Under is Under-direction, banned by rule 17). Flag-gated.
+    if gs.d27_new_markets_enabled():
+        for mname, lam_t, side, half in (("1st Half - Home O/U", md["h1f"], "Home", "1H"),
+                                        ("1st Half - Away O/U", md["a1f"], "Away", "1H"),
+                                        ("2nd Half - Home Team Total", md["h2f"], "Home", "2H"),
+                                        ("2nd Half - Away Team Total", md["a2f"], "Away", "2H")):
+            m = get_markets(eid, mname)
+            for line, p in ((0.5, 1 - pois(lam_t, 0)), (1.5, 1 - pois(lam_t, 0) - pois(lam_t, 1))):
+                k = "Over %s" % line
+                if k in m and ("Under %s" % line) in m:
+                    add(f"{half} {side} Team Total Over {line}", "team_totals", mname, spec_total(line), k,
+                        p, [m[k], m["Under %s" % line]], 0)
     # Halves totals
     h1 = get_markets(eid, "1st Half - Over/Under")
     h2 = get_markets(eid, "2nd Half - Total") or get_markets(eid, "2nd Half - Over/Under")
@@ -795,6 +852,51 @@ def build_cands(eid, md):
     # from the Poisson total, which is how 22 picks were made on a rate
     # that was never computed. The Yes side stays Under-direction and
     # banned by rule 17.
+    # Clean Sheet / Win to Nil — D-27 (10 Dec 2026): one family for
+    # all clean-sheet shapes. Priced off the one exact Poisson grid
+    # (same pattern as Draw-or-BTTS): P(team clean sheet) =
+    # P(opponent goals = 0); P(win to nil) = P(win AND opponent 0);
+    # P(Or Any Clean Sheet) = P(result) + P(any clean sheet) -
+    # P(result AND any clean sheet), all terms from the grid — never
+    # the independence shortcut. P(draw AND any clean sheet) is P(0-0)
+    # (a draw with a clean sheet either side is goalless). Yes only
+    # (like BTTS Yes only). Flag-gated.
+    if gs.d27_new_markets_enabled():
+        _ph_s, _pd_s, _pa_s = p_1x2(md["lh"], md["la"])
+        _p_cs_h = pois(md["la"], 0)   # home clean sheet: away scores 0
+        _p_cs_a = pois(md["lh"], 0)   # away clean sheet: home scores 0
+        _p_any_cs = _p_cs_h + _p_cs_a - _p_cs_h * _p_cs_a
+        _p_wtn_h = (1 - pois(md["lh"], 0)) * _p_cs_h
+        _p_wtn_a = _p_cs_a * (1 - pois(md["la"], 0))
+        _p_00 = pois(md["lh"], 0) * pois(md["la"], 0)
+        _cs = (
+            ("Home Team Clean Sheet", _p_cs_h),
+            ("Away Team Clean Sheet", _p_cs_a),
+            ("Home Team Win To Nil", _p_wtn_h),
+            ("Away Team Win To Nil", _p_wtn_a),
+            ("Home Or Any Clean Sheet", _ph_s + _p_any_cs - _p_wtn_h),
+            ("Away Or Any Clean Sheet", _pa_s + _p_any_cs - _p_wtn_a),
+            ("Draw Or Any Clean Sheet", _pd_s + _p_any_cs - _p_00),
+        )
+        # Half-scoped clean sheets / win-to-nil, off the half lambdas.
+        _p_cs_h1 = pois(md["a1f"], 0); _p_cs_a1 = pois(md["h1f"], 0)
+        _p_cs_h2 = pois(md["a2f"], 0); _p_cs_a2 = pois(md["h2f"], 0)
+        _cs_h = (
+            ("1st Half - Home Clean Sheet", _p_cs_h1),
+            ("1st Half - Away Clean Sheet", _p_cs_a1),
+            ("2nd Half - Home Clean Sheet", _p_cs_h2),
+            ("2nd Half - Away Clean Sheet", _p_cs_a2),
+            ("HT Home to Win to Nil Yes/No", (1 - pois(md["h1f"], 0)) * _p_cs_h1),
+            ("HT Away to Win to Nil Yes/No", _p_cs_a1 * (1 - pois(md["a1f"], 0))),
+            ("2nd Half Home to Win to Nil Y/N", (1 - pois(md["h2f"], 0)) * _p_cs_h2),
+            ("2nd Half Away to Win to Nil Y/N", _p_cs_a2 * (1 - pois(md["a2f"], 0))),
+        )
+        for _mname, _p in list(_cs) + list(_cs_h):
+            _m = get_markets(eid, _mname)
+            if _m and "Yes" in _m and "No" in _m:
+                _lbl = _mname.replace(" Yes/No", "").replace(" Y/N", "") + " Yes"
+                add(_lbl, "clean_sheet", _mname, "", "Yes",
+                    _p, [_m["Yes"], _m["No"]], 0)
     bh = get_markets(eid, "Both Halves Under X.5")
     if bh and "No" in bh and "Yes" in bh and md.get("bh_measured") is not None:
         p_no, _nh, _na, _src = md["bh_measured"]
@@ -1156,7 +1258,7 @@ FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3
             "goal_bounds", "excluded_number_of_goals", "to_qualify", "corners",
             "second_half_goals",
             "anytime_goalscorer", "shots_on_target", "draw_or_btts",
-            "cards_shots_fouls_offsides"]
+            "clean_sheet", "cards_shots_fouls_offsides"]
 
 def build_families(eid, md, cands, pick):
     fams = {}
@@ -1281,11 +1383,11 @@ def build_families(eid, md, cands, pick):
     # no joint model in this driver — recorded evaluated-not-selected,
     # never silently skipped. "Draw Or GG/NG" is NOT in this list any
     # more: Phase 1 prices it under its own family, draw_or_btts.
-    or_unpriced = [nm for nm in ("Home Team Or GG/NG", "Away Team Or GG/NG",
-                                 "Home Or Any Clean Sheet", "Draw Or Any Clean Sheet",
-                                 "Away Or Any Clean Sheet") if has_market(eid, nm)]
-    or_note = (" Or-GG / Or-Clean-Sheet markets offered but not priced (no joint model for "
-               "clean-sheet/BTTS OR combos) — evaluated, not selected." if or_unpriced else "")
+    # The Or-Clean-Sheet names are not in this list either:
+    # D-27 prices them under clean_sheet.
+    or_unpriced = [nm for nm in ("Home Team Or GG/NG", "Away Team Or GG/NG") if has_market(eid, nm)]
+    or_note = (" Or-GG markets offered but not priced (no joint model for "
+               "BTTS OR combos) — evaluated, not selected." if or_unpriced else "")
     fams["result_and_totals"] = dict(selected=(pick and pick["family"] == "result_and_totals"),
         reason=("Joint probabilities from the exact Poisson grid (no independence assumption). " + (s or "Not offered.") + or_note + (" SELECTED." if pick and pick["family"] == "result_and_totals" else " Not selected; Under-side combos are Under-direction, banned by rule 17.")))
     s = summ("goal_bounds")
@@ -1294,6 +1396,24 @@ def build_families(eid, md, cands, pick):
     s = summ("excluded_number_of_goals")
     fams["excluded_number_of_goals"] = dict(selected=(pick and pick["family"] == "excluded_number_of_goals"),
         reason=("Exact-total exclusions priced from the book's de-vigged exact-total distribution (FIX 1: P(total != k) = 1 - q(k) off the Goal Bounds partition, not Poisson); margin-removed implied over the six-outcome /5 partition (the six 'not k' fair probs sum to 5). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "excluded_number_of_goals" else " Not selected; the '5+' outcome is total <= 4, i.e. Under-direction, banned by rule 17 and never priced.")))
+    # clean_sheet — D-27 (10 Dec 2026): team / win-to-nil / half-scoped
+    # / Or-Any clean sheets, all priced off the one exact Poisson grid.
+    s = summ("clean_sheet")
+    _cs_offered = any(has_market(eid, nm) for nm in (
+        "Home Team Clean Sheet", "Away Team Clean Sheet",
+        "Home Team Win To Nil", "Away Team Win To Nil",
+        "HT Home to Win to Nil Yes/No", "HT Away to Win to Nil Yes/No",
+        "Home Or Any Clean Sheet", "Away Or Any Clean Sheet",
+        "Draw Or Any Clean Sheet", "1st Half - Home Clean Sheet",
+        "1st Half - Away Clean Sheet", "2nd Half - Home Clean Sheet",
+        "2nd Half - Away Clean Sheet",
+        "2nd Half Home to Win to Nil Y/N",
+        "2nd Half Away to Win to Nil Y/N"))
+    fams["clean_sheet"] = dict(selected=(pick and pick["family"] == "clean_sheet"),
+        reason=("Clean-sheet probabilities from the exact Poisson grid (no independence assumption). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "clean_sheet" else " Not selected.")) if s else
+        (("Clean Sheet offered but not priced: D-27 rollout flag off (GOAT_D27_NEW_MARKETS unset). Not selected.")
+         if _cs_offered and not gs.d27_new_markets_enabled() else
+         "Clean-sheet probabilities from the exact Poisson grid (no independence assumption). Not offered. Not selected."))
     s = summ("to_qualify")
 
     sel = pick and pick["family"] == "to_qualify"
