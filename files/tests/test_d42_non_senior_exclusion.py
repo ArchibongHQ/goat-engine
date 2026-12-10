@@ -48,6 +48,16 @@ def _v(**kw):
             "btts": {"selected": False, "score": 60.0},
         },
         "rationale": "test pick",
+        # Pick-derived audit fields a SELECTION carries after the
+        # merge's normalise_verdict (best-pick check, flagging,
+        # story resolution): the conversion must drop them, not keep
+        # the void pick's values.
+        "best_alternative": {"family": "btts", "market": "btts",
+                             "combined_score": 85.0},
+        "best_pick_flag": False,
+        "flag_for_review": True,
+        "flag_reasons": ["selection outscored by btts"],
+        "story_resolution": "engine_stands:too far",
     }
     v.update(kw)
     return v
@@ -221,6 +231,10 @@ class TestD42Apply(unittest.TestCase):
         # Evaluated families kept, none selected.
         self.assertTrue(all(not f.get("selected")
                             for f in v["evaluated_families"].values()))
+        # Pick-derived audit fields dropped (never stale on a NO_BET).
+        for k in ("best_alternative", "best_pick_flag",
+                  "flag_for_review", "flag_reasons", "story_resolution"):
+            self.assertNotIn(k, v, k)
         # Audit fields kept.
         self.assertTrue(v["thin_data"])
         self.assertEqual(v["level"], "Senior")

@@ -2680,7 +2680,19 @@ def apply_d42_exclusion(v, code):
     nulled, evaluated_families kept with no family selected, Data and
     level kept for audit. Records the structured reason code and a
     rationale naming the rule, the class/level and the Data score.
-    Returns the code. The verdict is mutated in place."""
+    Returns the code. The verdict is mutated in place.
+
+    Pick-derived audit fields are dropped, not kept stale: the
+    best-pick check (best_alternative, best_pick_flag), the merge
+    flagging (flag_for_review, flag_reasons) and the story resolution
+    label (story_resolution) are all set by normalise_verdict on
+    SELECTIONs only, so a NO_BET that went through the merge normally
+    never carries them. The story-application fields (story_applied,
+    story_disagrees, pick_changed_from, decision_reason, story_pick,
+    story_resolution_reason) are kept: they record what the story did
+    to the pick before the exclusion, and the merge report's D-42
+    correction records the exclusion itself.
+    """
     data = d42_data_score(v)
     cls, why = d42_classify(v)
     level = v.get("level") or "Senior"
@@ -2710,6 +2722,11 @@ def apply_d42_exclusion(v, code):
     v["no_bet_reason_code"] = code
     v["no_bet_reason"] = text
     v["rationale"] = text
+    # Pick-derived audit fields (normalise_verdict sets these on
+    # SELECTIONs only): a NO_BET must not carry the void pick's.
+    for _k in ("best_alternative", "best_pick_flag", "flag_for_review",
+               "flag_reasons", "story_resolution"):
+        v.pop(_k, None)
     efs = v.get("evaluated_families")
     if isinstance(efs, dict):
         for fam in efs.values():
