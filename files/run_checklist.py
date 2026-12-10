@@ -121,13 +121,14 @@ CANONICAL = {"1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_
              "totals", "asian_totals", "team_totals", "btts", "both_halves", "halves",
              "second_half_goals", "result_and_totals", "goal_bounds",
              "excluded_number_of_goals", "to_qualify", "corners",
-             "cards_shots_fouls_offsides"}
+             "clean_sheet", "cards_shots_fouls_offsides"}
 # F-215 (6 Dec 2026): the 18-key union — 16 canonical keys (incl.
 # second_half_goals + excluded_number_of_goals, per Peter's taxonomy
 # ruling) + the 2 cut families (asian_totals, cards_shots_fouls_offsides),
 # which batches 1-3 record as evaluated-not-selected. The old 16-key set
 # lacked the two canonical keys, so `extra` below FAILed an-checklist on
 # every post-fix board.
+# D-27 (10 Dec 2026): 19 keys — clean_sheet joins the canonical set.
 BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
          "PENDING": "#57606a", "N/A": "#57606a"}
 # The approved 12 slip categories (plan §14, 2 Dec 2026 slip structure
@@ -228,7 +229,7 @@ def market_families(name):
     ...) return an empty set — the analysis is not required to price them."""
     n = (name or "")
     if n.startswith("H2H") or n.startswith("Player"):
-        return set()  # player props, outside the 16 canonical families
+        return set()  # player props, outside the 17 canonical families
     fams = set()
     if "Corner" in n:
         fams.add("corners")
@@ -256,6 +257,9 @@ def market_families(name):
         fams.add("1x2")
     if "GG/NG" in n or "BTTS" in n or "Both Teams Score" in n or "Both Teams To Score" in n:
         fams.add("btts")
+    # D-27: Clean Sheet / Win to Nil shapes file under the new family.
+    if "Clean Sheet" in n or "Win to Nil" in n or "Win To Nil" in n:
+        fams.add("clean_sheet")
     # Totals families. 'Total Corners' is corners, not totals.
     if "Corner" not in n and not any(k in nl for k in ("card", "booking", "sending off", "shot", "foul", "offside")):
         if ("Over/Under" in n or "O/U" in n or "Total" in n or "Multigoal" in n

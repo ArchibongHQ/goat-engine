@@ -45,7 +45,8 @@ def atomic_write(path, obj):
         json.dump(obj, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
 
-# Canonical 16 (5 Dec value fix / goat_merge WHITELIST_FAMILIES): asian_totals
+# Canonical 17 (5 Dec value fix / goat_merge WHITELIST_FAMILIES, plus
+# clean_sheet, D-27, 10 Dec 2026): asian_totals
 # and cards_shots_fouls_offsides are CUT; second_half_goals and
 # excluded_number_of_goals are live. Order matches build_early_analysis.
 # (Live-port, D-17 branch: the live file already has this; the repo
@@ -57,12 +58,13 @@ def atomic_write(path, obj):
 # (cards_shots_fouls_offsides). Order still matches build_early_analysis.
 # The merge-mode assertion below compares keys exactly, so this list
 # must track the early driver's register or the early pass crashes.
+# D-27 (10 Dec 2026): 22 keys — clean_sheet joins the whitelist.
 FAMILIES = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
             "totals", "team_totals", "btts", "both_halves", "halves",
             "result_and_totals", "goal_bounds", "to_qualify", "corners",
             "second_half_goals", "excluded_number_of_goals", "asian_totals",
             "anytime_goalscorer", "shots_on_target", "draw_or_btts",
-            "cards_shots_fouls_offsides"]
+            "clean_sheet", "cards_shots_fouls_offsides"]
 
 def leg_family(v):
     """The selected family of a verdict (from evaluated_families)."""

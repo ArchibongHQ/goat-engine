@@ -5,7 +5,7 @@ The grading arithmetic is ORACLE's `tools/settlement/grading.py`, copied
 VERBATIM into oracle_grading.py in this directory (HEAD 184ce80d, fetched
 via the GitHub MCP read tool; the `ref` parameter accepts branches/tags
 only, so the copy is from the default branch at that HEAD). This module is
-the G.O.A.T. ADAPTER: it maps G.O.A.T.'s 16 canonical market families onto
+the G.O.A.T. ADAPTER: it maps G.O.A.T.'s 17 canonical market families onto
 ORACLE's market-type vocabulary and converts ORACLE's Grade into the
 (letter, profit_fraction, pnl) rows scoring.py needs.
 
@@ -102,8 +102,17 @@ def market_grade_key(pick):
     fam = pick.get("market_family")
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
+    if fam == "team_totals":
+        # D-27: half-scoped team totals grade from the half's team
+        # goals (HT goals for 1H, FT-minus-HT for 2H), never the
+        # full-time team goals.
+        if "1st Half" in market:
+            return "team_totals:fh"
+        if "2nd Half" in market:
+            return "team_totals:sh"
+        return "team_totals"
     if fam in ("1x2", "double_chance", "draw_no_bet", "asian_handicap",
-               "totals", "asian_totals", "team_totals", "btts",
+               "totals", "asian_totals", "btts",
                "second_half_goals", "goal_bounds", "handicap_3way",
                "to_qualify",
                # Phase 1 (10 Dec 2026): the four new families. Their
@@ -120,6 +129,14 @@ def market_grade_key(pick):
                 return "halves:dc:fh"
             if "2nd Half" in market:
                 return "halves:dc:sh"
+            return None
+        if "1X2" in market:
+            # D-27: half-scoped 1X2 grades from the half-time score,
+            # never as a half total.
+            if "1st Half" in market:
+                return "halves:1x2:fh"
+            if "2nd Half" in market:
+                return "halves:1x2:sh"
             return None
         if "1st Half" in market:
             return "halves:totals:fh"
@@ -166,6 +183,24 @@ def market_grade_key(pick):
             return "result_and_totals:dc_and"
         if _R_AND_TOTALS_AND.match(outcome):
             return "result_and_totals:and"
+        return None
+    if fam == "clean_sheet":
+        # D-27: one family, the shape rides in the key (the variant
+        # rides in the market name, like excluded_number_of_goals).
+        if "Or Any Clean Sheet" in market:
+            return "clean_sheet:or_any"
+        if "Win to Nil" in market or "Win To Nil" in market:
+            if "1st Half" in market or market.startswith("HT "):
+                return "clean_sheet:win_to_nil:fh"
+            if "2nd Half" in market:
+                return "clean_sheet:win_to_nil:sh"
+            return "clean_sheet:win_to_nil"
+        if "Clean Sheet" in market:
+            if "1st Half" in market:
+                return "clean_sheet:team:fh"
+            if "2nd Half" in market:
+                return "clean_sheet:team:sh"
+            return "clean_sheet:team"
         return None
     return None
 
@@ -390,6 +425,23 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "team_totals":
+            if key in ("team_totals:fh", "team_totals:sh"):
+                # D-27: half-scoped team totals grade from the half's
+                # team goals via the oracle's fh_/sh_ team legs (the
+                # oracle grades the stripped base on the half score; a
+                # missing HT score is not_gradeable).
+                total = _spec_value(spec, "total")
+                if total is None:
+                    return _not_gradeable(f"team-total pick without total specifier: {spec!r}")
+                side = "over" if outcome.startswith("Over") else ("under" if outcome.startswith("Under") else None)
+                if side is None:
+                    return _not_gradeable(f"unparseable team-total outcome: {outcome!r}")
+                tside = "home" if "Home" in market else ("away" if "Away" in market else None)
+                if tside is None:
+                    return _not_gradeable(f"team-total market does not name a side: {market!r}")
+                prefix = "fh_" if key == "team_totals:fh" else "sh_"
+                leg = f"{prefix}team_{tside}_{side}{_digits_line(total)}"
+                return _grade_via_leg(leg, mr, odds, line=total)
             total = _spec_value(spec, "total")
             if total is None:
                 return _not_gradeable(f"team total pick without total specifier: {spec!r}")
@@ -458,6 +510,21 @@ def grade_goat_pick(pick, result_row):
                              f"halves DC market is neither 1st nor 2nd half: "
                              f"{market!r}")
                 return _grade_via_leg(f"{prefix}{dc}", mr, odds)
+            if "1X2" in market:
+                # D-27: half-scoped 1X2 grades from the half-time score
+                # via the oracle's fh_/sh_ prefix legs (home/draw/away).
+                # A missing HT score is not_gradeable, never graded
+                # from the FT score.
+                mt = {"Home": "home", "Draw": "draw", "Away": "away"}.get(outcome)
+                if mt is None:
+                    return _not_gradeable(f"unparseable halves 1X2 outcome: {outcome!r}")
+                prefix = ("fh_" if "1st Half" in market else
+                          "sh_" if "2nd Half" in market else None)
+                if prefix is None:
+                    _no_rule(pick, key,
+                             f"halves 1X2 market is neither 1st nor 2nd half: "
+                             f"{market!r}")
+                return _grade_via_leg(f"{prefix}{mt}", mr, odds)
             total = _spec_value(spec, "total")
             if total is None:
                 return _not_gradeable(f"halves pick without total specifier: {spec!r}")
@@ -469,6 +536,52 @@ def grade_goat_pick(pick, result_row):
                 _no_rule(pick, key,
                          f"halves market is neither 1st nor 2nd half: {market!r}")
             return _grade_via_leg(f"{prefix}{side}{_digits_line(total)}", mr, odds, line=total)
+        if fam == "clean_sheet":
+            # D-27: Yes only (like BTTS Yes only); the No side is never
+            # priced. Or-Any combos grade directly from the FT score
+            # (the oracle has no union leg for them); the rest route
+            # through the oracle's cs_/wtn_ legs, whose fh_/sh_
+            # prefixes grade the half score (a missing HT score is
+            # not_gradeable, never graded from the FT score).
+            if outcome != "Yes":
+                return _not_gradeable(
+                    f"Clean Sheet No is not priced (Yes only): {market!r}")
+            side = "home" if "Home" in market else ("away" if "Away" in market else None)
+            if key == "clean_sheet:or_any":
+                if "Draw Or" in market:
+                    won = (mr.home_goals == mr.away_goals
+                           or mr.home_goals == 0 or mr.away_goals == 0)
+                elif side is None:
+                    return _not_gradeable(
+                        f"unparseable Or-Any-Clean-Sheet market: {market!r}")
+                elif side == "home":
+                    won = (mr.home_goals > mr.away_goals
+                           or mr.home_goals == 0 or mr.away_goals == 0)
+                else:
+                    won = (mr.away_goals > mr.home_goals
+                           or mr.home_goals == 0 or mr.away_goals == 0)
+                word = "win" if won else "loss"
+                frac = STAKE_FRACTION[word]
+                return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
+                        "profit_fraction": frac,
+                        "profit_units": profit_units(frac, odds) if odds is not None else None,
+                        "reason": None}
+            if side is None:
+                return _not_gradeable(
+                    f"clean-sheet market does not name a side: {market!r}")
+            _CS_LEG = {
+                "clean_sheet:team": "cs_%s",
+                "clean_sheet:team:fh": "cs_1h_%s",
+                "clean_sheet:team:sh": "sh_cs_%s",
+                "clean_sheet:win_to_nil": "wtn_%s",
+                "clean_sheet:win_to_nil:fh": "fh_wtn_%s",
+                "clean_sheet:win_to_nil:sh": "sh_wtn_%s",
+            }
+            _tmpl = _CS_LEG.get(key)
+            if _tmpl is None:
+                _no_rule(pick, key,
+                         f"clean-sheet shape matches no grading rule: {market!r}")
+            return _grade_via_leg(_tmpl % side, mr, odds)
         if fam == "second_half_goals":
             # 2nd-half goals = FT minus HT (closes F-239; 8 legs on 8 Dec
             # 2026). Needs the HT score: without it the 2nd-half goals are

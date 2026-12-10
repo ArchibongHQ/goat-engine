@@ -96,8 +96,8 @@ Fix 8 (phantoms): eventIds matching ^sr:match:11111111 are dropped at
     acquisition (drop_phantom_fixtures, used by acquire.py) and are a
     merge problem here; validate_board.py fails them as a backstop.
 Fix 9 (best pick): every evaluated_families entry must record a numeric
-    combined_score. The dict carries the 16 canonical whitelist families
-    (5 Dec 2026, D-b B2 as amended A2/A3) PLUS the 2 cut families
+    combined_score. The dict carries the 17 canonical whitelist families
+    (5 Dec 2026, D-b B2 as amended A2/A3; + clean_sheet, D-27, 10 Dec 2026) PLUS the 2 cut families
     (asian_totals, cards_shots_fouls_offsides) whenever the book offers
     them — a cut family is recorded evaluated-not-selected (selected
     false, combined_score 0.0, reason recorded), never selected. That is
@@ -150,8 +150,8 @@ TOL_EDGE = 1.0            # points; absorbs 1dp rounding of the inputs
 BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 
 # Whitelist (FIX_PLAN §6, Peter-approved 5 Dec 2026, D-b B2 market-level):
-# the 16 canonical market families a board may select (D-b B2 as
-# amended A2/A3). The 2 cut keys (asian_totals,
+# the 17 canonical market families a board may select (D-b B2 as
+# amended A2/A3; + clean_sheet, D-27, 10 Dec 2026). The 2 cut keys (asian_totals,
 # cards_shots_fouls_offsides) may never be SELECTED — a cut family
 # recorded as market_family, or marked selected in evaluated_families,
 # is a merge problem. But they MUST be recorded in evaluated_families
@@ -166,13 +166,14 @@ BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 # the 16 above plus Anytime Goalscorer, Shots on Target, Draw-or-BTTS
 # and Asian Totals (moved out of CUT). Count settled by the market
 # catalogue audit (files/market_catalogue.json, 9+10 Dec offered names).
+# D-27 (10 Dec 2026): 21 whitelist families — clean_sheet joins.
 WHITELIST_FAMILIES = frozenset({
     "1x2", "double_chance", "draw_no_bet", "totals", "asian_handicap",
     "result_and_totals", "halves", "both_halves", "to_qualify",
     "goal_bounds", "corners", "team_totals", "btts", "handicap_3way",
     "second_half_goals", "excluded_number_of_goals",
     "anytime_goalscorer", "shots_on_target", "draw_or_btts",
-    "asian_totals",
+    "asian_totals", "clean_sheet",
 })
 CUT_FAMILIES = frozenset({
     "cards_shots_fouls_offsides",
@@ -190,10 +191,13 @@ def _infer_family(market, outcome):
         return None
     if m in ("1x2", "match result") or "full time result" in m:
         return "1x2"
-    # 2nd Half Double Chance is a HALVES-family market (engine +
-    # whitelist table, 5 Dec 2026): it pools into Halves 10 and its
-    # probability comes from 2H rates, never the full-match 1X2.
-    if "2nd half" in m and "double chance" in m:
+    # 1st/2nd Half Double Chance is a HALVES-family market (engine +
+    # whitelist table, 5 Dec 2026 for 2H; D-27, 10 Dec 2026 for 1H):
+    # it pools into Halves 10 and its probability comes from the half
+    # rates, never the full-match 1X2. (The merge used to file 1H DC
+    # under double_chance while batch 6 filed it under halves — D-27
+    # aligns them; the grading key halves:dc:fh already existed.)
+    if ("1st half" in m or "2nd half" in m) and "double chance" in m:
         return "halves"
     if "double chance" in m:
         return "double_chance"
@@ -209,6 +213,13 @@ def _infer_family(market, outcome):
         # family): match, Home, Away and First Half variants share one
         # key; the variant rides in the market name.
         return "excluded_number_of_goals"
+    if "clean sheet" in m or "win to nil" in m:
+        # D-27 (10 Dec 2026): Clean Sheet / Win to Nil is one family
+        # (team, win-to-nil, half-scoped and Or-Any variants share the
+        # key; the variant rides in the market name). This arm sits
+        # BEFORE the half arm below, so the half-scoped clean sheets
+        # file here, not under halves.
+        return "clean_sheet"
     if "goal bounds" in m:
         return "goal_bounds"
     if "to qualify" in m or "to advance" in m:
@@ -268,7 +279,10 @@ def _infer_family(market, outcome):
             # totals stay in halves EXCEPT the Over 0.5 line, which is
             # cut (A2: cut = 1st Half Total Over 0.5 only) — returning
             # None makes the merge flag it as a problem, fail-closed.
-            if "home o/u" in m or "away team total" in m:
+            if "home o/u" in m or "away team total" in m or "home team total" in m:
+                # D-27: "2nd Half - Home Team Total" used to fall through
+                # to second_half_goals while its Away twin filed under
+                # team_totals — both are team totals now, matching batch 6.
                 return "team_totals"
             if "2nd half" in m or m.startswith("h2 "):
                 return "second_half_goals"
@@ -747,8 +761,8 @@ def _best_pick(v):
     7 Dec 2026: a cut family may be RECORDED evaluated-not-selected when
     offered — selected false — but it is never eligible to be the pick,
     so it never enters the best-pick scoring pool). The dict carries the
-    16 canonical whitelist families (5 Dec 2026, D-b B2 as amended
-    A2/A3) plus the cut families when offered; a cut family marked
+    17 canonical whitelist families (5 Dec 2026, D-b B2 as amended
+    A2/A3; + clean_sheet, D-27, 10 Dec 2026) plus the cut families when offered; a cut family marked
     selected, or an unknown key, is a problem."""
     problems, flags = [], []
     ef = v.get("evaluated_families")
