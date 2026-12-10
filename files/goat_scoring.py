@@ -430,7 +430,7 @@ def pattern_score_for_pick(pick, story_verdict, cands=None):
 
 def is_or_under_market(market, outcome=None):
     """True when a market is an "Or Under" combo (F-250 rule, carried
-    into the story-first path by Phase 8, F-290).
+    into the story-first path by Phase 8, F-301).
 
     The rule, exactly as the old path states it in
     validate_board.is_under, goat_verifier_rederive.is_under_direction,
@@ -1597,7 +1597,7 @@ def _decide_pick_gated(cands, story_verdict):
     and goat_merge._dp_eligible build); with the Phase 7 flag OFF
     the floor still applies exactly as before."""
     pool = [c for c in cands if c.get("eligible")]
-    # Phase 8 (F-290): the gate applies the F-250 "Or Under" rule
+    # Phase 8 (F-301): the gate applies the F-250 "Or Under" rule
     # itself, not only through the "eligible" flag — a driver-built
     # list can mark an Or Under combo eligible (the 9 Dec batch-4
     # driver did exactly that), and the gate must not let it through
@@ -1789,7 +1789,7 @@ def decide_pick(cands, story_verdict=None):
         return decision
     pool = [c for c in cands if c.get("eligible")]
     if phase2_story_first():
-        # Phase 8 (F-290): the pick applies the F-250 "Or Under"
+        # Phase 8 (F-301): the pick applies the F-250 "Or Under"
         # rule itself — an Or Under combo must never be the pre-story
         # max-EDGE pick or the story candidate on a stale driver
         # "eligible" flag. The merge recomputes eligibility, so on
@@ -1801,7 +1801,7 @@ def decide_pick(cands, story_verdict=None):
     fallback_used = False
     if not pool:
         if phase2_story_first():
-            # Phase 8 (F-290): the rule-21 fallback must not rescue
+            # Phase 8 (F-301): the rule-21 fallback must not rescue
             # an Or Under pick. The old fallback takes max-EDGE over
             # ALL candidates, eligibility ignored, so a fixture whose
             # only high-edge candidate is an Or Under combo would ship

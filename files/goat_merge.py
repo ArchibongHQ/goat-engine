@@ -2105,7 +2105,7 @@ def _story_ineligible_why(story_cand):
 
 def _board_pick_is_under(v):
     """True when a merged verdict's PUBLISHED pick is Under-direction
-    (Phase 8, F-290) — the verdict-level form of the F-250 rule.
+    (Phase 8, F-301) — the verdict-level form of the F-250 rule.
 
     The check is _is_under_candidate on a candidate-shaped view of
     the verdict (family + market name + outcome), so it is the SAME
@@ -2126,7 +2126,7 @@ def _board_pick_is_under(v):
 def _try_under_pivot(v, pick, model, event, flags_verdict,
                      decision_reason, final_story_flags, counts):
     """Swap an Under-direction published pick to decide_pick's pick
-    (Phase 8, F-290). Returns True on a swap, False otherwise.
+    (Phase 8, F-301). Returns True on a swap, False otherwise.
 
     The published pick was built by a batch driver and can be stale:
     the 9 Dec board shipped five "Or Under" picks the drivers had
@@ -2180,7 +2180,7 @@ def _try_under_pivot(v, pick, model, event, flags_verdict,
         "pivot_target": new_pick,
         "pivot_target_family": new_family,
         "reason": reason,
-        "source": "merge-time under pivot (Phase 8, F-290)"}
+        "source": "merge-time under pivot (Phase 8, F-301)"}
     if not is_story_pick:
         # _swap_pick appended the binding sentence under the Phase 2
         # flag; the story did not drive this swap, so the sentence is
@@ -2191,7 +2191,7 @@ def _try_under_pivot(v, pick, model, event, flags_verdict,
         if rat.endswith(bind_sentence):
             rat = rat[:-len(bind_sentence)]
         v["rationale"] = rat + (" Under-direction published pick "
-                                "pivoted at merge (Phase 8, F-290).")
+                                "pivoted at merge (Phase 8, F-301).")
     applied, disagrees, abstains = _set_story_flags(
         v, flags_verdict, is_story_pick, final_story_flags, True, reason)
     if disagrees:
@@ -2248,7 +2248,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         eff_verdict["market"] = decision["story_market_used"]["market"]
         eff_verdict["outcome"] = decision["story_market_used"]["outcome"]
     v["story_fallthrough"] = decision.get("story_fallthrough") or []
-    # Phase 8 (F-290): the published pick is a batch-driver pick and
+    # Phase 8 (F-301): the published pick is a batch-driver pick and
     # can be stale — the 9 Dec board shipped five "Or Under" picks
     # the drivers had marked eligible. The branches below let the
     # published pick stand when no story market is gated (or no gated
@@ -2435,7 +2435,7 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
     board_is_story = found and _same_pick(
         story_cand.get("market"), story_cand.get("outcome"),
         v.get("market"), v.get("outcome"))
-    # Phase 8 (F-290): under the Phase 2 flag an Under-direction
+    # Phase 8 (F-301): under the Phase 2 flag an Under-direction
     # published pick must never stand — same hole as the Phase 3
     # path (the 9 Dec board shipped five "Or Under" picks the
     # drivers had marked eligible, and the "stands" branches below
