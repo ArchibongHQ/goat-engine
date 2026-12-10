@@ -51,10 +51,19 @@ def _batch4_fallback(scored, pick):
     alt_ok = [c for c in alt
               if c["score"]["value_edge"] >= gs.PIVOT_FALLBACK_VALUE_FLOOR]
     if alt_ok:
-        alt_ok.sort(key=lambda c: c["score"]["total"], reverse=True)
+        # Phase 7 (10 Dec 2026): flag ON ranks by calibrated edge
+        # (raw not-lose as tie-break), flag OFF keeps the combined
+        # score — exactly the conditional sort in analyse_batch4.py.
+        alt_ok.sort(key=lambda c: ((c["score"]["value_edge"],
+                                    c["not_lose"])
+                                   if gs.phase7_objective() else
+                                   c["score"]["total"]), reverse=True)
         return alt_ok[0], True, None
     if alt:
-        _blocked = max(alt, key=lambda c: c["score"]["total"])
+        _blocked = max(alt, key=lambda c: ((c["score"]["value_edge"],
+                                            c["not_lose"])
+                                           if gs.phase7_objective() else
+                                           c["score"]["total"]))
         return pick, False, {
             "pivot_blocked": True,
             "blocked_reason": "fallback_below_floor",
@@ -76,10 +85,17 @@ def _batch5_fallback(sel, pick_c):
     alt_ok = [c for c in alt
               if c["value_edge"] >= gs.PIVOT_FALLBACK_VALUE_FLOOR]
     if alt_ok:
-        alt_ok.sort(key=lambda c: c["combined_score"], reverse=True)
+        # Phase 7 (10 Dec 2026): flag ON ranks by calibrated edge
+        # (raw_pct as tie-break), flag OFF keeps the combined score —
+        # exactly the conditional sort in build_batch5.py.
+        alt_ok.sort(key=lambda c: ((c["value_edge"], c["raw_pct"])
+                                   if gs.phase7_objective() else
+                                   c["combined_score"]), reverse=True)
         return alt_ok[0], True, None
     if alt:
-        _blocked = max(alt, key=lambda c: c["combined_score"])
+        _blocked = max(alt, key=lambda c: ((c["value_edge"], c["raw_pct"])
+                                           if gs.phase7_objective() else
+                                           c["combined_score"]))
         return pick_c, False, {
             "pivot_blocked": True,
             "blocked_reason": "fallback_below_floor",
@@ -102,9 +118,16 @@ def _batch6_fallback(cands, pick):
     _fb_ok = [c for c in _fb
               if c['value_edge'] >= gs.PIVOT_FALLBACK_VALUE_FLOOR]
     if _fb_ok:
-        return max(_fb_ok, key=lambda x: x['combined']), True, None
+        # Phase 7 (10 Dec 2026): flag ON takes the max-calibrated-edge
+        # line (raw as tie-break), flag OFF keeps the combined max —
+        # exactly the conditional max in analyze_batch6.py.
+        return max(_fb_ok, key=lambda x: ((x['value_edge'], x['raw'])
+                                          if gs.phase7_objective() else
+                                          x['combined'])), True, None
     if _fb:
-        _blocked = max(_fb, key=lambda x: x['combined'])
+        _blocked = max(_fb, key=lambda x: ((x['value_edge'], x['raw'])
+                                           if gs.phase7_objective() else
+                                           x['combined']))
         return pick, False, {
             "pivot_blocked": True,
             "blocked_reason": "fallback_below_floor",
@@ -174,20 +197,26 @@ class TestPivotFallbackValueFloor(unittest.TestCase):
         self.assertRegex(
             _read("analyze_batch6.py"),
             r"c\['value_edge'\]\s*>=\s*gs\.PIVOT_FALLBACK_VALUE_FLOOR")
-        # Sort/max pin (S2): batch 4 sorts the filtered pool by
-        # score total, batch 5 by combined_score, batch 6 takes the
-        # max by combined — the harness mirrors each exactly.
+        # Sort/max pin (S2, as amended by Phase 7, 10 Dec 2026): each
+        # driver sorts the filtered pool by a flag-conditional key —
+        # flag ON: max calibrated edge (raw probability tie-break);
+        # flag OFF: the combined score as before. The harness mirrors
+        # each exactly.
         self.assertRegex(
             _read("analyse_batch4.py"),
-            r'alt_ok\.sort\(key=lambda c: c\["score"\]\["total"\], '
-            r'reverse=True\)')
+            r'alt_ok\.sort\(key=lambda c: \(\(c\["score"\]\["value_edge"\],\s*'
+            r'c\["not_lose"\]\)\s*if gs\.phase7_objective\(\) else\s*'
+            r'c\["score"\]\["total"\]\),\s*reverse=True\)')
         self.assertRegex(
             _read("build_batch5.py"),
-            r'alt_ok\.sort\(key=lambda c: c\["combined_score"\], '
-            r'reverse=True\)')
+            r'alt_ok\.sort\(key=lambda c: \(\(c\["value_edge"\], c\["raw_pct"\]\)\s*'
+            r'if gs\.phase7_objective\(\) else\s*'
+            r'c\["combined_score"\]\),\s*reverse=True\)')
         self.assertRegex(
             _read("analyze_batch6.py"),
-            r"max\(_fb_ok, key=lambda x: x\['combined'\]\)")
+            r"max\(_fb_ok, key=lambda x: \(\(x\['value_edge'\], x\['raw'\]\)\s*"
+            r"if gs\.phase7_objective\(\) else\s*"
+            r"x\['combined'\]\)\)")
         for name in ("analyse_batch4.py", "build_batch5.py",
                      "analyze_batch6.py"):
             src = _read(name)
@@ -291,6 +320,75 @@ class TestPivotFallbackValueFloor(unittest.TestCase):
             pool4, {"label": "decide_pick pick", "odds": 2.10})
         self.assertTrue(pivoted)
         self.assertEqual(landed["label"], "Goal Bounds 1-3")
+
+    def test_flag_on_ranks_by_edge_not_combined(self):
+        # Phase 7 (10 Dec 2026): with the flag ON the landing is the
+        # max-calibrated-edge line even when another clearing line
+        # has the higher combined score; flag OFF keeps the combined
+        # winner. Both candidates clear the -5.0 floor, so the sort —
+        # not the floor — decides.
+        pool4 = [
+            {"label": "Over/Under Over 0.5", "odds": 1.03,
+             "not_lose": 0.97, "family": "totals",
+             "score": {"value_edge": -1.0, "total": 70.0}},
+            {"label": "Goal Bounds 1-3", "odds": 1.64,
+             "not_lose": 0.61, "family": "goal_bounds",
+             "score": {"value_edge": -0.5, "total": 50.0}},
+        ]
+        pool5 = [
+            {"market": "Over/Under", "outcome": "Over 0.5", "odds": 1.03,
+             "direction": "over", "raw_pct": 97.0,
+             "value_edge": -1.0, "combined_score": 70.0},
+            {"market": "Goal Bounds", "outcome": "1-3", "odds": 1.64,
+             "direction": "over", "raw_pct": 61.0,
+             "value_edge": -0.5, "combined_score": 50.0},
+        ]
+        pool6 = [
+            {"market": "Over/Under", "outcome": "Over 0.5", "odds": 1.03,
+             "under": False, "raw": 97.0,
+             "value_edge": -1.0, "combined": 70.0},
+            {"market": "Goal Bounds", "outcome": "1-3", "odds": 1.64,
+             "under": False, "raw": 61.0,
+             "value_edge": -0.5, "combined": 50.0},
+        ]
+        # Flag OFF: the combined-score winner lands.
+        landed, pivoted, _rec = _batch4_fallback(
+            pool4, {"label": "decide_pick pick", "odds": 2.10})
+        self.assertTrue(pivoted)
+        self.assertEqual(landed["label"], "Over/Under Over 0.5")
+        landed, pivoted, _rec = _batch5_fallback(
+            pool5, {"market": "decide_pick", "outcome": "pick",
+                    "odds": 2.10})
+        self.assertTrue(pivoted)
+        self.assertEqual(landed["outcome"], "Over 0.5")
+        landed, pivoted, _rec = _batch6_fallback(
+            pool6, {"market": "decide_pick", "outcome": "pick",
+                    "odds": 2.10})
+        self.assertTrue(pivoted)
+        self.assertEqual(landed["outcome"], "Over 0.5")
+        # Flag ON: the max-edge line lands in every harness.
+        prev = os.environ.get("GOAT_PHASE7_OBJECTIVE")
+        os.environ["GOAT_PHASE7_OBJECTIVE"] = "1"
+        try:
+            landed, pivoted, _rec = _batch4_fallback(
+                pool4, {"label": "decide_pick pick", "odds": 2.10})
+            self.assertTrue(pivoted)
+            self.assertEqual(landed["label"], "Goal Bounds 1-3")
+            landed, pivoted, _rec = _batch5_fallback(
+                pool5, {"market": "decide_pick", "outcome": "pick",
+                        "odds": 2.10})
+            self.assertTrue(pivoted)
+            self.assertEqual(landed["outcome"], "1-3")
+            landed, pivoted, _rec = _batch6_fallback(
+                pool6, {"market": "decide_pick", "outcome": "pick",
+                        "odds": 2.10})
+            self.assertTrue(pivoted)
+            self.assertEqual(landed["outcome"], "1-3")
+        finally:
+            if prev is None:
+                os.environ.pop("GOAT_PHASE7_OBJECTIVE", None)
+            else:
+                os.environ["GOAT_PHASE7_OBJECTIVE"] = prev
 
 
 if __name__ == "__main__":
