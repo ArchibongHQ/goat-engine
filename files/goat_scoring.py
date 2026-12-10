@@ -193,6 +193,203 @@ def edge_gate_passes(edge_pts):
     AH pivot qualifiers, not pick gates, and they are untouched."""
     return float(edge_pts) > PHASE3_EDGE_GATE_THRESHOLD
 
+
+# Phase 4 (story-first rebuild, 10 Dec 2026) flag. False (default) =
+# today's behaviour exactly: decide_pick's decision carries no
+# pattern_score key at all. Set True ONLY via the
+# GOAT_PHASE4_PRICE_BLIND_RANKING env var (1/true/yes), flipped
+# after this phase's proof bar passes and Peter approves the flip.
+# Flag ON: decide_pick records pattern_score (the price-blind
+# pattern strength of the winning leg, or None when no leg / no
+# story inputs exist to form one honestly) on its returned
+# decision, as evidence for the board to print. The score never
+# changes the pick, the slip order, or eligibility — it decides
+# nothing. Same flag name and default in every Phase 4 piece.
+def phase4_price_blind_ranking():
+    """True when the Phase 4 price-blind pattern score is recorded."""
+    return os.environ.get("GOAT_PHASE4_PRICE_BLIND_RANKING", "").strip().lower() in ("1", "true", "yes")
+
+
+# ── Phase 4 price-blind pattern score (10 Dec 2026, plan §6) ──
+# The HFPTS shape, copied (not invented): a line is judged against
+# the other lines for the same fixture, not against a fixed number.
+# ORACLE tools/hfpts_story_market.py::normalise_strengths turns each
+# leg's story strength into its percentile among its peers
+# ((below + 0.5 * ties) / n; a story with too few peers keeps the
+# mid-scale 0.5), and tools/hfpts_story_board.py ranks by data
+# conviction (data tier first, then story-strength percentile, then
+# model chance) — no price term anywhere in the rank. The weights
+# below follow that priority order (tier > strength > chance, with
+# consistency the smallest term); the number is evidence, not a slip
+# rank key — the adopted ordering key (D-23: calibrated edge for
+# top-N slips, story conviction for odds-target slips) ranks the
+# slips, and the pattern score never becomes it.
+PATTERN_TIER_WEIGHT = 0.40
+PATTERN_STRENGTH_WEIGHT = 0.30
+PATTERN_CHANCE_WEIGHT = 0.20
+PATTERN_CONSISTENCY_WEIGHT = 0.10
+
+
+def _peer_percentile(value, peers):
+    """Share of peer values strictly below ``value``, ties counted
+    half: (below + 0.5 * ties) / n, in [0, 1]. The HFPTS
+    normalise_strengths shape. A lone leg scores 0.5 — too few
+    peers to rank against, the same mid-scale HFPTS assigns."""
+    vals = [float(v) for v in peers]
+    if not vals:
+        return 0.5
+    below = sum(1 for v in vals if v < value)
+    ties = sum(1 for v in vals if v == value)
+    return (below + 0.5 * ties) / len(vals)
+
+
+def _clamp01(value):
+    return min(1.0, max(0.0, float(value)))
+
+
+def pattern_score(data_tier, story_strength, stats_chance,
+                  consistency=None, peers=None):
+    """Price-blind pattern score for one leg/line, in [0, 1].
+
+    pattern_score = 0.40 * (data_tier / 100)
+                  + 0.30 * strength_pct
+                  + 0.20 * stats_chance
+                  + 0.10 * consistency
+
+    data_tier is the 0-100 data score; story_strength the story's
+    strength (0..1, story_selector.story_scores); stats_chance the
+    model chance of the leg (0..1); consistency the story's
+    consistency (0..1, default 0.5 when unknown — the same default
+    story_selector._strength_consistency uses). strength_pct is the
+    line-relative term: when ``peers`` (the story strengths of the
+    other lines for the same fixture, including this leg's own) is
+    given, it is this leg's percentile among them; without peers
+    the raw story_strength stands (nothing to rank against).
+    There is NO odds term, NO edge term, NO price term anywhere in
+    its inputs — two legs with the same pattern strength but
+    different odds score identically. Pure function, deterministic,
+    stdlib-only, no API calls. Non-numeric inputs raise (the caller
+    that must never crash — pattern_score_for_pick — fails closed
+    to None instead)."""
+    tier = _clamp01(float(data_tier) / 100.0)
+    strength = _clamp01(story_strength)
+    chance = _clamp01(stats_chance)
+    consist = 0.5 if consistency is None else _clamp01(consistency)
+    if peers is None:
+        strength_pct = strength
+    else:
+        strength_pct = _peer_percentile(strength, peers)
+    return round(PATTERN_TIER_WEIGHT * tier
+                 + PATTERN_STRENGTH_WEIGHT * strength_pct
+                 + PATTERN_CHANCE_WEIGHT * chance
+                 + PATTERN_CONSISTENCY_WEIGHT * consist, 4)
+
+
+def _pattern_inputs_for_pick(pick, story_verdict):
+    """(data_tier, story_strength, stats_chance, consistency, story)
+    for a decide_pick candidate, or None when they cannot be formed
+    honestly — never a zero-filled guess.
+
+    stats_chance is the pick's raw_prob / 100. data_tier is the
+    verdict's data_100, falling back to
+    selection.score.data_100 (the same fallback
+    slip_builder._story_conviction_of_leg uses). story_strength and
+    consistency come from the verdict's story_scores entry for the
+    story whose market the pick matches (first entry of
+    _story_markets_in_order, arbitration order); when the pick
+    matches no listed story market, the verdict's top story is
+    used. story_scores must be a dict — a list-shaped (no-data)
+    verdict cannot form a score."""
+    if not isinstance(pick, dict) or not isinstance(story_verdict, dict):
+        return None
+    try:
+        stats_chance = float(pick["raw_prob"]) / 100.0
+    except (KeyError, TypeError, ValueError):
+        return None
+    data_tier = story_verdict.get("data_100")
+    if data_tier is None:
+        sel = story_verdict.get("selection") or {}
+        score = sel.get("score") if isinstance(sel, dict) else None
+        data_tier = (score.get("data_100")
+                     if isinstance(score, dict) else None)
+    story = None
+    for entry in _story_markets_in_order(story_verdict):
+        if _candidate_matches_market(
+                pick, entry["market"], entry["outcome"]):
+            story = entry.get("story")
+            break
+    if story is None:
+        story = story_verdict.get("story")
+    scores = story_verdict.get("story_scores")
+    if not isinstance(scores, dict) or not isinstance(story, str):
+        return None
+    entry = scores.get(story)
+    if not isinstance(entry, dict):
+        return None
+    try:
+        data_tier = float(data_tier)
+        strength = float(entry["strength"])
+        consistency = entry.get("consistency")
+        if consistency is not None:
+            consistency = float(consistency)
+    except (TypeError, ValueError):
+        return None
+    return (data_tier, strength, stats_chance, consistency, story)
+
+
+def _peer_story_strengths(pick_story, cands, story_verdict):
+    """Distinct story strengths of the fixture's candidate lines —
+    one per story represented among ``cands`` (lines of one story
+    share that story's strength: one pattern, two lines, counted
+    once), including the pick's own story. Returns None when no
+    candidate resolves to a story strength (nothing to rank
+    against)."""
+    scores = (story_verdict or {}).get("story_scores")
+    if not isinstance(scores, dict):
+        return None
+    entries = _story_markets_in_order(story_verdict)
+    strengths = {}
+    for cand in (cands or []):
+        if not isinstance(cand, dict):
+            continue
+        for entry in entries:
+            if _candidate_matches_market(
+                    cand, entry["market"], entry["outcome"]):
+                story = entry.get("story") or story_verdict.get("story")
+                rec = scores.get(story) if isinstance(story, str) else None
+                if isinstance(rec, dict):
+                    try:
+                        strengths[story] = float(rec["strength"])
+                    except (TypeError, ValueError):
+                        pass
+                break
+    if pick_story is not None and pick_story not in strengths:
+        rec = scores.get(pick_story)
+        if isinstance(rec, dict):
+            try:
+                strengths[pick_story] = float(rec["strength"])
+            except (TypeError, ValueError):
+                pass
+    if not strengths:
+        return None
+    return list(strengths.values())
+
+
+def pattern_score_for_pick(pick, story_verdict, cands=None):
+    """Price-blind pattern score for a decide_pick pick, or None
+    when it cannot be formed honestly (no pick, no story verdict,
+    no data tier, no story strength for the pick's story). The
+    line-relative peer set is the distinct story strengths of the
+    fixture's candidate lines (see _peer_story_strengths). Never
+    raises on missing inputs and never reads odds or edge."""
+    inputs = _pattern_inputs_for_pick(pick, story_verdict)
+    if inputs is None:
+        return None
+    data_tier, strength, stats_chance, consistency, story = inputs
+    peers = _peer_story_strengths(story, cands, story_verdict)
+    return pattern_score(data_tier, strength, stats_chance,
+                         consistency, peers=peers)
+
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see
 # value_gate_passes() for the deliberate exception.
@@ -1449,15 +1646,29 @@ def decide_pick(cands, story_verdict=None):
     supplied the pick, or None), gated_pool_size, and
     no_bet_reason_code ("no_positive_edge" when no pick ships,
     None when one does). story_disagrees is computed against the
-    EFFECTIVE story (the one that supplied the pick)."""
+    EFFECTIVE story (the one that supplied the pick).
+    Phase 4 (10 Dec 2026, GOAT_PHASE4_PRICE_BLIND_RANKING ON): the
+    return also carries pattern_score — the price-blind pattern
+    strength of the winning leg (0..1, or None when no leg / no
+    story inputs exist to form one honestly). It is evidence only:
+    it never changes the pick. Flag OFF: the key is absent."""
     if not cands:
-        return {"pick": None, "pre_story_pick": None, "pre_story_edge": None,
-                "final_edge": None, "story_applied": False,
-                "story_candidate_found": False, "story_disagrees": False,
-                "story_abstains": False,
-                "fallback_used": False, "reason": "no candidates priced"}
+        decision = {"pick": None, "pre_story_pick": None, "pre_story_edge": None,
+                    "final_edge": None, "story_applied": False,
+                    "story_candidate_found": False, "story_disagrees": False,
+                    "story_abstains": False,
+                    "fallback_used": False, "reason": "no candidates priced"}
+        if phase4_price_blind_ranking():
+            # No leg, so no pattern to score — recorded as None,
+            # never a zero-filled guess.
+            decision["pattern_score"] = None
+        return decision
     if phase3_edge_gate():
-        return _decide_pick_gated(cands, story_verdict)
+        decision = _decide_pick_gated(cands, story_verdict)
+        if phase4_price_blind_ranking():
+            decision["pattern_score"] = pattern_score_for_pick(
+                decision.get("pick"), story_verdict, cands)
+        return decision
     pool = [c for c in cands if c.get("eligible")]
     fallback_used = False
     if not pool:
@@ -1523,14 +1734,20 @@ def decide_pick(cands, story_verdict=None):
         reason = "no candidate cleared the 50% raw-probability floor; max-EDGE over all candidates (rule 21)"
     else:
         reason = "max-EDGE among raw_prob >= 50% (no story input)"
-    return {"pick": pick, "pre_story_pick": pre,
-            "pre_story_edge": round(float(pre["edge"]), 1),
-            "final_edge": round(float(pick["edge"]), 1),
-            "story_applied": story_applied,
-            "story_candidate_found": story_candidate is not None,
-            "story_disagrees": story_disagrees,
-            "story_abstains": story_abstains,
-            "fallback_used": fallback_used, "reason": reason}
+    decision = {"pick": pick, "pre_story_pick": pre,
+                "pre_story_edge": round(float(pre["edge"]), 1),
+                "final_edge": round(float(pick["edge"]), 1),
+                "story_applied": story_applied,
+                "story_candidate_found": story_candidate is not None,
+                "story_disagrees": story_disagrees,
+                "story_abstains": story_abstains,
+                "fallback_used": fallback_used, "reason": reason}
+    if phase4_price_blind_ranking():
+        # Phase 4: the price-blind pattern score of the winning leg,
+        # recorded as evidence only — it never changed this pick.
+        decision["pattern_score"] = pattern_score_for_pick(
+            pick, story_verdict, cands)
+    return decision
 
 
 def final_story_flags(pick, story_verdict, story_applied_before=False,
