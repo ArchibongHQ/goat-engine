@@ -39,6 +39,11 @@ SUPPORTED + edge >= -5); 3 stay out for reasons untouched by this
 fix — 2 KEEP_LABELLED (verifier label, never eligible) and 1 KEEP
 but WEAKLY_SUPPORTED (audit gate, not the story block).
 
+Phase 2 (story-first, 10 Dec 2026): the abstention is REMOVED under
+GOAT_PHASE2_STORY_FIRST. The tests that pin it are flag-aware: flag
+OFF pins the behaviour above, flag ON pins the removal (a corners
+disagreement is genuine and fail-closed like any other family's).
+
 Run from the slice staging dir:
     python3 -m unittest test_fix3_c9_corners_abstention -v
 Stdlib only; synthetic verdicts throughout — no live files, no proof
@@ -49,6 +54,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
@@ -57,6 +63,16 @@ import goat_merge  # noqa: E402
 import slip_builder  # noqa: E402
 
 ABSTAIN = "story_abstains:corners_no_view"
+
+FLAG = "GOAT_PHASE2_STORY_FIRST"
+
+
+def flag_on():
+    return mock.patch.dict(os.environ, {FLAG: "1"})
+
+
+def flag_off():
+    return mock.patch.dict(os.environ, {FLAG: ""})
 
 
 def _corners_verdict(event_id="sr:match:72723370",
@@ -118,18 +134,35 @@ PROOF3_CORNERS = [
 
 
 class TestMergeAbstention(unittest.TestCase):
+    # Phase 2 (story-first, 10 Dec 2026): the abstention tests below
+    # are flag-aware. Flag OFF pins the fix-round-3 behaviour (a
+    # corners pick vs a non-corners story abstains, never disagrees).
+    # Flag ON pins the removal: the same pick is a genuine
+    # disagreement ("unresolved", fail-closed like any other family)
+    # unless an explicit reason records engine_stands.
     def test_corners_pick_with_no_story_pick_on_record_abstains(self):
         # The live pipeline shape: story_pick is null on every merged
         # verdict (drivers never write it).
-        v = _corners_verdict(story_pick=None)
-        self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
-        self.assertEqual(v["story_resolution"], ABSTAIN)
+        with flag_off():
+            v = _corners_verdict(story_pick=None)
+            self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+            self.assertEqual(v["story_resolution"], ABSTAIN)
+        with flag_on():
+            v = _corners_verdict(story_pick=None)
+            self.assertEqual(goat_merge._resolve_story(v), "unresolved")
+            self.assertEqual(v["story_resolution"], "unresolved")
 
     def test_corners_pick_vs_non_corners_story_pick_abstains(self):
-        v = _corners_verdict(
-            story_pick={"market": "Double Chance",
-                        "outcome": "Draw or Away"})
-        self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+        with flag_off():
+            v = _corners_verdict(
+                story_pick={"market": "Double Chance",
+                            "outcome": "Draw or Away"})
+            self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+        with flag_on():
+            v = _corners_verdict(
+                story_pick={"market": "Double Chance",
+                            "outcome": "Draw or Away"})
+            self.assertEqual(goat_merge._resolve_story(v), "unresolved")
 
     def test_corners_pick_vs_corners_story_pick_stays_unresolved(self):
         # Genuine corners-vs-corners disagreement: the story DID have
@@ -156,9 +189,17 @@ class TestMergeAbstention(unittest.TestCase):
 
     def test_corners_family_inferred_from_market_name(self):
         # market_family missing: _infer_family must still find corners.
-        v = _corners_verdict()
-        del v["market_family"]
-        self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+        # Flag OFF: the inferred corners pick abstains. Flag ON: the
+        # inference still finds corners, but the resolution is a
+        # genuine disagreement ("unresolved") — the abstention is gone.
+        with flag_off():
+            v = _corners_verdict()
+            del v["market_family"]
+            self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+        with flag_on():
+            v = _corners_verdict()
+            del v["market_family"]
+            self.assertEqual(goat_merge._resolve_story(v), "unresolved")
 
     def test_explicit_reason_still_wins_over_abstention(self):
         v = _corners_verdict()
@@ -181,26 +222,48 @@ class TestMergeAbstention(unittest.TestCase):
     def test_normalise_does_not_flag_abstention_for_review(self):
         # The merge flag ("story disagreement unresolved") fires only
         # for "unresolved"; an abstention is not a disagreement.
-        v = _corners_verdict()
-        out = goat_merge.normalise_verdict(v, event=None, enrichment=None)
-        self.assertEqual(v["story_resolution"], ABSTAIN)
-        self.assertFalse(
-            any("story disagreement unresolved" in f
-                for f in out["flags"]), out["flags"])
+        # Flag ON: the same pick IS an unresolved disagreement, so
+        # the flag fires — the abstention no longer shields it.
+        with flag_off():
+            v = _corners_verdict()
+            out = goat_merge.normalise_verdict(v, event=None, enrichment=None)
+            self.assertEqual(v["story_resolution"], ABSTAIN)
+            self.assertFalse(
+                any("story disagreement unresolved" in f
+                    for f in out["flags"]), out["flags"])
+        with flag_on():
+            v = _corners_verdict()
+            out = goat_merge.normalise_verdict(v, event=None, enrichment=None)
+            self.assertEqual(v["story_resolution"], "unresolved")
+            self.assertTrue(
+                any("story disagreement unresolved" in f
+                    for f in out["flags"]), out["flags"])
 
 
 class TestSlipBuilderAbstention(unittest.TestCase):
     def test_abstention_releases_the_story_block(self):
-        ok, reason = slip_builder.story_check(
-            _corners_verdict(story_pick=None))
-        # No resolution yet: still blocked (the merge must record it).
-        self.assertFalse(ok)
-        self.assertEqual(reason, "story_disagrees_unresolved")
-        v = _corners_verdict(story_pick=None)
-        goat_merge._resolve_story(v)
-        ok, reason = slip_builder.story_check(v)
-        self.assertTrue(ok)
-        self.assertIsNone(reason)
+        # Flag OFF: the merge records the abstention and the slip
+        # builder releases the block. Flag ON (Phase 2): the merge
+        # records "unresolved" instead, so the block stands — the
+        # abstention release is gone with the abstention.
+        with flag_off():
+            ok, reason = slip_builder.story_check(
+                _corners_verdict(story_pick=None))
+            # No resolution yet: still blocked (the merge must record it).
+            self.assertFalse(ok)
+            self.assertEqual(reason, "story_disagrees_unresolved")
+            v = _corners_verdict(story_pick=None)
+            goat_merge._resolve_story(v)
+            ok, reason = slip_builder.story_check(v)
+            self.assertTrue(ok)
+            self.assertIsNone(reason)
+        with flag_on():
+            v = _corners_verdict(story_pick=None)
+            goat_merge._resolve_story(v)
+            self.assertEqual(v["story_resolution"], "unresolved")
+            ok, reason = slip_builder.story_check(v)
+            self.assertFalse(ok)
+            self.assertEqual(reason, "story_disagrees_unresolved")
 
     def test_abstention_prefix_is_the_release_word(self):
         self.assertEqual(slip_builder.STORY_RESOLUTION_ABSTAINS_PREFIX,
@@ -261,53 +324,88 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
         return v, slip_builder.eligibility(v, {})
 
     def test_four_bookable_corners_legs_become_eligible(self):
-        bookable = [PROOF3_CORNERS[i] for i in (1, 4, 5, 6)]
-        for row in bookable:
-            v, (ok, reason) = self._run(row)
-            self.assertEqual(v["story_resolution"], ABSTAIN, row)
-            self.assertTrue(ok, (row, reason))
-            self.assertEqual(reason, "eligible")
+        # Flag OFF: the abstention releases the story block, so the 4
+        # bookable legs are eligible. Flag ON (Phase 2): the
+        # abstention is gone — the same legs are genuine unresolved
+        # disagreements and the story block keeps them out.
+        with flag_off():
+            bookable = [PROOF3_CORNERS[i] for i in (1, 4, 5, 6)]
+            for row in bookable:
+                v, (ok, reason) = self._run(row)
+                self.assertEqual(v["story_resolution"], ABSTAIN, row)
+                self.assertTrue(ok, (row, reason))
+                self.assertEqual(reason, "eligible")
+        with flag_on():
+            bookable = [PROOF3_CORNERS[i] for i in (1, 4, 5, 6)]
+            for row in bookable:
+                v, (ok, reason) = self._run(row)
+                self.assertEqual(v["story_resolution"], "unresolved", row)
+                self.assertFalse(ok, (row, reason))
+                self.assertEqual(reason, "story_disagrees_unresolved")
 
     def test_labelled_and_weakly_supported_legs_stay_out(self):
         # KEEP_LABELLED: never eligible (verifier label), abstention
         # or not. WEAKLY_SUPPORTED: audit gate, not the story block.
+        # Flag ON: the resolution is "unresolved" instead of the
+        # abstention, but the audit gates still fire first, so the
+        # stay-out reasons are unchanged.
         expectations = {
             "sr:match:72796152": "keep_labelled:",
             "sr:match:72345614": "keep_labelled:",
             "sr:match:72514030": "audit_WEAKLY_SUPPORTED",
         }
-        for row in PROOF3_CORNERS:
-            if row[0] not in expectations:
-                continue
-            v, (ok, reason) = self._run(row)
-            self.assertEqual(v["story_resolution"], ABSTAIN, row)
-            self.assertFalse(ok, (row, reason))
-            self.assertTrue(reason.startswith(expectations[row[0]]),
-                            (row, reason))
+        for flag_ctx, resolution in ((flag_off(), ABSTAIN),
+                                     (flag_on(), "unresolved")):
+            with flag_ctx:
+                for row in PROOF3_CORNERS:
+                    if row[0] not in expectations:
+                        continue
+                    v, (ok, reason) = self._run(row)
+                    self.assertEqual(v["story_resolution"], resolution, row)
+                    self.assertFalse(ok, (row, reason))
+                    self.assertTrue(reason.startswith(expectations[row[0]]),
+                                    (row, reason))
 
     def test_corners_10_takes_the_four_eligible_legs(self):
+        # Flag OFF: 4 eligible legs fill Corners 10. Flag ON
+        # (Phase 2): the abstention is gone, so none of the 7 is
+        # eligible through the story block — Corners 10 is empty
+        # until the story-first re-pick (or an engine_stands
+        # resolution) settles each disagreement upstream.
         with open(os.path.join(STAGE, "slips_config.json")) as f:
             cfg = json.load(f)
         cat = [c for c in cfg["categories"]
                if c["name"] == "corners_10"][0]
-        eligible = []
-        for row in PROOF3_CORNERS:
-            v, (ok, _reason) = self._run(row)
-            if ok:
-                eligible.append(v)
-        self.assertEqual(len(eligible), 4)
-        legs, qualified, shortfall, _notes = slip_builder._build_top_n(
-            cat, eligible, cfg)
-        self.assertEqual(qualified, 4)
-        self.assertEqual(len(legs), 4)
-        self.assertEqual(
-            {l["eventId"] for l in legs},
-            {"sr:match:72723370", "sr:match:73093196",
-             "sr:match:71945446", "sr:match:72036342"})
-        # Only corners legs, ranked by combined score (top first).
-        self.assertTrue(all(l["market_family"] == "corners"
-                            for l in legs))
-        self.assertEqual(legs[0]["eventId"], "sr:match:71945446")
+        with flag_off():
+            eligible = []
+            for row in PROOF3_CORNERS:
+                v, (ok, _reason) = self._run(row)
+                if ok:
+                    eligible.append(v)
+            self.assertEqual(len(eligible), 4)
+            legs, qualified, shortfall, _notes = slip_builder._build_top_n(
+                cat, eligible, cfg)
+            self.assertEqual(qualified, 4)
+            self.assertEqual(len(legs), 4)
+            self.assertEqual(
+                {l["eventId"] for l in legs},
+                {"sr:match:72723370", "sr:match:73093196",
+                 "sr:match:71945446", "sr:match:72036342"})
+            # Only corners legs, ranked by combined score (top first).
+            self.assertTrue(all(l["market_family"] == "corners"
+                                for l in legs))
+            self.assertEqual(legs[0]["eventId"], "sr:match:71945446")
+        with flag_on():
+            eligible = []
+            for row in PROOF3_CORNERS:
+                v, (ok, _reason) = self._run(row)
+                if ok:
+                    eligible.append(v)
+            self.assertEqual(len(eligible), 0)
+            legs, qualified, shortfall, _notes = slip_builder._build_top_n(
+                cat, eligible, cfg)
+            self.assertEqual(qualified, 0)
+            self.assertEqual(len(legs), 0)
 
 
 if __name__ == "__main__":

@@ -239,6 +239,21 @@ def _infer_family(market, outcome):
         return "both_halves"
     if "corners" in m or m.startswith("corner"):
         return "corners"
+    if "corner" in m and os.environ.get(
+            "GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+                "1", "true", "yes"):
+        # Phase 2 (story-first, 10 Dec 2026): every offered corner
+        # market files under corners. The arm above misses the
+        # singular-"corner" forms: "1st Half - Corner 1X2" filed as
+        # halves, "1st Half - Corner Handicap" as asian_handicap,
+        # "1st Half - Corner Range" / "1st Half - Last Corner" /
+        # "1st Half - Xth Corner" as halves, and "Home/Away Team
+        # Corner Range", "Last Corner", "Xth Corner" unmapped
+        # (None). All 22 corner names in files/market_catalogue.json
+        # contain "corner" and no non-corners market does, so the
+        # substring is exact on the offered catalogue. Flag OFF
+        # keeps the old mapping exactly.
+        return "corners"
     if "draw or gg" in m or "draw or btts" in m or "draw or both teams to score" in m:
         # "Draw Or GG/NG" IS Draw-or-BTTS (draw OR both teams score) —
         # not plain BTTS: the gg/ng arm below used to swallow it, batch
@@ -337,7 +352,10 @@ def _resolve_story(v):
         pick and the story pick is not a corners pick (fix round 3,
         C9 — the story has no view on corners, so there is no
         disagreement to resolve; from the verdict's story_abstains
-        flag when present, else the family inference below);
+        flag when present, else the family inference below).
+        Flag OFF only: under GOAT_PHASE2_STORY_FIRST (Phase 2,
+        story-first) the abstention is removed and a corners
+        disagreement resolves like any other family's;
       - "unresolved" otherwise (fail-closed: the pick stays on the
         board, labelled, out of slips until resolved).
     An already-set story_resolution is never overwritten. Returns the
@@ -347,6 +365,17 @@ def _resolve_story(v):
     here per the contract; when the helper lands, this should call it
     and keep the same recorded values."""
     existing = v.get("story_resolution")
+    # Phase 2 (story-first, 10 Dec 2026): the corners abstention is
+    # REMOVED under GOAT_PHASE2_STORY_FIRST — the story can hold a
+    # corners view now, so a corners pick vs a non-corners story
+    # market is a genuine disagreement, resolved like any other
+    # family's (moved_to_story / engine_stands / unresolved below).
+    # Both corners-specific branches below are therefore skipped
+    # when the flag is ON. Flag OFF keeps the fix-round-3 (C9)
+    # behaviour exactly.
+    _story_first = os.environ.get(
+        "GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+            "1", "true", "yes")
     # FIX (fix round 3, F3): the engine now records story_abstains on
     # the verdict (goat_scoring.decide_pick / final_story_flags) when
     # the pick is corners and the story market is not corners. The
@@ -354,11 +383,19 @@ def _resolve_story(v):
     # family inference. The inference rule below stays as the fallback
     # for verdicts recorded before the flag existed (delivered
     # batches 1-3 carry no story_abstains field).
-    if v.get("story_abstains"):
+    if v.get("story_abstains") and not _story_first:
         if existing:
             return existing
         v["story_resolution"] = "story_abstains:corners_no_view"
         return v["story_resolution"]
+    if _story_first and existing:
+        # Phase 2: the abstention branch above is skipped when the
+        # flag is ON, but the "never overwrite" contract still holds
+        # — an already-set resolution is returned, whatever the
+        # disagreement flags say. (Flag OFF never reaches this line:
+        # the branch above returns existing first when the flag is
+        # set, so flag-OFF behaviour is unchanged.)
+        return existing
     if not v.get("story_disagrees"):
         return None
     if existing:
@@ -400,6 +437,11 @@ def _resolve_story(v):
     # handoff CAN express a corners pick (ENGINE_MARKET_FOR_STORY maps
     # Team Home/Away Corners), so this is a fact about the selection
     # rule, not a missing mapping — no corner model is invented here.
+    # Phase 2 (story-first, 10 Dec 2026): REMOVED under
+    # GOAT_PHASE2_STORY_FIRST — the branch below is skipped when the
+    # flag is ON (see the note at the top of _resolve_story) and a
+    # corners pick vs a non-corners story falls through to
+    # "unresolved" like any other family's genuine disagreement.
     # Scope is corners ONLY: every other family keeps the D-d block
     # (a non-corners pick still falls through to "unresolved" below).
     # Guard: when a story_pick IS on record and its family is corners,
@@ -410,7 +452,7 @@ def _resolve_story(v):
     # the structural fact above. If the story ever picks corners, the
     # exact check belongs in decide_pick (see the fix-round-3 report
     # spec) — this rule must then be re-checked, not extended.
-    if v_fam == "corners" and s_fam != "corners":
+    if v_fam == "corners" and s_fam != "corners" and not _story_first:
         v["story_resolution"] = "story_abstains:corners_no_view"
         return v["story_resolution"]
     v["story_resolution"] = "unresolved"
@@ -1307,13 +1349,16 @@ def enrichment_by_id(enrichment_doc):
 # ---------------------------------------------------------------------------
 # STORY AT MERGE TIME (Option A — Week 2 fix, 8 Dec 2026)
 #
-# The story selector runs AFTER the batches (cron step 6b), so when the
-# batches call goat_scoring.decide_pick the story input is always None
-# ("no story input" on every 8 Dec batch 4-6 verdict; batches 1-3 never
-# call decide_pick at all). The merge is the first point where both the
-# final picks AND story_verdicts.json exist, so the story's near-tie
-# rule is applied here, once, over each fixture's persisted scored
-# candidates + story verdict.
+# The story selector runs at cron step 5b (Amendment A1, 8 Dec 2026),
+# BEFORE the step-6 batch analysis and BEFORE the merge — so
+# story_verdicts.json already exists when the batches call
+# goat_scoring.decide_pick, and the merge is where the FINAL pick is
+# settled: this application runs before validation, over each
+# fixture's persisted scored candidates + story verdict. (The
+# "story runs AFTER the batches" note below predates A1: on the
+# 8 Dec board the story file did not exist at batch time, so
+# decide_pick saw no story input there. The live order since A1 is
+# story -> batches -> merge.)
 #
 # Candidate plumbing: the merge CANNOT reconstruct candidate lists from
 # evaluated_families best_lines — measured on the 8 Dec board, the
@@ -1326,7 +1371,7 @@ def enrichment_by_id(enrichment_doc):
 # never call decide_pick, and the story application stays single-point
 # at the merge.
 #
-# Rule (final form): pool = persisted candidates;
+# Rule (final form, flag OFF): pool = persisted candidates;
 # decision = decide_pick(pool, story_verdict) — G1: the story candidate
 # is eligible and within STORY_NEAR_TIE_PTS (5.0) of decide_pick's
 # pre-story max-EDGE pick. PLUS the board-pick guard G2: the story
@@ -1337,6 +1382,23 @@ def enrichment_by_id(enrichment_doc):
 # swap happened. On a G2-block the merge records its own reason
 # ("story market ... within 5 pts of max-EDGE but X pts below the
 # published pick; published pick stands").
+#
+# Rule (Phase 2, flag ON — GOAT_PHASE2_STORY_FIRST): the story pick
+# BINDS. The 5-point cap is gone at this site (G1's near-tie test in
+# decide_pick and the G2 board-pick guard below are both skipped):
+# when the story candidate is an eligible candidate (the live gates
+# that exist today — raw_prob >= 50%, non-Under-direction, not an
+# OR-market "No" complement) and it is not already the board pick,
+# the engine re-picks to it, whatever the edge gap. The coherence
+# check and the _swap_pick guards (cut family, specifier, market id,
+# model, odds, implied prob) still apply — they are live gates, not
+# the cap. When the board pick already IS the story pick, the
+# application is a no-op consistency check (agreement, counted, no
+# swap, no double-apply). When the story candidate is not eligible,
+# the pick stands, recorded as engine_stands with the gate reason
+# ("story_ineligible"). No Phase 3 gate is invented here: the
+# calibrated-edge gate lands in a later phase; until then binding
+# is subject only to the gates above.
 #
 # Disagreement resolution (D-d): a story (dis)agreement left unresolved
 # blocks the leg in slip_builder.story_check, so the merge resolves
@@ -1349,21 +1411,26 @@ def enrichment_by_id(enrichment_doc):
 # _resolve_story (which runs AFTER this application) records
 # "engine_stands:<reason>" and the leg stays bookable. Corners ->
 # story_abstains=True, story_disagrees=False, _resolve_story records
-# "story_abstains:corners_no_view". Agreement (story candidate IS the
-# board pick) records applied=False by design.
+# "story_abstains:corners_no_view" (flag OFF only — Phase 2 removes
+# the corners abstention; under the flag a corners disagreement is a
+# genuine disagreement like any other family's). Agreement (story
+# candidate IS the board pick) records applied=False by design.
 #
 # decide_pick / final_story_flags are INJECTED as parameters (never
 # imported): goat_merge is stdlib-only with no imports — the same
 # sibling-loader discipline goat_scoring uses for _infer_family.
 # With no injected functions the application is a counted no-op.
 # The story step must run BEFORE the merge in the pipeline (cron step
-# 6b moves before the merge invocation); a missing story file is a
+# 5b runs before the merge invocation); a missing story file is a
 # fail-open no-op, counted, never a merge failure.
 # ---------------------------------------------------------------------------
 
 # G2 guard; mirrors goat_scoring.STORY_NEAR_TIE_PTS. The injected
 # decide_pick is the authority for G1; this constant is only the
-# board-pick guard.
+# board-pick guard. Flag OFF only: under GOAT_PHASE2_STORY_FIRST the
+# cap is gone at this site (both G1's near-tie test and this G2 guard
+# are skipped — see _apply_story_to_verdict) and the constant is
+# unused by the binding path.
 STORY_NEAR_TIE_PTS = 5.0
 
 _STORY_MARKET_ALIASES = {"btts": "gg/ng"}
@@ -1741,6 +1808,16 @@ def _set_story_flags(v, story_verdict, story_applied_before,
     no pivot happens after the merge-time application — a batch-time
     pivot is already reflected in the board pick). Returns the
     (applied, disagrees, abstains) triple.
+
+    Phase 2 (story-first): under GOAT_PHASE2_STORY_FIRST the corners
+    abstention is removed, so the recorded flags are normalised
+    here — story_abstains is forced False and story_disagrees is
+    recomputed from the final pick alone (True exactly when the
+    final pick is not the story market). This keeps the merge's
+    record self-consistent whatever the injected final_story_flags
+    still computes (the scoring-side abstention removal is a sibling
+    Phase 2 piece behind the same flag). Flag OFF: the injected
+    values are recorded exactly as returned.
     """
     pick = {"market": v.get("market"), "outcome": v.get("outcome"),
             "label": "%s %s" % (v.get("market") or "",
@@ -1748,6 +1825,10 @@ def _set_story_flags(v, story_verdict, story_applied_before,
     applied, disagrees, abstains = final_story_flags(
         pick, story_verdict, story_applied_before=story_applied_before,
         pivoted=False)
+    if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+            "1", "true", "yes"):
+        abstains = False
+        disagrees = not _story_matches(pick, story_verdict)
     v["story_applied"] = applied
     v["story_disagrees"] = disagrees
     v["story_abstains"] = abstains
@@ -1943,18 +2024,44 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
                               "combined_score": combined}
     v["pick_changed_from"] = old_pick
     rat = v.get("rationale") or ""
-    v["rationale"] = rat + (" Story verdict broke a value near-tie "
-                            "(within 5 calibrated-edge points of the "
-                            "max-EDGE line — Amendment A1).")
+    if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+            "1", "true", "yes"):
+        # Phase 2 (story-first): the swap is a binding re-pick to the
+        # story's market, not a near-tie break — the 5-point sentence
+        # below would be false for a story pick further than 5 points
+        # behind the max-EDGE line.
+        v["rationale"] = rat + (" Story pick binds under story-first "
+                                "(Phase 2): the story's market is the "
+                                "pick.")
+    else:
+        v["rationale"] = rat + (" Story verdict broke a value near-tie "
+                                "(within 5 calibrated-edge points of the "
+                                "max-EDGE line — Amendment A1).")
     v["decision_reason"] = decision_reason
     return True
+
+
+def _story_ineligible_why(story_cand):
+    """One-line reason a story candidate fails the live pick gates
+    (Phase 2 binding path): the 50% raw-probability floor, the
+    Under-direction ban, or the OR-market "No" complement ban — the
+    gates that exist today, in the order _dp_eligible applies them.
+    """
+    raw_prob = _num(story_cand.get("raw_prob"))
+    if raw_prob is not None and raw_prob < 50.0:
+        return "raw_prob %.1f%% below the 50%% floor" % raw_prob
+    if _is_under_candidate(story_cand.get("ref") or story_cand):
+        return "Under-direction (rule 17)"
+    return "OR-market \"No\" complement"
 
 
 def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
                             decide_pick, final_story_flags, counts):
     """Apply the story to ONE merged verdict in place. Returns the
     outcome string for the counts: "swapped" | "agrees" |
-    "too_far" | "not_a_candidate" | "g2_blocked" | "swap_blocked".
+    "too_far" | "not_a_candidate" | "g2_blocked" | "swap_blocked" |
+    "story_ineligible" (Phase 2: the story candidate exists but fails
+    a live pick gate, so the published pick stands).
     """
     eid = v.get("eventId")
     decision = decide_pick(dp_list, story_verdict)
@@ -2004,6 +2111,113 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
         if abstains:
             counts["abstentions"] = counts.get("abstentions", 0) + 1
         return "agrees"
+    story_first = os.environ.get(
+        "GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+            "1", "true", "yes")
+    if story_first and found and not board_is_story:
+        # Phase 2 (story-first): the story pick BINDS. The 5-point
+        # cap is gone at this site, so neither decide_pick's G1
+        # near-tie test nor the G2 board-pick guard below applies —
+        # this branch runs before both. The story candidate wins
+        # whenever it is an eligible candidate under the live gates
+        # (raw_prob >= 50%, non-Under-direction, not an OR-market
+        # "No" — the eligibility normalise_candidates recomputed
+        # uniformly). No Phase 3 gate is invented: a story pick
+        # further than 5 points behind the max-EDGE line still binds
+        # when eligible; the calibrated-edge gate is a later phase.
+        # The coherence check and the _swap_pick guards still apply
+        # (live gates, not the cap).
+        board_edge = _num(v.get("value_edge"))
+        story_edge = _num(story_cand.get("edge"))
+        if story_cand.get("eligible"):
+            reason = ("story-first (Phase 2): story pick %s %s binds; "
+                      "replaces max-EDGE pick %s %s (edge %+.1f vs "
+                      "%+.1f)"
+                      % (story_verdict.get("market"),
+                         story_verdict.get("outcome"),
+                         pre.get("market"), pre.get("outcome"),
+                         _num(story_cand.get("edge")) or 0.0,
+                         _num(pre.get("edge")) or 0.0))
+            _coh = _cc.check_views([
+                ("engine", v.get("market"), v.get("outcome"),
+                 v.get("specifier") or ""),
+                ("story", story_cand.get("market"),
+                 story_cand.get("outcome"),
+                 story_cand.get("specifier") or "")])
+            if _coh:
+                counts.setdefault("coherence_violations", []).append(
+                    {"eventId": eid,
+                     "engine": "%s %s" % (v.get("market") or "",
+                                          v.get("outcome") or ""),
+                     "story": "%s %s" % (story_cand.get("market") or "",
+                                         story_cand.get("outcome") or "")})
+                reason = ("coherence: engine pick %s %s and story pick "
+                          "%s %s are disjoint scoreline views; published "
+                          "pick stands"
+                          % (v.get("market"), v.get("outcome"),
+                             story_cand.get("market"),
+                             story_cand.get("outcome")))
+                _a, disagrees, abstains = _set_story_flags(
+                    v, story_verdict, False, final_story_flags, True,
+                    reason)
+                if disagrees:
+                    _record_engine_stands(v, story_verdict, story_cand,
+                                          reason)
+                    counts["engine_stands"] = \
+                        counts.get("engine_stands", 0) + 1
+                elif abstains:
+                    counts["abstentions"] = counts.get("abstentions", 0) + 1
+                return "swap_blocked"
+            old_pick = "%s %s" % (v.get("market") or "",
+                                  v.get("outcome") or "")
+            if _swap_pick(v, story_cand, model, event, reason, counts):
+                _set_story_flags(v, story_verdict, True,
+                                 final_story_flags, True, reason)
+                counts["swaps"] = counts.get("swaps", 0) + 1
+                counts["story_first_binds"] = \
+                    counts.get("story_first_binds", 0) + 1
+                counts.setdefault("swapped", []).append(
+                    {"eventId": eid,
+                     "from": old_pick,
+                     "to": "%s %s" % (story_cand.get("market") or "",
+                                      story_cand.get("outcome") or ""),
+                     "story_edge": story_edge,
+                     "board_edge": board_edge})
+                return "swapped"
+            # A swap guard blocked it: the published pick stands,
+            # recorded as engine_stands.
+            reason = ("story-first (Phase 2): story pick %s %s binds "
+                      "but a swap guard blocks it; published pick stands"
+                      % (story_verdict.get("market"),
+                         story_verdict.get("outcome")))
+            _a, disagrees, abstains = _set_story_flags(
+                v, story_verdict, False, final_story_flags, True, reason)
+            if disagrees:
+                _record_engine_stands(v, story_verdict, story_cand, reason)
+                counts["engine_stands"] = \
+                    counts.get("engine_stands", 0) + 1
+            elif abstains:
+                counts["abstentions"] = counts.get("abstentions", 0) + 1
+            return "swap_blocked"
+        # Story candidate exists but is not pick-eligible under the
+        # live gates: the published pick stands, recorded as
+        # engine_stands (never a bind to an Under-direction or
+        # sub-50% line).
+        reason = ("story-first (Phase 2): story market %s %s is not "
+                  "pick-eligible under the live gates (%s); published "
+                  "pick stands"
+                  % (story_verdict.get("market"),
+                     story_verdict.get("outcome"),
+                     _story_ineligible_why(story_cand)))
+        _a, disagrees, abstains = _set_story_flags(
+            v, story_verdict, False, final_story_flags, True, reason)
+        if disagrees:
+            _record_engine_stands(v, story_verdict, story_cand, reason)
+            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+        elif abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        counts["story_ineligible"] = counts.get("story_ineligible", 0) + 1
+        return "story_ineligible"
     if decision.get("story_applied"):
         # G1 passed (story within 5 pts of decide_pick's pre, and
         # story != pre). G2: the story edge must also be within 5
@@ -2143,6 +2357,11 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
     Returns a report dict {status, counts, swapped, ...} where
     counts carries every gate (the diagnostic's gate table is the
     template) and "swapped" lists each swap for the landing record.
+    "story_first" records whether the binding Phase 2 rule ran
+    (GOAT_PHASE2_STORY_FIRST); under it, "swaps" are binding
+    re-picks (counted again as "story_first_binds") and the
+    near-tie outcomes "story_too_far" / "g2_blocked" cannot occur
+    (an ineligible story candidate is "story_ineligible" instead).
     """
     counts = {"verdicts": len(verdicts), "selections": 0,
               "skipped_no_bet": 0, "skipped_early": 0,
@@ -2151,8 +2370,12 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
               "story_agrees_with_board": 0, "story_too_far": 0,
               "g2_blocked": 0, "swaps": 0, "pre_mismatch": 0,
               "engine_stands": 0, "abstentions": 0, "swapped": [],
-              "coherence_violations": []}
+              "coherence_violations": [], "story_first_binds": 0,
+              "story_ineligible": 0}
     report = {"status": "ok", "story_status": story_status,
+              "story_first": os.environ.get(
+                  "GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+                      "1", "true", "yes"),
               "counts": counts}
     if decide_pick is None or final_story_flags is None:
         report["status"] = "no_decide_pick"

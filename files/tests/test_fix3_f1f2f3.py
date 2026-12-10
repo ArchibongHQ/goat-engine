@@ -29,6 +29,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
@@ -175,6 +176,13 @@ class TestF3FinalStoryFlagsAbstains(unittest.TestCase):
 
 
 class TestF3MergePrefersFlag(unittest.TestCase):
+    # Phase 2 (story-first, 10 Dec 2026): the abstention-flag tests
+    # below are flag-aware. Flag OFF pins the fix-round-3 behaviour
+    # (the story_abstains flag is the authority and records the
+    # abstention). Flag ON pins the removal (the flag is ignored; a
+    # corners disagreement resolves like any other family's).
+    FLAG = "GOAT_PHASE2_STORY_FIRST"
+
     def _corners(self, **kw):
         v = {"eventId": "sr:match:72723370",
              "market": "Away Team Total Corners", "outcome": "Over 3.5",
@@ -184,15 +192,26 @@ class TestF3MergePrefersFlag(unittest.TestCase):
         return v
 
     def test_flag_records_abstention_without_disagreement(self):
-        v = self._corners()
-        self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
-        self.assertEqual(v["story_resolution"], ABSTAIN)
+        with mock.patch.dict(os.environ, {self.FLAG: ""}):
+            v = self._corners()
+            self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+            self.assertEqual(v["story_resolution"], ABSTAIN)
+        with mock.patch.dict(os.environ, {self.FLAG: "1"}):
+            v = self._corners()
+            self.assertIsNone(goat_merge._resolve_story(v))
+            self.assertNotIn("story_resolution", v)
 
     def test_flag_wins_over_inconsistent_disagrees(self):
         # By construction the drivers never emit abstains + disagrees
         # together; if one ever arrives, the flag is the authority.
-        v = self._corners(story_disagrees=True)
-        self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+        # Flag ON: the flag is ignored, so the inconsistent pair is a
+        # genuine unresolved disagreement like any other family's.
+        with mock.patch.dict(os.environ, {self.FLAG: ""}):
+            v = self._corners(story_disagrees=True)
+            self.assertEqual(goat_merge._resolve_story(v), ABSTAIN)
+        with mock.patch.dict(os.environ, {self.FLAG: "1"}):
+            v = self._corners(story_disagrees=True)
+            self.assertEqual(goat_merge._resolve_story(v), "unresolved")
 
     def test_flag_never_overwrites_existing_resolution(self):
         v = self._corners(story_resolution="engine_stands:already decided")

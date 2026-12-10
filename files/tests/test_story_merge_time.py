@@ -23,6 +23,12 @@ normaliser:
       merge-specific reason;
   (e) corners abstention (story has no view on corners) never
       disagrees and never blocks booking;
+  (f) Phase 2 (story-first, 10 Dec 2026): the too-far, G2-block,
+      swap-field and corners-abstention tests are flag-aware — flag
+      OFF pins the behaviour above, flag ON pins the binding re-pick
+      (the cap is gone at this site, the corners abstention is
+      gone). See test_phase2_story_first_merge.py for the full
+      flag-ON suite (live gates, no double-apply, corner wiring).
   (f) a pivoted verdict can still be story-swapped (the batch-time
       pivot is history, not a post-decision replacement);
   (g) swap guards fail closed (cut family, missing market id, missing
@@ -41,6 +47,17 @@ import copy
 import os
 import sys
 import unittest
+from unittest import mock
+
+FLAG = "GOAT_PHASE2_STORY_FIRST"
+
+
+def flag_on():
+    return mock.patch.dict(os.environ, {FLAG: "1"})
+
+
+def flag_off():
+    return mock.patch.dict(os.environ, {FLAG: ""})
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # files/: goat_merge, goat_scoring
@@ -304,42 +321,57 @@ class TestSwap(unittest.TestCase):
         return v, entry
 
     def test_swap_updates_every_field(self):
-        v, entry = self._swap_fixture()
-        rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
-                        event_with("Over/Under", "Over 2.5", 1.90))
-        self.assertEqual(rep["counts"]["swaps"], 1)
-        self.assertEqual(v["market"], "Over/Under")
-        self.assertEqual(v["outcome"], "Over 2.5")
-        self.assertEqual(v["market_id"], "4242")  # from the event lookup
-        self.assertEqual(v["odds"], 1.90)
-        self.assertEqual(v["confidence"], 60.0)
-        self.assertEqual(v["implied_prob"], 52.0)
-        self.assertEqual(v["raw_prob"], 58.0)
-        self.assertEqual(v["value_edge"], 0.5)
-        self.assertEqual(v["combined_score"], 52.0)
-        self.assertEqual(v["market_family"], "totals")
-        self.assertEqual(v["bookAs"], {"market_name": "Over/Under",
-                                       "specifier": "",
-                                       "selection_desc": "Over 2.5",
-                                       "market_id": "4242"})
-        self.assertFalse(v["flag_for_oddsportal"])
-        self.assertEqual(v["p_win"], 0.45)
-        self.assertEqual(v["p_draw"], 0.25)
-        self.assertEqual(v["pick_changed_from"], "1X2 Home")
-        self.assertIn("story breaks the near-tie", v["decision_reason"])
-        self.assertIn("Story verdict broke a value near-tie",
-                      v["rationale"])
-        self.assertTrue(v["story_applied"])
-        self.assertFalse(v["story_disagrees"])
-        self.assertTrue(v["story_candidate_found"])
-        ef = v["evaluated_families"]
-        self.assertTrue(ef["totals"]["selected"])
-        self.assertEqual(ef["totals"]["combined_score"], 52.0)
-        self.assertFalse(ef["1x2"]["selected"])
-        self.assertEqual(len(rep["counts"]["swapped"]), 1)
-        self.assertEqual(rep["counts"]["swapped"][0]["from"], "1X2 Home")
-        self.assertEqual(rep["counts"]["swapped"][0]["to"],
-                         "Over/Under Over 2.5")
+        # Flag OFF: the near-tie swap, as before. Flag ON (Phase 2,
+        # story-first): the same fixture swaps via the binding
+        # re-pick instead — every field updates the same way, but the
+        # recorded reason is the binding reason, not the near-tie one.
+        for flag_ctx, binding in ((flag_off(), False), (flag_on(), True)):
+            with flag_ctx:
+                v, entry = self._swap_fixture()
+                rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                                event_with("Over/Under", "Over 2.5", 1.90))
+                self.assertEqual(rep["counts"]["swaps"], 1)
+                self.assertEqual(v["market"], "Over/Under")
+                self.assertEqual(v["outcome"], "Over 2.5")
+                self.assertEqual(v["market_id"], "4242")  # from the event lookup
+                self.assertEqual(v["odds"], 1.90)
+                self.assertEqual(v["confidence"], 60.0)
+                self.assertEqual(v["implied_prob"], 52.0)
+                self.assertEqual(v["raw_prob"], 58.0)
+                self.assertEqual(v["value_edge"], 0.5)
+                self.assertEqual(v["combined_score"], 52.0)
+                self.assertEqual(v["market_family"], "totals")
+                self.assertEqual(v["bookAs"], {"market_name": "Over/Under",
+                                               "specifier": "",
+                                               "selection_desc": "Over 2.5",
+                                               "market_id": "4242"})
+                self.assertFalse(v["flag_for_oddsportal"])
+                self.assertEqual(v["p_win"], 0.45)
+                self.assertEqual(v["p_draw"], 0.25)
+                self.assertEqual(v["pick_changed_from"], "1X2 Home")
+                self.assertTrue(v["story_applied"])
+                self.assertFalse(v["story_disagrees"])
+                self.assertTrue(v["story_candidate_found"])
+                ef = v["evaluated_families"]
+                self.assertTrue(ef["totals"]["selected"])
+                self.assertEqual(ef["totals"]["combined_score"], 52.0)
+                self.assertFalse(ef["1x2"]["selected"])
+                self.assertEqual(len(rep["counts"]["swapped"]), 1)
+                self.assertEqual(rep["counts"]["swapped"][0]["from"], "1X2 Home")
+                self.assertEqual(rep["counts"]["swapped"][0]["to"],
+                                 "Over/Under Over 2.5")
+                if binding:
+                    self.assertEqual(rep["counts"]["story_first_binds"], 1)
+                    self.assertIn("story-first", v["decision_reason"])
+                    self.assertIn("Story pick binds", v["rationale"])
+                    self.assertNotIn("near-tie", v["rationale"])
+                else:
+                    self.assertEqual(
+                        rep["counts"].get("story_first_binds"), 0)
+                    self.assertIn("story breaks the near-tie",
+                                  v["decision_reason"])
+                    self.assertIn("Story verdict broke a value near-tie",
+                                  v["rationale"])
 
     def test_swap_uses_candidate_market_id_when_present(self):
         v, entry = self._swap_fixture()
@@ -365,25 +397,42 @@ class TestSwap(unittest.TestCase):
         self.assertIsNone(v.get("pick_changed_from"))
 
     def test_too_far_records_engine_stands(self):
-        board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
-                        8.0, 60.0, 55.0, 58.0, 55.0, odds=1.80)
-        story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",
-                          -5.0, 58.0, 52.0, 60.0, 52.0, odds=1.90)
-        v = verdict(value_edge=8.0)
-        entry = {"model": MODEL, "cands": [board, story_c]}
-        rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-        self.assertEqual(rep["counts"]["swaps"], 0)
-        self.assertEqual(rep["counts"]["story_too_far"], 1)
-        self.assertEqual(rep["counts"]["engine_stands"], 1)
-        self.assertTrue(v["story_disagrees"])
-        self.assertFalse(v["story_applied"])
-        self.assertEqual(v["story_pick"]["market"], "Over/Under")
-        self.assertEqual(v["story_pick"]["outcome"], "Over 2.5")
-        self.assertTrue(v["story_resolution_reason"])
-        self.assertEqual(v["market"], "1X2")  # unchanged
-        # _resolve_story (runs in normalise_board after this) records it.
-        self.assertTrue(
-            gm._resolve_story(v).startswith("engine_stands:"))
+        # Flag OFF: the story pick is 13 points behind, so the
+        # max-EDGE pick stands, recorded as engine_stands. Flag ON
+        # (Phase 2, story-first): the cap is gone, so the story pick
+        # binds and ships instead.
+        for flag_ctx, binding in ((flag_off(), False), (flag_on(), True)):
+            with flag_ctx:
+                board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
+                                8.0, 60.0, 55.0, 58.0, 55.0, odds=1.80)
+                story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",
+                                  -5.0, 58.0, 52.0, 60.0, 52.0, odds=1.90)
+                v = verdict(value_edge=8.0)
+                entry = {"model": MODEL, "cands": [board, story_c]}
+                rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                                event_with("Over/Under", "Over 2.5", 1.90)
+                                if binding else None)
+                if binding:
+                    self.assertEqual(rep["counts"]["swaps"], 1)
+                    self.assertEqual(rep["counts"]["story_first_binds"], 1)
+                    self.assertEqual(rep["counts"].get("story_too_far"), 0)
+                    self.assertEqual(v["market"], "Over/Under")
+                    self.assertTrue(v["story_applied"])
+                    self.assertFalse(v["story_disagrees"])
+                    self.assertIsNone(gm._resolve_story(v))
+                else:
+                    self.assertEqual(rep["counts"]["swaps"], 0)
+                    self.assertEqual(rep["counts"]["story_too_far"], 1)
+                    self.assertEqual(rep["counts"]["engine_stands"], 1)
+                    self.assertTrue(v["story_disagrees"])
+                    self.assertFalse(v["story_applied"])
+                    self.assertEqual(v["story_pick"]["market"], "Over/Under")
+                    self.assertEqual(v["story_pick"]["outcome"], "Over 2.5")
+                    self.assertTrue(v["story_resolution_reason"])
+                    self.assertEqual(v["market"], "1X2")  # unchanged
+                    # _resolve_story (runs in normalise_board after this) records it.
+                    self.assertTrue(
+                        gm._resolve_story(v).startswith("engine_stands:"))
 
     def test_not_a_candidate_records_engine_stands(self):
         board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
@@ -401,42 +450,74 @@ class TestSwap(unittest.TestCase):
         # Batches 1-3 drift: the board pick is the max in_set edge
         # (+12, raw 45%) while decide_pick's pre is +6. The story
         # candidate (+2) is within 5 of pre (G1 passes) but >5 below
-        # the published pick (G2 fails).
-        board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
-                        12.0, 45.0, 30.0, 55.0, 60.0, odds=1.60)
-        pre = b1_cand("1X2 Away", "1x2", "1X2", "Away",
-                      6.0, 60.0, 55.0, 58.0, 55.0, odds=1.80)
-        story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",
-                          2.0, 58.0, 52.0, 60.0, 52.0, odds=1.90)
-        v = verdict(market="1X2", outcome="Home",
-                    odds=1.60, value_edge=12.0, raw_prob=45.0,
-                    combined=60.0, family="1x2")
-        entry = {"model": MODEL, "cands": [board, pre, story_c]}
-        rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-        self.assertEqual(rep["counts"]["swaps"], 0)
-        self.assertEqual(rep["counts"]["g2_blocked"], 1)
-        self.assertEqual(rep["counts"]["pre_mismatch"], 1)
-        self.assertEqual(v["market"], "1X2")
-        self.assertIn("below the published pick", v["decision_reason"])
-        self.assertTrue(v["story_disagrees"])
-        self.assertTrue(gm._resolve_story(v).startswith("engine_stands:"))
+        # the published pick (G2 fails). Flag OFF: the published pick
+        # stands. Flag ON (Phase 2, story-first): the G2 guard is
+        # gone with the cap, so the story pick binds and ships.
+        for flag_ctx, binding in ((flag_off(), False), (flag_on(), True)):
+            with flag_ctx:
+                board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
+                                12.0, 45.0, 30.0, 55.0, 60.0, odds=1.60)
+                pre = b1_cand("1X2 Away", "1x2", "1X2", "Away",
+                              6.0, 60.0, 55.0, 58.0, 55.0, odds=1.80)
+                story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",
+                                  2.0, 58.0, 52.0, 60.0, 52.0, odds=1.90)
+                v = verdict(market="1X2", outcome="Home",
+                            odds=1.60, value_edge=12.0, raw_prob=45.0,
+                            combined=60.0, family="1x2")
+                entry = {"model": MODEL, "cands": [board, pre, story_c]}
+                rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                                event_with("Over/Under", "Over 2.5", 1.90)
+                                if binding else None)
+                if binding:
+                    self.assertEqual(rep["counts"]["swaps"], 1)
+                    self.assertEqual(rep["counts"]["story_first_binds"], 1)
+                    self.assertEqual(rep["counts"].get("g2_blocked"), 0)
+                    self.assertEqual(v["market"], "Over/Under")
+                    self.assertTrue(v["story_applied"])
+                    self.assertFalse(v["story_disagrees"])
+                else:
+                    self.assertEqual(rep["counts"]["swaps"], 0)
+                    self.assertEqual(rep["counts"]["g2_blocked"], 1)
+                    self.assertEqual(rep["counts"]["pre_mismatch"], 1)
+                    self.assertEqual(v["market"], "1X2")
+                    self.assertIn("below the published pick", v["decision_reason"])
+                    self.assertTrue(v["story_disagrees"])
+                    self.assertTrue(gm._resolve_story(v).startswith("engine_stands:"))
 
     def test_corners_abstention_never_disagrees(self):
-        board = b1_cand("Corners Over", "corners",
-                        "Home Team Total Corners", "Over 4.5",
-                        8.0, 60.0, 30.0, 55.0, 60.0, odds=2.10)
-        story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",
-                          -5.0, 58.0, 52.0, 60.0, 52.0, odds=1.90)
-        v = verdict(market="Home Team Total Corners", outcome="Over 4.5",
-                    odds=2.10, value_edge=8.0, family="corners")
-        entry = {"model": MODEL, "cands": [board, story_c]}
-        rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-        self.assertEqual(rep["counts"]["abstentions"], 1)
-        self.assertTrue(v["story_abstains"])
-        self.assertFalse(v["story_disagrees"])
-        self.assertNotIn("story_pick", v)
-        self.assertEqual(gm._resolve_story(v),
-                         "story_abstains:corners_no_view")
+        # Flag OFF (fix round 3, C9): a corners pick vs a non-corners
+        # story market is an abstention, never a disagreement, and
+        # never blocks booking. Flag ON (Phase 2, story-first): the
+        # abstention is gone — the story pick is an eligible
+        # candidate, so it binds over the corners board pick.
+        for flag_ctx, binding in ((flag_off(), False), (flag_on(), True)):
+            with flag_ctx:
+                board = b1_cand("Corners Over", "corners",
+                                "Home Team Total Corners", "Over 4.5",
+                                8.0, 60.0, 30.0, 55.0, 60.0, odds=2.10)
+                story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",
+                                  -5.0, 58.0, 52.0, 60.0, 52.0, odds=1.90)
+                v = verdict(market="Home Team Total Corners", outcome="Over 4.5",
+                            odds=2.10, value_edge=8.0, family="corners")
+                entry = {"model": MODEL, "cands": [board, story_c]}
+                rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                                event_with("Over/Under", "Over 2.5", 1.90)
+                                if binding else None)
+                if binding:
+                    self.assertEqual(rep["counts"]["swaps"], 1)
+                    self.assertEqual(rep["counts"]["story_first_binds"], 1)
+                    self.assertEqual(rep["counts"].get("abstentions"), 0)
+                    self.assertFalse(v["story_abstains"])
+                    self.assertFalse(v["story_disagrees"])
+                    self.assertEqual(v["market"], "Over/Under")
+                    self.assertIsNone(gm._resolve_story(v))
+                else:
+                    self.assertEqual(rep["counts"]["abstentions"], 1)
+                    self.assertTrue(v["story_abstains"])
+                    self.assertFalse(v["story_disagrees"])
+                    self.assertNotIn("story_pick", v)
+                    self.assertEqual(gm._resolve_story(v),
+                                     "story_abstains:corners_no_view")
 
     def test_pivoted_verdict_can_still_swap(self):
         v, entry = self._swap_fixture()
