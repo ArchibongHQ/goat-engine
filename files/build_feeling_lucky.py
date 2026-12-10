@@ -9,7 +9,10 @@ Selection — a fixture qualifies only if ALL of these hold:
      SUPPORTED, no strong disagreement) — the same contract as the board.
   2. Calibrated edge (verdict value_edge) >= +8.
   3. Band-discounted confidence >= 70.
-  4. Combined score >= 60.
+  4. Combined score >= 60 — with the Phase 7 flag OFF only. With
+     GOAT_PHASE7_OBJECTIVE ON the combined score is reporting-only
+     and gates nothing, so this criterion is gone (edge >= +8 and
+     confidence >= 70 still apply).
   5. No Under-direction market (defense check — rule 17 already forbids
      Under selections in the engine; a hit here would mean an engine
      violation, so it is logged, not silently dropped).
@@ -18,7 +21,9 @@ Selection — a fixture qualifies only if ALL of these hold:
   7. Not SRL (defense check — SRL never reaches verdicts).
 
 One pick per fixture (the board's selection). Legs rank by calibrated
-edge desc, then confidence desc, then combined score desc. Up to 50 legs
+edge desc, then confidence desc, then combined score desc (flag OFF);
+with the flag ON the combined-score tie-break is gone and equal
+edge+confidence legs keep board order. Up to 50 legs
 (site max), never a quota. If 0 qualify, no slip is built and the
 "no slip today" message is what goes out (see send_feeling_lucky.py).
 
@@ -46,6 +51,20 @@ sys.path.insert(0, os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files"))
 sys.path.insert(0, _HERE)
 import slip_builder  # noqa: E402
+
+try:
+    import goat_scoring as _gs  # noqa: E402  Phase 7: the flag read
+    # for the combined-score gate / tie-break. Guarded: without it
+    # the flag reads OFF and the old behaviour holds exactly.
+except ImportError:
+    _gs = None
+
+
+def _phase7_off():
+    """True when the Phase 7 flag is OFF (or goat_scoring is
+    unavailable): the combined-score gate and tie-break apply
+    exactly as before."""
+    return not (_gs is not None and _gs.phase7_objective())
 
 EDGE_MIN = 8.0
 CONF_MIN = 70
@@ -127,7 +146,11 @@ def select_legs(verdicts, cfg, as_of):
             excluded["confidence_below_70"] = \
                 excluded.get("confidence_below_70", 0) + 1
             continue
-        if (v.get("combined_score") or 0) < COMBINED_MIN:
+        # Phase 7 (10 Dec 2026): with GOAT_PHASE7_OBJECTIVE ON the
+        # combined score is reporting-only and gates nothing — this
+        # criterion is gone (edge >= +8 and confidence >= 70 still
+        # apply). Flag OFF keeps it exactly as before.
+        if _phase7_off() and (v.get("combined_score") or 0) < COMBINED_MIN:
             excluded["combined_below_60"] = \
                 excluded.get("combined_below_60", 0) + 1
             continue
@@ -147,9 +170,15 @@ def select_legs(verdicts, cfg, as_of):
                 excluded.get("kickoff_too_close", 0) + 1
             continue
         legs.append(v)
-    legs.sort(key=lambda z: (-(z.get("value_edge") or -99),
-                             -(z.get("confidence") or 0),
-                             -(z.get("combined_score") or 0)))
+    if _phase7_off():
+        legs.sort(key=lambda z: (-(z.get("value_edge") or -99),
+                                 -(z.get("confidence") or 0),
+                                 -(z.get("combined_score") or 0)))
+    else:
+        # Phase 7: the combined-score tie-break is gone; equal
+        # edge+confidence legs keep board order (stable sort).
+        legs.sort(key=lambda z: (-(z.get("value_edge") or -99),
+                                 -(z.get("confidence") or 0)))
     return legs[:MAX_LEGS], excluded
 
 
@@ -220,7 +249,9 @@ def main():
         "thresholds": {
             "calibrated_edge_min": EDGE_MIN,
             "confidence_min": CONF_MIN,
-            "combined_score_min": COMBINED_MIN,
+            # Phase 7: with the flag ON there is no combined-score
+            # gate, so the threshold records None, not 60.
+            "combined_score_min": COMBINED_MIN if _phase7_off() else None,
             "max_legs": MAX_LEGS,
             "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
         },
