@@ -341,8 +341,15 @@ class TestRanker(unittest.TestCase):
         self.assertEqual([r["combined_score"] for r in ranked],
                          [10.0, 90.0, 99.0, 50.0])
 
-    def test_rank_key_validates_in_config(self):
-        self.assertIn("sharp_edge", slip_builder.VALID_RANK_KEYS)
+    def test_rank_key_locked_out_by_d13(self):
+        # D-13 (10 Dec 2026): the Pinnacle sharp price is a
+        # closing-line-value REFERENCE only -- it must never choose a
+        # pick. "sharp_edge" is therefore NOT a valid rank key: a
+        # config naming it fails validation, exactly like any other
+        # unknown key. (This test replaced the F5b assertion that the
+        # key validated; the ranker itself stays reachable only by
+        # direct RANKERS lookup, for the unit test above.)
+        self.assertNotIn("sharp_edge", slip_builder.VALID_RANK_KEYS)
         self.assertIn("sharp_edge", slip_builder.RANKERS)
         cfg_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
@@ -355,9 +362,8 @@ class TestRanker(unittest.TestCase):
             json.dump(cfg, tmp)
             tmp_path = tmp.name
         try:
-            loaded = slip_builder.load_config(tmp_path)
-            self.assertEqual(loaded["categories"][5]["rank_key"],
-                             "sharp_edge")
+            with self.assertRaises(slip_builder.SlipConfigError):
+                slip_builder.load_config(tmp_path)
         finally:
             os.unlink(tmp_path)
         cfg["categories"][5]["rank_key"] = "not_a_key"
