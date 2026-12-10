@@ -9,7 +9,7 @@ journal (booking_2026-12-02_journal.json) or its booking/codes files.
 After the Goal Verifier step passes, the four 20,000-odds pool lists
 are written into the regen verdicts file so the report dashboard's
 Strongest 5 table resolves. The Overnight slip is skipped when its
-pool is empty (book_main_slips.py logs it; the delivered code stands).
+pool is empty (book_slips_api.py logs it; the delivered code stands).
 
 NE15 (landing merge): the pipeline steps are rewired to the integrated
 step-6 order (PIPELINE_WIRING.md §1): acquire -> enrich -> analyse
@@ -46,7 +46,7 @@ Safety rules (all fail-closed):
   aborts the run (never treated as empty — it may hold live codes).
 - On start, journaled slips are skipped unless --force.
 - E3 share-code POSTs are retried ONLY on curl exit 6/7, max 3 attempts
-  (enforced inside book_main_slips.py, unchanged here).
+  (enforced inside book_slips_api.py, unchanged here).
 - The live test suite must be green before the run starts (pre-flight),
   unless --skip-suite-check is passed explicitly.
 
@@ -122,7 +122,7 @@ STEPS = [
     ("consensus", None),  # build_consensus.py (disabled-safe, never a block)
     ("verify", None),     # Goal Verifier — command from --verifier-cmd
     ("report", ["python3", "build_report.py"]),
-    ("book", None),       # book_main_slips.py --book / --dry-run
+    ("book", None),       # book_slips_api.py --book / --dry-run (D-77)
     ("checklist", None),  # run_checklist.py --verifier (final gate)
 ]
 
@@ -433,10 +433,9 @@ def build_slips_file(run_dir, env_extra=None):
     fix — verify tolerates empty slips (only empty verdicts WITHHOLD)
     and no longer consumes stale morning slips. The report step then
     rebuilds slips.json from the PROMOTED board (with blocks), and that
-    is the file book and checklist consume. book_main_slips.py never
-    reads slips.json at all — it rebuilds slips from verdicts via
-    slip_builder — so the booker is consistent with this rebuild
-    approach by construction.
+    is the file book and checklist consume. book_slips_api.py reads
+    slips.json directly — it never rebuilds slips from verdicts — so
+    the booker books exactly the verified board this rebuild produces.
     """
     run_step("slips (rebuild slips.json from the new builder)",
              ["python3", "build_report.py", "--slips-only"],
@@ -649,13 +648,19 @@ def _main(argv=None):
                      env_extra)
             continue
         if name == "book":
+            # D-77: the booker is book_slips_api.py, never the legacy
+            # book_main_slips.py (9 Dec 2026 wrong-program run). No
+            # --regen-time: the API booker reads slips.json directly,
+            # and slips.json here is already the post-gate board (the
+            # driver dropped pre-regen-time verdicts before the report
+            # step rebuilt it); the booker's live kickoff check at bind
+            # is the remaining guard.
             book_cmd = ["python3",
                         os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                     "book_main_slips.py"),
+                                     "book_slips_api.py"),
                         "--config", cfg_path, "--run-dir", run_dir,
                         "--journal", regen_journal,
-                        "--out-dir", regen_dir,
-                        "--regen-time", regen_time.isoformat()]
+                        "--out-dir", regen_dir]
             book_cmd.append("--book" if args.book else "--dry-run")
             if args.force:
                 book_cmd.append("--force")
