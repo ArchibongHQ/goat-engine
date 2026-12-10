@@ -644,6 +644,28 @@ class TestFinalModeCleanBoard(ChecklistCase):
             json.dump({"verdict": "PASS_LABELLED", "exit_code": 0,
                        "legs": [{"eventId": "sr:match:100"}],
                        "summary": {"swaps": 0}}, f)
+        # wa-deliver (port, 10 Dec 2026): a "clean board with delivered"
+        # now means delivered on all three channels, so the fixture
+        # creates both WhatsApp runonce jobs in a temp crons dir and
+        # points the check at it. Without them the --delivered close
+        # FAILs wa-deliver by design (the 9 Dec standing fix) and this
+        # test would — correctly — exit 1.
+        self.crons = tempfile.mkdtemp()
+        self._old_wa_dir = os.environ.get("GOAT_WA_CRONS_DIR")
+        os.environ["GOAT_WA_CRONS_DIR"] = self.crons
+        run_date = os.path.basename(self.dir)
+        for kind in ("board", "all-fixtures"):
+            with open(os.path.join(
+                    self.crons,
+                    f"goat-{kind}-whatsapp-{run_date}"
+                    "__runonce@2026-12-10T06:10:00.md"), "w") as f:
+                f.write(f"---\nid: goat-{kind}-whatsapp-{run_date}\n---\n")
+
+    def tearDown(self):
+        if self._old_wa_dir is None:
+            os.environ.pop("GOAT_WA_CRONS_DIR", None)
+        else:
+            os.environ["GOAT_WA_CRONS_DIR"] = self._old_wa_dir
 
     def check(self, extra=None):
         extra = list(extra or []) + ["--verifier",
@@ -658,6 +680,7 @@ class TestFinalModeCleanBoard(ChecklistCase):
     def test_final_passes_on_clean_board_with_delivered(self):
         code, items = self.check(extra=["--final", "--delivered", "delivered in chat"])
         self.assertEqual(items["rep-deliver"]["status"], "PASS")
+        self.assertEqual(items["wa-deliver"]["status"], "PASS")
         self.assertEqual(code, 0)
 
     def test_final_still_fails_on_another_blocking_pending(self):
