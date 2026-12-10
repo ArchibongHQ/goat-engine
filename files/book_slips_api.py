@@ -989,6 +989,66 @@ def _internal_name_for(log_key, internal_by_name):
     return internal
 
 
+def _canonical_slip_key(key, internal_by_name):
+    """One identity for a slip across its two name forms (D-77, F-251).
+
+    The journal and the booking file have been keyed BOTH ways: the
+    display name ("3 odds", "Lottery ticket") and the internal
+    snake_case name ("three_odds", "lottery_ticket"). Both forms name
+    the same slip, and the 9 Dec wrong-program run proved an exact-key
+    lookup misses across the forms: the legacy booker keyed
+    "three_odds" while the journal held "3 odds", so the guard let it
+    re-book. The canonical key is the internal name: a display name
+    resolves through internal_by_name, an internal name stands as-is.
+    Split parts ("<base>_partN") keep their suffix.
+    """
+    return _internal_name_for(key, internal_by_name)
+
+
+def _lookup_by_canonical(entries, name, internal_by_name):
+    """(key, entry) for one slip, matching either name form.
+
+    Exact key first; otherwise the entry whose canonical key matches
+    the wanted name's canonical key. (None, None) when no form
+    matches. entries is a {key: entry} map (journal slips, or an
+    existing booking file's slips).
+    """
+    if name in entries:
+        return name, entries[name]
+    want = _canonical_slip_key(name, internal_by_name)
+    for key, entry in entries.items():
+        if _canonical_slip_key(key, internal_by_name) == want:
+            return key, entry
+    return None, None
+
+
+def _drop_superseded_aliases(existing, new_names, internal_by_name):
+    """Drop stale alias entries for slips a re-book covers (D-77, F-252).
+
+    existing is a {key: entry} map (an existing booking file's slips);
+    new_names are the log keys the new run writes. An existing entry
+    whose canonical key matches a new entry's canonical key but whose
+    key DIFFERS from the new entry's key is a superseded alias (on
+    9 Dec: "three_odds" beside the re-booked "3 odds") — it is dropped
+    so the merged file holds exactly one entry per slip. Entries with
+    no new counterpart are kept verbatim, and the new entry's own key
+    is never dropped (the caller overwrites it by assignment).
+    Returns a new dict; the input is untouched.
+    """
+    new_by_canon = {}
+    for name in new_names:
+        new_by_canon.setdefault(
+            _canonical_slip_key(name, internal_by_name), name)
+    kept = {}
+    for key, entry in existing.items():
+        canon = _canonical_slip_key(key, internal_by_name)
+        new_key = new_by_canon.get(canon)
+        if new_key is not None and key != new_key:
+            continue  # superseded alias for a re-booked slip
+        kept[key] = entry
+    return kept
+
+
 def _display_name_for(log_key, total_odds, cfg, internal_by_name):
     """The booked display name for one slip (D-21).
 
@@ -1355,6 +1415,15 @@ def main():
                "slips": {}}
 
         def journal_code(name, code_info, n_legs, total):
+            # D-77: a re-book under the canonical name drops any alias
+            # entry for the same slip (e.g. a snake_case key the legacy
+            # booker wrote), so the journal never holds two keys for
+            # one slip again.
+            for _k in list(journal["slips"]):
+                if _k != name and _canonical_slip_key(
+                        _k, internal_by_name) == _canonical_slip_key(
+                        name, internal_by_name):
+                    del journal["slips"][_k]
             journal["slips"][name] = {
                 "code": code_info["code"], "loadUrl": code_info["loadUrl"],
                 "booked": n_legs, "totalOdds": total,
@@ -1368,9 +1437,19 @@ def main():
             atomic_write_json(journal_path, journal)
 
         def book_one(name, legs):
-            if name in journal["slips"] and not args.force:
-                j = journal["slips"][name]
-                prev = _existing_slips.get(name) or {}
+            # D-77 (F-251): the journal guard matches EITHER name form.
+            # The 9 Dec run was defeated by an exact-key lookup: the
+            # journal held "3 odds" and the legacy booker asked for
+            # "three_odds". The existing booking legs resolve the same
+            # way, so a skip keeps the recorded booking verbatim
+            # whichever form the file was keyed under.
+            _jkey, _j = _lookup_by_canonical(
+                journal["slips"], name, internal_by_name)
+            if _jkey is not None and not args.force:
+                j = _j
+                _ekey, _prev = _lookup_by_canonical(
+                    _existing_slips, name, internal_by_name)
+                prev = _prev or {}
                 prev_legs = prev.get("booked_legs") or []
                 prev_unmatched = prev.get("unmatched") or []
                 if prev_legs:
@@ -1664,6 +1743,13 @@ def main():
                 if k not in ("date", "booked_at_utc", "slips", "booker"):
                     merged[k] = v
             merged["slips"].update(existing_booking.get("slips") or {})
+        # D-77 (F-252): a re-book REPLACES the old entries for the same
+        # slips — including entries keyed under the other name form.
+        # Without this the 9 Dec 20-entry merge recurs (10 display-name
+        # entries beside 10 snake_case ones, the checklist reading the
+        # stale one first).
+        merged["slips"] = _drop_superseded_aliases(
+            merged["slips"], log["slips"], internal_by_name)
         for name, entry in log["slips"].items():
             if name in NEVER_REBOOK and name in merged["slips"]:
                 continue
