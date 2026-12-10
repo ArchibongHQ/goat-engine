@@ -13,7 +13,7 @@ produce; if item 5 is not built yet, any file in this shape works):
   {"date": "2026-12-02",                       # scoring date (optional)
    "rows": [
      {"eventId": "sr:match:...",               # Sportradar event id
-      "family": "corners",                     # one of the 17 canonical keys
+      "family": "corners",                     # one of the 21 canonical keys
       "track": "shadow",                       # "shadow" | "live" at scoring time
       "p": 0.72,                               # our estimated prob., 0..1
       "fair_prob": 0.68,                       # margin-removed fair prob., 0..1

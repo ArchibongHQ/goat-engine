@@ -155,6 +155,14 @@ CANONICAL_FAMILIES = (
     "goal_bounds",
     "to_qualify",
     "corners",
+    # D-27 rebase follow-up, 10 Dec 2026: Phase 1's four families are
+    # adopted on main now, PR #95 merged, so they belong in the live
+    # registry too — the rollout flag, not this list, is the rollout
+    # control. second_half_goals and excluded_number_of_goals are
+    # still absent — pre-existing, flagged in the D-27 report.
+    "anytime_goalscorer",
+    "shots_on_target",
+    "draw_or_btts",
     "clean_sheet",
     "cards_shots_fouls_offsides",
 )

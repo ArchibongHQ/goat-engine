@@ -280,8 +280,13 @@ class TestD27RegisterAndMaps(unittest.TestCase):
         self.assertIn("clean_sheet",
                       _keys_list(src, r"FAMILIES = \[(.*?)\]"))
         src = _read("shadow.py")
-        self.assertIn("clean_sheet",
-                      _keys_list(src, r"CANONICAL_FAMILIES = \((.*?)\)"))
+        shadow_keys = _keys_list(src, r"CANONICAL_FAMILIES = \((.*?)\)")
+        self.assertIn("clean_sheet", shadow_keys)
+        # D-27 rebase follow-up: Phase 1's four families are adopted
+        # on main, so the live registry carries them too.
+        for fam in ("anytime_goalscorer", "shots_on_target",
+                    "draw_or_btts", "asian_totals"):
+            self.assertIn(fam, shadow_keys)
 
 
 class TestD27FlagGating(unittest.TestCase):
