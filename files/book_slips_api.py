@@ -1579,6 +1579,11 @@ def main():
             # "three_odds". The existing booking legs resolve the same
             # way, so a skip keeps the recorded booking verbatim
             # whichever form the file was keyed under.
+            # F-244: a journal-skipped slip keeps its recorded
+            # booking. The journal holds code/odds only, so the legs
+            # come from the existing booking file (loaded above as
+            # _existing_slips); writing booked_legs [] would leave the
+            # shortfall unaccounted and the totals unrecomputable.
             _jkey, _j = _lookup_by_canonical(
                 journal["slips"], name, internal_by_name)
             if _jkey is not None and not args.force:

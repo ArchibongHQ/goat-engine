@@ -177,6 +177,116 @@ class BookSlipsApiCase(unittest.TestCase):
                              str(sl["specifier"] or ""))
 
 
+class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
+    """F-244 / F-259: an already-booked slip keeps its recorded legs.
+
+    A journal-skipped slip's legs come from the existing booking file
+    (the journal holds code/odds only); a NEVER_REBOOK (Overnight)
+    slip's legs come from early_booking.json. Both write error None
+    with a note — the booking is faithful, it was simply made earlier.
+    For a carried slip, requested is the early code's leg count, not
+    the slips.json entry's (F-259: 1 requested / 10 booked failed
+    book-verify's shortfall line).
+    """
+
+    def _write(self, name, doc):
+        with open(os.path.join(self.run_dir, name), "w") as f:
+            json.dump(doc, f)
+
+    def _early_leg(self, eid, odds=2.00):
+        return {"eventId": eid, "match": "Early FC v Night FC",
+                "bound_market": "1X2", "bound_market_id": "1",
+                "bound_specifier": "", "bound_outcome": "Home",
+                "bound_outcome_id": "o1", "bound_odds": odds,
+                "analysed_odds": odds, "reprice": None}
+
+    def test_journal_skipped_slip_keeps_recorded_legs(self):
+        # F-244: the slip already has a journaled code; the existing
+        # booking file holds its 2 bound legs. The re-run must not
+        # re-book (no E3 POST) and must not write booked_legs [].
+        self._stub_network()
+        self._write_slips([{"name": "Test slip", "legs": [
+            leg(),
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+        prev_legs = [dict(self._early_leg("sr:match:1", 1.50),
+                          bound_market="Over/Under",
+                          bound_market_id="18",
+                          bound_specifier="total=1.5",
+                          bound_outcome="Over 1.5"),
+                     self._early_leg("sr:match:2", 2.00)]
+        self._write("booking_2026-12-07_journal.json",
+                    {"slips": {"Test slip": {
+                        "code": "JRN001",
+                        "loadUrl": "https://x/JRN001",
+                        "booked": 2, "totalOdds": 3.00}}})
+        self._write("booking_2026-12-07.json",
+                    {"date": "2026-12-07", "slips": {"Test slip": {
+                        "code": "JRN001", "requested": 2, "booked": 2,
+                        "totalOdds": 3.00, "booked_legs": prev_legs,
+                        "unmatched": [], "error": None}}})
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self.assertEqual(self.post_calls["n"], 0)
+        self.assertEqual(entry["code"], "JRN001")
+        self.assertEqual(entry["booked_legs"], prev_legs)
+        self.assertEqual(entry["unmatched"], [])
+        self.assertIsNone(entry["error"])
+        self.assertIn("already journaled", entry["note"])
+
+    def test_overnight_carry_uses_early_legs_and_count(self):
+        # F-244 + F-259: slips.json Overnight has 1 leg (the rest
+        # kicked off) but the early code KHEXJ6 carries 3. requested
+        # must be 3 (the carried slip's legs), not 1, and the booked
+        # legs are the early pass's, copied verbatim.
+        self._stub_network()
+        self._write_slips([{"name": "Overnight", "legs": [
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+        self._write("early_codes.json",
+                    {"slips": [{"category": "Overnight", "code": "KHEXJ6",
+                                "loadUrl": "https://x/KHEXJ6", "legs": 3,
+                                "combined_odds": 8.00}]})
+        early_legs = [self._early_leg("sr:match:9000001"),
+                      self._early_leg("sr:match:9000002"),
+                      self._early_leg("sr:match:9000003")]
+        self._write("early_booking.json",
+                    {"slips": {"Overnight": {"booked_legs": early_legs,
+                                             "unmatched": []}}})
+        booking = self._book()
+        entry = booking["slips"]["Overnight"]
+        self.assertEqual(self.post_calls["n"], 0)
+        self.assertEqual(entry["code"], "KHEXJ6")
+        self.assertEqual(entry["requested"], 3)
+        self.assertEqual(entry["booked"], 3)
+        self.assertEqual(entry["booked_legs"], early_legs)
+        self.assertEqual(entry["totalOdds"], 8.00)
+        self.assertIsNone(entry["error"])
+        self.assertIn("early pass", entry["note"])
+
+    def test_overnight_carry_without_early_booking_keeps_error_shape(self):
+        # F-244 fallback: no early booking record exists, so the entry
+        # keeps the error shape — the checklist must fail honestly
+        # rather than claim legs it never saw.
+        self._stub_network()
+        self._write_slips([{"name": "Overnight", "legs": [
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+        self._write("early_codes.json",
+                    {"slips": [{"category": "Overnight", "code": "KHEXJ6",
+                                "loadUrl": "https://x/KHEXJ6", "legs": 1,
+                                "combined_odds": 2.00}]})
+        booking = self._book()
+        entry = booking["slips"]["Overnight"]
+        self.assertEqual(entry["code"], "KHEXJ6")
+        self.assertEqual(entry["booked_legs"], [])
+        self.assertEqual(entry["error"],
+                         "already booked by early pass — not re-booked")
+
+
 class BookSlipsApiRepriceCase(BookSlipsApiCase):
     """F5c: bind_leg re-prices against morning + Pinnacle fair close.
 
