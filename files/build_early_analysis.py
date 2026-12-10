@@ -984,7 +984,14 @@ for eid, cands in ALL.items():
          for i, c in enumerate(scored)],
         None)  # F8 known gap: no story input at 22:00 (see above)
     if decision["pick"] is None:
-        print(f"  !! NO CANDIDATE PRICED for {eid} — recorded as NO_BET")
+        # Phase 3 flag ON: decide_pick returned None because the
+        # gate emptied the pool — name the gate reason in the log.
+        # (The NO_CANDIDATES dump below still carries a single
+        # data_void code for the whole list; per-fixture codes are
+        # a follow-up, not this phase.)
+        _gate_note = ((" (%s)" % decision.get("reason"))
+                      if decision.get("no_bet_reason_code") else "")
+        print(f"  !! NO CANDIDATE PRICED for {eid} — recorded as NO_BET{_gate_note}")
         NO_CANDIDATES.append(eid)
         continue
     best = decision["pick"]["ref"]

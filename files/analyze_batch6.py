@@ -1491,6 +1491,8 @@ for eid in ORDER:
     # decide_pick already fell back to max-EDGE over all candidates
     # when none cleared the 50% floor (rule 21); pick is None only
     # when no candidate was priced at all — the NO_BET path below.
+    # Phase 3 flag ON: pick is ALSO None when the edge gate emptied
+    # the pool — the NO_BET path then uses the gate reason (below).
     # FIX (review F2, 5 Dec 2026): the rule-18 pivot above can replace
     # decide_pick's pick, so the story flags below describe the FINAL
     # pick, not the pre-pivot decision — recomputed here from the final
@@ -1629,20 +1631,27 @@ for eid in ORDER:
     home_nm, away_nm = NAMES[eid]['home'], NAMES[eid]['away']
     # ---- verdict ----
     if pick is None:
+        # Phase 3 flag ON: decide_pick returned None because the
+        # gate emptied the pool — the reason is the gate, not a
+        # missing market. decision carries no_bet_reason_code.
+        _nb_code = decision.get("no_bet_reason_code") or "data_void"
+        _nb_rat = (decision.get("reason")
+                   if _nb_code == "no_positive_edge" else
+                   ('No markets offered by the book for this fixture; data-void.'
+                    if not p.get('markets') else
+                    'No priceable low-variance selection in the kept inventory; data-void.'))
         v = {'eventId': eid, 'home': home_nm,
              'away': away_nm,
              'league': lg, 'kickoff_wat': NAMES[eid]['kickoff_wat'], 'verdict': 'NO_BET',
              'market': None, 'market_id': None, 'specifier': '', 'outcome': None,
              'odds': None, 'confidence': None, 'implied_prob': None, 'raw_prob': None,
              'value_edge': None, 'raw_edge': None, 'edge_basis': None,
-             'rationale': ('No markets offered by the book for this fixture; data-void.'
-                           if not p.get('markets') else
-                           'No priceable low-variance selection in the kept inventory; data-void.'),
+             'rationale': _nb_rat,
              'bookAs': None, 'flag_for_oddsportal': False, 'evaluated_families': fams,
              'score_breakdown': {'edge': 0, 'confidence': 0, 'data': data, 'lowvar': 0, 'news': news, 'total': 0},
              'combined_score': 0, 'p_win': round(ph, 3), 'p_draw': round(pd, 3),
              'pivoted': False, 'thin_data': thin, 'previews_found': pv_n, 'level': level,
-             'market_family': None, 'original_under_market': None, 'no_bet_reason_code': 'data_void'}
+             'market_family': None, 'original_under_market': None, 'no_bet_reason_code': _nb_code}
         VERDICTS.append(v)
         continue
     # rationale

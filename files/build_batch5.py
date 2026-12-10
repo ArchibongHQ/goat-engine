@@ -1917,15 +1917,22 @@ def main():
         pv = PREV.get(eid, _PREV_MISSING)
         thin = data < 40
         if pick_c is None:
-            # data-void no-bet (rule 21: only for the five codes)
+            # data-void no-bet (rule 21: only for the five codes).
+            # Phase 3 flag ON: decide_pick returned None because the
+            # gate emptied the pool — the reason is the gate, not
+            # missing data. decision carries no_bet_reason_code.
+            _nb_code = decision.get("no_bet_reason_code") or "data_void"
+            _nb_rat = ((decision.get("reason") + " ")
+                       if _nb_code == "no_positive_edge" else
+                       "No market could be priced from the live inventory for this fixture. ")
             verdicts.append(dict(
                 eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
                 kickoff_wat=fx["kickoff_wat"], level=level_of(fx["league"], fx["home"], fx["away"]),
-                verdict="NO_BET", no_bet_reason_code="data_void",
+                verdict="NO_BET", no_bet_reason_code=_nb_code,
                 market=None, market_id=None, specifier="", outcome=None, odds=None,
                 confidence=None, implied_prob=None, raw_prob=None, value_edge=None,
                 raw_edge=None, edge_basis=None,
-                rationale=f"No market could be priced from the live inventory for this fixture. "
+                rationale=f"{_nb_rat}"
                           f"Model λ {M['lh']:.2f}–{M['la']:.2f}; Bookie event-odds retrieved 2026-12-02. "
                           f"Previews ({pv['n']} found, 5 Dec 2026): {pv['note']}.",
                 bookAs=None, flag_for_oddsportal=False,
@@ -1937,7 +1944,7 @@ def main():
                 combined_score=0, p_win=round(M["ph"], 3), p_draw=round(M["pd"], 3),
                 pivoted=False, thin_data=thin, previews_found=pv["n"],
                 market_family=None, original_under_market=None))
-            diag.append((eid, "NO_BET data_void", None, None))
+            diag.append((eid, "NO_BET %s" % _nb_code, None, None))
             continue
         sb = pick_c["score_breakdown"]
         if thin:

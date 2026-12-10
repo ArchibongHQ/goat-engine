@@ -1756,20 +1756,29 @@ for eid in IDS:
     # at all (scored empty) — its own rule-21 fallback (max-EDGE over
     # all candidates when none clears the 50% floor) already ran
     # inside the call above. Nothing further to fall back to here;
-    # pick stays None and the NO_BET path below runs.
+    # pick stays None and the NO_BET path below runs. Phase 3 flag
+    # ON: pick is ALSO None when the edge gate emptied the pool —
+    # the NO_BET path then uses the gate reason (below).
     if pick is None:
+        # Phase 3 flag ON: decide_pick returned None because the
+        # gate emptied the pool — the reason is the gate, not a
+        # missing market. decision carries no_bet_reason_code.
+        _nb_code = decision.get("no_bet_reason_code") or "no_markets"
+        _nb_rat = (decision.get("reason")
+                   if _nb_code == "no_positive_edge" else
+                   "No market could be priced on the live book for this fixture (no_markets).")
         verdicts.append(dict(eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
             kickoff_wat=fx["kickoff_wat"], verdict="NO_BET", market=None, market_id=None,
             specifier="", outcome=None, odds=None, confidence=None, implied_prob=None,
             raw_prob=None, value_edge=None, raw_edge=None, edge_basis=None,
-            rationale="No market could be priced on the live book for this fixture (no_markets).",
+            rationale=_nb_rat,
             bookAs=None, flag_for_oddsportal=False,
             evaluated_families=build_families(eid, md, cands, None),
             score_breakdown=None, combined_score=None, p_win=round(md["ph"], 3), p_draw=round(md["pd"], 3),
             pivoted=False, thin_data=md["thin"], previews_found=PREV[eid]["n"],
             level=level_of(fx["league"], fx["home"], fx["away"]), market_family=None, original_under_market=None,
-            no_bet_reason_code="no_markets"))
-        print(f"{eid} {fx['home']} v {fx['away']}: NO_BET no_markets")
+            no_bet_reason_code=_nb_code))
+        print(f"{eid} {fx['home']} v {fx['away']}: NO_BET {_nb_code}")
         continue
     s = pick["score"]
     # FIX (review F2, 5 Dec 2026): the rule-18 pivot above can replace

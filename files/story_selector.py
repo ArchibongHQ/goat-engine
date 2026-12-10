@@ -5345,6 +5345,42 @@ def _story_findings(verdict):
     return findings
 
 
+def _story_markets_for_verdict(verdict):
+    """Ordered story markets for the Phase 3 fall-through (10 Dec 2026).
+
+    One entry per selectable story leg, in arbitration order, best
+    leg per story first: [{"story", "market", "outcome"}]. The engine
+    walks this list in order and takes the first entry whose market
+    is a gated candidate — same-story next line, then next story.
+    Selectable means exactly Step 8's set: eligible AND passing the
+    V-L1/V-L2 line rules (a leg the story itself excluded never
+    re-enters through the fall-through). Legs with no derivable
+    engine market/outcome are skipped — they could never match an
+    engine candidate. The first entry is the top story's best leg;
+    it can differ from the verdict's top-level market/outcome (the
+    selection) when a lower-ranked story's leg outscores it by more
+    than the 5-point tie window (Step 8)."""
+    verdict = verdict or {}
+    order = verdict.get("arbitration_order") or []
+    legs = verdict.get("legs") or []
+    out = []
+    for story in order:
+        story_legs = [l for l in legs
+                      if l.get("story") == story
+                      and l.get("eligible", True)
+                      and _line_rules_selectable(l, legs)]
+        story_legs.sort(
+            key=lambda l: -((l.get("score") or {}).get("combined", 0.0)))
+        for leg in story_legs:
+            market = engine_market_for_leg(leg)
+            outcome = outcome_for_leg(leg)
+            if not market or not outcome:
+                continue
+            out.append({"story": story, "market": market,
+                        "outcome": outcome})
+    return out
+
+
 def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
     """Build the story_verdict handoff (Amendment A1) — the story
     selector's output AS the engine's input, not a standalone report.
@@ -5376,7 +5412,11 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
                 "story": None, "story_market": None, "line": None,
                 "final_p": None, "eventId": verdict.get("eventId"),
                 "odds": None, "book_odds": oc.get("book_odds"),
-                "odds_source": oc.get("odds_source")}
+                "odds_source": oc.get("odds_source"),
+                # Phase 3 (10 Dec 2026): no selection, so no markets
+                # to fall through to — the engine No-bets on the
+                # story side as well.
+                "story_markets": []}
     market = engine_market_for_leg(sel)
     outcome = outcome_for_leg(sel)
     disagrees, basis = False, "no_engine_candidates"
@@ -5401,7 +5441,11 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
             "line": sel.get("line"), "final_p": sel.get("final_p"),
             "eventId": verdict.get("eventId"), "odds": sel.get("odds"),
             "book_odds": oc.get("book_odds"),
-            "odds_source": oc.get("odds_source")}
+            "odds_source": oc.get("odds_source"),
+            # Phase 3 (10 Dec 2026): ordered story markets for the
+            # engine's fall-through — same-story next line, then the
+            # next story in arbitration order.
+            "story_markets": _story_markets_for_verdict(verdict)}
 
 
 def _canonical_outcome(outcome):
