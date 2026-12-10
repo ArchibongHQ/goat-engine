@@ -159,6 +159,20 @@ try:
 except ImportError:  # pragma: no cover - adapter lands with this file
     _PACKET_ADAPTER_AVAILABLE = False
 
+# --- D-25 (10 Dec 2026): plausibility quarantine for rate fields + H2H --
+# rate_quarantine.py holds the bounds, the H2H match-list distillation
+# and the quarantine recorder. It is never a hard dependency: the
+# selector still runs standalone, but without it the D-25 gates are
+# inert, so every call site checks _RATE_QUARANTINE_AVAILABLE first
+# and treats a missing module as a loud thin-data flag, never as a
+# silent pass.
+try:
+    import rate_quarantine as _rq
+    _RATE_QUARANTINE_AVAILABLE = True
+except ImportError:  # pragma: no cover - module lands with this file
+    _rq = None
+    _RATE_QUARANTINE_AVAILABLE = False
+
 MODULE_VERSION = "2026-12-05.stage1.2"
 # MERGE NOTE (Agent S, overnight close-out 5 Dec 2026): merged from
 # staging 2026-12-05.stage1.1 (FIX PLAN SS3 Stage 1 + A1/A2/A3) with the
@@ -1074,6 +1088,21 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     if xg_away is not None and played_a:
         feats["xg_away_pg"] = xg_away / played_a
         feats["xg_away_conc_pg"] = (xg_away_c or 0.0) / played_a
+    # D-25: quarantine an out-of-bounds xG rate at the point it is
+    # computed. Setting it to None is the safe fallback: _blend() in
+    # stats_lambdas skips a None xG, _rate() falls through to the next
+    # branch, and central_estimate skips the xG model. The fixture's
+    # data tier drops (thin_data) until the field is cleared.
+    if _RATE_QUARANTINE_AVAILABLE:
+        for _key, _field in (
+                ("xg_home_pg", "xg_pg"), ("xg_home_conc_pg", "xg_conceded_pg"),
+                ("xg_away_pg", "xg_pg"), ("xg_away_conc_pg", "xg_conceded_pg")):
+            _v = feats.get(_key)
+            if _v is not None:
+                _ok, _why = _rq.check_rate(_field, _v)
+                if not _ok:
+                    _rq.apply_quarantine(feats, _field, _v, _why)
+                    feats[_key] = None
 
     # --- football-data row (venue splits where covered) ------------------
     # Option E (3 Dec 2026): the raw football-data block shape is
@@ -1234,8 +1263,8 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # the rate, for the shrinkage in stats_lambdas.
     lg_h, lg_a = LEAGUE_DEFAULTS["goals_home"], LEAGUE_DEFAULTS["goals_away"]
 
-    def _rate(fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
-              l5_val, l5_n, league, label):
+    def _resolve_rate(fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
+                      l5_val, l5_n, league, label):
         for key in fd_keys:
             v = _num(fd_block.get(key))
             if v is not None:
@@ -1262,30 +1291,51 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         feats["thin_reasons"].append("%s missing -> league mean" % label)
         return league, "league-mean", 0
 
+    # D-25: the resolved goals rate is checked against its plausibility
+    # bound before it is used. A rate outside the bound is quarantined
+    # (never silently used): the fixture's data tier drops and the rate
+    # falls back to the league mean exactly like a missing rate.
+    def _rate(fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
+              l5_val, l5_n, league, label, field="goals_for_pg",
+              league_total=None):
+        value, source, n = _resolve_rate(
+            fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
+            l5_val, l5_n, league, label)
+        if source == "league-mean":
+            return value, source, n
+        if _RATE_QUARANTINE_AVAILABLE:
+            ok, why = _rq.check_rate(field, value, league_total)
+            if not ok:
+                _rq.apply_quarantine(feats, field, value, why)
+                return league, "league-mean", 0
+        return value, source, n
+
+    lg_total = feats.get("fd_league_total")
+
     feats["ah"], feats["ah_src"], feats["n_ah"] = _rate(
         fd_home, ("att_home", "attack_home", "goals_for_home", "gf_home"),
         feats.get("xg_home_pg"), played_h,
         _gth_h["goals_for"], _gth_h["matches"],
         _num(l5h.get("goals_for")), _num(l5h.get("n")),
-        lg_h, "home attack")
+        lg_h, "home attack", field="goals_for_pg", league_total=lg_total)
     feats["da"], feats["da_src"], feats["n_da"] = _rate(
         fd_away, ("def_away", "defence_away", "goals_against_away", "ga_away"),
         feats.get("xg_away_conc_pg"), played_a,
         _gth_a["goals_against"], _gth_a["matches"],
         _num(l5a.get("goals_against")), _num(l5a.get("n")),
-        lg_h, "away defence")
+        lg_h, "away defence", field="goals_against_pg", league_total=lg_total)
     feats["aa"], feats["aa_src"], feats["n_aa"] = _rate(
         fd_away, ("att_away", "attack_away", "goals_for_away", "gf_away"),
         feats.get("xg_away_pg"), played_a,
         _gth_a["goals_for"], _gth_a["matches"],
         _num(l5a.get("goals_for")), _num(l5a.get("n")),
-        lg_a, "away attack")
+        lg_a, "away attack", field="goals_for_pg", league_total=lg_total)
     feats["dh"], feats["dh_src"], feats["n_dh"] = _rate(
         fd_home, ("def_home", "defence_home", "goals_against_home", "ga_home"),
         feats.get("xg_home_conc_pg"), played_h,
         _gth_h["goals_against"], _gth_h["matches"],
         _num(l5h.get("goals_against")), _num(l5h.get("n")),
-        lg_a, "home defence")
+        lg_a, "home defence", field="goals_against_pg", league_total=lg_total)
     if min(feats["n_ah"], feats["n_da"], feats["n_aa"], feats["n_dh"]) < MIN_PLAYED:
         feats["thin_data"] = True
         feats["thin_reasons"].append(
@@ -1295,6 +1345,15 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     def _count_rate(side_l5, key, league):
         v = _num(side_l5.get(key))
         n = _num(side_l5.get("n")) or 0
+        # D-25: check the RAW rate against its plausibility bound before
+        # any shrinkage. A corrupt value shrunk toward the mean still
+        # carries corruption, so the field is quarantined and the rate
+        # falls back to the league mean exactly like a missing rate.
+        if v is not None and _RATE_QUARANTINE_AVAILABLE:
+            ok, why = _rq.check_rate(key + "_pg", v)
+            if not ok:
+                _rq.apply_quarantine(feats, key + "_pg", v, why)
+                return league, 0, "league-mean"
         if v is not None and n >= 5:
             return v, int(n), "last5"
         if v is not None and n >= 2:
@@ -1436,7 +1495,43 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
             event.get("referee_history"),
             event.get("referee_league_baseline"))
     feats["previews"] = enrichment.get("previews") or []
-    feats["h2h"] = stats.get("h2h") or []
+    # D-25: head-to-head is stored as a LIST OF MATCHES (dates, scores,
+    # competition ids), never a pre-aggregated average. feats["h2h"] is
+    # the QUALIFYING subset only -- same-competition meetings within 36
+    # months -- so central_estimate can only move the total on meetings
+    # that pass the rules; feats["h2h_all_matches"] keeps every played
+    # meeting as the audit record the average is recomputed from. A
+    # meeting with no date or no competition id cannot be verified and
+    # never qualifies (fail closed). When the quarantine module is
+    # absent (old run-folder copy), the raw list is kept as-is and the
+    # fixture is flagged thin, so the missing gate is loud, never
+    # silent.
+    _h2h_raw = stats.get("h2h")
+    if _RATE_QUARANTINE_AVAILABLE:
+        _ko_uts = _rq.fixture_kickoff_uts(event, _h2h_raw)
+        _comp_ids = _rq.fixture_competition_ids(event, _h2h_raw)
+        _h2h_all, _h2h_qual, _h2h_info = _rq.distill_h2h(
+            _h2h_raw, _ko_uts, _comp_ids)
+        feats["h2h_all_matches"] = _h2h_all
+        feats["h2h"] = _h2h_qual
+        feats["h2h_info"] = _h2h_info
+        if _h2h_qual:
+            _avg = _rq.h2h_average(_h2h_qual)
+            _ok, _why = _rq.check_rate(
+                "h2h_avg_goals", _avg,
+                league_mean_total=feats.get("fd_league_total"))
+            if not _ok:
+                _rq.apply_quarantine(feats, "h2h_avg_goals", _avg, _why)
+                feats["h2h"] = []
+    else:
+        feats["h2h"] = _h2h_raw or []
+        feats["h2h_all_matches"] = []
+        feats["h2h_info"] = {"meetings_total": 0, "meetings_qualifying": 0,
+                             "most_recent_uts": None, "most_recent_date": None,
+                             "kickoff_uts": None}
+        feats["thin_data"] = True
+        feats["thin_reasons"].append(
+            "rate_quarantine module missing: H2H not verified")
     feats["half_timeline"] = enrichment.get("half_timeline")  # raw, or None
     # --- Option E (D19 gate inputs): which half-level state data exists?
     # The D19 tilt's inputs are the fixture's half-time state mix:
@@ -2416,8 +2511,10 @@ def leg_probabilities(p_win, p_push, odds, p_fair, story=None):
 # ORACLE ``tools/hfpts_story_market.py::central`` (design step 6): weighted
 # mean of every available goals model -- xG (1.0), form-goals (0.8),
 # venue-split (0.8) -- then logged bounded adjustments: availability
-# (0.90-1.10), H2H pulled toward the meetings' average (weight n/(n+20),
-# >=4 meetings), corners (n >= 6), first-half share, expected bookings
+# (0.90-1.10), H2H pulled toward the qualifying meetings' average
+# (weight n/(n+20), >=3 same-competition meetings within 36 months,
+# move capped at 10%, average re-checked against the plausibility
+# bound -- D-25), corners (n >= 6), first-half share, expected bookings
 # with referee factor, Elo blend on goal difference and W/D/L. D1 price
 # blend stays SHADOW (not promoted -- ORACLE's own state). Weather: NO
 # x0.97 factor -- dropped per Peter's ruling 3 (1 Dec 2026; rain did NOT
@@ -2544,28 +2641,60 @@ def central_estimate(feats, lh, la, mu_corners_total=None):
     # rain_flag / wind_flag are recorded in the features only; they never
     # scale mu_home / mu_away.
 
-    # H2H: pull the total toward the meetings' average, weight n/(n+20),
-    # >= 4 meetings.
+    # H2H (D-25): pull the total toward the qualifying meetings'
+    # average, weight n/(n+20), >= 3 meetings, same competition,
+    # within 36 months (the list is distilled in build_features, so
+    # feats["h2h"] already holds qualifying meetings only). The average
+    # is recomputed from the match list, re-checked against the
+    # plausibility bound (an out-of-bounds average is quarantined and
+    # moves nothing), and the move is capped at 10% of the total.
     h2h = feats.get("h2h") or []
     h2h_goals = None
-    if isinstance(h2h, list) and len(h2h) >= 4:
+    if isinstance(h2h, list) and len(h2h) >= 3:
         vals = []
         for m in h2h:
             if isinstance(m, dict):
                 g = _num(m.get("total_goals", m.get("goals")))
                 if g is not None:
                     vals.append(g)
-        if len(vals) >= 4:
+        if len(vals) >= 3:
             h2h_goals = sum(vals) / len(vals)
     if h2h_goals is not None:
-        w = len(vals) / (len(vals) + 20.0)
-        mu_total = mu_home + mu_away
-        new_total = (1 - w) * mu_total + w * h2h_goals
-        scale = new_total / mu_total if mu_total > 0 else 1.0
-        mu_home *= scale
-        mu_away *= scale
-        _adj("h2h", {"meetings": len(vals), "avg_total": round(h2h_goals, 2),
-                     "weight": round(w, 3)}, "gismo h2h meetings")
+        if not _RATE_QUARANTINE_AVAILABLE:
+            # Fail closed: without the quarantine module the H2H move
+            # cannot be verified, so it does not fire. build_features
+            # already flagged the fixture thin for the missing module.
+            _adj("h2h", {"meetings": len(vals),
+                         "avg_total": round(h2h_goals, 2),
+                         "skipped": True,
+                         "reason": "rate_quarantine module missing"},
+                 "D-25: H2H move skipped, unverifiable")
+        else:
+            ok, why = _rq.check_rate(
+                "h2h_avg_goals", h2h_goals,
+                league_mean_total=feats.get("fd_league_total"))
+            if not ok:
+                _adj("h2h", {"meetings": len(vals),
+                             "avg_total": round(h2h_goals, 2),
+                             "quarantined": True, "reason": why},
+                     "D-25 plausibility quarantine: H2H average out of "
+                     "bounds, total not moved")
+            else:
+                w = len(vals) / (len(vals) + 20.0)
+                mu_total = mu_home + mu_away
+                new_total = (1 - w) * mu_total + w * h2h_goals
+                scale = new_total / mu_total if mu_total > 0 else 1.0
+                capped = scale < 0.90 or scale > 1.10
+                scale = min(1.10, max(0.90, scale))
+                mu_home *= scale
+                mu_away *= scale
+                _adj("h2h", {"meetings": len(vals),
+                             "avg_total": round(h2h_goals, 2),
+                             "weight": round(w, 3),
+                             "most_recent": _rq.most_recent_date(h2h),
+                             "capped_at_10pct": capped},
+                     "gismo h2h meetings (D-25: same competition, "
+                     "<=36 months, min 3)")
 
     # Elo blend on goal difference and W/D/L (weight from elo_weight).
     w_elo = elo_weight(feats.get("elo_n_home"), feats.get("elo_n_away"))

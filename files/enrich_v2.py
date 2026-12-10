@@ -88,6 +88,19 @@ from datetime import datetime, timezone
 from collections import Counter, defaultdict
 import requests
 
+# --- D-25 (10 Dec 2026): head-to-head as a match list --------------------
+# rate_quarantine.py distils the gismo versusrecent envelope into the
+# D-25 match list (dates, scores, competition ids). Guarded: when this
+# file runs from a run-folder copy that does not have rate_quarantine.py
+# beside it, the inline fallback below builds the same record shape
+# from the played matches, so the output shape never changes.
+try:
+    import rate_quarantine as _rq
+    _RATE_QUARANTINE_AVAILABLE = True
+except ImportError:  # pragma: no cover - module lands with this file
+    _rq = None
+    _RATE_QUARANTINE_AVAILABLE = False
+
 WORK = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
 RAW = os.path.join(WORK, "raw")
 GISMO_DIR = os.path.join(RAW, "gismo")
@@ -2358,6 +2371,47 @@ for ev in events:
         h2h["avg_goals"] = round(tot / len(hm), 2) if hm else None
     except Exception:
         pass
+    # D-25: store the head-to-head as a LIST OF MATCHES (dates, scores,
+    # competition ids) so the average can always be recomputed from the
+    # list. The aggregates above are kept for the card; avg_goals must
+    # equal the mean of the stored list's total_goals. qualifying_meetings
+    # counts the meetings that may move the expected total (same
+    # competition, within 36 months); most_recent is the latest meeting's
+    # date. The fallback builds the same record shape when the
+    # quarantine module is absent (old run-folder copy).
+    try:
+        if _RATE_QUARANTINE_AVAILABLE:
+            _all, _qual, _info = _rq.distill_h2h(
+                s.get("h2h"), ko_uts,
+                _rq.fixture_competition_ids(ev, s.get("h2h")))
+            h2h["matches"] = _all
+            h2h["qualifying_meetings"] = _info["meetings_qualifying"]
+            h2h["most_recent"] = _info["most_recent_date"]
+        else:
+            _recs = []
+            for _m in hm:
+                _ft = (_m.get("periods") or {}).get("ft") or {}
+                _td = (_m.get("time") or {})
+                _uts = _td.get("uts")
+                _recs.append({
+                    "match_id": _m.get("_id"),
+                    "kickoff_uts": _uts,
+                    "date": _td.get("date"),
+                    "competition_tid": _m.get("_tid"),
+                    "competition_utid": _m.get("_utid"),
+                    "home_goals": _ft.get("home"),
+                    "away_goals": _ft.get("away"),
+                    "total_goals": (_ft.get("home") or 0) + (_ft.get("away") or 0),
+                    "home_uid": ((_m.get("teams") or {}).get("home") or {}).get("uid"),
+                    "away_uid": ((_m.get("teams") or {}).get("away") or {}).get("uid"),
+                })
+            h2h["matches"] = _recs
+            h2h["qualifying_meetings"] = None
+            h2h["most_recent"] = None
+    except Exception:
+        h2h["matches"] = []
+        h2h["qualifying_meetings"] = None
+        h2h["most_recent"] = None
     mp["h2h"] = val(h2h, "sportradar gismo stats_team_versusrecent",
                     "Verified" if h2h["meetings"] else NPA)
     rd_h = mp["home"]["rest_days"]["value"]
