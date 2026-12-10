@@ -393,6 +393,11 @@ _LEG_FIELDS = (
     # leg into slips.json (absent legs carry None, as every other
     # optional field does).
     "sharp_edge", "flag_for_review", "flag_reasons",
+    # D-23: the story conviction tuple rides on the leg into
+    # slips.json the same way, so the board shows why the 100-odds
+    # and 1000-odds slips are ordered as they are (absent legs carry
+    # None — a leg with no story verdict has no conviction).
+    "story_conviction",
 )
 
 
@@ -416,7 +421,7 @@ def _sharp_flag_suffix(v):
 
 
 def build_slips(verdicts, data, config_path=None, codes=None, events=None,
-                run_dir=None, sharp_closes=None):
+                run_dir=None, sharp_closes=None, story_verdicts=None):
     """Build the report's slip table from the slips config (NE11).
 
     Leg lists come from slip_builder.build_slips() — the config is the
@@ -433,7 +438,13 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
     missing input fails open (see _tier1_inputs). ``sharp_closes``
     (F5b, optional): {eventId: sharp_close} passed through to
     slip_builder.build_slips -- with None the sharp edge is inert and
-    no leg is annotated or flagged.
+    no leg is annotated or flagged. ``story_verdicts`` (D-23,
+    optional): the story selector's verdicts — a {eventId:
+    story-verdict} dict (as main() builds it from
+    story_verdicts.json), a {"verdicts": [...]} doc, a bare list, or
+    a path — passed through to slip_builder.build_slips so the
+    100-odds and 1000-odds slips rank by story conviction; with None
+    they fall back to combined-score order, recorded on the slip.
 
     NE27: codes is the display-name -> code map from codes.json (the
     CURRENT board's codes, as main() loads them from BASE/codes.json).
@@ -464,7 +475,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                                      stakes_parsed_path=stakes_parsed_path,
                                      stakes_as_of=stakes_as_of,
                                      team_mapping=team_mapping,
-                                     sharp_closes=sharp_closes)
+                                     sharp_closes=sharp_closes,
+                                     story_verdicts=story_verdicts)
     display = slip_builder.display_map(cfg)
     byid = {v["eventId"]: v for v in verdicts}
     slips = []
@@ -1934,7 +1946,8 @@ def main(argv=None):
 
     slips = _load_gated_slips() if args.use_existing_slips \
         else build_slips(verdicts_sorted, verdicts_data, codes=codes,
-                         events=events, sharp_closes=sharp_closes)
+                         events=events, sharp_closes=sharp_closes,
+                         story_verdicts=story_by_id)
     # Overnight code comes from the early pass's early_codes.json, never
     # hardcoded: a stale literal here once named a superseded code
     # (KWTDBC) instead of the real early-pass code. Fall back to the
