@@ -168,7 +168,7 @@ class TestFix9Apply(_FlagCase):
         winner, expl = ss.apply_story_verdict_to_candidates(
             self._cands("Over 2.5 goals"), self._verdict("Over 2.5 goals"))
         self.assertEqual(winner["outcome"], "Over 2.5")
-        self.assertEqual(expl["rule"], "story_near_tie")
+        self.assertEqual(expl["rule"], "story_pick")
         self.assertAlmostEqual(expl["gap_pts"], 2.0, places=6)
 
     def test_wording_variants_give_same_winner_on(self):
@@ -179,7 +179,7 @@ class TestFix9Apply(_FlagCase):
             winner, expl = ss.apply_story_verdict_to_candidates(
                 self._cands(wording), self._verdict(wording))
             winners.append((winner["outcome"], expl["rule"]))
-        self.assertTrue(all(w == ("Over 2.5", "story_near_tie")
+        self.assertTrue(all(w == ("Over 2.5", "story_pick")
                             for w in winners),
                         winners)
 
@@ -200,7 +200,7 @@ class TestFix9Apply(_FlagCase):
         winner, expl = ss.apply_story_verdict_to_candidates(
             self._cands("Over 2.5"), self._verdict("Over 2.5"))
         self.assertEqual(winner["outcome"], "Over 2.5")
-        self.assertEqual(expl["rule"], "story_near_tie")
+        self.assertEqual(expl["rule"], "story_pick")
 
 
 class TestFix9Resolve(_FlagCase):
