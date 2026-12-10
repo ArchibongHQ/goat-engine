@@ -388,10 +388,29 @@ for eid, md in MODEL.items():
             k = f"Over {line}"
             if k in tot:
                 cands.append(cand(eid, f"Over {line}", p, [tot[k], tot[f"Under {line}"]], 0, news=100))
+    # Asian Totals (Phase 1): the DISTINCT "Asian Total" market —
+    # not the Over/Under lines above (those stay under totals).
+    # Flag-gated; no such market was offered on 9+10 Dec.
+    if gs.phase1_new_families_enabled():
+        at = get_markets(eid, "Asian Total")
+        if at:
+            for line, p in ((1.5, r["p_over15"]), (2.5, r["p_over25"])):
+                k = f"Over {line}"
+                if k in at:
+                    cands.append(cand(eid, f"Asian Total Over {line}", p, [at[k], at[f"Under {line}"]], 0, news=100))
     # BTTS Yes
     btts = get_markets(eid, "GG/NG")
     if "Yes" in btts:
         cands.append(cand(eid, "BTTS Yes", r["p_btts"], [btts["Yes"], btts["No"]], 0, news=70))
+    # Draw-or-BTTS (Phase 1): "Draw Or GG/NG", Yes only. P(Yes) =
+    # P(draw) + P(BTTS) - P(draw AND BTTS), from the one exact Poisson
+    # grid — never the independence shortcut. Flag-gated.
+    if gs.phase1_new_families_enabled():
+        dob = get_markets(eid, "Draw Or GG/NG")
+        if "Yes" in dob and "No" in dob:
+            _p_both = sum(pois(md["lh"], k) * pois(md["la"], k) for k in range(1, 13))
+            _p_yes = md["pd"] + r["p_btts"] - _p_both
+            cands.append(cand(eid, "Draw or BTTS Yes", _p_yes, [dob["Yes"], dob["No"]], 0, news=70))
     wts = get_markets(eid, "Which Team To Score")
     if "Both teams" in wts and "Yes" not in btts:  # USA proxy (no GG/NG market)
         odds_all = [wts[k] for k in ("Both teams", "Only Home", "Only Away", "None")]
@@ -538,6 +557,10 @@ _LABEL_MAP = {
     "DC 1X": ("Double Chance", "Home or Draw"), "DC 12": ("Double Chance", "Home or Away"),
     "DC X2": ("Double Chance", "Draw or Away"),
     "Over 1.5": ("Over/Under", "Over 1.5"), "Over 2.5": ("Over/Under", "Over 2.5"),
+    # Phase 1: the new families' labels (flag-gated candidates above).
+    "Asian Total Over 1.5": ("Asian Total", "Over 1.5"),
+    "Asian Total Over 2.5": ("Asian Total", "Over 2.5"),
+    "Draw or BTTS Yes": ("Draw Or GG/NG", "Yes"),
     "BTTS Yes": ("GG/NG", "Yes"),
     "BTTS Yes (Which Team To Score - Both teams)": ("Which Team To Score", "Both teams"),
     "Home Team Total Over 0.5": ("Home O/U", "Over 0.5"),
@@ -651,6 +674,11 @@ def label_to_book(label):
         return ("%s Team Total Corners" % side, "total=3.5", "Over 3.5")
     if s.startswith("Total Corners Over "):
         return ("Corners - Over/Under", "total=%s" % s[19:], "Over %s" % s[19:])
+    # Phase 1: the new families' labels (flag-gated candidates above).
+    if s.startswith("Asian Total Over "):
+        return ("Asian Total", "total=%s" % s[17:], "Over %s" % s[17:])
+    if s.startswith("Draw or BTTS "):
+        return ("Draw Or GG/NG", "", "Yes")
     if s.startswith("Over "):
         return ("Over/Under", "total=%s" % s[5:], "Over %s" % s[5:])
     raise ValueError("F8: early pick label %r maps to no book market" % label)
@@ -765,6 +793,11 @@ def family_of_label(label):
         return "asian_handicap"
     if s.startswith("BTTS"):
         return "btts"
+    # Phase 1: the new families' labels (flag-gated candidates above).
+    if s.startswith("Asian Total Over "):
+        return "asian_totals"
+    if s.startswith("Draw or BTTS"):
+        return "draw_or_btts"
     if s.startswith("Excluded "):
         return "excluded_number_of_goals"
     if s.startswith(("Home Team Total ", "Away Team Total ")):
@@ -831,7 +864,7 @@ def pct(x):
     return round(x * 100, 1)
 
 def build_families(eid):
-    """18 canonical keys, every family priced or explicitly not offered."""
+    """21 canonical keys, every family priced or explicitly not offered."""
     md, r = MODEL[eid], results[eid]
     ev = EV_BY_ID[eid]
     # NE13: the pick's family, needed by the reason text below — a
@@ -952,8 +985,52 @@ def build_families(eid):
     # lines are recorded under "totals" only (see the totals block
     # above); no separate family entry is priced, so this entry is
     # never selected.
+    # asian_totals (Phase 1: CUT -> WHITELIST). The distinct "Asian
+    # Total" market is now priced under its own family (see the
+    # candidate block); the Over/Under whole lines still live under
+    # totals (D6 labelling). The NE13 loop below sets selected /
+    # combined_score from the pick and the candidates.
+    _at = [c for c in ALL[eid] if family_of_label(c["label"]) == "asian_totals"]
+    _at_offered = any((m.get("name") or "") == "Asian Total"
+                      for m in ev.get("odds", {}).get("markets", []))
     F["asian_totals"] = fam("asian_totals", False,
+        ("Priced: " + "; ".join(f"{c['label']} @{c['odds']} P {pct(c['raw'])}%" for c in _at) + ". " + ("Selected." if _pick_family == "asian_totals" else "Not selected."))
+        if _at else
+        ("Asian Total offered but not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES unset).")
+        if _at_offered and not gs.phase1_new_families_enabled() else
         "No distinct Asian Totals market offered (Over/Under covers the lines). Not selected.")
+    # anytime_goalscorer (Phase 1): no player-level pricing model
+    # exists anywhere (team-level enrichment only) — recorded
+    # evaluated-not-selected, never selected.
+    _ag_offered = any("Goalscorer" in (m.get("name") or "")
+                      for m in ev.get("odds", {}).get("markets", []))
+    F["anytime_goalscorer"] = fam("anytime_goalscorer", False,
+        ("Anytime Goalscorer offered but not priced in this driver "
+         "(no player-level pricing model); evaluated, not selected.")
+        if _ag_offered else
+        "No Anytime Goalscorer market offered on this fixture; evaluated, not selected.")
+    # shots_on_target (Phase 1): this driver loads no enrichment, so
+    # it has no SoT rates to price from — recorded offered /
+    # not-offered only, like the cards entry.
+    _sot_offered = any("Shots on Target" in (m.get("name") or "")
+                       for m in ev.get("odds", {}).get("markets", []))
+    F["shots_on_target"] = fam("shots_on_target", False,
+        ("Shots on Target offered but not priced in this driver "
+         "(no SoT rates in its inputs); evaluated, not selected.")
+        if _sot_offered else
+        "No Shots on Target market offered on this fixture; evaluated, not selected.")
+    # draw_or_btts (Phase 1): priced from the exact Poisson grid (see
+    # the candidate block). The NE13 loop below sets selected /
+    # combined_score from the pick and the candidates.
+    _db = [c for c in ALL[eid] if family_of_label(c["label"]) == "draw_or_btts"]
+    _dob_offered = any((m.get("name") or "") == "Draw Or GG/NG"
+                       for m in ev.get("odds", {}).get("markets", []))
+    F["draw_or_btts"] = fam("draw_or_btts", False,
+        ("Priced: " + "; ".join(f"{c['label']} @{c['odds']} P {pct(c['raw'])}%" for c in _db) + ". " + ("Selected." if _pick_family == "draw_or_btts" else "Not selected."))
+        if _db else
+        ("Draw Or GG/NG offered but not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES unset).")
+        if _dob_offered and not gs.phase1_new_families_enabled() else
+        "No Draw Or GG/NG market offered on this fixture. Not selected.")
     # team_totals
     tt = []
     for mname, lam_t, side in (("Home O/U", md["lh"], "Home"), ("Away O/U", md["la"], "Away")):
@@ -1225,6 +1302,7 @@ def build_families(eid):
                            "totals", "team_totals", "btts", "both_halves", "halves",
                            "result_and_totals", "goal_bounds", "to_qualify", "corners",
                            "second_half_goals", "excluded_number_of_goals", "asian_totals",
+                           "anytime_goalscorer", "shots_on_target", "draw_or_btts",
                            "cards_shots_fouls_offsides")}
 
 ORDER = (["sr:match:76990444", "sr:match:77233898", "sr:match:76244862",
@@ -1333,13 +1411,14 @@ for v in verdicts:
         errs.append(f"{eid}: specifier is null")
     if v["bookAs"].get("specifier") is None:
         errs.append(f"{eid}: bookAs specifier is null")
-    # 18 canonical family keys (NE13: evaluated_families is a dict now,
+    # 21 canonical family keys (NE13: evaluated_families is a dict now,
     # not the old list of {family, selected, reason} entries).
     keys = list(v["evaluated_families"])
     want = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "team_totals", "btts", "both_halves", "halves", "result_and_totals",
             "goal_bounds", "to_qualify", "corners", "second_half_goals",
             "excluded_number_of_goals", "asian_totals",
+            "anytime_goalscorer", "shots_on_target", "draw_or_btts",
             "cards_shots_fouls_offsides"]
     if keys != want:
         errs.append(f"{eid}: family keys mismatch: {keys}")
