@@ -370,6 +370,46 @@ def render_goal_verifier(v):
     return "".join(lines)
 
 
+# ------------------------------------------------------- LLM check (Phase 6)
+# Phase 6 (story-first rebuild, 10 Dec 2026): one LLM-check line on the
+# evidence, never a verdict of its own. Reads verdict["llm_check"]
+# exactly as files/llm_check.py records it; never invents a value.
+# No record (flag OFF, old boards) -> "" so the board is
+# byte-identical. A check that did not run for any reason (not
+# configured, timed out, unavailable, unusable, budget exhausted)
+# renders "LLM check did not run" + the reason — the board never
+# silently pretends the check ran. A check that ran renders keep /
+# modify-taken / modify-declined with the reason.
+def render_llm_check_line(v):
+    rec = v.get("llm_check")
+    if not isinstance(rec, dict):
+        return ""
+    status = rec.get("status")
+    if status in ("not_run", "timed_out", "unavailable", "unusable"):
+        reason = rec.get("reason") or ""
+        text = "LLM check did not run"
+        if reason:
+            text += " (%s)" % esc(reason)
+        return "<p class='llm-check-line'>%s</p>" % text
+    if status != "ran":
+        return ""
+    if rec.get("recommendation") == "keep":
+        return "<p class='llm-check-line'>LLM check: keep</p>"
+    if rec.get("recommendation") == "modify":
+        target = "%s %s" % (rec.get("recommended_market") or "?",
+                            rec.get("recommended_outcome") or "")
+        target = target.strip()
+        if rec.get("taken"):
+            return ("<p class='llm-check-line'>LLM check: modify to %s "
+                    "&mdash; taken</p>" % esc(target))
+        reason = rec.get("decline_reason") or rec.get("reason") or ""
+        text = ("LLM check: modify to %s &mdash; declined" % esc(target))
+        if reason:
+            text += " (%s)" % esc(reason)
+        return "<p class='llm-check-line'>%s</p>" % text
+    return ""
+
+
 def time_block(hour):
     if hour < 6:
         return ("early", "Early — 00:00–06:00 WAT")
@@ -1883,6 +1923,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
     body += render_goal_verifier(v)
+    body += render_llm_check_line(v)
 
     # Raw data dropdown
     rows = raw_rows(event, v, msport, enrich=enrich)
