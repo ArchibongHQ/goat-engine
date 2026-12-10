@@ -439,7 +439,7 @@ class TestHelperModePlumbing(unittest.TestCase):
         # fetch=None / open_stream=None in helper mode must default to the
         # helper fetchers, not raise the old RuntimeError. Monkeypatch the
         # helper fetchers so no network or real helper is touched.
-        # F-285: the patched doubles take the counter through (**kw) —
+        # F-286: the patched doubles take the counter through (**kw) —
         # they ARE the transport in this test, so nothing is recorded.
         cfg = dict(sharp.HELPER_MODE_CONFIG)
         real_fetch = sharp.fetch_via_helper
@@ -481,7 +481,7 @@ class TestHelperModePlumbing(unittest.TestCase):
                     "    json.dump(sys.argv[1:], fh)\n"
                     "print(json.dumps([{'id': 1, 'name': 'Pinnacle Sports',"
                     " 'slug': 'pinnacle'}]))\n" % argv_log)
-            # F-285: the real transport refuses without a counter, so
+            # F-286: the real transport refuses without a counter, so
             # the call carries one — and the call is recorded once.
             counter = CallCounter("2026-12-01", month_to_date=0)
             doc = sharp.fetch_via_helper(

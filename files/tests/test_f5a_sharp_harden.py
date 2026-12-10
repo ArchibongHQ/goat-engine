@@ -107,7 +107,7 @@ STUB_LIVE_BOARD = {"bookmakerOdds": {"pinnacle": {"markets": {"101": {
 def _fake_helper_script(docs):
     """Source for a fake oddspapi.py serving docs per endpoint.
 
-    F-285: the counting boundary is the real transport, so a test
+    F-286: the counting boundary is the real transport, so a test
     that asserts a call is recorded must drive the real transport at
     a fake helper — a stub fetch double is not a call and is not
     counted."""
@@ -126,7 +126,7 @@ class _FakeHelper:
 
     Patches sharp_closing.fetch_via_helper / open_stream_via_helper
     to delegate to the real transports with helper=<fake>. The real
-    transports guard and count (F-285); the fake serves canned docs.
+    transports guard and count (F-286); the fake serves canned docs.
     Restores both functions on close (call via addCleanup)."""
 
     def __init__(self, test, docs):
@@ -367,7 +367,7 @@ class TestScoringNeverSamplesSettled(unittest.TestCase):
     def test_future_pick_samples_live_and_records_both_calls(self):
         # A pre-kickoff pick IS live-sampled in helper mode, through
         # the real transports at a fake helper — so both quota calls
-        # (discovery + live board) are counted. F-285: a stub fetch
+        # (discovery + live board) are counted. F-286: a stub fetch
         # double is not a call and is not counted, so the old
         # key-value-mode shape of this test no longer proves counting.
         ko = datetime.now(timezone.utc) + timedelta(days=2)
