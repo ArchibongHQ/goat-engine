@@ -501,8 +501,10 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
     100-odds and 1000-odds slips rank by story conviction; with None
     they fall back to combined-score order, recorded on the slip.
 
-    NE27: codes is the display-name -> code map from codes.json (the
-    CURRENT board's codes, as main() loads them from BASE/codes.json).
+    NE27: codes is the booked display-name -> code map from codes.json
+    (the CURRENT board's codes, as main() loads them from
+    BASE/codes.json). D-21: the key is the ACHIEVED name when an
+    odds-target slip fell short ("99.59 odds", not "100 odds").
     A slip whose pool is empty but which has a code is rendered as a
     standing-code row (legs [], combined/hit None, standing_code True)
     instead of being dropped — the code was already booked (e.g. the
@@ -545,7 +547,11 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
     MAX_LEGS_PER_SLIP = 50
 
     def add(name, legs, note="", combined_override=_NA, hit_override=_NA,
-            mark_ladder=False):
+            mark_ladder=False, category=None):
+        # D-21: ``name`` is the user-facing display name (the achieved
+        # name when an odds-target slip fell short); ``category`` is
+        # the stable internal name, carried so slips.json can record
+        # both and downstream consumers never re-derive the mapping.
         legs = list(legs)
         if not legs:
             # NE27: an empty pool with a booked code is a standing code,
@@ -557,6 +563,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             if standing:
                 slips.append({
                     "name": name,
+                    "category": category,
                     "note": (note + " Standing code — already booked; no "
                              "legs in this board's pool, so nothing is "
                              "re-booked.").strip(),
@@ -579,7 +586,9 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 start = pi * MAX_LEGS_PER_SLIP + 1
                 end = pi * MAX_LEGS_PER_SLIP + len(chunk)
                 add(f"{name} — Part {pi + 1} (legs {start}–{end})", chunk,
-                    note + f" Part {pi + 1} of {nparts}.")
+                    note + f" Part {pi + 1} of {nparts}.",
+                    category=(f"{category}_part{pi + 1}"
+                              if category else None))
             return
         combined = 1.0
         hit = 1.0
@@ -595,6 +604,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             hit = hit_override
         slips.append({
             "name": name,
+            "category": category,
             "note": note,
             # Full leg objects in the Overnight shape (defect 2 fix):
             # never bare eventId strings. leg_summaries stay as the
@@ -612,14 +622,15 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             "hit_rate": hit,
         })
 
-    def fam(name, info, note=""):
+    def fam(name, info, note="", category=None):
         legs = list(info["legs"])
         qualified = info["qualified"]
         capped = legs  # slip_builder already capped at the config max_legs
         q = (f"{qualified} qualified; top {len(capped)} by confidence."
              if qualified > 40 else f"{qualified} qualified.")
         add(name, capped, (note + " " + q).strip(),
-            mark_ladder=bool(info["category"].get("mark_ladder")))
+            mark_ladder=bool(info["category"].get("mark_ladder")),
+            category=category)
 
     # Categories in config order. Singles categories are rendered as one
     # slip entry (10 legs) with no combined odds / hit rate — the booker
@@ -629,13 +640,17 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         info = built[name]
         legs = info["legs"]
         note = cat.get("note") or ""
+        # D-21: the table shows the ACHIEVED display name (renamed
+        # when the slip fell short); the internal name rides along
+        # as "category" so slips.json records both.
+        disp = info.get("display_name") or display[name]
         if cat["source"] == "filter":
-            fam(display[name], info, note)
+            fam(disp, info, note, category=name)
         elif cat.get("singles"):
-            add(display[name], legs, note,
-                combined_override=None, hit_override=None)
+            add(disp, legs, note,
+                combined_override=None, hit_override=None, category=name)
         else:
-            add(display[name], legs, note)
+            add(disp, legs, note, category=name)
     return slips
 
 
@@ -1906,6 +1921,7 @@ def _load_gated_slips():
                     "%r" % (s.get("name"), path, k))
         slips.append({
             "name": s["name"],
+            "category": s.get("category"),
             "note": s.get("note") or "",
             "legs": legs,
             "leg_summaries": [
@@ -1992,7 +2008,11 @@ def main(argv=None):
         if not isinstance(codes, dict):
             codes = None
     elif isinstance(codes_raw, list):
-        codes = {c.get("category"): c.get("code") for c in codes_raw if isinstance(c, dict)}
+        # D-21: a bare-list codes.json keys by the booked display
+        # name (achieved name when renamed); "category" is the
+        # internal name — fall back to it for pre-D-21 files.
+        codes = {(c.get("display_name") or c.get("category")): c.get("code")
+                 for c in codes_raw if isinstance(c, dict)}
 
     ev_by_id = {e["eventId"]: e for e in events}
     verdicts_sorted = sorted(verdicts, key=lambda v: v.get("kickoff_wat", ""))
@@ -2076,7 +2096,7 @@ def main(argv=None):
             json.dump({"date": "2026-12-02", "generated_at": "2026-12-02",
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
-                       "slips": [{k: s[k] for k in ("name", "note", "legs", "combined_odds", "hit_rate")}
+                       "slips": [{k: s[k] for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "

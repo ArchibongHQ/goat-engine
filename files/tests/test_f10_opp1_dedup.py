@@ -298,19 +298,36 @@ class TestReplay(unittest.TestCase):
             self.assertNotIn("duplicate_legs", built[name], name)
         # The document the booker reads carries both markings: each
         # duplicate slip has no legs, so _book_one mints no code.
-        # (Document keys are display names, not internal names.)
+        # D-21: the document carries BOTH names — "name" is the
+        # display (achieved) name, "category" is the internal name.
+        # On the 2 Dec replay the kept thousand_odds slip and its
+        # twenty_thousand_odds duplicate hold the same 15 legs, so
+        # BOTH fall short of their bands at the same figure — and the
+        # rename collides. The first in board order keeps the plain
+        # achieved name; the duplicate is disambiguated with its
+        # target. Look the duplicates up by category.
         doc = slip_builder.slips_document(
             built, slip_builder.display_map(cfg))
-        by_name = {s["name"]: s for s in doc["slips"]}
-        self.assertEqual(by_name["Lottery ticket"]["legs"], [])
-        self.assertIsNone(by_name["Lottery ticket"]["combined_odds"])
+        by_cat = {s["category"]: s for s in doc["slips"]}
+        self.assertEqual(by_cat["lottery_ticket"]["legs"], [])
+        self.assertIsNone(by_cat["lottery_ticket"]["combined_odds"])
         self.assertIn("Identical to thousand_odds",
-                      by_name["Lottery ticket"]["note"])
-        self.assertEqual(by_name["20,000 odds"]["legs"], [])
-        self.assertIsNone(by_name["20,000 odds"]["combined_odds"])
+                      by_cat["lottery_ticket"]["note"])
+        self.assertEqual(by_cat["twenty_thousand_odds"]["legs"], [])
+        self.assertIsNone(by_cat["twenty_thousand_odds"]["combined_odds"])
         self.assertIn("Identical to thousand_odds",
-                      by_name["20,000 odds"]["note"])
-        self.assertEqual(len(by_name["1000 odds"]["legs"]), 15)
+                      by_cat["twenty_thousand_odds"]["note"])
+        self.assertEqual(len(by_cat["thousand_odds"]["legs"]), 15)
+        # The kept slip is renamed to what it achieved (238.14 is
+        # below the 800 floor); the duplicate keeps the achieved
+        # name it was built with, disambiguated with its target;
+        # the non-target Lottery ticket keeps its config display name.
+        achieved = slip_builder._fmt_achieved_odds(
+            built["thousand_odds"]["combined_odds"])
+        self.assertEqual(by_cat["thousand_odds"]["name"], achieved)
+        self.assertEqual(by_cat["twenty_thousand_odds"]["name"],
+                         achieved + " (target 20,000 odds)")
+        self.assertEqual(by_cat["lottery_ticket"]["name"], "Lottery ticket")
 
     @requires_fixture("runs_2026_12_07")
     def test_7dec_nonsenior_routing(self):

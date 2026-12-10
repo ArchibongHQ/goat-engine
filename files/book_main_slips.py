@@ -54,9 +54,11 @@ Rules (approved plan):
   sustained one reaches bind_live's 120s loop.
  - The early-pass slip is already booked at 22:00 — never re-booked.
 Outputs: booking_2026-12-04.json (per-leg record, MERGED with the
-existing early-pass Overnight entry) and codes.json (display-name ->
-code map for the report + delivery, existing Overnight entry and
-"slips" array preserved) in the run folder.
+existing early-pass Overnight entry) and codes.json (booked display-name
+-> code map for the report + delivery — D-21: the key is the ACHIEVED
+name when an odds-target slip fell short, not the target name; the
+"slips" array carries "category" = internal name plus
+"display_name", existing Overnight entry preserved) in the run folder.
 """
 # CANONICAL (rescued 4 Dec 2026, F-198): this is the live copy of the
 # booker. It did not exist in the live files dir before 4 Dec — the
@@ -242,17 +244,32 @@ def verify_against_slips(cats, slips_doc, display, never_rebook):
     preserves the 6-leg early-pass entry while the rebuild's pool is
     the 4 booked legs — the 2 unbooked legs are never re-booked and the
     standing code comes from early_codes.json, not from the rebuild.
-    Returns (ok, report_lines).
+    D-21 (10 Dec 2026): the match is by slips.json "category" (the
+    internal name) and the display name is read off the slips.json
+    entry — never re-derived from the config display map, because an
+    odds-target slip that fell short is renamed to its achieved odds
+    ("99.59 odds", not "100 odds"). Legacy slips.json files without
+    "category" still resolve by display name. Returns (ok, report_lines).
     """
     lines, ok = [], True
-    by_name = {s["name"]: s for s in slips_doc.get("slips") or []}
+    slips = slips_doc.get("slips") or []
+    by_cat = {}
+    by_name = {}
+    for s in slips:
+        if not isinstance(s, dict):
+            continue
+        if s.get("category"):
+            by_cat.setdefault(s["category"], s)
+        if s.get("name"):
+            by_name.setdefault(s["name"], s)
     seen_display = set()
     for internal, legs in cats.items():
         if internal in never_rebook:
             continue
         disp = display.get(internal, internal)
-        seen_display.add(disp)
-        want = by_name.get(disp)
+        want = by_cat.get(internal) or by_name.get(disp)
+        if want is not None:
+            seen_display.add(want.get("name") or disp)
         if want is None:
             if not legs:
                 # Empty category: the rebuild agrees there is no slip
@@ -276,7 +293,10 @@ def verify_against_slips(cats, slips_doc, display, never_rebook):
                          f"{[e for e in got_ids if e not in want_ids]}")
             lines.append(f"    only in slips.json: "
                          f"{[e for e in want_ids if e not in got_ids]}")
-    for disp in by_name:
+    for s in slips:
+        if not isinstance(s, dict):
+            continue
+        disp = s.get("name")
         if disp not in seen_display and disp not in (
                 display.get(n, n) for n in never_rebook):
             lines.append(f"  slips.json slip {disp!r} has no rebuilt "
@@ -354,11 +374,16 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
         codes_path, os.path.join(run_dir, "codes.json"))
     merged_codes = dict((existing or {}).get("codes") or {})
     for name in order:
-        code = (log["slips"].get(name) or {}).get("code") or ""
+        entry = log["slips"].get(name) or {}
+        code = entry.get("code") or ""
+        # D-21: the codes map is keyed by the BOOKED display name
+        # (the achieved-odds name when the slip fell short), never
+        # the config target name — the map is what the user reads.
+        disp = entry.get("display_name") or display[name]
         if code:
-            merged_codes[display[name]] = code
-        elif display[name] not in merged_codes:
-            merged_codes[display[name]] = ""
+            merged_codes[disp] = code
+        elif disp not in merged_codes:
+            merged_codes[disp] = ""
     if singles_label:
         singles = [(log["slips"].get(f"{singles_label}_{i:02d}", {})
                     .get("code") or "")
@@ -372,27 +397,94 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
         if early_by_cat.get(f"single_{i}"):
             merged_codes[f"Early single {i}"] = early_by_cat[f"single_{i}"]
     slips_arr = list((existing or {}).get("slips") or [])
-    by_cat = {s.get("category"): idx for idx, s in enumerate(slips_arr)
-              if isinstance(s, dict)}
+    # D-21: slips[] entries are keyed by the INTERNAL name
+    # ("category") from this change on; pre-D-21 entries carry the
+    # display name there, so index by both fields and by the entry's
+    # display_name when present.
+    by_cat = {}
+    for idx, s in enumerate(slips_arr):
+        if not isinstance(s, dict):
+            continue
+        for key in (s.get("category"), s.get("display_name")):
+            if key:
+                by_cat.setdefault(key, idx)
     for name in order:
         s = log["slips"].get(name) or {}
         if not s.get("code"):
             continue
-        if name in never_rebook and display[name] in by_cat:
+        disp = s.get("display_name") or display[name]
+        if name in never_rebook and (
+                name in by_cat or display[name] in by_cat):
             continue  # existing never_rebook entry stands verbatim
-        entry = {"category": display[name], "code": s["code"],
+        entry = {"category": name, "display_name": disp,
+                 "code": s["code"],
                  "status": "booked", "loadUrl": s.get("loadUrl"),
                  "legs": s.get("booked"),
                  "combined_odds": s.get("totalOdds")}
-        if display[name] in by_cat:
-            slips_arr[by_cat[display[name]]] = entry
+        if name in by_cat:
+            slips_arr[by_cat[name]] = entry
+        elif disp in by_cat:
+            # Legacy entry keyed by its display name.
+            slips_arr[by_cat[disp]] = entry
         else:
-            by_cat[display[name]] = len(slips_arr)
+            by_cat[name] = len(slips_arr)
             slips_arr.append(entry)
+    # D-21: one name, one definition, one code per product — validate
+    # the merged codes before writing. A violation raises instead of
+    # silently mapping two products to one code (the 5 Dec YZ36X0
+    # shape) or overwriting one product's code with another's.
+    _validate_merged_codes(log, order, display, merged_codes)
     doc = {"date": date,
            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
            "codes": merged_codes, "slips": slips_arr}
     return doc, codes_path, bool(existing)
+
+
+def _booked_leg_key(v):
+    """The booking identity of one BOOKED leg (D-21 identity check):
+    the fixture plus the bound market and outcome — the booked_legs
+    records carry bound_market / bound_outcome, not the analysis
+    market_id / specifier / outcome keys."""
+    return (v.get("eventId"), str(v.get("bound_market") or ""),
+            str(v.get("bound_outcome") or ""))
+
+
+def _validate_merged_codes(log, order, display, merged_codes):
+    """Run slip_builder.validate_product_identity on the merged
+    codes (D-21). Products are keyed by internal name; the codes
+    map's display keys resolve through the booked display names
+    (renamed slips) and the config display map. Codes carried in the
+    file that belong to no morning product (early-pass extras) are
+    their own products, keyed by their name. Raises ValueError on
+    any violation — the caller must not write the file."""
+    disp_to_cat = {}
+    for name in order:
+        entry = log["slips"].get(name) or {}
+        disp_to_cat[entry.get("display_name")
+                    or display.get(name, name)] = name
+    for disp_name, cat in display.items():
+        disp_to_cat.setdefault(disp_name, cat)
+    products = []
+    for name in order:
+        entry = log["slips"].get(name) or {}
+        products.append({
+            "category": name,
+            "name": entry.get("display_name") or display.get(name, name),
+            "code": entry.get("code") or "",
+            "legs": entry.get("booked_legs") or None,
+        })
+    order_cats = set(order)
+    for disp_name, code in (merged_codes or {}).items():
+        cat = disp_to_cat.get(disp_name)
+        if cat in order_cats:
+            continue  # already covered by the order product above
+        products.append({"category": cat or disp_name, "name": disp_name,
+                         "code": code or "", "legs": None})
+    problems = slip_builder.validate_product_identity(
+        products, leg_key=_booked_leg_key)
+    if problems:
+        raise ValueError("D-21 product-identity violation in codes.json: "
+                         + "; ".join(problems))
 
 
 def _load_early_codes():
@@ -927,10 +1019,29 @@ def main():
         _shadow = None
         _shadow_ok = False
 
-    def journal_code(name, code_info, n_legs, total):
+    def _display_name_for(name, total_odds):
+        """The booked display name for one slip (D-21).
+
+        Re-evaluated from the BOOKED odds, not the analysis odds —
+        a slip in-band at analysis can fall below the floor at
+        booking (10 Dec: 100-odds 88.77 -> 56.99). Split parts
+        ("<base>_partN") take the base slip's band and gain a part
+        suffix; a part never occurs in practice (max 40 legs <
+        50-leg site cap) but the name must still be honest if it
+        ever does.
+        """
+        base, _, part = name.partition("_part")
+        disp, _renamed, _note = slip_builder.achieved_display_name(
+            base, total_odds, cfg)
+        if part:
+            return f"{disp} — Part {part}"
+        return disp
+
+    def journal_code(name, code_info, n_legs, total, disp_name):
         journal["slips"][name] = {
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
             "booked": n_legs, "totalOdds": total,
+            "display_name": disp_name,
             "booked_at_utc": datetime.now(timezone.utc).isoformat(),
         }
         atomic_write_json(JOURNAL, journal)
@@ -949,7 +1060,14 @@ def main():
             j = journal["slips"][name]
             log["slips"][name] = {"code": j["code"], "loadUrl": j["loadUrl"],
                                   "requested": len(legs), "booked": j["booked"],
-                                  "totalOdds": j["totalOdds"], "booked_legs": [],
+                                  "totalOdds": j["totalOdds"],
+                                  # D-21: re-derive from the journaled
+                                  # booked odds (old journals carry no
+                                  # display_name) so the code still
+                                  # merges under its achieved name.
+                                  "display_name": _display_name_for(
+                                      name, j.get("totalOdds")),
+                                  "booked_legs": [],
                                   "unmatched": [],
                                   "error": "skipped: already journaled"}
             print(f"{name}: SKIPPED (already journaled {j['code']})")
@@ -969,6 +1087,7 @@ def main():
         if not sels:
             log["slips"][name] = {"code": None, "requested": len(legs),
                                   "booked": 0, "totalOdds": None,
+                                  "display_name": _display_name_for(name, None),
                                   "unmatched": unmatched,
                                   "error": "no picks could be mapped"}
             print(f"{name}: NO CODE (0/{len(legs)} bound)")
@@ -981,6 +1100,7 @@ def main():
             except _shadow.ShadowLegInSlipError as _e:
                 log["slips"][name] = {"code": None, "requested": len(legs),
                                       "booked": 0, "totalOdds": None,
+                                      "display_name": _display_name_for(name, None),
                                       "unmatched": unmatched,
                                       "error": f"SHADOW_GUARD: {_e}"}
                 print(f"{name}: REFUSED — shadow leg in slip ({_e})")
@@ -990,6 +1110,7 @@ def main():
         except Exception as e:
             log["slips"][name] = {"code": None, "requested": len(legs),
                                   "booked": len(sels), "totalOdds": None,
+                                  "display_name": _display_name_for(name, None),
                                   "unmatched": unmatched,
                                   "error": f"{type(e).__name__}: {e}"}
             print(f"{name}: E3 FAILED ({type(e).__name__})")
@@ -997,6 +1118,7 @@ def main():
         if code_info is None:
             log["slips"][name] = {"code": None, "requested": len(legs),
                                   "booked": len(sels), "totalOdds": None,
+                                  "display_name": _display_name_for(name, None),
                                   "unmatched": unmatched,
                                   "error": str(resp)[:300]}
             print(f"{name}: E3 FAILED bizCode={resp.get('bizCode')}")
@@ -1005,12 +1127,16 @@ def main():
         for s in sels:
             total *= s["odds"]
         total = round(total, 2)
-        journal_code(name, code_info, len(sels), total)
+        # D-21: the delivered product is the BOOKED slip — its name
+        # is re-evaluated from these booked odds.
+        disp_name = _display_name_for(name, total)
+        journal_code(name, code_info, len(sels), total, disp_name)
         log["slips"][name] = {
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
             "requested": len(legs), "booked": len(sels),
             "ticket_legs": code_info["ticket_legs"],
             "totalOdds": total,
+            "display_name": disp_name,
             "booked_legs": [{"eventId": s["eventId"], "match": s["_match"],
                              "bound_market": s["_market"],
                              "bound_outcome": s["_outcome"],
@@ -1052,6 +1178,7 @@ def main():
                     (f"https://www.sportybet.com/ng/?shareCode="
                      f"{e['code']}" if e and e.get("code") else None),
                     "requested": 0, "booked": 0, "totalOdds": None,
+                    "display_name": _display_name_for(name, None),
                     "booked_legs": [], "unmatched": [],
                     "error": "skipped: pool empty — early fixtures kicked "
                              "off; delivered Overnight code stands, "
@@ -1073,6 +1200,8 @@ def main():
                                   "requested": e.get("legs") or len(cats[name]),
                                   "booked": e.get("legs") or len(cats[name]),
                                   "totalOdds": e.get("combined_odds"),
+                                  "display_name": _display_name_for(
+                                      name, e.get("combined_odds")),
                                   "booked_legs": [], "unmatched": [],
                                   "error": "already booked by early pass — not re-booked"}
             print(f"{name}: {e['code']} (early pass, not re-booked)")
