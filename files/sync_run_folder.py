@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""sync_run_folder.py — copy the gate/verification module set into a run folder.
+
+Usage:
+  python3 sync_run_folder.py --live-dir <live files dir> --run-dir <run folder>
+  python3 sync_run_folder.py --live-dir <dir> --run-dir <dir> --check-only
+  python3 sync_run_folder.py --live-dir <dir> --run-dir <dir> --manifest <path>
+
+Copies exactly the set in gate_modules_manifest.json (core modules plus
+their proven import closure) from the live files dir into the run folder,
+then verifies every copied file's sha256 against its source. Exit non-zero
+naming any missing source file, any copy failure, or any hash mismatch —
+never a silent partial sync.
+
+This kills the F-263 class: on 10 Dec 2026 seven gate modules were missing
+from the run folder and each blocked a step with a ModuleNotFoundError
+(goal_verifier.py without goat_verifier, xg join without xg_fetcher,
+run_checklist.py without run_manifest/goat_errors, story check without
+story_validator, send_telegram.py without goat_env). The sync step that
+was supposed to copy them had no canonical list to copy from — this
+manifest is that list, and this script is the step that uses it.
+
+--check-only copies nothing: it verifies the run folder already holds the
+full set at the live hashes, and fails naming every drifted or missing file.
+That is the mode the pre-flight gate uses after a sync.
+
+Only the manifest set is copied. Nothing is deleted from the run folder:
+a stale extra file there is a separate problem, never fixed by deleting
+run outputs from a sync step.
+"""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_MANIFEST = os.path.join(HERE, "gate_modules_manifest.json")
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_manifest(path):
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    names = list(data.get("modules", [])) + list(data.get("import_closure", []))
+    if not names:
+        raise ValueError(f"manifest {path} lists no modules")
+    if len(names) != len(set(names)):
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        raise ValueError(f"manifest {path} lists duplicates: {dupes}")
+    return names
+
+
+def sync(live_dir, run_dir, manifest_path, check_only=False):
+    """Copy (unless check_only) and verify the manifest set.
+
+    Returns (ok, failures, copied): failures is a list of human-readable
+    fault strings, each naming the file at fault.
+    """
+    failures = []
+    try:
+        names = load_manifest(manifest_path)
+    except (OSError, ValueError, json.JSONDecodeError) as e:
+        return False, [f"cannot load manifest {manifest_path}: {e}"], []
+    missing_sources = [n for n in names
+                       if not os.path.isfile(os.path.join(live_dir, n))]
+    if missing_sources:
+        failures.append(
+            "missing source file(s) in live dir %s: %s"
+            % (live_dir, ", ".join(missing_sources)))
+        # Still check/copy the rest so one report names every fault.
+        names = [n for n in names if n not in missing_sources]
+    copied = []
+    for name in names:
+        src = os.path.join(live_dir, name)
+        dst = os.path.join(run_dir, name)
+        try:
+            if not check_only:
+                os.makedirs(os.path.dirname(dst) or run_dir, exist_ok=True)
+                fd, tmp = tempfile.mkstemp(prefix=".sync-",
+                                           dir=os.path.dirname(dst) or run_dir)
+                try:
+                    with os.fdopen(fd, "wb") as out:
+                        with open(src, "rb") as inp:
+                            shutil.copyfileobj(inp, out)
+                    os.replace(tmp, dst)
+                except BaseException:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
+                copied.append(name)
+            if not os.path.isfile(dst):
+                failures.append(f"missing in run folder {run_dir}: {name}")
+                continue
+            if sha256_file(src) != sha256_file(dst):
+                failures.append(
+                    f"hash mismatch after sync (live vs run folder): {name}")
+        except OSError as e:
+            failures.append(f"cannot sync {name} -> {dst}: {e}")
+    return (not failures), failures, copied
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--live-dir", required=True,
+                   help="live/canonical files dir (source of the copy)")
+    p.add_argument("--run-dir", required=True,
+                   help="run folder (destination of the copy)")
+    p.add_argument("--manifest", default=DEFAULT_MANIFEST,
+                   help="gate_modules_manifest.json (default: beside this script)")
+    p.add_argument("--check-only", action="store_true",
+                   help="verify only, copy nothing")
+    args = p.parse_args(argv)
+    ok, failures, copied = sync(args.live_dir, args.run_dir,
+                                args.manifest, check_only=args.check_only)
+    if ok:
+        verb = "verified in sync" if args.check_only else "synced and verified"
+        print(f"sync_run_folder: {len(copied) if not args.check_only else 'all'} "
+              f"module(s) {verb}: {args.run_dir}")
+        return 0
+    print("sync_run_folder: FAILED — run folder is NOT in sync:", file=sys.stderr)
+    for f in failures:
+        print(f"  - {f}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
