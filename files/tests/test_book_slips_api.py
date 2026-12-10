@@ -276,6 +276,76 @@ class BookSlipsApiRepriceCase(BookSlipsApiCase):
         # The drop itself is proven above: bound 1/2, unmatched
         # reason + re-price record.
 
+class BookSlipsApiE3Case(BookSlipsApiCase):
+    """F-258: an ambiguous E3 failure is a faithful drop, not a
+    booked slip. The submitted chunk was never confirmed booked, so
+    the entry must read booked 0 with the chunk legs in unmatched
+    (reason bind_error:), no code, no total odds — never
+    booked: len(chunk) with the legs in limbo."""
+
+    def _stub_e3_exception(self):
+        self._stub_network()
+        orig_post = BSA.post_json
+
+        def post_json(url, payload, timeout=60):
+            raise RuntimeError(
+                "E3 POST ambiguous: unparseable response — the "
+                "share-code request may have reached the server; "
+                "NOT retried")
+
+        BSA.post_json = post_json
+
+    def _stub_e3_none(self):
+        self._stub_network()
+
+        def post_json(url, payload, timeout=60):
+            return (200, {"bizCode": 12345, "data": {}})
+
+        BSA.post_json = post_json
+
+    def _two_leg_slip(self):
+        self._write_slips([{"name": "Test slip", "legs": [
+            leg(),
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+
+    def _assert_faithful_drop(self, entry, error_substr):
+        self.assertIsNone(entry["code"])
+        self.assertIsNone(entry["totalOdds"])
+        self.assertEqual(entry["requested"], 2)
+        self.assertEqual(entry["booked"], 0)
+        self.assertEqual(entry["booked_legs"], [])
+        self.assertIn(error_substr, entry["error"])
+        dropped = entry["unmatched"]
+        self.assertEqual(len(dropped), 2)
+        self.assertEqual({d["eventId"] for d in dropped},
+                         {"sr:match:1", "sr:match:2"})
+        for d in dropped:
+            self.assertTrue(
+                d["reason"].startswith("bind_error:"),
+                f"drop reason must be bind_error:, got {d['reason']!r}")
+        # The dropped legs name what was bound, so the shortfall is
+        # accountable in slip-merge.
+        self.assertEqual(dropped[0]["match"], "Home FC v Away FC")
+        self.assertEqual(dropped[0]["market"], "Over/Under")
+        self.assertEqual(dropped[0]["outcome"], "Over 1.5")
+        self.assertEqual(dropped[0]["market_id"], "18")
+
+    def test_e3_exception_is_faithful_drop(self):
+        self._stub_e3_exception()
+        self._two_leg_slip()
+        booking = self._book()
+        self._assert_faithful_drop(
+            booking["slips"]["Test slip"], "E3 POST ambiguous")
+
+    def test_e3_none_code_is_faithful_drop(self):
+        self._stub_e3_none()
+        self._two_leg_slip()
+        booking = self._book()
+        self._assert_faithful_drop(
+            booking["slips"]["Test slip"], "12345")
+
 
 if __name__ == "__main__":
     unittest.main()
