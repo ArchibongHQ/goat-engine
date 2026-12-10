@@ -1313,6 +1313,14 @@ def _decide_pick_gated(cands, story_verdict):
             reason = ("no eligible candidate (none cleared the 50% "
                       "raw-probability floor); the edge gate does not "
                       "rescue an ungated pick (Phase 3)")
+        elif story_verdict is None:
+            # No story input (the early driver's F8 gap): the gate
+            # still applies, but "story-aligned" would be a lie —
+            # no story was consulted.
+            reason = ("no market with positive edge "
+                      "(%d eligible candidates, all at or below 0; "
+                      "%d priced in total)"
+                      % (len(pool), len(cands)))
         else:
             reason = ("no story-aligned market with positive edge "
                       "(%d eligible candidates, all at or below 0; "

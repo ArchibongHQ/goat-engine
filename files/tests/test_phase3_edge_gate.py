@@ -601,5 +601,53 @@ class MergePhase3Tests(unittest.TestCase):
                          ("Over/Under", "Over 3.5"))
 
 
+class Batch456EarlyGateTests(unittest.TestCase):
+    """Batches 4-6 and the early driver record the gate reason when
+    decide_pick returns None under the flag. Same structural pattern
+    as Batch123GateTests (the drivers are pipeline scripts)."""
+
+    def _src(self, name):
+        with open(os.path.join(PARENT, name)) as f:
+            return f.read()
+
+    def test_batch4_no_bet_uses_decision_reason_code(self):
+        src = self._src("analyse_batch4.py")
+        self.assertIn('decision.get("no_bet_reason_code")', src)
+        self.assertIn("no_bet_reason_code=_nb_code", src)
+
+    def test_batch6_no_bet_uses_decision_reason_code(self):
+        src = self._src("analyze_batch6.py")
+        self.assertIn('decision.get("no_bet_reason_code")', src)
+        self.assertIn("'no_bet_reason_code': _nb_code", src)
+
+    def test_batch5_no_bet_uses_decision_reason_code(self):
+        src = self._src("build_batch5.py")
+        self.assertIn('decision.get("no_bet_reason_code")', src)
+        self.assertIn('verdict="NO_BET", no_bet_reason_code=_nb_code',
+                      src)
+
+    def test_early_driver_logs_the_gate_reason(self):
+        src = self._src("build_early_analysis.py")
+        self.assertIn('decision.get("no_bet_reason_code")', src)
+        self.assertIn("NO CANDIDATE PRICED for {eid} — recorded as "
+                      "NO_BET{_gate_note}", src)
+
+    def test_no_story_input_reason_does_not_claim_a_story(self):
+        # The early driver calls decide_pick with no story verdict
+        # (F8 gap): the gate still applies, but the reason must not
+        # say "story-aligned" — no story was consulted.
+        os.environ["GOAT_PHASE3_EDGE_GATE"] = "1"
+        try:
+            cands = [_cand("1X2", "Home", -2.0),
+                     _cand("Over/Under", "Over 2.5", -5.0)]
+            d = gs.decide_pick(cands, None)
+        finally:
+            os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
+        self.assertIsNone(d["pick"])
+        self.assertIn("no market with positive edge", d["reason"])
+        self.assertNotIn("story-aligned", d["reason"])
+        self.assertEqual(d["no_bet_reason_code"], "no_positive_edge")
+
+
 if __name__ == "__main__":
     unittest.main()
