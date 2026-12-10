@@ -501,22 +501,31 @@ def cmd_send_document(args):
     # D-30 content proof: the byte length + SHA-256 of exactly what
     # goes out (file bytes, plus the caption when present).
     proof = dl.proof_for_file(args.file, caption)
+    # F-265 (10 Dec 2026): record the ACTUAL filename as the ledger
+    # artifact, never the hardcoded "report.html". The early-pass
+    # WITHHELD page (withheld.html) was sent through this path and
+    # recorded as report.html, so the ledger then blocked the main
+    # board's report.html send as "already SENT" and the delivery
+    # needed a --ledger-override. A withheld.html send now keys
+    # "withheld.html"; a report.html send still keys "report.html".
+    artifact = os.path.basename(args.file)
     allowed, reason, existing = dl.check_before_send(
-        dl.load_ledger(args.ledger), run_date, dl.ARTIFACT_REPORT, chat_id)
+        dl.load_ledger(args.ledger), run_date, artifact, chat_id)
     if not allowed:
         # Ledger override: same rule as send-text (SENT only, explicit
         # authorisation note, recorded in the ledger).
         if getattr(args, "ledger_override", None) \
                 and existing == dl.SENT:
             prior = dl.record_override(
-                args.ledger, run_date, dl.ARTIFACT_REPORT, chat_id,
+                args.ledger, run_date, artifact, chat_id,
                 args.ledger_override)
             print("ledger override: prior SENT message_id %s superseded "
                   "(%s)" % (prior, args.ledger_override))
         else:
             raise TelegramError("delivery ledger refuses send: %s" % reason)
     # D-30: record_intent returns the key (see cmd_send_text).
-    key = dl.record_intent(args.ledger, run_date, dl.ARTIFACT_REPORT,
+    # F-265: the artifact is the actual filename, not ARTIFACT_REPORT.
+    key = dl.record_intent(args.ledger, run_date, artifact,
                            chat_id,
                            note=getattr(args, "ledger_override", None),
                            content=proof)
