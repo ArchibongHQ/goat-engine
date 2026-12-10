@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""F-257 (10 Dec 2026): the checklist template's slip-build approved
+list is stale (10 slips, no xG 10) vs the Peter-ordered 11-slip
+structure — every board carrying xG 10 FAILs slip-build; and
+slips_config.json carries a stale Overnight code literal (S4J5NU).
+
+The code check (run_checklist.APPROVED_CATEGORIES) already carries
+the 11; the drift was in the TEMPLATE (run_checklist.json title/verify
+still said "10 categories" / "approved 10") and in the overnight
+note's stale code literal. This test pins the template text, the
+template/code/config agreement on the slips, and the absence of
+the stale literal.
+
+Rebased 11 Dec 2026 onto the Phase 4 13-slip structure (slips_config
+2.5: Top 5 added, Peter 10 Dec 2026 ~19:50 WAT): the template, the
+code list and the config now agree on 13 slips. The overnight note
+keeps the F-257 journal pointer ("early_codes.json / the booking
+journal") on the 2.5 note text.
+
+Run targeted only:
+    cd files && python3 -m unittest tests.test_f257_checklist_template -v
+"""
+import importlib.util
+import json
+import os
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STAGE = os.path.dirname(HERE)
+
+spec = importlib.util.spec_from_file_location(
+    "run_checklist", os.path.join(STAGE, "run_checklist.py"))
+rc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rc)
+
+
+def _load_json(name):
+    with open(os.path.join(STAGE, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _template_item(items, item_id):
+    for it in items:
+        if it.get("id") == item_id:
+            return it
+    raise AssertionError("template item %r not found" % item_id)
+
+
+class TestChecklistTemplateThirteenSlips(unittest.TestCase):
+    def test_template_says_thirteen(self):
+        template = _load_json("run_checklist.json")
+        slip_build = _template_item(template["items"], "slip-build")
+        self.assertIn("13 categories", slip_build["title"])
+        self.assertIn("approved 13", slip_build["verify"])
+        self.assertNotIn("approved 11", slip_build["verify"])
+        self.assertNotIn("11 categories", slip_build["title"])
+
+    def test_code_config_template_agree_on_thirteen(self):
+        # run_checklist.py code list (display names) -> normalized names
+        # must equal slips_config.json approved_slips exactly, in order.
+        cfg = _load_json("slips_config.json")
+        self.assertEqual(len(rc.APPROVED_CATEGORIES), 13)
+        self.assertIn("Top 5", rc.APPROVED_CATEGORIES)
+        self.assertIn("NONSENIOR", rc.APPROVED_CATEGORIES)
+        self.assertIn("xG 10", rc.APPROVED_CATEGORIES)
+        self.assertIn("Overnight", rc.APPROVED_CATEGORIES)
+        normalized = [rc.SLIP_DISPLAY_TO_NORMALIZED[d]
+                      for d in ("3 odds", "Top 5", "100 odds",
+                                "1000 odds", "Lottery ticket",
+                                "20,000 odds", "Defensible 10",
+                                "Match result 10", "Halves 10",
+                                "Corners 10", "xG 10", "NONSENIOR",
+                                "Overnight")]
+        self.assertEqual(normalized, cfg["approved_slips"])
+
+
+class TestOvernightNoteHasNoStaleCode(unittest.TestCase):
+    def test_no_s4j5nu_literal(self):
+        with open(os.path.join(STAGE, "slips_config.json"),
+                  encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn("S4J5NU", raw)
+
+    def test_overnight_note_points_at_journal(self):
+        cfg = _load_json("slips_config.json")
+        note = [c["note"] for c in cfg["categories"]
+                if c["name"] == "overnight"][0]
+        self.assertIn("early_codes.json", note)
+        self.assertIn("booking journal", note)

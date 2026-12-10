@@ -134,8 +134,8 @@
       "id": "slip-build",
       "rule": "Plan §14",
       "stage": "C. Slips & booking",
-      "title": "Slip construction: 10 categories, max 40 legs each, one leg per match, ranked by combined score (3 odds by c_hat); no Agree/Modify slips, no All-selections slip",
-      "verify": "slips.json: leg counts <=40, unique eventIds per slip, categories match the approved 10, legs ranked by combined score (3 odds by c_hat — carried as the leg's confidence field), no banned category names."
+      "title": "Slip construction: 13 categories, max 40 legs each, one leg per match, ranked by combined score (3 odds by c_hat); no Agree/Modify slips, no All-selections slip",
+      "verify": "slips.json: leg counts <=40, unique eventIds per slip, categories match the approved 13, legs ranked by combined score (3 odds by c_hat — carried as the leg's confidence field), no banned category names."
     },
     {
       "blocking": true,
