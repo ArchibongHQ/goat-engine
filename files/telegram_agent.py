@@ -382,8 +382,11 @@ class LedgerBackedSender:
         """
         dl = self._load_ledger_mod()
         chunks = split_text(text)
+        # D-30 content proof: the byte length + SHA-256 of exactly what
+        # goes out, recorded on the intent and the result.
+        proof = dl.proof_for_text(text)
         key = dl.record_intent(self.ledger_path, run_date, artifact,
-                               chat_id, note=note)
+                               chat_id, note=note, content=proof)
         message_ids = []
         try:
             for i, chunk in enumerate(chunks):
@@ -394,14 +397,15 @@ class LedgerBackedSender:
         except AmbiguousSend as exc:
             dl.record_result(self.ledger_path, key, ok=True,
                              message_id=None, kind="ambiguous",
-                             error=str(exc))
+                             error=str(exc), content=proof)
             raise
         except Exception as exc:
             dl.record_result(self.ledger_path, key, ok=False,
-                             kind="transport", error=str(exc))
+                             kind="transport", error=str(exc),
+                             content=proof)
             raise
         status = dl.record_result(self.ledger_path, key, ok=True,
-                                  message_id=message_ids)
+                                  message_id=message_ids, content=proof)
         return message_ids, status
 
 

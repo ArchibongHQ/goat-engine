@@ -410,7 +410,9 @@ def cmd_send_text(args):
         chunks = dl.split_text_safe(text)   # raises FittingError if a code would be split
     except dl.FittingError as exc:
         raise TelegramError("codes text cannot be split safely: %s" % exc)
-    key = dl.make_key(run_date, dl.ARTIFACT_CODES_TEXT, chat_id)
+    # D-30 content proof: the byte length + SHA-256 of exactly what
+    # goes out, recorded on the intent and the result.
+    proof = dl.proof_for_text(text)
     # Pre-send dedupe check; a corrupt ledger raises CorruptLedgerError
     # here and aborts BEFORE any send (load inside record_intent).
     allowed, reason, existing = dl.check_before_send(
@@ -431,8 +433,14 @@ def cmd_send_text(args):
                   "(%s)" % (prior, args.ledger_override))
         else:
             raise TelegramError("delivery ledger refuses send: %s" % reason)
-    dl.record_intent(args.ledger, run_date, dl.ARTIFACT_CODES_TEXT, chat_id,
-                     note=getattr(args, "ledger_override", None))
+    # D-30: record_intent returns the key — after an override the intent
+    # creates a suffixed attempt-N key, so the returned key MUST be used
+    # for record_result (the pre-computed base key would hit the old
+    # SUPERSEDED entry and raise).
+    key = dl.record_intent(args.ledger, run_date, dl.ARTIFACT_CODES_TEXT,
+                           chat_id,
+                           note=getattr(args, "ledger_override", None),
+                           content=proof)
     message_ids = []
     try:
         for i, chunk in enumerate(chunks):
@@ -453,14 +461,16 @@ def cmd_send_text(args):
                 time.sleep(PACE_SECONDS)
     except TelegramError as exc:
         dl.record_result(args.ledger, key, ok=False, http_code=exc.http_code,
-                         error_code=exc.error_code, kind=exc.kind, error=str(exc))
+                         error_code=exc.error_code, kind=exc.kind, error=str(exc),
+                         content=proof)
         raise
     # The full id list goes to the ledger even when a chunk lacks one:
     # record_result keeps the ids the API DID return (chunk 1's id is
     # needed for the read-back resolve) and classifies AMBIGUOUS when
     # any chunk is missing its id. The exit code agrees with the ledger
     # (E4 patch 01 / ruling 8: AMBIGUOUS exits 1, never 0).
-    status = dl.record_result(args.ledger, key, ok=True, message_id=message_ids)
+    status = dl.record_result(args.ledger, key, ok=True, message_id=message_ids,
+                              content=proof)
     if status == dl.AMBIGUOUS:
         print("ERROR: Telegram answered ok but returned no usable "
               "message_id; delivery is AMBIGUOUS, not SENT. Verify via "
@@ -488,7 +498,9 @@ def cmd_send_document(args):
     except dl.FittingError as exc:
         raise TelegramError(
             "caption cannot be fitted without dropping a code: %s" % exc)
-    key = dl.make_key(run_date, dl.ARTIFACT_REPORT, chat_id)
+    # D-30 content proof: the byte length + SHA-256 of exactly what
+    # goes out (file bytes, plus the caption when present).
+    proof = dl.proof_for_file(args.file, caption)
     allowed, reason, existing = dl.check_before_send(
         dl.load_ledger(args.ledger), run_date, dl.ARTIFACT_REPORT, chat_id)
     if not allowed:
@@ -503,8 +515,11 @@ def cmd_send_document(args):
                   "(%s)" % (prior, args.ledger_override))
         else:
             raise TelegramError("delivery ledger refuses send: %s" % reason)
-    dl.record_intent(args.ledger, run_date, dl.ARTIFACT_REPORT, chat_id,
-                     note=getattr(args, "ledger_override", None))
+    # D-30: record_intent returns the key (see cmd_send_text).
+    key = dl.record_intent(args.ledger, run_date, dl.ARTIFACT_REPORT,
+                           chat_id,
+                           note=getattr(args, "ledger_override", None),
+                           content=proof)
     fields = ["--form-string", "chat_id=%d" % chat_id,
               "-F", "document=@%s" % args.file]
     if caption:
@@ -514,11 +529,12 @@ def cmd_send_document(args):
                                     token_override=args.token)
     except TelegramError as exc:
         dl.record_result(args.ledger, key, ok=False, http_code=exc.http_code,
-                         error_code=exc.error_code, kind=exc.kind, error=str(exc))
+                         error_code=exc.error_code, kind=exc.kind, error=str(exc),
+                         content=proof)
         raise
     message_id = _result_message_id(result)
     status = dl.record_result(args.ledger, key, ok=True,
-                              message_id=message_id)
+                              message_id=message_id, content=proof)
     print("sent document %s (%d bytes) as message_id %s"
           % (os.path.basename(args.file), size, message_id))
     if status == dl.AMBIGUOUS:

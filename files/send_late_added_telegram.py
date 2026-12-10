@@ -69,14 +69,20 @@ def main():
         print("text cannot be split safely: %s" % exc, file=sys.stderr)
         return 2
 
-    key = dl.make_key(run_date, args.artifact, chat_id)
+    # D-30 content proof: the byte length + SHA-256 of exactly what
+    # goes out, recorded on the intent and the result.
+    proof = dl.proof_for_text(text)
     allowed, reason, existing = dl.check_before_send(
         dl.load_ledger(ledger), run_date, args.artifact, chat_id)
     if not allowed:
         print("delivery ledger refuses send: %s" % reason, file=sys.stderr)
         return 2
 
-    dl.record_intent(ledger, run_date, args.artifact, chat_id)
+    # D-30: record_intent returns the key — a re-send after NOT_SENT
+    # or SUPERSEDED creates a suffixed attempt-N key, so the returned
+    # key MUST be used for record_result.
+    key = dl.record_intent(ledger, run_date, args.artifact, chat_id,
+                           content=proof)
     message_ids = []
     try:
         for i, chunk in enumerate(chunks):
@@ -91,11 +97,12 @@ def main():
     except st.TelegramError as exc:
         dl.record_result(ledger, key, ok=False, http_code=exc.http_code,
                          error_code=exc.error_code, kind=exc.kind,
-                         error=str(exc))
+                         error=str(exc), content=proof)
         print("Telegram send failed: %s" % exc, file=sys.stderr)
         return 1
 
-    status = dl.record_result(ledger, key, ok=True, message_id=message_ids)
+    status = dl.record_result(ledger, key, ok=True, message_id=message_ids,
+                              content=proof)
     if status == dl.AMBIGUOUS:
         print("ERROR: Telegram answered ok but returned no usable "
               "message_id; delivery is AMBIGUOUS, not SENT. Verify via "
