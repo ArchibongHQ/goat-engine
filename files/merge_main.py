@@ -339,6 +339,44 @@ def main():
     else:
         problems.append('events.json missing — implied_prob cannot be '
                         'margin-removed (fix 2 unverifiable)')
+
+    # D-67 early-pass story gap (Phase 2, flag ON —
+    # GOAT_PHASE2_STORY_FIRST): an early-pass verdict whose event or
+    # story record is missing must never ship as a complete, unflagged
+    # SELECTION. The verdict still ships — withholding every early
+    # verdict would break the overnight board — but the gap is named
+    # here, on the verdict and in the merge report, so no gap ever
+    # passes as complete again. (The build-side half of this fix
+    # lives in build_early_analysis.py: attach-at-build-time plus a
+    # completeness check; this is the ship-side half, which catches
+    # verdicts built before the fix or by any other path.)
+    if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+            "1", "true", "yes"):
+        for _ev in verdicts:
+            if not _ev.get('early_pass_done'):
+                continue
+            _eid = _ev.get('eventId')
+            _gaps = []
+            if _eid not in events:
+                _gaps.append('missing event record')
+            if story_status != 'unavailable' and _eid not in story_by_eid:
+                _gaps.append('no story record')
+            if _gaps:
+                _ev['early_gap'] = '; '.join(_gaps)
+                # Also on the verdict's visible flags list, so the gap
+                # is named wherever flags are shown (board, audit) and
+                # not only in the merge report.
+                _fl = _ev.get('flags')
+                if not isinstance(_fl, list):
+                    _fl = []
+                    _ev['flags'] = _fl
+                for _g in _gaps:
+                    if _g not in _fl:
+                        _fl.append(_g)
+                corrections.append((_eid,
+                                    'early-pass verdict %s' % '; '.join(_gaps),
+                                    '%s v %s' % (_ev.get('home') or '',
+                                                 _ev.get('away') or '')))
     enrichment = {}
     en_path = os.path.join(RUN, 'enrichment_v2.json')
     if os.path.exists(en_path):
