@@ -13,7 +13,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import goat_verifier_poolweight as pw
+from engine import goat_verifier_poolweight as pw
 
 ENGINE_PICK = {"market": "1X2 Home", "odds": 1.5}
 MODEL_PICK = {"market": "1X2 Away", "odds": 2.0}

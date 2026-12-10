@@ -31,8 +31,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
-import goal_verifier_evidence as ge  # noqa: E402
-from goal_verifier_evidence import (  # noqa: E402
+from engine import goal_verifier_evidence as ge  # noqa: E402
+from engine.goal_verifier_evidence import (  # noqa: E402
     audit_board_priced_lines,
     audit_pick,
     audit_priced_lines,

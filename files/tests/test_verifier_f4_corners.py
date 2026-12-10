@@ -29,7 +29,7 @@ from ci_skip import require_fixture_or_skip
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
-import goal_verifier_evidence as gve  # noqa: E402
+from engine import goal_verifier_evidence as gve  # noqa: E402
 
 require_fixture_or_skip("runs_2026_12_03")
 

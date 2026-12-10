@@ -9,9 +9,9 @@ the run folder is not self-contained and the checker dies there:
   goat_scoring.py, goat_pricing.py, model_core.py, xg_provenance.py
 
 The failure, reproduced from the exact 9 Dec run-folder file set:
-``import goal_verifier`` fails with
+``from engine import goal_verifier`` fails with
 ``ModuleNotFoundError: No module named 'goat_scoring'`` (raised by
-goat_verifier_swap.py, which hard-imports goat_scoring). The 9 Dec run
+engine/goat_verifier_swap.py, which hard-imports goat_scoring). The 9 Dec run
 folder held goal_verifier.py and tier1_ratings.py but no goat_scoring.py
 or goat_pricing.py, so the verifier had to run from the live files dir
 instead. The 10 Dec folder only had the two chain files because someone
@@ -21,9 +21,9 @@ go missing again on any later day.
 Why four files, not the two the D-70 item names — each one is proven
 needed by a real import, not guessed:
 
-  goat_scoring.py   goal_verifier_swap.py hard-imports it (the 9 Dec
+  goat_scoring.py   engine/goat_verifier_swap.py hard-imports it (the 9 Dec
                     failure); tier1_ratings.py imports it too.
-  goat_pricing.py   goal_verifier_evidence.py imports pricing helpers
+  goat_pricing.py   engine/goal_verifier_evidence.py imports pricing helpers
                     from it (its own dir goes on sys.path, so the file
                     must sit beside it); tier1_ratings.py imports it.
   model_core.py     tier1_ratings.py hard-imports it (dixon_coles_tau).
@@ -36,8 +36,8 @@ needed by a real import, not guessed:
                     Neither the 9 Dec nor the 10 Dec run folder has it.
 
 All four are stdlib-only (xg_provenance imports os only), so staging
-them adds no new dependency. The goal_verifier_evidence.py and
-goal_verifier_story.py modules the verifier also imports were already
+them adds no new dependency. The engine/goal_verifier_evidence.py and
+engine/goal_verifier_story.py modules the verifier also imports were already
 in both run folders — they are not staged here.
 
 Usage (called from the 01:00 pipeline body, before any batch builder

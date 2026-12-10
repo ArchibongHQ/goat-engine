@@ -44,17 +44,21 @@ stage_run_chain = _load(
 # The verifier + ratings modules that already reach the run folder
 # (the 9 Dec folder held all of these). The four support files are
 # deliberately NOT in this seed: that is the broken 9 Dec state.
+# Phase 5 (10 Dec 2026): the verifier files live in engine/ now, so
+# the seed is the engine/ package dir plus the flat tier1_ratings.py.
 SEED_MODULES = (
-    "goal_verifier.py",
-    "goat_verifier.py",
-    "goat_verifier_swap.py",
-    "goat_verifier_market_model.py",
-    "goat_verifier_poolweight.py",
-    "goat_verifier_rederive.py",
-    "goat_verifier_withheld.py",
-    "goat_verifier_void.py",
-    "goal_verifier_evidence.py",
-    "goal_verifier_story.py",
+    "engine/goal_verifier.py",
+    "engine/goat_verifier.py",
+    "engine/goat_verifier_swap.py",
+    "engine/goat_verifier_market_model.py",
+    "engine/goat_verifier_poolweight.py",
+    "engine/goat_verifier_rederive.py",
+    "engine/goat_verifier_withheld.py",
+    "engine/goat_verifier_void.py",
+    "engine/goal_verifier_evidence.py",
+    "engine/goal_verifier_story.py",
+    "engine/phase5_checks.py",
+    "engine/__init__.py",
     "tier1_ratings.py",
 )
 
@@ -230,11 +234,13 @@ class TestStageRunChainD70(unittest.TestCase):
             for name in SEED_MODULES:
                 with open(os.path.join(FILES, name), "rb") as fh:
                     body = fh.read()
-                with open(os.path.join(run_dir, name), "wb") as fh:
+                dst = os.path.join(run_dir, name)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as fh:
                     fh.write(body)
 
             # The 9 Dec failure, reproduced: no goat_scoring beside it.
-            before = _import_in_dir("import goal_verifier", run_dir)
+            before = _import_in_dir("from engine import goal_verifier", run_dir)
             self.assertNotEqual(before.returncode, 0)
             self.assertIn("ModuleNotFoundError", before.stderr)
             self.assertIn("goat_scoring", before.stderr)
@@ -250,7 +256,8 @@ class TestStageRunChainD70(unittest.TestCase):
             )
 
             after = _import_in_dir(
-                "import goal_verifier; print('verifier imports')", run_dir
+                "from engine import goal_verifier; print('verifier imports')",
+                run_dir,
             )
             self.assertEqual(after.returncode, 0, after.stderr)
             self.assertIn("verifier imports", after.stdout)

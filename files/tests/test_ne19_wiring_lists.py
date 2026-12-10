@@ -51,7 +51,7 @@ def _load_staged(name):
 
 vb = _load_staged("verify_board")
 sv = _load_staged("story_validator")
-import goat_verifier_rederive as rd  # staged copy wins via sys.path order
+from engine import goat_verifier_rederive as rd  # staged copy wins via sys.path order
 
 APPROVED_12_DISPLAY = (
     "3 odds", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",

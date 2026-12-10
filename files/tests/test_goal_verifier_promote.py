@@ -20,7 +20,7 @@ from unittest import mock
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
 
-import goal_verifier as gv  # noqa: E402
+from engine import goal_verifier as gv  # noqa: E402
 
 DATE = "2026-12-02"
 PARAMS = os.path.join(STAGE, "verifier_params.json")

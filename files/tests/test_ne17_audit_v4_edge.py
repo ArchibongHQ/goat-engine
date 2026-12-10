@@ -21,8 +21,8 @@ from ci_skip import requires_fixture
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # staging dir: patched modules
 
-import goal_verifier_evidence as ge  # noqa: E402
-from goal_verifier_evidence import _check_arithmetic, audit_board  # noqa: E402
+from engine import goal_verifier_evidence as ge  # noqa: E402
+from engine.goal_verifier_evidence import _check_arithmetic, audit_board  # noqa: E402
 import goat_scoring as gs  # noqa: E402
 from goat_merge import normalise_verdict  # noqa: E402
 

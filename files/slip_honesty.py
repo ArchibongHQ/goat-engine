@@ -146,7 +146,7 @@ path), no booking, no staking.
 import math
 
 try:
-    from goat_verifier_p8 import (
+    from engine.goat_verifier_p8 import (
         KAUNITZ_DEFAULT_THRESHOLD,
         derive_fair_odds,
         load_consensus,
@@ -472,7 +472,7 @@ def _family_for_screen(market, outcome=""):
     anything else returns the family name (or None) and the caller
     records the leg unscreenable."""
     try:
-        from goat_verifier_rederive import infer_family
+        from engine.goat_verifier_rederive import infer_family
         return infer_family(market, outcome)
     except Exception:
         name = market or ""

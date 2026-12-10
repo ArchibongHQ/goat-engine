@@ -29,14 +29,14 @@ from ci_skip import requires_fixture
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import goat_verifier
-import goat_verifier_market_model as mm
-import goat_verifier_poolweight as pw
-import goat_verifier_rederive as rd
-import goat_verifier_swap as sw
-import goat_verifier_void as void_mod
+from engine import goat_verifier
+from engine import goat_verifier_market_model as mm
+from engine import goat_verifier_poolweight as pw
+from engine import goat_verifier_rederive as rd
+from engine import goat_verifier_swap as sw
+from engine import goat_verifier_void as void_mod
 import swap_scoring
-from goat_verifier_swap import validate_log_record, validate_log
+from engine.goat_verifier_swap import validate_log_record, validate_log
 
 DATE = "2026-12-02"
 # NE21 (2 Dec 2026): FIXED_TS is the frozen D7 clock — 04:00 WAT, before

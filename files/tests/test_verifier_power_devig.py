@@ -28,8 +28,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import goat_verifier_market_model as mm
-import goat_verifier_rederive as rd
+from engine import goat_verifier_market_model as mm
+from engine import goat_verifier_rederive as rd
 import ladder
 
 # Engine by explicit file path, not bare import (review F14 hazard:
@@ -316,7 +316,7 @@ class TestLoadParamsDevigMethod(unittest.TestCase):
     def test_unknown_devig_method_raises(self):
         import json
         import tempfile
-        import goat_verifier as gv
+        from engine import goat_verifier as gv
         with open(os.path.join(_STAGE, "verifier_params.json")) as fh:
             live = json.load(fh)
         live["devig_method"] = "banana"
@@ -337,7 +337,7 @@ class TestLoadParamsDevigMethod(unittest.TestCase):
         # so all required keys are present.
         import json
         import tempfile
-        import goat_verifier as gv
+        from engine import goat_verifier as gv
         with open(os.path.join(_STAGE, "verifier_params.json")) as fh:
             live = json.load(fh)
         for method in ("power", "proportional", "oo_epc"):
@@ -364,7 +364,7 @@ class TestRule25EvUsesPower(unittest.TestCase):
     assertion pins the method, not just the arithmetic."""
 
     def test_rule25_ev_is_power(self):
-        import goal_verifier as gv
+        from engine import goal_verifier as gv
         event = {"eventId": "sr:match:9001",
                  "odds": {"markets": [
                      {"id": "1", "name": "1X2", "specifier": "",

@@ -210,7 +210,7 @@ class TestSwapTargetNoFloor(unittest.TestCase):
                 "outcome": "Over", "specifier": "1.5", "odds": odds}
 
     def test_sub_1_25_target_passes_clause_b(self):
-        import goal_verifier
+        from engine import goal_verifier
         for odds in (1.05, 1.10, 1.20, 1.24):
             ok, reasons = goal_verifier.target_passes_checks(
                 self._target(odds), event=None)
@@ -218,14 +218,14 @@ class TestSwapTargetNoFloor(unittest.TestCase):
             self.assertEqual(reasons, [])
 
     def test_missing_price_still_fails(self):
-        import goal_verifier
+        from engine import goal_verifier
         ok, reasons = goal_verifier.target_passes_checks(
             self._target(None), event=None)
         self.assertFalse(ok)
         self.assertTrue(any("odds missing" in r for r in reasons))
 
     def test_under_target_still_fails(self):
-        import goal_verifier
+        from engine import goal_verifier
         target = self._target(1.10)
         target["outcome"] = "Under"
         ok, reasons = goal_verifier.target_passes_checks(

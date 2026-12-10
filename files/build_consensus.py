@@ -127,7 +127,7 @@ def main(argv=None):
     date = args.date or os.path.basename(os.path.abspath(args.run_dir))
     out_path = args.out or os.path.join(
         args.run_dir, "consensus_%s.json" % date)
-    from goat_verifier_p8 import load_consensus  # noqa: E402
+    from engine.goat_verifier_p8 import load_consensus  # noqa: E402
 
     try:
         fixtures, skipped = build_consensus(args.run_dir, date)

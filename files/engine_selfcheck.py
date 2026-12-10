@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""engine_selfcheck.py — the G.O.A.T. engine's internal self-check.
+
+Phase 5 of the story-first redesign (10 Dec 2026): the standalone
+Goal Verifier is gone. Its eleven files moved into ``files/engine/``
+and are now engine-internal modules; THIS file is the engine's own
+self-check entry point — the thing the daily crons, the checklist,
+the board, the slips and post-booking verification all call now.
+Nothing is left calling a deleted verifier file.
+
+Flag: GOAT_PHASE5_VERIFIER_FOLDIN (default OFF).
+
+- OFF: this CLI delegates to the moved ``engine.goal_verifier``
+  entry point, unchanged — byte-identical to the base code on the
+  recorded 9 and 10 Dec boards (proved by the dump comparison in
+  files/phase5_proof.py).
+- ON: the folded-in engine self-check runs (``args["phase5"]``):
+  re-derivation from raw inputs only (F-229 order, no fallback to
+  the engine's cited lambda pair), the rebuilt D10 evidence trail
+  (raw fetches, never verdict fields), the "input absent means
+  flag" rule with honest verified counts, the new M1 swap trigger
+  (re-derivation mismatch beyond MISMATCH_BAR_PTS = 5.0 pts — set
+  during this build from the 9 Dec board, see
+  engine/phase5_checks.py for the number and the reasoning), S6 /
+  pool gate / P1 / P3 as internal functions, WITHHELD triggering
+  and promotion owned by the engine, C2 surfacing on every fixture
+  where both views exist and are mappable, and the publication
+  blocker always on (no --blocking opt-in: disagreement share above
+  the 0.25 bar withholds the board).
+
+D-03 is this blocker (the engine's self-check). D-04 holds: the
+engine never removes a leg — swaps, corrections and labels only
+(asserted before anything ships). D-05 (Tier 1 bypass) is NOT
+decided here; Phase 9 re-examines it. No LLM call and no API call
+goes into the re-derivation, the evidence audit, or the gates —
+the LLM check is Phase 6, a separate advisory step.
+
+Usage (same CLI as the old goal_verifier.py, plus --verify-codes):
+
+  python3 engine_selfcheck.py --date <date> --run-dir <run folder>
+      --verdicts <run folder>/verdicts.json
+      --slips <run folder>/slips.json
+      --events <run folder>/events.json
+      --enrichment <run folder>/enrichment_v2.json
+      --story-verdicts <run folder>/story_verdicts.json
+      --consensus <run folder>/consensus_<date>.json
+      --out-dir <run folder> --promote
+  python3 engine_selfcheck.py --verify-codes --run-dir <run folder>
+      --date <date>
+"""
+
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+FLAG = "GOAT_PHASE5_VERIFIER_FOLDIN"
+
+
+def phase5_verifier_foldin():
+    """True when the folded-in engine self-check is on.
+
+    GOAT_PHASE5_VERIFIER_FOLDIN env var (1/true/yes), default OFF.
+    """
+    return os.environ.get(FLAG, "").strip().lower() in ("1", "true", "yes")
+
+
+def verdict_check_block(verdict):
+    """The engine self-check block for one verdict (read accessor).
+
+    The folded-in engine writes ``engine_selfcheck``; the old
+    ``goal_verifier`` block is the fallback for boards built before
+    the fold (and for the flag-OFF path, which writes it). Callers
+    (slip eligibility, board evidence rendering) read through here
+    so they never have to know which one a board carries.
+    """
+    if not isinstance(verdict, dict):
+        return None
+    block = verdict.get("engine_selfcheck")
+    if isinstance(block, dict):
+        return block
+    return verdict.get("goal_verifier")
+
+
+def _load_json(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def verify_booked_codes(run_dir, date):
+    """Post-booking verification, engine-owned (Phase 5, step 7).
+
+    Offline and deterministic: no network, no booking call. Loads
+    codes.json, slips.json and verdicts.json from the run folder and
+    checks that every booked code matches the board it was booked
+    from: every slips[] entry has its code in the map, no orphan
+    codes, every slip leg's eventId is on the board with the same
+    market/outcome, and no leg was dropped between board and code.
+    Returns (ok, problems, detail). A mismatch is a loud failure,
+    never a silent pass.
+    """
+    problems = []
+    detail = {"date": date, "run_dir": run_dir}
+    try:
+        codes_doc = _load_json(os.path.join(run_dir, "codes.json"))
+    except Exception as exc:
+        return False, ["codes.json unreadable: %s" % exc], detail
+    try:
+        slips_doc = _load_json(os.path.join(run_dir, "slips.json"))
+    except Exception as exc:
+        return False, ["slips.json unreadable: %s" % exc], detail
+    try:
+        verdicts_doc = _load_json(os.path.join(run_dir, "verdicts.json"))
+    except Exception as exc:
+        return False, ["verdicts.json unreadable: %s" % exc], detail
+    codes_map = codes_doc if isinstance(codes_doc, dict) else {}
+    slips = slips_doc.get("slips", slips_doc) if isinstance(slips_doc, dict) else slips_doc
+    if not isinstance(slips, list):
+        return False, ["slips.json has no slips list"], detail
+    verdicts = verdicts_doc if isinstance(verdicts_doc, list) else verdicts_doc.get("verdicts", [])
+    by_id = {}
+    for v in verdicts:
+        if isinstance(v, dict) and v.get("eventId"):
+            by_id[v["eventId"]] = v
+    detail["slips_checked"] = len(slips)
+    detail["verdicts"] = len(by_id)
+    for entry in slips:
+        if not isinstance(entry, dict):
+            problems.append("slips[] entry is not an object")
+            continue
+        name = entry.get("display_name") or entry.get("category")
+        code = codes_map.get(name) if name else None
+        if name is None:
+            problems.append("slips[] entry has no category/display_name")
+        elif code is None:
+            problems.append("slip %r has no code in codes.json" % name)
+        legs = entry.get("legs") or []
+        for leg in legs:
+            if not isinstance(leg, dict):
+                problems.append("slip %r: leg is not an object" % name)
+                continue
+            eid = leg.get("eventId") or leg.get("event_id")
+            if not eid:
+                problems.append("slip %r: leg has no eventId" % name)
+                continue
+            verdict = by_id.get(eid)
+            if verdict is None:
+                problems.append(
+                    "slip %r: leg %s is not on the board (dropped leg)"
+                    % (name, eid))
+                continue
+            for key in ("market", "outcome"):
+                want = leg.get(key)
+                got = verdict.get(key)
+                if want is not None and got is not None and want != got:
+                    problems.append(
+                        "slip %r: leg %s %s mismatch (code says %r, "
+                        "board says %r)" % (name, eid, key, want, got))
+    mapped_names = set()
+    for entry in slips:
+        if isinstance(entry, dict):
+            if entry.get("display_name"):
+                mapped_names.add(entry["display_name"])
+            if entry.get("category"):
+                mapped_names.add(entry["category"])
+    for name in codes_map:
+        if name not in mapped_names:
+            problems.append("codes.json entry %r has no slips[] entry "
+                            "(orphan code)" % name)
+    detail["problems"] = len(problems)
+    return (not problems), problems, detail
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--verify-codes" in argv:
+        run_dir = None
+        date = None
+        i = 0
+        while i < len(argv):
+            if argv[i] == "--run-dir" and i + 1 < len(argv):
+                run_dir = argv[i + 1]
+                i += 2
+            elif argv[i] == "--date" and i + 1 < len(argv):
+                date = argv[i + 1]
+                i += 2
+            else:
+                i += 1
+        if not run_dir or not date:
+            print("usage: engine_selfcheck.py --verify-codes "
+                  "--run-dir DIR --date YYYY-MM-DD")
+            return 2
+        ok, problems, detail = verify_booked_codes(run_dir, date)
+        print("engine_selfcheck: post-booking verify: %d slip(s), "
+              "%d verdict(s), %d problem(s)"
+              % (detail.get("slips_checked", 0),
+                 detail.get("verdicts", 0), len(problems)))
+        for problem in problems:
+            print("  FAIL: %s" % problem)
+        print("RESULT: %s" % ("PASS" if ok else "FAIL"))
+        return 0 if ok else 1
+    from engine import goal_verifier as _gv
+    if not phase5_verifier_foldin():
+        # Flag OFF: the moved verifier, unchanged.
+        return _gv.main(argv)
+    # Flag ON: the folded-in engine self-check.
+    args = _gv.parse_args(argv)
+    if args is None:
+        return 2
+    if args.get("stage") == "p3":
+        try:
+            params = _gv.load_params(args["verifier_params"])
+        except ValueError as exc:
+            print("engine_selfcheck: %s" % exc)
+            return 2
+        return _gv.run_p3(args, params,
+                          _gv._now_iso(args["fixed_timestamp"]))
+    if not args["date"] or not args["run_dir"] or not args["verdicts"] \
+            or not args["slips"] or not args["events"] \
+            or not args["enrichment"]:
+        # Same usage failure as the old entry point.
+        return _gv.main(argv)
+    args["phase5"] = True
+    try:
+        params = _gv.load_params(args["verifier_params"])
+    except ValueError as exc:
+        print("engine_selfcheck: %s" % exc)
+        return 2
+    rc = _gv.run_goal_verifier(
+        args, params, _gv._now_iso(args["fixed_timestamp"]))
+    if not args.get("promote"):
+        return rc
+    # --promote: promote the swapped board into verdicts.json /
+    # slips.json, after a PASSING run only — same rule as the old
+    # entry point. A WITHHELD run refuses with no copy.
+    if rc != 0:
+        print("engine_selfcheck: --promote refused: engine self-check "
+              "did not pass (exit %s) — verdicts.json / slips.json "
+              "untouched" % rc)
+        return rc
+    try:
+        _gv.promote_swapped_board(args["run_dir"], args["date"])
+    except Exception as exc:
+        print("engine_selfcheck: --promote FAILED: %s — verdicts.json / "
+              "slips.json untouched" % exc)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

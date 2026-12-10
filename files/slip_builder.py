@@ -165,7 +165,7 @@ import os
 import re
 from datetime import datetime, timedelta
 
-from goal_verifier_story import picks_agree  # NE25: story agreement on a
+from engine.goal_verifier_story import picks_agree  # NE25: story agreement on a
 # best-line (not the selected pick) for the three_odds totals pool.
 # goal_verifier_story lives in this same directory; its own import
 # resolves goat_verifier_rederive from there too, so this import works

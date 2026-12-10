@@ -34,8 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import logpool_gate
 import significance_gate
-from goat_verifier_poolweight import may_influence_pick as mirror_may
-from goat_verifier_swap import _apply_pool_gate
+from engine.goat_verifier_poolweight import may_influence_pick as mirror_may
+from engine.goat_verifier_swap import _apply_pool_gate
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

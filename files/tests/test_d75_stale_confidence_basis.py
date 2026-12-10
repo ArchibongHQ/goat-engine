@@ -24,8 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
 import goat_scoring as gs  # noqa: E402
-import goal_verifier_evidence as ge  # noqa: E402
-from goal_verifier_evidence import _check_arithmetic  # noqa: E402
+from engine import goal_verifier_evidence as ge  # noqa: E402
+from engine.goal_verifier_evidence import _check_arithmetic  # noqa: E402
 import goat_merge  # noqa: E402
 
 # The 11 real 9 Dec 2026 legs, from

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the Goal Verifier (NE5): goal_verifier.py + the NE4/NE2
+"""Tests for the Goal Verifier (NE5): engine_selfcheck.py + the NE4/NE2
 stubs (goal_verifier_evidence.py, goal_verifier_story.py) + the staged
 patches to verify_board.py (all-legs mode) and run_checklist.py
 (checklist wiring).
@@ -45,11 +45,11 @@ from ci_skip import requires_fixture, requires_path
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
 
-import goal_verifier as gv  # noqa: E402
-import goal_verifier_evidence as ge  # noqa: E402
-import goal_verifier_story as gs  # noqa: E402
+from engine import goal_verifier as gv  # noqa: E402
+from engine import goal_verifier_evidence as ge  # noqa: E402
+from engine import goal_verifier_story as gs  # noqa: E402
 import goat_scoring as _goat_scoring  # noqa: E402  (F7 flag for pre-flip pins)
-from goal_verifier import (  # noqa: E402
+from engine.goal_verifier import (  # noqa: E402
     _goal_base,
     _swap_write_edge,
     build_agreement,
@@ -61,11 +61,11 @@ from goal_verifier import (  # noqa: E402
     engine_calibrated_edge,
     target_passes_checks,
 )
-from goat_verifier import _apply_repairs, _revert_swaps  # noqa: E402
-from goat_verifier_swap import make_swap_record  # noqa: E402
-from goal_verifier_evidence import audit_pick  # noqa: E402
-import goat_verifier_rederive as rd  # noqa: E402
-from goal_verifier_story import (  # noqa: E402
+from engine.goat_verifier import _apply_repairs, _revert_swaps  # noqa: E402
+from engine.goat_verifier_swap import make_swap_record  # noqa: E402
+from engine.goal_verifier_evidence import audit_pick  # noqa: E402
+from engine import goat_verifier_rederive as rd  # noqa: E402
+from engine.goal_verifier_story import (  # noqa: E402
     canonical_key,
     derive_outcome,
     get_story_pick,
@@ -586,7 +586,7 @@ class TestSwapTargetAuditGate(unittest.TestCase):
     def test_not_supported_target_reverts_to_keep_labelled(self):
         run_dir, orig = self._one_fixture_run_dir()
         out_dir = tempfile.mkdtemp(prefix="ne5-m1-out-", dir=SCRATCH)
-        cmd = [sys.executable, os.path.join(STAGE, "goal_verifier.py"),
+        cmd = [sys.executable, os.path.join(STAGE, "engine_selfcheck.py"),
                "--date", "2026-12-02", "--run-dir", run_dir,
                "--verdicts", os.path.join(run_dir, "verdicts.json"),
                "--slips", os.path.join(run_dir, "slips.json"),
@@ -1435,7 +1435,7 @@ class TestFullBoardDec2(unittest.TestCase):
     @requires_fixture("backups_goat_run_2026_12_02", "runs_2026_12_02")
     def test_all_184_selections_reviewed(self):
         out_dir = tempfile.mkdtemp(prefix="ne5-fullboard-", dir=SCRATCH)
-        cmd = [sys.executable, os.path.join(STAGE, "goal_verifier.py"),
+        cmd = [sys.executable, os.path.join(STAGE, "engine_selfcheck.py"),
                "--date", "2026-12-02",
                "--run-dir", LIVE_RUN,
                "--verdicts", os.path.join(LIVE_RUN, "verdicts.json"),
@@ -1848,7 +1848,7 @@ class TestFullBoardDec2(unittest.TestCase):
             self.assertIsNotNone(final.get("odds"), leg["eventId"])
             self.assertGreater(final.get("odds"), 1.0, leg["eventId"])
         # The swap log validates under the (extended) §7.1 schema.
-        from goat_verifier_swap import validate_log
+        from engine.goat_verifier_swap import validate_log
         with open(os.path.join(out_dir, "verifier_swaps_2026-12-02.json"),
                   encoding="utf-8") as fh:
             log = json.load(fh)

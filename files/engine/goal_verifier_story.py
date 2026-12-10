@@ -49,11 +49,14 @@ import os
 import re
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Phase 5 (10 Dec 2026): this module moved into engine/; its
+# sibling data files (validate_board.py, verifier_params.json,
+# story_selector.py) still live one level up, in files/.
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from goat_verifier_rederive import infer_family, parse_line  # noqa: E402
+from .goat_verifier_rederive import infer_family, parse_line  # noqa: E402
 
 
 _STORY_SELECTOR = None

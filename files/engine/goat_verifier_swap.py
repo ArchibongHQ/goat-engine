@@ -35,11 +35,13 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Phase 5 (10 Dec 2026): this module moved into engine/; goat_scoring
+# lives one level up, in files/ — put that dir on sys.path, not engine/.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
 
-from goat_verifier_market_model import devig_1x2, ev_at_p, p_mm_for_market
-from goat_verifier_rederive import (
+from .goat_verifier_market_model import devig_1x2, ev_at_p, p_mm_for_market
+from .goat_verifier_rederive import (
     find_1x2, find_market, is_under_direction, rederive_probability,
     rederived_combined_score,
 )
@@ -251,7 +253,7 @@ def evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
     on either route. ``route`` names the margin the candidate cleared
     ("score" / "p_mm"), or "none" when it cleared neither.
     """
-    from goat_verifier_rederive import fit_p_mm  # local import: same package
+    from .goat_verifier_rederive import fit_p_mm  # local import: same package
     lam_h, lam_a, _fit_err, _devig_meta = fit_p_mm(event, params)
     devig_method = (params or {}).get("devig_method") or "power"
     markets = ((event or {}).get("odds") or {}).get("markets") or []
@@ -467,7 +469,7 @@ def _same_as_original(market_id, specifier, outcome, verdict, leg):
 
 
 def _family_for_market(name, outcome):
-    from goat_verifier_rederive import infer_family
+    from .goat_verifier_rederive import infer_family
     return infer_family(name, outcome)
 
 
@@ -607,7 +609,7 @@ def decide_swap(verdict, leg, event, record, ctx, params, rederived,
     # (ctx["consensus"]); without one it returns None and the leg
     # falls through to the label path unchanged.
     try:
-        from goat_verifier_p8 import try_s6_swap  # local import: same package
+        from .goat_verifier_p8 import try_s6_swap  # local import: same package
         s6 = try_s6_swap(verdict, leg, event, record, ctx, params,
                          rederived, base)
     except Exception as exc:
@@ -649,7 +651,7 @@ def _apply_pool_gate(action, rec, trigger, target, pool_weights, params, base):
     """
     if action != "swap" or rec is None:
         return action, rec
-    from goat_verifier_poolweight import pool_weight_status
+    from .goat_verifier_poolweight import pool_weight_status
     min_n = ((params or {}).get("pool_weight") or {}).get("min_n", 300)
     if trigger == "S1":
         family_key = "p_mm"

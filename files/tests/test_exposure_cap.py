@@ -577,7 +577,7 @@ class TestDropOk(unittest.TestCase):
 # suite (2 Dec 2026, 2 failures). The live dir is already on sys.path
 # (STAGING insert at the top of this file).
 try:
-    import goat_verifier_rederive as _rv
+    from engine import goat_verifier_rederive as _rv
     HAS_C1 = True
 except Exception:
     _rv = None
