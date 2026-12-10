@@ -86,8 +86,15 @@ REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
 def is_under_direction(v):
     fam = v.get('market_family') or ''
     out = v.get('outcome') or ''
+    mkt = v.get('market') or ''
     if fam in ('corners', 'cards_shots_fouls_offsides'):
         return False
+    # F-250 (10 Dec 2026): an "Or Under" combo ("Home Team Or Under
+    # X.5" / Yes) wins on the Under leg alone, so it is Under-direction
+    # even though the outcome is just "Yes". Any market whose name
+    # contains "Or Under" counts, whatever the family.
+    if 'Or Under' in mkt:
+        return True
     if fam in ('totals', 'asian_totals', 'team_totals', 'halves'):
         return out.startswith('Under')
     if fam == 'btts':

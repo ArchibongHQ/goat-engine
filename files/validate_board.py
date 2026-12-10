@@ -134,6 +134,12 @@ def is_under(x):
         return True
     if "Both Halves Over" in m and o == "No":
         return True
+    # F-250 (10 Dec 2026): an "Or Under" combo ("Home Team Or Under
+    # X.5" / Yes) wins on the Under leg alone, so it is Under-direction
+    # even though the outcome is just "Yes" and no family/outcome arm
+    # below sees it. Any market whose name contains "Or Under" counts.
+    if "Or Under" in m:
+        return True
     # BTTS/GG direction is a family semantic, not an exact name: any
     # market whose name carries a BTTS marker ("GG/NG", "BTTS", "Both
     # Teams") with the No side of the outcome is Under-direction. The No
