@@ -163,6 +163,36 @@ def phase2_story_first():
     """True when the Phase 2 story-first rules are live."""
     return os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in ("1", "true", "yes")
 
+# Phase 3 (story-first rebuild, 10 Dec 2026) flag. False (default) =
+# today's behaviour exactly: picks ship with no edge gate at all — a
+# pick with negative calibrated edge can ship. Set True ONLY via the
+# GOAT_PHASE3_EDGE_GATE env var (1/true/yes), flipped after this
+# phase's proof bar passes and Peter approves the flip. Flag ON: the
+# pick pool is gated FIRST at calibrated edge > 0 across all acquired
+# markets, then the story picks from the survivors, falling through
+# to the next story-aligned market (then the next story) when the
+# first market fails; a fixture is No bet only when no story-aligned
+# market passes. Same flag name and default in every Phase 3 piece.
+def phase3_edge_gate():
+    """True when the Phase 3 edge gate + fall-through rules are live."""
+    return os.environ.get("GOAT_PHASE3_EDGE_GATE", "").strip().lower() in ("1", "true", "yes")
+
+PHASE3_EDGE_GATE_THRESHOLD = 0.0  # Q2 (decided 10 Dec 2026): the gate
+# is calibrated edge strictly above zero. Measure over the first
+# scored days and tighten if the data requires.
+
+
+def edge_gate_passes(edge_pts):
+    """True when a calibrated edge clears the Phase 3 gate (> 0.0).
+
+    Pure function — no flag read inside: callers check
+    phase3_edge_gate() first and only call this when the flag is ON,
+    so the threshold is testable in isolation. NOTE (plan §5
+    correction): no pick-level edge gate existed before Phase 3 —
+    the +3 value_gate_passes() calls in the batch drivers are rule-18
+    AH pivot qualifiers, not pick gates, and they are untouched."""
+    return float(edge_pts) > PHASE3_EDGE_GATE_THRESHOLD
+
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see
 # value_gate_passes() for the deliberate exception.

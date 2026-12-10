@@ -104,7 +104,10 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
-NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void"}
+NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void",
+                # Phase 3 (10 Dec 2026): the edge gate's No bet — no
+                # story-aligned market with positive calibrated edge.
+                "no_positive_edge"}
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds
