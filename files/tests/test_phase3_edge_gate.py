@@ -366,5 +366,63 @@ class DecidePickGatedTests(unittest.TestCase):
         self.assertFalse(d["story_disagrees"])
 
 
+class Batch123GateTests(unittest.TestCase):
+    """Batches 1-3 gate their pick pool at calibrated edge > 0 when
+    the flag is ON. The drivers are pipeline scripts (importing one
+    runs the pipeline), so the guarantee is pinned structurally —
+    the same pattern the repo uses for driver-level guarantees
+    (test_f225_f230_ah_basis) — and functionally by the real-board
+    re-derivation in the proof script (scripts/phase3_proof.py),
+    which re-runs the exact gate expressions over the recorded
+    9/10 Dec candidate snapshots."""
+
+    BATCHES = ("analyse_batch1.py", "analyse_batch2.py",
+               "analyse_batch3.py")
+
+    def _src(self, name):
+        with open(os.path.join(PARENT, name)) as f:
+            return f.read()
+
+    def test_pick_pool_gated_at_value_edge_above_zero(self):
+        for name in self.BATCHES:
+            src = self._src(name)
+            self.assertIn(
+                'elig = [c for c in elig\n'
+                '                if gs.edge_gate_passes('
+                'c["score"]["value_edge"])]',
+                src, name)
+
+    def test_rule21_fallback_is_flag_off_only(self):
+        for name in self.BATCHES:
+            src = self._src(name)
+            self.assertIn("elif not gs.phase3_edge_gate():", src, name)
+            # No bare `else:` fallback remains on the elig branch.
+            self.assertNotIn(
+                "    else:\n        # no eligible candidate: fall back",
+                src, name)
+
+    def test_pivot_landings_also_clear_the_calibrated_gate(self):
+        # The AH +3 reads the RAW edge, which can pass while the
+        # calibrated edge is at or below 0 — both pivot landings
+        # must carry the calibrated-gate condition under the flag.
+        # Three sites per driver: the elig gate and the AH landing
+        # (single-line form) plus the alt fallback landing
+        # (multi-line form).
+        for name in self.BATCHES:
+            src = self._src(name)
+            self.assertEqual(
+                src.count('gs.edge_gate_passes(c["score"]["value_edge"])'),
+                2, name)
+            self.assertIn("or gs.edge_gate_passes(\n"
+                          '                                c["score"]["value_edge"]))]',
+                          src, name)
+
+    def test_no_bet_path_uses_the_gate_reason(self):
+        for name in self.BATCHES:
+            src = self._src(name)
+            self.assertIn("_gate_no_bet", src, name)
+            self.assertIn('"no_positive_edge"', src, name)
+
+
 if __name__ == "__main__":
     unittest.main()

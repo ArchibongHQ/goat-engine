@@ -1549,6 +1549,32 @@ for eid in IDS:
         c["eligible"] = elig
         scored.append(c)
     elig = [c for c in scored if c["eligible"]]
+    # Phase 3 (10 Dec 2026, GOAT_PHASE3_EDGE_GATE ON): gate the pick
+    # pool FIRST at calibrated edge > 0 (c["score"]["value_edge"] IS
+    # the calibrated edge). The story picks from the survivors at
+    # merge time; the rule-21 fallback below must NOT rescue an
+    # ungated pick while the flag is ON. _gate_no_bet records the
+    # No-bet reason for the NO_BET path below: (code, rationale) when
+    # the gate emptied the pool, else None. Flag OFF: elig is exactly
+    # as before and _gate_no_bet stays None.
+    _gate_no_bet = None
+    if gs.phase3_edge_gate():
+        _n_elig = len(elig)
+        elig = [c for c in elig
+                if gs.edge_gate_passes(c["score"]["value_edge"])]
+        if not elig and scored:
+            if _n_elig > 0:
+                _gate_no_bet = (
+                    "no_positive_edge",
+                    "No story-aligned market with positive edge "
+                    "(Phase 3 edge gate: every eligible candidate "
+                    "at or below 0).")
+            else:
+                _gate_no_bet = (
+                    "no_positive_edge",
+                    "No eligible candidate (none cleared the 50% "
+                    "floor); the edge gate does not rescue an "
+                    "ungated pick (Phase 3).")
     # Story at merge time (Option A): snapshot the full scored list
     # now (before pick/pivot logic) so the merge has every candidate
     # with its calibrated edge.
@@ -1597,6 +1623,13 @@ for eid in IDS:
                   if c["family"] == "asian_handicap"
                   and c["outcome"].startswith(dom)
                   and gs.value_gate_passes(c["edge"])
+                  # Phase 3 flag ON: the pivot landing must ALSO clear
+                  # the calibrated edge gate — the +3 above reads the
+                  # RAW edge, which can pass while the calibrated edge
+                  # is at or below 0 (band discount). Without this the
+                  # pivot could ship an ungated pick.
+                  and (not gs.phase3_edge_gate()
+                       or gs.edge_gate_passes(c["score"]["value_edge"]))
                   and c["not_lose"] >= 0.60]
             ah_considered = [
                 {"label": c["label"], "odds": c["odds"],
@@ -1618,7 +1651,14 @@ for eid in IDS:
                 # line (1H/2H Over 0.5, team Over 0.5, DC) even when
                 # another market outscored it.
                 alt = [c for c in scored
-                       if c["in_set"] and c["family"] != "asian_handicap"]
+                       if c["in_set"] and c["family"] != "asian_handicap"
+                       # Phase 3 flag ON: the pivot fallback landing
+                       # must also clear the calibrated edge gate —
+                       # else the pivot could ship an ungated pick.
+                       # If nothing clears it, the pick stands.
+                       and (not gs.phase3_edge_gate()
+                            or gs.edge_gate_passes(
+                                c["score"]["value_edge"]))]
                 if alt:
                     alt.sort(key=lambda c: c["score"]["total"], reverse=True)
                     pick = alt[0]
@@ -1632,11 +1672,12 @@ for eid in IDS:
                         pick["market_name"], pick["outcome"], pick["odds"]),
                     "pivot_target_family": pick["family"],
                 }
-    else:
+    elif not gs.phase3_edge_gate():
         # no eligible candidate: fall back to best in-set candidate by combined
         # score (rule 21: every fixture gets a selection) — D4 fix: the old
         # (not_lose, total) key picked the shortest line first, same defect
-        # as the pivot fallback.
+        # as the pivot fallback. Flag OFF only: flag ON the pick stays
+        # None and the NO_BET path below runs with the gate reason.
         inset = [c for c in scored if c["in_set"]]
         if inset:
             pick = max(inset, key=lambda c: (c["score"]["total"], c["not_lose"]))
@@ -1644,18 +1685,25 @@ for eid in IDS:
             pool = scored
             pick = max(pool, key=lambda c: (c["score"]["total"], c["not_lose"]))
     if pick is None:
+        # Phase 3 flag ON: the gate emptied the pool — the reason is
+        # the gate, not a missing market.
+        if _gate_no_bet is not None:
+            _nb_code, _nb_rat = _gate_no_bet
+        else:
+            _nb_code = "no_markets"
+            _nb_rat = "No market could be priced on the live book for this fixture (no_markets)."
         verdicts.append(dict(eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
             kickoff_wat=fx["kickoff_wat"], verdict="NO_BET", market=None, market_id=None,
             specifier="", outcome=None, odds=None, confidence=None, implied_prob=None,
             raw_prob=None, value_edge=None, raw_edge=None, edge_basis=None,
-            rationale="No market could be priced on the live book for this fixture (no_markets).",
+            rationale=_nb_rat,
             bookAs=None, flag_for_oddsportal=False,
             evaluated_families=build_families(eid, md, cands, None),
             score_breakdown=None, combined_score=None, p_win=round(md["ph"], 3), p_draw=round(md["pd"], 3),
             pivoted=False, thin_data=md["thin"], previews_found=PREV[eid]["n"],
             level=level_of(fx["league"], fx["home"], fx["away"]), market_family=None, original_under_market=None,
-            no_bet_reason_code="no_markets"))
-        print(f"{eid} {fx['home']} v {fx['away']}: NO_BET no_markets")
+            no_bet_reason_code=_nb_code))
+        print(f"{eid} {fx['home']} v {fx['away']}: NO_BET {_nb_code}")
         continue
     s = pick["score"]
     # market_id: for AH use the entry's id; else first market with that name
