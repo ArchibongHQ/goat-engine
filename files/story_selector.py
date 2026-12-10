@@ -4873,6 +4873,18 @@ ENGINE_MARKET_FOR_STORY = {
     "Draw or BTTS": "Draw Or GG/NG",
     "Shots on Target": "Shots on Target Over/Under",
     "Anytime Goalscorer": "Anytime Goalscorer",
+    # D-27 (10 Dec 2026): the new families' story labels, so the
+    # handoff CAN express them. The story arms that produce these picks
+    # land in Phase 2; the map lands now so coverage is expressible.
+    "Clean Sheet": None,  # home -> "Home Team Clean Sheet", away -> "Away Team Clean Sheet"
+    "Win To Nil": None,  # home -> "Home Team Win To Nil", away -> "Away Team Win To Nil"
+    "1st Half - Double Chance": "1st Half - Double Chance",
+    "1st Half - 1X2": "1st Half - 1X2",
+    "2nd Half - 1X2": "2nd Half - 1X2",
+    "1st Half - Home O/U": "1st Half - Home O/U",
+    "1st Half - Away O/U": "1st Half - Away O/U",
+    "2nd Half - Home Team Total": "2nd Half - Home Team Total",
+    "2nd Half - Away Team Total": "2nd Half - Away Team Total",
 }
 
 # Amendment A3 (5 Dec 2026): the Excluded Number of Goals family
@@ -4951,6 +4963,14 @@ def engine_market_for_leg(leg):
         return "Home To Win Either Half" if side == "home" else (
             "Away To Win Either Half" if side == "away"
             else "Win Either Half")
+    if market == "Clean Sheet":
+        side = (leg.get("team") or "").lower()
+        return "Home Team Clean Sheet" if side == "home" else (
+            "Away Team Clean Sheet" if side == "away" else "Clean Sheet")
+    if market == "Win To Nil":
+        side = (leg.get("team") or "").lower()
+        return "Home Team Win To Nil" if side == "home" else (
+            "Away Team Win To Nil" if side == "away" else "Win To Nil")
     if market in ENGINE_MARKET_FOR_STORY:
         mapped = ENGINE_MARKET_FOR_STORY[market]
         return mapped if mapped is not None else market
@@ -4995,6 +5015,8 @@ def outcome_for_leg(leg):
             return "%s (%+g)" % (team.capitalize(), float(leg["line"]))
         return None
     if market == "Win Either Half":
+        return "Yes"
+    if market in ("Clean Sheet", "Win To Nil"):
         return "Yes"
     if market in ("H1 Over 0.5", "H2 Over 0.5"):
         return "Over 0.5"
