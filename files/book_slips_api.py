@@ -1661,11 +1661,13 @@ def main():
                     # the chunk legs in unmatched (a bind_error: reason
                     # is in the checklist's allowed set); keep the error
                     # as the reason for the drop. Never re-attempt the
-                    # POST (ambiguity rule). The leg fields come from
-                    # the bound selection's underscore keys (as in the
-                    # booked_legs construction below) — the plain
+                    # POST (ambiguity rule). The chunk legs are the
+                    # bound selections, so their fields are the
+                    # underscore keys (match/market/outcome/market_id)
+                    # and the re-price record is _reprice — the plain
                     # names (match, bound_market, ...) do not exist
-                    # on a selection.
+                    # on a selection (as in the booked_legs
+                    # construction below).
                     log["slips"][part_name] = {
                         "code": None, "requested": len(legs),
                         "booked": 0, "totalOdds": None,

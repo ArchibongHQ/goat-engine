@@ -310,6 +310,72 @@ class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
         self.assertIn("dropped", entry["note"])
 
 
+class BookSlipsApiE3FailureCase(BookSlipsApiCase):
+    """F-258: an ambiguous E3 failure is a faithful drop, not a booked slip.
+
+    The submitted chunk was never confirmed, so booked is 0 and the
+    chunk legs go into unmatched with the bind_error reason; the error
+    is kept as the reason for the drop and the POST is never retried.
+    """
+
+    def _two_leg_slip(self):
+        return [{"name": "Test slip", "legs": [
+            leg(),
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}]
+
+    def _assert_faithful_drop(self, entry):
+        self.assertEqual(self.post_calls["n"], 1)
+        self.assertIsNone(entry["code"])
+        self.assertEqual(entry["requested"], 2)
+        self.assertEqual(entry["booked"], 0)
+        self.assertIsNone(entry["totalOdds"])
+        self.assertEqual(len(entry["unmatched"]), 2)
+        self.assertEqual(
+            {u["eventId"] for u in entry["unmatched"]},
+            {"sr:match:1", "sr:match:2"})
+        for u in entry["unmatched"]:
+            self.assertEqual(
+                u["reason"], "bind_error: E3 POST ambiguous — NOT retried")
+        self.assertEqual(entry["unmatched"][0]["market"], "Over/Under")
+        self.assertEqual(entry["unmatched"][0]["market_id"], "18")
+        self.assertEqual(entry["unmatched"][1]["market"], "1X2")
+        self.assertEqual(entry["unmatched"][1]["market_id"], "1")
+
+    def test_e3_exception_is_a_faithful_drop(self):
+        self._stub_network()
+
+        def post_json(url, payload, timeout=60):
+            self.post_calls["n"] += 1
+            raise RuntimeError(
+                "E3 POST ambiguous: unparseable response — the "
+                "share-code request may have reached the server; "
+                "NOT retried")
+
+        BSA.post_json = post_json
+        self._write_slips(self._two_leg_slip())
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self._assert_faithful_drop(entry)
+        self.assertTrue(entry["error"].startswith(
+            "RuntimeError: E3 POST ambiguous"))
+
+    def test_e3_none_code_is_a_faithful_drop(self):
+        self._stub_network()
+
+        def post_json(url, payload, timeout=60):
+            self.post_calls["n"] += 1
+            return (200, {"bizCode": 19411, "data": {}})
+
+        BSA.post_json = post_json
+        self._write_slips(self._two_leg_slip())
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self._assert_faithful_drop(entry)
+        self.assertIn("19411", entry["error"])
+
+
 class BookSlipsApiRepriceCase(BookSlipsApiCase):
     """F5c: bind_leg re-prices against morning + Pinnacle fair close.
 
