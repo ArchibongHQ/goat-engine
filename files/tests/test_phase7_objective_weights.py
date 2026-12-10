@@ -305,28 +305,56 @@ class ReportingOnlyTests(unittest.TestCase):
         self.assertEqual(perturbed, base)
 
     def test_slip_order_phase4_dependent(self):
-        # Slip order is Phase 4's (pattern score), not Phase 7's.
-        # On this branch Phase 4 has not merged, so there is no
-        # ranking API to perturb against — the check is deferred to
-        # the post-Phase-4 rebase, explicitly, not silently passed.
-        if not hasattr(gs, "phase4_price_blind_ranking"):
-            self.skipTest("needs Phase 4 (PR #125) merged; "
-                          "verified at rebase")
-        rank_key = getattr(gs, "rank_key", None)
-        if rank_key is None:
-            self.skipTest("Phase 4 present but its rank API is not "
-                          "gs.rank_key — update this test at rebase")
+        # Slip order is Phase 4's adopted ordering (merged 10 Dec
+        # 2026 as PR #125), not Phase 7's and NOT the pattern score:
+        # top-N slips rank by calibrated edge, odds-target slips by
+        # story conviction, three_odds by calibrated_p. The pattern
+        # score is evidence on the board, never a rank key. What
+        # Phase 7 owns here is the combined-score TIE-BREAK inside
+        # the edge ranker (and the unconvicted fallback in the
+        # story-conviction ranker): with the flag ON, perturbing the
+        # combined score changes nothing about the order; with it
+        # OFF, the old tie-break still reads the score.
+        edge = slip_builder.RANKERS["edge"]
+        conv = slip_builder.RANKERS["story_conviction"]
+        calp = slip_builder.RANKERS["calibrated_p"]
+        # Two legs, same calibrated edge: the OFF tie-break orders
+        # them by combined score; the ON tie-break by raw_prob.
+        a = {"eventId": "A", "score_breakdown": {"edge": 10.0},
+             "value_edge": 10.0, "combined_score": 90.0,
+             "raw_prob": 55.0, "c_hat": 0.6,
+             "kickoff_wat": "2026-12-10T15:00"}
+        b = {"eventId": "B", "score_breakdown": {"edge": 10.0},
+             "value_edge": 10.0, "combined_score": 10.0,
+             "raw_prob": 65.0, "c_hat": 0.7,
+             "kickoff_wat": "2026-12-10T15:00"}
+        legs = [a, b]
+        _set_flag(FLAG7, False)
+        self.assertEqual([v["eventId"] for v in edge(legs)],
+                         ["A", "B"])  # combined tie-break
+        self.assertEqual([v["eventId"] for v in conv(legs)],
+                         ["A", "B"])  # unconvicted fallback
+        self.assertEqual([v["eventId"] for v in calp(legs)],
+                         ["B", "A"])  # c_hat, never the score
         _set_flag(FLAG7, True)
-        os.environ["GOAT_PHASE4_PRICE_BLIND_RANKING"] = "1"
         try:
-            legs = [{"combined_score": 90.0, "pattern": 1},
-                    {"combined_score": 10.0, "pattern": 2}]
-            order = [rank_key(x) for x in legs]
-            for leg in legs:
-                leg["combined_score"] = 50.0
-            self.assertEqual([rank_key(x) for x in legs], order)
+            self.assertEqual([v["eventId"] for v in edge(legs)],
+                             ["B", "A"])  # raw_prob tie-break
+            self.assertEqual([v["eventId"] for v in conv(legs)],
+                             ["B", "A"])
+            self.assertEqual([v["eventId"] for v in calp(legs)],
+                             ["B", "A"])
+            # Perturbing the combined score moves nothing under ON.
+            for v in legs:
+                v["combined_score"] = 50.0
+            self.assertEqual([v["eventId"] for v in edge(legs)],
+                             ["B", "A"])
+            self.assertEqual([v["eventId"] for v in conv(legs)],
+                             ["B", "A"])
+            self.assertEqual([v["eventId"] for v in calp(legs)],
+                             ["B", "A"])
         finally:
-            os.environ.pop("GOAT_PHASE4_PRICE_BLIND_RANKING", None)
+            _set_flag(FLAG7, False)
 
 
 class FeelingLuckyTests(unittest.TestCase):

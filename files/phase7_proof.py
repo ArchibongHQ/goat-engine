@@ -32,9 +32,16 @@ What it checks, per run folder:
   C   reporting-only: perturbing combined_score / score_breakdown
       (verdict and candidates, to 0.01 / all zeros and to 100.0 /
       all hundreds) changes nothing about the merge pick or about
-      slip eligibility. Slip order is Phase 4's (pattern score):
-      on this branch Phase 4 has not merged, so that half is
-      reported as deferred to the post-Phase-4 rebase, explicitly.
+      slip eligibility. Slip order is Phase 4's adopted ordering
+      (merged 10 Dec 2026 as PR #125): top-N slips rank by
+      calibrated edge, odds-target slips by story conviction,
+      three_odds by calibrated_p — the pattern score is evidence,
+      never a rank key. What Phase 7 owns is the combined-score
+      tie-break inside the edge ranker (and the unconvicted
+      fallback in the story-conviction ranker): with the flag ON,
+      perturbing the combined score changes nothing about the
+      order of the recorded boards' legs, and a synthetic tied-edge
+      pair orders by raw_prob ON and by combined score OFF.
       Feeling Lucky is reported, not asserted: how many legs the
       removed >= 60 gate newly admits per board.
   D   doc test: no file in the repo still states the 30/30 weights
@@ -536,6 +543,91 @@ def _doc_search():
     return lines, ok
 
 
+def _slip_order_check(run_dirs):
+    """(C) slip-order half, against the REAL rankers (Phase 4
+    merged 10 Dec 2026 as PR #125): top-N slips rank by calibrated
+    edge, odds-target slips by story conviction, three_odds by
+    calibrated_p. The pattern score is evidence, never a rank key.
+    Phase 7 owns the combined-score tie-break inside the edge
+    ranker (and the unconvicted fallback in the story-conviction
+    ranker): with the flag ON, perturbing the combined score must
+    change nothing about the order; a synthetic tied-edge pair
+    orders by raw_prob ON and by combined score OFF (proving the
+    OFF path is still the old tie-break)."""
+    lines = []
+    ok = True
+    mismatch = 0
+    legs_total = 0
+    os.environ[FLAG7] = "1"
+    try:
+        for run_dir in run_dirs:
+            path = os.path.join(run_dir, "verdicts.json")
+            try:
+                with open(path) as f:
+                    doc = json.load(f)
+            except OSError:
+                lines.append("  C slip order: %s has no verdicts.json"
+                             % run_dir)
+                continue
+            legs = []
+            for v in doc.get("verdicts", []):
+                if v.get("verdict") != "SELECTION":
+                    continue
+                legs.append({
+                    "eventId": v.get("eventId"),
+                    "score_breakdown": v.get("score_breakdown") or {},
+                    "value_edge": v.get("value_edge"),
+                    "combined_score": v.get("combined_score"),
+                    "raw_prob": v.get("raw_prob"),
+                    "kickoff_wat": v.get("kickoff_wat") or ""})
+            legs_total += len(legs)
+            for name in ("edge", "story_conviction", "calibrated_p"):
+                rank = slip_builder.RANKERS[name]
+                before = [v["eventId"] for v in rank(list(legs))]
+                perturbed = []
+                for v in legs:
+                    w = dict(v)
+                    w["combined_score"] = 0.01
+                    perturbed.append(w)
+                after = [v["eventId"] for v in rank(perturbed)]
+                if before != after:
+                    ok = False
+                    mismatch += 1
+                    lines.append("  !! C slip order %s %s: order "
+                                 "moves when the score is perturbed"
+                                 % (os.path.basename(run_dir), name))
+        # Synthetic tied-edge pair: same calibrated edge, opposed
+        # combined score and raw_prob.
+        a = {"eventId": "A", "score_breakdown": {"edge": 10.0},
+             "value_edge": 10.0, "combined_score": 90.0,
+             "raw_prob": 55.0, "kickoff_wat": "2026-12-10T15:00"}
+        b = {"eventId": "B", "score_breakdown": {"edge": 10.0},
+             "value_edge": 10.0, "combined_score": 10.0,
+             "raw_prob": 65.0, "kickoff_wat": "2026-12-10T15:00"}
+        edge = slip_builder.RANKERS["edge"]
+        on_order = [v["eventId"] for v in edge([a, b])]
+        if on_order != ["B", "A"]:
+            ok = False
+            lines.append("  !! C slip order synthetic: flag ON orders "
+                         "tied edges by combined score (%s)" % on_order)
+        os.environ.pop(FLAG7, None)
+        off_order = [v["eventId"] for v in edge([a, b])]
+        if off_order != ["A", "B"]:
+            ok = False
+            lines.append("  !! C slip order synthetic: flag OFF does "
+                         "not keep the old combined tie-break (%s)"
+                         % off_order)
+    finally:
+        os.environ.pop(FLAG7, None)
+    if ok:
+        lines.append("  C slip order: %d legs on %d board(s), 0 order "
+                     "moves when the score is perturbed (flag ON); "
+                     "synthetic tied-edge pair orders by raw_prob ON "
+                     "and by combined score OFF"
+                     % (legs_total, len(run_dirs)))
+    return lines, ok, mismatch
+
+
 def main(argv):
     args = list(argv[1:])
     dump_off = None
@@ -561,16 +653,10 @@ def main(argv):
     lines, ok = _synthetic_floor_check()
     print("\n".join(lines))
     all_ok = all_ok and ok
-    if not hasattr(gs, "phase4_price_blind_ranking"):
-        print("C slip order: Phase 4 (PR #125) has not merged — no "
-              "pattern-score ranking API exists on this branch to "
-              "perturb against. The slip-order half of (c) is "
-              "DEFERRED to the post-Phase-4 rebase, explicitly.")
-    else:
-        print("C slip order: Phase 4 API present — slip-order "
-              "invariance is checked by "
-              "tests/test_phase7_objective_weights.py "
-              "(test_slip_order_phase4_dependent).")
+    lines, ok, slip_mismatch = _slip_order_check(args)
+    print("\n".join(lines))
+    all_ok = all_ok and ok
+    totals["slip_order_mismatch"] = slip_mismatch
     lines, ok = _doc_search()
     print("\n".join(lines))
     all_ok = all_ok and ok
@@ -582,7 +668,7 @@ def main(argv):
           "on_sub50_picks=%d on_sub50_swaps=%d on_sub50_standing=%d "
           "perturb_mismatch=%d "
           "elig_mismatch=%d fl_new=%d a_on_r22=%d a_off_r22=%d "
-          "a_base_r22=%d"
+          "a_base_r22=%d slip_order_mismatch=%d"
           % (totals.get("fixtures", 0), totals.get("comparable", 0),
              totals.get("on_sub50_picks", 0),
              totals.get("on_sub50_swaps", 0),
@@ -590,7 +676,8 @@ def main(argv):
              totals.get("perturb_mismatch", 0),
              totals.get("elig_mismatch", 0),
              totals.get("fl_new", 0), totals.get("a_on_r22", 0),
-             totals.get("a_off_r22", 0), totals.get("a_base_r22", 0)))
+             totals.get("a_off_r22", 0), totals.get("a_base_r22", 0),
+             totals.get("slip_order_mismatch", 0)))
     print("PROOF: %s" % ("PASS" if all_ok else "FAIL"))
     return 0 if all_ok else 1
 
