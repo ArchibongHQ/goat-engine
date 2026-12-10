@@ -68,7 +68,7 @@ Same route and rules as the main slips, in its own files:
 
 - A dedicated builder reads the delivered `verdicts.json` and writes
   `feeling_lucky.json` (the slip: legs, odds, code) in the run folder.
-- Booking uses the same E3 share-code route as `book_main_slips.py`, with
+- Booking uses the same E3 share-code route as the main slips (`book_slips_api.py`), with
   its own journal `feeling_lucky_journal.json` (so a re-run never mints a
   duplicate code) and its own code file `feeling_lucky_code.json`.
 - At booking time each leg is re-verified: if its market no longer exists

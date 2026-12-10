@@ -83,9 +83,10 @@ That is still the fix — the verifier tolerates empty slips (only empty
 verdicts WITHHOLD) and no longer consumes stale morning slips. The
 report step (§1e) then rebuilds `slips.json` from the PROMOTED board
 (with blocks), and that is the file book and checklist consume.
-`book_main_slips.py` never reads `slips.json` at all — it rebuilds slips
-from verdicts via `slip_builder` — so the booker is consistent with
-this rebuild approach by construction. (The regen driver does the same
+`book_slips_api.py` reads `slips.json` directly — it never rebuilds slips
+from verdicts — so the booker books exactly the verified board the
+report step built (D-77: the old `book_main_slips.py` rebuilt slips
+from verdicts and is no longer the booker). (The regen driver does the same
 step in-process via `build_slips_file`, which runs
 `build_report.py --slips-only` with cwd = run-dir after its post-merge
 gate.) `_apply_repairs` rewrites `combined_score` on swapped legs, so
@@ -174,19 +175,21 @@ slip-build section). The landing checklist Step 3 must copy the merged
 `build_report.py` AND `slips_config.json` into the run folder — the
 report step runs `python3 build_report.py` with cwd = run-dir (B6).
 
-### 1f. Book — `book_main_slips.py` (existing step, now stated)
+### 1f. Book — `book_slips_api.py` (the booker; D-77)
 
 ```bash
-python3 <pipeline-dir>/book_main_slips.py --config <pipeline-dir>/slips_config.json \
-    --run-dir <run-dir> --book
+python3 <pipeline-dir>/book_slips_api.py --run-dir <run-dir> --book
 ```
 
 Books the 10-slip structure (Tier 1–5) from the promoted verdicts.
-`book_main_slips.py` never reads `slips.json` — it rebuilds slips from
-verdicts via `slip_builder` — so it is consistent with the slip-build
-rebuild by construction. (The regen driver runs the same script with
+`book_slips_api.py` reads `slips.json` directly — it never rebuilds
+slips from verdicts — so it books exactly the verified board the
+report step built. (The regen driver runs the same script with
 `--journal <regen-dir>/booking_<date>_regen_journal.json --out-dir
-<regen-dir>` and `--dry-run` unless `--book` is passed.)
+<regen-dir>` and `--dry-run` unless `--book` is passed.) The old
+booker `book_main_slips.py` is a gated fallback only: it refuses to
+book unless invoked with an explicit `--fallback` flag (D-77), so it
+can never be used as the booker by mistake again.
 
 ### 1g. Checklist (existing step, one flag added)
 
