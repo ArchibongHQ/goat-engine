@@ -19,7 +19,7 @@ the run — the delivered Overnight code stands.
 
 Usage:
     python3 book_main_slips.py --dry-run   # verify slips.json match + merge plan; writes nothing
-    python3 book_main_slips.py --book      # re-read live odds, bind, create codes
+    python3 book_main_slips.py --book --fallback  # D-77: --book refuses without --fallback
 
 Reads slips.json (verified board — membership is authoritative),
 verdicts.json (merged board, leg details) + early_codes.json (early
