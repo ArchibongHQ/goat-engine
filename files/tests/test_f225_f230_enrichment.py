@@ -12,6 +12,14 @@ fell back to halves-only data (n=5 on Al Sadd).
 The fix restores the key (mirroring the defensive entry), records its
 coverage, and fails the run when it is absent slate-wide.
 
+D-28 (10 Dec 2026) changes the last clause: a slate-wide absence is now
+recorded in enrichment_summary.json (the enrichment_standard step goes
+partial, missing_inputs names the family) and the chain completes with
+exit 0 instead of raising SystemExit. The gate (gate_enrichment_v2.py
+check 8, season_attack_coverage) still blocks analysis when season
+attack is absent slate-wide, so the board stays protected — the failure
+moved from the enricher to the gate, where it belongs.
+
 Run targeted only (the coordinator runs the full suite serialized):
     cd files && python3 -m unittest tests.test_f225_f230_enrichment -v
 """
@@ -106,14 +114,33 @@ class TestEnrichmentWriterRestoresKey(unittest.TestCase):
                 self.assertIn('"count_any_team"', source)
                 self.assertIn('"count_both_teams"', source)
 
-    def test_slate_wide_absence_fails_the_run(self):
+    def test_slate_wide_absence_recorded_not_fatal(self):
+        # D-28 (10 Dec 2026): a slate-wide absence is recorded in the
+        # enrichment summary (partial step, family named) instead of
+        # failing the run. The enricher must NOT raise SystemExit for
+        # F-230 any more; the gate still blocks analysis (check 8).
         for path in (ENRICH, EARLY_ENRICH):
             with self.subTest(path=os.path.basename(path)):
                 source = _read(path)
                 self.assertIn('cov_families["season_goals_scored_per_match"]["count_any_team"] == 0',
                               source)
-                self.assertIn("raise SystemExit", source)
                 self.assertIn("F-230", source)
+                self.assertNotIn("raise SystemExit", source)
+                self.assertIn('"missing_inputs"', source)
+                self.assertIn('"season_goals_scored_per_match"', source)
+                self.assertIn("enrichment_summary", source)
+
+    def test_gate_still_blocks_on_slate_wide_absence(self):
+        # D-28 moved the failure, it did not remove it: the gate's
+        # season_attack_coverage check (check 8) still fails the run
+        # when no fixture carries a season attack value. The behavioural
+        # proof lives in tests/gate_matrix_test.py case (i); this is the
+        # structural guard that the check still exists and is hard.
+        source = _read(os.path.join(STAGE, "gate_enrichment_v2.py"))
+        self.assertIn('"season_attack_coverage"', source)
+        self.assertIn("if n_gs == 0:", source)
+        self.assertIn('check("season_attack_coverage", False,', source)
+        self.assertIn("return False, results, results[-1]", source)
 
 
 if __name__ == "__main__":

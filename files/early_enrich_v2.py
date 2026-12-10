@@ -31,7 +31,20 @@ Cache rule: raw/gismo/match_statistics_{id}.json and
 raw/gismo/timeline_{id}.json are cached forever (played matches never
 change); ids already cached are skipped. Pacing 0.15s on new calls.
 
-Outputs: enrichment_v2.json, coverage_v2.json, raw/sportlist_20261205.json
+Outputs: early_enrichment_v2.json, early_coverage_v2.json,
+early_enrichment_summary.json, raw/sportlist_20261205.json
+
+D-28 gap-fill orchestrator (10 Dec 2026): every enrichment step reports by
+name in early_enrichment_summary.json (status ok/partial/missing/failed,
+counts, duration, note) with a top-level `partial` flag that is true when
+any step is not ok and a `missing_steps` list naming the steps that
+produced nothing. A missing step is recorded as missing, never fatal —
+downstream steps still run. The F-230 condition
+(season_goals_scored_per_match absent slate-wide) is likewise recorded in
+the summary as a partial enrichment_standard step with the family named in
+missing_inputs; the gate (gate_enrichment_v2.py check 8) still blocks
+analysis when season attack is absent slate-wide, so the board stays
+protected while the enrichment chain completes and reports.
 Run: python3 enrich_v2.py
 """
 import json, os, re, time, unicodedata
@@ -55,6 +68,63 @@ stats_calls = {"fetched": 0, "cache_hit": 0, "failed": 0, "exception_doc": 0}
 timeline_calls = {"fetched": 0, "cache_hit": 0, "failed": 0, "exception_doc": 0}
 failures = []
 failure_notes = []
+
+
+# ---------------------------------------------------------------- D-28 gap-fill orchestrator helpers
+# Every enrichment step reports by name in early_enrichment_summary.json.
+# Statuses: ok (nothing failed), partial (some failed), missing (nothing
+# fetched at all), failed (the step aborted). The summary's top-level
+# `partial` is true when any step is not ok; `missing_steps` names the
+# steps with status missing or failed. A missing step is never fatal —
+# the chain records it and keeps going. (Same helpers as enrich_v2.py;
+# this script has no lastx/livescore steps, so its STEP_ORDER has five.)
+STEP_ORDER = ["match_statistics", "match_timeline",
+              "sportlist_validation", "enrichment_standard", "coverage"]
+_step_records = {}
+_step_started_at = {}
+
+
+def _step_begin(name):
+    _step_started_at[name] = time.time()
+
+
+def _step_end(name, status, detail=None, note_text=None):
+    rec = {"name": name, "status": status,
+           "duration_ms": int(round(
+               (time.time() - _step_started_at.get(name, time.time())) * 1000))}
+    if detail:
+        rec["detail"] = detail
+    if note_text:
+        rec["note"] = note_text
+    _step_records[name] = rec
+    return rec
+
+
+def _fetch_step_status(counters, needed):
+    """Status for a fetch step from its counters (D-28).
+
+    nothing to fetch -> ok (with a note); nothing failed -> ok;
+    some failed -> partial; everything failed -> missing.
+    """
+    if needed == 0:
+        return "ok"
+    failed = counters.get("failed", 0)
+    if failed == 0:
+        return "ok"
+    if failed < needed:
+        return "partial"
+    return "missing"
+
+
+def build_enrichment_summary(run_date, generated_at, steps):
+    """Pure summary builder (D-28): steps is a list of step records in
+    STEP_ORDER. `partial` is true when any step is not ok; `missing_steps`
+    names the steps that produced nothing (missing or failed)."""
+    missing = [s["name"] for s in steps if s["status"] in ("missing", "failed")]
+    return {"run": run_date, "generated_at_utc": generated_at,
+            "partial": any(s["status"] != "ok" for s in steps),
+            "missing_steps": missing, "steps": steps}
+
 
 def note(msg):
     failure_notes.append(msg)
@@ -275,6 +345,7 @@ def gismo_cached(kind, mid, counters):
     counters["fetched"] += 1
     return doc if isinstance(doc, dict) else None
 
+_step_begin("match_statistics")  # D-28: step reported by name in early_enrichment_summary.json
 print("Fetching match_statistics ...", flush=True)
 stats_by_id = {}
 for i, mid in enumerate(sorted(need_stats)):
@@ -288,7 +359,11 @@ for i, mid in enumerate(sorted(need_stats)):
               f"cache={stats_calls['cache_hit']} failed={stats_calls['failed']}", flush=True)
 print(f"  match_statistics done: fetched={stats_calls['fetched']} cache_hit={stats_calls['cache_hit']} "
       f"failed={stats_calls['failed']} exception_docs={stats_calls['exception_doc']}", flush=True)
+_step_end("match_statistics", _fetch_step_status(stats_calls, len(need_stats)),
+          detail=dict(stats_calls, needed=len(need_stats)),
+          note_text="nothing to fetch" if len(need_stats) == 0 else None)
 
+_step_begin("match_timeline")  # D-28
 print("Fetching timelines ...", flush=True)
 timeline_by_id = {}
 for i, mid in enumerate(sorted(need_timeline)):
@@ -302,6 +377,9 @@ for i, mid in enumerate(sorted(need_timeline)):
               f"cache={timeline_calls['cache_hit']} failed={timeline_calls['failed']}", flush=True)
 print(f"  timelines done: fetched={timeline_calls['fetched']} cache_hit={timeline_calls['cache_hit']} "
       f"failed={timeline_calls['failed']} exception_docs={timeline_calls['exception_doc']}", flush=True)
+_step_end("match_timeline", _fetch_step_status(timeline_calls, len(need_timeline)),
+          detail=dict(timeline_calls, needed=len(need_timeline)),
+          note_text="nothing to fetch" if len(need_timeline) == 0 else None)
 
 # ---------------------------------------------------------------- parse match_statistics
 STAT_NAMES = {
@@ -875,6 +953,7 @@ def over_pct(ou, line, half="ft"):
         return None
 
 # ---------------------------------------------------------------- (c) sportList validation
+_step_begin("sportlist_validation")  # D-28
 print("Fetching sportList ...", flush=True)
 sportlist = fetch_json("https://www.sportybet.com/api/ng/factsCenter/sportList?productId=3", timeout=25)
 sportlist_result = {"retrieved_at": RUN_TS, "source": "bookie:sportList",
@@ -920,6 +999,14 @@ else:
     sportlist_result["status"] = "Failed - no usable sportList response"
     note("sportList: no usable response")
     print("  sportList FAILED", flush=True)
+_step_end("sportlist_validation",
+          "ok" if sportlist_result["status"] == "Verified" else "missing",
+          detail={"status": sportlist_result["status"],
+                  "football_event_size": sportlist_result["football_event_size"],
+                  "sweep_leagues_not_in_sportlist":
+                      len(sportlist_result["sweep_leagues_not_in_sportlist"])},
+          note_text=None if sportlist_result["status"] == "Verified"
+          else "no usable sportList response")
 
 # ---------------------------------------------------------------- (e) per-fixture enrichment assembly
 def val(value, source, status, retrieved_at=RUN_TS, note_text=None):
@@ -929,6 +1016,7 @@ def val(value, source, status, retrieved_at=RUN_TS, note_text=None):
     return d
 
 NPA = "Not publicly available"
+_step_begin("enrichment_standard")  # D-28
 print("Assembling enrichment_v2.json ...", flush=True)
 enrichment = {}
 for ev in events:
@@ -1280,8 +1368,12 @@ for ev in events:
 
 atomic_write(os.path.join(WORK, "early_enrichment_v2.json"), enrichment)
 print(f"  enrichment_v2.json written: {len(enrichment)} fixtures", flush=True)
+_step_end("enrichment_standard", "ok", detail={"fixtures": len(enrichment)})
+# D-28: the status is amended to partial in the summary section below if
+# the F-230 condition holds (season attack absent slate-wide).
 
 # ---------------------------------------------------------------- coverage_v2
+_step_begin("coverage")  # D-28
 print("Computing coverage_v2.json ...", flush=True)
 N = len(events)
 NT = len(target)
@@ -1479,15 +1571,37 @@ coverage = {
     "failures": failure_notes[:300],
 }
 atomic_write(os.path.join(WORK, "early_coverage_v2.json"), coverage)
-# F-230: fail the run when the season attack input is absent
-# slate-wide — with no goals_scored_per_match anywhere, every season
-# lambda is None and the split falls back to halves-only data. The
-# coverage file above already records the 0, so the failure is never
-# silent. Per-fixture gaps stay NPA; only a slate-wide absence fails.
-if cov_families["season_goals_scored_per_match"]["count_any_team"] == 0:
-    raise SystemExit(
-        "early_enrich_v2: F-230 — goals_scored_per_match absent slate-wide "
-        "(0/%d fixtures); season attack input missing, run failed" % N)
+_step_end("coverage", "ok", detail={"families": len(cov_families)})
+
+# ---------------------------------------------------------------- D-28 gap-fill orchestrator summary
+# F-230: when the season attack input is absent slate-wide, every season
+# lambda is None and the split falls back to halves-only data. It used to
+# fail the run (SystemExit); D-28 records it instead — the
+# enrichment_standard step is marked partial with the missing family
+# named, the summary carries partial=true, and the chain completes with
+# exit 0. The gate (gate_enrichment_v2.py check 8) still blocks analysis
+# when season attack is absent slate-wide, so the board stays protected
+# while the enrichment chain completes and reports. Per-fixture gaps stay
+# NPA; only a slate-wide absence is recorded here.
+_season_attack_missing = (
+    cov_families["season_goals_scored_per_match"]["count_any_team"] == 0)
+if _season_attack_missing:
+    _step_records["enrichment_standard"]["status"] = "partial"
+    _step_records["enrichment_standard"]["missing_inputs"] = [
+        "season_goals_scored_per_match"]
+    _step_records["enrichment_standard"]["note"] = (
+        "F-230: season_goals_scored_per_match absent slate-wide "
+        "(0/%d fixtures); season attack input missing — recorded here, "
+        "not fatal; the gate still blocks analysis (check 8)" % N)
+    print("early_enrich_v2: F-230 WARNING — goals_scored_per_match absent "
+          "slate-wide (0/%d fixtures); season attack input missing, "
+          "recorded as partial in early_enrichment_summary.json" % N, flush=True)
+_summary = build_enrichment_summary(
+    os.path.basename(WORK), RUN_TS,
+    [_step_records[name] for name in STEP_ORDER if name in _step_records])
+atomic_write(os.path.join(WORK, "early_enrichment_summary.json"), _summary)
+print("early_enrichment_summary.json written: partial=%s missing_steps=%s"
+      % (_summary["partial"], _summary["missing_steps"]), flush=True)
 print(json.dumps({"match_statistics_calls": stats_calls, "timeline_calls": timeline_calls,
                   "target": NT, "parsed_stats": len(parsed_stats),
                   "parsed_timelines": len(parsed_timeline)}, indent=1), flush=True)

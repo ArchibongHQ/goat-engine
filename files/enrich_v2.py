@@ -59,13 +59,27 @@ any 429/503 throttling. Throttle abort (fix 2026-12-06, review FINDING 1):
 >5% failed in the CURRENT attempt with any 429/503 seen in that attempt
 -> stop, halve workers, back off 30 s, retry the remainder PLUS the ids
 that failed in the attempt (re-queued, not left as None); a second
-trigger aborts the run (SystemExit 3) instead of marking thousands of
-ids failed. Counters reconcile so each id contributes exactly one final
+trigger records the step as failed in enrichment_summary.json and returns
+the partial results instead of aborting the run (D-28, 10 Dec 2026: the
+chain never blocks on a missing step — the gap is flagged, not fatal).
+Counters reconcile so each id contributes exactly one final
 outcome (fetched + cache_hit + failed == needed).
 WORK may be overridden with the GOAT_RUN_DIR env var (staging replays);
 default is the 6 Dec run folder.
 
-Outputs: enrichment_v2.json, coverage_v2.json, raw/sportlist_20261202.json
+D-28 gap-fill orchestrator (10 Dec 2026): every enrichment step reports by
+name in enrichment_summary.json (status ok/partial/missing/failed, counts,
+duration, note) with a top-level `partial` flag that is true when any step
+is not ok and a `missing_steps` list naming the steps that produced nothing.
+A missing step is recorded as missing, never fatal — downstream steps still
+run. The F-230 condition (season_goals_scored_per_match absent slate-wide)
+is likewise recorded in the summary as a partial enrichment_standard step
+with the family named in missing_inputs; the gate (gate_enrichment_v2.py
+check 8) still blocks analysis when season attack is absent slate-wide, so
+the board stays protected while the enrichment chain completes and reports.
+
+Outputs: enrichment_v2.json, coverage_v2.json, enrichment_summary.json,
+raw/sportlist_20261202.json
 Run: python3 enrich_v2.py
 """
 import json, os, re, time, unicodedata, threading
@@ -148,6 +162,65 @@ failure_notes = []
 _note_lock = threading.Lock()
 
 
+# ---------------------------------------------------------------- D-28 gap-fill orchestrator helpers
+# Every enrichment step reports by name in enrichment_summary.json.
+# Statuses: ok (nothing failed), partial (some failed), missing (nothing
+# fetched at all), failed (the step aborted on throttling). The summary's
+# top-level `partial` is true when any step is not ok; `missing_steps`
+# names the steps with status missing or failed. A missing step is never
+# fatal — the chain records it and keeps going.
+STEP_ORDER = ["match_statistics", "match_timeline", "lastxextended",
+              "livescore", "sportlist_validation", "enrichment_standard",
+              "coverage"]
+_step_records = {}
+_step_started_at = {}
+
+
+def _step_begin(name):
+    _step_started_at[name] = time.time()
+
+
+def _step_end(name, status, detail=None, note_text=None):
+    rec = {"name": name, "status": status,
+           "duration_ms": int(round(
+               (time.time() - _step_started_at.get(name, time.time())) * 1000))}
+    if detail:
+        rec["detail"] = detail
+    if note_text:
+        rec["note"] = note_text
+    _step_records[name] = rec
+    return rec
+
+
+def _fetch_step_status(counters, needed):
+    """Status for a fetch step from its counters (D-28).
+
+    throttle_aborted -> failed; nothing to fetch -> ok (with a note);
+    nothing failed -> ok; some failed -> partial; everything failed ->
+    missing.
+    """
+    if counters.get("throttle_aborted"):
+        return "failed"
+    if needed == 0:
+        return "ok"
+    failed = counters.get("failed", 0)
+    if failed == 0:
+        return "ok"
+    if failed < needed:
+        return "partial"
+    return "missing"
+
+
+def build_enrichment_summary(run_date, generated_at, steps):
+    """Pure summary builder (D-28): steps is a list of step records in
+    STEP_ORDER. `partial` is true when any step is not ok; `missing_steps`
+    names the steps that produced nothing (missing or failed)."""
+    missing = [s["name"] for s in steps if s["status"] in ("missing", "failed")]
+    return {"run": run_date, "generated_at_utc": generated_at,
+            "partial": any(s["status"] != "ok" for s in steps),
+            "missing_steps": missing, "steps": steps}
+
+
 def note(msg):
     with _note_lock:
         failure_notes.append(msg)
@@ -170,9 +243,12 @@ def _parallel_collect(label, items, one, counters, throttle_key, total):
     (a first trigger above 10% could never recover by dilution). On a
     trigger: stop, halve workers, back off 30 s, and retry the
     un-attempted ids PLUS the ids that failed in this attempt (failed ids
-    are re-queued, not left as None in `out`); a second trigger aborts
-    the run (SystemExit 3) rather than letting a throttle storm mark
-    thousands of ids failed. A short attempt (<100 items) is judged at
+    are re-queued, not left as None in `out`); a second trigger records
+    the step as failed (counters["throttle_aborted"] = True, ids never
+    attempted counted as failed so the invariant still holds) and returns
+    the partial `out` instead of aborting the run (D-28, 10 Dec 2026: the
+    chain never blocks on a missing step — the caller marks the step
+    failed in enrichment_summary.json and downstream steps still run). A short attempt (<100 items) is judged at
     its end, since it never reaches the every-100 check. Counter
     reconciliation: an id that failed in an earlier attempt was already
     counted once as failed; if it fails again it is not counted twice,
@@ -247,11 +323,21 @@ def _parallel_collect(label, items, one, counters, throttle_key, total):
         remaining = unattempted + failed_to_retry
         attempt_throttle = _throttle_count(throttle_key) - attempt_throttle_start
         if attempt >= 2 or not remaining:
+            # D-28 (10 Dec 2026): a second throttle trigger no longer
+            # aborts the run (was SystemExit 3). The step is recorded as
+            # failed (throttle_aborted), the never-attempted ids are
+            # counted as failed so fetched + cache_hit + failed == needed
+            # still holds, and the partial `out` is returned so the chain
+            # keeps going — the caller flags the step in
+            # enrichment_summary.json instead of blocking on it.
+            counters["throttle_aborted"] = True
+            counters["failed"] += len(unattempted)
             print(f"  THROTTLE-ABORT {label}: attempt {attempt}: "
                   f"{attempt_failed}/{attempt_collected} failed with "
-                  f"{attempt_throttle} throttle responses; refusing to poison "
-                  f"{len(remaining)} remaining ids", flush=True)
-            raise SystemExit(3)
+                  f"{attempt_throttle} throttle responses; recording step "
+                  f"as failed and continuing with partial results "
+                  f"({len(out)} of {total} ids)", flush=True)
+            return out
         workers = max(1, workers // 2)
         print(f"  THROTTLE {label}: attempt {attempt}: {attempt_failed}/"
               f"{attempt_collected} failed with {attempt_throttle} throttle "
@@ -1021,6 +1107,7 @@ def gismo_cached(kind, mid, counters):
     counters["fetched"] += 1
     return doc if isinstance(doc, dict) else None
 
+_step_begin("match_statistics")  # D-28: step reported by name in enrichment_summary.json
 print("Fetching match_statistics ...", flush=True)
 _valid_stats = []
 for mid in sorted(need_stats):
@@ -1040,7 +1127,11 @@ stats_by_id = _parallel_collect("stats", _valid_stats, _one_stats, stats_calls,
                                 "gismo_429_503", len(need_stats))
 print(f"  match_statistics done: fetched={stats_calls['fetched']} cache_hit={stats_calls['cache_hit']} "
       f"failed={stats_calls['failed']} exception_docs={stats_calls['exception_doc']}", flush=True)
+_step_end("match_statistics", _fetch_step_status(stats_calls, len(need_stats)),
+          detail=dict(stats_calls, needed=len(need_stats)),
+          note_text="nothing to fetch" if len(need_stats) == 0 else None)
 
+_step_begin("match_timeline")  # D-28
 print("Fetching timelines ...", flush=True)
 _valid_timeline = []
 for mid in sorted(need_timeline):
@@ -1060,8 +1151,12 @@ timeline_by_id = _parallel_collect("timelines", _valid_timeline, _one_timeline,
                                    timeline_calls, "gismo_429_503", len(need_timeline))
 print(f"  timelines done: fetched={timeline_calls['fetched']} cache_hit={timeline_calls['cache_hit']} "
       f"failed={timeline_calls['failed']} exception_docs={timeline_calls['exception_doc']}", flush=True)
+_step_end("match_timeline", _fetch_step_status(timeline_calls, len(need_timeline)),
+          detail=dict(timeline_calls, needed=len(need_timeline)),
+          note_text="nothing to fetch" if len(need_timeline) == 0 else None)
 
 # ---------------------------------------------------------------- FIX2: lastxextended (league form + corner rates, 1 call/team)
+_step_begin("lastxextended")  # D-28
 print("Fetching stats_team_lastxextended ...", flush=True)
 lastx_by_uid = {}
 _need_uids = set()
@@ -1081,6 +1176,9 @@ lastx_by_uid = _parallel_collect("lastxextended", sorted(_need_uids), _one_lastx
                                 lastx_calls, "gismo_429_503", len(_need_uids))
 print(f"  lastxextended done: fetched={lastx_calls['fetched']} cache_hit={lastx_calls['cache_hit']} "
       f"failed={lastx_calls['failed']} exception_docs={lastx_calls['exception_doc']}", flush=True)
+_step_end("lastxextended", _fetch_step_status(lastx_calls, len(_need_uids)),
+          detail=dict(lastx_calls, needed=len(_need_uids)),
+          note_text="nothing to fetch" if len(_need_uids) == 0 else None)
 
 # ---------------------------------------------------------------- FIX2: livescore SSR HTML (referee/venue/position/form/matchday)
 # FIX2-LIVESCORE-FETCH-BEGIN
@@ -1196,6 +1294,7 @@ def _match_no(ev):
         return None
 
 
+_step_begin("livescore")  # D-28
 print("Fetching livescore match pages ...", flush=True)
 _valid_ls = []
 for ev in events:
@@ -1218,6 +1317,9 @@ livescore_html_by_event = _parallel_collect("livescore", _valid_ls, _one_livesco
                                             len(events))
 print(f"  livescore done: fetched={livescore_calls['fetched']} cache_hit={livescore_calls['cache_hit']} "
       f"failed={livescore_calls['failed']}", flush=True)
+_step_end("livescore", _fetch_step_status(livescore_calls, len(events)),
+          detail=dict(livescore_calls, needed=len(events)),
+          note_text="nothing to fetch" if len(events) == 0 else None)
 
 # ---------------------------------------------------------------- parse match_statistics
 STAT_NAMES = {
@@ -1827,6 +1929,7 @@ def over_pct(ou, line, half="ft", scope="total"):
         return None
 
 # ---------------------------------------------------------------- (c) sportList validation
+_step_begin("sportlist_validation")  # D-28
 print("Fetching sportList ...", flush=True)
 sportlist = fetch_json("https://www.sportybet.com/api/ng/factsCenter/sportList?productId=3", timeout=25)
 sportlist_result = {"retrieved_at": RUN_TS, "source": "bookie:sportList",
@@ -1872,6 +1975,14 @@ else:
     sportlist_result["status"] = "Failed - no usable sportList response"
     note("sportList: no usable response")
     print("  sportList FAILED", flush=True)
+_step_end("sportlist_validation",
+          "ok" if sportlist_result["status"] == "Verified" else "missing",
+          detail={"status": sportlist_result["status"],
+                  "football_event_size": sportlist_result["football_event_size"],
+                  "sweep_leagues_not_in_sportlist":
+                      len(sportlist_result["sweep_leagues_not_in_sportlist"])},
+          note_text=None if sportlist_result["status"] == "Verified"
+          else "no usable sportList response")
 
 # ---------------------------------------------------------------- (e) per-fixture enrichment assembly
 def val(value, source, status, retrieved_at=RUN_TS, note_text=None):
@@ -1881,6 +1992,7 @@ def val(value, source, status, retrieved_at=RUN_TS, note_text=None):
     return d
 
 NPA = "Not publicly available"
+_step_begin("enrichment_standard")  # D-28
 print("Assembling enrichment_v2.json ...", flush=True)
 # --- RSS-NEWS-JOIN-BEGIN (Slice B, RSS adapt, 5 Dec 2026) ---
 # Load the per-team RSS news file (written by rss_news.py at the 22:00 prep
@@ -2573,8 +2685,12 @@ for ev in events:
 
 atomic_write(os.path.join(WORK, "enrichment_v2.json"), enrichment)
 print(f"  enrichment_v2.json written: {len(enrichment)} fixtures", flush=True)
+_step_end("enrichment_standard", "ok", detail={"fixtures": len(enrichment)})
+# D-28: the status is amended to partial in the summary section below if
+# the F-230 condition holds (season attack absent slate-wide).
 
 # ---------------------------------------------------------------- coverage_v2
+_step_begin("coverage")  # D-28
 print("Computing coverage_v2.json ...", flush=True)
 N = len(events)
 NT = len(target)
@@ -2818,16 +2934,37 @@ coverage = {
     "failures": failure_notes[:300],
 }
 atomic_write(os.path.join(WORK, "coverage_v2.json"), coverage)
-# F-230: fail the run when the season attack input is absent
-# slate-wide — with no goals_scored_per_match anywhere, every season
+_step_end("coverage", "ok", detail={"families": len(cov_families)})
+
+# ---------------------------------------------------------------- D-28 gap-fill orchestrator summary
+# F-230: when the season attack input is absent slate-wide, every season
 # lambda is None and the split falls back to halves-only data (n=5 on
-# the 7 Dec board). The coverage file above already records the 0, so
-# the failure is never silent. Per-fixture gaps stay NPA; only a
-# slate-wide absence fails the run.
-if cov_families["season_goals_scored_per_match"]["count_any_team"] == 0:
-    raise SystemExit(
-        "enrich_v2: F-230 — goals_scored_per_match absent slate-wide "
-        "(0/%d fixtures); season attack input missing, run failed" % N)
+# the 7 Dec board). It used to fail the run (SystemExit); D-28 records it
+# instead — the enrichment_standard step is marked partial with the
+# missing family named, the summary carries partial=true, and the chain
+# completes with exit 0. The gate (gate_enrichment_v2.py check 8) still
+# blocks analysis when season attack is absent slate-wide, so the board
+# stays protected while the enrichment chain completes and reports.
+# Per-fixture gaps stay NPA; only a slate-wide absence is recorded here.
+_season_attack_missing = (
+    cov_families["season_goals_scored_per_match"]["count_any_team"] == 0)
+if _season_attack_missing:
+    _step_records["enrichment_standard"]["status"] = "partial"
+    _step_records["enrichment_standard"]["missing_inputs"] = [
+        "season_goals_scored_per_match"]
+    _step_records["enrichment_standard"]["note"] = (
+        "F-230: season_goals_scored_per_match absent slate-wide "
+        "(0/%d fixtures); season attack input missing — recorded here, "
+        "not fatal; the gate still blocks analysis (check 8)" % N)
+    print("enrich_v2: F-230 WARNING — goals_scored_per_match absent "
+          "slate-wide (0/%d fixtures); season attack input missing, "
+          "recorded as partial in enrichment_summary.json" % N, flush=True)
+_summary = build_enrichment_summary(
+    os.path.basename(WORK), RUN_TS,
+    [_step_records[name] for name in STEP_ORDER if name in _step_records])
+atomic_write(os.path.join(WORK, "enrichment_summary.json"), _summary)
+print("enrichment_summary.json written: partial=%s missing_steps=%s"
+      % (_summary["partial"], _summary["missing_steps"]), flush=True)
 print(json.dumps({"match_statistics_calls": stats_calls, "timeline_calls": timeline_calls,
                   "lastxextended_calls": lastx_calls, "livescore_calls": livescore_calls,
                   "throttle": throttle, "parallel_workers": WORKERS,
