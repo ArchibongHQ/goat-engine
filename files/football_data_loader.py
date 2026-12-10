@@ -312,12 +312,16 @@ def build_packet_block(raw_block, derived=None, parsed=None, run_date=None):
 
 
 def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
-                events_path=None):
+                events_path=None, force_download=False):
     """Run refresh.py for ``run_date`` and load its outputs.
 
     ``run_date``: "YYYY-MM-DD". ``run_dir``: the dated run folder
     (holds events.json). ``fd_dir``: the football-data module dir;
-    defaults to <run_dir>/football_data. Returns a dict with keys:
+    defaults to <run_dir>/football_data. ``force_download``: pass
+    --force-download to refresh.py — every division file is
+    re-downloaded, and a failed or older replacement never overwrites
+    the file it would replace (the refresh guarantees it and reports
+    force_failed_downloads in coverage.json). Returns a dict with keys:
     status ("ok" | "not_available"), reason (on failure), blocks
     ({eventId: canonical PACKET block — see ``build_packet_block``}),
     coverage (summary dict), refresh_stdout_tail / refresh_stderr_tail
@@ -335,6 +339,8 @@ def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
             run_date=run_date)
     cmd = [sys.executable, refresh_py, "--date", run_date,
            "--events", events_path, "--out", fd_dir]
+    if force_download:
+        cmd.append("--force-download")
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=timeout)
