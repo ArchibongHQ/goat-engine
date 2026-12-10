@@ -412,6 +412,12 @@ def build_model(eid):
     mdg = margin_dist(lh, la)
     # halves from goal_timing_halves (shrunk to lam/2 split 45/55)
     gth = enr.get("goal_timing_halves", {}) if isinstance(enr, dict) else {}
+    # D-18 (10 Dec 2026): the measured Both Halves Under 1.5 "No" rate
+    # (football-data season rates first, else goal-timing halves last-10
+    # counts, both sides n>=5). None when no source yields a rate for
+    # both teams — then the market is unavailable, never Poisson-priced.
+    bh_measured = gp.measured_both_halves_no_rate(
+        gth, (fd or {}).get("measured_both_halves") if fd and fd.get("covered") else None)
     def half_rates(side, own_lam, opp_lam):
         """Half-level goal rates via goat_pricing.halves_rate_shrunk —
         the single home for halves shrinkage (D25/A-fix, 3 Dec 2026).
@@ -558,6 +564,7 @@ def build_model(eid):
                 form_h=form_h, form_a=form_a, ppg_h=ppg_h, ppg_a=ppg_a, pos_h=pos_h, pos_a=pos_a,
                 h2h=h2h, weather=weather, data=data, thin=thin, fd_covered=bool(fd and fd.get("covered")),
                 fd=fd, halves_n=wh[4], halves_quarantined=halves_quarantined,
+                bh_measured=bh_measured,
                 lam_book=lam_book, league_lam=league_lam,
                 independent_lambda=_ind,
                 ah_margin=(margin_dist(ah_lh, ah_la) if ah_ok else None),
@@ -575,7 +582,8 @@ def build_cands(eid, md):
     mdg_ah = md.get("ah_margin", mdg)
     cands = []
     def add(label, family, market, specifier, outcome, raw, odds_list, idx, ev=False, fair=None,
-            conf_extra=0, in_set=True, not_lose=None, market_name=None, outcome_id=None):
+            conf_extra=0, in_set=True, not_lose=None, market_name=None, outcome_id=None,
+            extra=None):
         if odds_list is None or idx >= len(odds_list) or odds_list[idx] is None: return
         tis, _ = ti(odds_list)
         imp = tis[idx]
@@ -589,7 +597,8 @@ def build_cands(eid, md):
                           outcome=outcome, raw=raw, odds=odds_list[idx], imp=imp, edge=edge,
                           ev=ev, conf_extra=conf_extra, in_set=in_set,
                           not_lose=(not_lose if not_lose is not None else raw),
-                          market_name=market_name or market))
+                          market_name=market_name or market,
+                          **(extra or {})))
     # 1X2
     o = get_markets(eid, "1X2")
     if o and all(k in o for k in ("Home", "Draw", "Away")):
@@ -786,29 +795,22 @@ def build_cands(eid, md):
                               raw=_p, odds=_m[_key], imp=_imp,
                               edge=(_p - _imp) * 100, ev=False, conf_extra=0,
                               in_set=True, not_lose=_p, market_name=_mname))
-    # Both Halves Under 1.5 - No (half-level data only)
+    # Both Halves Under 1.5 - No (D-18, 10 Dec 2026): the ONLY rate is
+    # the measured one — the mean of the two teams' empirical rates of
+    # 2+-goal halves, counted from half-time scores (md["bh_measured"],
+    # football-data first, else goal-timing halves last-10, both sides
+    # n>=5). When it is None the market is UNAVAILABLE on this fixture
+    # (no candidate, reason "Not publicly available") — never priced
+    # from the Poisson total, which is how 22 picks were made on a rate
+    # that was never computed. The Yes side stays Under-direction and
+    # banned by rule 17.
     bh = get_markets(eid, "Both Halves Under X.5")
-    if bh and "No" in bh and "Yes" in bh:
-        if md["fd_covered"] and md["fd"].get("measured_both_halves"):
-            mbh = md["fd"]["measured_both_halves"]
-            # FIX 6 Dec 2026 (run-folder): home_team/away_team can be null
-            # (sr:match:72036344 has home_team null) — same guarded
-            # ht/at pattern as batches 1-3/5, Poisson fallback when either
-            # side is unmeasured. The unguarded subscript crashed batch 4.
-            ht = (mbh.get("home_team") or {}).get("under_1_5_no_pct") if isinstance(mbh, dict) else None
-            at = (mbh.get("away_team") or {}).get("under_1_5_no_pct") if isinstance(mbh, dict) else None
-            if ht is not None and at is not None:
-                p_no = 0.5 * (ht + at)
-            else:
-                p_h1 = 1 - pois(md["l1"], 0) - pois(md["l1"], 1)
-                p_h2 = 1 - pois(md["l2"], 0) - pois(md["l2"], 1)
-                p_no = 1 - (1 - p_h1) * (1 - p_h2)  # P(at least one half has 2+ goals)
-        else:
-            p_h1 = 1 - pois(md["l1"], 0) - pois(md["l1"], 1)
-            p_h2 = 1 - pois(md["l2"], 0) - pois(md["l2"], 1)
-            p_no = 1 - (1 - p_h1) * (1 - p_h2)  # P(at least one half has 2+ goals)
+    if bh and "No" in bh and "Yes" in bh and md.get("bh_measured") is not None:
+        p_no, _nh, _na, _src = md["bh_measured"]
         add("Both Halves Under 1.5 - No", "both_halves", "Both Halves Under X.5", "total=1.5", "No",
-            p_no, [bh["No"], bh["Yes"]], 0)
+            p_no, [bh["No"], bh["Yes"]], 0,
+            extra={"bh_rate": round(p_no, 4), "bh_n_home": _nh, "bh_n_away": _na,
+                   "bh_source": _src})
     # Win Either Half
     for side, mname, hf, ha, hf2, ha2 in (
             ("Home", "Home To Win Either Half", md["h1f"], md["a1f"], md["h2f"], md["a2f"]),
@@ -1255,8 +1257,20 @@ def build_families(eid, md, cands, pick):
     # 2 Dec fixtures). The sentence now appears only when totals is NOT
     # selected, like every other family's ban note in this driver.
     s = summ("both_halves")
+    # D-18 (10 Dec 2026): the family record states the measured rate
+    # with its sample sizes, or that the market is unavailable.
+    _bh = md.get("bh_measured")
+    _bh_offered = bool(get_markets(eid, "Both Halves Under X.5"))
+    if not _bh_offered:
+        _bh_txt = "Not offered. "
+    elif _bh is not None:
+        _bh_txt = (f"Measured Both Halves Under 1.5 - No rate {_bh[0]*100:.1f}% "
+                   f"(home n={_bh[1]}, away n={_bh[2]}, {_bh[3]}). ")
+    else:
+        _bh_txt = ("Both Halves Under 1.5 unavailable — no half-time rate "
+                   "(Not publicly available). ")
     fams["both_halves"] = dict(selected=(pick and pick["family"] == "both_halves"),
-        reason=(f"Half-level data only (1H lam {md['l1']:.2f}, 2H lam {md['l2']:.2f}" + (", football-data measured rates" if md["fd_covered"] else "") + "). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "both_halves" else " Not selected; Both Halves Under 1.5 Yes is Under-direction, banned by rule 17.")))
+        reason=(_bh_txt + ((s + " ") if s else "") + ("SELECTED." if pick and pick["family"] == "both_halves" else "Not selected; Both Halves Under 1.5 Yes is Under-direction, banned by rule 17.")))
     s = summ("halves")
     fams["halves"] = dict(selected=(pick and pick["family"] == "halves"),
         reason=(f"Half lambdas 1H {md['l1']:.2f} / 2H {md['l2']:.2f} (halves n={md['halves_n']}" + (", quarantined — n<3 both sides, rates are the 45/55 season split, no halves signal" if md.get("halves_quarantined") else "") + "). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "halves" else " Not selected.")))
@@ -1734,6 +1748,13 @@ for eid in IDS:
         side = "Home" if "Home" in pick["label"] else "Away"
         v["p_win_h1"] = pick["p_win_h1"]; v["p_win_h2"] = pick["p_win_h2"]
         v["p_win_match"] = pick["p_win_match"]
+    if pick["family"] == "both_halves" and pick.get("bh_rate") is not None:
+        # D-18: the measured rate rides on the verdict so the board can
+        # print it with its sample size (build_report.py).
+        v["both_halves_rate"] = pick["bh_rate"]
+        v["both_halves_n_home"] = pick["bh_n_home"]
+        v["both_halves_n_away"] = pick["bh_n_away"]
+        v["both_halves_source"] = pick["bh_source"]
     if pick["family"] == "asian_handicap" and pick.get("p_push") is not None:
         # D2/AH audit: the verifier recomputes the AH EV edge from
         # raw + odds + p_push, so the push probability rides on the

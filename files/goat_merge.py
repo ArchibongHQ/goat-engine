@@ -1889,6 +1889,15 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
         v["p_win_h1"] = ref["p_win_h1"]
         v["p_win_h2"] = ref["p_win_h2"]
         v["p_win_match"] = ref["p_win_match"]
+    if new_family == "both_halves" and ref.get("bh_rate") is not None:
+        # D-18: the measured rate rides on the verdict so the board can
+        # print it with its sample size (build_report.py). The rate comes
+        # from the batch candidate (ref), the same source as the WEH
+        # triple above — the story leg's own rate is the same number.
+        v["both_halves_rate"] = ref["bh_rate"]
+        v["both_halves_n_home"] = ref["bh_n_home"]
+        v["both_halves_n_away"] = ref["bh_n_away"]
+        v["both_halves_source"] = ref["bh_source"]
     if new_family == "asian_handicap":
         push = ref.get("p_push", ref.get("ev_p_push"))
         if push is not None:

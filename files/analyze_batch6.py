@@ -941,13 +941,26 @@ for eid in ORDER:
             p_both = sum(pois(lh, k)*pois(la, k) for k in range(1, 13))
             p_yes = pd + p_btts - p_both
             add('draw_or_btts', m, 'Yes', p_yes, (p_yes - margin_removed(m['outcomes'])[0]['Yes'])*100, inset=True)
-    # Both Halves
+    # Both Halves (D-18, 10 Dec 2026): the ONLY rate is the measured one
+    # — the mean of the two teams' empirical rates of 2+-goal halves,
+    # counted from half-time scores (goal-timing halves last-10 counts,
+    # both sides n>=5; batch 6 holds no football-data block). When no
+    # rate exists the market is UNAVAILABLE — no candidate, "Not publicly
+    # available" — never priced from the Poisson total, which is how 22
+    # picks were made on a rate that was never computed. The Yes side
+    # stays Under-direction (banned by rule 17); it is priced from the
+    # measured complement (1 - p_no), never selected.
+    _bh6 = gp.measured_both_halves_no_rate(
+        (ENR.get(eid) or {}).get("goal_timing_halves", {}))
     for m in find_markets(p, 'Both Halves Under X.5'):
         line = float(m['desc'].rsplit(' ', 1)[-1])
-        p_u15_no = 1 - (sum(pois(l1, k) for k in range(0, 2)) * sum(pois(l2, k) for k in range(0, 2)))
+        if _bh6 is None:
+            continue
+        p_u15_no, _nh, _na, _src = _bh6
         p_u15_yes = 1 - p_u15_no
         if _is_live(m['outcomes'].get('No')):
-            add('both_halves', m, 'No', p_u15_no, (p_u15_no - margin_removed(m['outcomes'])[0]['No'])*100, inset=True)
+            add('both_halves', m, 'No', p_u15_no, (p_u15_no - margin_removed(m['outcomes'])[0]['No'])*100, inset=True,
+                extra={'bh_rate': round(p_u15_no, 4), 'bh_n_home': _nh, 'bh_n_away': _na, 'bh_source': _src})
         if _is_live(m['outcomes'].get('Yes')):
             add('both_halves', m, 'Yes', p_u15_yes, (p_u15_yes - margin_removed(m['outcomes'])[0]['Yes'])*100, under=True, inset=False)
     for m in find_markets(p, 'Both Halves Over X.5'):
@@ -1601,6 +1614,19 @@ for eid in ORDER:
     if 'p_win_h1' in pick:
         v['p_win_h1'] = pick['p_win_h1']; v['p_win_h2'] = pick['p_win_h2']
         v['p_win_match'] = pick['p_win_match']
+    if pick['family'] == 'both_halves' and pick.get('bh_rate') is not None:
+        # D-18: the measured rate rides on the verdict so the board can
+        # print it with its sample size (build_report.py).
+        v['both_halves_rate'] = pick['bh_rate']
+        v['both_halves_n_home'] = pick['bh_n_home']
+        v['both_halves_n_away'] = pick['bh_n_away']
+        v['both_halves_source'] = pick['bh_source']
+    # D-18: when the market is offered but no half-time rate exists,
+    # the family record says so plainly.
+    if _bh6 is None and find_markets(p, 'Both Halves Under X.5'):
+        v['evaluated_families']['both_halves']['reason'] = (
+            'Both Halves Under 1.5 unavailable — no half-time rate '
+            '(Not publicly available). Offered but no priceable line in the kept inventory.')
     if pick['family'] == 'asian_handicap' and 'p_push' in pick:
         # D2/AH audit: the verifier recomputes the AH EV edge from raw
         # + odds + p_push, so the push probability rides on the verdict.

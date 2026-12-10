@@ -1423,6 +1423,25 @@ def raw_rows(event, verdict, msport, enrich=None):
         add(f"Over/Under rates — {side}", (s + f" ({n})") if s and n else s,
             "gismo: season over/under", ts_stats, s is not None)
 
+    # Both Halves measured rate (D-18, 10 Dec 2026): the rate behind a
+    # Both Halves pick, counted from half-time scores; "Not publicly
+    # available" when the fixture offers the market but no rate exists.
+    _bh_offered = any(
+        isinstance(m, dict) and "both halves under" in str(
+            m.get("name") or m.get("desc") or "").lower()
+        for m in ((event.get("odds") or {}).get("markets") or []))
+    if _bh_offered:
+        _r = verdict.get("both_halves_rate")
+        if _r is not None:
+            add("Both Halves Under 1.5 — No rate (measured)",
+                f"{_r*100:.1f}% (home {verdict.get('both_halves_n_home')} matches, "
+                f"away {verdict.get('both_halves_n_away')} matches)",
+                verdict.get("both_halves_source") or "half-time scores",
+                ts_stats, True)
+        else:
+            add("Both Halves Under 1.5 — No rate (measured)",
+                None, "half-time scores", ts_stats, False)
+
     # Top scorers / injuries
     add("Top scorers (league)", _fmt_top_scorers(event), "gismo: season top goals", ts_stats,
         _fmt_top_scorers(event) is not None)
@@ -1840,6 +1859,21 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                 f"Implied {v['implied_prob']:.1f}% · Value edge "
                 f"<span class='{edge_cls}'>{fmt_edge(v['value_edge'])}</span> "
                 f"({esc(v.get('edge_basis', 'implied'))})</p>")
+    # D-18 (10 Dec 2026): a Both Halves pick prints its measured rate
+    # with its sample sizes — the rate is the pick's evidence, counted
+    # from half-time scores, never a Poisson total. When the rate is
+    # missing (an old verdict without the fields), say so rather than
+    # printing a guessed rate.
+    if v["verdict"] == "SELECTION" and v.get("market_family") == "both_halves":
+        _r = v.get("both_halves_rate")
+        if _r is not None:
+            body += (f"<p class='bh-rate'>Both Halves Under 1.5 — No: measured rate "
+                     f"<b>{_r*100:.1f}%</b> (home {v.get('both_halves_n_home')} matches, "
+                     f"away {v.get('both_halves_n_away')} matches; {esc(v.get('both_halves_source') or 'half-time scores')}) — "
+                     f"the share of each team's past matches in which at least one half had 2 or more goals. "
+                     f"\"No\" wins when at least one half has 2 or more goals.</p>")
+        else:
+            body += ("<p class='bh-rate'>Both Halves Under 1.5 — No: measured rate Not publicly available.</p>")
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
     body += render_goal_verifier(v)
@@ -2368,7 +2402,7 @@ fixture had kicked off at build time.</p>
 <p><b>Method.</b> Value edge = confidence minus true implied probability (100 ÷ odds), except the
 {ndnb} DNB/handicap verdicts, which use expected value with the draw refund. A fixture gets no bet only
 when confidence sits at least 5 points below implied probability, the market does not exist, or
-there is no usable data. Both Halves rates come from half-level data only. Head-to-head needs a
+there is no usable data. Both Halves Under 1.5 — No wins when at least one half has 2 or more goals; its rate is measured from counted half-time scores (the share of each team's past matches in which at least one half had 2 or more goals), printed with its sample size, and when no half-time rate exists the market is not offered (Not publicly available). Head-to-head needs a
 minimum 5 meetings; small samples are shrunk toward the league mean. Simulated (SRL) fixtures are
 excluded from the sweep.</p>
 </footer>

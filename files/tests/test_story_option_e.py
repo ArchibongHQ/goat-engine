@@ -287,8 +287,9 @@ class TestHalvesOddsFromTrueTotal(unittest.TestCase):
         # market ("2nd Half - Total" @1.30), never from a team-total
         # market (whose Over 0.5 prices, 1.69/1.87, differ sharply).
         # The Option E guard (_is_half_total_market) is what enforces
-        # that; the BHU-No leg still builds from the Under market (see
-        # test_both_halves_no_only_from_under_market).
+        # that. (D-18: the BHU-No leg builds from the Under market
+        # only when a measured half-time rate exists; without one it
+        # is not built — see test_both_halves_no_needs_measured_rate.)
         ev = _event(_team_total_markets())
         verdict = ss.select_fixture(ev, {}, {}, {})
         h2 = [leg for leg in verdict["legs"]
@@ -300,14 +301,47 @@ class TestHalvesOddsFromTrueTotal(unittest.TestCase):
               if leg["market"] == "H1 Over 0.5"]
         self.assertEqual(len(h1), 0)
 
-    def test_both_halves_no_only_from_under_market(self):
+    def test_both_halves_no_needs_measured_rate(self):
+        # D-18 (10 Dec 2026): the BHU-No leg builds ONLY from a
+        # measured rate of 2+-goal halves, counted from half-time
+        # data. This fixture carries no half-time data, so no leg is
+        # built — the No side is recorded evaluated-not-selected with
+        # reason "Not publicly available", never priced from the
+        # Poisson tensor (the old behaviour this test used to pin).
         ev = _event(_team_total_markets())
         verdict = ss.select_fixture(ev, {}, {}, {})
+        bh = [leg for leg in verdict["legs"]
+              if leg["market"] == "Both Halves Under 1.5 - No"]
+        self.assertEqual(bh, [], "no rate must mean no BH leg")
+        ens = [e for e in verdict.get("evaluated_not_selected") or []
+               if e.get("market") == "Both Halves Under 1.5 - No"]
+        self.assertEqual(len(ens), 1)
+        self.assertFalse(ens[0]["eligible"])
+        self.assertIn("Not publicly available", ens[0]["reason"])
+        self.assertIsNone(ens[0]["p_stats"])
+
+    def test_both_halves_no_builds_from_under_market_with_measured_rate(self):
+        # Same fixture, now with counted half-time data: home 6 of 9
+        # halves and away 5 of 5 halves had 2+ goals, so the measured
+        # No rate is (6/9 + 5/5) / 2 = 83.33%. The leg builds from the
+        # Under market at the book price, priced at the measured rate.
+        ev = _event(_team_total_markets())
+        enr = {"goal_timing_halves": {
+            "home": {"matches": 9, "two_plus_goal_half_matches": 6,
+                     "avg_1h_goals_for": 0.8, "avg_2h_goals_for": 0.7,
+                     "avg_1h_goals_against": 0.4,
+                     "avg_2h_goals_against": 1.2, "status": "Verified"},
+            "away": {"matches": 5, "two_plus_goal_half_matches": 5,
+                     "avg_1h_goals_for": 0.9, "avg_2h_goals_for": 0.6,
+                     "avg_1h_goals_against": 0.5,
+                     "avg_2h_goals_against": 0.9, "status": "Verified"}}}
+        verdict = ss.select_fixture(ev, {}, {}, enr)
         bh = [leg for leg in verdict["legs"]
               if leg["market"] == "Both Halves Under 1.5 - No"]
         self.assertEqual(len(bh), 1)
         self.assertEqual(bh[0]["odds"], 1.50)
         self.assertEqual(bh[0]["source_market"], "Both Halves Under X.5")
+        self.assertAlmostEqual(bh[0]["bh_rate"], 0.8333, places=4)
 
     def test_dnb_uses_full_match_market_only(self):
         ev = _event([

@@ -24,6 +24,27 @@ if isinstance(EVENTS, dict):
     EVENTS = EVENTS.get("events") or EVENTS.get("fixtures") or []
 EV_BY_ID = {e["eventId"]: e for e in EVENTS}
 
+# D-18 (10 Dec 2026): the early pass prices Both Halves only from the
+# measured half-time rate, so it loads the early enrichment (goal-timing
+# halves last-10 counts) and early football-data blocks. A missing file
+# means no rate is available — the market is unavailable, never guessed.
+_EARLY_ENR_PATH = os.path.join(BASE, "early_enrichment_v2.json")
+EARLY_ENR = json.load(open(_EARLY_ENR_PATH)) if os.path.exists(_EARLY_ENR_PATH) else {}
+_EARLY_FD_PATH = os.path.join(BASE, "early_football_data.json")
+_EARLY_FD_DOC = json.load(open(_EARLY_FD_PATH)) if os.path.exists(_EARLY_FD_PATH) else {}
+EARLY_FD = _EARLY_FD_DOC.get("blocks", {}) if isinstance(_EARLY_FD_DOC, dict) else {}
+
+
+def bh_measured_rate(eid):
+    """D-18 measured Both Halves Under 1.5 "No" rate for one fixture:
+    (rate, n_home, n_away, source), or None when no half-time source
+    yields a rate for both teams."""
+    enr = EARLY_ENR.get(eid, {}) if isinstance(EARLY_ENR, dict) else {}
+    gth = enr.get("goal_timing_halves", {}) if isinstance(enr, dict) else {}
+    fd = EARLY_FD.get(eid, {}) if isinstance(EARLY_FD, dict) else {}
+    return gp.measured_both_halves_no_rate(
+        gth, (fd or {}).get("measured_both_halves") if fd and fd.get("covered") else None)
+
 def pois(lam, k):
     return math.exp(-lam) * lam ** k / math.factorial(k)
 
@@ -441,11 +462,22 @@ for eid, md in MODEL.items():
         cands.append(cand(eid, "1H Over 1.5", r["p1h_o15"], [h1["Over 1.5"], h1["Under 1.5"]], 0, news=70))
     if h2 and "Over 1.5" in h2:
         cands.append(cand(eid, "2H Over 1.5", r["p2h_o15"], [h2["Over 1.5"], h2["Under 1.5"]], 0, news=70))
-    # Both Halves Under 1.5 - No (direct half-level rate); live name "Both Halves Under X.5"
+    # Both Halves Under 1.5 - No (D-18, 10 Dec 2026): the ONLY rate is the
+    # measured one — the mean of the two teams' empirical rates of 2+-goal
+    # halves, counted from half-time scores (bh_measured_rate: football-data
+    # first, else goal-timing halves last-10, both sides n>=5). When it is
+    # None the market is UNAVAILABLE on this fixture — no candidate, "Not
+    # publicly available" — never priced from the Poisson total. The old
+    # md["bhu_no_direct"] was Poisson from half lambdas despite the name
+    # "direct"; it no longer prices this market.
     bh = get_markets(eid, "Both Halves Under X.5")
-    if bh and md["bhu_no_direct"] is not None:
-        cands.append(cand(eid, "Both Halves Under 1.5 - No", md["bhu_no_direct"],
-                          [bh["No"], bh["Yes"]], 0, news=70))
+    _bh = bh_measured_rate(eid)
+    if bh and "No" in bh and "Yes" in bh and _bh is not None:
+        _c = cand(eid, "Both Halves Under 1.5 - No", _bh[0],
+                  [bh["No"], bh["Yes"]], 0, news=70)
+        _c.update({"bh_rate": round(_bh[0], 4), "bh_n_home": _bh[1],
+                   "bh_n_away": _bh[2], "bh_source": _bh[3]})
+        cands.append(_c)
     # Win Either Half (in-set only if the rule-13b cross-check passes)
     for side, raw, mname in (("Home", r["weh_h"], "Home To Win Either Half"),
                              ("Away", r["weh_a"], "Away To Win Either Half")):
@@ -1089,15 +1121,18 @@ def build_families(eid):
         bh_done = False
     if not bh_done:
         bh_yes = r["p1h_o15"] * r["p2h_o15"]
-        bhu_no = md["bhu_no_direct"] if md["bhu_no_direct"] is not None else 1 - (1 - r["p1h_o15"]) * (1 - r["p2h_o15"])
+        _bh = bh_measured_rate(eid)
+        bhu_no = _bh[0] if _bh is not None else None
         t2, _ = ti([bhu["No"], bhu["Yes"]])
     # NE13: the ban sentence is dropped when both_halves IS the pick's
     # family (a selected family carrying "banned by rule 17" has no
     # eligible score under the merge's fix-9 check).
     if not bh_done:
         F["both_halves"] = fam("both_halves", False,
-            f"Under 1.5 - No @{bhu['No']} direct half-level rate {pct(bhu_no)}% imp {pct(t2[0])}% (rule 4: Both Halves from half-level data, not the Poisson total). "
-            f"Over 1.5 - Yes @{bho['Yes']} P {pct(bh_yes)}% - Over-direction on halves is not in the rule-19 set. "
+            (f"Under 1.5 - No @{bhu['No']} measured rate {pct(bhu_no)}% (home n={_bh[1]}, away n={_bh[2]}, {_bh[3]}) imp {pct(t2[0])}% (rule 4: Both Halves from counted half-time scores, not the Poisson total). "
+             if _bh is not None else
+             "Under 1.5 - No unavailable — no half-time rate (Not publicly available). ")
+            + f"Over 1.5 - Yes @{bho['Yes']} P {pct(bh_yes)}% - Over-direction on halves is not in the rule-19 set. "
             + ("Selected: Both Halves Under 1.5 - No." if _pick_family == "both_halves"
                else "Under 1.5 - Yes is Under-direction, banned by rule 17. Not selected."))
     # halves
@@ -1389,6 +1424,13 @@ for eid in ORDER:
         v["p_win_h1"] = round(results[eid]["p_win_h1"], 3)
         v["p_win_h2"] = round(results[eid]["p_win_h2"], 3)
         v["p_win_match"] = p_win_for_pick(b, book, md)
+    if b.get("bh_rate") is not None:
+        # D-18: the measured rate rides on the verdict so the board can
+        # print it with its sample size (build_report.py).
+        v["both_halves_rate"] = b["bh_rate"]
+        v["both_halves_n_home"] = b["bh_n_home"]
+        v["both_halves_n_away"] = b["bh_n_away"]
+        v["both_halves_source"] = b["bh_source"]
     verdicts.append(v)
 
 out = {"batch": "early", "verdicts": verdicts}

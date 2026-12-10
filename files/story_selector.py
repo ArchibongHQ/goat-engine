@@ -111,6 +111,7 @@ from datetime import datetime, timezone
 
 from goat_scoring import edge_component
 import xg_provenance
+import goat_pricing as gp  # D-18: measured Both Halves rate (never the Poisson tensor)
 
 # --- Phase 1 Slice C (D4/D17/D18/D19, 3 Dec 2026) -------------------------
 # New modules land alongside this file; the import is guarded so the
@@ -1127,6 +1128,11 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     fd_away = fd_row.get("away") or fd_row.get("away_block") or {}
     feats["fd_home"] = fd_home
     feats["fd_away"] = fd_away
+    # D-18 (10 Dec 2026): the football-data measured Both Halves block
+    # (season half-time scores) — the story's first-choice rate source.
+    feats["fd_measured_both_halves"] = (
+        fd_row.get("measured_both_halves")
+        if isinstance(fd_row, dict) and feats["fd_covered"] else None)
     # League total goals per match behind the fd block (pi-ratings
     # split anchor); None when the block is uncovered.
     feats["fd_league_total"] = _num(
@@ -1166,6 +1172,9 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                 usable = False
         return {"goals_for": gf, "goals_against": ga,
                 "matches": int(n), "usable": usable,
+                # D-18: the counted 2+-goal-half matches behind the
+                # measured Both Halves rate (None when the block has none).
+                "two_plus_goal_half_matches": _num(blk.get("two_plus_goal_half_matches")),
                 "h1_goals_for": _num(blk.get("avg_1h_goals_for")),
                 "h2_goals_for": _num(blk.get("avg_2h_goals_for"))}
     _gth_h = _timing_side("home")
@@ -3499,6 +3508,26 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                                     else half_probs[key],
                                     {"source_market": mk["name"],
                                      "source_market_id": mk.get("id")}))
+    # D-18 (10 Dec 2026): the Both Halves leg prices ONLY from the
+    # measured rate — the mean of the two teams' empirical rates of
+    # 2+-goal halves, counted from half-time scores (goal-timing halves
+    # last-10 counts, both sides n>=5; football-data season rates first
+    # when covered). When no rate exists the leg is NOT built: the No side
+    # is recorded evaluated-not-selected with reason "Not publicly
+    # available", never priced from the Poisson tensor — which is how 22
+    # picks were made on a rate that was never computed. (half_probs'
+    # p_bhu15_no stays on the verdict as a diagnostic only; no leg uses
+    # it.) The Yes side stays Under-direction, banned by rule 17.
+    _bh_gth = {"home": {"two_plus_goal_half_matches": (
+        (feats.get("goal_timing") or {}).get("home", {}).get(
+            "two_plus_goal_half_matches")),
+        "matches": (feats.get("goal_timing") or {}).get("home", {}).get("matches")},
+        "away": {"two_plus_goal_half_matches": (
+            (feats.get("goal_timing") or {}).get("away", {}).get(
+                "two_plus_goal_half_matches")),
+            "matches": (feats.get("goal_timing") or {}).get("away", {}).get("matches")}}
+    _bh = gp.measured_both_halves_no_rate(
+        _bh_gth, feats.get("fd_measured_both_halves"))
     for mk in idx["halves"].get("bh", []):
         # Option E: only the "Both Halves Under X.5" market may express
         # the Both-Halves-No leg (see _is_both_halves_under_market).
@@ -3507,22 +3536,34 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
         for label, o in mk["outcomes"].items():
             ll = label.strip().lower()
             if ll.startswith("no"):
+                if _bh is None:
+                    ens.append({"story": "HALVES",
+                                "market": "Both Halves Under 1.5 - No",
+                                "line": None, "direction": "over",
+                                "eligible": False,
+                                "reason": "Both Halves unavailable — no half-time rate (Not publicly available)",
+                                "p_stats": None})
+                    continue
+                p_bh, _nh, _na, _src = _bh
                 p_fair_bhu, _fm = _pair_fair(
                     mk["outcomes"], label, devig_hook, devig_method,
                     family="bhu15")
                 legs.append(_mk_leg("HALVES", "Both Halves Under 1.5 - No",
-                                    None, o, half_probs["p_bhu15_no"], 0.0,
+                                    None, o, p_bh, 0.0,
                                     p_fair_bhu if p_fair_bhu is not None
-                                    else half_probs["p_bhu15_no"],
+                                    else p_bh,
                                     {"source_market": mk["name"],
-                                     "source_market_id": mk.get("id")}))
+                                     "source_market_id": mk.get("id"),
+                                     "bh_rate": round(p_bh, 4),
+                                     "bh_n_home": _nh, "bh_n_away": _na,
+                                     "bh_source": _src}))
             elif ll.startswith("yes"):
                 ens.append({"story": "HALVES",
                             "market": "Both Halves Under 1.5 - Yes",
                             "line": None, "direction": "under",
                             "eligible": False,
                             "reason": "Under-direction - banned by rule 17",
-                            "p_stats": round(1 - half_probs["p_bhu15_no"], 4)})
+                            "p_stats": round(1 - _bh[0], 4) if _bh is not None else None})
 
     # --- Count stories: CORNERS only (P2 model). Cards / shots / fouls /
     # offsides ladders are RETIRED (§6 step 5 — the
@@ -4421,6 +4462,13 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["legs"] = legs
     verdict["evaluated_not_selected"] = ens
     verdict["pivoted"] = bool(best.get("pivoted"))
+    if best.get("bh_rate") is not None:
+        # D-18: the measured rate rides on the story verdict so the board
+        # and the verifier can cite it with its sample size.
+        verdict["both_halves_rate"] = best["bh_rate"]
+        verdict["both_halves_n_home"] = best["bh_n_home"]
+        verdict["both_halves_n_away"] = best["bh_n_away"]
+        verdict["both_halves_source"] = best["bh_source"]
     if best.get("pivoted"):
         verdict["pivot_record"] = best.get("pivot_record")
     # Routing (C5 / OD2) + Data for the routing decision.
