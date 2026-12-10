@@ -1,0 +1,152 @@
+"""Tests for preflight.py — one test per check / failure mode. All
+fixtures are temp dirs built from copies of the real repo files (never
+the live files dir, never a real run folder). The seeded-fault tests
+are the proof pre-flight catches each failure class before the 03:44
+gate would have to."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.dirname(HERE)
+sys.path.insert(0, FILES)
+
+import preflight as pf  # noqa: E402
+
+
+def _copy_manifest_set(src_dir, dst_dir):
+    manifest = pf.load_json(os.path.join(FILES, "gate_modules_manifest.json"))
+    names = list(manifest["modules"]) + list(manifest["import_closure"])
+    for name in names:
+        shutil.copy2(os.path.join(FILES, name), os.path.join(dst_dir, name))
+
+
+class PreflightCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.repo = os.path.join(self.tmp, "repo")
+        self.live = os.path.join(self.tmp, "live")
+        self.run = os.path.join(self.tmp, "2026-12-10")
+        for d in (self.repo, self.live, self.run):
+            os.makedirs(d)
+        for name in ("run_checklist.json", "slips_config.json",
+                     "run_checklist.py", "gate_modules_manifest.json",
+                     "generate_checklist_template.py"):
+            shutil.copy2(os.path.join(FILES, name), os.path.join(self.repo, name))
+            shutil.copy2(os.path.join(FILES, name), os.path.join(self.live, name))
+        _copy_manifest_set(FILES, self.repo)
+        _copy_manifest_set(FILES, self.live)
+        _copy_manifest_set(FILES, self.run)
+        # A consistent early-pass picture: one early fixture, flagged.
+        with open(os.path.join(self.run, "fixtures.json"), "w") as f:
+            json.dump([{"eventId": "sr:match:77435264", "early_pass_done": True},
+                       {"eventId": "sr:match:1", "early_pass_done": False}], f)
+        with open(os.path.join(self.run, "early_verdicts.json"), "w") as f:
+            json.dump({"verdicts": [{"eventId": "sr:match:77435264"}]}, f)
+
+    def _faults(self, checks):
+        return [n for c in checks if c.status == "FAIL" for n in c.notes]
+
+    def test_clean_tree_passes(self):
+        checks = pf.run_all(self.run, self.live, self.repo)
+        self.assertEqual([c.status for c in checks],
+                         ["PASS"] * len(checks), self._faults(checks))
+
+    def test_stale_template_fails_naming_it(self):
+        """Seeded fault (F-257 shape): live template says 10 slips,
+        config approves 11 — pre-flight fails fast naming it."""
+        path = os.path.join(self.live, "run_checklist.json")
+        tpl = json.load(open(path))
+        sb = next(i for i in tpl["items"] if i["id"] == "slip-build")
+        sb["title"] = sb["title"].replace("11 categories", "10 categories")
+        sb["verify"] = sb["verify"].replace("approved 11 (", "approved 10 (")
+        json.dump(tpl, open(path, "w"))
+        checks = pf.run_all(self.run, self.live, self.repo)
+        faults = self._faults(checks)
+        self.assertTrue(any("slip-build" in f and "10" in f for f in faults),
+                        faults)
+
+    def test_drifted_file_fails_naming_it(self):
+        """Seeded fault (F-262 shape): live goat_merge.py edited after
+        the repo copy — pre-flight names the drifted file."""
+        with open(os.path.join(self.live, "goat_merge.py"), "a") as f:
+            f.write("\n# live-only hotfix, never merged to main\n")
+        checks = pf.run_all(self.run, self.live, self.repo)
+        faults = self._faults(checks)
+        self.assertTrue(any("goat_merge.py" in f and "drift" in f.lower()
+                            for f in faults), faults)
+
+    def test_missing_run_module_fails_naming_it(self):
+        """Seeded fault (F-263 shape): xg_fetcher.py missing from the
+        run folder — the import check names it."""
+        os.unlink(os.path.join(self.run, "xg_fetcher.py"))
+        checks = pf.run_all(self.run, self.live, self.repo)
+        faults = self._faults(checks)
+        self.assertTrue(any("xg_fetcher" in f for f in faults), faults)
+
+    def test_missing_verifier_params_fails_naming_it(self):
+        os.unlink(os.path.join(self.live, "verifier_params.json"))
+        checks = pf.run_all(self.run, self.live, self.repo)
+        faults = self._faults(checks)
+        self.assertTrue(any("verifier_params.json" in f for f in faults),
+                        faults)
+
+    def test_early_pass_flag_mismatch_fails_naming_fixture(self):
+        """Seeded fault (F-256 shape): the early-pass DIMAYOR fixture
+        flagged early_pass_done=false — pre-flight names the eventId."""
+        path = os.path.join(self.run, "fixtures.json")
+        fx = json.load(open(path))
+        fx[0]["early_pass_done"] = False
+        json.dump(fx, open(path, "w"))
+        checks = pf.run_all(self.run, self.live, self.repo)
+        faults = self._faults(checks)
+        self.assertTrue(any("sr:match:77435264" in f for f in faults), faults)
+
+    def test_share_code_literal_in_note_fails_naming_it(self):
+        """Seeded fault (F-257 second instance): the Overnight note
+        carries the stale code S4J5NU — pre-flight names the token."""
+        path = os.path.join(self.repo, "slips_config.json")
+        cfg = json.load(open(path))
+        for cat in cfg["categories"]:
+            if cat["name"] == "overnight":
+                cat["note"] += " The delivered Overnight code S4J5NU stands."
+        json.dump(cfg, open(path, "w"))
+        checks = pf.run_all(self.run, self.live, self.repo)
+        faults = self._faults(checks)
+        self.assertTrue(any("S4J5NU" in f for f in faults), faults)
+
+    def test_no_run_dir_skips_run_checks_not_fail(self):
+        checks = pf.run_all(None, self.live, self.repo)
+        by_name = {c.name: c for c in checks}
+        self.assertEqual(by_name["(c) early-pass flag consistency"].status, "SKIP")
+        self.assertNotIn("FAIL", [c.status for c in checks])
+
+    def test_with_suite_flag_runs_suite(self):
+        """--with-suite wires the suite in: a stub suite exiting 1
+        fails pre-flight, exiting 0 passes it."""
+        fake = os.path.join(self.tmp, "fakerepo")
+        os.makedirs(os.path.join(fake, "tests"))
+        stub = os.path.join(fake, "tests", "run_tests.py")
+        with open(stub, "w") as f:
+            f.write("import sys; print('stub suite ran'); sys.exit(1)\n")
+        c = pf.check_suite(fake)
+        self.assertEqual(c.status, "FAIL")
+        with open(stub, "w") as f:
+            f.write("import sys; print('stub suite ran'); sys.exit(0)\n")
+        c = pf.check_suite(fake)
+        self.assertEqual(c.status, "PASS")
+
+    def test_main_exit_codes(self):
+        self.assertEqual(pf.main(["--run-dir", self.run, "--live-dir", self.live,
+                                  "--repo-dir", self.repo]), 0)
+        with open(os.path.join(self.live, "goat_merge.py"), "a") as f:
+            f.write("\n# drift\n")
+        self.assertEqual(pf.main(["--run-dir", self.run, "--live-dir", self.live,
+                                  "--repo-dir", self.repo]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
