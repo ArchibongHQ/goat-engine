@@ -366,24 +366,30 @@ def _lookup_by_canonical(entries, name, internal_by_name):
     return None, None
 
 
-def _drop_superseded_aliases(existing, new_names, internal_by_name):
+def _drop_superseded_aliases(existing, new_names, internal_by_name,
+                             protected_canons=()):
     """Drop stale alias entries for slips a re-book covers (D-77, F-252).
 
     Port of book_slips_api.py's helper: an existing entry whose
     canonical key matches a new entry's canonical key but whose key
     DIFFERS from the new entry's key is a superseded alias (on 9 Dec:
     "three_odds" beside the re-booked "3 odds") and is dropped, so the
-    merged file holds exactly one entry per slip. Returns a new dict.
+    merged file holds exactly one entry per slip. Entries whose canon
+    is in protected_canons are never dropped (the caller passes its
+    never_rebook canons: this booker's Overnight log entry can be the
+    thin pool-empty entry and must never displace the good early-pass
+    record). Returns a new dict.
     """
     new_by_canon = {}
     for name in new_names:
         new_by_canon.setdefault(
             _canonical_slip_key(name, internal_by_name), name)
+    protected = set(protected_canons or ())
     kept = {}
     for key, entry in existing.items():
         canon = _canonical_slip_key(key, internal_by_name)
         new_key = new_by_canon.get(canon)
-        if new_key is not None and key != new_key:
+        if new_key is not None and key != new_key and canon not in protected:
             continue  # superseded alias for a re-booked slip
         kept[key] = entry
     return kept
@@ -411,6 +417,14 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
     merged = {"date": date,
               "booked_at_utc": datetime.now(timezone.utc).isoformat(),
               "slips": {}}
+    # D-77: never_rebook canons are protected in the drop AND in the
+    # loop below — this booker's Overnight log entry can be the thin
+    # pool-empty entry, and it must never displace (or delete) the
+    # good early-pass record, whichever key form that record is under.
+    _protected = set()
+    if internal_by_name is not None:
+        _protected = {_canonical_slip_key(n, internal_by_name)
+                      for n in never_rebook}
     if existing:
         for k, v in existing.items():
             if k not in ("date", "booked_at_utc", "slips"):
@@ -418,11 +432,18 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
         merged["slips"].update(existing.get("slips") or {})
         if internal_by_name is not None:
             merged["slips"] = _drop_superseded_aliases(
-                merged["slips"], log["slips"], internal_by_name)
+                merged["slips"], log["slips"], internal_by_name,
+                protected_canons=_protected)
         if "run" in existing:
             merged["run"] = f"{existing['run']}+main"
     for name, entry in log["slips"].items():
-        if name in never_rebook and name in merged["slips"]:
+        if internal_by_name is not None:
+            _canon = _canonical_slip_key(name, internal_by_name)
+            if _canon in _protected and any(
+                    _canonical_slip_key(k, internal_by_name) == _canon
+                    for k in merged["slips"]):
+                continue  # keep the existing (early-pass) record verbatim
+        elif name in never_rebook and name in merged["slips"]:
             continue  # keep the existing (early-pass) record verbatim
         merged["slips"][name] = entry
     return merged, booking_path, bool(existing)
@@ -1084,7 +1105,9 @@ def main():
         if _existing_booking:
             _existing_slips = _existing_booking.get("slips") or {}
             _after_drop = _drop_superseded_aliases(
-                _existing_slips, cats, internal_by_name)
+                _existing_slips, cats, internal_by_name,
+                protected_canons={_canonical_slip_key(n, internal_by_name)
+                                  for n in never_rebook})
             _dropped = sorted(set(_existing_slips) - set(_after_drop))
             _kept = sorted(_after_drop.keys())
             print(f"  merge: existing booking file found — keeping "

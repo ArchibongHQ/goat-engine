@@ -1022,7 +1022,8 @@ def _lookup_by_canonical(entries, name, internal_by_name):
     return None, None
 
 
-def _drop_superseded_aliases(existing, new_names, internal_by_name):
+def _drop_superseded_aliases(existing, new_names, internal_by_name,
+                             protected_canons=()):
     """Drop stale alias entries for slips a re-book covers (D-77, F-252).
 
     existing is a {key: entry} map (an existing booking file's slips);
@@ -1033,17 +1034,23 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name):
     so the merged file holds exactly one entry per slip. Entries with
     no new counterpart are kept verbatim, and the new entry's own key
     is never dropped (the caller overwrites it by assignment).
-    Returns a new dict; the input is untouched.
+    protected_canons are never dropped: the legacy booker passes its
+    never_rebook canons, because its Overnight log entry can be the
+    thin pool-empty entry and must never displace the good early-pass
+    record. This booker passes none: its Overnight entry is the
+    faithful carried record (F-244/F-259), so a thin alias IS
+    superseded by it. Returns a new dict; the input is untouched.
     """
     new_by_canon = {}
     for name in new_names:
         new_by_canon.setdefault(
             _canonical_slip_key(name, internal_by_name), name)
+    protected = set(protected_canons or ())
     kept = {}
     for key, entry in existing.items():
         canon = _canonical_slip_key(key, internal_by_name)
         new_key = new_by_canon.get(canon)
-        if new_key is not None and key != new_key:
+        if new_key is not None and key != new_key and canon not in protected:
             continue  # superseded alias for a re-booked slip
         kept[key] = entry
     return kept
