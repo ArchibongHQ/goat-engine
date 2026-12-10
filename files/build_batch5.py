@@ -1530,9 +1530,12 @@ def pick(eid, M, cands):
     # not combined score — "the Under outscores the pick by more than
     # 2" is now "its calibrated edge beats the pick's by more than 2
     # points". Flag OFF: the combined-score comparison, as before.
-    _under_beats = ((best_under["value_edge"] > pick_c["value_edge"] + 2)
-                    if gs.phase7_objective() else
-                    (best_under["combined_score"] > pick_c["combined_score"] + 2))
+    # No Under candidates means no trigger: best_under is None, so
+    # the comparison must not be evaluated (it used to crash here).
+    _under_beats = (best_under is not None and
+                    ((best_under["value_edge"] > pick_c["value_edge"] + 2)
+                     if gs.phase7_objective() else
+                     (best_under["combined_score"] > pick_c["combined_score"] + 2)))
     if best_under is not None and _under_beats:
         # pivot: dominant-team AH line clearing raw edge >= +3
         dom = "home" if M["ph"] >= M["pa"] else "away"
