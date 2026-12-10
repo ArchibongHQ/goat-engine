@@ -853,15 +853,6 @@ def build_cands(eid, md):
             _p_yes = _pd_s + _p_btts - _p_draw_btts
             add("Draw or BTTS Yes", "draw_or_btts", "Draw Or GG/NG", "", "Yes",
                 _p_yes, [_dob["Yes"], _dob["No"]], 0)
-    # Both Halves Under 1.5 - No (D-18, 10 Dec 2026): the ONLY rate is
-    # the measured one — the mean of the two teams' empirical rates of
-    # 2+-goal halves, counted from half-time scores (md["bh_measured"],
-    # football-data first, else goal-timing halves last-10, both sides
-    # n>=5). When it is None the market is UNAVAILABLE on this fixture
-    # (no candidate, reason "Not publicly available") — never priced
-    # from the Poisson total, which is how 22 picks were made on a rate
-    # that was never computed. The Yes side stays Under-direction and
-    # banned by rule 17.
     # Clean Sheet / Win to Nil — D-27 (10 Dec 2026): one family for
     # all clean-sheet shapes. Priced off the one exact Poisson grid
     # (same pattern as Draw-or-BTTS): P(team clean sheet) =
@@ -907,6 +898,15 @@ def build_cands(eid, md):
                 _lbl = _mname.replace(" Yes/No", "").replace(" Y/N", "") + " Yes"
                 add(_lbl, "clean_sheet", _mname, "", "Yes",
                     _p, [_m["Yes"], _m["No"]], 0)
+    # Both Halves Under 1.5 - No (D-18, 10 Dec 2026): the ONLY rate is
+    # the measured one — the mean of the two teams' empirical rates of
+    # 2+-goal halves, counted from half-time scores (md["bh_measured"],
+    # football-data first, else goal-timing halves last-10, both sides
+    # n>=5). When it is None the market is UNAVAILABLE on this fixture
+    # (no candidate, reason "Not publicly available") — never priced
+    # from the Poisson total, which is how 22 picks were made on a rate
+    # that was never computed. The Yes side stays Under-direction and
+    # banned by rule 17.
     bh = get_markets(eid, "Both Halves Under X.5")
     if bh and "No" in bh and "Yes" in bh and md.get("bh_measured") is not None:
         p_no, _nh, _na, _src = md["bh_measured"]
