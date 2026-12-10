@@ -559,7 +559,11 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             # No legs are fabricated; combined odds / hit rate are None.
             # (An empty pool with NO code still creates nothing: a code
             # can never be minted for zero legs.)
-            standing = (codes or {}).get(name) or ""
+            # D-21: resolve across the three codes-map keyings (see
+            # _slip_code) — a renamed slip's code may sit under its
+            # config display name or its internal name.
+            standing = _slip_code(
+                codes, {"name": name, "category": category}, display)
             if standing:
                 slips.append({
                     "name": name,
@@ -1707,13 +1711,51 @@ def verifier_swaps_section(date):
             + rows + "</table>\n")
 
 
-def slip_table(slips, codes):
+def _slip_code(codes, slip, display=None):
+    """The code for one slip from a codes map (D-21).
+
+    Codes maps come in three keyings: the BOOKED display name
+    (post-D-21 booker — the achieved name when the slip fell short,
+    e.g. "4.83 odds"), the config display name (pre-D-21 and regen
+    codes, e.g. "100 odds"), and the internal name (book_slips_api).
+    Try them in that order — the achieved name first, because it is
+    the current product's key. ``display`` is the config internal ->
+    display map (None means "no config display to try" — the name
+    and category keys still resolve). A missing code is "" (never
+    invented).
+    """
+    if not codes:
+        return ""
+    name = (slip or {}).get("name") or ""
+    cat = (slip or {}).get("category") or ""
+    if name and codes.get(name):
+        return codes[name]
+    if display and cat and display.get(cat) and codes.get(display[cat]):
+        return codes[display[cat]]
+    if cat and codes.get(cat):
+        return codes[cat]
+    return ""
+
+
+def slip_table(slips, codes, display=None):
+    # D-21: when the caller does not pass the config display map
+    # (e.g. a direct call), load it here so the achieved-name ->
+    # config-display -> internal resolution still works. Fail open:
+    # without it the name and category keys still resolve.
+    if display is None:
+        try:
+            display = slip_builder.display_map(slip_builder.load_config())
+        except Exception:
+            display = {}
     rows = []
     codes_missing = codes is None
     for i, s in enumerate(slips, 1):
         code = ""
         if codes:
-            code = codes.get(s["name"]) or codes.get(str(i)) or ""
+            # D-21: resolve across the three codes-map keyings
+            # (achieved name, config display name, internal name);
+            # the numeric index is the last resort, as before.
+            code = _slip_code(codes, s, display) or codes.get(str(i)) or ""
         hit = fmt_hitrate(s["hit_rate"])
         below = s["hit_rate"] is not None and s["hit_rate"] < 0.01 and len(s["legs"]) > 1
         # NE27: the code cell must never show a "not booked yet"
@@ -2013,6 +2055,14 @@ def main(argv=None):
         # internal name — fall back to it for pre-D-21 files.
         codes = {(c.get("display_name") or c.get("category")): c.get("code")
                  for c in codes_raw if isinstance(c, dict)}
+    # D-21: the config display map, so the slip table can resolve a
+    # slip's code across the three codes-map keyings (achieved name,
+    # config display name, internal name) — see _slip_code(). Fail
+    # open: without it the name and category keys still resolve.
+    try:
+        display = slip_builder.display_map(slip_builder.load_config())
+    except Exception:
+        display = {}
 
     ev_by_id = {e["eventId"]: e for e in events}
     verdicts_sorted = sorted(verdicts, key=lambda v: v.get("kickoff_wat", ""))
@@ -2289,7 +2339,7 @@ Hull City U21 −0.6, Bul FC −4.7). The Top 10 singles slip is therefore ranke
 staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
 <h2 id="codes">Slip codes</h2>
-{slip_table(slips, codes)}
+{slip_table(slips, codes, display)}
 
 <h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
 <p class="sub">{esc(cov_line)}</p>

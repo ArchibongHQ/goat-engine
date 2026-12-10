@@ -519,6 +519,51 @@ class TestReportBuildSlips(unittest.TestCase):
         self.assertNotIn("100 odds", {s["name"] for s in slips})
 
 
+class TestSlipTableCodeResolution(unittest.TestCase):
+    """build_report resolves a slip's code across the three
+    codes-map keyings (D-21): the achieved name (post-D-21 booker),
+    the config display name (pre-D-21 / regen codes), and the
+    internal name (book_slips_api). The NE27 case: a renamed slip
+    ("4.83 odds") whose code sits under "100 odds" must still show
+    its code, never a placeholder."""
+
+    def _slip(self, name, category):
+        return {"name": name, "category": category,
+                "legs": [_leg("sr:match:1")], "leg_summaries": ["leg"],
+                "combined_odds": 4.83, "hit_rate": 0.64, "note": ""}
+
+    def test_config_display_key_resolves_a_renamed_slip(self):
+        slip = self._slip("4.83 odds", "hundred_odds")
+        html = build_report.slip_table(
+            [slip], {"100 odds": "XYSRAG"},
+            slip_builder.display_map(_cfg()))
+        self.assertIn("XYSRAG", html)
+        self.assertNotIn("Code not yet booked", html)
+
+    def test_achieved_key_wins_over_config_display_key(self):
+        slip = self._slip("4.83 odds", "hundred_odds")
+        html = build_report.slip_table(
+            [slip], {"4.83 odds": "ACH123", "100 odds": "XYSRAG"},
+            slip_builder.display_map(_cfg()))
+        self.assertIn("ACH123", html)
+        self.assertNotIn("XYSRAG", html)
+
+    def test_internal_key_resolves(self):
+        slip = self._slip("4.83 odds", "hundred_odds")
+        html = build_report.slip_table(
+            [slip], {"hundred_odds": "INT123"},
+            slip_builder.display_map(_cfg()))
+        self.assertIn("INT123", html)
+
+    def test_no_code_is_never_invented(self):
+        slip = self._slip("4.83 odds", "hundred_odds")
+        html = build_report.slip_table(
+            [slip], {"1000 odds": "OTHER1"},
+            slip_builder.display_map(_cfg()))
+        self.assertIn("Code not yet booked", html)
+        self.assertNotIn("OTHER1", html)
+
+
 class TestTelegramCodesMessage(unittest.TestCase):
     """The delivered message names the achieved slip and prints the
     BOOKED odds — the booking-file lookup resolves through
