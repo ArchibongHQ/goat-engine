@@ -4,8 +4,17 @@
 Every market for one fixture is derived from ONE score matrix
 (lh, la, rho) — the F6 matrix (model_core.match_probabilities) — or
 checked against it. Two violation classes:
-  C1 — a published pick whose model probability from the grid is on
-       the wrong side of 50% (binary) / not the modal outcome (1X2).
+  C1 — a published pick the grid CONTRADICTS (D-61 revision, Dec
+       2026): either the grid prices the pick at or below the
+       odds-implied probability (no edge by the grid's own numbers),
+       or, for binary markets (Over/Under, BTTS), the grid
+       probability is below 50% — i.e. the grid favours the exact
+       opposite of the pick. The old modal-outcome rule is gone: a
+       1X2 pick is NOT a violation merely because another outcome is
+       more likely. A value pick on an underdog is coherent with the
+       grid when the grid itself prices it above the odds-implied
+       probability; without odds a 1X2 pick cannot be judged on edge
+       and is not flagged.
   C2 — two published views on one fixture whose full-time scoreline
        win-sets are DISJOINT (e.g. Over 2.5 {h+a>=3} and a 0-0 view
        {(0,0)}). Pure logic on (market, outcome, specifier); needs
@@ -16,7 +25,13 @@ takes (lh, la, rho) + picks, so it works whether the F6 flag is ON
 (ensemble lambdas) or OFF (book-derived lambdas). Screen on the
 fresh 8 Dec board: C1 0, C2 0 (46 comparable pairs), C3 0
 (18 fixtures in >1 slip leg, all identical legs). Full record:
-week3/f9/LANDING-RECORD-F9.md.
+week3/f9/LANDING-RECORD-F9.md. D-61 re-screen on the fresh 9+10 Dec
+boards under the revised C1 (Dec 2026): C1 14 on 9 Dec + 2 on 10
+Dec — all 16 are prong (a) flags on short-odds picks (odds
+1.08–1.75) whose edge exists only after margin removal and
+calibration; the grid's raw numbers do not support them. The two
+old-rule violations (Benkovski, Xelaju) are non-violations under the
+revised rule. C2 unchanged (4 on 9 Dec, 0 on 10 Dec).
 """
 import re
 
@@ -165,25 +180,40 @@ def check_views(picks):
 
 def check_fixture(lh, la, rho, picks):
     """C1 + C2 for one fixture. picks = [(source, market, outcome,
-    specifier, grid_key), ...] where grid_key names the market's
-    probability in derive_from_grid (e.g. "p_over_2_5") or is None
-    for markets the grid does not price (halves, corners).
+    specifier, grid_key), ...] or [(source, market, outcome,
+    specifier, grid_key, odds), ...] where grid_key names the
+    market's probability in derive_from_grid (e.g. "p_over_2_5") or
+    is None for markets the grid does not price (halves, corners),
+    and odds is the offered decimal odds for the pick (None when
+    unknown). 5-tuples keep working: odds defaults to None.
+
+    C1 flags a pick ONLY when the grid contradicts it:
+      (a) no edge by the grid's own numbers — odds given and the grid
+          probability is at or below the odds-implied probability
+          (grid_prob <= 1/odds); or
+      (b) direction contradicted — for binary markets (Over/Under,
+          BTTS) the grid probability is below 50%, i.e. the grid
+          favours the exact opposite of the pick.
+    A 1X2 pick is never flagged for not being the modal outcome. A
+    Correct Score pick is a single scoreline out of 121, so a
+    probability below 50% is not a contradiction for it — it is
+    judged on (a) only, when odds are given. Without odds a pick
+    that needs the edge test cannot be judged and is not flagged.
     Returns {"c1": [...], "c2": [...]}; each C1 entry is
     (source, pick, grid_prob)."""
     grid = derive_from_grid(lh, la, rho)
     c1 = []
-    for (src, market, outcome, spec, key) in picks:
+    for pick in picks:
+        src, market, outcome, spec, key = pick[:5]
+        odds = pick[5] if len(pick) > 5 else None
         if key is None:
             continue
         prob = grid.get(key)
         if prob is None:
             continue
-        if market == "1X2":
-            modal = max(("p_home", "p_draw", "p_away"),
-                        key=lambda k: grid[k])
-            if key != modal:
-                c1.append((src, (market, outcome, spec), prob))
-        elif prob < 0.5:
+        if odds is not None and odds > 0 and prob <= 1.0 / odds:
             c1.append((src, (market, outcome, spec), prob))
-    c2 = check_views([(s, m, o, sp) for (s, m, o, sp, _k) in picks])
+        elif market in ("Over/Under", "GG/NG", "BTTS") and prob < 0.5:
+            c1.append((src, (market, outcome, spec), prob))
+    c2 = check_views([(s, m, o, sp) for (s, m, o, sp, _k, *_o) in picks])
     return {"c1": c1, "c2": c2}
