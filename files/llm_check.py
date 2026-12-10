@@ -369,9 +369,13 @@ def apply_llm_recommendation(verdict, recommendation, candidates=None,
       cannot invent a market the engine never priced.
     - no candidates supplied at all -> decline, reason "no priced
       pool supplied to re-price the recommended market".
-    - a taken modify updates the verdict's market/outcome/odds/
-      value_edge/confidence/raw_prob/implied_prob from the matching
-      candidate, and records changed_from {market, outcome}.
+    - a taken modify updates the verdict's market/outcome/market_id/
+      specifier/odds/value_edge/confidence/raw_prob/implied_prob from
+      the matching candidate, and records changed_from — the
+      engine-alone pick in full (market, outcome, market_id,
+      specifier, odds, value_edge, confidence, raw_prob,
+      implied_prob), so the grading can build the engine-alone
+      baseline after the verdict is overwritten.
       decision_reason is NOT rewritten here — the record and the
       board line carry the change (follow-up job's call).
     """
@@ -424,11 +428,35 @@ def apply_llm_recommendation(verdict, recommendation, candidates=None,
         record["action"] = "kept"
         return record
     record["changed_from"] = {
+        # The engine-alone pick, in full: the grading (llm_grading.py)
+        # needs the ORIGINAL pick to build the engine-alone baseline —
+        # its calibrated edge for the edge delta, and its market /
+        # outcome / odds (plus market_id / specifier, for the closing-
+        # price match) for the baseline CLV. Market/outcome alone
+        # would leave the baseline uncomputable after the verdict is
+        # overwritten with the candidate's numbers below.
         "market": verdict.get("market"),
         "outcome": verdict.get("outcome"),
+        "market_id": verdict.get("market_id"),
+        "specifier": verdict.get("specifier"),
+        "odds": _num(verdict.get("odds")),
+        "value_edge": _num(verdict.get("value_edge")),
+        "confidence": _num(verdict.get("confidence")),
+        "raw_prob": _num(verdict.get("raw_prob")),
+        "implied_prob": _num(verdict.get("implied_prob")),
     }
     verdict["market"] = match.get("market", verdict.get("market"))
     verdict["outcome"] = match.get("outcome", verdict.get("outcome"))
+    # market_id / specifier follow the candidate too: without this
+    # the verdict would carry the engine pick's market_id on the new
+    # market (e.g. a 1X2 id on a Double Chance pick), and the CLV
+    # match — which keys on market_id + specifier + outcome — would
+    # never find the shipped pick's close. Only overwritten when the
+    # candidate carries them.
+    if match.get("market_id") is not None:
+        verdict["market_id"] = match.get("market_id")
+    if match.get("specifier") is not None:
+        verdict["specifier"] = match.get("specifier")
     for key in ("odds", "value_edge", "confidence", "raw_prob",
                 "implied_prob"):
         value = _num(match.get(key))

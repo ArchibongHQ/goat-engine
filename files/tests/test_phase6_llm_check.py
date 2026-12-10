@@ -324,7 +324,11 @@ class AdvisoryTests(unittest.TestCase):
         self.assertTrue(rec["facts_verified"])
         self.assertEqual(len(rec["facts"]), 2)
         self.assertEqual(rec["changed_from"],
-                         {"market": "1X2", "outcome": "Home"})
+                         {"market": "1X2", "outcome": "Home",
+                          "market_id": None, "specifier": "",
+                          "odds": 1.82, "value_edge": 18.9,
+                          "confidence": 70.0, "raw_prob": 81.2,
+                          "implied_prob": 51.3})
         line = br.render_llm_check_line(vs[0])
         self.assertIn("modify to Double Chance Home or Draw", line)
         self.assertIn("taken", line)
