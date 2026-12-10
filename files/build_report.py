@@ -2074,6 +2074,26 @@ def main(argv=None):
     else:
         best_value_line = "<p><b>Best value:</b> — (no selections on this board).</p>"
 
+    # D-20 (10 Dec 2026): scored-share census in the board header.
+    # Fail-open: a census that cannot be computed is printed as
+    # unavailable, never a guessed zero, and never blocks the board.
+    # The census is written to scored_share.json for the checklist.
+    _ss_stat = ""
+    _ss_note = ""
+    try:
+        import scored_share
+        _ss_census = scored_share.compute_scored_share(
+            BASE, events=events, verdicts=verdicts)
+        scored_share.write_scored_share(BASE, _ss_census)
+        _ss_stat = scored_share.header_stat_html(_ss_census)
+        _ss_note = scored_share.header_note_html(_ss_census)
+    except Exception as exc:  # noqa: BLE001 -- the board must still build
+        _ss_stat = ('<div class="stat"><b>n/a</b>Markets scored '
+                    '(census unavailable)</div>')
+        _ss_note = ('<p class="note"><b>Markets scored: census unavailable'
+                    '.</b> %s — the share is not printed rather than '
+                    'guessed.</p>' % esc(str(exc)))
+
     # Yesterday's post-mortem strip (step 5): render the previous run day's
     # post_mortem_strip.md when present; otherwise the Day-1 note.
     def _md_bold(t):
@@ -2121,9 +2141,11 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 <div class="stat"><b>{tally.get('NO_BET', 0)}</b>No bets</div>
 <div class="stat"><b>{mean_conf:.1f}%</b>Mean confidence</div>
 <div class="stat"><b>{len(pos_edge)}</b>Positive value edge</div>
+{_ss_stat}
 </div>
 {best_value_line}
 {verifier_line}
+{_ss_note}
 <p><b>Strongest 5</b> (by confidence; combined odds {fmt_combined(s5_combined)}, est. hit rate "
 {fmt_hitrate(s5_hit)}):{' <i>Fallback ranking: pool lists absent — top 5 selections by combined score (pre-verifier ranking).</i>' if s5_fallback else ''}</p>
 <table><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Conf.</th><th>Edge</th></tr>{s5_rows}</table>

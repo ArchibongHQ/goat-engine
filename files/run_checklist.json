@@ -114,6 +114,14 @@
       "verify": "Every verdict records previews_found (or 'no further previews exist'); top 20 + near-gate (|raw_edge| <= 3) + thin-data selections show >=10."
     },
     {
+      "blocking": false,
+      "id": "an-scored-share",
+      "rule": "D-20 (10 Dec 2026)",
+      "stage": "B. Analysis correctness",
+      "title": "Scored-share floor: the share of markets actually scored is published in the board header with a 95% floor; 'logged only' residue itemised",
+      "verify": "scored_share.json exists and is available; scored_share >= 95% (PASS) or below the floor and flagged in the header with the residue listed (non-blocking FAIL — the board still ships; the shortfall is printed, not hidden)."
+    },
+    {
      "blocking": true,
      "id": "an-verifier",
      "rule": "Plan \u00a7C1, design \u00a73/\u00a77 (merged verifier P1+P2)",
