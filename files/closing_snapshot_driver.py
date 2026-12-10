@@ -96,6 +96,7 @@ from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import closing_odds as co_mod
+import closing_sweep_summary as sweep_summary
 import oracle_clv as oclv
 
 DEFAULT_WINDOW_MIN = 25.0
@@ -143,8 +144,13 @@ def due_picks(verdicts, now, window_min=DEFAULT_WINDOW_MIN,
     return due
 
 
-def snapshot_event(event_id, picks, now, fetch=None):
+def snapshot_event(event_id, picks, now, fetch=None, ko=None):
     """Closing entries for one due event. Returns list of entry dicts.
+
+    ko (D-14): the fixture's kickoff. When given it stamps the
+    entries, so an event with no due pick still gets a close; when
+    absent it falls back to the first due pick's kickoff, and with
+    neither there is nothing to stamp the entries with.
 
     FULL-BOOK capture (fix round 3 slice C): every active outcome of
     every market on the fetched book gets an entry, not just the due
@@ -159,12 +165,13 @@ def snapshot_event(event_id, picks, now, fetch=None):
     (missing is not zero).
     """
     fetch = fetch or co_mod.fetch_event
+    if ko is None:
+        if not picks:
+            return []  # no due pick and no fixture kickoff: nothing to stamp with
+        ko = picks[0][1]
     payload = fetch(event_id)
     if payload is None:
         return []  # retried next tick while still in the window
-    if not picks:
-        return []  # no due pick: no kickoff to stamp the entries with
-    ko = picks[0][1]
     prices = co_mod.book_prices(payload)
     seen_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     entries = []
@@ -381,9 +388,24 @@ def load_verdicts(run_dir, verdicts_path, extra_paths):
     return verdicts
 
 
+def _load_fixtures_file(path):
+    """Fixture file (events.json / early_events.json) -> list.
+
+    A missing or corrupt file degrades to [] (a missing fixture list
+    is normal before acquisition writes it)."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if isinstance(doc, dict):
+        return doc.get("events") or doc.get("fixtures") or doc.get("verdicts") or []
+    return doc if isinstance(doc, list) else []
+
+
 def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         fetch=None, deadline=None, checkpoint_every=CHECKPOINT_EVERY_N,
-        breaker=None, out_path=None):
+        breaker=None, out_path=None, fixtures_paths=None, tick_summary=None):
     """One snapshot tick. Returns (prices_doc, n_events, n_entries,
     n_absorbed).
 
@@ -408,6 +430,13 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
     write itself is outside the deadline budget; its duration is
     logged each tick so the reserve stays evidence-based (measured
     4-9s on 6 Dec, against a 60s reserve).
+
+    fixtures_paths (D-14): fixture files (events.json /
+    early_events.json) -- when given, due events come from the
+    fixture list, not the verdicts, so every scored candidate gets a
+    capture attempt. tick_summary, when given, is filled with the
+    tick's coverage (due/attempted/captured/missed/breaker/deadline)
+    for the per-run summary.
 
     H3 (6 Dec 2026): the merged doc is checkpointed to
     <out_path>.checkpoint (same shape, same atomic write) after every
@@ -439,14 +468,35 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
     # tick's docs, nothing broader.
     _cleanup_stale_tmps(out_path, checkpoint_path)
     verdicts = load_verdicts(run_dir, verdicts_path, extra_paths)
-    due = due_picks(verdicts, now, window_min, window_max)
+    picks_by_event = {}
+    for v in verdicts:
+        if isinstance(v, dict) and v.get("verdict") == "SELECTION":
+            picks_by_event.setdefault(v.get("eventId"), []).append(v)
+    # by_event: eventId -> (ko, mins, picks). D-14: when fixture
+    # files are given, the due universe is the fixture list -- every
+    # scored candidate gets a capture attempt, not only fixtures with
+    # a shipped pick; the picks only annotate (resolve_market_id
+    # fallback). Without fixtures, the old verdicts-only path applies.
     by_event = {}
-    for v, ko, mins in due:
-        by_event.setdefault(v.get("eventId"), []).append((v, ko, mins))
-    # Most-urgent first: every pick for one event shares its kickoff,
-    # so picks[0][2] (minutes-to-ko) orders the event. eventId is the
+    if fixtures_paths:
+        fixtures = []
+        for fp in fixtures_paths:
+            fixtures.extend(_load_fixtures_file(fp))
+        for fx, ko, mins in co_mod.due_fixtures(fixtures, now, window_min, window_max):
+            eid = fx.get("eventId")
+            picks = [(v, ko, mins) for v in picks_by_event.get(eid, [])]
+            by_event[eid] = (ko, mins, picks)
+    else:
+        due = due_picks(verdicts, now, window_min, window_max)
+        for v, ko, mins in due:
+            eid = v.get("eventId")
+            if eid in by_event:
+                by_event[eid][2].append((v, ko, mins))
+            else:
+                by_event[eid] = (ko, mins, [(v, ko, mins)])
+    # Most-urgent first: minutes-to-kickoff ascending; eventId is the
     # secondary key so equal-mins events order deterministically.
-    ordered = sorted(by_event.items(), key=lambda kv: (kv[1][0][2], kv[0]))
+    ordered = sorted(by_event.items(), key=lambda kv: (kv[1][1], kv[0]))
     breaker_passed = breaker is not None
     if breaker is None:
         # C1: per-tick state -- a fresh breaker per run() call, so a
@@ -513,8 +563,11 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
               f"({n_entries} entries, "
               f"write took {took:.1f}s) -> {checkpoint_path}")
 
-    for event_id, picks in ordered:
+    deadline_hit = False
+    captured_events = set()
+    for event_id, (ko, mins, picks) in ordered:
         if deadline is not None and time.monotonic() >= deadline:
+            deadline_hit = True
             # H3: deadline break -- checkpoint anything captured since
             # the last checkpoint so the tick is not lost whole.
             if n_entries > last_checkpoint_n:
@@ -522,8 +575,9 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                                     % n_attempted)
             break
         n_attempted += 1
-        entries = snapshot_event(event_id, picks, now, fetch=fetch)
+        entries = snapshot_event(event_id, picks, now, fetch=fetch, ko=ko)
         if entries:
+            captured_events.add(event_id)
             prices = merge_closing_prices(prices, event_id, entries)
             n_entries += len(entries)
         if (checkpoint_every and checkpoint_every > 0
@@ -537,6 +591,19 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                      or time.monotonic() < deadline - 15)):
             _checkpoint_or_warn("after %d events" % n_attempted)
     doc = {"date": date, "source": "bookie:close", "prices": prices}
+    if tick_summary is not None:
+        # D-14: the tick's coverage, for the per-run summary. An event
+        # due but without entries has no close this tick -- missed,
+        # whether the fetch failed, the book carried no usable quote,
+        # or the deadline broke the loop.
+        tick_summary.update({
+            "due_events": len(ordered),
+            "attempted_events": n_attempted,
+            "captured_events": len(captured_events),
+            "missed_event_ids": sorted(set(by_event) - captured_events),
+            "breaker_skipped": breaker.skipped,
+            "deadline_hit": deadline_hit,
+        })
     return doc, n_attempted, n_entries, n_absorbed
 
 
@@ -574,12 +641,30 @@ def main(argv=None):
         return 0
     # C1: one breaker for the whole tick (a new tick starts fresh).
     breaker = co_mod.RateLimitBreaker()
+    # D-14: the due universe is the fixture list. The next day's
+    # early files are included too -- a 00:00-00:35 kickoff's capture
+    # windows fall before midnight, when this tick still reads
+    # today's folder.
+    nd_fx_path, nd_v_path = sweep_summary.next_day_early_paths(args.run_dir)
+    fixtures_paths = []
+    for name in ("events.json", "early_events.json"):
+        p = os.path.join(args.run_dir, name)
+        if os.path.exists(p):
+            fixtures_paths.append(p)
+    if nd_fx_path is not None and os.path.exists(nd_fx_path):
+        fixtures_paths.append(nd_fx_path)
+    extra_paths = list(args.extra_verdicts)
+    if nd_v_path is not None and os.path.exists(nd_v_path):
+        extra_paths.append(nd_v_path)
+    tick_summary = {}
     try:
         doc, n_events, n_entries, n_absorbed = run(
-            args.run_dir, verdicts_path, args.extra_verdicts,
+            args.run_dir, verdicts_path, extra_paths,
             now, args.window_min, args.window_max,
             deadline=tick_start + co_mod.TICK_DEADLINE_S,
-            breaker=breaker, out_path=out_path)
+            breaker=breaker, out_path=out_path,
+            fixtures_paths=fixtures_paths if fixtures_paths else None,
+            tick_summary=tick_summary)
         summary = (f"snapshot driver: {n_entries} entries for {n_events} events "
                    f"(window T-{args.window_min:.0f}..{args.window_max:.0f}m, now {now.isoformat()})")
         if n_absorbed:
@@ -593,12 +678,24 @@ def main(argv=None):
             state = "blocked" if breaker.is_blocked() else "resumed"
             summary += f" [breaker tripped, {state}, skipped {breaker.skipped}]"
         print(summary)
+        if not args.dry_run:
+            # D-14: every tick records its coverage -- a tick that
+            # captured nothing still records its misses, so a missing
+            # close is a counted fact, never a silent absence.
+            sweep_summary.append_tick_record(args.run_dir, {
+                "driver": "t30",
+                "window_min": args.window_min,
+                "window_max": args.window_max,
+                **tick_summary,
+            })
         if args.dry_run or (not n_entries and not n_absorbed):
             # H3: no final write -- the checkpoint (if any) stays in
             # place so the next tick absorbs it. F1: a tick that
             # absorbed entries but captured 0 new ones DOES write
             # (n_absorbed > 0), so the absorbed entries are not lost
             # with the checkpoint file.
+            if not args.dry_run:
+                sweep_summary.maybe_finalize(args.run_dir, now=now)
             return 0
         write_start = time.monotonic()
         _write_prices_doc(out_path, doc)
@@ -614,6 +711,11 @@ def main(argv=None):
                 os.remove(checkpoint_path)
             except OSError:
                 pass
+        if not args.dry_run:
+            # D-14: once the day's kickoffs have all passed, the
+            # per-run summary is finalized with an explicit missing
+            # count (zero is a real number).
+            sweep_summary.maybe_finalize(args.run_dir, now=now)
         return 0
     finally:
         try:

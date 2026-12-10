@@ -354,10 +354,10 @@ class TestMainIncrementalWrite(unittest.TestCase):
             return _payload()["data"]
 
         def capture_stub(verdicts, now, window_min=20.0, fetch=None,
-                         deadline=None, on_event_rows=None, breaker=None):
+                         deadline=None, on_event_rows=None, breaker=None, **kwargs):
             return orig_capture(verdicts, now, window_min,
                                 fetch=fake_fetch, deadline=deadline, breaker=breaker,
-                                on_event_rows=on_event_rows)
+                                on_event_rows=on_event_rows, **kwargs)
 
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z"]
         with mock.patch.object(co, "capture_due",
@@ -379,11 +379,11 @@ class TestMainIncrementalWrite(unittest.TestCase):
         orig_capture = co.capture_due
 
         def capture_stub(verdicts, now, window_min=20.0, fetch=None,
-                         deadline=None, on_event_rows=None, breaker=None):
+                         deadline=None, on_event_rows=None, breaker=None, **kwargs):
             # Deliberately never invokes on_event_rows.
             return orig_capture(verdicts, now, window_min,
                                 fetch=lambda eid: _payload()["data"],
-                                deadline=deadline)
+                                deadline=deadline, **kwargs)
 
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z"]
         with mock.patch.object(co, "capture_due",
@@ -407,11 +407,11 @@ class TestMainIncrementalWrite(unittest.TestCase):
         orig_capture = co.capture_due
 
         def capture_stub(verdicts, now, window_min=20.0, fetch=None,
-                         deadline=None, on_event_rows=None, breaker=None):
+                         deadline=None, on_event_rows=None, breaker=None, **kwargs):
             return orig_capture(verdicts, now, window_min,
                                 fetch=lambda eid: _payload()["data"],
                                 deadline=deadline, breaker=breaker,
-                                on_event_rows=on_event_rows)
+                                on_event_rows=on_event_rows, **kwargs)
 
         with mock.patch.object(co, "capture_due",
                                side_effect=capture_stub):
@@ -440,11 +440,11 @@ class TestMainIncrementalWrite(unittest.TestCase):
         orig_capture = co.capture_due
 
         def capture_stub(verdicts, now, window_min=20.0, fetch=None,
-                         deadline=None, on_event_rows=None, breaker=None):
+                         deadline=None, on_event_rows=None, breaker=None, **kwargs):
             return orig_capture(verdicts, now, window_min,
                                 fetch=lambda eid: _payload()["data"],
                                 deadline=deadline, breaker=breaker,
-                                on_event_rows=on_event_rows)
+                                on_event_rows=on_event_rows, **kwargs)
 
         with mock.patch.object(co, "capture_due",
                                side_effect=capture_stub):
@@ -561,11 +561,11 @@ class TestAdversarialFixes(unittest.TestCase):
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z"]
 
         def capture_stub(verdicts, now, window_min=20.0, fetch=None,
-                         deadline=None, on_event_rows=None, breaker=None):
+                         deadline=None, on_event_rows=None, breaker=None, **kwargs):
             return orig_capture(verdicts, now, window_min,
                                 fetch=lambda eid: _payload()["data"],
                                 deadline=deadline, breaker=breaker,
-                                on_event_rows=on_event_rows)
+                                on_event_rows=on_event_rows, **kwargs)
 
         with mock.patch.object(co, "capture_due",
                                side_effect=capture_stub):
@@ -582,10 +582,10 @@ class TestAdversarialFixes(unittest.TestCase):
         argv2 = ["--run-dir", run_dir2, "--now", "2026-12-02T11:40:00Z"]
 
         def capture_stub_no_cb(verdicts, now, window_min=20.0, fetch=None,
-                               deadline=None, on_event_rows=None, breaker=None):
+                               deadline=None, on_event_rows=None, breaker=None, **kwargs):
             return orig_capture(verdicts, now, window_min,
                                 fetch=lambda eid: _payload()["data"],
-                                deadline=deadline)
+                                deadline=deadline, **kwargs)
 
         with mock.patch.object(co, "capture_due",
                                side_effect=capture_stub_no_cb):
