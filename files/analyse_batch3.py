@@ -1645,7 +1645,15 @@ for eid in IDS:
                 for c in scored
                 if c["family"] == "asian_handicap" and c["outcome"] == dom]
             if ah:
-                ah.sort(key=lambda c: c["score"]["total"], reverse=True)
+                # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the
+                # combined score is reporting-only — the pivot target
+                # is the max-calibrated-edge AH line, not the
+                # max-combined-score one. Flag OFF: as before.
+                ah.sort(key=lambda c: ((c["score"]["value_edge"],
+                                        c["not_lose"])
+                                       if gs.phase7_objective() else
+                                       c["score"]["total"]),
+                        reverse=True)
                 pick = ah[0]
                 pivoted = True
             else:
@@ -1667,7 +1675,15 @@ for eid in IDS:
                             or gs.edge_gate_passes(
                                 c["score"]["value_edge"]))]
                 if alt:
-                    alt.sort(key=lambda c: c["score"]["total"], reverse=True)
+                    # Phase 7 (10 Dec 2026): the combined score is
+                    # reporting-only — the fallback landing is the
+                    # max-calibrated-edge line, not the max-combined
+                    # one. Flag OFF: as before.
+                    alt.sort(key=lambda c: ((c["score"]["value_edge"],
+                                            c["not_lose"])
+                                           if gs.phase7_objective() else
+                                           c["score"]["total"]),
+                             reverse=True)
                     pick = alt[0]
                     pivoted = True
             if pivoted:
@@ -1685,12 +1701,25 @@ for eid in IDS:
         # (not_lose, total) key picked the shortest line first, same defect
         # as the pivot fallback. Flag OFF only: flag ON the pick stays
         # None and the NO_BET path below runs with the gate reason.
+        # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the combined
+        # score is reporting-only even here — the fallback pick is the
+        # max-calibrated-edge line. (With the Phase 3 flag ON this
+        # branch does not run at all; with Phase 7 ON and Phase 3 OFF
+        # it picks by edge, never by combined score.)
         inset = [c for c in scored if c["in_set"]]
         if inset:
-            pick = max(inset, key=lambda c: (c["score"]["total"], c["not_lose"]))
+            pick = max(inset, key=lambda c: ((c["score"]["value_edge"],
+                                              c["not_lose"])
+                                             if gs.phase7_objective() else
+                                             (c["score"]["total"],
+                                              c["not_lose"])))
         elif scored:
             pool = scored
-            pick = max(pool, key=lambda c: (c["score"]["total"], c["not_lose"]))
+            pick = max(pool, key=lambda c: ((c["score"]["value_edge"],
+                                             c["not_lose"])
+                                            if gs.phase7_objective() else
+                                            (c["score"]["total"],
+                                             c["not_lose"])))
     if pick is None:
         # Phase 3 flag ON: the gate emptied the pool — the reason is
         # the gate, not a missing market.

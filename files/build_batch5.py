@@ -1493,7 +1493,12 @@ def pick(eid, M, cands):
     # a shrunk rate >= 65% to ship; the shrinkage itself stays).
     # best Under-direction candidate (for rule-18 pivot detection)
     unders = [c for c in sel if c["direction"] == "under"]
-    best_under = max(unders, key=lambda c: c["combined_score"]) if unders else None
+    # Phase 7 (10 Dec 2026): the combined score is reporting-only —
+    # the strongest Under is the max-calibrated-edge one, not the
+    # max-combined-score one. Flag OFF: as before.
+    best_under = max(unders, key=lambda c: ((c["value_edge"], c["raw_pct"])
+                                            if gs.phase7_objective() else
+                                            c["combined_score"])) if unders else None
     # FIX 5 Dec 2026 (§2(b)+(e), D-c/C1 + A1): the final decision —
     # max calibrated Edge among raw_prob >= 50% and non-Under, with
     # the story verdict breaking value-near-ties (within 5 pts).
@@ -1521,7 +1526,14 @@ def pick(eid, M, cands):
     tier = 1 if pick_c["in_set"] else 5
     # rule 18: if the best Under-direction candidate outscores the pick, pivot.
     pivoted = False; orig_under = None
-    if best_under is not None and best_under["combined_score"] > pick_c["combined_score"] + 2:
+    # Phase 7 (10 Dec 2026): the trigger compares calibrated edge,
+    # not combined score — "the Under outscores the pick by more than
+    # 2" is now "its calibrated edge beats the pick's by more than 2
+    # points". Flag OFF: the combined-score comparison, as before.
+    _under_beats = ((best_under["value_edge"] > pick_c["value_edge"] + 2)
+                    if gs.phase7_objective() else
+                    (best_under["combined_score"] > pick_c["combined_score"] + 2))
+    if best_under is not None and _under_beats:
         # pivot: dominant-team AH line clearing raw edge >= +3
         dom = "home" if M["ph"] >= M["pa"] else "away"
         # NE28 (F6): record every dominant-side AH line considered and
@@ -1537,7 +1549,13 @@ def pick(eid, M, cands):
               # new basis.
               if gs.value_gate_passes(c["value_edge"]) and c["lv_pct"] >= 60]
         if ah:
-            ah.sort(key=lambda c: c["combined_score"], reverse=True)
+            # Phase 7 (10 Dec 2026): reporting-only — the pivot
+            # target is the max-calibrated-edge AH line. Flag OFF:
+            # as before.
+            ah.sort(key=lambda c: ((c["value_edge"], c["raw_pct"])
+                                   if gs.phase7_objective() else
+                                   c["combined_score"]),
+                    reverse=True)
             pick_c = ah[0]; pivoted = True
         else:
             # next strongly-supported market by combined score.
@@ -1569,14 +1587,22 @@ def pick(eid, M, cands):
             alt_ok = [c for c in alt
                       if c["value_edge"] >= gs.PIVOT_FALLBACK_VALUE_FLOOR]
             if alt_ok:
-                alt_ok.sort(key=lambda c: c["combined_score"], reverse=True)
+                # Phase 7 (10 Dec 2026): reporting-only — the
+                # fallback landing is the max-calibrated-edge line.
+                # Flag OFF: as before.
+                alt_ok.sort(key=lambda c: ((c["value_edge"], c["raw_pct"])
+                                           if gs.phase7_objective() else
+                                           c["combined_score"]),
+                            reverse=True)
                 pick_c = alt_ok[0]; pivoted = True
             elif alt:
                 # Nothing clears the floor: do NOT pivot. Record the
                 # blocked attempt (best blocked candidate by combined
                 # score) on the pick via pivot_record; pivoted stays
                 # False and the decide_pick pick stands.
-                _blocked = max(alt, key=lambda c: c["combined_score"])
+                _blocked = max(alt, key=lambda c: ((c["value_edge"], c["raw_pct"])
+                                                        if gs.phase7_objective() else
+                                                        c["combined_score"]))
                 pick_c = dict(pick_c)
                 pick_c["pivot_record"] = {
                     "original_under_market":
@@ -1786,8 +1812,14 @@ def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
             cs = _pick_pool(k)
             # FIX 5 Dec 2026: tie-break by combined score (see
             # analyse_batch4 — two lines can tie on calibrated edge).
+            # Phase 7 (10 Dec 2026): the combined score is
+            # reporting-only, so with GOAT_PHASE7_OBJECTIVE=ON the
+            # tie-break is raw probability (raw_pct) instead — still
+            # order-independent, never the combined score.
             d["combined_score"] = (round(max(cs, key=lambda c: (c["value_edge"],
-                                                              c["combined_score"]))["combined_score"], 2)
+                                                              (c["raw_pct"]
+                                                               if gs.phase7_objective() else
+                                                               c["combined_score"])))["combined_score"], 2)
                                    if cs else 0.0)
         # NE25: the family's best line — the max-EDGE eligible line,
         # the line whose combined score the family records (for the
@@ -1797,7 +1829,9 @@ def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
         elig = _pick_pool(k)
         d["best_line"] = (best_line_dict(
             eid, max(elig, key=lambda c: (c["value_edge"],
-                                          c["combined_score"])))
+                                          (c["raw_pct"]
+                                           if gs.phase7_objective() else
+                                           c["combined_score"]))))
             if elig else None)
     # D25/A-fix + D5 (3 Dec 2026): record what was NOT priceable, never
     # silently skip it — halves rates quarantined to the season split
