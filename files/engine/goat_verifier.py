@@ -83,6 +83,9 @@ from .goat_verifier_rederive import (  # noqa: E402
     check_slip_arithmetic, infer_family, is_under_direction,
     league_corner_mean, league_half_means, rederive_leg,
 )
+import goat_scoring  # noqa: E402  Phase 7: the post-swap combined_score
+# recomputes with the single-home weights (combined_weights), never a
+# local copy — the F-212 desync must not recur. Stdlib-only, no cycle.
 from .goat_verifier_swap import decide_swap, validate_log, write_swap_log_atomic  # noqa: E402
 from .goat_verifier_withheld import build_withheld_page, write_withheld_event  # noqa: E402
 from .goat_verifier_void import void_status  # noqa: E402
@@ -1017,10 +1020,14 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             # Rule 22 weights are superseded. A swapped leg's recorded
             # combined_score must recompute under the same weights the
             # validator (R22) enforces, or the swap creates an R22 fail.
+            # Phase 7 (10 Dec 2026): the weights come from the single
+            # home (goat_scoring.combined_weights) — LowVar 0.15 with
+            # the flag OFF, 0.00 with it ON. Never a local copy.
+            w_e, w_c, w_d, w_l, w_n = goat_scoring.combined_weights()
             verdict["combined_score"] = round(
-                0.40 * bd.get("edge", 0) + 0.20 * bd.get("confidence", 0)
-                + 0.15 * bd.get("data", 0) + 0.15 * bd.get("lowvar", 0)
-                + 0.10 * bd.get("news", 0), 2)
+                w_e * bd.get("edge", 0) + w_c * bd.get("confidence", 0)
+                + w_d * bd.get("data", 0) + w_l * bd.get("lowvar", 0)
+                + w_n * bd.get("news", 0), 2)
             verdict["verifier_combined_score"] = swapped.get("combined_score")
             verdict["verifier_edge"] = swapped.get("edge")
             # NE28 (F1): the rationale must describe the SHIPPED market,

@@ -103,6 +103,19 @@ import json, os, re, sys
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+try:
+    import goat_scoring  # Phase 7: R22 reads the Rule-22 weights from
+    # the single home (goat_scoring.combined_weights), never a local
+    # copy — the F-212 desync (validator 30/30 vs engine 40/20) must
+    # not recur. goat_scoring is stdlib-only, so no circular import.
+except ImportError:  # layout without goat_scoring.py alongside:
+    goat_scoring = None  # R22 falls back to the pre-Phase-7 weights
+    # and reports it (see _r22_weights) instead of failing silently.
+
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void",
                 # Phase 3 (10 Dec 2026): the edge gate's No bet — no
@@ -326,6 +339,23 @@ def _num(v):
         return None
 
 
+def _r22_weights():
+    """(Edge, Confidence, Data, LowVar, News) weights R22 recomputes
+    with, plus a flag saying whether they came from the single home.
+
+    Phase 7 (10 Dec 2026): the weights are goat_scoring's
+    combined_weights() — 0.40/0.20/0.15/0.15/0.10 with the flag OFF,
+    LowVar 0.00 with it ON. The validator runs in the same env as
+    the scoring run, so the flag it reads is the flag the board was
+    scored under. If goat_scoring cannot be imported (a layout
+    without it alongside), returns the pre-Phase-7 weights and
+    False — the caller reports that loudly instead of failing
+    silently on a stale weight set."""
+    if goat_scoring is not None:
+        return goat_scoring.combined_weights(), True
+    return (0.40, 0.20, 0.15, 0.15, 0.10), False
+
+
 def main():
     args = sys.argv[1:]
     # Positional form: verdicts.json [slips.json] [events.json]; flag form:
@@ -363,6 +393,16 @@ def main():
         events_path = pos[2]
 
     fails, warns = [], []
+
+    # Phase 7 (10 Dec 2026): R22 recomputes with the live Rule-22
+    # weights from the single home. If the home is unavailable the
+    # fallback weights apply and the run says so loudly below (a
+    # WARN finding, not a silent stale weight set).
+    r22_weights, r22_from_home = _r22_weights()
+    if not r22_from_home:
+        warns.append("R22 weights source unavailable (goat_scoring "
+                     "import failed); recomputing with the pre-Phase-7 "
+                     "weights 0.40/0.20/0.15/0.15/0.10")
 
     def fail(msg):
         fails.append(msg)
@@ -500,10 +540,15 @@ def main():
                 else:
                     # F-212 (5 Dec 2026): D-c/C1 weights — 0.40 Edge / 0.20
                     # Confidence (landed, Peter-approved); the old 0.30/0.30
-                    # Rule 22 weights are superseded.
-                    recomputed = (0.40 * bd.get("edge", 0) + 0.20 * bd.get("confidence", 0)
-                                  + 0.15 * bd.get("data", 0) + 0.15 * bd.get("lowvar", 0)
-                                  + 0.10 * bd.get("news", 0))
+                    # Rule 22 weights are superseded. Phase 7 (10 Dec
+                    # 2026): the weights come from the single home
+                    # (_r22_weights, i.e. goat_scoring.combined_weights)
+                    # — LowVar 0.15 with the flag OFF, 0.00 with it ON.
+                    # Never a local copy: the F-212 desync must not recur.
+                    w_e, w_c, w_d, w_l, w_n = r22_weights
+                    recomputed = (w_e * bd.get("edge", 0) + w_c * bd.get("confidence", 0)
+                                  + w_d * bd.get("data", 0) + w_l * bd.get("lowvar", 0)
+                                  + w_n * bd.get("news", 0))
                     if abs(recomputed - cs) > 0.5:
                         fail(f"R22 {tag}: combined_score {cs} != recomputed {recomputed:.2f}")
 
