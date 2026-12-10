@@ -3,7 +3,7 @@
   "generated_from": "9+10 Dec 2026 run folders (events.json, 143 + 96 events)",
   "generator": "audit/build_catalogue.py",
   "date_wat": "2026-12-10",
-  "families_whitelist": 20,
+  "families_whitelist": 21,
   "families_cut": [
    "cards_shots_fouls_offsides"
   ],
@@ -91,8 +91,8 @@
    "market": "1st Half - 1X2",
    "fixtures_9_10dec": 167,
    "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "status": "priced",
+   "reason": "Candidate source for halves \u2014 priced off the half lambdas (D-27)."
   },
   {
    "market": "1st Half - 1X2 & GG/NG",
@@ -106,14 +106,14 @@
    "fixtures_9_10dec": 139,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half - Away Clean Sheet",
    "fixtures_9_10dec": 164,
-   "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "1st Half - Away Exact Bookings",
@@ -132,9 +132,9 @@
   {
    "market": "1st Half - Away O/U",
    "fixtures_9_10dec": 149,
-   "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "family": "team_totals",
+   "status": "priced",
+   "reason": "Candidate source for team_totals \u2014 priced off the half lambdas (D-27)."
   },
   {
    "market": "1st Half - Away Sending Off",
@@ -169,7 +169,7 @@
    "fixtures_9_10dec": 61,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half - Corner Handicap",
@@ -202,9 +202,9 @@
   {
    "market": "1st Half - Double Chance",
    "fixtures_9_10dec": 165,
-   "family": "double_chance",
-   "status": "mapped-not-priced",
-   "reason": "Maps to double_chance but is not a candidate source for it \u2014 the family's pricing reads ['Double Chance']; evaluated, not selected."
+   "family": "halves",
+   "status": "priced",
+   "reason": "Candidate source for halves \u2014 priced off the half lambdas (D-27)."
   },
   {
    "market": "1st Half - Draw No Bet",
@@ -244,9 +244,9 @@
   {
    "market": "1st Half - Home Clean Sheet",
    "fixtures_9_10dec": 164,
-   "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "1st Half - Home Exact Bookings",
@@ -266,8 +266,8 @@
    "market": "1st Half - Home O/U",
    "fixtures_9_10dec": 149,
    "family": "team_totals",
-   "status": "mapped-not-priced",
-   "reason": "Maps to team_totals but is not a candidate source for it \u2014 the family's pricing reads ['Away O/U', 'Home O/U']; evaluated, not selected."
+   "status": "priced",
+   "reason": "Candidate source for team_totals \u2014 priced off the half lambdas (D-27)."
   },
   {
    "market": "1st Half - Home Team Sending Off",
@@ -386,7 +386,7 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Away Saves Over/Under",
@@ -400,14 +400,14 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Away Team Shots O/U",
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Away Throw-Ins Total",
@@ -421,14 +421,14 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Fouls Over/Under",
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Goal Kicks 1X2",
@@ -456,7 +456,7 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Home Saves Over/Under",
@@ -470,14 +470,14 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Home Team Shots O/U",
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Home Throw-Ins Total",
@@ -491,7 +491,7 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Posts and Crossbars 1X2",
@@ -526,7 +526,7 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Shots On Target 1X2",
@@ -547,7 +547,7 @@
    "fixtures_9_10dec": 27,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "1st Half Substitutions O/U",
@@ -581,8 +581,8 @@
    "market": "2nd Half - 1X2",
    "fixtures_9_10dec": 167,
    "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "status": "priced",
+   "reason": "Candidate source for halves \u2014 priced off the half lambdas (D-27)."
   },
   {
    "market": "2nd Half - 1X2 & GG/NG",
@@ -601,16 +601,16 @@
   {
    "market": "2nd Half - Away Clean Sheet",
    "fixtures_9_10dec": 164,
-   "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "2nd Half - Away Team Total",
    "fixtures_9_10dec": 148,
    "family": "team_totals",
-   "status": "mapped-not-priced",
-   "reason": "Maps to team_totals but is not a candidate source for it \u2014 the family's pricing reads ['Away O/U', 'Home O/U']; evaluated, not selected."
+   "status": "priced",
+   "reason": "Candidate source for team_totals \u2014 priced off the half lambdas (D-27)."
   },
   {
    "market": "2nd Half - Correct Score",
@@ -671,16 +671,16 @@
   {
    "market": "2nd Half - Home Clean Sheet",
    "fixtures_9_10dec": 164,
-   "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "2nd Half - Home Team Total",
    "fixtures_9_10dec": 148,
-   "family": "second_half_goals",
-   "status": "mapped-not-priced",
-   "reason": "Maps to second_half_goals but is not a candidate source for it \u2014 the family's pricing reads ['2nd Half - Over/Under', '2nd Half - Total']; evaluated, not selected."
+   "family": "team_totals",
+   "status": "priced",
+   "reason": "Candidate source for team_totals \u2014 priced off the half lambdas (D-27)."
   },
   {
    "market": "2nd Half - Multigoals",
@@ -720,9 +720,9 @@
   {
    "market": "2nd Half Away to Win to Nil Y/N",
    "fixtures_9_10dec": 116,
-   "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "2nd Half DC and Over/Under",
@@ -741,9 +741,9 @@
   {
    "market": "2nd Half Home to Win to Nil Y/N",
    "fixtures_9_10dec": 165,
-   "family": "halves",
-   "status": "mapped-not-priced",
-   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Any Team to lead by 1 Goal",
@@ -804,9 +804,9 @@
   {
    "market": "Away Or Any Clean Sheet",
    "fixtures_9_10dec": 150,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No joint model for result-or-clean-sheet combos \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Away Posts and Crossbars O/U",
@@ -818,9 +818,9 @@
   {
    "market": "Away Team Clean Sheet",
    "fixtures_9_10dec": 195,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Away Team Corner Range",
@@ -944,9 +944,9 @@
   {
    "market": "Away Team Win To Nil",
    "fixtures_9_10dec": 151,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Away Team to lead by 1 Goal",
@@ -1114,14 +1114,14 @@
    "fixtures_9_10dec": 139,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "DC & 2nd Half Both Teams Score",
    "fixtures_9_10dec": 139,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "Double Chance",
@@ -1161,9 +1161,9 @@
   {
    "market": "Draw Or Any Clean Sheet",
    "fixtures_9_10dec": 150,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No joint model for result-or-clean-sheet combos \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Draw Or GG/NG",
@@ -1420,9 +1420,9 @@
   {
    "market": "HT Away to Win to Nil Yes/No",
    "fixtures_9_10dec": 165,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "HT DC and Over/Under",
@@ -1441,16 +1441,16 @@
   {
    "market": "HT Home to Win to Nil Yes/No",
    "fixtures_9_10dec": 165,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "HT/FT & 1st Half Total",
    "fixtures_9_10dec": 141,
    "family": "halves",
    "status": "mapped-not-priced",
-   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - 1X2', '1st Half - Double Chance', '1st Half - Over/Under', '2nd Half - 1X2', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
   },
   {
    "market": "HT/FT & Exact Goals",
@@ -1525,9 +1525,9 @@
   {
    "market": "Home Or Any Clean Sheet",
    "fixtures_9_10dec": 150,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No joint model for result-or-clean-sheet combos \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Home Posts and Crossbars O/U",
@@ -1539,9 +1539,9 @@
   {
    "market": "Home Team Clean Sheet",
    "fixtures_9_10dec": 195,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Home Team Corner Range",
@@ -1665,9 +1665,9 @@
   {
    "market": "Home Team Win To Nil",
    "fixtures_9_10dec": 151,
-   "family": null,
-   "status": "evaluated-not-selected",
-   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+   "family": "clean_sheet",
+   "status": "priced",
+   "reason": "Candidate source for clean_sheet \u2014 priced off the exact Poisson grid (D-27)."
   },
   {
    "market": "Home Team to lead by 1 Goal",
