@@ -106,7 +106,9 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 from goat_scoring import edge_component
@@ -5816,6 +5818,57 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
             "picks_rewritten": picks_rewritten}
 
 
+def _merge_stashed_early_story(out_dir, run_date, stash_path):
+    """Merge a stashed pre-existing story file back into the main run's.
+
+    D-56 (10 Dec 2026): the early pass writes ``story_verdicts.json``
+    into the same run folder the main run later overwrites. Any
+    early-only fixture (kicked off before the main sweep — 9 Dec 2026:
+    Universitario v Alianza Lima, sr:match:77507664, 00:00 kickoff)
+    loses its story verdict in the overwrite, and its report card then
+    has no story line (121 lines for 122 verdicts). main() stashes the
+    pre-existing file before run_board overwrites it; this helper
+    merges its early-only verdicts back in (main wins on overlap)
+    through merge_early_story_verdicts.
+
+    Returns the merge report dict, or None when there is nothing to
+    merge: no stash file, a stash from a different run_date (stale),
+    or no early-only verdicts. A corrupt stash raises ValueError —
+    the same contract as the explicit --merge-early-story path: a
+    half-merged board must never be written silently.
+    """
+    main_path = os.path.join(out_dir, "story_verdicts.json")
+    if not stash_path or not os.path.exists(stash_path):
+        return None
+    if not os.path.exists(main_path):
+        return None
+    with open(stash_path, encoding="utf-8") as f:
+        stash_doc = json.load(f)
+    if not isinstance(stash_doc, dict):
+        raise ValueError("stashed story file %s is not a JSON object"
+                         % (stash_path,))
+    stash_date = stash_doc.get("run_date")
+    want_date = run_date or os.path.basename(os.path.normpath(out_dir))
+    if stash_date and want_date and stash_date != want_date:
+        return {"merged": False,
+                "reason": "stash run_date %r != run date %r"
+                          % (stash_date, want_date),
+                "n_main": None, "n_early": 0, "n_added": 0,
+                "n_overlap": 0, "added_ids": [], "overlap_ids": [],
+                "benchmark_legs": None, "picks_rewritten": False}
+    with open(main_path, encoding="utf-8") as f:
+        main_doc = json.load(f)
+    main_ids = {v.get("eventId") for v in (main_doc.get("verdicts") or [])
+                if isinstance(v, dict)}
+    early_only = [v for v in (stash_doc.get("verdicts") or [])
+                  if isinstance(v, dict) and v.get("eventId")
+                  and v["eventId"] not in main_ids]
+    if not early_only:
+        return None
+    return merge_early_story_verdicts(main_path, stash_path,
+                                      out_dir=out_dir, run_date=run_date)
+
+
 def run_board(events, fd_by_id=None, last5_by_id=None,
               enrichment_by_id=None, out_dir=None, run_date=None,
               engine_verdicts_by_id=None, mode=None, config=None,
@@ -6019,7 +6072,10 @@ def main(argv=None):
     story_benchmark.json + story_shadow_rows_<date>.json, then merges
     the early pass's story verdicts from
     <out>/early_story/story_verdicts.json when present (main wins on
-    overlap; see merge_early_story_verdicts). Never touches
+    overlap; see merge_early_story_verdicts). A pre-existing
+    story_verdicts.json in <out> (the early pass's output, same path
+    the main run overwrites) is stashed first and its early-only
+    verdicts merged back in afterwards (D-56). Never touches
     live files, crons, or the plan doc.
     Option E acquisition wiring: the per-fixture packets are built
     with the NE2 packet adapter (fd rows, last-5, enrichment) when it
@@ -6126,38 +6182,74 @@ def main(argv=None):
         mode = "live"
     elif args.shadow:
         mode = "shadow"
-    result = run_board(events, fd_by_id=fd, last5_by_id=last5,
-                       enrichment_by_id=enr, out_dir=args.out,
-                       run_date=args.date, mode=mode,
-                       config_path=args.config,
-                       devig_method=args.devig_method,
-                       summary_extra={
-                           "packet_adapter": _adapter_used,
-                           "packet_adapter_problems": _adapter_problems,
-                           "fd_rows": sum(1 for v in (fd or {}).values()
-                                          if v),
-                           "last5_rows": sum(
-                               1 for v in (last5 or {}).values() if v)})
-    print(json.dumps(result["summary"], indent=1))
-    # --- Early-pass story merge (7 Dec 2026 fix) ----------------------
-    # The early pass's story verdicts live in
-    # <out>/early_story/story_verdicts.json; any verdict the main run
-    # did not produce (its events.json missed the fixture) is merged
-    # in here, main winning on overlap. A missing early file is a
-    # clean no-op; a corrupt one fails the run loudly -- a board
-    # missing early verdicts must never be delivered silently.
-    if not args.no_merge_early:
-        early_path = args.merge_early_story or os.path.join(
-            args.out, "early_story", "story_verdicts.json")
-        try:
-            merge_report = merge_early_story_verdicts(
-                os.path.join(args.out, "story_verdicts.json"),
-                early_path, out_dir=args.out, run_date=args.date)
-        except (OSError, ValueError) as exc:
-            print("EARLY STORY MERGE FAILED: %s" % (exc,),
-                  file=sys.stderr)
-            return 1
-        print(json.dumps({"early_story_merge": merge_report}, indent=1))
+    # --- Preserve the early pass's story verdicts (D-56, 10 Dec 2026) --
+    # The early pass writes story_verdicts.json into the same run
+    # folder; the main run overwrites it below. Stash the pre-existing
+    # file now, so its early-only verdicts can be merged back in after
+    # run_board (see _merge_stashed_early_story). The stash is a temp
+    # file outside the run folder and is removed in the finally below,
+    # whatever happens next.
+    stash_path = None
+    main_story_path = os.path.join(args.out, "story_verdicts.json")
+    if os.path.exists(main_story_path):
+        stash_fd, stash_path = tempfile.mkstemp(
+            prefix="story_verdicts_early_", suffix=".json")
+        os.close(stash_fd)
+        shutil.copyfile(main_story_path, stash_path)
+    try:
+        result = run_board(events, fd_by_id=fd, last5_by_id=last5,
+                           enrichment_by_id=enr, out_dir=args.out,
+                           run_date=args.date, mode=mode,
+                           config_path=args.config,
+                           devig_method=args.devig_method,
+                           summary_extra={
+                               "packet_adapter": _adapter_used,
+                               "packet_adapter_problems": _adapter_problems,
+                               "fd_rows": sum(1 for v in (fd or {}).values()
+                                              if v),
+                               "last5_rows": sum(
+                                   1 for v in (last5 or {}).values() if v)})
+        print(json.dumps(result["summary"], indent=1))
+        # --- Early-pass story merge (7 Dec 2026 fix) ----------------------
+        # The early pass's story verdicts live in
+        # <out>/early_story/story_verdicts.json; any verdict the main run
+        # did not produce (its events.json missed the fixture) is merged
+        # in here, main winning on overlap. A missing early file is a
+        # clean no-op; a corrupt one fails the run loudly -- a board
+        # missing early verdicts must never be delivered silently.
+        if not args.no_merge_early:
+            early_path = args.merge_early_story or os.path.join(
+                args.out, "early_story", "story_verdicts.json")
+            try:
+                merge_report = merge_early_story_verdicts(
+                    os.path.join(args.out, "story_verdicts.json"),
+                    early_path, out_dir=args.out, run_date=args.date)
+            except (OSError, ValueError) as exc:
+                print("EARLY STORY MERGE FAILED: %s" % (exc,),
+                      file=sys.stderr)
+                return 1
+            print(json.dumps({"early_story_merge": merge_report}, indent=1))
+        # --- Stashed early story merge (D-56) ---------------------------
+        # The pre-existing file stashed above is the early pass's
+        # output (same path the main run just overwrote). Merge its
+        # early-only verdicts back in; main wins on overlap.
+        if stash_path is not None:
+            try:
+                stash_report = _merge_stashed_early_story(
+                    args.out, args.date, stash_path)
+            except (OSError, ValueError) as exc:
+                print("EARLY STORY STASH MERGE FAILED: %s" % (exc,),
+                      file=sys.stderr)
+                return 1
+            if stash_report is not None:
+                print(json.dumps({"early_story_stash_merge": stash_report},
+                                 indent=1))
+    finally:
+        if stash_path is not None:
+            try:
+                os.remove(stash_path)
+            except OSError:
+                pass
     return 0
 
 
