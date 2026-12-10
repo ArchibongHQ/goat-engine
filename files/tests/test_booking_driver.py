@@ -224,9 +224,11 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         self.assertEqual(overnight["requested"], 0)
         self.assertIn("pool empty", overnight["error"])
         # The regen journal holds the booked slips but NOT overnight.
+        # F-251: journal keys are display names (the spelling the API
+        # booker uses), so the same slip is skipped by either booker.
         journal = json.load(open(self.journal))
-        self.assertNotIn("overnight", journal["slips"])
-        self.assertIn("lottery_ticket", journal["slips"])
+        self.assertNotIn("Overnight", journal["slips"])
+        self.assertIn("Lottery ticket", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
         codes = json.load(open(os.path.join(self.out_dir, "codes.json")))
@@ -393,6 +395,22 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                              "1X2")
             self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
                              "Home")
+            # F-251: every booked leg records the bound ids the
+            # checklist's C9 triple check compares against the slip
+            # leg (market id + specifier + outcome id), plus the
+            # re-price record (None: this booker has no re-price
+            # context). The fake binder binds everything to market
+            # id 5 with outcome id 1; the Tier 1 legs carry
+            # specifier "total=1.5", the 1X2 legs "".
+            for b in log["slips"]["three_odds"]["booked_legs"]:
+                self.assertEqual(b["bound_market_id"], "5")
+                self.assertEqual(b["bound_specifier"], "total=1.5")
+                self.assertEqual(b["bound_outcome_id"], "1")
+                self.assertIsNone(b["reprice"])
+            self.assertEqual(
+                defen["sr:match:90000001"]["bound_specifier"], "")
+            self.assertEqual(
+                defen["sr:match:90000001"]["bound_outcome_id"], "1")
             dup = log["slips"]["defensible_10"]
             # F-245: a slip whose legs all vanished is a faithful drop —
             # booked_legs [], no error, note records why.
