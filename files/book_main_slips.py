@@ -162,7 +162,16 @@ MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
 # ne15-e2e-ecp4u21w): '3 odds' identical 5 legs, 'Halves 10' identical
 # 1 leg, the other 7 legs identical sets. Do not re-pin to 5b188626 —
 # that pin is the pre-D-17/pre-D-21/pre-D-23 output.
-SLIPS_JSON_MD5 = "6798d11d249ffbd94975784577a5c272"
+# Re-pin (10 Dec 2026, rebase onto main 727d15d — Phase 4): md5
+# 6798d11d -> a62cfdd3, same 5 slips, same legs byte-for-byte
+# (verified against live run ne15-e2e-ecp4u21w; two runs agree on
+# a62cfdd3). Only the per-slip note text changed: Phase 4's v2.5
+# config notes name the calibrated-edge rank key ("ranked by
+# calibrated edge (Phase 4; combined score while the Phase 4 flag is
+# OFF)") on '3 odds', 'Halves 10' and 'NONSENIOR'. The envelope
+# (date, generated_at, note) is unchanged. The flag is OFF here, so
+# the builder still ranks by combined score — the legs did not move.
+SLIPS_JSON_MD5 = "a62cfdd3655f07fd761569d894a5c951"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.
