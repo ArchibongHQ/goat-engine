@@ -2540,6 +2540,184 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
     return "too_far"
 
 
+# ---------------------------------------------------------------- D-42
+# Non-senior / no-story exclusion (Peter, 10 Dec 2026, decided by
+# delegation: "rich or average stats data" = Data score >= 40, because
+# existing code already uses Data < 40 for thin-data — see
+# analyse_batch1.py `thin = data < 40` and the verdicts' thin_data
+# flag, which agrees with score_breakdown["data"] < 40 on every
+# recorded verdict).
+#
+# Rule: a fixture that is non-senior (youth, women, reserve) or has no
+# story is excluded (No bet) UNLESS its Data score is >= 40.
+#
+# Non-senior here is the D-17 classification — the same marker rules as
+# story_selector.classify_fixture (canonical) and
+# slip_builder.classify_nonsenior (mirror), NOT the verdict's `level`
+# field: level_of only detects Women/U21/U23, so it misses development
+# competitions such as U19 Premier League, Premier League 2, EFL
+# Trophy and Premier League Cup (6 fixtures on the 9 Dec board carry
+# level "Senior" but classify as development). A mirror is used, not
+# an import, because this module is stdlib-only and must not depend on
+# the slip/story modules; tests/test_d42_non_senior_exclusion.py pins
+# the mirror in agreement with slip_builder.classify_nonsenior on a
+# shared fixture table (the test_nonsenior_slip.py precedent).
+#
+# This is an explicit exception to rule 21 (every fixture gets a
+# market): the excluded fixture gets a structured No-bet reason code
+# (d42_non_senior / d42_no_story) instead of a market. The codes are
+# registered in merge_main.PERMITTED_NB_CODES and
+# validate_board.NO_BET_CODES, like Phase 3's no_positive_edge.
+#
+# Placement: the gate runs in merge_main.py, after
+# apply_story_at_merge (the story binding settles the final pick
+# first) and before the REQUIRED-field loop (so the converted No-bet
+# verdicts are validated as No-bets, not as selections) and before the
+# early verdicts are appended (already-booked overnight verdicts are
+# never touched). The early driver (build_early_analysis.py) is NOT
+# gated here: at 22:00 the story has not run yet, so the no-story arm
+# cannot be evaluated there, and its NO_BET plumbing
+# (early_no_bets.json) carries a single whole-list code, not
+# per-fixture codes. Gating the early pass is a follow-up, not this
+# change.
+#
+# Fail-open rules: the flag defaults OFF (flag OFF changes nothing);
+# a verdict with no usable Data score is never excluded (Data unknown
+# fails open here, unlike the slip routing's fail-closed); when the
+# story file is unavailable, has_story defaults True so the no-story
+# arm cannot fire on a pipeline outage.
+
+D42_DATA_THRESHOLD = 40
+D42_NON_SENIOR_CODE = "d42_non_senior"
+D42_NO_STORY_CODE = "d42_no_story"
+D42_FLAG_ENV = "GOAT_D42_NON_SENIOR_EXCLUSION"
+
+_D42_WOMEN_MARKERS = ("women", "wom", "female", "ladies")
+_D42_WOMEN_INTL_MARKERS = (
+    "international", "world cup", "euro", "euros", "nations",
+    "olympic", "friendly", "championship", "qualif")
+_D42_DEV_MARKERS = (
+    "u21", "u23", "u19", "u20", "u18", "u17", "reserve", "reserves",
+    "youth", "academy", "junior", "development", "premier league 2",
+    "efl trophy")
+
+
+def d42_exclusion_on():
+    """True when the D-42 exclusion is enabled (env flag, default OFF)."""
+    return os.environ.get(D42_FLAG_ENV, "").strip().lower() in (
+        "1", "true", "yes")
+
+
+def d42_classify(v):
+    """Non-senior class of one verdict's fixture, mirroring
+    story_selector.classify_fixture / slip_builder.classify_nonsenior:
+    "senior" | "development" | "women_senior" | "women_club".
+    Returns (class, reason)."""
+    league = v.get("league") or ""
+    home = v.get("home") or ""
+    away = v.get("away") or ""
+    low_league = league.lower()
+    text = low_league + " " + home.lower() + " " + away.lower()
+    if any(k in low_league for k in _D42_WOMEN_MARKERS):
+        intl = any(k in low_league for k in _D42_WOMEN_INTL_MARKERS)
+        return ("women_senior" if intl else "women_club",
+                "women's %s competition"
+                % ("senior international" if intl else "club"))
+    if any(re.search(r"\b" + re.escape(m) + r"\b", text)
+           for m in _D42_DEV_MARKERS):
+        return ("development",
+                "development/reserve/youth marker in competition "
+                "or team name")
+    return "senior", "senior competition"
+
+
+def d42_data_score(v):
+    """Data score 0-100 for one verdict: score_breakdown["data"] when
+    present, else None. The thin_data flag is NOT a score — see
+    d42_is_thin for the fallback."""
+    sb = v.get("score_breakdown") or {}
+    d = sb.get("data")
+    if isinstance(d, (int, float)) and not isinstance(d, bool):
+        return d
+    return None
+
+
+def d42_is_thin(v):
+    """True when the fixture's Data score is below the D-42 threshold
+    (Data < 40). Prefers the numeric score; falls back to the recorded
+    thin_data flag (which agrees with data < 40 on every recorded
+    verdict). Data unknown -> False (fail-open: never exclude)."""
+    d = d42_data_score(v)
+    if d is not None:
+        return d < D42_DATA_THRESHOLD
+    if v.get("thin_data") is True:
+        return True
+    return False
+
+
+def d42_exclusion_code(v, has_story=True):
+    """D-42 no-bet reason code for verdict v, or None when the fixture
+    keeps its selection. has_story: True when a story verdict exists
+    for the eventId (False = no story). When the story file is
+    unavailable the caller passes True (fail-open)."""
+    if not d42_exclusion_on():
+        return None
+    if v.get("verdict") != "SELECTION":
+        return None
+    if not d42_is_thin(v):
+        return None
+    cls, _why = d42_classify(v)
+    if cls != "senior":
+        return D42_NON_SENIOR_CODE
+    if not has_story:
+        return D42_NO_STORY_CODE
+    return None
+
+
+def apply_d42_exclusion(v, code):
+    """Convert a SELECTION verdict to the NO_BET shape the batch
+    drivers emit (analyse_batch1.py NO_BET verdicts): pick fields
+    nulled, evaluated_families kept with no family selected, Data and
+    level kept for audit. Records the structured reason code and a
+    rationale naming the rule, the class/level and the Data score.
+    Returns the code. The verdict is mutated in place."""
+    data = d42_data_score(v)
+    cls, why = d42_classify(v)
+    level = v.get("level") or "Senior"
+    data_txt = ("%.0f" % data) if data is not None else "unknown"
+    if code == D42_NON_SENIOR_CODE:
+        text = ("D-42: no selection — %s fixture (%s; level %s) with "
+                "thin stats data (Data %s < 40); non-senior fixtures "
+                "are excluded unless Data >= 40."
+                % (cls, why, level, data_txt))
+    else:
+        text = ("D-42: no selection — no story for this fixture with "
+                "thin stats data (Data %s < 40; level %s); fixtures "
+                "with no story are excluded unless Data >= 40."
+                % (data_txt, level))
+    v["verdict"] = "NO_BET"
+    v["market"] = None
+    v["market_family"] = None
+    v["market_id"] = None
+    v["outcome"] = None
+    v["odds"] = None
+    v["specifier"] = ""
+    v["combined_score"] = None
+    v["score_breakdown"] = None
+    v["flag_for_oddsportal"] = False
+    v["pivoted"] = False
+    v["original_under_market"] = None
+    v["no_bet_reason_code"] = code
+    v["no_bet_reason"] = text
+    v["rationale"] = text
+    efs = v.get("evaluated_families")
+    if isinstance(efs, dict):
+        for fam in efs.values():
+            if isinstance(fam, dict) and fam.get("selected"):
+                fam["selected"] = False
+    return code
+
+
 def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
                          events_by_id=None, decide_pick=None,
                          final_story_flags=None, story_status="ok"):
