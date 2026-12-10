@@ -2,7 +2,7 @@
 """Stage the 5 Dec 2026 early-pass board from the single-file driver output.
 
 Reads early_analysis.json (build_early_analysis.py verdicts), asserts the
-merge contract (SELECTION, 16 canonical family keys in order, numeric
+merge contract (SELECTION, 22 canonical family keys in order, numeric
 combined_score on every family, specifier present), sorts by kickoff, appends
 the Palmeiras U20 NO_BET (data_void — props-only markets, no priceable
 market under the 16-family driver), and builds the pre-verifier Overnight
@@ -42,7 +42,7 @@ def atomic_write(path, obj):
 
 
 def no_bet_families():
-    """16 canonical keys, 0.0 scores, honest not-offered reasons (mirrors the
+    """22 canonical keys, 0.0 scores, honest not-offered reasons (mirrors the
     main run's NO_BET shape: bookAs null, pick fields null)."""
     reasons = {
         "1x2": "No 1X2 market offered on this fixture.",
@@ -62,6 +62,10 @@ def no_bet_families():
         "corners": "No corner markets offered on this fixture.",
         "second_half_goals": "No second-half goals market offered on this fixture.",
         "excluded_number_of_goals": "No Excluded Number of Goals market offered on this fixture.",
+        "anytime_goalscorer": "No Anytime Goalscorer market offered on this fixture.",
+        "shots_on_target": "No Shots on Target market offered on this fixture.",
+        "draw_or_btts": "No Draw or BTTS market offered on this fixture.",
+        "clean_sheet": "No Clean Sheet / Win to Nil market offered on this fixture.",  # D-27 (10 Dec 2026)
         "cards_shots_fouls_offsides": "No shots/fouls/offsides/cards markets offered on this fixture.",
     }
     return {k: {"best_line": None, "combined_score": 0.0,
