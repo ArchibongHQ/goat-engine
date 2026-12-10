@@ -232,6 +232,12 @@ def sharp_clv_for_pick(pick, sharp_close):
         "bookmaker": sharp_close.get("bookmaker", "pinnacle"),
         "clvSourceQuality": sharp.QUALITY_KICKOFF_PROXY,
         "source": sharp_close.get("source"),
+        # D-13 (10 Dec 2026): the reference row carries the close's
+        # timestamp too, so a scored pick's sharp CLV is auditable
+        # without opening sharp_closing.json. Old close files without
+        # created_at simply leave the field out.
+        "closing_created_at": (sharp_close.get("created_at") or {}).get(outcome)
+        if isinstance(sharp_close.get("created_at"), dict) else None,
         "analysis_odds": float(analysis_odds),
         "closing_odds": float(close),
         "closing_odds_fair": float(basis),

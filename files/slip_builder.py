@@ -176,14 +176,15 @@ except ImportError:  # pragma: no cover - missing sibling module
 
 try:
     # F5b sharp edge (Week 2): sharp_edge.py annotates legs with the
-    # Pinnacle sharp edge + the report-only flag, and supplies the
-    # "sharp_edge" rank key. Defensive like slip_honesty: if the
-    # module is not beside this one (a partial landing), slips still
-    # build -- sharp_closes are ignored and each slip records that
-    # the sharp edge was unavailable instead of crashing the run.
-    # The ranker itself reads only leg dicts, so a config naming
-    # "sharp_edge" still builds (legs without a record rank by
-    # combined_score, exactly as unmapped legs do).
+    # Pinnacle sharp edge + the report-only flag. Defensive like
+    # slip_honesty: if the module is not beside this one (a partial
+    # landing), slips still build -- sharp_closes are ignored and each
+    # slip records that the sharp edge was unavailable instead of
+    # crashing the run. D-13 (10 Dec 2026): the "sharp_edge" rank key
+    # is LOCKED OUT -- it is not in VALID_RANK_KEYS, so no config can
+    # name it and the sharp price can never choose a pick. The
+    # ranker below stays only for the direct unit test; it is
+    # unreachable from any config.
     import sharp_edge
     _SHARP_EDGE_AVAILABLE = True
 except ImportError:  # pragma: no cover - missing sibling module
@@ -222,7 +223,13 @@ VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
-                   "calibrated_p", "sharp_edge")
+                   "calibrated_p")
+# D-13 (10 Dec 2026): "sharp_edge" is deliberately NOT a valid rank
+# key. The Pinnacle sharp price is a closing-line-value REFERENCE
+# only -- it is recorded on the pick, never used to choose one. Any
+# config naming "sharp_edge" fails validation with SlipConfigError,
+# so no slip can ever rank by it (see
+# tests/test_d13_sharp_reference_only.py).
 VALID_POOLS = ("eligible", "eligible_early")
 
 # 5 Dec 2026 value fix (FIX_PLAN §5/§9, Peter-approved D-a A2 / D-b B2 /
@@ -693,10 +700,12 @@ def _sharp_edge_pct(v):
 def _rank_sharp_edge(legs):
     """F5b rank key: rank by sharp edge descending (best sharp price
     first), tiebreak combined_score, then kickoff. Legs without a
-    sharp edge sort last (never zero-filled). The weight itself is a
-    Loop-tunable program.md hypothesis -- this key only exposes the
-    input; no shipped category uses it yet, so landing it changes no
-    slip until a config names it."""
+    sharp edge sort last (never zero-filled). D-13 (10 Dec 2026):
+    LOCKED OUT -- "sharp_edge" is not in VALID_RANK_KEYS, so no
+    config can name this key and the sharp price can never choose a
+    pick. The function stays only for the direct unit test
+    (tests/test_sharp_edge.py::TestRanker); it is unreachable from
+    any config."""
     def key(x):
         pct = _sharp_edge_pct(x)
         if pct is None:
