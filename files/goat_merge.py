@@ -793,6 +793,11 @@ def _strip_proxy_note(v):
     return "; ".join(t.strip() for t in removed if t.strip())
 
 
+# Sentinel for "no best_line key at all" in _best_pick (D-67 Fix-9):
+# distinct from best_line None, which means "no eligible line".
+_NO_BEST_LINE = object()
+
+
 def _best_pick(v):
     """Fix 9: check the selection against the recorded family scores.
 
@@ -802,8 +807,16 @@ def _best_pick(v):
     banned by rule 17 (Under-direction) and cut families (F-228 ruling,
     7 Dec 2026: a cut family may be RECORDED evaluated-not-selected when
     offered — selected false — but it is never eligible to be the pick,
-    so it never enters the best-pick scoring pool). The dict carries the
-    17 canonical whitelist families (5 Dec 2026, D-b B2 as amended
+    so it never enters the best-pick scoring pool). Under
+    GOAT_PHASE2_STORY_FIRST (Phase 2, D-67 Fix-9) the rule-17 exclusion
+    keys off meaning, not prose: the "banned by rule 17" sentence in a
+    reason is a note about a family's non-selected Under-direction
+    lines, and after a story swap selects the family the note is stale
+    — so a family is excluded only when its structured best_line is
+    explicitly None (no eligible line recorded) and it is not the
+    selected family; a family with no best_line key at all keeps the
+    prose rule because there is no structured record to key off. The
+    dict carries the 17 canonical whitelist families (5 Dec 2026, D-b B2 as amended
     A2/A3; + clean_sheet, D-27, 10 Dec 2026) plus the cut families when offered; a cut family marked
     selected, or an unknown key, is a problem."""
     problems, flags = [], []
@@ -837,7 +850,17 @@ def _best_pick(v):
         if fam in CUT_FAMILIES:
             continue  # recorded, never eligible — cannot be the pick
         reason = str(d.get("reason") or "").lower()
-        if "banned by rule 17" in reason:
+        if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+                "1", "true", "yes"):
+            # D-67 Fix-9: eligibility keys off meaning, not prose (see
+            # the docstring). best_line is the structured record: an
+            # explicitly-None best_line means no eligible line.
+            _bl = d.get("best_line", _NO_BEST_LINE)
+            if _bl is None and not d.get("selected"):
+                continue
+            if _bl is _NO_BEST_LINE and "banned by rule 17" in reason:
+                continue
+        elif "banned by rule 17" in reason:
             continue
         scored[fam] = _num(d.get("combined_score"))
     if not scored:
