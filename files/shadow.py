@@ -136,7 +136,9 @@ FLAG_SHADOW = "shadow"
 FLAG_DISABLED = "disabled"
 FLAGS = (FLAG_LIVE, FLAG_SHADOW, FLAG_DISABLED)
 
-# Plan §6 rule 23 — the 16 canonical family keys.
+# Plan §6 rule 23 — the 17 canonical family keys (16 + clean_sheet,
+# D-27, 10 Dec 2026; the family is adopted with a flag-gated rollout,
+# so it tracks live like the other adopted families).
 CANONICAL_FAMILIES = (
     "1x2",
     "double_chance",
@@ -153,6 +155,15 @@ CANONICAL_FAMILIES = (
     "goal_bounds",
     "to_qualify",
     "corners",
+    # D-27 rebase follow-up, 10 Dec 2026: Phase 1's four families are
+    # adopted on main now, PR #95 merged, so they belong in the live
+    # registry too — the rollout flag, not this list, is the rollout
+    # control. second_half_goals and excluded_number_of_goals are
+    # still absent — pre-existing, flagged in the D-27 report.
+    "anytime_goalscorer",
+    "shots_on_target",
+    "draw_or_btts",
+    "clean_sheet",
     "cards_shots_fouls_offsides",
 )
 
@@ -199,14 +210,14 @@ class ShadowLegInSlipError(ShadowError):
 # ---------------------------------------------------------------------------
 # Track registry + tagging
 # ---------------------------------------------------------------------------
-# In-memory track per family. The 16 canonical families default to live
+# In-memory track per family. The 17 canonical families default to live
 # (they are the board's families today); any family not in the registry
 # defaults to shadow — a new family is guilty until proven innocent.
 _FAMILY_TRACK = {f: TRACK_LIVE for f in CANONICAL_FAMILIES}
 
 
 def reset_tracks():
-    """Restore the default registry (all 16 canonical families live).
+    """Restore the default registry (all 17 canonical families live).
     Used by tests; the pipeline seeds the registry from flags.json."""
     _FAMILY_TRACK.clear()
     _FAMILY_TRACK.update({f: TRACK_LIVE for f in CANONICAL_FAMILIES})

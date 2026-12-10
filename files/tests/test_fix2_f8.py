@@ -40,7 +40,8 @@ NEW_VERDICT_KEYS = {
 }
 # F-226 (7 Dec 2026): 18 keys — the 16 whitelist keys plus the two
 # cut families, now RECORDED as evaluated-not-selected (F-228 ruling).
-# Phase 1 (10 Dec 2026): 21 keys — 20 whitelist keys (anytime_goalscorer,
+# Phase 1 (10 Dec 2026): 22 keys — 21 whitelist keys (anytime_goalscorer,
+# D-27 (10 Dec 2026): 22 keys — clean_sheet joins the whitelist.
 # shots_on_target, draw_or_btts added; asian_totals moved CUT -> WHITELIST)
 # plus the ONE cut family (cards_shots_fouls_offsides).
 CANONICAL_FAMILIES = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
@@ -50,6 +51,7 @@ CANONICAL_FAMILIES = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
                       "second_half_goals", "excluded_number_of_goals",
                       "asian_totals", "anytime_goalscorer",
                       "shots_on_target", "draw_or_btts",
+                      "clean_sheet",
                       "cards_shots_fouls_offsides"]
 
 

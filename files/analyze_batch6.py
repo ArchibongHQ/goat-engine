@@ -251,7 +251,7 @@ FAMS = ['1x2','double_chance','draw_no_bet','asian_handicap','handicap_3way','to
         'goal_bounds','to_qualify','corners','second_half_goals',
         'excluded_number_of_goals','asian_totals',
         'anytime_goalscorer','shots_on_target','draw_or_btts',
-        'cards_shots_fouls_offsides']
+        'clean_sheet','cards_shots_fouls_offsides']
 
 def spec_for(m, outcome_desc):
     name, desc = m['name'], m['desc']
@@ -327,6 +327,14 @@ def fam_of(m):
     if n == 'Which Team To Score': return 'btts'
     if n == '2nd Half - Total': return 'second_half_goals'
     if n.startswith('Excluded Goals') or n.startswith('Excluded Number of Goals'): return 'excluded_number_of_goals'
+    # D-27: clean-sheet shapes file under the new family — before the
+    # half arm (half clean sheets / win-to-nil) and before the D5
+    # ' Or ' arm (Or-Any Clean Sheet), or they would file elsewhere.
+    if 'Clean Sheet' in n or 'Win to Nil' in n or 'Win To Nil' in n: return 'clean_sheet'
+    # D-27: half-scoped team totals file under team_totals — before
+    # the half arm, which would otherwise claim them as 'halves'.
+    if n in ('1st Half - Home O/U', '1st Half - Away O/U',
+             '2nd Half - Home Team Total', '2nd Half - Away Team Total'): return 'team_totals'
     # Phase 1: player markets route here, before any other arm can
     # swallow them — "Player to score in both halves" used to land in
     # both_halves, "Player 1st half shots on target" in halves
@@ -922,6 +930,24 @@ for eid in ORDER:
                 inset = over and line in (0.5, 1.5)
                 add('team_totals', m, oc, val, (val - margin_removed(m['outcomes'])[0][oc])*100,
                     under=not over, inset=inset)
+    # Half-scoped team totals — D-27: the half-twin of the loop above,
+    # same lines (Over and Under; Under-direction recorded, never
+    # selected). Flag-gated.
+    if gs.d27_new_markets_enabled():
+        for nm, lamx in (('1st Half - Home O/U', lh1), ('1st Half - Away O/U', la1),
+                         ('2nd Half - Home Team Total', lh2), ('2nd Half - Away Team Total', la2)):
+            for m in find_markets(p, nm):
+                for oc in list(m['outcomes'].keys()):
+                    mm = re.match(r'(Over|Under)\s+(\d+(?:\.\d+)?)', oc)
+                    if not mm: continue
+                    # Dead-odds guard (5 Dec 2026).
+                    if not _is_live(m['outcomes'][oc]): continue
+                    line = float(mm.group(2)); over = mm.group(1) == 'Over'
+                    win, push = p_over(lamx, line)
+                    val = win + 0.5*push if over else (1 - win - push) + 0.5*push
+                    inset = over and line in (0.5, 1.5)
+                    add('team_totals', m, oc, val, (val - margin_removed(m['outcomes'])[0][oc])*100,
+                        under=not over, inset=inset)
     # BTTS — RESTORED Amendment A2 (5 Dec 2026): a kept family.
     for m in find_markets(p, 'GG/NG'):
         btts_p = (1-pois(lh, 0))*(1-pois(la, 0))
@@ -1038,6 +1064,45 @@ for eid in ORDER:
                 if _p is None:
                     continue
                 add('excluded_number_of_goals', m, oc, _p, (_p - margin_removed(m['outcomes'])[0][oc])*100, inset=True)
+    # Clean Sheet / Win to Nil — D-27 (10 Dec 2026): one family for
+    # all clean-sheet shapes. Priced off the one exact Poisson grid
+    # (same pattern as Draw-or-BTTS): P(team clean sheet) =
+    # P(opponent goals = 0); P(win to nil) = P(win AND opponent 0);
+    # P(Or Any Clean Sheet) = P(result) + P(any clean sheet) -
+    # P(result AND any clean sheet). Yes only (like BTTS Yes only).
+    # Flag-gated.
+    if gs.d27_new_markets_enabled():
+        _p_cs_h = pois(la, 0); _p_cs_a = pois(lh, 0)
+        _p_any_cs = _p_cs_h + _p_cs_a - _p_cs_h * _p_cs_a
+        _p_wtn_h = (1 - pois(lh, 0)) * _p_cs_h
+        _p_wtn_a = _p_cs_a * (1 - pois(la, 0))
+        _p_00 = pois(lh, 0) * pois(la, 0)
+        _cs = (
+            ('Home Team Clean Sheet', _p_cs_h),
+            ('Away Team Clean Sheet', _p_cs_a),
+            ('Home Team Win To Nil', _p_wtn_h),
+            ('Away Team Win To Nil', _p_wtn_a),
+            ('Home Or Any Clean Sheet', ph + _p_any_cs - _p_wtn_h),
+            ('Away Or Any Clean Sheet', pa + _p_any_cs - _p_wtn_a),
+            ('Draw Or Any Clean Sheet', pd + _p_any_cs - _p_00),
+        )
+        _p_cs_h1 = pois(la1, 0); _p_cs_a1 = pois(lh1, 0)
+        _p_cs_h2 = pois(la2, 0); _p_cs_a2 = pois(lh2, 0)
+        _cs_h = (
+            ('1st Half - Home Clean Sheet', _p_cs_h1),
+            ('1st Half - Away Clean Sheet', _p_cs_a1),
+            ('2nd Half - Home Clean Sheet', _p_cs_h2),
+            ('2nd Half - Away Clean Sheet', _p_cs_a2),
+            ('HT Home to Win to Nil Yes/No', (1 - pois(lh1, 0)) * _p_cs_h1),
+            ('HT Away to Win to Nil Yes/No', _p_cs_a1 * (1 - pois(la1, 0))),
+            ('2nd Half Home to Win to Nil Y/N', (1 - pois(lh2, 0)) * _p_cs_h2),
+            ('2nd Half Away to Win to Nil Y/N', _p_cs_a2 * (1 - pois(la2, 0))),
+        )
+        for _nm, _p in list(_cs) + list(_cs_h):
+            for m in find_markets(p, _nm):
+                if _is_live(m['outcomes'].get('Yes')):
+                    add('clean_sheet', m, 'Yes', _p, (_p - margin_removed(m['outcomes'])[0]['Yes'])*100,
+                        inset=True)
     for nm, pwh, pwa, pw_match in (('Home To Win Either Half', pwh1, pwh2, ph_p),
                                     ('Away To Win Either Half', pwa1, pwa2, pa_p)):
         for m in find_markets(p, nm):
@@ -1064,6 +1129,30 @@ for eid in ORDER:
                 add('halves', m, oc, pr, pr * (m['outcomes'][oc] - fair) * 100,
                     ev=True, overlap=True, inset=True,
                     extra={'p_win_side': pwside})
+    # Half-scoped 1X2 — D-27: the half-twin of the full-match 1X2
+    # block, off the half lambdas (de-vigged like full-match 1X2,
+    # inset=True — the halves norm). Flag-gated.
+    if gs.d27_new_markets_enabled():
+        for nm, pwh, pwa in (('1st Half - 1X2', pwh1, pwa1), ('2nd Half - 1X2', pwh2, pwa2)):
+            for m in find_markets(p, nm):
+                pd_h = max(0.0, 1.0 - pwh - pwa)
+                for oc, pr in (('Home', pwh), ('Draw', pd_h), ('Away', pwa)):
+                    if oc in m['outcomes'] and _is_live(m['outcomes'][oc]):
+                        add('halves', m, oc, pr, (pr - margin_removed(m['outcomes'])[0][oc])*100,
+                            inset=True)
+    # 1st Half Double Chance — D-27: the 1H twin of the 2H DC block
+    # above (same EV method, same lambda basis). Flag-gated.
+    if gs.d27_new_markets_enabled():
+        for m in find_markets(p, '1st Half - Double Chance'):
+            pd1 = max(0.0, 1.0 - pwh1 - pwa1)
+            for oc, pr, pwside in (('Home or Draw', 1 - pwa1, pwh1),
+                                   ('Home or Away', 1 - pd1, max(pwh1, pwa1)),
+                                   ('Draw or Away', 1 - pwh1, pwa1)):
+                if oc in m['outcomes'] and _is_live(m['outcomes'][oc]):
+                    fair = 1.0 / pr if pr > 0 else 999
+                    add('halves', m, oc, pr, pr * (m['outcomes'][oc] - fair) * 100,
+                        ev=True, overlap=True, inset=True,
+                        extra={'p_win_side': pwside})
     for nm, lamx in (('Home To Win Both Halves', None), ('Away To Win Both Halves', None)):
         for m in find_markets(p, nm):
             if nm.startswith('Home'):
@@ -1468,6 +1557,11 @@ for eid in ORDER:
             else:
                 fams[f] = {'selected': False, 'combined_score': fam_score, 'reason': f"Best non-Under in family ({bc['market']} {bc['outcome']} @ {bc['odds']}, raw {bc['raw']:.1f}%, edge {bc['edge']:+.1f}pp, score {bc['combined']:.1f}) scores below the selected market",
                            'best_line': bl}
+    # D-27: while the rollout flag is off, an offered Clean Sheet
+    # market is recorded with the flag reason (never priced).
+    if 'clean_sheet' in fams and not gs.d27_new_markets_enabled() and 'clean_sheet' in offered:
+        fams['clean_sheet']['reason'] = ("Clean Sheet offered but not priced: D-27 rollout flag off "
+                                         "(GOAT_D27_NEW_MARKETS unset). Not selected.")
     # cards/shots/fouls/offsides: CUT 5 Dec 2026 (§6 step 3, D-b/B2) —
     # but RECORDED evaluated-not-selected (F-226 / F-228 ruling): the
     # loop above writes the entry from the priced shots candidates
@@ -1506,14 +1600,14 @@ for eid in ORDER:
     # evaluated-not-selected, never silently skipped. "Draw Or GG/NG"
     # is NOT in this list any more: Phase 1 prices it under its own
     # family, draw_or_btts.
-    _or_unpriced = [nm for nm in ('Home Team Or GG/NG', 'Away Team Or GG/NG',
-                                  'Home Or Any Clean Sheet', 'Draw Or Any Clean Sheet',
-                                  'Away Or Any Clean Sheet')
+    # The Or-Clean-Sheet names are not in this list either:
+    # D-27 prices them under clean_sheet.
+    _or_unpriced = [nm for nm in ('Home Team Or GG/NG', 'Away Team Or GG/NG')
                     if any(m['name'] == nm for m in p['markets'])]
     if _or_unpriced and 'result_and_totals' in fams:
-        fams['result_and_totals']['reason'] += (' Or-GG / Or-Clean-Sheet markets offered but '
-                                                'not priced (no joint model for clean-sheet/BTTS '
-                                                'OR combos) — evaluated, not selected.')
+        fams['result_and_totals']['reason'] += (' Or-GG markets offered but '
+                                                'not priced (no joint model for '
+                                                'BTTS OR combos) — evaluated, not selected.')
     # F-225: the AH basis is recorded on the family so the audit trail
     # shows whether AH was priced off the blended re-solve or skipped
     # for an un-invertible blend.

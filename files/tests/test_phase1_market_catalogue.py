@@ -2,9 +2,10 @@
 """Phase 1 (10 Dec 2026) market catalogue tests: the four new families
 (Anytime Goalscorer, Shots on Target, Draw-or-BTTS, Asian Totals) are
 wired in — register, family map, pricing, and the catalogue that
-proves every offered market has a disposition.
+proves every offered market has a disposition. D-27 (10 Dec 2026)
+adds a fifth: Clean Sheet / Win to Nil.
 
-- Register: 20 whitelist families, 1 cut family.
+- Register: 21 whitelist families, 1 cut family.
 - Merge _infer_family: the Phase 1 arms file each market in the
   family the batches price it under (the old mis-filings are pinned:
   "Draw Or GG/NG" was btts in the merge, result_and_totals in batch
@@ -39,12 +40,12 @@ AUDIT_TABLE = "/home/hatch/workspace/scratch/goat-story-first-2026-12-10/audit/a
 CATALOGUE = os.path.join(FILES, "market_catalogue.json")
 
 NEW_FAMILIES = ("anytime_goalscorer", "shots_on_target", "draw_or_btts",
-                "asian_totals")
+                "asian_totals", "clean_sheet")
 
 
 class TestRegisterCount(unittest.TestCase):
-    def test_whitelist_is_20_with_the_four_new_families(self):
-        self.assertEqual(len(WHITELIST_FAMILIES), 20)
+    def test_whitelist_is_21_with_the_five_new_families(self):
+        self.assertEqual(len(WHITELIST_FAMILIES), 21)
         for fam in NEW_FAMILIES:
             self.assertIn(fam, WHITELIST_FAMILIES)
         # The 16 pre-Phase-1 families are all still there.

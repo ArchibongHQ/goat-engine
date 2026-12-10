@@ -2,7 +2,9 @@
 """Extract compact packets for batch 6 (28 fixtures) from the 2 Dec run files."""
 import json, os, re
 
-BASE = "/home/hatch/workspace/daily-runs/2026-12-06"
+# NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
+# runs); default is the 6 Dec run this extractor was built for.
+BASE = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
 BATCH = json.load(open(os.path.join(BASE, "analysis_batches/batch_6.json")))
 IDS = BATCH["eventIds"]
 
@@ -27,6 +29,15 @@ KEEP = {
  "Total Booking Points","Match Cards","Home Team Total Shots","Away Team Total Shots",
  "1st Half - Home O/U","1st Half - Away O/U","2nd Half - Home Team Total",
  "2nd Half - Away Team Total","Home Team Multigoals","Away Team Multigoals",
+ # D-27: Clean Sheet / Win to Nil — the new family; without these the
+ # packets drop the markets and batch 6 can never price the family.
+ "Home Team Clean Sheet","Away Team Clean Sheet",
+ "Home Team Win To Nil","Away Team Win To Nil",
+ "Home Or Any Clean Sheet","Draw Or Any Clean Sheet","Away Or Any Clean Sheet",
+ "1st Half - Home Clean Sheet","1st Half - Away Clean Sheet",
+ "2nd Half - Home Clean Sheet","2nd Half - Away Clean Sheet",
+ "HT Home to Win to Nil Yes/No","HT Away to Win to Nil Yes/No",
+ "2nd Half Home to Win to Nil Y/N","2nd Half Away to Win to Nil Y/N",
  "Multigoals","Goal Range","1st Half - Multigoals","2nd Half - Multigoals",
  "Both Halves Over 1.5","Both Halves Under 1.5","Home Team Corner Range",
  "Away Team Corner Range","Corner Range","Total Bookings","1st Half - Total Bookings",

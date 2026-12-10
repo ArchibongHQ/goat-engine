@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Phase 1: the live-path family registers track the 21-key register.
+"""Phase 1: the live-path family registers track the 22-key register.
 
 Two registers outside the drivers still pinned the old cut list, and
 both sit on the live path:
 
-- merge_early.FAMILIES (21 keys, order matches build_early_analysis):
+- merge_early.FAMILIES (22 keys, order matches build_early_analysis):
   the early-pass merge asserts evaluated_families keys == FAMILIES
   exactly, and stage_early_board reuses the same list (FAMILIES =
   ME.FAMILIES) for its contract assertions. A stale list crashes the
@@ -26,31 +26,31 @@ import merge_early
 import slip_builder
 import stage_early_board
 
-TWENTY_ONE = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
+TWENTY_TWO = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
               "handicap_3way", "totals", "team_totals", "btts",
               "both_halves", "halves", "result_and_totals",
               "goal_bounds", "to_qualify", "corners",
               "second_half_goals", "excluded_number_of_goals",
               "asian_totals", "anytime_goalscorer",
-              "shots_on_target", "draw_or_btts",
+              "shots_on_target", "draw_or_btts", "clean_sheet",
               "cards_shots_fouls_offsides"]
 
 
 def _verdict(family):
     ef = {k: {"selected": k == family, "reason": "r",
               "combined_score": 60.0 if k == family else 40.0}
-          for k in TWENTY_ONE}
+          for k in TWENTY_TWO}
     return {"eventId": "sr:match:1", "home": "A", "away": "B",
             "market": "X", "market_family": family,
             "evaluated_families": ef}
 
 
 class TestMergeEarlyFamilies(unittest.TestCase):
-    def test_families_is_the_21_key_register(self):
-        self.assertEqual(merge_early.FAMILIES, TWENTY_ONE)
+    def test_families_is_the_22_key_register(self):
+        self.assertEqual(merge_early.FAMILIES, TWENTY_TWO)
 
     def test_stage_early_board_reuses_the_same_list(self):
-        self.assertEqual(stage_early_board.FAMILIES, TWENTY_ONE)
+        self.assertEqual(stage_early_board.FAMILIES, TWENTY_TWO)
 
     def test_leg_family_reads_a_phase1_selected_family(self):
         self.assertEqual(
@@ -63,7 +63,7 @@ class TestMergeEarlyFamilies(unittest.TestCase):
             merge_early.leg_family(_verdict("draw_or_btts")),
             "draw_or_btts")
 
-    def test_merge_assertion_shape_passes_on_21_key_verdicts(self):
+    def test_merge_assertion_shape_passes_on_22_key_verdicts(self):
         v = _verdict("shots_on_target")
         self.assertEqual(
             list((v.get("evaluated_families") or {}).keys()),
