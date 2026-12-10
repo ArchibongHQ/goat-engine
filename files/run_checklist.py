@@ -13,9 +13,12 @@ Exit 0 when no blocking item FAILs; exit 1 otherwise (a FAIL on a blocking
 item stops the run — no booking, no delivery of that part).
 With --final, a blocking item left PENDING also stops the run (the
 pre-delivery gate: nothing may ship with an unchecked blocking item) —
-except rep-deliver, which is PENDING by design at checklist time (the
-checklist runs after booking, before delivery) and closes when the
-checklist is re-run with --delivered at delivery time. A blocking FAIL
+except rep-deliver and wa-deliver, which are PENDING by design at checklist time (the
+checklist runs after booking, before delivery) and close when the
+checklist is re-run with --delivered at delivery time. wa-deliver closes
+only when both WhatsApp runonce jobs exist on disk (standing fix, 9 Dec
+2026 — the 9 Dec corrected board reached Telegram + main chat but never
+WhatsApp because the recovery path had no WhatsApp step). A blocking FAIL
 anywhere, and any other blocking PENDING, still stops a --final run.
 In --final mode a missing --verifier FAILs an-verifier (M2, 2 Dec 2026):
 null verifier_exit / verifier_result in checklist.json is a wiring
@@ -81,9 +84,10 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     checklist (D3). The HTML fragment escapes every field (D1).
 
 Fail-closed fixes from the focused review (1 Dec 2026, findings 1/2/5/6/8):
-  - --final exempts rep-deliver from the PENDING check (finding 1): it is
-    PENDING by design at checklist time, so the gate as wired exited 1 on
-    a clean board. Any other blocking PENDING still stops a --final run.
+  - --final exempts rep-deliver and wa-deliver from the PENDING check
+    (finding 1): both are PENDING by design at checklist time, so the
+    gate as wired exited 1 on a clean board. Any other blocking PENDING
+    still stops a --final run.
   - A wrong-shaped board FAILs its item instead of crashing the gate
     (finding 2): a non-dict evaluated_families FAILs an-checklist, and
     combined_score / raw_edge / previews_found go through a numeric guard
@@ -1420,6 +1424,45 @@ def main():
         set_("rep-calib", "N/A", "run folder name is not a date")
     set_("rep-deliver", "PASS" if opt["delivered"] else "PENDING",
          opt["delivered"] or "confirmed on delivery")
+    # wa-deliver (standing fix, 9 Dec 2026): the 9 Dec corrected board
+    # reached Telegram + main chat but never WhatsApp — the recovery path
+    # had no WhatsApp step. The delivery is not complete until the two
+    # WhatsApp runonce jobs exist for the run date. PENDING at build time
+    # (the jobs are created immediately after Telegram delivery by
+    # create_whatsapp_jobs.py, wired into the delivery step itself); the
+    # --delivered close re-run PASSes only when both job files exist on
+    # disk, so a forgotten WhatsApp step FAILs the close instead of
+    # silently closing. GOAT_WA_CRONS_DIR, when set, names the runonce
+    # directory to check (and only that directory) — the test hook, so
+    # the check is verifiable without touching live state; unset, the
+    # live goal crons/runonce/ directory is checked, as before.
+    wa_env = os.environ.get("GOAT_WA_CRONS_DIR")
+    wa_dirs = ([wa_env] if wa_env else
+               [os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "..", "crons", "runonce"),
+                os.path.expanduser("~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")])
+    wa_names = []
+    for _d in wa_dirs:
+        try:
+            wa_names.extend(os.listdir(_d))
+        except OSError:
+            pass
+    wa_board = [n for n in wa_names
+                if n.startswith(f"goat-board-whatsapp-{run_date}__runonce@")]
+    wa_fx = [n for n in wa_names
+             if n.startswith(f"goat-all-fixtures-whatsapp-{run_date}__runonce@")]
+    if wa_board and wa_fx:
+        set_("wa-deliver", "PASS",
+             f"WhatsApp runonce jobs exist for {run_date}: {wa_board[0]}, {wa_fx[0]}")
+    elif opt["delivered"]:
+        missing = [n for n, g in (("board", wa_board), ("all-fixtures", wa_fx)) if not g]
+        set_("wa-deliver", "FAIL",
+             f"delivery close re-run but WhatsApp job(s) missing for {run_date}: "
+             f"{', '.join(missing)} — create goat-board-whatsapp-<date> and "
+             "goat-all-fixtures-whatsapp-<date> runonce jobs before closing")
+    else:
+        set_("wa-deliver", "PENDING",
+             "WhatsApp runonce jobs not yet created (created immediately after Telegram delivery)")
 
     # --- B1 story items (st-story-rules / st-shadow / st-promotion /
     # st-story-line) — rebased at landing: the staged diff did not match
@@ -1616,14 +1659,15 @@ def main():
             print(f"  {x['status']} {x['id']}: {x['evidence'][:160]}")
     print("wrote checklist.json and checklist.html in " + run)
     if final:
-        # Finding 1: rep-deliver is PENDING by design at checklist time
-        # (the checklist runs after booking, before delivery), so it is
-        # exempt from the --final PENDING check — otherwise the gate as
-        # wired exits 1 on a clean board. A blocking FAIL anywhere, and
-        # any other blocking PENDING, still stops the run.
+        # Finding 1: rep-deliver and wa-deliver are PENDING by design at
+        # checklist time (the checklist runs after booking, before
+        # delivery), so they are exempt from the --final PENDING check —
+        # otherwise the gate as wired exits 1 on a clean board. A
+        # blocking FAIL anywhere, and any other blocking PENDING, still
+        # stops the run.
         blocked_bad = any(
             x["blocking"] and (x["status"] == "FAIL"
-                               or (x["status"] == "PENDING" and x["id"] != "rep-deliver"))
+                               or (x["status"] == "PENDING" and x["id"] not in ("rep-deliver", "wa-deliver")))
             for x in out_items)
     else:
         blocked_bad = any(x["status"] == "FAIL" and x["blocking"] for x in out_items)
