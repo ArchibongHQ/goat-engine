@@ -38,10 +38,16 @@ def atomic_write(path, obj):
         json.dump(obj, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
 
+# Canonical 16 (5 Dec value fix / goat_merge WHITELIST_FAMILIES): asian_totals
+# and cards_shots_fouls_offsides are CUT; second_half_goals and
+# excluded_number_of_goals are live. Order matches build_early_analysis.
+# (Live-port: the live file already has this; the repo template still
+# carried the old 17-family list and failed the family assertion on
+# current early verdicts. Ported verbatim from live.)
 FAMILIES = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
-            "totals", "asian_totals", "team_totals", "btts", "both_halves", "halves",
+            "totals", "team_totals", "btts", "both_halves", "halves",
             "result_and_totals", "goal_bounds", "to_qualify", "corners",
-            "cards_shots_fouls_offsides"]
+            "second_half_goals", "excluded_number_of_goals"]
 
 def leg_family(v):
     """The selected family of a verdict (from evaluated_families)."""
