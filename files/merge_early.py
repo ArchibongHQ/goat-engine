@@ -52,8 +52,8 @@ def atomic_write(path, obj):
 # (Live-port, D-17 branch: the live file already has this; the repo
 # template still carried the old 17-family list and failed the family
 # assertion on current early verdicts. Ported verbatim from live.)
-# Phase 1 (10 Dec 2026): 21 keys — 20 whitelist families
-# (anytime_goalscorer, shots_on_target, draw_or_btts added; asian_totals
+# Phase 1 (10 Dec 2026): 22 keys — 21 whitelist families
+# (anytime_goalscorer, shots_on_target, draw_or_btts, clean_sheet added; asian_totals
 # moved CUT -> WHITELIST) plus the ONE cut family
 # (cards_shots_fouls_offsides). Order still matches build_early_analysis.
 # The merge-mode assertion below compares keys exactly, so this list

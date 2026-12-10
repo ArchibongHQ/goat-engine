@@ -1239,7 +1239,7 @@ def score_cand(c, md):
                                total=total))
 
 # ---------------- family evaluation text ----------------
-# Phase 1 (10 Dec 2026): 21 keys (20 whitelist + 1 cut).
+# Phase 1 (10 Dec 2026): 22 keys (21 whitelist + 1 cut).
 # Cut: cards_shots_fouls_offsides only. Phase 1 adds
 # anytime_goalscorer, shots_on_target and draw_or_btts, and moves
 # asian_totals CUT -> WHITELIST. (This driver's register had 17 keys
@@ -1365,7 +1365,7 @@ def build_families(eid, md, cands, pick):
     # Phase 1: this driver files 2H totals under halves (2H Over 0.5/1.5
     # priced as halves — pre-existing driver filing, not changed here).
     # The family is recorded evaluated-not-selected so the register is
-    # uniform (21 keys) across all drivers.
+    # uniform (22 keys) across all drivers.
     fams["second_half_goals"] = dict(
         selected=False,
         reason=("Second-half goals are priced under halves in this driver "

@@ -34,7 +34,7 @@ _spec = importlib.util.spec_from_file_location(
 gs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gs)
 
-# Phase 1 (10 Dec 2026): the 21-key union — the 20 whitelist keys
+# Phase 1 (10 Dec 2026): the 22-key union — the 21 whitelist keys
 # D-27 (10 Dec 2026): 22 keys — clean_sheet joins the whitelist, so
 # the union is 21 whitelist keys + the ONE cut family.
 # plus the ONE cut family (cards_shots_fouls_offsides), which the

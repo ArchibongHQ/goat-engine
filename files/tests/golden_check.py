@@ -55,9 +55,9 @@ CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
              "excluded_number_of_goals", "asian_totals",
              "anytime_goalscorer", "shots_on_target", "draw_or_btts",
              "clean_sheet", "cards_shots_fouls_offsides"]
-# Phase 1 (10 Dec 2026): the 21-key union — 20 whitelist keys (the
+# Phase 1 (10 Dec 2026): the 22-key union — 21 whitelist keys (the
 # 16 F-226 keys plus anytime_goalscorer, shots_on_target,
-# draw_or_btts, and asian_totals moved CUT -> WHITELIST) + the ONE
+# draw_or_btts, asian_totals and clean_sheet) + the ONE
 # cut family (cards_shots_fouls_offsides), which all four drivers
 # now record as evaluated-not-selected (F-228 ruling). Cut still
 # means never priced and never selected.

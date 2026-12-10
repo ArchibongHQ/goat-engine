@@ -162,9 +162,9 @@ BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 # missing market_family is derived from the market/outcome here
 # (the 3 Dec v2 defect: 26 selections shipped with market_family
 # null) or the verdict is a problem.
-# Phase 1 (story-first rebuild, 10 Dec 2026): 20 whitelist families —
+# Phase 1 (story-first rebuild, 10 Dec 2026): 21 whitelist families —
 # the 16 above plus Anytime Goalscorer, Shots on Target, Draw-or-BTTS
-# and Asian Totals (moved out of CUT). Count settled by the market
+# and Asian Totals (moved out of CUT), plus Clean Sheet (D-27).
 # catalogue audit (files/market_catalogue.json, 9+10 Dec offered names).
 # D-27 (10 Dec 2026): 21 whitelist families — clean_sheet joins.
 WHITELIST_FAMILIES = frozenset({
