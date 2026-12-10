@@ -186,5 +186,185 @@ class StoryMarketsTests(unittest.TestCase):
         self.assertIsNone(handoff["market"])
 
 
+class DecidePickGatedTests(unittest.TestCase):
+    """decide_pick with GOAT_PHASE3_EDGE_GATE ON (and the flag-OFF
+    behaviour pinned alongside, so a regression in the old path is
+    caught here too)."""
+
+    def setUp(self):
+        self._saved3 = os.environ.get("GOAT_PHASE3_EDGE_GATE")
+        self._saved2 = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        os.environ["GOAT_PHASE3_EDGE_GATE"] = "1"
+        os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+
+    def tearDown(self):
+        if self._saved3 is None:
+            os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
+        else:
+            os.environ["GOAT_PHASE3_EDGE_GATE"] = self._saved3
+        if self._saved2 is None:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+        else:
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = self._saved2
+
+    def _gate_off(self):
+        os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
+
+    def test_gate_positive_edge_ships(self):
+        cands = [_cand("1X2", "Home", 5.0),
+                 _cand("Over/Under", "Over 2.5", -2.0)]
+        d = gs.decide_pick(cands, _verdict("1X2", "Home"))
+        self.assertIs(d["pick"], cands[0])
+        self.assertEqual(d["final_edge"], 5.0)
+        self.assertEqual(d["gated_pool_size"], 1)
+        self.assertIsNone(d["no_bet_reason_code"])
+
+    def test_gate_negative_edge_never_ships(self):
+        cands = [_cand("1X2", "Home", -2.0),
+                 _cand("Over/Under", "Over 2.5", -5.0)]
+        d = gs.decide_pick(cands, _verdict("1X2", "Home"))
+        self.assertIsNone(d["pick"])
+        self.assertIn("no story-aligned market with positive edge",
+                      d["reason"])
+        self.assertEqual(d["no_bet_reason_code"], "no_positive_edge")
+        self.assertFalse(d["fallback_used"])
+        self.assertEqual(d["gated_pool_size"], 0)
+
+    def test_flag_off_negative_edge_still_ships(self):
+        # The old behaviour, pinned: with the flag OFF the max-EDGE
+        # pick ships even when its calibrated edge is negative.
+        self._gate_off()
+        cands = [_cand("1X2", "Home", -2.0),
+                 _cand("Over/Under", "Over 2.5", -5.0)]
+        d = gs.decide_pick(cands, _verdict("1X2", "Home"))
+        self.assertIs(d["pick"], cands[0])
+        self.assertNotIn("story_fallthrough", d)
+        self.assertNotIn("gated_pool_size", d)
+
+    def test_fallthrough_same_story_next_line(self):
+        cands = [_cand("Over/Under", "Over 2.5", -3.0),
+                 _cand("Over/Under", "Over 3.5", 4.0),
+                 _cand("1X2", "Home", 9.0)]
+        sm = [{"story": "GOALS", "market": "Over/Under",
+               "outcome": "Over 2.5"},
+              {"story": "GOALS", "market": "Over/Under",
+               "outcome": "Over 3.5"}]
+        d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5",
+                                           story_markets=sm))
+        self.assertIs(d["pick"], cands[1])
+        self.assertTrue(d["story_applied"])
+        self.assertTrue(d["story_candidate_found"])
+        self.assertFalse(d["story_disagrees"])
+        self.assertEqual(d["story_market_used"]["outcome"], "Over 3.5")
+        self.assertEqual(len(d["story_fallthrough"]), 2)
+        self.assertFalse(d["story_fallthrough"][0]["matched"])
+        self.assertIn("edge -3.0", d["story_fallthrough"][0]["reason"])
+        self.assertTrue(d["story_fallthrough"][1]["matched"])
+        self.assertEqual(d["story_fallthrough"][1]["edge"], 4.0)
+
+    def test_fallthrough_next_story(self):
+        cands = [_cand("Over/Under", "Over 2.5", -1.0),
+                 _cand("GG/NG", "Yes", 6.0),
+                 _cand("1X2", "Home", 8.0)]
+        sm = [{"story": "GOALS", "market": "Over/Under",
+               "outcome": "Over 2.5"},
+              {"story": "BTTS", "market": "GG/NG", "outcome": "Yes"}]
+        d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5",
+                                           story_markets=sm))
+        self.assertIs(d["pick"], cands[1])
+        self.assertEqual(d["story_market_used"]["story"], "BTTS")
+        # A pick from a later story is NOT a disagreement with the
+        # story order that produced it.
+        self.assertFalse(d["story_disagrees"])
+        self.assertEqual(len(d["story_fallthrough"]), 2)
+        self.assertIn("edge -1.0", d["story_fallthrough"][0]["reason"])
+
+    def test_no_story_market_gated_max_edge_gated_pick_stands(self):
+        cands = [_cand("1X2", "Home", 7.0),
+                 _cand("Double Chance", "Home or Draw", 3.0)]
+        sm = [{"story": "GOALS", "market": "Over/Under",
+               "outcome": "Over 2.5"}]
+        d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5",
+                                           story_markets=sm))
+        self.assertIs(d["pick"], cands[0])
+        self.assertFalse(d["story_candidate_found"])
+        self.assertEqual(d["story_fallthrough"][0]["reason"],
+                         "no eligible candidate for this market")
+        # Genuine disagreement: the story's market had no value, so
+        # the engine's gated pick stands and disagrees with the
+        # story. The merge records this as engine_stands (it is not
+        # a fall-through pick, so there is no effective story to
+        # agree with).
+        self.assertTrue(d["story_disagrees"])
+
+    def test_no_bet_when_nothing_passes(self):
+        cands = [_cand("Over/Under", "Over 2.5", -1.0),
+                 _cand("GG/NG", "Yes", 0.0)]
+        sm = [{"story": "GOALS", "market": "Over/Under",
+               "outcome": "Over 2.5"},
+              {"story": "BTTS", "market": "GG/NG", "outcome": "Yes"}]
+        d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5",
+                                           story_markets=sm))
+        self.assertIsNone(d["pick"])
+        self.assertIn("no story-aligned market with positive edge",
+                      d["reason"])
+        self.assertEqual(d["no_bet_reason_code"], "no_positive_edge")
+        # Edge exactly 0.0 does NOT clear the gate (strictly > 0).
+        self.assertEqual(d["gated_pool_size"], 0)
+
+    def test_tiny_positive_edge_ships_no_floor(self):
+        # No odds floor, no minimum edge beyond > 0: +0.1 ships.
+        cands = [_cand("1X2", "Home", 0.1)]
+        d = gs.decide_pick(cands, _verdict("1X2", "Home"))
+        self.assertIs(d["pick"], cands[0])
+
+    def test_floor_preserved_high_edge_below_50pct_does_not_ship(self):
+        # Phase 7 removes the floor, not Phase 3: a +10 edge at
+        # raw_prob 40% is ineligible and the rule-21 fallback must
+        # NOT rescue it while the flag is ON.
+        cands = [_cand("1X2", "Home", 10.0, raw_prob=40.0,
+                       eligible=False),
+                 _cand("Over/Under", "Over 2.5", -1.0)]
+        d = gs.decide_pick(cands, _verdict("1X2", "Home"))
+        self.assertIsNone(d["pick"])
+        self.assertEqual(d["no_bet_reason_code"], "no_positive_edge")
+        # With one gated eligible candidate, the ineligible +10
+        # never wins over it.
+        cands.append(_cand("Double Chance", "Home or Draw", 2.0))
+        d = gs.decide_pick(cands, _verdict("1X2", "Home"))
+        self.assertIs(d["pick"], cands[2])
+
+    def test_old_verdict_without_story_markets_falls_back_to_top(self):
+        cands = [_cand("Over/Under", "Over 2.5", 3.0),
+                 _cand("1X2", "Home", 8.0)]
+        d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5"))
+        self.assertIs(d["pick"], cands[0])
+        self.assertEqual(d["story_market_used"]["market"], "Over/Under")
+        self.assertEqual(len(d["story_fallthrough"]), 1)
+
+    def test_story_markets_in_order(self):
+        sm = [{"story": "GOALS", "market": "Over/Under",
+               "outcome": "Over 2.5"}]
+        self.assertEqual(gs._story_markets_in_order(
+            _verdict("Over/Under", "Over 2.5", story_markets=sm)), sm)
+        self.assertEqual(gs._story_markets_in_order(
+            _verdict("Over/Under", "Over 2.5")),
+            [{"story": None, "market": "Over/Under",
+              "outcome": "Over 2.5"}])
+        self.assertEqual(gs._story_markets_in_order(None), [])
+        self.assertEqual(gs._story_markets_in_order({}), [])
+
+    def test_btts_alias_still_matches_gg_ng_candidate(self):
+        # A story market recorded as "BTTS" matches the engine's
+        # "GG/NG" candidate through the F5 alias.
+        cands = [_cand("GG/NG", "Yes", 4.0),
+                 _cand("1X2", "Home", 9.0)]
+        sm = [{"story": "BTTS", "market": "BTTS", "outcome": "Yes"}]
+        d = gs.decide_pick(cands, _verdict("BTTS", "Yes",
+                                           story_markets=sm))
+        self.assertIs(d["pick"], cands[0])
+        self.assertFalse(d["story_disagrees"])
+
+
 if __name__ == "__main__":
     unittest.main()
