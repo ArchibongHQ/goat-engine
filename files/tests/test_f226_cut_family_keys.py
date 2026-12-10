@@ -31,15 +31,17 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
 
-# Phase 1 (10 Dec 2026): 21 keys — the 18 F-226 keys plus
+# Phase 1 (10 Dec 2026): 22 keys — the 18 F-226 keys plus
 # anytime_goalscorer, shots_on_target and draw_or_btts. Order matches
+# D-27 (10 Dec 2026): 22 keys — clean_sheet joins the whitelist.
 # batch 4/5/6 + early (batches 1-3 list the same SET in a different
 # order; the golden check compares sorted keys, so that is fine).
-TWENTY_ONE = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
+TWENTY_TWO = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
               "totals", "team_totals", "btts", "both_halves", "halves",
               "result_and_totals", "goal_bounds", "to_qualify", "corners",
               "second_half_goals", "excluded_number_of_goals", "asian_totals",
               "anytime_goalscorer", "shots_on_target", "draw_or_btts",
+              "clean_sheet",
               "cards_shots_fouls_offsides"]
 
 # The frozen 2 Dec migration script (convert_families.py) still pins
@@ -67,7 +69,7 @@ class TestF226CutFamilyKeys(unittest.TestCase):
     def test_batch4_records_cut_key_and_whitelist_asian_totals(self):
         src = _read("analyse_batch4.py")
         self.assertEqual(
-            _keys_list(src, r"FAM_KEYS = \[(.*?)\]"), TWENTY_ONE)
+            _keys_list(src, r"FAM_KEYS = \[(.*?)\]"), TWENTY_TWO)
         # Phase 1: asian_totals is selectable now (the entry reflects
         # the pick); the D6 reason survives for the not-offered case.
         self.assertIn('fams["asian_totals"] = dict(selected=(pick and pick["family"] == "asian_totals"),',
@@ -82,7 +84,7 @@ class TestF226CutFamilyKeys(unittest.TestCase):
     def test_batch5_records_cut_key_and_whitelist_asian_totals(self):
         src = _read("build_batch5.py")
         self.assertEqual(
-            _keys_list(src, r"FAM_KEYS = \[(.*?)\]"), TWENTY_ONE)
+            _keys_list(src, r"FAM_KEYS = \[(.*?)\]"), TWENTY_TWO)
         # Phase 1: the asian_totals special case is gone — the generic
         # path handles it now it is whitelist (FAM_MARKETS carries it).
         self.assertNotIn('if k == "asian_totals":', src)
@@ -94,7 +96,7 @@ class TestF226CutFamilyKeys(unittest.TestCase):
     def test_batch6_records_cut_key_and_whitelist_asian_totals(self):
         src = _read("analyze_batch6.py")
         self.assertEqual(
-            _keys_list(src, r"FAMS = \[(.*?)\]"), TWENTY_ONE)
+            _keys_list(src, r"FAMS = \[(.*?)\]"), TWENTY_TWO)
         # The loop writes the cards entry from the priced shots
         # candidates (fam_of maps them to the cut family); the
         # asian_totals D6 reason is corrected after the loop, but only
@@ -112,9 +114,9 @@ class TestF226CutFamilyKeys(unittest.TestCase):
         src = _read("build_early_analysis.py")
         self.assertEqual(
             _keys_list(src, r"return \{k: F\[k\] for k in \((.*?)\)\}"),
-            TWENTY_ONE)
+            TWENTY_TWO)
         self.assertEqual(
-            _keys_list(src, r"want = \[(.*?)\]"), TWENTY_ONE)
+            _keys_list(src, r"want = \[(.*?)\]"), TWENTY_TWO)
         self.assertIn('F["asian_totals"] = fam("asian_totals", False,',
                       src)
         self.assertIn("No distinct Asian Totals market offered "
@@ -139,10 +141,10 @@ class TestF226CutFamilyKeys(unittest.TestCase):
                 "pick['family'] == 'cards_shots_fouls_offsides'",
                 src, name)
 
-    def test_golden_check_canonical_twenty_one(self):
+    def test_golden_check_canonical_twenty_two(self):
         src = _read("tests/golden_check.py")
         self.assertEqual(
-            _keys_list(src, r"CANONICAL = \[(.*?)\]"), TWENTY_ONE,
+            _keys_list(src, r"CANONICAL = \[(.*?)\]"), TWENTY_TWO,
             "tests/golden_check.py")
 
     def test_convert_canonical_stays_eighteen(self):

@@ -35,14 +35,17 @@ gs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gs)
 
 # Phase 1 (10 Dec 2026): the 21-key union — the 20 whitelist keys
+# D-27 (10 Dec 2026): 22 keys — clean_sheet joins the whitelist, so
+# the union is 21 whitelist keys + the ONE cut family.
 # plus the ONE cut family (cards_shots_fouls_offsides), which the
 # drivers now RECORD as evaluated-not-selected (F-228 ruling). Cut
 # still means never priced and never selected.
-TWENTY_ONE = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
+TWENTY_TWO = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
               "totals", "team_totals", "btts", "both_halves", "halves",
               "result_and_totals", "goal_bounds", "to_qualify", "corners",
               "second_half_goals", "excluded_number_of_goals", "asian_totals",
               "anytime_goalscorer", "shots_on_target", "draw_or_btts",
+              "clean_sheet",
               "cards_shots_fouls_offsides"]
 
 
@@ -193,20 +196,20 @@ class TestWhitelistStatic(unittest.TestCase):
     of Goals priced in all three drivers; (6) 2nd Half DC priced in
     all three drivers; (8) RTG/WEH fix. F-226: the cut family is
     still cut (never priced, never selected) but is now RECORDED as
-    evaluated-not-selected, so the key lists carry 21 keys."""
+    evaluated-not-selected, so the key lists carry 22 keys."""
 
-    def test_fam_keys_twenty_one(self):
+    def test_fam_keys_twenty_two(self):
         for name in ("analyse_batch4.py", "build_batch5.py"):
             src = _read(name)
             m = re.search(r"FAM_KEYS = \[(.*?)\]", src, re.S)
             self.assertIsNotNone(m, name)
             keys = re.findall(r"[\"']([a-z0-9_]+)[\"']", m.group(1))
-            self.assertEqual(keys, TWENTY_ONE, name)
+            self.assertEqual(keys, TWENTY_TWO, name)
         src = _read("analyze_batch6.py")
         m = re.search(r"FAMS = \[(.*?)\]", src, re.S)
         self.assertIsNotNone(m)
         keys = re.findall(r"[\"']([a-z0-9_]+)[\"']", m.group(1))
-        self.assertEqual(keys, TWENTY_ONE)
+        self.assertEqual(keys, TWENTY_TWO)
 
     def test_no_cut_family_candidate_builders(self):
         # Amendments A2/A3 (5 Dec 2026): the ONLY cut key is
@@ -309,17 +312,17 @@ class TestWhitelistStatic(unittest.TestCase):
         self.assertIn("bc = max([c for c in fc if not c['under']]",
                       b6)
 
-    def test_early_build_families_twenty_one_keys(self):
+    def test_early_build_families_twenty_two_keys(self):
         early = _read("build_early_analysis.py")
         m = re.search(r"return \{k: F\[k\] for k in \((.*?)\)\}",
                       early, re.S)
         self.assertIsNotNone(m)
         keys = re.findall(r'"([a-z0-9_]+)"', m.group(1))
-        self.assertEqual(keys, TWENTY_ONE)
+        self.assertEqual(keys, TWENTY_TWO)
         m = re.search(r"want = \[(.*?)\]", early, re.S)
         self.assertIsNotNone(m)
         keys = re.findall(r'"([a-z0-9_]+)"', m.group(1))
-        self.assertEqual(keys, TWENTY_ONE)
+        self.assertEqual(keys, TWENTY_TWO)
         # The 76990446 team-total pick maps to a KEPT family again —
         # no KNOWN_EXCEPTIONS carve-out is needed any more (A2).
         self.assertNotIn("KNOWN_EXCEPTIONS", early)

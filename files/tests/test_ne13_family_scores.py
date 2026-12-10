@@ -34,7 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # INTEGRATION: t
 
 os.environ["TMPDIR"] = TMP
 
-# Phase 1 (10 Dec 2026): the 21-key union — the 20 whitelist keys
+# Phase 1 (10 Dec 2026): the 22-key union — the 21 whitelist keys
+# D-27 (10 Dec 2026): clean_sheet joins the whitelist.
 # plus the ONE cut family (cards_shots_fouls_offsides), which the
 # drivers now RECORD as evaluated-not-selected (F-228 ruling). Cut
 # still means never priced and never selected. (5 Dec 2026 gate fix:
@@ -46,6 +47,7 @@ CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
              "to_qualify", "corners", "second_half_goals",
              "excluded_number_of_goals", "asian_totals",
              "anytime_goalscorer", "shots_on_target", "draw_or_btts",
+             "clean_sheet",
              "cards_shots_fouls_offsides"]
 
 GOLDEN = None
@@ -171,7 +173,7 @@ class TestDriversEmitScores(unittest.TestCase):
     """A patched driver emits a numeric combined_score for every family
     it evaluates (all four drivers, all 94 re-run fixtures)."""
 
-    def test_every_verdict_has_all_21_family_scores(self):
+    def test_every_verdict_has_all_22_family_scores(self):
         for name, rel in (("batch_6", "analysis_results/batch_6.json"),
                           ("batch_4", "analysis_results/batch_4.json"),
                           ("batch_5", "analysis_results/batch_5.json"),
