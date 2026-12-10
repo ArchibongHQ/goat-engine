@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Stage the run-folder support files at run start (D-70).
+
+Why this exists, in plain words: the pipeline copies its scripts into
+the day's run folder and runs them from there. Four small helper files
+that the rating and checking scripts need were never copied along, so
+the run folder is not self-contained and the checker dies there:
+
+  goat_scoring.py, goat_pricing.py, model_core.py, xg_provenance.py
+
+The failure, reproduced from the exact 9 Dec run-folder file set:
+``import goal_verifier`` fails with
+``ModuleNotFoundError: No module named 'goat_scoring'`` (raised by
+goat_verifier_swap.py, which hard-imports goat_scoring). The 9 Dec run
+folder held goal_verifier.py and tier1_ratings.py but no goat_scoring.py
+or goat_pricing.py, so the verifier had to run from the live files dir
+instead. The 10 Dec folder only had the two chain files because someone
+copied them by hand mid-run (02:37) — no cron step does it, so it can
+go missing again on any later day.
+
+Why four files, not the two the D-70 item names — each one is proven
+needed by a real import, not guessed:
+
+  goat_scoring.py   goal_verifier_swap.py hard-imports it (the 9 Dec
+                    failure); tier1_ratings.py imports it too.
+  goat_pricing.py   goal_verifier_evidence.py imports pricing helpers
+                    from it (its own dir goes on sys.path, so the file
+                    must sit beside it); tier1_ratings.py imports it.
+  model_core.py     tier1_ratings.py hard-imports it (dixon_coles_tau).
+                    Same three files the F-250 regen fix already stages
+                    in test_regen_e2e.py.
+  xg_provenance.py  model_core.py hard-imports it at module top level,
+                    so staging model_core without it just moves the
+                    failure: ``import tier1_ratings`` from a staged dir
+                    fails on ``ModuleNotFoundError: xg_provenance``.
+                    Neither the 9 Dec nor the 10 Dec run folder has it.
+
+All four are stdlib-only (xg_provenance imports os only), so staging
+them adds no new dependency. The goal_verifier_evidence.py and
+goal_verifier_story.py modules the verifier also imports were already
+in both run folders — they are not staged here.
+
+Usage (called from the 01:00 pipeline body, before any batch builder
+or checker runs):
+
+  python3 <files dir>/stage_run_chain.py --run-dir <today's run folder>
+
+  --files-dir  where the support files live (default: this script's own
+               directory, i.e. the live files dir)
+  --check      do not copy anything; exit 0 if every support file is
+               already in the run folder and byte-identical to the
+               live copy, else exit 1 and list what is missing or stale
+
+The copy is idempotent: re-running it changes nothing when the run
+folder already holds identical bytes. A stale copy is replaced with
+the live bytes. A missing live source file is a hard failure — the
+script copies nothing and exits non-zero, because staging half the
+set would hide the break instead of fixing it.
+"""
+
+import argparse
+import hashlib
+import os
+import shutil
+import sys
+
+# The four run-folder support files (see the module docstring for the
+# evidence behind each one). All stdlib-only.
+STAGE_FILES = (
+    "goat_scoring.py",
+    "goat_pricing.py",
+    "model_core.py",
+    "xg_provenance.py",
+)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def stage_chain(run_dir, files_dir=None):
+    """Copy the support files into run_dir, byte-identical.
+
+    files_dir defaults to this script's own directory (the live files
+    dir). Returns a dict: {"staged": [...], "already": [...],
+    "replaced": [...]} listing each staged file once.
+
+    Raises FileNotFoundError (before copying anything) when a support
+    file is missing from files_dir, and ValueError when a written
+    copy does not hash-identical to its source.
+    """
+    if files_dir is None:
+        files_dir = os.path.dirname(os.path.abspath(__file__))
+    run_dir = os.path.abspath(run_dir)
+
+    # Validate first: never stage a partial set.
+    sources = {}
+    for name in STAGE_FILES:
+        src = os.path.join(files_dir, name)
+        if not os.path.isfile(src):
+            raise FileNotFoundError(
+                "support file missing from files dir %s: %s"
+                % (files_dir, name)
+            )
+        sources[name] = src
+
+    os.makedirs(run_dir, exist_ok=True)
+    result = {"staged": [], "already": [], "replaced": []}
+    for name in STAGE_FILES:
+        src = sources[name]
+        dst = os.path.join(run_dir, name)
+        want = _sha256(src)
+        if os.path.isfile(dst) and _sha256(dst) == want:
+            result["already"].append(name)
+            continue
+        existed = os.path.isfile(dst)
+        shutil.copyfile(src, dst)
+        if _sha256(dst) != want:
+            raise ValueError(
+                "staged copy failed verification (sha256 mismatch): %s" % dst
+            )
+        result["replaced" if existed else "staged"].append(name)
+    return result
+
+
+def check_chain(run_dir, files_dir=None):
+    """Return (ok, problems): ok is True only when every support file
+    is in run_dir and byte-identical to the live copy."""
+    if files_dir is None:
+        files_dir = os.path.dirname(os.path.abspath(__file__))
+    problems = []
+    for name in STAGE_FILES:
+        src = os.path.join(files_dir, name)
+        dst = os.path.join(os.path.abspath(run_dir), name)
+        if not os.path.isfile(src):
+            problems.append("%s: missing from files dir %s" % (name, files_dir))
+        elif not os.path.isfile(dst):
+            problems.append("%s: missing from run folder" % name)
+        elif _sha256(dst) != _sha256(src):
+            problems.append("%s: stale copy in run folder" % name)
+    return (not problems, problems)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Stage the run-folder support files at run start (D-70)."
+    )
+    ap.add_argument("--run-dir", required=True,
+                    help="today's run folder, e.g. ~/workspace/daily-runs/2026-12-11")
+    ap.add_argument("--files-dir", default=None,
+                    help="where the support files live (default: this script's dir)")
+    ap.add_argument("--check", action="store_true",
+                    help="only check; copy nothing; exit 0 if staged, 1 if not")
+    args = ap.parse_args(argv)
+
+    if args.check:
+        ok, problems = check_chain(args.run_dir, args.files_dir)
+        for p in problems:
+            print("MISSING/STALE: %s" % p)
+        if ok:
+            print("chain staged: %s" % ", ".join(STAGE_FILES))
+        return 0 if ok else 1
+
+    try:
+        result = stage_chain(args.run_dir, args.files_dir)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print("stage_run_chain FAILED: %s" % exc, file=sys.stderr)
+        return 2
+    for name in result["staged"]:
+        print("staged: %s" % name)
+    for name in result["replaced"]:
+        print("replaced stale copy: %s" % name)
+    for name in result["already"]:
+        print("already staged: %s" % name)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

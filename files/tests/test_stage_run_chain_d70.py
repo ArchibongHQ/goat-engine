@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""D-70 tests — stage the run-folder support files at run start.
+
+The 9 Dec run folder held goal_verifier.py and tier1_ratings.py but no
+goat_scoring.py / goat_pricing.py, so the verifier died from the run
+folder with ``ModuleNotFoundError: goat_scoring`` and had to run from
+the live files dir instead. The 10 Dec folder only had the chain files
+because someone copied them by hand mid-run. stage_run_chain.py is the
+run-start step that stages the full support set on purpose, every day.
+
+The staged set is four files (see stage_run_chain.py's docstring for
+the evidence behind each one): goat_scoring.py, goat_pricing.py,
+model_core.py, xg_provenance.py. The last two are the extension over
+the D-70 item's two named files: tier1_ratings.py hard-imports
+model_core, and model_core hard-imports xg_provenance at module top
+level — staging the first two without the last two just moves the
+ModuleNotFoundError.
+
+Run: python3 -m unittest discover -s tests -v
+(or: python3 tests/run_tests.py)
+"""
+import hashlib
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+stage_run_chain = _load(
+    "stage_run_chain", os.path.join(FILES, "stage_run_chain.py")
+)
+
+# The verifier + ratings modules that already reach the run folder
+# (the 9 Dec folder held all of these). The four support files are
+# deliberately NOT in this seed: that is the broken 9 Dec state.
+SEED_MODULES = (
+    "goal_verifier.py",
+    "goat_verifier.py",
+    "goat_verifier_swap.py",
+    "goat_verifier_market_model.py",
+    "goat_verifier_poolweight.py",
+    "goat_verifier_rederive.py",
+    "goat_verifier_withheld.py",
+    "goat_verifier_void.py",
+    "goal_verifier_evidence.py",
+    "goal_verifier_story.py",
+    "tier1_ratings.py",
+)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        h.update(fh.read())
+    return h.hexdigest()
+
+
+def _clean_env():
+    # Isolated import: no PYTHONPATH, no user site, cwd is sys.path[0].
+    return {"PATH": os.environ.get("PATH", "")}
+
+
+def _import_in_dir(code, cwd):
+    # No -I flag: `python3 -c` puts the cwd ('') first on sys.path,
+    # which is exactly the run-folder-only layout under test. The
+    # clean env (PATH only, no PYTHONPATH) keeps anything else out.
+    return subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=cwd,
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+class TestStageRunChainD70(unittest.TestCase):
+    def _fake_files_dir(self, parent, contents=None):
+        src = os.path.join(parent, "src")
+        os.makedirs(src)
+        for name in stage_run_chain.STAGE_FILES:
+            body = (contents or {}).get(
+                name, ("# fake %s\nVALUE = %r\n" % (name, name)).encode()
+            )
+            with open(os.path.join(src, name), "wb") as fh:
+                fh.write(body)
+        return src
+
+    def test_stages_all_four_files_byte_identical(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            run_dir = os.path.join(tmp, "run")
+            result = stage_run_chain.stage_chain(run_dir, src)
+            self.assertEqual(
+                sorted(result["staged"]),
+                sorted(stage_run_chain.STAGE_FILES),
+            )
+            self.assertEqual(result["already"], [])
+            self.assertEqual(result["replaced"], [])
+            for name in stage_run_chain.STAGE_FILES:
+                self.assertEqual(
+                    _sha256(os.path.join(run_dir, name)),
+                    _sha256(os.path.join(src, name)),
+                    name,
+                )
+
+    def test_idempotent_second_run_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            run_dir = os.path.join(tmp, "run")
+            stage_run_chain.stage_chain(run_dir, src)
+            before = {
+                n: os.path.getmtime(os.path.join(run_dir, n))
+                for n in stage_run_chain.STAGE_FILES
+            }
+            result = stage_run_chain.stage_chain(run_dir, src)
+            self.assertEqual(
+                sorted(result["already"]),
+                sorted(stage_run_chain.STAGE_FILES),
+            )
+            self.assertEqual(result["staged"], [])
+            self.assertEqual(result["replaced"], [])
+            for name in stage_run_chain.STAGE_FILES:
+                self.assertEqual(
+                    os.path.getmtime(os.path.join(run_dir, name)),
+                    before[name],
+                    name,
+                )
+
+    def test_replaces_stale_copy_with_live_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            run_dir = os.path.join(tmp, "run")
+            os.makedirs(run_dir)
+            with open(os.path.join(run_dir, "goat_scoring.py"), "wb") as fh:
+                fh.write(b"# stale copy from an older day\n")
+            result = stage_run_chain.stage_chain(run_dir, src)
+            self.assertIn("goat_scoring.py", result["replaced"])
+            self.assertEqual(
+                _sha256(os.path.join(run_dir, "goat_scoring.py")),
+                _sha256(os.path.join(src, "goat_scoring.py")),
+            )
+
+    def test_missing_source_fails_before_copying_anything(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            os.remove(os.path.join(src, "xg_provenance.py"))
+            run_dir = os.path.join(tmp, "run")
+            with self.assertRaises(FileNotFoundError):
+                stage_run_chain.stage_chain(run_dir, src)
+            # No partial staging: the run folder must stay empty.
+            self.assertFalse(
+                os.path.exists(run_dir)
+                and os.listdir(run_dir),
+                "a missing source must not leave a half-staged chain",
+            )
+
+    def test_check_mode_reports_missing_then_ok_after_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            run_dir = os.path.join(tmp, "run")
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertFalse(ok)
+            self.assertEqual(len(problems), len(stage_run_chain.STAGE_FILES))
+            stage_run_chain.stage_chain(run_dir, src)
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertTrue(ok)
+            self.assertEqual(problems, [])
+
+    def test_cli_check_exit_codes(self):
+        script = os.path.join(FILES, "stage_run_chain.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            run_dir = os.path.join(tmp, "run")
+            missing = subprocess.run(
+                [sys.executable, script, "--run-dir", run_dir,
+                 "--files-dir", src, "--check"],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(missing.returncode, 1)
+            staged = subprocess.run(
+                [sys.executable, script, "--run-dir", run_dir,
+                 "--files-dir", src],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(staged.returncode, 0, staged.stderr)
+            self.assertIn("staged: goat_scoring.py", staged.stdout)
+            ok = subprocess.run(
+                [sys.executable, script, "--run-dir", run_dir,
+                 "--files-dir", src, "--check"],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stdout)
+
+    def test_cli_missing_source_exits_nonzero(self):
+        script = os.path.join(FILES, "stage_run_chain.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            os.remove(os.path.join(src, "goat_pricing.py"))
+            run_dir = os.path.join(tmp, "run")
+            proc = subprocess.run(
+                [sys.executable, script, "--run-dir", run_dir,
+                 "--files-dir", src],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("FAILED", proc.stderr)
+
+    def test_verifier_and_tier1_import_from_run_folder_after_staging(self):
+        """End-to-end proof with the real repo modules.
+
+        Seed a temp dir with the exact 9 Dec run-folder state (the
+        verifier + ratings modules, none of the four support files),
+        show both imports fail there, stage, then show both import.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = os.path.join(tmp, "run-2026-12-09")
+            os.makedirs(run_dir)
+            for name in SEED_MODULES:
+                with open(os.path.join(FILES, name), "rb") as fh:
+                    body = fh.read()
+                with open(os.path.join(run_dir, name), "wb") as fh:
+                    fh.write(body)
+
+            # The 9 Dec failure, reproduced: no goat_scoring beside it.
+            before = _import_in_dir("import goal_verifier", run_dir)
+            self.assertNotEqual(before.returncode, 0)
+            self.assertIn("ModuleNotFoundError", before.stderr)
+            self.assertIn("goat_scoring", before.stderr)
+            before_t1 = _import_in_dir("import tier1_ratings", run_dir)
+            self.assertNotEqual(before_t1.returncode, 0)
+            self.assertIn("ModuleNotFoundError", before_t1.stderr)
+
+            # The fix: stage the four support files from the repo tree.
+            result = stage_run_chain.stage_chain(run_dir, FILES)
+            self.assertEqual(
+                sorted(result["staged"]),
+                sorted(stage_run_chain.STAGE_FILES),
+            )
+
+            after = _import_in_dir(
+                "import goal_verifier; print('verifier imports')", run_dir
+            )
+            self.assertEqual(after.returncode, 0, after.stderr)
+            self.assertIn("verifier imports", after.stdout)
+            after_t1 = _import_in_dir(
+                "import tier1_ratings; print('tier1 imports')", run_dir
+            )
+            self.assertEqual(after_t1.returncode, 0, after_t1.stderr)
+            self.assertIn("tier1 imports", after_t1.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
