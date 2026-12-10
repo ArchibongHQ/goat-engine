@@ -29,6 +29,61 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
+try:
+    import calibration_freeze  # D-19: frozen calibration map + board line
+except ImportError:  # run folder without the module synced yet — the
+    calibration_freeze = None  # board falls back to reading the file directly
+
+
+def _calibration_line_html(run_dir):
+    """D-19 calibration line for the board header.
+
+    Fitted map: sample size and Brier score, freeze time and table
+    hash — the map was frozen before the day's price scrape, so
+    today's prices cannot change the model chances. When the module
+    is unavailable the frozen file is read directly; when nothing is
+    frozen the line says so plainly instead of inventing numbers.
+    The validator (validate_board.py) is the enforcing gate; this line
+    is the publication.
+    """
+    line = None
+    if calibration_freeze is not None:
+        try:
+            line = calibration_freeze.calibration_line(run_dir)
+        except Exception:
+            line = None
+    if line is None:
+        import glob
+        found = sorted(glob.glob(os.path.join(run_dir,
+                                               "calibration_frozen_*.json")))
+        if len(found) == 1:
+            try:
+                with open(found[0], encoding="utf-8") as f:
+                    snap = json.load(f)
+                fit = snap.get("fit") or {}
+                n = fit.get("fit_n")
+                n_txt = ("n=%s settled picks" % (format(n, ","),) if n
+                         else "fit sample size not recorded")
+                brier = fit.get("brier_fitted")
+                brier_txt = ("Brier %.4f" % (brier,) if brier is not None
+                             else "Brier not recorded")
+                held = fit.get("held_out_n")
+                held_txt = (" (held-out n=%s)" % (format(held, ","),)
+                            if held else "")
+                sha = (snap.get("table_sha256") or "")[:12]
+                line = ("Calibration: %s, fitted on settled history only, "
+                        "frozen %s (table %s). Fit: %s%s, %s. Today's "
+                        "prices cannot change the model chances — the map "
+                        "was frozen before the price scrape."
+                        % (snap.get("map"), snap.get("frozen_at_wat"), sha,
+                           n_txt, held_txt, brier_txt))
+            except (OSError, ValueError):
+                line = None
+        if line is None:
+            line = ("Calibration: NOT FROZEN — no calibration_frozen file "
+                    "in the run folder, so this board cannot prove its "
+                    "calibration map was frozen before the price scrape.")
+    return "<p class=\"sub\">%s</p>" % esc(line)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ARNETT_ID = "sr:match:74695564"  # 02:00 WAT, kicks off before the 06:00 delivery
@@ -2172,6 +2227,10 @@ def main(argv=None):
                            "previous day to score against. From tomorrow, this header carries yesterday's results, hit rate, "
                            "ROI and calibration by odds band.</p>")
 
+    # D-19 (10 Dec 2026): publish the frozen calibration (fit sample
+    # size + Brier score) in the board header.
+    calibration_html = _calibration_line_html(BASE)
+
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2189,6 +2248,7 @@ def main(argv=None):
 calibrated engine (true implied probability, half-level Both Halves data, combined-score ranking).
 Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
 {postmortem_html}
+{calibration_html}
 
 <h2 id="dashboard">Dashboard</h2>
 <div class="statgrid">

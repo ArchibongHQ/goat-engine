@@ -99,7 +99,7 @@ Checks:
 
 Exit 0 = PASS (board may be booked). Exit 1 = FAIL (do not book).
 """
-import json, re, sys
+import json, os, re, sys
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -604,6 +604,27 @@ def main():
                 except Exception as e:
                     fail(f"R26 slip {name}: validator error on leg {leg!r} "
                          f"({type(e).__name__}: {e})")
+
+    # D-19 (10 Dec 2026): calibration freeze — a real board may only be
+    # booked from a calibration map frozen before the day's price scrape.
+    # Scoped to dated run folders (daily-runs/<YYYY-MM-DD>/): the
+    # regression tests run main() on verdicts in temp dirs, which are
+    # not boards and carry no freeze file — the check does not apply
+    # there. A dated folder with no frozen file, an ambiguous or corrupt
+    # one, or a code table that moved after the freeze FAILS the board.
+    _run_dir = os.path.dirname(os.path.abspath(pos[0]))
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", os.path.basename(_run_dir)):
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import calibration_freeze
+            _ok, _reason = calibration_freeze.verify_frozen(_run_dir)
+        except Exception as e:
+            _ok, _reason = False, ("calibration freeze check error "
+                                   "(%s: %s)" % (type(e).__name__, e))
+        if not _ok:
+            fail("D-19 calibration freeze: %s" % (_reason,))
+        else:
+            print("validate_board: calibration frozen (%s)" % (_reason,))
 
     print(f"validate_board: {len(vs)} verdicts checked, {len(fails)} FAIL, {len(warns)} WARN")
     for w in warns:
