@@ -369,8 +369,13 @@ class GoatVerify:
         codes = []
         if diagnosed:
             codes = list((diagnosed[0].get("inputs") or {}).get("failing_checks") or [])
-        vpath = os.path.join(self.effective_dir,
-                             "verifier_result_%s.json" % self.date)
+        vpath = os.path.join(
+            self.effective_dir,
+            ("engine_selfcheck_result_%s.json" % self.date)
+            if os.path.exists(os.path.join(
+                self.effective_dir,
+                "engine_selfcheck_result_%s.json" % self.date))
+            else "verifier_result_%s.json" % self.date)
         note = {
             "date": self.date,
             "run_id": self.run_id,
@@ -442,6 +447,14 @@ class GoatVerify:
         except Exception:
             return None
 
+    def _read_result(self):
+        """The self-check verdict: engine_selfcheck_result_<date>.json
+        first (Phase 5 canonical file), verifier_result_<date>.json
+        as the compat fallback."""
+        return (self._read_json(
+                    "engine_selfcheck_result_%s.json" % self.date)
+                or self._read_json("verifier_result_%s.json" % self.date))
+
     @staticmethod
     def _swap_records(raw):
         """Normalise the difference log to a list of records. The live
@@ -456,8 +469,13 @@ class GoatVerify:
     def write_run_record(self, decision, verdict, agent_exit, counts):
         signoff = self._read_json(
             "verifier_agent_signoff_%s.json" % self.date)
-        vpath = os.path.join(self.effective_dir,
-                             "verifier_result_%s.json" % self.date)
+        vpath = os.path.join(
+            self.effective_dir,
+            ("engine_selfcheck_result_%s.json" % self.date)
+            if os.path.exists(os.path.join(
+                self.effective_dir,
+                "engine_selfcheck_result_%s.json" % self.date))
+            else "verifier_result_%s.json" % self.date)
         verdict_hash = sha256_file(vpath) if os.path.exists(vpath) else None
         board_hash = None
         agent_log = self._read_json("verifier_agent_log_%s.json" % self.date)
@@ -565,7 +583,7 @@ class GoatVerify:
                   "Agent exited %s." % agent_exit,
                   "PASS" if agent_exit == 0 else "WITHHELD", agent_tail)
 
-        verdict = self._read_json("verifier_result_%s.json" % self.date)
+        verdict = self._read_result()
         swaps = self._swap_records(
             self._read_json("verifier_swaps_%s.json" % self.date))
         signoff_path = os.path.join(

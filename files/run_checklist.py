@@ -380,8 +380,11 @@ def main():
         print("usage: run_checklist.py <run_dir> [--verdicts f] [--slips f] [--booking f] "
               "[--codes f] [--report f] [--delivered evidence] [--final] "
               "[--verifier f] [--verifier-blocking]")
-        print("  --verifier f: Goal Verifier verdict file (verifier_result_<date>.json); "
-              "stage-B items consume it and slip-validate requires it")
+        print("  --verifier f: engine self-check result file "
+              "(engine_selfcheck_result_<date>.json; "
+              "verifier_result_<date>.json is accepted for the flag-OFF "
+              "path); stage-B items consume it and slip-validate "
+              "requires it")
         print("  --verifier-blocking: WITHHELD / an-verifier FAIL blocks --final "
               "(default OFF: report-only, OD9/OD10)")
         return 2
@@ -495,18 +498,20 @@ def main():
         elif not isinstance(verifier, dict):
             verifier_problems.append("verifier file is not an object")
         else:
-            # NE5 (Goal Verifier): a verifier file with neither "verdict"
-            # nor "exit_code" is a SCHEMA mismatch, not an absent result.
-            # The 2 Dec run recorded verifier_exit/verifier_result null
-            # because the only verifier artifact was verify_board_report.json
+            # NE5 (engine self-check, Phase 5): a result file with
+            # neither "verdict" nor "exit_code" is a SCHEMA mismatch,
+            # not an absent result. The 2 Dec run recorded
+            # verifier_exit/verifier_result null because the only
+            # verifier artifact was verify_board_report.json
             # ("result": METHOD_DISAGREEMENT, no exit_code/verdict) and no
             # --verifier was passed at all. Fail loudly here instead of
-            # recording nulls: the pipeline must pass the Goal Verifier's
-            # verifier_result_<date>.json.
+            # recording nulls: the pipeline must pass the engine
+            # self-check's engine_selfcheck_result_<date>.json (or
+            # verifier_result_<date>.json on the flag-OFF path).
             if "verdict" not in verifier and "exit_code" not in verifier:
                 verifier_problems.append(
-                    "verifier file has no 'verdict'/'exit_code' — expected the Goal "
-                    "Verifier's verifier_result_<date>.json, not verify_board_report.json "
+                    "verifier file has no 'verdict'/'exit_code' — expected the engine "
+                    "self-check's engine_selfcheck_result_<date>.json, not verify_board_report.json "
                     "(pass 2's report uses 'result', not 'verdict')")
             verifier_exit = verifier.get("exit_code")
             # The verdict file's top-level outcome key is "verdict"
@@ -539,7 +544,7 @@ def main():
                     verifier_problems.append(
                         f"{len(missing)} slip leg(s) not reviewed by the verifier: {missing[:5]}")
                 if extra:
-                    # NE5 (Goal Verifier, all-legs scope): the verifier
+                    # NE5 (engine self-check, all-legs scope): the engine
                     # reviews EVERY board verdict, and only a subset sit
                     # in a slip (147 of 184 on 2 Dec) — extras that ARE
                     # board verdicts are the scope working, not an error.
@@ -560,7 +565,7 @@ def main():
                 n_swaps = (verifier.get("summary") or {}).get("swaps")
                 if not isinstance(n_swaps, int):
                     n_swaps = len(verifier.get("swaps") or [])
-                verifier_note = (f"Goal Verifier {vresult}: {len(vlegs)} legs re-derived, "
+                verifier_note = (f"Engine self-check {vresult}: {len(vlegs)} legs re-derived, "
                                  f"{len(vswap)} mismatch/swapped, "
                                  f"{n_swaps} swap(s)")
             # Swap log: complete and schema-valid (§7.1). The verdict

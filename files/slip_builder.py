@@ -171,6 +171,18 @@ from engine.goal_verifier_story import picks_agree  # NE25: story agreement on a
 # resolves goat_verifier_rederive from there too, so this import works
 # wherever slip_builder is imported from (the live files dir is on
 # sys.path as a fallback in every driver).
+# Phase 5 (10 Dec 2026): slip eligibility consults the engine
+# self-check block through the facade's accessor (engine_selfcheck
+# block first, goal_verifier fallback). Guarded: slip_builder runs in
+# run folders where the facade sits beside it; if it is ever absent
+# the direct read stands, so eligibility never crashes on this.
+try:
+    from engine_selfcheck import verdict_check_block as _check_block
+except Exception:  # noqa: BLE001 — eligibility must never crash on this
+    def _check_block(v):
+        if isinstance(v, dict):
+            return v.get("engine_selfcheck") or v.get("goal_verifier")
+        return None
 
 try:
     # D8 slip honesty checks. The import is defensive: if
@@ -1484,8 +1496,8 @@ def _post_audit_vetoes(v, cfg):
 # ------------------------------------------------------------ eligibility
 
 def _trigger_of(gv):
-    """The Goal Verifier trigger: the explicit ``trigger`` field on the
-    block when present (m7 — goal_verifier.py stores it since the
+    """The engine self-check trigger: the explicit ``trigger`` field on the
+    block when present (m7 — the engine self-check stores it since the
     2 Dec 2026 review fix), else the prefix of reason before the first
     ':' (legacy blocks without the field)."""
     if isinstance(gv, dict) and isinstance(gv.get("trigger"), str) \
@@ -1532,6 +1544,17 @@ def eligibility(v, cfg):
     if not isinstance(gv, dict):
         return False, "no_goal_verifier"
     action = gv.get("action")
+    # Phase 5: slip eligibility consults the engine self-check too.
+    # A leg the corrected re-derivation CONTRADICTS but the action
+    # left as KEEP cannot happen on a well-formed board (M1 fires
+    # clause (A), so the leg is swapped or labelled) — if it ever
+    # does, the leg is ineligible rather than silently shipping.
+    # (A C2 story/board disagreement is recorded on the board, not
+    # a veto: the published pick stands, per the merge rule.)
+    sc = _check_block(v)
+    if (isinstance(sc, dict) and sc.get("outcome") == "CONTRADICTED"
+            and action == "KEEP"):
+        return False, "selfcheck_contradicted"
     audit = (gv.get("evidence_audit") or {}).get("verdict")
     # F7 history (kept, not deleted). NE31 (2 Dec 2026, Peter: "No cap
     # or gating anything"): the NE28 F7 hard gate lived here — it

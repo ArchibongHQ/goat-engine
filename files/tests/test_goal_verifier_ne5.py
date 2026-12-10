@@ -1176,7 +1176,9 @@ class TestChecklistWiring(unittest.TestCase):
         self.assertEqual(data["verifier_result"], "PASS")
         item = next(x for x in data["items"] if x["id"] == "an-verifier")
         self.assertEqual(item["status"], "PASS")
-        self.assertIn("Goal Verifier", item["evidence"])
+        # Phase 5: the evidence names the engine self-check, not the
+        # retired standalone Goal Verifier.
+        self.assertIn("Engine self-check", item["evidence"])
 
     @requires_path(SCRATCH)
     def test_schema_mismatched_file_fails_loud(self):

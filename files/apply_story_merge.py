@@ -9,7 +9,7 @@ merge_main.py calls. Two uses:
      in the live merge.
   2. Late-added fixtures (midday refresh): after the late story
      re-run, apply the story to the late-added verdicts before the
-     Goal Verifier + booking (see the landing record for the
+     engine self-check + booking (see the landing record for the
      prepared cron step).
 
 Reads a verdicts file (a bare list, or {"verdicts": [...]}) plus

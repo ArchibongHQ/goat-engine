@@ -18,6 +18,15 @@ import unittest
 from ci_skip import requires_fixture
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Phase 5: the verifier files moved into engine/ (verifier_agent.py
+# stays in files/). _src() resolves a moved name to engine/.
+ENGINE = os.path.join(FILES, "engine")
+_MOVED = {"goal_verifier.py", "goat_verifier_swap.py",
+          "goat_verifier_p8.py", "goat_verifier.py"}
+
+
+def _src(name):
+    return os.path.join(ENGINE if name in _MOVED else FILES, name)
 sys.path.insert(0, FILES)
 
 
@@ -253,7 +262,7 @@ class TestRemovedSymbolsGone(unittest.TestCase):
         import re
         for name in ("goal_verifier.py", "goat_verifier_swap.py",
                      "goat_verifier_p8.py"):
-            with open(os.path.join(FILES, name)) as f:
+            with open(_src(name)) as f:
                 src = f.read()
             self.assertIsNone(
                 re.search(r"^SWAP_MIN_ODDS\s*=", src, re.M), name)
@@ -270,7 +279,7 @@ class TestRemovedSymbolsGone(unittest.TestCase):
         # mentions.)
         import re
         for name in ("goal_verifier.py", "verifier_agent.py"):
-            with open(os.path.join(FILES, name)) as f:
+            with open(_src(name)) as f:
                 src = f.read()
             self.assertIsNone(
                 re.search(r"^SWAP_MIN_CAL_EDGE_GAIN_PTS\s*=", src, re.M), name)
@@ -278,11 +287,11 @@ class TestRemovedSymbolsGone(unittest.TestCase):
                 re.search(r"^GOAL_MIN_CAL_EDGE_GAIN_PTS\s*=", src, re.M), name)
             self.assertNotIn("gain < SWAP_MIN_CAL_EDGE_GAIN_PTS", src, name)
         # The replacement constant is present and is the 2pt ε.
-        with open(os.path.join(FILES, "goal_verifier.py")) as f:
+        with open(_src("goal_verifier.py")) as f:
             src = f.read()
         self.assertIsNotNone(
             re.search(r"^SWAP_MIN_CHAT_GAIN_PTS = 2\.0", src, re.M))
-        with open(os.path.join(FILES, "verifier_agent.py")) as f:
+        with open(_src("verifier_agent.py")) as f:
             src = f.read()
         self.assertIsNotNone(
             re.search(r"^GOAL_MIN_CHAT_GAIN_PTS = 2\.0", src, re.M))

@@ -175,7 +175,9 @@ class TestPhase2CornerDiscountGone(_FlagCase):
         # re-derivation (Phase 5 territory); deleting the constant
         # would break that import. Only its application here is gated.
         self.assertEqual(gs.CORNER_DISCOUNT, 4.0)
-        with open(os.path.join(STAGE, "goat_verifier_swap.py")) as f:
+        # Phase 5: the verifier files moved into engine/.
+        with open(os.path.join(STAGE, "engine",
+                               "goat_verifier_swap.py")) as f:
             src = f.read()
         self.assertIn("gs.CORNER_DISCOUNT", src)
 

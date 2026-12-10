@@ -12,8 +12,8 @@ Modes:
   merge   read early_verdicts_slice_{A,B,C}.json, concatenate, sort by
           kickoff, write early_verdicts.json (envelope) + early_slips.json
           with the two slips (all selections, ranked by combined
-          score). This is the pre-verifier board the Goal Verifier audits.
-  rebuild read the POST-verifier early_verdicts.json (promoted swapped
+          score). This is the pre-check board the engine self-check audits.
+  rebuild read the POST-self-check early_verdicts.json (promoted swapped
           board, verdicts carry goal_verifier blocks) and rebuild the
           slips keeping ONLY supported legs under the
           slip-eligibility contract (slip_builder.eligibility):

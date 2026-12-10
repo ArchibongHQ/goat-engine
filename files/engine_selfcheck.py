@@ -116,7 +116,10 @@ def verify_booked_codes(run_dir, date):
         verdicts_doc = _load_json(os.path.join(run_dir, "verdicts.json"))
     except Exception as exc:
         return False, ["verdicts.json unreadable: %s" % exc], detail
-    codes_map = codes_doc if isinstance(codes_doc, dict) else {}
+    codes_map = codes_doc.get("codes", codes_doc) \
+        if isinstance(codes_doc, dict) else {}
+    if not isinstance(codes_map, dict):
+        return False, ["codes.json 'codes' is not an object"], detail
     slips = slips_doc.get("slips", slips_doc) if isinstance(slips_doc, dict) else slips_doc
     if not isinstance(slips, list):
         return False, ["slips.json has no slips list"], detail

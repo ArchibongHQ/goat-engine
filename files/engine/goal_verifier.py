@@ -111,7 +111,7 @@ audit-judged NOT_SUPPORTED, so the cap basis is 0 after the Goal Bounds
 cannot_derive_probability count (30) for transparency.
 
 Usage:
-  python3 goal_verifier.py --date 2026-12-02 --run-dir DIR \\
+  python3 engine_selfcheck.py --date 2026-12-02 --run-dir DIR \\
       --verdicts verdicts.json --slips slips.json \\
       --events events.json --enrichment enrichment_v2.json \\
       [--story-verdicts story_verdicts.json] [--football-data DIR] \\
@@ -119,7 +119,7 @@ Usage:
       [--validator PATH] [--pool-weights pool_weights.json] \\
       [--consensus consensus.json] [--out-dir DIR]
       [--fixed-timestamp ISO] [--timeout SEC]
-  python3 goal_verifier.py --date 2026-12-02 --run-dir DIR --stage p3 \\
+  python3 engine_selfcheck.py --date 2026-12-02 --run-dir DIR --stage p3 \\
       --booking booking.json --codes codes.json \\
       --verified-slips swapped_slips.json [--verifier-params ...]
 
@@ -2224,7 +2224,19 @@ def run_goal_verifier(args, params, timestamp):
         "would_block": would_block,
         "timestamp": timestamp,
     }
-    verdict_path = os.path.join(out_dir, "verifier_result_%s.json" % date)
+    # Phase 5: the early pass runs in the same dated folder as the
+    # main run, so its result files carry the early_ prefix (the
+    # 9 Dec folder already holds early_verifier_result_<date>.json
+    # on this convention) — otherwise the 01:00 main run would
+    # overwrite the early result, and the early checklist would
+    # later read the main run's file. Detected from the verdicts
+    # filename (early_verdicts.json), the same signal the early
+    # pass already uses for its other files.
+    result_prefix = ("early_"
+                     if os.path.basename(args["verdicts"] or "")
+                     .startswith("early_") else "")
+    verdict_path = os.path.join(
+        out_dir, "%sverifier_result_%s.json" % (result_prefix, date))
     # Phase 5 (step 1): the folded-in blocker. A board whose
     # self-check disagrees on more than a quarter of its legs is
     # WITHHELD, not shipped with a PASS_LABELLED stamp: the result
@@ -2259,7 +2271,8 @@ def run_goal_verifier(args, params, timestamp):
             atomic_write_json(verdict_path, withheld)
             atomic_write_json(
                 os.path.join(out_dir,
-                             "engine_selfcheck_result_%s.json" % date),
+                             "%sengine_selfcheck_result_%s.json"
+                             % (result_prefix, date)),
                 withheld)
         except Exception as exc:
             print("goal_verifier: WITHHELD result unwritable (%s) — "
@@ -2290,19 +2303,22 @@ def run_goal_verifier(args, params, timestamp):
         _emit_withheld(args, withheld, out_dir, date, run_id, timestamp)
         print("RESULT: WITHHELD — VERIFIER_NO_VERDICT")
         return 1
-    if phase5:
-        # The folded-in engine's canonical result file (same
-        # content as verifier_result_<date>.json, which is kept
-        # for checklist compatibility). The crons point --verifier
-        # at this file.
-        try:
-            atomic_write_json(
-                os.path.join(out_dir,
-                             "engine_selfcheck_result_%s.json" % date),
-                result)
-        except Exception as exc:  # noqa: BLE001 — recorded, not fatal
-            print("goal_verifier: engine_selfcheck result unwritable "
-                  "(%s) — verifier_result stands" % exc)
+    # Phase 5: the folded-in engine's canonical result file (same
+    # content as verifier_result_<date>.json, which is kept for
+    # checklist compatibility). Written ALWAYS, flag ON or OFF: the
+    # flag changes the checks (raw-only re-derivation, M1, the
+    # always-on block bar), never the file layout — the regen
+    # driver, the crons and the checklist all point --verifier at
+    # this file, and the flag-OFF path must produce it too.
+    try:
+        atomic_write_json(
+            os.path.join(out_dir,
+                         "%sengine_selfcheck_result_%s.json"
+                         % (result_prefix, date)),
+            result)
+    except Exception as exc:  # noqa: BLE001 — recorded, not fatal
+        print("goal_verifier: engine_selfcheck result unwritable "
+              "(%s) — verifier_result stands" % exc)
     print("goal_verifier: %s — %d agree, %d mismatch, %d unverifiable, "
           "%d skipped, %d swaps, %d corrections, %d labels, %d keep "
           "(disagreement %.1f%%)"

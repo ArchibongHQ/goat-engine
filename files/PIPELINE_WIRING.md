@@ -93,10 +93,10 @@ gate.) `_apply_repairs` rewrites `combined_score` on swapped legs, so
 the §1e report rebuild is what fixes the final leg details — the
 pre-verify build and the post-promotion build can differ in ranking.
 
-### 1c. Goal Verifier (new step, before the checklist)
+### 1c. Engine self-check (Phase 5 — the Goal Verifier folded into the engine; before the checklist)
 
 ```bash
-python3 <pipeline-dir>/goal_verifier.py --date <date> --run-dir <run-dir> \
+python3 <pipeline-dir>/engine_selfcheck.py --date <date> --run-dir <run-dir> \
     --verdicts verdicts.json --slips slips.json \
     --events events.json --enrichment enrichment_v2.json \
     --story-verdicts story_verdicts.json \
@@ -104,15 +104,21 @@ python3 <pipeline-dir>/goal_verifier.py --date <date> --run-dir <run-dir> \
     --out-dir <run-dir> --promote
 ```
 
-Writes into the run folder: `verifier_result_<date>.json` (the verdict
+Writes into the run folder: `engine_selfcheck_result_<date>.json` (the verdict
 file the checklist reads: `verdict`, `exit_code`, `scope: "all"`,
 `coverage`, `summary`, `legs`, `swap_log`, `swapped_verdicts`,
-`swapped_slips`), `verifier_swaps_<date>.json` (swap + label records),
+`swapped_slips`; `verifier_result_<date>.json` is still written as an
+identical compat copy), `verifier_swaps_<date>.json` (swap + label records),
 `swapped_verdicts_<date>.json` / `swapped_slips_<date>.json` (the board
 with swaps applied — the board to book from). Exit codes: 0 = PASS /
-PASS_WITH_SWAPS / PASS_LABELLED (board may book); 1 = WITHHELD (do not
-book); 2 = usage / unreadable inputs (also WITHHELD). `--blocking`
-stays OFF (report-only) until Peter approves blocking.
+PASS_WITH_SWAPS / PASS_LABELLED (board may book); 1 = WITHHELD on an
+unwritable/unreadable verdict (do not book); 2 = WITHHELD on
+ENGINE_MISMATCH — disagreement share above the 25% block bar — or
+usage / unreadable inputs (also WITHHELD). Phase 5: blocking is
+always on (the old `--blocking` opt-in is gone); a board that
+disagrees on more than a quarter of its legs is withheld, not
+shipped labelled. The early pass writes the same files with the
+`early_` prefix (`early_engine_selfcheck_result_<date>.json`).
 
 **The swapped board reaches the delivered board only through §1d
 promotion.** Without `--promote` the verifier writes side files only
@@ -121,13 +127,13 @@ and no downstream consumer ever sees the swaps or the
 `verdicts.json` / `slips.json` (B1, review 2 Dec 2026). The `--promote`
 flag on the command above is what promotes them.
 
-The Goal Verifier runs P1 (`validate_board.py`) first and re-runs it
+The engine self-check runs P1 (`validate_board.py`) first and re-runs it
 over the swapped board; both runs are logged in its stdout. On 2 Dec
 both P1 runs exit 1 with the same 5 findings — the 5 `11111111`
 phantom fixtures (R11), pre-existing board defects, not verifier
 findings. The P1 re-run found nothing new (0 reverted swaps).
 
-The Goal Verifier CLI (`goat_verify`) is the operator path for the same run:
+The engine self-check CLI (`goat_verify`) is the operator path for the same run:
 `goat_verify --date <date> --run-dir <run-dir> --stage p1p2 --scope all
 --verifier-dir <pipeline-dir> --agent-dir <pipeline-dir>
 --verifier-params <pipeline-dir>/verifier_params.json --dry-run` for a
@@ -139,7 +145,7 @@ and writes `goat_verify_run_<date>.json` + the verifier result file.
 
 The `--promote` flag is on the §1c command above (and on the regen
 driver's verify step): after a PASSING run only (exit 0 / PASS-family
-verdict — never WITHHELD), `goal_verifier.py` backs up `verdicts.json` /
+verdict — never WITHHELD), the engine self-check backs up `verdicts.json` /
 `slips.json` to `verdicts.json.pre-verifier-<date>.bak` /
 `slips.json.pre-verifier-<date>.bak`, then copies
 `swapped_verdicts_<date>.json` over `verdicts.json` and

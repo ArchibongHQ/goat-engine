@@ -234,7 +234,9 @@ class TestFix2RederiveD12(unittest.TestCase):
                          set(APPROVED_12_DISPLAY))
 
     def test_no_approved_22_wording_left(self):
-        with open(os.path.join(MODULES, "goat_verifier_rederive.py")) as fh:
+        # Phase 5: the rederive module moved into engine/.
+        with open(os.path.join(MODULES, "engine",
+                               "goat_verifier_rederive.py")) as fh:
             src = fh.read()
         self.assertNotIn("approved 22", src)
 

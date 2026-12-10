@@ -28,7 +28,7 @@ Honest limits (NE3, kept):
   * Fixtures with fewer than 2 books are skipped (load_consensus
     enforces the same gate); the script reports the skip count.
 
-Pipeline step: run BEFORE the Goal Verifier (see PIPELINE_WIRING.md).
+Pipeline step: run BEFORE the engine self-check (see PIPELINE_WIRING.md).
 If the consensus cannot be built (missing msport file, no fixtures),
 the script exits 1 and S6 stays disabled-safe — never a block.
 

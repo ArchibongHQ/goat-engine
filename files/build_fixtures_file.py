@@ -20,7 +20,7 @@ Decisions as approved (plan SS8):
          with late additions (same filename pattern, new dashboard
          timestamp; never silently extend the morning file after
          delivery). The midday path itself is NOT built here.
-  D5 (a) Goal Verifier label per fixture header, where a verdict exists.
+  D5 (a) Engine self-check label per fixture header, where a verdict exists.
   D6 (a) Split at ~40 MB by time of day into two files; never truncate
          markets silently. Implemented via --split-mb (default 40).
   D7 (a) Accept live-download xG coverage (football-data.co.uk
@@ -675,7 +675,7 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
         hour = None
     tlabel = br.time_block(hour)[1] if hour is not None else ""
 
-    # Selection line + Goal Verifier label (D5 (a)).
+    # Selection line + engine self-check label (D5 (a)).
     if verdict:
         sel = ("Selection: %s %s%s @ %s · confidence %s%% · value edge %s"
                % (verdict.get("market") or "?",
@@ -693,9 +693,9 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
         if gv_label:
             gv_txt = str(gv_label)
         elif isinstance(gv, dict) and gv.get("action"):
-            gv_txt = "Goal Verifier: %s" % gv["action"]
+            gv_txt = "Engine self-check: %s" % gv["action"]
         else:
-            gv_txt = "Goal Verifier: not run"
+            gv_txt = "Engine self-check: not run"
     else:
         sel = ("No selection — no verdict issued for this fixture.")
         gv_txt = ""

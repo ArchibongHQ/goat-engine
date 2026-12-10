@@ -43,7 +43,11 @@ ABSTAIN = "story_abstains:corners_no_view"
 
 
 def _read(name):
-    with open(os.path.join(STAGE, name)) as f:
+    # Phase 5: the verifier files moved into engine/.
+    path = os.path.join(STAGE, "engine", name) \
+        if name.startswith(("goal_verifier", "goat_verifier")) \
+        else os.path.join(STAGE, name)
+    with open(path) as f:
         return f.read()
 
 

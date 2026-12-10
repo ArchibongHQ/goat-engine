@@ -143,7 +143,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         "event_type": "WITHHELD",
         # C1 §8.2 step 1: the event carries the verdict file path. Today
         # the gate's verdict file is the run checklist (checklist.json);
-        # after the C1 merge this becomes verifier_result_<date>.json.
+        # after the C1 merge this becomes engine_selfcheck_result_<date>.json.
         "verdict_file": "checklist.json",
         "artifact": artifact,
         "failing_checks": [

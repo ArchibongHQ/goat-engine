@@ -78,13 +78,15 @@ def _weights_entry(w, ci_low, ci_high, n):
 
 class TestWiringFacts(unittest.TestCase):
     def test_live_orchestrator_does_not_import_logpool_gate(self):
-        # goal_verifier.py is the live verifier driver; goat_verifier.py
-        # is the merged verifier; goat_verifier_swap.py is where the
-        # pool-weight gate is enforced on swaps. None of them imports
-        # the gate — the swap path enforces through the mirror instead.
+        # Phase 5: the verifier files moved into engine/; the
+        # engine self-check is the live driver, goat_verifier.py the
+        # merged verifier, goat_verifier_swap.py where the pool-weight
+        # gate is enforced on swaps. None of them imports the gate —
+        # the swap path enforces through the mirror instead.
         for name in ("goal_verifier.py", "goat_verifier.py",
                      "goat_verifier_swap.py"):
-            with open(os.path.join(FILES, name), encoding="utf-8") as fh:
+            with open(os.path.join(FILES, "engine", name),
+                      encoding="utf-8") as fh:
                 src = fh.read()
             self.assertIsNone(
                 _IMPORT_RE.search(src),

@@ -1,7 +1,7 @@
 """GOAT Neural Engine - deterministic pricing core (builder NE7).
 
 Standalone module: standard library only, no live-pipeline imports, so the
-merge/validator and the Goal Verifier can both import it by name.
+merge/validator and the engine self-check can both import it by name.
 
 Built for the 3 Dec 2026 run from the 2 Dec board adjudication
 (~/workspace/daily-runs/2026-12-02/adjudication/adjudication_report.md).
