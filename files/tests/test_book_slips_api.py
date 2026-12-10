@@ -286,6 +286,29 @@ class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
         self.assertEqual(entry["error"],
                          "already booked by early pass — not re-booked")
 
+    def test_unmappable_slip_is_a_faithful_drop(self):
+        # F-245: the slip's only leg is no longer offered, so nothing
+        # binds. The entry is a faithful drop — booked 0, the leg in
+        # unmatched with its allowed reason, no code, no error — not a
+        # booking failure.
+        self._stub_network()
+        self._write_slips([{"name": "Gone slip", "legs": [
+            leg(market="1X2", market_id="1", specifier="",
+                outcome="Home", odds=2.00)]}])
+        booking = self._book()
+        entry = booking["slips"]["Gone slip"]
+        self.assertEqual(self.post_calls["n"], 0)
+        self.assertIsNone(entry["code"])
+        self.assertEqual(entry["requested"], 1)
+        self.assertEqual(entry["booked"], 0)
+        self.assertIsNone(entry["totalOdds"])
+        self.assertEqual(entry["booked_legs"], [])
+        self.assertEqual(len(entry["unmatched"]), 1)
+        self.assertEqual(entry["unmatched"][0]["reason"],
+                         "BOOK_AS_NOT_OFFERED")
+        self.assertIsNone(entry["error"])
+        self.assertIn("dropped", entry["note"])
+
 
 class BookSlipsApiRepriceCase(BookSlipsApiCase):
     """F5c: bind_leg re-prices against morning + Pinnacle fair close.
