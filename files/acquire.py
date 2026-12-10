@@ -371,6 +371,16 @@ def _latest_odds_change(flat):
 
 print("STAGE 1: Bookie event odds + market inventory", flush=True)
 EARLY_IDS = {r["eventId"] for r in today if r.get("early_pass_done")}
+def _has_markets(js):
+    """True when a Stage-1 body carries usable odds (bizCode OK, data,
+    at least one market). A post-kickoff body is bizCode 10000 with
+    zero markets — usable as a response, useless as odds."""
+    if not isinstance(js, dict):
+        return False
+    if js.get("bizCode") not in (None, SB_BIZCODE_OK):
+        return False
+    data = js.get("data") or {}
+    return bool(data.get("markets"))
 def _stage1_odds(ev, mno, url, raw_path):
     """Fetch one fixture's Bookie event odds (Fix 1 + red-team RT4).
 
@@ -382,6 +392,15 @@ def _stage1_odds(ev, mno, url, raw_path):
     early cache file and fall through to the live fetch (which carries
     the 19411 retry). A missing cache (js None) still just notes it —
     the live path is not a substitute for a never-run early pass.
+    F-256 (10 Dec 2026): the main sweep marks early_pass_done=false
+    for every fixture, so an early-overlap fixture is live-fetched
+    here — after kickoff the event endpoint returns no markets and
+    the fixture lands with market_count 0 even though the early pass
+    cached a valid body. When the live fetch yields no usable odds
+    (no body, rejected bizCode, or 0 markets) and a valid early-pass
+    cache exists for the fixture, fall back to that cache. The live
+    fetch is still tried first (fresh odds preferred); the cache is
+    only a fallback for a fixture the early pass completed.
     Returns (js, st) where st is 200 when a body was returned.
     """
     if ev["eventId"] in EARLY_IDS:
@@ -404,6 +423,17 @@ def _stage1_odds(ev, mno, url, raw_path):
             st = 200 if js is not None else None
         return js, st
     js = curl_get_json(url, raw_path, source="bookie:event")
+    if not _has_markets(js):
+        # F-256: live fetch yielded no usable odds — fall back to the
+        # early-pass cache when the fixture has a valid one.
+        early_path = os.path.join(RAW, f"early_odds_{mno}.json")
+        early_js = load_raw_json(early_path)
+        if _has_markets(early_js):
+            note("bookie:event",
+                 f"{ev['eventId']}: live fetch yielded no odds; "
+                 f"using early-pass cache "
+                 f"({len(early_js['data']['markets'])} markets)")
+            return early_js, 200
     return js, 200 if js is not None else None
 
 
