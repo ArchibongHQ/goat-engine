@@ -73,8 +73,18 @@ as empty, because an empty-looking ledger would allow a double-post.
 
 Stdlib only. No network, no Telegram calls, no bets. The sender
 (``send_telegram.py``) calls this module; this module never sends.
+
+Append-only contract (D-30, 10 Dec 2026): one entry = the record of
+ONE send. Its ``attempts`` list is append-only: every state change is
+an appended attempt; a completed entry (SENT / NOT_SENT) is never
+mutated again. A re-send never reuses an entry — it creates a new one
+under ``base|attempt-N``. Overwrite attempts are refused, not applied.
+Every send records the byte length and SHA-256 of exactly what went
+out (see ``content_digest`` / ``proof_for_text`` / ``proof_for_file``).
+Resolution of an unresolved entry is completion, not a rewrite.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -154,17 +164,77 @@ def utf16_len(text):
     return len(text.encode("utf-16-le")) // 2
 
 
-def make_key(run_date, artifact, chat_id):
-    """Dedupe key string for (run_date, artifact, chat_id)."""
-    return "%s|%s|%s" % (run_date, artifact, chat_id)
+def make_key(run_date, artifact, chat_id, attempt=1):
+    """Dedupe key string for (run_date, artifact, chat_id).
+
+    Attempt 1 is the base key ``run_date|artifact|chat_id``. A re-send
+    (fresh intent after NOT_SENT or SUPERSEDED) gets a suffixed key
+    ``base|attempt-N`` (N = 2, 3, ...) — one entry per send (D-30).
+    """
+    base = "%s|%s|%s" % (run_date, artifact, chat_id)
+    if attempt == 1:
+        return base
+    return "%s|attempt-%d" % (base, attempt)
 
 
 def parse_key(key):
-    """Split a dedupe key back into (run_date, artifact, chat_id)."""
-    parts = key.split("|", 2)
-    if len(parts) != 3:
-        raise ValueError("malformed dedupe key: %r" % key)
-    return tuple(parts)
+    """Split a dedupe key back into (run_date, artifact, chat_id,
+    attempt_number). Attempt defaults to 1 for a base key."""
+    parts = key.split("|")
+    if len(parts) == 3:
+        return (parts[0], parts[1], parts[2], 1)
+    if len(parts) == 4 and parts[3].startswith("attempt-"):
+        try:
+            attempt = int(parts[3][len("attempt-"):])
+        except ValueError:
+            raise ValueError("malformed dedupe key: %r" % key)
+        if attempt < 2:
+            raise ValueError("malformed dedupe key: %r" % key)
+        return (parts[0], parts[1], parts[2], attempt)
+    raise ValueError("malformed dedupe key: %r" % key)
+
+
+def content_digest(data):
+    """(byte_length, sha256_hex) of exactly what went out (D-30).
+
+    ``data`` is bytes, or str (encoded UTF-8). The digest is the proof
+    a later check can recompute from the source bytes.
+    """
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return len(data), hashlib.sha256(data).hexdigest()
+
+
+def proof_for_text(text):
+    """Content proof for a sendMessage text (D-30).
+
+    Returns {"content_sha256", "byte_length", "chunks"}: the SHA-256 and
+    byte length of the full text, and the number of chunks
+    ``split_text_safe`` splits it into. The digest is over the whole
+    text, not per chunk.
+    """
+    byte_length, sha256_hex = content_digest(text)
+    return {"content_sha256": sha256_hex,
+            "byte_length": byte_length,
+            "chunks": len(split_text_safe(text))}
+
+
+def proof_for_file(path, caption=""):
+    """Content proof for a sendDocument file (D-30).
+
+    Returns {"content_sha256", "byte_length"} for the file bytes, plus
+    "caption_sha256" / "caption_byte_length" only when a caption is
+    present.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    byte_length, sha256_hex = content_digest(data)
+    proof = {"content_sha256": sha256_hex, "byte_length": byte_length}
+    if caption:
+        cap_length, cap_sha = content_digest(caption)
+        proof["caption_sha256"] = cap_sha
+        proof["caption_byte_length"] = cap_length
+    return proof
 
 
 def _empty_ledger():
@@ -236,17 +306,47 @@ def _save_ledger(path, ledger):
         pass  # directory fsync is best-effort on some filesystems
 
 
+def _family_entries(ledger, run_date, artifact, chat_id):
+    """All entries of one send family, oldest first (D-30).
+
+    A family is the base key plus its re-send entries
+    (``base|attempt-N``). Returns a list of (key, entry) tuples sorted
+    by attempt_number. Entries without an attempt_number (written
+    before D-30) count as attempt 1.
+    """
+    base = make_key(run_date, artifact, chat_id)
+    entries = ledger.get("entries", {})
+    family = []
+    for key, entry in entries.items():
+        if key == base or key.startswith(base + "|"):
+            family.append((key, entry))
+    family.sort(key=lambda kv: kv[1].get("attempt_number", 1))
+    return family
+
+
+def _latest_entry(ledger, run_date, artifact, chat_id):
+    """The latest (key, entry) of one send family, or (None, None)."""
+    family = _family_entries(ledger, run_date, artifact, chat_id)
+    if not family:
+        return None, None
+    return family[-1]
+
+
 def check_before_send(ledger, run_date, artifact, chat_id):
     """Pre-send dedupe check. Returns (allowed, reason, existing_status).
 
-    allowed is False when the key is already SENT, or when a previous
-    attempt is unresolved. NOT_SENT (operator-verified nothing went out)
-    and a missing key are allowed.
+    The check resolves the send family and applies the rules to the
+    LATEST entry only (D-30): allowed is False when the latest entry is
+    already SENT, or when a previous attempt is unresolved. NOT_SENT
+    (operator-verified nothing went out), SUPERSEDED (authorised
+    override) and a missing key are allowed — a re-send then creates a
+    NEW entry under ``base|attempt-N`` (see record_intent), never
+    reusing the old one.
     """
-    key = make_key(run_date, artifact, chat_id)
-    entry = ledger.get("entries", {}).get(key)
+    key, entry = _latest_entry(ledger, run_date, artifact, chat_id)
     if entry is None:
-        return True, "no prior send for %s" % key, None
+        return True, "no prior send for %s" % make_key(
+            run_date, artifact, chat_id), None
     status = entry.get("status")
     if status == SENT:
         return (False,
@@ -280,26 +380,54 @@ def check_before_send(ledger, run_date, artifact, chat_id):
     return False, "unknown ledger status %r for %s" % (status, key), status
 
 
-def record_intent(path, run_date, artifact, chat_id, note=None):
+def record_intent(path, run_date, artifact, chat_id, note=None,
+                  content=None):
     """Record an intended send BEFORE sending. Returns the dedupe key.
 
-    Raises AlreadyDeliveredError if the key is already SENT, and
-    UnresolvedAttemptError if a previous attempt is unresolved. A
-    NOT_SENT entry (verified nothing went out) may be re-intended.
+    One entry = ONE send (D-30): the first intent in a family uses the
+    base key; a fresh intent after a NOT_SENT or SUPERSEDED entry
+    creates a NEW entry under ``base|attempt-N`` (N = 2, 3, ...) and
+    leaves the old entry byte-identical. The intent appends an attempt
+    (kind "intent", status INTENDED) carrying the content proof, so the
+    INTENDED state itself is provable. ``content`` is a proof dict from
+    ``proof_for_text`` / ``proof_for_file`` (byte length + SHA-256 of
+    exactly what will go out); it is stored on the entry and the intent
+    attempt.
+
+    Raises AlreadyDeliveredError if the latest entry is already SENT,
+    and UnresolvedAttemptError if a previous attempt is unresolved. A
+    NOT_SENT entry (verified nothing went out) or a SUPERSEDED entry
+    (authorised override) may be re-intended — as a new entry.
     """
     ledger = load_ledger(path)
     allowed, reason, _ = check_before_send(ledger, run_date, artifact,
                                            chat_id)
     if not allowed:
-        entry = ledger["entries"].get(
-            make_key(run_date, artifact, chat_id), {})
-        if entry.get("status") == SENT:
+        _, entry = _latest_entry(ledger, run_date, artifact, chat_id)
+        if (entry or {}).get("status") == SENT:
             raise AlreadyDeliveredError(reason)
         raise UnresolvedAttemptError(reason)
-    key = make_key(run_date, artifact, chat_id)
     now = _now_iso()
-    entry = ledger["entries"].get(key)
-    attempts = entry.get("attempts", []) if entry else []
+    latest_key, latest = _latest_entry(ledger, run_date, artifact, chat_id)
+    if latest is not None and latest.get("status") in (NOT_SENT, SUPERSEDED):
+        attempt_number = latest.get("attempt_number", 1) + 1
+        prior_key = latest_key
+    else:
+        attempt_number = 1
+        prior_key = None
+    key = make_key(run_date, artifact, chat_id, attempt=attempt_number)
+    intent_attempt = {
+        "at_utc": now,
+        "ok": None,
+        "http_code": None,
+        "error_code": None,
+        "kind": "intent",
+        "error": None,
+        "message_ids": [],
+        "status": INTENDED,
+    }
+    if content is not None:
+        intent_attempt["content"] = content
     ledger["entries"][key] = {
         "run_date": run_date,
         "artifact": artifact,
@@ -307,10 +435,14 @@ def record_intent(path, run_date, artifact, chat_id, note=None):
         "status": INTENDED,
         "message_id": None,
         "message_ids": [],
-        "created_at_utc": entry.get("created_at_utc", now) if entry else now,
+        "created_at_utc": now,
         "updated_at_utc": now,
         "note": note,
-        "attempts": attempts,
+        "attempt_number": attempt_number,
+        "prior_key": prior_key,
+        "content_sha256": content.get("content_sha256") if content else None,
+        "byte_length": content.get("byte_length") if content else None,
+        "attempts": [intent_attempt],
     }
     _save_ledger(path, ledger)
     return key
@@ -351,19 +483,34 @@ def classify_outcome(*, ok, message_id=None, http_code=None,
 
 
 def record_result(path, key, *, ok, message_id=None, http_code=None,
-                  error_code=None, kind=None, error=None):
+                  error_code=None, kind=None, error=None, content=None):
     """Record the outcome of a send attempt. Returns the new status.
 
-    message_id may be a single id or a list (multi-chunk send-text).
-    Appends to the entry's attempts list and updates its status.
+    A completed entry is never rewritten (D-30): the entry must be
+    INTENDED, or LedgerError is raised. message_id may be a single id
+    or a list (multi-chunk send-text). Appends to the entry's attempts
+    list and updates its status. ``content`` is a proof dict from
+    ``proof_for_text`` / ``proof_for_file``; the result attempt carries
+    it and the entry-level digest updates to it. Digest verification:
+    if the intent recorded a digest and the result supplies a different
+    one, the outcome is forced AMBIGUOUS (kind "content-mismatch"),
+    never SENT — what went out is not what was intended. If the intent
+    has a digest and the result omits it, the outcome is AMBIGUOUS
+    (kind "content-digest-missing"). If neither has a digest (legacy
+    callers), the classify-by-ok/message_id behaviour is unchanged.
+
     Raises CorruptLedgerError on a corrupt ledger, KeyError if the key
-    has no INTENDED entry (record_result without record_intent is a bug).
+    has no entry (record_result without record_intent is a bug).
     """
     ledger = load_ledger(path)
     entry = ledger["entries"].get(key)
     if entry is None:
         raise KeyError("no ledger entry for %r; call record_intent "
                        "before sending" % key)
+    if entry.get("status") != INTENDED:
+        raise LedgerError("entry %s is %s, not INTENDED; a completed "
+                          "entry is never rewritten" % (key,
+                                                        entry.get("status")))
     ids = []
     if message_id is not None:
         ids = list(message_id) if isinstance(message_id, (list, tuple)) \
@@ -374,8 +521,24 @@ def record_result(path, key, *, ok, message_id=None, http_code=None,
     status = classify_outcome(ok=ok, message_id=first_id,
                               http_code=http_code, error_code=error_code,
                               kind=kind, message_ids=ids if ids else None)
+    # D-30 digest verification: the proof of what went out must match
+    # the proof of what was intended.
+    intent_digest = entry.get("content_sha256")
+    result_digest = content.get("content_sha256") if content else None
+    if intent_digest is not None and result_digest is not None \
+            and intent_digest != result_digest:
+        status = AMBIGUOUS
+        kind = "content-mismatch"
+        error = ("content digest mismatch: intent %s, result %s; what "
+                 "went out is not what was intended" % (intent_digest,
+                                                        result_digest))
+    elif intent_digest is not None and result_digest is None:
+        status = AMBIGUOUS
+        kind = "content-digest-missing"
+        error = ("result supplied no content digest although the intent "
+                 "recorded %s" % intent_digest)
     now = _now_iso()
-    entry["attempts"].append({
+    attempt = {
         "at_utc": now,
         "ok": ok,
         "http_code": http_code,
@@ -384,7 +547,10 @@ def record_result(path, key, *, ok, message_id=None, http_code=None,
         "error": error,
         "message_ids": ids,
         "status": status,
-    })
+    }
+    if content is not None:
+        attempt["content"] = content
+    entry["attempts"].append(attempt)
     entry["status"] = status
     entry["updated_at_utc"] = now
     # Record the ids the API actually returned even when the outcome is
@@ -396,6 +562,9 @@ def record_result(path, key, *, ok, message_id=None, http_code=None,
         entry["message_id"] = first_id
     if error is not None:
         entry["error"] = error
+    if content is not None:
+        entry["content_sha256"] = content.get("content_sha256")
+        entry["byte_length"] = content.get("byte_length")
     _save_ledger(path, ledger)
     return status
 
@@ -411,6 +580,16 @@ def resolve_attempt(path, key, verdict, message_id=None, note=None):
     verdict="not-sent" -- the message did NOT go out (read-back found
         nothing); entry becomes NOT_SENT and a fresh intent is allowed.
 
+    Only an INTENDED / AMBIGUOUS / FAILED_TERMINAL entry may be
+    resolved, and only once (D-30: a completed entry is never
+    rewritten). SENT, NOT_SENT and SUPERSEDED entries raise
+    LedgerError — a re-send needs a new intent, not a re-resolve, and
+    flipping verified history would rewrite it. The manual-resolve
+    attempt append and the delivered/not-sent transitions for
+    unresolved entries stay exactly as before — this preserves the
+    8 Dec codes settlement path (resolve_attempt is its ONLY
+    settlement path).
+
     Returns the new status. This is the ONLY way an unresolved entry
     becomes sendable again -- there is no automatic retry.
     """
@@ -420,9 +599,21 @@ def resolve_attempt(path, key, verdict, message_id=None, note=None):
     entry = ledger["entries"].get(key)
     if entry is None:
         raise KeyError("no ledger entry for %r" % key)
-    if entry.get("status") == SENT and verdict == "not-sent":
+    status = entry.get("status")
+    if status == SENT:
         raise LedgerError("entry %s is already SENT; it cannot be "
-                          "resolved to not-sent" % key)
+                          "re-resolved (a re-send needs a new intent, "
+                          "not a re-resolve)" % key)
+    if status == NOT_SENT:
+        raise LedgerError("entry %s is already NOT_SENT; verified "
+                          "history cannot be flipped to SENT" % key)
+    if status == SUPERSEDED:
+        raise LedgerError("entry %s is SUPERSEDED (history); resolve "
+                          "the follow-up entry instead" % key)
+    if status not in (INTENDED, AMBIGUOUS, FAILED_TERMINAL):
+        raise LedgerError("entry %s has status %r; only an INTENDED / "
+                          "AMBIGUOUS / FAILED_TERMINAL entry can be "
+                          "resolved" % (key, status))
     now = _now_iso()
     if verdict == "delivered":
         if message_id is None:
@@ -456,7 +647,11 @@ def record_override(path, run_date, artifact, chat_id, note):
     list and moves the entry to SUPERSEDED, so a fresh intent is allowed.
     The prior delivery is NOT erased: its SENT attempt and message_id
     stay in the attempts history, and the entry's status says superseded
-    rather than pretending nothing went out.
+    rather than pretending nothing went out. The entry-level
+    ``message_id`` / ``message_ids`` stay intact (never cleared by an
+    override). The override targets the LATEST entry of the send
+    family (D-30): after a re-send that is the attempt-N entry, not the
+    base key.
 
     Only a SENT entry can be overridden. INTENDED / AMBIGUOUS /
     FAILED_TERMINAL entries must go through the normal resolve path —
@@ -470,10 +665,10 @@ def record_override(path, run_date, artifact, chat_id, note):
     if not note:
         raise ValueError("record_override requires an authorisation note")
     ledger = load_ledger(path)
-    key = make_key(run_date, artifact, chat_id)
-    entry = ledger["entries"].get(key)
+    key, entry = _latest_entry(ledger, run_date, artifact, chat_id)
     if entry is None:
-        raise KeyError("no ledger entry for %r" % key)
+        raise KeyError("no ledger entry for %r"
+                       % make_key(run_date, artifact, chat_id))
     if entry.get("status") != SENT:
         raise LedgerError("only a SENT entry can be overridden; entry %s "
                           "has status %r" % (key, entry.get("status")))
@@ -662,9 +857,10 @@ def _cli_list(args):
         return 0
     for key in sorted(entries):
         entry = entries[key]
-        print("%-45s %-15s message_id=%s attempts=%d updated=%s"
+        print("%-45s %-15s message_id=%s attempts=%d attempt=%s updated=%s"
               % (key, entry.get("status"), entry.get("message_id"),
                  len(entry.get("attempts", [])),
+                 entry.get("attempt_number", 1),
                  entry.get("updated_at_utc", "")))
     for notice in ledger.get("notices", []):
         print("NOTICE %-38s %-15s event=%s recorded=%s"
@@ -696,7 +892,8 @@ def _cli_status(args):
     ledger = load_ledger(args.ledger)
     allowed, reason, status = check_before_send(
         ledger, args.run_date, args.artifact, args.chat_id)
-    print("key: %s" % make_key(args.run_date, args.artifact, args.chat_id))
+    print("key: %s" % make_key(args.run_date, args.artifact, args.chat_id,
+                               attempt=args.attempt))
     print("existing status: %s" % status)
     print("allowed to send: %s" % allowed)
     print("reason: %s" % reason)
@@ -706,7 +903,7 @@ def _cli_status(args):
 def _cli_resolve(args):
     status = resolve_attempt(args.ledger,
                              make_key(args.run_date, args.artifact,
-                                      args.chat_id),
+                                      args.chat_id, attempt=args.attempt),
                              args.verdict, message_id=args.message_id,
                              note=args.note)
     print("resolved to %s" % status)
@@ -733,6 +930,9 @@ def main(argv):
     p.add_argument("--artifact", required=True,
                    choices=[ARTIFACT_REPORT, ARTIFACT_CODES_TEXT])
     p.add_argument("--chat-id", required=True)
+    p.add_argument("--attempt", type=int, default=1,
+                   help="attempt number of the entry to address "
+                        "(default 1, the base key)")
     p.set_defaults(func=_cli_status)
 
     p = sub.add_parser("resolve", help="operator resolution after a "
@@ -741,6 +941,9 @@ def main(argv):
     p.add_argument("--artifact", required=True,
                    choices=[ARTIFACT_REPORT, ARTIFACT_CODES_TEXT])
     p.add_argument("--chat-id", required=True)
+    p.add_argument("--attempt", type=int, default=1,
+                   help="attempt number of the entry to resolve "
+                        "(default 1, the base key)")
     p.add_argument("--verdict", required=True,
                    choices=["delivered", "not-sent"])
     p.add_argument("--message-id", type=int, default=None)
