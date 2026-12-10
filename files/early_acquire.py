@@ -163,6 +163,16 @@ def atomic_write(path, data):
 
 atomic_write(os.path.join(WORK, "early_events.json"), events)
 log(f"early_events.json: {len(events)} events; S4 failures: {len(failures)}")
+# D-16: per-run sidecar snapshot of this run's early-pass capture
+# (gzipped + hash, in <run folder>/sidecar/). Archiving must never
+# break the run: failures are logged, not raised.
+try:
+    from sidecar_archive import archive_sidecar
+    _sc = archive_sidecar(os.path.join(WORK, "early_events.json"), WORK)
+    log("sidecar: early_events.json snapshot %s" % (
+        _sc["snapshot"] if _sc.get("ok") else "FAILED: %s" % _sc.get("error")))
+except Exception as _e:
+    log("sidecar: early_events.json snapshot failed: %s" % _e)
 
 # ---- STEP 4: sportList validation ----
 sl_path = os.path.join(RAW, "early_sportlist.json")

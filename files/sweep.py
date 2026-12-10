@@ -227,6 +227,16 @@ def atomic_write(path, data):
     os.replace(tmp, path)
 
 atomic_write(os.path.join(WORK, "fixtures.json"), kept)
+# D-16: per-run sidecar snapshot of this run's fixture capture
+# (gzipped + hash, in <run folder>/sidecar/). Archiving must never
+# break the run: failures are logged, not raised.
+try:
+    from sidecar_archive import archive_sidecar
+    _sc = archive_sidecar(os.path.join(WORK, "fixtures.json"), WORK, RUN_DATE)
+    log("sidecar: fixtures.json snapshot %s" % (
+        _sc["snapshot"] if _sc.get("ok") else "FAILED: %s" % _sc.get("error")))
+except Exception as _e:
+    log("sidecar: fixtures.json snapshot failed: %s" % _e)
 cov = {"date": RUN_DATE, "run": "prep_sweep", "generated_at_utc": TS(),
        "sweep": {"totalNum": total_num, "pages_fetched": pages_fetched,
                  "events_seen": len(all_events)},
