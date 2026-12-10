@@ -177,6 +177,43 @@ def phase3_edge_gate():
     """True when the Phase 3 edge gate + fall-through rules are live."""
     return os.environ.get("GOAT_PHASE3_EDGE_GATE", "").strip().lower() in ("1", "true", "yes")
 
+# Phase 7 (story-first rebuild, 10 Dec 2026) flag. False (default) =
+# today's behaviour exactly: the accuracy-first objective, the 50%
+# raw-probability floor on every pick, and the combined score with
+# LowVar at 0.15 deciding the pick fallbacks, the pivot targets and
+# the slip order. Set True ONLY via the GOAT_PHASE7_OBJECTIVE env
+# var (1/true/yes), flipped after this phase's proof bar passes and
+# Peter approves the flip. Flag ON: the objective is the story-first
+# one (the story is the pick — the market whose line best matches
+# the story's central estimate, among allowed markets with positive
+# calibrated edge; measured first by hit rate against claimed
+# confidence, second by closing-line value, third by return); the
+# 50% floor is gone (the Phase 3 edge gate replaces it); LowVar
+# weighs 0.00, so the combined score is reporting-only — a number on
+# the verdict and the board that decides nothing. Same flag name
+# and default in every Phase 7 piece.
+def phase7_objective():
+    """True when the Phase 7 story-first objective rules are live."""
+    return os.environ.get("GOAT_PHASE7_OBJECTIVE", "").strip().lower() in ("1", "true", "yes")
+
+# Rule-22 combined-score weights (D-c/C1, 5 Dec 2026, as amended by
+# Phase 7, 10 Dec 2026). The single home for the weights: every
+# recomputation (validate_board.py R22, goat_verifier.py post-swap,
+# acceptance.py rebaseline) reads them through combined_weights(),
+# never a local copy — the F-212 desync (validator 30/30 vs engine
+# 40/20) must not recur. Flag OFF: LowVar 0.15, exactly as today.
+# Flag ON: LowVar 0.00 — the LowVar number is still recorded (useful
+# information) but no longer moves the score.
+COMBINED_WEIGHTS_OFF = (0.40, 0.20, 0.15, 0.15, 0.10)
+COMBINED_WEIGHTS_ON = (0.40, 0.20, 0.15, 0.00, 0.10)
+
+
+def combined_weights():
+    """(Edge, Confidence, Data, LowVar, News) weights for the
+    combined score under the live flag. Phase 7 ON: LowVar 0.00."""
+    return COMBINED_WEIGHTS_ON if phase7_objective() else COMBINED_WEIGHTS_OFF
+
+
 PHASE3_EDGE_GATE_THRESHOLD = 0.0  # Q2 (decided 10 Dec 2026): the gate
 # is calibrated edge strictly above zero. Measure over the first
 # scored days and tighten if the data requires.
@@ -1252,19 +1289,27 @@ def combined_score(calibrated_edge_pts, confidence_pct, data, lowvar,
     calibrated_edge() or calibrated_ev_edge()) — NOT the raw edge.
     confidence_pct: the band-discounted confidence (points).
     data/lowvar/news: the other components (0..100 each).
-    Weights (D-c/C1, changed 5 Dec 2026): 0.40 Edge + 0.20 Confidence +
-    0.15 Data + 0.15 LowVar + 0.10 News. Edge is signed (see
-    edge_component); LowVar is estimate-uncertainty (see
-    lowvar_component). The combined score is kept for reporting, slip
-    ranking and the Best Value 5 pool — it no longer decides the pick
-    (the pick is max calibrated Edge among raw_prob >= 50% lines).
+    Weights: 0.40 Edge + 0.20 Confidence + 0.15 Data + LowVar + 0.10
+    News, where LowVar is 0.15 with the Phase 7 flag OFF and 0.00
+    with it ON (combined_weights() is the single home — see above).
+    Edge is signed (see edge_component); LowVar is
+    estimate-uncertainty (see lowvar_component) and is still recorded
+    under either flag; under Phase 7 it simply no longer moves the
+    total. The combined score is REPORTING-ONLY under Phase 7: it is
+    kept on the verdict and the board as a number and decides
+    nothing — not the pick (max calibrated Edge among eligible
+    candidates, the story breaking ties), not the slip order (Phase 4
+    ranks by pattern), not eligibility. With the flag OFF it keeps
+    its old role in the pick fallbacks, the pivot targets and the
+    slip order, exactly as before.
     Returns (total, breakdown) with breakdown keys edge/confidence/
     data/lowvar/news/total, matching the verdict schema.
     """
     e = edge_component(calibrated_edge_pts)
-    total = (0.40 * e + 0.20 * float(confidence_pct)
-             + 0.15 * float(data) + 0.15 * float(lowvar)
-             + 0.10 * float(news))
+    w_e, w_c, w_d, w_l, w_n = combined_weights()
+    total = (w_e * e + w_c * float(confidence_pct)
+             + w_d * float(data) + w_l * float(lowvar)
+             + w_n * float(news))
     breakdown = {"edge": round(e, 1), "confidence": round(float(confidence_pct), 1),
                  "data": data, "lowvar": lowvar, "news": news,
                  "total": round(total, 2)}
@@ -1297,13 +1342,21 @@ def combined_score(calibrated_edge_pts, confidence_pct, data, lowvar,
 #   only, no story input, decision = pre-story pick.
 #
 # PICK RULE (D-c/C1 as extended by A1): max calibrated Edge among
-# lines with raw_prob >= 50%, EXCEPT a story market within
+# eligible lines, EXCEPT a story market within
 # STORY_NEAR_TIE_PTS calibrated-edge points of the max-EDGE candidate
 # wins the pick (the story breaks value-near-ties; the 5-point bar
 # matches the verifier swap rule's bar). The story market must itself
-# be pick-eligible (raw_prob >= 50%, non-Under) to win; a story
-# market outside the eligible pool cannot win and is recorded as a
-# surviving disagreement.
+# be pick-eligible (non-Under, not an OR-market "No" complement) to
+# win; a story market outside the eligible pool cannot win and is
+# recorded as a surviving disagreement.
+# PHASE 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the 50%
+# raw-probability floor is GONE — PICK_RAW_PROB_FLOOR (50.0) is
+# deleted, not lowered. The Phase 3 gate (calibrated edge > 0)
+# replaces it: a leg with a raw chance below 50% can now ship if
+# its calibrated edge is above zero and the story picks it.
+# Eligibility is now non-Under + not-OR-"No" only; every driver
+# that builds decide_pick inputs and goat_merge._dp_eligible apply
+# the floor only while the flag is OFF (see their Phase 7 notes).
 # PHASE 2 (10 Dec 2026, GOAT_PHASE2_STORY_FIRST=ON): the 5-point bar
 # is GONE — the story's market wins outright, however far behind the
 # max-EDGE candidate it sits. The story is the pick, not a suggestion.
@@ -1324,7 +1377,12 @@ def combined_score(calibrated_edge_pts, confidence_pct, data, lowvar,
 # and nothing abstains: story_disagrees and story_abstains are both
 # False (fail-closed for a genuinely absent story).
 STORY_NEAR_TIE_PTS = 5.0
-PICK_RAW_PROB_FLOOR = 50.0
+# NOTE (Phase 7, 10 Dec 2026): PICK_RAW_PROB_FLOOR = 50.0 lived here
+# and is DELETED, not lowered — the 50% raw-probability floor is
+# gone (the Phase 3 edge gate replaces it). Do not re-add it: a
+# leg with raw chance below 50% ships when its calibrated edge is
+# above zero and the story picks it. Any lingering reference to a
+# 50% floor in a comment is stale unless it names Phase 7.
 
 
 def _norm_key(s):
@@ -1502,14 +1560,25 @@ def _decide_pick_gated(cands, story_verdict):
     there is nothing to fall through to. If the gated pool is empty
     there is no pick at all: the rule-21 fallback must NOT rescue an
     ungated pick while the flag is ON. The 50% raw-probability floor
-    still applies (Phase 7 removes it, not Phase 3)."""
+    does NOT apply here while GOAT_PHASE7_OBJECTIVE is ON (Phase 7
+    removes it — the pool is then the floor-free eligible
+    candidates, non-Under and not OR-"No" only, which the drivers
+    and goat_merge._dp_eligible build); with the Phase 7 flag OFF
+    the floor still applies exactly as before."""
     pool = [c for c in cands if c.get("eligible")]
     gated = [c for c in pool if edge_gate_passes(float(c["edge"]))]
     if not gated:
         if not pool:
-            reason = ("no eligible candidate (none cleared the 50% "
-                      "raw-probability floor); the edge gate does not "
-                      "rescue an ungated pick (Phase 3)")
+            # Phase 7 flag ON: the 50% floor is gone, so "no eligible
+            # candidate" means no non-Under, non-OR candidate at all.
+            # Flag OFF: the old floor wording, byte-identical.
+            reason = (("no eligible candidate (no non-Under, non-OR "
+                       "candidate priced); the edge gate does not "
+                       "rescue an ungated pick (Phase 3)")
+                      if phase7_objective() else
+                      ("no eligible candidate (none cleared the 50% "
+                       "raw-probability floor); the edge gate does not "
+                       "rescue an ungated pick (Phase 3)"))
         elif story_verdict is None:
             # No story input (the early driver's F8 gap): the gate
             # still applies, but "story-aligned" would be a lie —
@@ -1619,10 +1688,13 @@ def _decide_pick_gated(cands, story_verdict):
 def decide_pick(cands, story_verdict=None):
     """Final engine decision (A1). cands: scored candidates, each a
     dict with edge (calibrated edge, points), raw_prob (percent),
-    eligible (bool: raw_prob >= 50% and non-Under-direction and not
-    an OR-market "No" complement), plus market/outcome/label for
-    story matching, and ref (the driver's own candidate dict, carried
-    through untouched). story_verdict: the A1 handoff dict or None.
+    eligible (bool: non-Under-direction and not an OR-market "No"
+    complement — and, with the Phase 7 flag OFF only, raw_prob >=
+    50%; with GOAT_PHASE7_OBJECTIVE ON the 50% floor is gone and
+    eligibility is the Under/OR parts alone), plus market/outcome/
+    label for story matching, and ref (the driver's own candidate
+    dict, carried through untouched). story_verdict: the A1 handoff
+    dict or None.
     Returns a dict: pick (the winning candidate dict), pre_story_pick
     (the max-EDGE eligible candidate before the story input),
     pre_story_edge, final_edge, story_applied (the story changed the
@@ -1635,10 +1707,14 @@ def decide_pick(cands, story_verdict=None):
     always False — the corners abstention is gone and a corners pick
     vs a non-corners story market is a genuine disagreement),
     fallback_used
-    (no candidate cleared the 50% floor, so the pick is the max-EDGE
-    line over all candidates — rule 21), reason (one line, auditable).
-    The combined score plays no part here: it is kept for reporting,
-    slip ranking and the Best Value 5 pool only.
+    (no candidate was eligible, so the pick is the max-EDGE line
+    over all candidates — rule 21; with the Phase 7 flag OFF the
+    reason is the 50% floor, with it ON the reason is that no
+    non-Under, non-OR candidate existed), reason (one line,
+    auditable).
+    The combined score plays no part here: it is kept for reporting
+    only under Phase 7 (with the flag OFF it keeps its old role in
+    the pick fallbacks, the pivot targets and the slip order).
     Phase 3 (10 Dec 2026, GOAT_PHASE3_EDGE_GATE ON): the pool is
     gated FIRST at calibrated edge > 0 — see _decide_pick_gated.
     The return then also carries story_fallthrough (tried story
@@ -1731,9 +1807,18 @@ def decide_pick(cands, story_verdict=None):
                       "is the max-EDGE pick; max-EDGE pick stands"
                       % STORY_NEAR_TIE_PTS)
     elif fallback_used:
-        reason = "no candidate cleared the 50% raw-probability floor; max-EDGE over all candidates (rule 21)"
+        # Phase 7 flag ON: the 50% floor is gone, so the fallback
+        # means no non-Under, non-OR candidate existed. Flag OFF:
+        # the old floor wording, byte-identical.
+        reason = (("no eligible candidate (no non-Under, non-OR "
+                   "candidate); max-EDGE over all candidates (rule 21)")
+                  if phase7_objective() else
+                  "no candidate cleared the 50% raw-probability floor; "
+                  "max-EDGE over all candidates (rule 21)")
     else:
-        reason = "max-EDGE among raw_prob >= 50% (no story input)"
+        reason = (("max-EDGE among eligible candidates (no story input)")
+                  if phase7_objective() else
+                  "max-EDGE among raw_prob >= 50% (no story input)")
     decision = {"pick": pick, "pre_story_pick": pre,
                 "pre_story_edge": round(float(pre["edge"]), 1),
                 "final_edge": round(float(pick["edge"]), 1),
