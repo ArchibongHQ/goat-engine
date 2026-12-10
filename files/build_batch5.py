@@ -852,7 +852,14 @@ def build_cands(eid, M):
                     side = k.split(" (")[0]  # keys are "Home (1:0)" / "Draw (1:0)" / "Away (1:0)"
                     if side not in pmap:
                         continue
-                    add(cand("handicap_3way", "Handicap", "", k, v, pmap[side], i, False,
+                    # F-233 recurrence (10 Dec 2026): the specifier is
+                    # the market's line, carried from the desc (hx:ax
+                    # parsed above) — the E2 form is hcp=X:Y (7 Dec
+                    # mapping: "Home (3:0)" -> hcp=3:0). An empty
+                    # specifier can never bind exactly (the booker reads
+                    # the live specifier), so the candidate carries it.
+                    # Back-ported from the live fix by D-71.
+                    add(cand("handicap_3way", "Handicap", f"hcp={hx}:{ax}", k, v, pmap[side], i, False,
                              in_set=False, direction="na"))
     # ---- Totals + Asian totals
     ou = get_markets(eid, "Over/Under")
