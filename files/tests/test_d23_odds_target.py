@@ -517,7 +517,18 @@ class TestDriverWiring(unittest.TestCase):
 
     def test_booker_reproduces_report_odds_slips(self):
         import build_report
-        import book_main_slips
+        import importlib.util
+        # Load the booker by explicit path, not by bare import: the
+        # live files dir carries a stale 2 Dec run-folder copy of
+        # book_main_slips.py, and test_booking_driver puts run-folder
+        # first on sys.path — a bare import in the same process would
+        # resolve to that copy (no story_verdicts parameter) once the
+        # booking-driver tests have run.
+        spec = importlib.util.spec_from_file_location(
+            "book_main_slips_live",
+            os.path.join(STAGE, "book_main_slips.py"))
+        book_main_slips = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(book_main_slips)
         verdicts, vdata, sv_doc = self._load()
         cfg = slip_builder.load_config(CONFIG)
         slips = build_report.build_slips(
