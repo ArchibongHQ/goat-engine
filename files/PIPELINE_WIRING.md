@@ -272,3 +272,27 @@ findings (the R11 phantoms). 30 legs lack a
 re-derived probability but were audit-judged, so the cannot-derive cap
 basis is 0 unjudged legs. (NE5's stub run reported 67 swaps and 59
 NOT_SUPPORTED — the stub delta is documented in INTEGRATION_REPORT.md.)
+
+## 7. Per-run sidecar archive (D-16, 10 Dec 2026)
+
+Every run keeps a compressed copy of its own capture, plus a hash that
+proves the copy is the file that was written — one copy per run, never
+overwritten by a later run:
+
+- `files/sidecar_archive.py` — `archive_sidecar()` writes
+  `<capture>_<date>_<UTC stamp>_<hash12>.json.gz` plus a `.sha256`
+  file (bare hex, ORACLE's format: the hash is over the decompressed
+  capture bytes, checked with `verify_sidecar()`) into
+  `<run folder>/sidecar/`. It never raises; a failure is returned as
+  `{"ok": False}` and logged, and the run carries on.
+- Wired in at the point each capture reaches its final form:
+  `sweep.py` snapshots `fixtures.json`, `acquire.py` snapshots the
+  final `events.json` (at the end — stage 5c may rewrite it),
+  `early_acquire.py` snapshots `early_events.json`.
+- Retention: `SIDECAR_KEEP_DAYS = None` — keep indefinitely. D-16
+  adopts the mechanism, not the 45-day policy: run data is kept,
+  compressed, and used indefinitely by standing rule, and the gzipped
+  sidecars are the compact form that bounds the disk. The 45-day rule
+  is ORACLE-side only (D-09 restored ORACLE's own 2026-10-21 policy
+  in `engineSeam.ts`); full raw run folders still follow the 90-day
+  hosting-plan rule. Tests: `files/tests/test_sidecar_archive.py`.
