@@ -804,6 +804,17 @@ def load_early_codes(run_dir):
         return json.load(f)
 
 
+def load_early_booking(run_dir):
+    # F-244: the early pass's booking record (early_booking.json) holds
+    # the bound legs for the already-booked Overnight slip; early_codes
+    # holds code/odds only. Returns {"slips": {name: entry}}.
+    path = os.path.join(run_dir, "early_booking.json")
+    if not os.path.exists(path):
+        return {"slips": {}}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load_slips(run_dir):
     path = os.path.join(run_dir, "slips.json")
     with open(path, encoding="utf-8") as f:
@@ -1020,6 +1031,9 @@ def main():
         print(f"slips.json: {len(slips)} slips")
         early = load_early_codes(run_dir)
         early_by_cat = {s.get("category"): s for s in early.get("slips") or []}
+        early_booking = load_early_booking(run_dir)
+        _eb_slips = early_booking.get("slips") or {}
+        early_booking_by_cat = _eb_slips if isinstance(_eb_slips, dict) else {}
         # Fixture listing (once) for eventId verification / Dice fallback.
         print("fetching fixture listing (pcUpcomingEvents, timeline=24)...")
         try:
@@ -1097,6 +1111,13 @@ def main():
 
         # --book: mint codes sequentially, journal each immediately.
         journal = load_journal(journal_path)
+        # F-244: a journal-skipped slip keeps its recorded booking. The
+        # journal holds code/odds only, so the legs come from the
+        # existing booking file; writing booked_legs [] would leave the
+        # shortfall unaccounted and the totals unrecomputable.
+        _booking_path = os.path.join(out_dir, f"booking_{date}.json")
+        _existing_booking = _load_existing_json(_booking_path) or {}
+        _existing_slips = _existing_booking.get("slips") or {}
         log = {"date": date,
                "booked_at_utc": datetime.now(timezone.utc).isoformat(),
                "booker": "book_slips_api.py",
@@ -1113,6 +1134,22 @@ def main():
         def book_one(name, legs):
             if name in journal["slips"] and not args.force:
                 j = journal["slips"][name]
+                prev = _existing_slips.get(name) or {}
+                prev_legs = prev.get("booked_legs") or []
+                prev_unmatched = prev.get("unmatched") or []
+                if prev_legs:
+                    # F-244: keep the recorded booking verbatim.
+                    log["slips"][name] = {
+                        "code": j["code"], "loadUrl": j["loadUrl"],
+                        "requested": len(legs), "booked": j["booked"],
+                        "totalOdds": j["totalOdds"],
+                        "booked_legs": prev_legs,
+                        "unmatched": prev_unmatched,
+                        "error": None,
+                        "note": "skipped: already journaled "
+                                f"{j['code']} — kept"}
+                    print(f"{name}: SKIPPED (already journaled {j['code']})")
+                    return
                 log["slips"][name] = {
                     "code": j["code"], "loadUrl": j["loadUrl"],
                     "requested": len(legs), "booked": j["booked"],
@@ -1280,15 +1317,43 @@ def main():
                                  "early_codes.json — refusing to guess"}
                     print(f"{name}: NO STANDING CODE — not re-booked")
                     continue
-                log["slips"][name] = {
-                    "code": e["code"],
-                    "loadUrl": e.get("loadUrl") or
-                    f"https://www.sportybet.com/ng/?shareCode={e['code']}",
-                    "requested": e.get("legs") or len(legs),
-                    "booked": e.get("legs") or len(legs),
-                    "totalOdds": e.get("combined_odds"),
-                    "booked_legs": [], "unmatched": [],
-                    "error": "already booked by early pass — not re-booked"}
+                # F-244: copy the early pass's booked legs (bound market
+                # / specifier / outcome / odds) into the entry — an
+                # already-booked slip with booked_legs [] leaves the
+                # shortfall unaccounted (slip-merge FAIL) and the totals
+                # unrecomputable (book-verify FAIL). No "error": the
+                # booking is faithful, it was simply made earlier. When
+                # no early booking record exists, keep the error shape
+                # so the checklist fails honestly.
+                eb = early_booking_by_cat.get(name) or {}
+                eb_legs = eb.get("booked_legs") or []
+                eb_unmatched = eb.get("unmatched") or []
+                if eb_legs:
+                    # F-259 (10 Dec 2026): for a carried slip, requested
+                    # is the legs of the slip actually booked (the early
+                    # code's legs), not the legs of the slips.json entry
+                    # handed in — otherwise requested (1) != booked (10)
+                    # and book-verify's shortfall line fails.
+                    log["slips"][name] = {
+                        "code": e["code"],
+                        "loadUrl": e.get("loadUrl") or
+                        f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                        "requested": len(eb_legs),
+                        "booked": len(eb_legs),
+                        "totalOdds": e.get("combined_odds"),
+                        "booked_legs": eb_legs, "unmatched": eb_unmatched,
+                        "error": None,
+                        "note": "already booked by early pass — not re-booked"}
+                else:
+                    log["slips"][name] = {
+                        "code": e["code"],
+                        "loadUrl": e.get("loadUrl") or
+                        f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                        "requested": e.get("legs") or len(legs),
+                        "booked": e.get("legs") or len(legs),
+                        "totalOdds": e.get("combined_odds"),
+                        "booked_legs": [], "unmatched": [],
+                        "error": "already booked by early pass — not re-booked"}
                 print(f"{name}: {e['code']} (early pass, not re-booked)")
                 continue
             book_one(name, legs)
