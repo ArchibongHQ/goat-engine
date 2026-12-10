@@ -88,7 +88,7 @@ On any failed gate, a WITHHELD page is delivered instead of the board, naming th
 
 ## The Engine
 
-GOAT Neural Engine (Python): v4 selector + story selector + Kaunitz screen + Goal Verifier (second-engine agreement + evidence audit on every leg; it can swap a market on strong disagreement, never removes a leg).
+GOAT Engine (Python): v4 selector + story selector + Kaunitz screen + independent re-derivation check on every leg — it labels disagreements, can swap a market when its own numbers disagree, and never removes a leg.
 
 ### The selector
 
