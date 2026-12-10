@@ -39,6 +39,13 @@ called from the ``daily-oracle-prep`` 22:00 job (new step 8, Phase C):
    dropped counts, status ``ok``/``partial``/``refused``/``failed``.
    The morning join (``xg_join.py``) trusts ONLY this manifest for
    freshness: a missing/stale manifest fails the xG step loudly.
+   D-56 (10 Dec 2026): the manifest is written at the START of the
+   run (status ``started``) and rewritten after every chunk, so a run
+   killed mid-fetch still leaves a manifest recording how far it got
+   instead of nothing at all; a SIGTERM/SIGINT during the chunk loop
+   writes a ``failed`` manifest naming the kill before exiting. A
+   missing manifest must mean "the prep never started", never "the
+   prep died halfway".
 
 Exit codes: 0 = fetched (partial coverage is reported, not fatal);
 2 = refused (every chunk refused over budget/credits — no rows file
@@ -91,6 +98,14 @@ TOP_LEAGUES = (
 DEFAULT_MAX_TEAMS = xf.MAX_TEAMS_PER_RUN  # 40; the fetcher refuses more
 DEFAULT_BUDGET = xf.DEFAULT_CREDIT_BUDGET  # 300 credits per chunk
 DISCOVERY_BUDGET = 80  # max search credits per run (2 per team)
+# Longest one CLI chunk may run (D-56, 10 Dec 2026). The 22:00 prep job
+# itself times out at 3600 s for the WHOLE job; a chunk that produces
+# nothing in 25 minutes is hung, not slow (9 Dec 2026: chunk 0 ate
+# ~50 min with no output and the job SIGTERM killed the run at ~65 min
+# with no manifest and no rows file). A timed-out chunk is recorded as
+# a chunk error and the remaining chunks still run, so one hung chunk
+# can no longer eat the whole prep window.
+CHUNK_TIMEOUT_SECS = 1500
 CLUB_URL_RE = re.compile(r"footystats\.org/clubs/[a-z0-9\-]+-\d+", re.I)
 
 
@@ -213,7 +228,10 @@ def _run_cli_chunk(cli_path, teams_file, n, sources, out_path, cache_dir,
            "--n", str(n), "--sources", ",".join(sources),
            "--out", out_path, "--cache-dir", cache_dir,
            "--budget", str(budget)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    # D-56: bounded by CHUNK_TIMEOUT_SECS, not 3600 — the whole prep job
+    # times out at 3600 s, so one chunk must never be allowed to eat it.
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          timeout=CHUNK_TIMEOUT_SECS)
     output = None
     try:
         with open(out_path) as f:
@@ -221,6 +239,72 @@ def _run_cli_chunk(cli_path, teams_file, n, sources, out_path, cache_dir,
     except (OSError, ValueError):
         output = None
     return proc.returncode, proc.stdout, proc.stderr, output
+
+
+def _write_manifest(manifest_path, manifest):
+    """Write the prep manifest (atomic-ish: single small write)."""
+    with open(manifest_path, "w") as f:
+        json.dump(manifest, f, indent=1)
+
+
+# --- D-56: kill handling -------------------------------------------------
+# The chunk loop is the long phase (tens of minutes); the prep job's own
+# timeout kills the process with SIGTERM when it overruns. Without a
+# handler the process dies instantly and no manifest is ever written,
+# so the morning join can only report "manifest missing" (9 Dec 2026).
+# The handler records the kill in the manifest and exits 1, so the
+# failure is named, not silent. State lives in this module global so
+# the handler can reach the in-progress manifest; run() updates the
+# progress counters after every chunk.
+_KILL_STATE = {"manifest_path": None, "manifest": None,
+               "chunks_done": 0, "rows": 0}
+_KILL_OLD_HANDLERS = {}
+
+
+def _handle_kill(signum, frame):
+    """SIGTERM/SIGINT during the chunk loop: record the kill, exit 1."""
+    import signal as _signal
+    state = _KILL_STATE
+    manifest = state.get("manifest")
+    if manifest is not None and state.get("manifest_path"):
+        manifest["status"] = "failed"
+        manifest["failure"] = (
+            "killed by %s mid-run after %d chunk(s), %d rows collected; "
+            "no rows file written" % (
+                _signal.Signals(signum).name, state.get("chunks_done", 0),
+                state.get("rows", 0)))
+        try:
+            _write_manifest(state["manifest_path"], manifest)
+        except OSError:
+            pass
+    raise SystemExit(1)
+
+
+def _install_kill_handlers(manifest_path, manifest):
+    """Install SIGTERM/SIGINT handlers for the chunk loop. No-op when
+    not on the main thread (signal.signal raises ValueError there)."""
+    import signal as _signal
+    _KILL_STATE.update({"manifest_path": manifest_path,
+                        "manifest": manifest, "chunks_done": 0, "rows": 0})
+    try:
+        for sig in (_signal.SIGTERM, _signal.SIGINT):
+            _KILL_OLD_HANDLERS[sig] = _signal.getsignal(sig)
+            _signal.signal(sig, _handle_kill)
+    except (ValueError, OSError, RuntimeError):
+        pass
+
+
+def _restore_kill_handlers():
+    """Restore the signal handlers saved by _install_kill_handlers."""
+    import signal as _signal
+    for sig, old in _KILL_OLD_HANDLERS.items():
+        try:
+            _signal.signal(sig, old)
+        except (ValueError, OSError, RuntimeError):
+            pass
+    _KILL_OLD_HANDLERS.clear()
+    _KILL_STATE.update({"manifest_path": None, "manifest": None,
+                        "chunks_done": 0, "rows": 0})
 
 
 def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
@@ -244,7 +328,10 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         "recent_n": n,
         "budget": budget,
         "leagues": list(leagues),
-        "status": "failed",
+        # D-56: "started" until the run proves otherwise — the manifest
+        # is written at start (below), so a killed run still leaves a
+        # manifest; every failure path below sets "failed"/"refused".
+        "status": "started",
     }
     try:
         with open(fixtures_path) as f:
@@ -252,15 +339,15 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         if isinstance(fixtures, dict):
             fixtures = fixtures.get("fixtures", [])
     except (OSError, ValueError) as e:
+        manifest["status"] = "failed"
         manifest["failure"] = f"fixtures unreadable: {e}"
-        with open(manifest_path, "w") as f:
-            json.dump(manifest, f, indent=1)
+        _write_manifest(manifest_path, manifest)
         print(f"XG_PREP FAILED: {manifest['failure']}")
         return 1, manifest
     if not isinstance(fixtures, list):
+        manifest["status"] = "failed"
         manifest["failure"] = "fixtures.json is not a list"
-        with open(manifest_path, "w") as f:
-            json.dump(manifest, f, indent=1)
+        _write_manifest(manifest_path, manifest)
         print(f"XG_PREP FAILED: {manifest['failure']}")
         return 1, manifest
 
@@ -300,12 +387,15 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         "discovered_urls": discovered,
         "discovery_search_credits": search_spend,
     })
+    # D-56: the manifest lands NOW, before the long fetch — a run
+    # killed mid-fetch (9 Dec 2026) still leaves a manifest saying
+    # "started" with the teams it was fetching, instead of nothing.
+    _write_manifest(manifest_path, manifest)
 
     if not teams:
         manifest["status"] = "failed"
         manifest["failure"] = "no candidate teams selected"
-        with open(manifest_path, "w") as f:
-            json.dump(manifest, f, indent=1)
+        _write_manifest(manifest_path, manifest)
         print("XG_PREP FAILED: no candidate teams selected")
         return 1, manifest
 
@@ -315,39 +405,66 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
     credit_before = credit_after = None
     stopped_early = None
     refused_chunks = 0
-    for ci, chunk in enumerate(chunks):
-        chunk_teams = os.path.join(
-            run_dir, f"xg_teams_{run_date}_chunk{ci}.json")
-        chunk_out = os.path.join(
-            run_dir, f"xg_rows_{run_date}_chunk{ci}.json")
-        with open(chunk_teams, "w") as f:
-            json.dump(chunk, f, indent=1)
-        try:
-            code, _out, err, output = _run_cli_chunk(
-                cli_path, chunk_teams, n, sources, chunk_out, cache_dir,
-                budget)
-        except Exception as e:  # noqa: BLE001 - a crashed chunk is recorded
-            code, err, output = 1, str(e)[:200], None
-        if output is None:
-            refused_chunks += 1
-            manifest.setdefault("chunk_errors", []).append(
-                f"chunk {ci}: CLI exit {code} with no output ({err.strip()[:120]})")
-            continue
-        if credit_before is None:
-            credit_before = output.get("credit_before")
-        credit_after = output.get("credit_after")
-        if output.get("stopped_early") is not None:
-            stopped_early = output.get("stopped_early")
-        all_rows.extend(output.get("rows", []))
-        all_dropped.extend(output.get("dropped", []))
-        all_merged.extend(output.get("merged", []))
-        if code == 2:
-            refused_chunks += 1
-        try:
-            os.remove(chunk_teams)
-            os.remove(chunk_out)
-        except OSError:
-            pass
+    # D-56: kill handlers live only for the chunk loop (the long phase);
+    # a SIGTERM here records the kill in the manifest instead of
+    # leaving nothing behind (9 Dec 2026).
+    _install_kill_handlers(manifest_path, manifest)
+    try:
+        for ci, chunk in enumerate(chunks):
+            chunk_teams = os.path.join(
+                run_dir, f"xg_teams_{run_date}_chunk{ci}.json")
+            chunk_out = os.path.join(
+                run_dir, f"xg_rows_{run_date}_chunk{ci}.json")
+            with open(chunk_teams, "w") as f:
+                json.dump(chunk, f, indent=1)
+            try:
+                code, _out, err, output = _run_cli_chunk(
+                    cli_path, chunk_teams, n, sources, chunk_out, cache_dir,
+                    budget)
+            except subprocess.TimeoutExpired as e:
+                # D-56: a hung chunk (no output in CHUNK_TIMEOUT_SECS)
+                # is a recorded chunk error, not a dead run — the
+                # remaining chunks still run and the manifest lands.
+                code, err, output = 1, (
+                    "chunk %d timed out after %ds (hung, no output)"
+                    % (ci, CHUNK_TIMEOUT_SECS)), None
+            except Exception as e:  # noqa: BLE001 - a crashed chunk is recorded
+                code, err, output = 1, str(e)[:200], None
+            if output is None:
+                refused_chunks += 1
+                manifest.setdefault("chunk_errors", []).append(
+                    f"chunk {ci}: CLI exit {code} with no output ({err.strip()[:120]})")
+            else:
+                if credit_before is None:
+                    credit_before = output.get("credit_before")
+                credit_after = output.get("credit_after")
+                if output.get("stopped_early") is not None:
+                    stopped_early = output.get("stopped_early")
+                all_rows.extend(output.get("rows", []))
+                all_dropped.extend(output.get("dropped", []))
+                all_merged.extend(output.get("merged", []))
+                if code == 2:
+                    refused_chunks += 1
+            try:
+                os.remove(chunk_teams)
+                os.remove(chunk_out)
+            except OSError:
+                pass
+            # D-56: rewrite the manifest after every chunk, so a kill
+            # between chunks still leaves progress on disk.
+            _KILL_STATE["chunks_done"] = ci + 1
+            _KILL_STATE["rows"] = len(all_rows)
+            manifest.update({
+                "teams_with_rows": len({xf.norm_name(r.get("team") or "")
+                                        for r in all_rows if r.get("team")}),
+                "rows": len(all_rows),
+                "chunks_done": ci + 1,
+                "chunks": len(chunks),
+                "refused_chunks": refused_chunks,
+            })
+            _write_manifest(manifest_path, manifest)
+    finally:
+        _restore_kill_handlers()
 
     teams_with_rows = len({xf.norm_name(r.get("team") or "")
                            for r in all_rows if r.get("team")})
@@ -365,8 +482,7 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         manifest["status"] = "refused"
         manifest["failure"] = ("every CLI chunk refused (over budget or "
                                "credits); no rows file written")
-        with open(manifest_path, "w") as f:
-            json.dump(manifest, f, indent=1)
+        _write_manifest(manifest_path, manifest)
         print(f"XG_PREP REFUSED: {manifest['failure']}")
         return 2, manifest
 
@@ -387,8 +503,7 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
     with open(rows_path, "w") as f:
         json.dump(output, f, indent=1)
     manifest["status"] = "partial" if refused_chunks else "ok"
-    with open(manifest_path, "w") as f:
-        json.dump(manifest, f, indent=1)
+    _write_manifest(manifest_path, manifest)
     print(f"XG_PREP {manifest['status']}: {len(all_rows)} rows, "
           f"{teams_with_rows}/{len(selected)} teams with rows, "
           f"{len(without_url)} without URL, {len(skipped)} skipped "
