@@ -1174,6 +1174,124 @@ def _validate_merged_codes(log, order, display, merged_codes):
                          + "; ".join(problems))
 
 
+def _bind_decision(sel, reason):
+    """The audit decision for one leg from its bind outcome (D-77).
+
+    bound / not_offered / suspended / fetch_failed / kickoff_too_close /
+    already_started / no_event_id / repriced_drop, else "dropped".
+    """
+    if sel is not None:
+        return "bound"
+    if not reason:
+        return "dropped"
+    if reason == "BOOK_AS_NOT_OFFERED":
+        return "not_offered"
+    if reason == "suspended":
+        return "suspended"
+    if reason == "kickoff_too_close":
+        return "kickoff_too_close"
+    if reason == "no_event_id":
+        return "no_event_id"
+    if reason.startswith("fetch_failed"):
+        return "fetch_failed"
+    if reason.startswith("already_started"):
+        return "already_started"
+    if reason.startswith("repriced"):
+        return "repriced_drop"
+    return "dropped"
+
+
+def build_bind_audit(bound, event_cache, slips, date, booker, mode):
+    """The bind audit for one booking run (D-77).
+
+    One record per unique leg: the slip(s) carrying it, the analysed
+    leg, the decision, the raw drop reason, and the LIVE response
+    state that decided it — how the event resolved, whether the event
+    payload was found, the bound line when bound, and, for a dropped
+    leg, the markets the event actually offered (id / name /
+    specifier). That snapshot is what the 9 Dec investigation lacked:
+    the exact 02:42 response for the MC Alger leg was never persisted,
+    so absent-vs-no-specifier was unprovable after the fact. A bound
+    leg records its bound line, not the offered list, to keep the file
+    small. Pure function: no I/O, no network.
+    """
+    slip_names = {}
+    for slip in slips or []:
+        for leg in slip.get("legs") or []:
+            slip_names.setdefault(_leg_key(leg), []).append(
+                slip.get("name") or "?")
+    records = []
+    by_decision = {}
+    for key, (sel, reason, audit, leg) in bound.items():
+        decision = _bind_decision(sel, reason)
+        by_decision[decision] = by_decision.get(decision, 0) + 1
+        eid = str(leg.get("eventId") or "")
+        data = (event_cache.get(eid) or {}).get("data") \
+            if isinstance(event_cache.get(eid), dict) else None
+        event_found = bool(data)
+        rec = {
+            "slips": slip_names.get(key, []),
+            "eventId": eid,
+            "match": f"{leg.get('home')} v {leg.get('away')}",
+            "market": leg.get("market"),
+            "outcome": leg.get("outcome"),
+            "specifier": leg.get("specifier"),
+            "market_id": str(leg.get("market_id") or ""),
+            "analysed_odds": leg.get("odds"),
+            "decision": decision,
+            "reason": reason,
+            "resolve_how": (audit or {}).get("resolve_how"),
+            "resolve_score": (audit or {}).get("resolve_score"),
+            "event_found": event_found,
+            "market_bound": bool((audit or {}).get("market_bound")),
+            "bound_market_id": (audit or {}).get("bound_market_id"),
+            "bound_specifier": sel.get("specifier") if sel else None,
+            "bound_outcome_id": sel.get("outcomeId") if sel else None,
+            "live_odds": sel.get("odds") if sel else None,
+            "offered_markets": None,
+            "name_mismatch": (audit or {}).get("name_mismatch"),
+            "reprice": (audit or {}).get("reprice"),
+        }
+        if sel is None and event_found:
+            rec["offered_markets"] = [
+                {"id": str(m.get("id") or ""),
+                 "name": m.get("name"),
+                 "specifier": m.get("specifier")}
+                for m in data.get("markets") or []]
+        records.append(rec)
+    n_bound = by_decision.get("bound", 0)
+    return {
+        "date": date,
+        "booker": booker,
+        "mode": mode,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "legs": len(records),
+        "bound": n_bound,
+        "dropped": len(records) - n_bound,
+        "by_decision": by_decision,
+        "records": records,
+    }
+
+
+def write_bind_audit(out_dir, date, mode, audit):
+    """Write the bind audit to a NEW file per run (D-77).
+
+    bind_audit_<date>_<HHMMSS>Z_<mode>.json in out_dir; on a
+    same-second collision a -2/-3 suffix is added. The audit never
+    overwrites the booking file (or any earlier audit). Returns the
+    path written.
+    """
+    stamp = datetime.now(timezone.utc).strftime("%H%M%S")
+    base = f"bind_audit_{date}_{stamp}Z_{mode}"
+    path = os.path.join(out_dir, base + ".json")
+    n = 2
+    while os.path.exists(path):
+        path = os.path.join(out_dir, f"{base}-{n}.json")
+        n += 1
+    atomic_write_json(path, audit)
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Book slips on Bookie Nigeria via the API "
@@ -1368,6 +1486,17 @@ def main():
                       f"[{leg.get('market')}: {leg.get('outcome')}] — {reason}"
                       + (f" (market bound to {audit.get('bound_market_id')})"
                          if audit.get("market_bound") else ""))
+        # D-77: persist a bind audit for this run — per leg, the live
+        # response state that decided it — so the next transient
+        # (9 Dec: the exact 02:42 response for the MC Alger leg was
+        # never persisted, and absent-vs-no-specifier was unprovable)
+        # is diagnosable from the audit alone. A new file per run; it
+        # never overwrites the booking file.
+        _audit_mode = "book" if args.book else "dry-run"
+        _audit = build_bind_audit(bound, event_cache, slips, date,
+                                  "book_slips_api.py", _audit_mode)
+        _audit_path = write_bind_audit(out_dir, date, _audit_mode, _audit)
+        print(f"bind audit: {_audit_path}")
         if args.dry_run:
             print("\n--dry-run: bookAs each slip WOULD post (no E3 call) --")
             for slip in slips:
@@ -1737,10 +1866,15 @@ def main():
         merged = {"date": date,
                   "booked_at_utc": datetime.now(timezone.utc).isoformat(),
                   "booker": "book_slips_api.py",
+                  # D-77: the bind audit for this run lives beside the
+                  # booking file; the run folder's record points at it.
+                  "bind_audit": os.path.basename(_audit_path),
                   "slips": {}}
         if existing_booking:
             for k, v in existing_booking.items():
-                if k not in ("date", "booked_at_utc", "slips", "booker"):
+                # bind_audit is this run's audit, never the old file's.
+                if k not in ("date", "booked_at_utc", "slips", "booker",
+                             "bind_audit"):
                     merged[k] = v
             merged["slips"].update(existing_booking.get("slips") or {})
         # D-77 (F-252): a re-book REPLACES the old entries for the same
