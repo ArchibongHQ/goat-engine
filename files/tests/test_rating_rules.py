@@ -44,22 +44,23 @@ EXPECTED_LIVE_HITS = {
     "learning.py": [],
     "goat_verifier_rederive.py": [],
     "verify_board.py": [],
-    "analyse_batch4.py": [(460, "ppg"), (461, "league_position")],  # net +72 vs the
-                        # pre-07:35 live file: the 6 Dec driver added code above these
-                        # lines (NE13/story-selector); the PREV splice removed 71 lines.
+    "analyse_batch4.py": [(510, "ppg"), (511, "league_position")],  # live file reads
+                        # ppg/league_position at 510/511 (verified by grep + scan).
+                        # TEMPORARY (11 Dec 2026, rebase of F-264): this test scans
+                        # the LIVE tree, so it pins the LIVE lines. The repo file
+                        # reads at 540/541 — live is 30 lines behind. Proper fix
+                        # (owed after the merge pipeline): live-sync analyse_batch4.py
+                        # from the repo, then re-pin this entry to 540/541.
                         # F9 (9 Dec 2026): the added `import draw_rule` line moved
                         # the reads 459/460 -> 460/461. Same two reads, no new use,
                         # verified by grep + scan.
-    "build_batch5.py": [(535, "ppg"),
-                        (536, "league_position")],  # +8 from the 5 Dec 2026
-                        # _PREV_MISSING insert above these lines (gate fix).
-                        # F9 (9 Dec 2026): the added `import draw_rule`
-                        # line moved the reads 531/532 -> 532/533. Same
-                        # two reads, no new use, verified by grep + scan.
-                        # F-250 (10 Dec 2026): live file moved the reads
-                        # 532/533 -> 535/536 (+3, live-only lines above
-                        # them, incl. the F-233 recurrence block). Same
-                        # two reads, no new use, verified by grep + scan.
+    "build_batch5.py": [(602, "ppg"),
+                        (603, "league_position")],  # live file reads
+                        # ppg/league_position at 602/603 (verified by grep + scan).
+                        # Repo and live agree here (both 602/603). The F-264 pin of
+                        # 535/536 was superseded by the D-77 / Phase 4 merges adding
+                        # lines above the reads. Same two reads, no new use,
+                        # verified by grep + scan.
 }
 # Re-pinned 5 Dec 2026 (value-fix landing): the merged drivers shifted
 # the reads (analyse_batch4 358/359 -> 388/389, +30 from the story-loader
