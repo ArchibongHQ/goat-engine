@@ -1177,3 +1177,18 @@ except Exception as _e:
     note("football_charts", f"stage 5c could not run: {_e}")
     print(f"  STAGE 5c could not run: {_e}; v1/v2 + Stage 5/5b outputs above "
           "are unaffected", flush=True)
+
+# D-16: per-run sidecar snapshot of the run's final events.json
+# (gzipped + hash, in <run folder>/sidecar/). Placed at the end so it
+# captures the final form (stage 5c above may rewrite events.json).
+# Archiving must never break the run: failures are printed, not raised.
+try:
+    from sidecar_archive import archive_sidecar
+    _sc = archive_sidecar(os.path.join(WORK, "events.json"), WORK, RUN_DATE)
+    if _sc.get("ok"):
+        print("  sidecar: events.json snapshot %s" % _sc["snapshot"], flush=True)
+    else:
+        print("  sidecar: events.json snapshot FAILED: %s" % _sc.get("error"),
+              flush=True)
+except Exception as _e:
+    print("  sidecar: events.json snapshot failed: %s" % _e, flush=True)
