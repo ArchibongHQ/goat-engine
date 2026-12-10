@@ -341,6 +341,12 @@ def score_cand(eid, c, raw_for_conf=None, data=None, news=None):
     md = MODEL[eid]
     raw_pct = (raw_for_conf if raw_for_conf is not None else c["raw"]) * 100
     conf = raw_pct - band_gap(c["imp"] * 100) - c.get("conf_extra", 0)
+    # F-247 (9 Dec 2026): clip to [0, 100] — a confidence IS a
+    # probability; the F7 fitted bands carry negative discounts at
+    # 70%+ (-3.8), so raw - gap can exceed 100. Same clip as
+    # goat_scoring.confidence_from_raw. (Owed in live too: the live
+    # early-pass driver computes this inline without the clip.)
+    conf = min(100.0, max(0.0, conf))
     conf = round(conf, 1)
     # v4 (NE1): value_edge is the CALIBRATED edge — one definition
     # (adjudication defect 3). Non-EV: confidence - margin-removed
