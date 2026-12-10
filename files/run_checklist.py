@@ -847,6 +847,43 @@ def main():
             set_("an-previews", "PASS",
                  f"preview count recorded on {len(vs) - len(missing_prev)}/{len(vs)} verdicts; "
                  f"top 20, near-gate and thin-data selections all >=10")
+
+        # D-20 (10 Dec 2026): 95% scored-share floor. Non-blocking by
+        # design: at landing the share is ~10%, so a blocking gate would
+        # withhold every board. The share is published in the board header
+        # instead; this item records the figure and the residue so the
+        # shortfall stays visible. The census lives in scored_share.json,
+        # written by build_report.py; the floor is read from the census
+        # itself (scored_share.SCORED_SHARE_FLOOR is the single source).
+        _ss, _ss_err = safe_load(os.path.join(run, "scored_share.json"), None)
+        if _ss_err or not isinstance(_ss, dict):
+            set_("an-scored-share", "FAIL",
+                 "scored_share.json missing or corrupt%s — the board header "
+                 "carries no scored-share figure"
+                 % (": %s" % _ss_err if _ss_err else ""))
+        elif _ss.get("unavailable") is not None:
+            set_("an-scored-share", "FAIL",
+                 "scored-share census unavailable: %s" % _ss["unavailable"])
+        else:
+            _share = _ss.get("scored_share")
+            _floor = _ss.get("floor", 0.95)
+            _res = _ss.get("residue") or []
+            _top = "; ".join("%s %d" % (r.get("market") or "(unnamed)",
+                                        r.get("logged_only", 0))
+                             for r in _res[:5])
+            _ev = ("%d of %d markets scored (%.1f%%, floor %.0f%%); "
+                   "logged only %d; largest gaps: %s"
+                   % (_ss.get("markets_scored", 0),
+                      _ss.get("markets_offered", 0),
+                      100.0 * _share
+                      if isinstance(_share, (int, float)) else 0.0,
+                      100.0 * _floor,
+                      _ss.get("markets_logged_only", 0),
+                      _top or "none"))
+            if isinstance(_share, (int, float)) and _share >= _floor:
+                set_("an-scored-share", "PASS", _ev)
+            else:
+                set_("an-scored-share", "FAIL", _ev)
     else:
         if verdicts_exists:
             # Finding 5: the verdicts file is present but yields no verdicts
@@ -854,7 +891,7 @@ def main():
             # cannot be verified, so the analysis items FAIL — they must
             # not go N/A with a passing exit.
             for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves", "an-halves-data",
-                        "an-rule21", "an-score", "an-previews"):
+                        "an-rule21", "an-score", "an-previews", "an-scored-share"):
                 set_(iid, "FAIL",
                      "verdicts file is present but yields no verdicts (wrong shape or empty) — "
                      "the board cannot be verified")
