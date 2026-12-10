@@ -528,7 +528,26 @@ def run_gate(run_dir, run_date):
     return True, results, None
 
 
-def _write_record(run_dir, run_date, passed, results, failing):
+def load_enrichment_summary(run_dir):
+    """Read enrichment_summary.json (D-28) if the enricher wrote one.
+
+    Returns the summary dict, or {} when the file is missing, unparseable,
+    or the wrong shape. The gate never fails for a missing summary — the
+    summary is reporting, not a gate input; all gate checks stay hard.
+    """
+    path = os.path.join(run_dir, "enrichment_summary.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            summary = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(summary, dict):
+        return {}
+    return summary
+
+
+def _write_record(run_dir, run_date, passed, results, failing, summary=None):
+    summary = summary or {}
     record = {
         "gate": "gate_enrichment_v2",
         "date": run_date,
@@ -536,6 +555,14 @@ def _write_record(run_dir, run_date, passed, results, failing):
         "status": "PASS" if passed else "BLOCKED",
         "checked_at_utc": _now_utc().strftime(
             "%Y-%m-%dT%H:%M:%SZ"),
+        # D-28: the enricher's per-step summary, attached for visibility
+        # on both PASS and BLOCKED. missing_steps names the enrichment
+        # steps that produced nothing; enrichment_partial is true when
+        # any step was not ok, false when all were ok, and null when no
+        # enrichment_summary.json was present (older runs). These fields
+        # never change the gate outcome — the checks above stay hard.
+        "missing_steps": summary.get("missing_steps", []),
+        "enrichment_partial": summary.get("partial"),
         "thresholds": {
             "timelines_min": TIMELINE_MIN,
             "stats_min": STATS_MIN,
@@ -594,6 +621,7 @@ def main(argv):
         return 2
 
     passed, results, failing = run_gate(run_dir, run_date)
+    summary = load_enrichment_summary(run_dir)  # D-28: reporting only
     marker_path = os.path.join(run_dir, MARKER)
     if passed:
         try:
@@ -601,7 +629,7 @@ def main(argv):
                 os.remove(marker_path)
         except OSError:
             pass
-        _write_record(run_dir, run_date, True, results, None)
+        _write_record(run_dir, run_date, True, results, None, summary)
         detail = "; ".join("%s: %s" % (r["check"], r["detail"])
                            for r in results)
         print("GATE-PASS-V2: enrichment_v2 complete for %s (%s)"
@@ -625,7 +653,7 @@ def main(argv):
                      "this enrichment.\n")
     except OSError:
         pass
-    _write_record(run_dir, run_date, False, results, failing)
+    _write_record(run_dir, run_date, False, results, failing, summary)
     return 1
 
 
