@@ -731,17 +731,20 @@ def _swap_target_gate_blocks(swap_target_audit):
     return swap_target_audit.get("verdict") != "SUPPORTED"
 
 
-def audit_swap_target(verdict, target, enrichment):
+def audit_swap_target(verdict, target, enrichment, event=None):
     """Evidence-audit the SWAP target (NE4's real audit_pick).
 
     Returns the audit dict for the target pick. Never raises: on any
     failure it returns an UNVERIFIABLE audit naming the error, so a
     target that cannot be audited ships as unaudited, never as
     silently supported — and never crashes the driver.
+    event: the live event packet (or None) — threaded to audit_pick
+    so Goal Bounds / Excluded Goals swap targets are re-derived off
+    the book's exact-total partition (FIX 1) instead of Poisson.
     """
     try:
         pseudo = build_swap_target_pseudo_verdict(verdict, target)
-        return audit_pick(pseudo, enrichment)
+        return audit_pick(pseudo, enrichment, event=event)
     except Exception as exc:  # noqa: BLE001 — fail-closed audit
         return {"recomputed_prob": None, "delta_pts": None,
                 "verdict": "UNVERIFIABLE",
@@ -1754,7 +1757,8 @@ def run_goal_verifier(args, params, timestamp):
             # rationale's cited lambda pair — a failed Skellam
             # inversion is UNVERIFIABLE, not SUPPORTED on the
             # engine's own numbers. Flag OFF keeps the old call.
-            audit = audit_pick(verdict, record,
+            # Phase 8: thread the live event packet through as well.
+            audit = audit_pick(verdict, record, event=event,
                                trust_cited_pair=not phase5)
             # Job 1: second-engine agreement.
             fixture_data = ({"story_verdicts": story_doc}
@@ -1865,7 +1869,7 @@ def run_goal_verifier(args, params, timestamp):
                 # swapped leg's FINAL pick gets its own evidence audit
                 # — slip eligibility is judged on the final pick.
                 swap_target_audit = audit_swap_target(
-                    verdict, target, record)
+                    verdict, target, record, event=event)
                 # M1 (review, 2 Dec 2026; NE28/F1 extends it): the
                 # target audit GATES the swap — it does not merely
                 # record it. A target that audits anything other than
