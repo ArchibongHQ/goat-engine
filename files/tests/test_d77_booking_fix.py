@@ -239,6 +239,24 @@ class D77Case(unittest.TestCase):
         BSA.get_json, BSA.post_json, BSA.time.sleep = self._saved
         sys.argv = self._orig_argv
 
+    def _save_slip_builder_state(self):
+        # BMS.main() forces slip_builder._HONESTY_AVAILABLE False +
+        # swaps RANKERS["edge_winsorized"] (book_main_slips.py
+        # pinned-context guard). That mutates the shared module;
+        # restore it on cleanup so later test modules in the same
+        # process still see the real honesty state.
+        honesty = slip_builder._HONESTY_AVAILABLE
+        ranker = slip_builder.RANKERS.get("edge_winsorized")
+
+        def _restore():
+            slip_builder._HONESTY_AVAILABLE = honesty
+            if ranker is None:
+                slip_builder.RANKERS.pop("edge_winsorized", None)
+            else:
+                slip_builder.RANKERS["edge_winsorized"] = ranker
+
+        self.addCleanup(_restore)
+
     def _stub_network(self):
         def get_json(url, retries=3):
             if "pcUpcomingEvents" in url:
@@ -525,6 +543,12 @@ class D77Case(unittest.TestCase):
         # The gate passes (WARNING logged); the run then fails on the
         # missing board (no slips.json in the empty dir) — proving it
         # got past the gate instead of refusing.
+        # D-77/C1: BMS.main() forces slip_builder._HONESTY_AVAILABLE
+        # False + swaps the edge_winsorized ranker (book_main_slips.py
+        # pinned-context guard). That mutates the shared slip_builder
+        # module; restore it so later test modules in the same process
+        # (e.g. test_slip_builder_honesty) still see the real state.
+        self._save_slip_builder_state()
         with redirect_stdout(buf):
             with self.assertRaises(FileNotFoundError):
                 BMS.main()
@@ -536,6 +560,9 @@ class D77Case(unittest.TestCase):
         os.makedirs(tmp)
         sys.argv = ["book_main_slips.py", "--dry-run", "--run-dir", tmp]
         buf = io.StringIO()
+        # Same shared-module restore as test_legacy_booker_runs_with_
+        # fallback: BMS.main() mutates slip_builder globals.
+        self._save_slip_builder_state()
         with redirect_stdout(buf):
             with self.assertRaises(FileNotFoundError):
                 BMS.main()
