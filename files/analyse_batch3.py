@@ -349,6 +349,7 @@ def best_line_dict(eid, c):
         "implied_prob": round(c["imp"] * 100, 1),
         "combined_score": round(c["score"]["total"], 2),
         "confidence": c["score"]["conf"],
+        "conf_basis": c["score"]["conf_basis"],
         "value_edge": c["score"]["value_edge"],
         "raw_edge": round(c["edge"], 1),
         "score_breakdown": c["score"]["breakdown"],
@@ -1250,6 +1251,10 @@ def score_cand(c, md):
     nw = news_for(c)
     total, ecomp = score(ce, conf, md["data"], lowvar(raw_pct), nw)
     return dict(conf=conf, value_edge=ve, total=total, edge_comp=ecomp,
+                # D-75 (F-283): record the probability the confidence was
+                # computed from, so the evidence audit can re-derive it.
+                # Batches 1-3 always use the not-lose probability here.
+                conf_basis=round(raw_pct, 1),
                 breakdown=dict(edge=ecomp, confidence=conf, data=md["data"],
                                lowvar=lowvar(raw_pct), news=nw,
                                total=total))

@@ -391,6 +391,9 @@ def best_line_dict(c):
         "implied_prob": round(c["imp"] * 100, 1),
         "combined_score": round(c["combined"], 2),
         "confidence": c["conf"], "value_edge": c["value_edge"],
+        # D-75 (F-283): the probability the confidence was computed
+        # from (P(win) for DC/DNB, raw otherwise) — see score_cand.
+        "conf_basis": c.get("conf_basis"),
         "raw_edge": round(c["edge"], 1),
         "score_breakdown": c["score_breakdown"],
     }
@@ -815,6 +818,10 @@ for eid in ORDER:
         sb, tot = score(ce, conf, data, c['raw'], news,
                         engine_lam=lam_tot, market_lam=lam_tot_book, thin=thin)
         c['conf'] = round(conf); c['value_edge'] = ve; c['score_breakdown'] = sb; c['combined'] = tot
+        # D-75 (F-283): record the probability the confidence was
+        # computed from (conf_raw: P(win) for DC/DNB, raw otherwise),
+        # so the evidence audit can re-derive the confidence.
+        c['conf_basis'] = round(conf_raw, 1)
         return c
     # 1X2 (home/away only in set; draw priced) — skipped when the
     # packet has no 1X2 market (no-market guard: m1 is None).

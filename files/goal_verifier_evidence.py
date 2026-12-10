@@ -2526,6 +2526,14 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
     odds = verdict.get("odds")
     raw = float(verdict.get("raw_prob") or 0)
     conf = verdict.get("confidence")
+    # D-75 (F-283): the confidence basis is the probability the
+    # confidence was actually computed from — raw_prob for most legs,
+    # but P(win) of the favoured side for DC/DNB built by batches 4-6
+    # (5 Dec 2026 §2(c)). Batches record it as conf_basis (points);
+    # verdicts without it (all boards before this fix) fall back to
+    # raw_prob, i.e. exactly the old behaviour.
+    basis = _fnum(verdict.get("conf_basis"))
+    basis = basis if basis is not None else raw
     implied_raw = verdict.get("implied_prob")
     implied, was_fraction = _norm_implied(implied_raw)
     is_corners = family == "corners"
@@ -2682,7 +2690,7 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
     # THIN_DISCOUNT_INCONSISTENT (WEAKLY-forcing: its confidence is
     # misstated by 5pts, so it can be at most WEAKLY_SUPPORTED).
     if conf is not None and implied is not None:
-        with_thin, without_thin = _confidence_recompute(raw, implied, is_corners, thin)
+        with_thin, without_thin = _confidence_recompute(basis, implied, is_corners, thin)
         best = min(abs(with_thin - float(conf)), abs(without_thin - float(conf)))
         if best > ARITH_TOL:
             flags.append("CONF_FORMULA_MISMATCH")
@@ -2724,7 +2732,7 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
                 notes.append("score edge %.1f matches v4 (%s), not v3 (%.1f)"
                              % (recorded_edge, ", ".join(matched_v4), edge_v3))
         if conf is not None and "confidence" in sb and implied is not None:
-            with_thin, without_thin = _confidence_recompute(raw, implied, is_corners, thin)
+            with_thin, without_thin = _confidence_recompute(basis, implied, is_corners, thin)
             # NE28 (F4): a thin pick's breakdown confidence must match
             # the with-thin variant, like the top-level confidence.
             if thin:
