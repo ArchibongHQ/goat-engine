@@ -1072,7 +1072,7 @@ class TestS6Swap(unittest.TestCase):
         ev, v, consensus = fire_fixture()
         enrichment = make_enrichment(ev["eventId"])
         red, _ctx = rederive(ev, v, enrichment, consensus)
-        with mock.patch("goat_verifier_p8.try_s6_swap",
+        with mock.patch("engine.goat_verifier_p8.try_s6_swap",
                         side_effect=RuntimeError("boom")):
             action, rec = decide(ev, v, enrichment, consensus, red)
         self.assertEqual(action, "label")
