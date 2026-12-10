@@ -242,9 +242,13 @@ VALID_POOLS = ("eligible", "eligible_early")
 # D-d Dd1). The floor and cut list are read from the config when present
 # (global.eligibility.value_floor / .cut_families); the defaults below
 # are the approved values, used when the config does not name them.
+# Phase 1 (10 Dec 2026): asian_totals moved CUT -> WHITELIST, so the
+# default is now the one remaining cut family only. A stale default
+# here would veto asian_totals legs at slip time even though the
+# register, the drivers and the merge all treat it as selectable.
 VALUE_FLOOR_DEFAULT = -5.0
 CUT_FAMILIES = frozenset((
-    "asian_totals", "cards_shots_fouls_offsides"))
+    "cards_shots_fouls_offsides",))
 # H1 Over 0.5 under the market-level whitelist (D-b B2, Amendment A2):
 # the cut is the first-half MATCH-total market ONLY ("1st Half -
 # Over/Under" / "1st Half - Total"). First-half TEAM-total Over 0.5
@@ -987,7 +991,8 @@ def _value_floor_of(cfg):
 
 def _cut_families_of(cfg):
     """The cut families (D-b B2, Amendment A2): config global.eligibility.cut_families
-    when present, else the approved two keys."""
+    when present, else the approved cut set (one key since Phase 1 moved
+    asian_totals CUT -> WHITELIST)."""
     elig_cfg = ((cfg or {}).get("global") or {}).get("eligibility") or {}
     cut = elig_cfg.get("cut_families")
     if isinstance(cut, (list, tuple, set)) and cut:

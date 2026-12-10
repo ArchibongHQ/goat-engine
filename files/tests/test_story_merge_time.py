@@ -526,17 +526,38 @@ class TestSwapGuards(unittest.TestCase):
         return board, {"model": MODEL, "cands": [board, story_c]}
 
     def test_cut_family_blocked(self):
-        # asian_totals is a CUT family (F-228): recorded, never
-        # selected. A story candidate on a cut family cannot swap in.
+        # cards_shots_fouls_offsides is the CUT family (F-228):
+        # recorded, never selected. A story candidate on a cut family
+        # cannot swap in. (asian_totals used to be the example here;
+        # Phase 1 moved it CUT -> WHITELIST, so it can swap in now —
+        # see test_asian_totals_now_swaps_in below.)
+        story_c = b1_cand("Over 2.5 Bookings", "cards_shots_fouls_offsides",
+                          "Total Bookings", "Over 2.5",
+                          0.5, 58.0, 52.0, 60.0, 52.0, odds=1.90)
+        board, entry = self._base(story_c)
+        v = verdict()
+        rep = apply_one(v, story("Total Bookings", "Over 2.5"), entry)
+        self.assertEqual(rep["counts"]["swaps"], 0)
+        self.assertEqual(rep["counts"].get("swap_blocked_cut_family"), 1)
+        self.assertEqual(v["market"], "1X2")
+
+    def test_asian_totals_now_swaps_in(self):
+        # Phase 1 (10 Dec 2026): asian_totals moved CUT -> WHITELIST,
+        # so a story candidate on it is no longer blocked by the cut
+        # guard and swaps in like any other whitelist family.
         story_c = b1_cand("Asian Over 2.25", "asian_totals",
                           "Asian Total Goals", "Over 2.25",
                           0.5, 58.0, 52.0, 60.0, 52.0, odds=1.90)
         board, entry = self._base(story_c)
         v = verdict()
-        rep = apply_one(v, story("Asian Total Goals", "Over 2.25"), entry)
-        self.assertEqual(rep["counts"]["swaps"], 0)
-        self.assertEqual(rep["counts"].get("swap_blocked_cut_family"), 1)
-        self.assertEqual(v["market"], "1X2")
+        v["evaluated_families"]["asian_totals"] = {
+            "selected": False, "reason": "Asian Total line.",
+            "combined_score": 52.0}
+        rep = apply_one(v, story("Asian Total Goals", "Over 2.25"), entry,
+                        event_with("Asian Total Goals", "Over 2.25", 1.90))
+        self.assertEqual(rep["counts"]["swaps"], 1)
+        self.assertEqual(rep["counts"].get("swap_blocked_cut_family"), None)
+        self.assertEqual(v["market"], "Asian Total Goals")
 
     def test_missing_market_id_blocked(self):
         story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",

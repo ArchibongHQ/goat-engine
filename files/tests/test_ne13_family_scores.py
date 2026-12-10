@@ -34,17 +34,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # INTEGRATION: t
 
 os.environ["TMPDIR"] = TMP
 
-# F-226 (7 Dec 2026): the 18-key union — the 16 whitelist keys plus
-# the two cut families (asian_totals, cards_shots_fouls_offsides),
-# which the drivers now RECORD as evaluated-not-selected (F-228
-# ruling). Cut still means never priced and never selected. (5 Dec
-# 2026 gate fix: the engine records exactly the merge whitelist;
-# Fix-4 keys under the merge's names.)
+# Phase 1 (10 Dec 2026): the 21-key union — the 20 whitelist keys
+# plus the ONE cut family (cards_shots_fouls_offsides), which the
+# drivers now RECORD as evaluated-not-selected (F-228 ruling). Cut
+# still means never priced and never selected. (5 Dec 2026 gate fix:
+# the engine records exactly the merge whitelist; Fix-4 keys under
+# the merge's names.)
 CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
              "handicap_3way", "totals", "team_totals", "btts",
              "both_halves", "halves", "result_and_totals", "goal_bounds",
              "to_qualify", "corners", "second_half_goals",
              "excluded_number_of_goals", "asian_totals",
+             "anytime_goalscorer", "shots_on_target", "draw_or_btts",
              "cards_shots_fouls_offsides"]
 
 GOLDEN = None
@@ -170,7 +171,7 @@ class TestDriversEmitScores(unittest.TestCase):
     """A patched driver emits a numeric combined_score for every family
     it evaluates (all four drivers, all 94 re-run fixtures)."""
 
-    def test_every_verdict_has_all_18_family_scores(self):
+    def test_every_verdict_has_all_21_family_scores(self):
         for name, rel in (("batch_6", "analysis_results/batch_6.json"),
                           ("batch_4", "analysis_results/batch_4.json"),
                           ("batch_5", "analysis_results/batch_5.json"),
@@ -410,6 +411,19 @@ class TestConvertFamiliesIdempotent(unittest.TestCase):
     """The staged convert_families.py passes dict-form output through
     unchanged and converts legacy list-form, carrying combined_score."""
 
+    # convert_families.py is the FROZEN 2 Dec migration script: it only
+    # ever sees the 2 Dec files, which have 18 keys. Its CANONICAL
+    # stays 18 — do not "fix" it to 21 (a 21-key CANONICAL would make
+    # it reject the real 2 Dec files). This test therefore builds its
+    # synthetic data from the frozen 18-key register, not the current
+    # 21-key CANONICAL.
+    EIGHTEEN = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
+                "handicap_3way", "totals", "team_totals", "btts",
+                "both_halves", "halves", "result_and_totals", "goal_bounds",
+                "to_qualify", "corners", "second_half_goals",
+                "excluded_number_of_goals", "asian_totals",
+                "cards_shots_fouls_offsides"]
+
     def test_dict_passthrough_and_list_conversion(self):
         td = tempfile.mkdtemp(dir=TMP)
         dict_form = {"verdicts": [{
@@ -417,13 +431,13 @@ class TestConvertFamiliesIdempotent(unittest.TestCase):
             "evaluated_families": {
                 f: {"selected": f == "1x2", "reason": "r",
                     "combined_score": 61.24 if f == "1x2" else 0.0}
-                for f in CANONICAL}}]}
+                for f in self.EIGHTEEN}}]}
         list_form = {"verdicts": [{
             "eventId": "sr:match:2",
             "evaluated_families": [
                 {"family": f, "selected": f == "totals", "reason": "r",
                  "combined_score": 55.0 if f == "totals" else 0.0}
-                for f in CANONICAL]}]}
+                for f in self.EIGHTEEN]}]}
         with open(os.path.join(td, "early_analysis.json"), "w") as f:
             json.dump(dict_form, f)
         with open(os.path.join(td, "early_verdicts.json"), "w") as f:

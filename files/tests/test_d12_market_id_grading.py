@@ -196,12 +196,9 @@ class TestMarketGradeKey(unittest.TestCase):
             "result_and_totals", "Result & Total Goals", "Garbage")))
 
     def test_unknown_family_has_no_key(self):
-        # shots_on_target is the live example: a family being wired in
-        # by the Phase 1 build must get its grading rule before it can
-        # be scored, not silently fall through.
-        self.assertIsNone(grading.market_grade_key(_pick(
-            "shots_on_target", "Shots on Target", "Over 2.5",
-            specifier="total=2.5")))
+        # shots_on_target used to be the live example here; Phase 1
+        # landed its rule (see test_phase1_grading_rules), so the
+        # unknown example is now a family nobody has wired in.
         self.assertIsNone(grading.market_grade_key(_pick(
             "brand_new_family", "Something", "Home")))
 
@@ -210,8 +207,7 @@ class TestLoudFailure(unittest.TestCase):
     def test_unknown_family_raises(self):
         with self.assertRaises(grading.NoGradingRuleError):
             grading.grade_goat_pick(
-                _pick("shots_on_target", "Shots on Target", "Over 2.5",
-                      specifier="total=2.5"), _res())
+                _pick("brand_new_family", "Something", "Home"), _res())
 
     def test_unrecognised_count_stat_raises(self):
         with self.assertRaises(grading.NoGradingRuleError):
@@ -260,11 +256,10 @@ class TestLoudFailure(unittest.TestCase):
     def test_error_names_the_market(self):
         with self.assertRaises(grading.NoGradingRuleError) as ctx:
             grading.grade_goat_pick(
-                _pick("shots_on_target", "Shots on Target", "Over 2.5",
-                      specifier="total=2.5",
+                _pick("brand_new_family", "Something", "Home",
                       eventId="sr:match:999"), _res())
         msg = str(ctx.exception)
-        self.assertIn("shots_on_target", msg)
+        self.assertIn("brand_new_family", msg)
         self.assertIn("sr:match:999", msg)
 
 
@@ -333,8 +328,8 @@ class TestScoringFailsLoud(unittest.TestCase):
             json.dump(results, f)
 
     def test_board_with_a_ruleless_market_raises_and_writes_nothing(self):
-        self._write_board("shots_on_target", "Shots on Target",
-                          "Over 2.5", "total=2.5")
+        self._write_board("brand_new_family", "Something",
+                          "Home", "")
         with self.assertRaises(grading.NoGradingRuleError):
             scoring.main(["--run-dir", self.run_dir])
         self.assertFalse(os.path.exists(

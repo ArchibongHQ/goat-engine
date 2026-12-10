@@ -73,6 +73,8 @@ Stdlib only. No I/O, no booking, no staking, no Under-direction
 anything. Pure functions, safe to import from any engine stage.
 """
 
+import os
+
 # Plan SS15 interim calibration map: (low, high, label, discount_pts).
 # Bands are implied-probability bands; discounts are the points by
 # which stated confidence is discounted before slip ranking. The 80%+
@@ -126,6 +128,19 @@ F7_INTERIM_BANDS = [
 # the cumulative fitted-vs-band log-loss improvement is <= 0 or its 95% CI
 # includes zero in the wrong direction, one-line revert to False.
 F7_INTERIM_ENABLED = True
+
+# Phase 1 (story-first rebuild, 10 Dec 2026) flag. False (default) = the
+# old engine ships: no Phase 1 candidate is ever built, so the board is
+# byte-identical to today. Set True ONLY via the GOAT_PHASE1_NEW_FAMILIES
+# env var (1/true/yes), flipped after this phase's proof bar passes and
+# Peter approves the flip. The flag gates the NEW candidate builders
+# only (Draw-or-BTTS, Shots on Target, Asian Totals in batches 1-6 —
+# including the Asian Totals block batches 1-3 already had); the
+# register, the family map, the evaluated-family records and the story
+# map are the catalogue and are not flag-gated — they only record.
+def phase1_new_families_enabled():
+    """True when the Phase 1 new-family candidates may be built."""
+    return os.environ.get("GOAT_PHASE1_NEW_FAMILIES", "").strip().lower() in ("1", "true", "yes")
 
 VALUE_GATE_THRESHOLD = 3.0  # +3 bar for the value gate (v4); the three
 # AH pivot gates pass a calibrated edge at this same bar — see

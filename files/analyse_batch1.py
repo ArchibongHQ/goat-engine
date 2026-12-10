@@ -516,6 +516,49 @@ def build_model(eid):
             # in-set in this driver.)
             hcl, acl = gs.corner_venue_adjust(hcl, acl)
             corners = (hcl, acl, hcl + acl, nh)
+    # Shots on target from last-5 non_goal_rates, shrunk to the league
+    # mean (Phase 1, 10 Dec 2026 — mirrors the corners construction
+    # above). The shrinkage target is the football-data league mean
+    # (per-match total / 2 = per team) when covered, else 4.5 — the
+    # midpoint of the 10 Dec derived.json league range (7.35-10.63 per
+    # match, i.e. 3.7-5.3 per team). Same n>=3 gate as corners (rule
+    # 23): no SoT candidates at all when either team's sample is < 3.
+    # No venue adjustment: no SoT home advantage has been measured
+    # (the corners +0.95 is measured); the split uses the raw blended
+    # rates. No confidence discount either: the corners -4 is
+    # corners-only, and no SoT discount exists yet.
+    def sot_lam(side):
+        d = ngr.get(side) if isinstance(ngr, dict) else None
+        if not d: return None, 0
+        n = d.get("matches_with_data") or 0
+        pm = d.get("per_match") or []
+        if not pm: return None, 0
+        sf = sum(x.get("shots_on_target_for") or 0 for x in pm) / len(pm)
+        return sf, n
+    hs_for, hsn = sot_lam("home")
+    as_for, asn = sot_lam("away")
+    def sot_against(side):
+        d = ngr.get(side) if isinstance(ngr, dict) else None
+        if not d: return None
+        pm = d.get("per_match") or []
+        if not pm: return None
+        return sum(x.get("shots_on_target_against") or 0 for x in pm) / len(pm)
+    hs_ag = sot_against("home"); as_ag = sot_against("away")
+    sot = None
+    if hs_for is not None and as_for is not None:
+        ns = min(hsn, asn)
+        if ns >= 3:
+            _sot_league = None
+            _st = (fd or {}).get("shrinkage_targets") or {}
+            _lg = _st.get("league_avg_shots_on_target_per_match")
+            if isinstance(_lg, (int, float)) and _lg > 0:
+                _sot_league = _lg / 2.0
+            if _sot_league is None:
+                _sot_league = 4.5
+            w = ns / (ns + 5.0)
+            hsl = w * 0.5 * (hs_for + (as_ag or hs_for)) + (1 - w) * _sot_league
+            asl = w * 0.5 * (as_for + (hs_ag or as_for)) + (1 - w) * _sot_league
+            sot = (hsl, asl, hsl + asl, ns)
     # season over rates (for rationale)
     mp = enc.get("match_performance", {})
     over25_h = gv(mp, "home", "over25_pct"); over25_a = gv(mp, "away", "over25_pct")
@@ -544,7 +587,7 @@ def build_model(eid):
     thin = data < 40
     return dict(lh=lh, la=la, lam=lam, ph=ph, pd=pd, pa=pa, ph0=ph0, pd0=pd0, pa0=pa0,
                 margin=mdg, h1f=h1f, h1a=h1a, h2f=h2f, h2a=h2a, a1f=a1f, a1a=a1a, a2f=a2f, a2a=a2a,
-                l1=l1, l2=l2, corners=corners, over25_h=over25_h, over25_a=over25_a,
+                l1=l1, l2=l2, corners=corners, sot=sot, over25_h=over25_h, over25_a=over25_a,
                 form_h=form_h, form_a=form_a, ppg_h=ppg_h, ppg_a=ppg_a, pos_h=pos_h, pos_a=pos_a,
                 h2h=h2h, weather=weather, data=data, thin=thin, fd_covered=bool(fd and fd.get("covered")),
                 fd=fd, halves_n=wh[4], halves_quarantined=halves_quarantined,
@@ -660,14 +703,19 @@ def build_cands(eid, md):
                                   edge=pw * (tot[k] - fair) * 100, ev=True, conf_extra=0,
                                   in_set=True, not_lose=val, market_name="Over/Under",
                                   p_win=pw, p_push=pp))
-    # Asian totals (if a distinct Asian totals market exists)
-    at = get_markets(eid, "Asian Total")
-    if at:
-        for line in (1.5, 2.5):
-            k = "Over %s" % line
-            if k in at and ("Under %s" % line) in at:
-                add(f"Asian Total Over {line}", "asian_totals", "Asian Total", spec_total(line), k,
-                    p_over(lam, line)[0], [at[k], at["Under %s" % line]], 0)
+    # Asian totals (Phase 1, 10 Dec 2026): a distinct "Asian Total"
+    # market, priced like totals (same Poisson price, own family).
+    # The register move (CUT -> WHITELIST) makes the family
+    # selectable. Flag-gated, like every Phase 1 candidate: no Asian
+    # Totals candidate when the flag is off.
+    if gs.phase1_new_families_enabled():
+        at = get_markets(eid, "Asian Total")
+        if at:
+            for line in (1.5, 2.5):
+                k = "Over %s" % line
+                if k in at and ("Under %s" % line) in at:
+                    add(f"Asian Total Over {line}", "asian_totals", "Asian Total", spec_total(line), k,
+                        p_over(lam, line)[0], [at[k], at["Under %s" % line]], 0)
     # Team totals
     for mname, lam_t, side, fam in (("Home O/U", md["lh"], "Home", "team_totals"),
                                     ("Away O/U", md["la"], "Away", "team_totals")):
@@ -707,6 +755,22 @@ def build_cands(eid, md):
                               raw=pbtts, odds=wts["Both teams"], imp=tis[0],
                               edge=(pbtts - tis[0]) * 100, ev=False, conf_extra=0,
                               in_set=True, not_lose=pbtts, market_name="Which Team To Score"))
+    # Draw-or-BTTS (Phase 1, 10 Dec 2026): the "Draw Or GG/NG" market
+    # (Yes = draw OR both teams score). P(Draw OR BTTS) = P(draw) +
+    # P(BTTS) - P(draw AND BTTS), all three terms from the one exact
+    # Poisson grid — no independence assumption. P(draw AND BTTS) is
+    # the drawn scorelines with at least one goal each side. Yes only
+    # (like BTTS Yes only). Flag-gated.
+    if gs.phase1_new_families_enabled():
+        _dob = get_markets(eid, "Draw Or GG/NG")
+        if _dob and "Yes" in _dob and "No" in _dob:
+            _ph_s, _pd_s, _pa_s = p_1x2(md["lh"], md["la"])
+            _p_btts = (1 - pois(md["lh"], 0)) * (1 - pois(md["la"], 0))
+            _p_draw_btts = sum(pois(md["lh"], k) * pois(md["la"], k)
+                               for k in range(1, 13))
+            _p_yes = _pd_s + _p_btts - _p_draw_btts
+            add("Draw or BTTS Yes", "draw_or_btts", "Draw Or GG/NG", "", "Yes",
+                _p_yes, [_dob["Yes"], _dob["No"]], 0)
     # Both Halves Under 1.5 - No (half-level data only)
     bh = get_markets(eid, "Both Halves Under X.5")
     if bh and "No" in bh and "Yes" in bh:
@@ -814,6 +878,42 @@ def build_cands(eid, md):
                 p = 1 - sum(pois(tcl, kk) for kk in range(int(line) + 1))
                 add(f"Total Corners Over {line}", "corners", "Corners - Over/Under", spec_total(line), k,
                     p, [m[k], m["Under %s" % line]], 0, conf_extra=4)
+    # Shots on Target (Phase 1, 10 Dec 2026): team + match SoT Over
+    # lines from the SoT lambdas (build_model), Poisson on the lambdas
+    # — the corners block above is the template, except lines are read
+    # off the offered market (the book offers 6.5-11.5 on the match
+    # total) and whole lines carry push value like the 2H totals.
+    # 1st-half SoT and SoT 1X2 markets are not priced (no half-split
+    # rates, no count-comparison model — same as Corners 1X2).
+    # Flag-gated. No confidence discount: the corners -4 is
+    # corners-only.
+    if gs.phase1_new_families_enabled() and md.get("sot"):
+        _hsl, _asl, _tsl, _sn = md["sot"]
+        for _mname, _lam_s, _tag in (("Home Team Shots on Target O/U", _hsl, "Home SoT"),
+                                     ("Away Team Shots on Target O/U", _asl, "Away SoT"),
+                                     ("Shots on Target Over/Under", _tsl, "Total SoT")):
+            _m = get_markets(eid, _mname)
+            if not _m: continue
+            for _oc in sorted(_m.keys()):
+                _mm = re.match(r'Over\s+(\d+(?:\.\d+)?)', _oc)
+                if not _mm: continue
+                _line = float(_mm.group(1))
+                _uk = "Under %s" % _mm.group(1)
+                if _uk not in _m: continue
+                _win, _push = p_over(_lam_s, _line)
+                if _push > 0:
+                    _val = _win + 0.5 * _push
+                    _fair = 1.0 / _val if _val > 0 else 999
+                    _tis, _ = ti([_m[_oc], _m[_uk]])
+                    cands.append(dict(label=f"{_tag} Over {_mm.group(1)}", family="shots_on_target",
+                                      market=_mname, specifier="total=%s" % _mm.group(1),
+                                      outcome=_oc, raw=_val, odds=_m[_oc], imp=_tis[0],
+                                      edge=_win * (_m[_oc] - _fair) * 100, ev=True, conf_extra=0,
+                                      in_set=True, not_lose=_val, market_name=_mname,
+                                      p_win=_win, p_push=_push))
+                else:
+                    add(f"{_tag} Over {_mm.group(1)}", "shots_on_target", _mname,
+                        "total=%s" % _mm.group(1), _oc, _win, [_m[_oc], _m[_uk]], 0)
     # Asian Handicap: name "Handicap", desc "Asian Handicap ..." (vs 3-way "Handicap X:Y")
     ah_entries = [m for m in EV_BY_ID[eid].get("odds", {}).get("markets", [])
                   if m.get("name") == "Handicap" and "Asian Handicap" in str(m.get("desc"))]
@@ -1026,9 +1126,19 @@ def score_cand(c, md):
                                total=total))
 
 # ---------------- family evaluation text ----------------
+# Phase 1 (10 Dec 2026): 21 keys (20 whitelist + 1 cut).
+# Cut: cards_shots_fouls_offsides only. Phase 1 adds
+# anytime_goalscorer, shots_on_target and draw_or_btts, and moves
+# asian_totals CUT -> WHITELIST. (This driver's register had 17 keys
+# before Phase 1 — no second_half_goals family, unlike batch 4; the
+# second_half_goals entry below records the halves filing, it is not
+# a priced family here.)
 FAM_KEYS = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way", "totals",
             "asian_totals", "team_totals", "btts", "both_halves", "halves", "result_and_totals",
-            "goal_bounds", "excluded_number_of_goals", "to_qualify", "corners", "cards_shots_fouls_offsides"]
+            "goal_bounds", "excluded_number_of_goals", "to_qualify", "corners",
+            "second_half_goals",
+            "anytime_goalscorer", "shots_on_target", "draw_or_btts",
+            "cards_shots_fouls_offsides"]
 
 def build_families(eid, md, cands, pick):
     fams = {}
@@ -1083,9 +1193,38 @@ def build_families(eid, md, cands, pick):
     # eligible scores ("selected family has no eligible score" — 2 of 30
     # 2 Dec fixtures). The sentence now appears only when totals is NOT
     # selected, like every other family's ban note in this driver.
+    # asian_totals — Phase 1 (10 Dec 2026): moved CUT -> WHITELIST.
+    # Priced from a distinct "Asian Total" market when one is offered
+    # (this driver already had the builder); whole-line Over/Under
+    # lines are priced under "totals" (D6). No distinct Asian Totals
+    # market was offered on 9+10 Dec, so the entry records "not
+    # offered" in-window — the F-226 cut reason (no separate price)
+    # does not hold in code any more.
     s = summ("asian_totals")
     fams["asian_totals"] = dict(selected=(pick and pick["family"] == "asian_totals"),
         reason=(s or "No distinct Asian Totals market offered (Over/Under covers the lines).") + (" SELECTED." if pick and pick["family"] == "asian_totals" else " Not selected."))
+    # anytime_goalscorer — Phase 1 (10 Dec 2026): registered and
+    # mapped, never priced — there is no player-level pricing model
+    # (the enrichment is team-level). Evaluated, not selected.
+    s = summ("anytime_goalscorer")
+    fams["anytime_goalscorer"] = dict(selected=False,
+        reason=((s or "No player-level pricing model — no per-player scoring rates exist.") + " Not selected."))
+    # shots_on_target — Phase 1 (10 Dec 2026): priced from the SoT
+    # lambdas (build_model) when the Phase 1 flag is on and the
+    # fixture has SoT rates; 1st-half SoT and SoT 1X2 markets are not
+    # priced (no half-split rates, no count-comparison model).
+    s = summ("shots_on_target")
+    if md.get("sot"):
+        fams["shots_on_target"] = dict(selected=(pick and pick["family"] == "shots_on_target"),
+            reason=(f"SoT lambdas H {md['sot'][0]:.1f} / A {md['sot'][1]:.1f} / total {md['sot'][2]:.1f} (last-5, n={md['sot'][3]}, shrunk to league mean). " + (s or "No SoT lines priced.") + (" SELECTED." if pick and pick["family"] == "shots_on_target" else " Not selected.")))
+    else:
+        fams["shots_on_target"] = dict(selected=False, reason="No SoT data/market: fixture offers no SoT market or no last-5 SoT data.")
+    # draw_or_btts — Phase 1 (10 Dec 2026): priced from the exact
+    # Poisson grid (P(draw) + P(BTTS) - P(draw AND BTTS)) when the
+    # Phase 1 flag is on.
+    s = summ("draw_or_btts")
+    fams["draw_or_btts"] = dict(selected=(pick and pick["family"] == "draw_or_btts"),
+        reason=("Joint probabilities from the exact Poisson grid (no independence assumption). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "draw_or_btts" else " Not selected.")))
     s = summ("team_totals")
     fams["team_totals"] = dict(selected=(pick and pick["family"] == "team_totals"),
         reason=(f"Team lambdas H {md['lh']:.2f} / A {md['la']:.2f}. " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "team_totals" else " Not selected.")))
@@ -1098,11 +1237,21 @@ def build_families(eid, md, cands, pick):
     s = summ("halves")
     fams["halves"] = dict(selected=(pick and pick["family"] == "halves"),
         reason=(f"Half lambdas 1H {md['l1']:.2f} / 2H {md['l2']:.2f} (halves n={md['halves_n']}" + (", quarantined — n<3 both sides, rates are the 45/55 season split, no halves signal" if md.get("halves_quarantined") else "") + "). " + (s or "Not offered.") + (" SELECTED." if pick and pick["family"] == "halves" else " Not selected.")))
+    # Phase 1: this driver files 2H totals under halves (2H Over 0.5/1.5
+    # priced as halves — pre-existing driver filing, not changed here).
+    # The family is recorded evaluated-not-selected so the register is
+    # uniform (21 keys) across all drivers.
+    fams["second_half_goals"] = dict(
+        selected=False,
+        reason=("Second-half goals are priced under halves in this driver "
+                "(2H Over lines filed as halves); no separate "
+                "second_half_goals candidate is scored."))
     s = summ("result_and_totals")
     # D5: Or-GG / Or-Clean-Sheet markets (860-865) are offered but have
     # no joint model in this driver — recorded evaluated-not-selected,
-    # never silently skipped.
-    or_unpriced = [nm for nm in ("Home Team Or GG/NG", "Draw Or GG/NG", "Away Team Or GG/NG",
+    # never silently skipped. "Draw Or GG/NG" is NOT in this list any
+    # more: Phase 1 prices it under its own family, draw_or_btts.
+    or_unpriced = [nm for nm in ("Home Team Or GG/NG", "Away Team Or GG/NG",
                                  "Home Or Any Clean Sheet", "Draw Or Any Clean Sheet",
                                  "Away Or Any Clean Sheet") if has_market(eid, nm)]
     or_note = (" Or-GG / Or-Clean-Sheet markets offered but not priced (no joint model for "

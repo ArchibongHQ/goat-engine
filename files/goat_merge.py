@@ -162,14 +162,20 @@ BEST_PICK_TOL = 0.5       # points; a selection within this of the top is top
 # missing market_family is derived from the market/outcome here
 # (the 3 Dec v2 defect: 26 selections shipped with market_family
 # null) or the verdict is a problem.
+# Phase 1 (story-first rebuild, 10 Dec 2026): 20 whitelist families —
+# the 16 above plus Anytime Goalscorer, Shots on Target, Draw-or-BTTS
+# and Asian Totals (moved out of CUT). Count settled by the market
+# catalogue audit (files/market_catalogue.json, 9+10 Dec offered names).
 WHITELIST_FAMILIES = frozenset({
     "1x2", "double_chance", "draw_no_bet", "totals", "asian_handicap",
     "result_and_totals", "halves", "both_halves", "to_qualify",
     "goal_bounds", "corners", "team_totals", "btts", "handicap_3way",
     "second_half_goals", "excluded_number_of_goals",
+    "anytime_goalscorer", "shots_on_target", "draw_or_btts",
+    "asian_totals",
 })
 CUT_FAMILIES = frozenset({
-    "asian_totals", "cards_shots_fouls_offsides",
+    "cards_shots_fouls_offsides",
 })
 
 
@@ -193,6 +199,11 @@ def _infer_family(market, outcome):
         return "double_chance"
     if "draw no bet" in m:
         return "draw_no_bet"
+    if "no bet" in m:
+        # "Home/Away No Bet": DNB-shaped (one side + Draw, the other
+        # side void) — the DNB family is priced from the Draw No Bet
+        # market, so this is a map-only fix (Phase 1 Tier B).
+        return "draw_no_bet"
     if "excluded" in m:
         # "Excluded Number of Goals" / "Excluded Goals" (A3, 17th
         # family): match, Home, Away and First Half variants share one
@@ -202,11 +213,28 @@ def _infer_family(market, outcome):
         return "goal_bounds"
     if "to qualify" in m or "to advance" in m:
         return "to_qualify"
+    # Phase 1 (10 Dec 2026): player markets route here, before any
+    # other arm can swallow them — "Player to score in both halves"
+    # used to land in both_halves, "Player 1st half shots on target"
+    # in halves. Goalscorer markets file under anytime_goalscorer;
+    # every other player prop stays in the cut family.
+    if "player" in m:
+        if "score" in m or "goals" in m:
+            return "anytime_goalscorer"
+        return "cards_shots_fouls_offsides"
+    if "goalscorer" in m or m.startswith("first to score"):
+        return "anytime_goalscorer"
     if "both halves" in m or "to score in both halves" in m:
         return "both_halves"
     if "corners" in m or m.startswith("corner"):
         return "corners"
-    if "gg/ng" in m or "both teams to score" in m:
+    if "draw or gg" in m or "draw or btts" in m or "draw or both teams to score" in m:
+        # "Draw Or GG/NG" IS Draw-or-BTTS (draw OR both teams score) —
+        # not plain BTTS: the gg/ng arm below used to swallow it, batch
+        # 6 filed it under result_and_totals, and batch 4 recorded it
+        # unpriced. One family now, everywhere (Phase 1).
+        return "draw_or_btts"
+    if "gg/ng" in m or "both teams to score" in m or "which team to score" in m:
         return "btts"
     if "3way" in m or "3 way" in m or "3-way" in m:
         return "handicap_3way"
@@ -221,9 +249,19 @@ def _infer_family(market, outcome):
         if re.search(r"\(\d+:\d+\)", o):
             return "handicap_3way"
         return "asian_handicap"
+    if "shots on target" in m and "player" not in m:
+        # Team/match Shots on Target (Phase 1 family). Player SoT was
+        # routed to the cut family by the player arm above; the guard
+        # here is belt-and-braces. Placed before the halves arm, which
+        # used to swallow the 1st-half SoT markets.
+        return "shots_on_target"
     if ("1st half" in m or "2nd half" in m or m.startswith("h1 ")
             or m.startswith("h2 ") or "win either half" in m
             or "either half" in m):
+        # Bookings/cards markets with "1st/2nd half" + "total" in the
+        # name ("1st Half - Home Total Bookings") are cut, not halves.
+        if "booking" in m or "card" in m:
+            return "cards_shots_fouls_offsides"
         if "over/under" in m or "total" in m or "home o/u" in m or "away team total" in m:
             # Half team totals are team totals, not halves; 2nd-half
             # match totals are second_half_goals (A2); 1st-half match
@@ -244,11 +282,27 @@ def _infer_family(market, outcome):
         return "asian_totals"
     if "home o/u" in m or "away o/u" in m or "team total" in m:
         return "team_totals"
-    if "over/under" in m or m == "total" or "total goals" in m:
-        return "totals"
-    if "& over" in m or "& under" in m or " and over" in m or "result &" in m:
+    if ("& over" in m or "& under" in m or " and over" in m or "result &" in m
+            or ((" or over" in m or " or under" in m)
+                and m.startswith(("home", "away", "draw")))):
+        # Result-and-totals combos BEFORE the totals arm: "1X2 &
+        # Over/Under" used to land in totals (the "over/under" arm
+        # fired first) while the batches price it as result_and_totals.
+        # The " or over"/" or under" extension covers the Or-Over/
+        # Or-Under markets the batches' OR-markets block already prices;
+        # the home/away/draw prefix keeps "GG or Over 2.5 Goals" (a
+        # BTTS-or-totals combo with no joint model) out of this family.
         return "result_and_totals"
-    if any(k in m for k in ("cards", "shots", "fouls", "offsides",
+    if "over/under" in m or m == "total" or "total goals" in m:
+        # Count-prop Over/Under markets (shots/fouls/offsides/cards/
+        # goal kicks/throw-ins/tackles/saves) are cut, not totals — the
+        # totals arm used to swallow them on "over/under" alone.
+        if any(k in m for k in ("shots", "fouls", "offsides", "cards",
+                                "bookings", "goal kicks", "throw-ins",
+                                "tackles", "saves")):
+            return "cards_shots_fouls_offsides"
+        return "totals"
+    if any(k in m for k in ("card", "cards", "shots", "fouls", "offsides",
                             "bookings", "player ")):
         return "cards_shots_fouls_offsides"
     return None

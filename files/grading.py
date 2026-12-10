@@ -105,7 +105,12 @@ def market_grade_key(pick):
     if fam in ("1x2", "double_chance", "draw_no_bet", "asian_handicap",
                "totals", "asian_totals", "team_totals", "btts",
                "second_half_goals", "goal_bounds", "handicap_3way",
-               "to_qualify"):
+               "to_qualify",
+               # Phase 1 (10 Dec 2026): the four new families. Their
+               # rules land in grade_goat_pick below, in this same
+               # change — a family must never land rule-less (D-12:
+               # scoring exits 2 on a market with no rule).
+               "shots_on_target", "draw_or_btts", "anytime_goalscorer"):
         return fam
     if fam == "halves":
         if "Win Either Half" in market:
@@ -410,6 +415,25 @@ def grade_goat_pick(pick, result_row):
             if side is None:
                 return _not_gradeable(f"unparseable BTTS outcome: {outcome!r}")
             return _grade_via_leg(side, mr, odds)
+        if fam == "draw_or_btts":
+            # Phase 1 (10 Dec 2026): "Draw Or GG/NG" Yes is the UNION
+            # the book prices — draw OR both teams score (P(Yes) =
+            # P(draw) + P(BTTS) - P(draw AND BTTS) from the one exact
+            # grid). Graded mechanically from the FT scoreline; No is
+            # the complement. No line, no push. A 0-0 Yes wins (it is
+            # a draw); a 2-0 Yes loses (neither a draw nor BTTS).
+            if outcome not in ("Yes", "No"):
+                return _not_gradeable(
+                    f"unparseable draw-or-btts outcome: {outcome!r}")
+            is_draw = mr.home_goals == mr.away_goals
+            both_scored = mr.home_goals >= 1 and mr.away_goals >= 1
+            won = (is_draw or both_scored) if outcome == "Yes" else not (is_draw or both_scored)
+            word = "win" if won else "loss"
+            frac = STAKE_FRACTION[word]
+            return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
+                    "profit_fraction": frac,
+                    "profit_units": profit_units(frac, odds) if odds is not None else None,
+                    "reason": None}
         if fam == "halves":
             if "Win Either Half" in market:
                 side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
@@ -521,6 +545,28 @@ def grade_goat_pick(pick, result_row):
                          f"count market has no recognised stat: {market!r}")
             scope = "_home" if "Home" in market else ("_away" if "Away" in market else "")
             return _grade_via_leg(f"{stat}{scope}_{side}_{_digits_line(total)}".replace(".", "_"),
+                                  mr, odds, line=total)
+        if fam == "shots_on_target":
+            # Phase 1 (10 Dec 2026): SoT Over/Under, match total or
+            # team scope, graded on the result feed's counts.sot pair
+            # via the oracle's sot count legs — the same construction
+            # as the count branch above (verified: sot_home_over_35,
+            # sot_over_85 settle). A fixture whose feed carries no SoT
+            # count stays not_gradeable, never graded on a made-up 0.
+            # Whole lines push through the oracle, like totals.
+            total = _spec_value(spec, "total")
+            if total is None:
+                m = re.search(r"Over\s+([\d.]+)|Under\s+([\d.]+)", outcome)
+                total = float(m.group(1) or m.group(2)) if m else None
+            if total is None:
+                return _not_gradeable(
+                    f"shots-on-target pick without a line: {market!r} {outcome!r}")
+            side = "over" if "Over" in outcome else ("under" if "Under" in outcome else None)
+            if side is None:
+                return _not_gradeable(
+                    f"unparseable shots-on-target outcome: {outcome!r}")
+            scope = "_home" if "Home" in market else ("_away" if "Away" in market else "")
+            return _grade_via_leg(f"sot{scope}_{side}_{_digits_line(total)}".replace(".", "_"),
                                   mr, odds, line=total)
         if fam == "goal_bounds":
             m = re.search(r"(Home|Away)?\s*(\d+)\s*-\s*(\d+)\+?", outcome)
@@ -712,6 +758,16 @@ def grade_goat_pick(pick, result_row):
                     "profit_fraction": frac,
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
+        if fam == "anytime_goalscorer":
+            # Phase 1 (10 Dec 2026): registered + mapped but never
+            # priced (no player-level pricing model) and never
+            # selected, so no such pick can reach grading today. If
+            # one ever does, it still cannot be graded: the result
+            # feed carries no player-level scorer data. Refuse with
+            # the reason, like to_qualify below — never guess, and
+            # never fail the run for a market that cannot be scored.
+            return _not_gradeable(
+                "anytime goalscorer needs player-level scorer results, which the result feed does not carry")
         if fam == "to_qualify":
             return _not_gradeable(
                 "to-qualify needs the tie outcome (aggregate / ET / penalties), not one leg's scoreline")
