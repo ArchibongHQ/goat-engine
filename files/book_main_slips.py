@@ -507,6 +507,18 @@ def _load_early_codes():
         return json.load(f)
 
 
+def _load_early_booking():
+    # F-244: the early pass's booking record (early_booking.json) holds
+    # the bound legs for the already-booked Overnight slip; early_codes
+    # holds code/odds only. Returns {"slips": {name: entry}}.
+    path = f"{RUN}/early_booking.json"
+    if not os.path.exists(path):
+        print(f"note: {path} absent — treating as no early booking")
+        return {"slips": {}}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def kickoff_dt(x):
     return datetime.fromisoformat(x["kickoff_wat"].replace("Z", "+00:00"))
 
@@ -951,6 +963,9 @@ def main():
     # found by its real category, never guessed.
     early = _load_early_codes()
     early_by_cat = {s.get("category"): s for s in early.get("slips") or []}
+    early_booking = _load_early_booking()
+    _eb_slips = early_booking.get("slips") or {}
+    early_booking_by_cat = _eb_slips if isinstance(_eb_slips, dict) else {}
     early_codes = {s.get("category"): s.get("code")
                    for s in early.get("slips") or []}
     for name in sorted(never_rebook):
@@ -997,6 +1012,14 @@ def main():
         return 0
 
     journal = load_journal()
+    # F-244: a journal-skipped slip keeps its recorded booking. The
+    # journal holds code/odds only, so the legs come from the existing
+    # booking file; writing booked_legs [] would leave the shortfall
+    # unaccounted and the totals unrecomputable.
+    _existing_booking = _load_existing_json(
+        os.path.join(OUT_DIR, f"booking_{DATE}.json"),
+        os.path.join(RUN, f"booking_{DATE}.json")) or {}
+    _existing_slips = _existing_booking.get("slips") or {}
     event_cache = {}
     log = {"date": DATE,
            "booked_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -1058,6 +1081,27 @@ def main():
     def _book_one(name, legs):
         if name in journal["slips"] and not args.force:
             j = journal["slips"][name]
+            prev = _existing_slips.get(name) or {}
+            prev_legs = prev.get("booked_legs") or []
+            prev_unmatched = prev.get("unmatched") or []
+            if prev_legs:
+                # F-244: keep the recorded booking verbatim.
+                log["slips"][name] = {"code": j["code"], "loadUrl": j["loadUrl"],
+                                      "requested": len(legs), "booked": j["booked"],
+                                      "totalOdds": j["totalOdds"],
+                                      # D-21: re-derive from the journaled
+                                      # booked odds (old journals carry no
+                                      # display_name) so the code still
+                                      # merges under its achieved name.
+                                      "display_name": _display_name_for(
+                                          name, j.get("totalOdds")),
+                                      "booked_legs": prev_legs,
+                                      "unmatched": prev_unmatched,
+                                      "error": None,
+                                      "note": "skipped: already journaled "
+                                              f"{j['code']} — kept"}
+                print(f"{name}: SKIPPED (already journaled {j['code']})")
+                return
             log["slips"][name] = {"code": j["code"], "loadUrl": j["loadUrl"],
                                   "requested": len(legs), "booked": j["booked"],
                                   "totalOdds": j["totalOdds"],
@@ -1085,11 +1129,20 @@ def main():
             else:
                 sels.append(sel)
         if not sels:
+            # F-245: a slip whose every leg vanished at booking is a
+            # faithful drop, not a booking failure: the legs are recorded
+            # in unmatched with their allowed reasons, no code is created
+            # (a code with zero legs is never created), and no "error"
+            # is set — the checklist's book-verify exempts exactly this
+            # shape.
             log["slips"][name] = {"code": None, "requested": len(legs),
                                   "booked": 0, "totalOdds": None,
                                   "display_name": _display_name_for(name, None),
+                                  "booked_legs": [],
                                   "unmatched": unmatched,
-                                  "error": "no picks could be mapped"}
+                                  "error": None,
+                                  "note": "no picks could be mapped — "
+                                          "slip dropped, no code"}
             print(f"{name}: NO CODE (0/{len(legs)} bound)")
             return
         if _shadow_ok:
@@ -1194,16 +1247,45 @@ def main():
                     f"{display.get(name) or name!r} (tried display name, "
                     "internal name, 'all_early') — refusing to guess "
                     "a code")
-            log["slips"][name] = {"code": e["code"],
-                                  "loadUrl": e.get("loadUrl") or
-                                  f"https://www.sportybet.com/ng/?shareCode={e['code']}",
-                                  "requested": e.get("legs") or len(cats[name]),
-                                  "booked": e.get("legs") or len(cats[name]),
-                                  "totalOdds": e.get("combined_odds"),
-                                  "display_name": _display_name_for(
-                                      name, e.get("combined_odds")),
-                                  "booked_legs": [], "unmatched": [],
-                                  "error": "already booked by early pass — not re-booked"}
+            # F-244: copy the early pass's booked legs (bound market /
+            # specifier / outcome / odds) into the entry — an
+            # already-booked slip with booked_legs [] leaves the shortfall
+            # unaccounted (slip-merge FAIL) and the totals unrecomputable
+            # (book-verify FAIL). No "error": the booking is faithful, it
+            # was simply made earlier. When no early booking record
+            # exists, keep the error shape so the checklist fails
+            # honestly. (On a re-run the merge keeps the existing
+            # early-pass record verbatim anyway; this is the fresh-run
+            # shape.)
+            eb = (early_booking_by_cat.get(display.get(name))
+                  or early_booking_by_cat.get(name)
+                  or early_booking_by_cat.get("all_early"))
+            eb_legs = (eb or {}).get("booked_legs") or []
+            eb_unmatched = (eb or {}).get("unmatched") or []
+            if eb_legs:
+                log["slips"][name] = {"code": e["code"],
+                                      "loadUrl": e.get("loadUrl") or
+                                      f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                                      "requested": len(cats[name]),
+                                      "booked": len(eb_legs),
+                                      "totalOdds": e.get("combined_odds"),
+                                      "display_name": _display_name_for(
+                                          name, e.get("combined_odds")),
+                                      "booked_legs": eb_legs,
+                                      "unmatched": eb_unmatched,
+                                      "error": None,
+                                      "note": "already booked by early pass — not re-booked"}
+            else:
+                log["slips"][name] = {"code": e["code"],
+                                      "loadUrl": e.get("loadUrl") or
+                                      f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                                      "requested": e.get("legs") or len(cats[name]),
+                                      "booked": e.get("legs") or len(cats[name]),
+                                      "totalOdds": e.get("combined_odds"),
+                                      "display_name": _display_name_for(
+                                          name, e.get("combined_odds")),
+                                      "booked_legs": [], "unmatched": [],
+                                      "error": "already booked by early pass — not re-booked"}
             print(f"{name}: {e['code']} (early pass, not re-booked)")
             continue
         book_slip(name, cats[name])

@@ -64,7 +64,11 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     legs differ from the booked legs; when the shortfall is unaccounted for;
     when a booked slip has no codes.json entry; and when a code in
     codes.json has no matching booking slip or is a superseded code (C1,
-    C3, C10, C12). It compares each booked leg's (marketId, specifier,
+    C3, C10, C12). A faithful drop (F-245: booked 0, the whole shortfall
+    accounted in unmatched under allowed reasons, no code, no totalOdds)
+    is exempt from the no-code / no-codes.json-entry problems — a code
+    with zero legs is never created, so the missing code is the correct
+    record. It compares each booked leg's (marketId, specifier,
     outcome) triple against the slip leg, allowing only the documented
     outcome-prefix fallback (C9). The drop-reason allowlist matches the
     binder's real vocabulary (C11).
@@ -1208,9 +1212,28 @@ def main():
         if bad_sup:
             problems.append(f"superseded code(s) delivered: {sorted(bad_sup)}")
         for name, b in (booking.get("slips", {}) or {}).items():
-            if b.get("error"):
+            # F-245: a faithful drop — booked 0 with the whole shortfall
+            # accounted in unmatched under allowed reasons and no code —
+            # carries no code by rule (a code with zero legs is never
+            # created), so the missing code / codes.json entry is the
+            # correct record, not a verification failure.
+            _f_req = b.get("requested") or 0
+            _f_bkd = b.get("booked") or 0
+            _f_unm = b.get("unmatched") or []
+            faithful_drop = (_f_bkd == 0
+                             and _f_req - _f_bkd == len(_f_unm)
+                             and all(drop_reason_allowed((u or {}).get("reason"))
+                                     for u in _f_unm)
+                             and not b.get("code")
+                             and b.get("totalOdds") is None)
+            # F-261 (10 Dec 2026): an error on a faithful drop is the
+            # REASON for the drop, recorded loudly — nothing is claimed
+            # booked, so there is nothing unverified to catch. A slip
+            # with a code, booked legs, or an unaccounted shortfall
+            # still fails on its error (faithful_drop is False there).
+            if b.get("error") and not faithful_drop:
                 problems.append(f"{name}: booking error recorded: {b.get('error')}")
-            if not b.get("code"):
+            if not b.get("code") and not faithful_drop:
                 problems.append(f"{name}: no booking code (code is None)")
             if b.get("totalOdds") is None and b.get("booked"):
                 problems.append(f"{name}: totalOdds is None for a booked slip")
@@ -1233,7 +1256,7 @@ def main():
             c = code_by_cat.get(slip_canonical(name))
             if c and c.get("code") != b.get("code"):
                 problems.append(f"{name}: codes.json {c.get('code')} != booking {b.get('code')}")
-            if slip_canonical(name) not in code_by_cat:
+            if slip_canonical(name) not in code_by_cat and not faithful_drop:
                 problems.append(f"{name}: booked slip has no codes.json entry")
             evs = {l.get("eventId") for l in b.get("booked_legs", [])}
             if len(evs) != len(b.get("booked_legs", [])):

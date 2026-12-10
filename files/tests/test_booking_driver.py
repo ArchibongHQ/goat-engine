@@ -394,10 +394,14 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
                              "Home")
             dup = log["slips"]["defensible_10"]
-            self.assertIsNone(dup.get("booked_legs"))
+            # F-245: a slip whose legs all vanished is a faithful drop —
+            # booked_legs [], no error, note records why.
+            self.assertEqual(dup.get("booked_legs"), [])
             self.assertEqual(dup["requested"], 0)
             self.assertEqual(dup["booked"], 0)
-            self.assertEqual(dup["error"], "no picks could be mapped")
+            self.assertIsNone(dup.get("error"))
+            self.assertEqual(dup.get("note"),
+                             "no picks could be mapped — slip dropped, no code")
             built = booker.slip_builder.build_slips(
                 self._verdicts(), {"verdicts": self._verdicts()}, cfg,
                 regen_time=REGEN_TIME, events=self._events())

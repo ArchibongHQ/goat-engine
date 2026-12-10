@@ -899,7 +899,14 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
             - (CORNER_DISCOUNT if corner else 0.0)
             - (THIN_DISCOUNT if thin else 0.0)
             - float(extra_discount_pts))
-    return conf
+    # F-247 (9 Dec 2026): clip to [0, 100] — a confidence IS a
+    # probability. The F7 fitted bands carry NEGATIVE discounts at
+    # 70%+ (-3.8), so raw - gap can exceed 100 (Esperance 2H DC:
+    # raw 97.4 - (-3.8) = 101.2 on the 9 Dec board). The correction
+    # saturates at 100; it never invents certainty beyond it. Same
+    # bound the Tier 1 c_hat already applies (tier1_ratings.py:444,
+    # clipped to [1, 99]); this is the batch-driver seam.
+    return min(100.0, max(0.0, conf))
 
 
 # ── combined score (rule 22, v4 Edge) ────────────────────────────────

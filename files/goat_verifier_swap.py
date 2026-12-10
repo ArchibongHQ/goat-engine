@@ -336,19 +336,26 @@ def evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
                 # P(not lose) = p_win + p_draw, which the old line
                 # used and which overstated every DNB candidate's
                 # confidence by the draw probability.
-                cand_conf = prob * 100 - gap
+                # F-247 (9 Dec 2026): clip to [0, 100] — a confidence
+                # IS a probability; the F7 fitted bands carry negative
+                # discounts at 70%+ (-3.8), so prob*100 - gap can exceed
+                # 100. The correction saturates at 100. Same clip as
+                # goat_scoring.confidence_from_raw.
+                cand_conf = min(100.0, max(0.0, prob * 100 - gap))
                 cand_edge = gs.ev_edge(p_win, odds,
                                        gs.fair_dnb_odds(p_win, p_draw))
                 cand_cal = gs.calibrated_ev_edge(p_win, odds, gap,
                                                  p_draw=p_draw, kind="dnb")
             elif family == "double_chance":
                 # rederive_probability returns P(DC outcome) itself.
-                cand_conf = prob * 100 - gap
+                # F-247: clip to [0, 100] (see DNB branch above).
+                cand_conf = min(100.0, max(0.0, prob * 100 - gap))
                 cand_edge = gs.ev_edge(prob, odds, gs.fair_dc_odds(prob))
                 cand_cal = gs.calibrated_ev_edge(prob, odds, gap, kind="dc")
             else:
-                cand_conf = (prob * 100 - gap
-                             - (gs.CORNER_DISCOUNT if family == "corners" else 0.0))
+                # F-247: clip to [0, 100] (see DNB branch above).
+                cand_conf = min(100.0, max(0.0, (prob * 100 - gap
+                             - (gs.CORNER_DISCOUNT if family == "corners" else 0.0))))
                 cand_edge = gs.raw_edge(prob * 100, imp_pct)
                 cand_cal = gs.calibrated_edge(cand_conf, imp_pct)
             rec_prob = rederived.get("recorded_prob")
