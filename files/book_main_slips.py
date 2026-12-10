@@ -121,7 +121,7 @@ MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
 # F7 re-pin (9 Dec 2026): the 2 Dec regen board's report rebuild now
 # yields 9 slips ('3 odds' at 5 legs, thousand_odds 23) with the
 # fitted map live AND Tier 1 available in the staged layout.
-# CORRECTION (F-250): the earlier e5bed4e7 pin (8 slips, no '3 odds')
+# CORRECTION (F-269): the earlier e5bed4e7 pin (8 slips, no '3 odds')
 # was measured with Tier 1 silently unavailable in the staged layout
 # — tier1_ratings could not import goat_scoring, so the report
 # rebuild built three_odds empty while the booker rebuilt it with

@@ -81,7 +81,7 @@ class TestRegenEndToEnd(unittest.TestCase):
         # silently unavailable: the report rebuild then builds
         # three_odds empty while the booker (which puts the files dir
         # on sys.path) rebuilds it with 5 legs and refuses to book
-        # (F-250, 9 Dec 2026 — the staged layout must be
+        # (F-269, 9 Dec 2026 — the staged layout must be
         # self-contained, never depend on the launching shell's
         # PYTHONPATH).
         for name in ("build_report.py", "slips_config.json",
@@ -177,10 +177,10 @@ class TestRegenEndToEnd(unittest.TestCase):
         # target-audit gate (76512772 and 77398818 audit
         # WEAKLY_SUPPORTED; the audit's confidence-formula check still
         # uses its own interim BAND_DISCOUNTS table,
-        # goal_verifier_evidence.py:192, owed as F-249 — the outcome
+        # goal_verifier_evidence.py:192, owed as F-270 — the outcome
         # is fail-closed). The M1 leg (sr:match:72221448) stays
         # KEEP_LABELLED.
-        # F-249 re-pin (9 Dec 2026, audit table fixed — _band_discount
+        # F-270 re-pin (9 Dec 2026, audit table fixed — _band_discount
         # now delegates to goat_scoring.band_gap, live run
         # ne15-e2e-nsp7o68y): swaps 0 -> 4, KEEP_LABELLED 53 -> 49.
         # The 4 swaps are 76512772, 73842754, 74289560 and 77398818
@@ -235,7 +235,7 @@ class TestRegenEndToEnd(unittest.TestCase):
         # F7 re-pin (9 Dec 2026, fitted map live — measured by running
         # the regen on this board, runs agreeing on md5 1b0ff26e): the
         # report rebuild produces 9 slips, '3 odds' at 5 legs.
-        # CORRECTION (F-250): the earlier reading — 8 slips, no '3
+        # CORRECTION (F-269): the earlier reading — 8 slips, no '3
         # odds', "the fitted labels starve the Tier-1 pool" — was
         # wrong. It was measured with Tier 1 silently unavailable in
         # the staged layout (tier1_ratings could not import
@@ -248,7 +248,7 @@ class TestRegenEndToEnd(unittest.TestCase):
         # fitted board (was 10 on the interim board — the fitted
         # verifier labels 53 legs, so fewer match-result legs stay
         # slip-eligible).
-        # F-249 re-pin (9 Dec 2026, audit table fixed — live run
+        # F-270 re-pin (9 Dec 2026, audit table fixed — live run
         # ne15-e2e-nsp7o68y): 5 slips. 'Lottery ticket', '20,000
         # odds', 'Defensible 10' and 'Corners 10' drop out (0 legs):
         # on this interim-era board no leg audits SUPPORTED under

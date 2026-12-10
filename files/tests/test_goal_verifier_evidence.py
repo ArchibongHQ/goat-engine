@@ -179,7 +179,7 @@ class EvidenceBoardCase(unittest.TestCase):
         # (Bucaramanga corners) left this set — the venue shift moves
         # its recompute 70.6 -> 77.1 (delta 6.5), so it grades
         # WEAKLY_SUPPORTED now. The other eight still pass.
-        # F-249 re-pin (9 Dec 2026): the audit now prices confidence
+        # F-270 re-pin (9 Dec 2026): the audit now prices confidence
         # with the fitted map (goal_verifier_evidence._band_discount
         # delegates to goat_scoring.band_gap), but this 2 Dec board's
         # recorded confidences were built under the old interim map —
@@ -200,7 +200,7 @@ class EvidenceBoardCase(unittest.TestCase):
     # ------------------------------------------------------------ arithmetic
 
     def test_confidence_formula_bucaramanga(self):
-        # F-249 re-pin (9 Dec 2026): the formula now uses the fitted
+        # F-270 re-pin (9 Dec 2026): the formula now uses the fitted
         # map, so the recompute is 69.6, not the recorded 58 — the
         # recorded confidence on this 2 Dec fixture is interim-era.
         verdict, _ = self._by_event("sr:match:76990444")
@@ -217,7 +217,7 @@ class EvidenceBoardCase(unittest.TestCase):
     def test_dnb_ev_real_potosi(self):
         verdict, enrichment = self._by_event("sr:match:75449126")
         result = audit_pick(verdict, enrichment)
-        # F-249 re-pin (9 Dec 2026): WEAKLY_SUPPORTED, not SUPPORTED —
+        # F-270 re-pin (9 Dec 2026): WEAKLY_SUPPORTED, not SUPPORTED —
         # the recorded confidence is interim-era, so the fitted audit
         # flags CONF_FORMULA_MISMATCH + SCORE_CONF_MISMATCH.
         self.assertEqual(result["verdict"], "WEAKLY_SUPPORTED")
@@ -230,7 +230,7 @@ class EvidenceBoardCase(unittest.TestCase):
 
     def test_dc_x2_picks_recompute(self):
         # SP Cailungo (idx 174) and SS Pennarossa (idx 177): raw == leg prob.
-        # F-249 re-pin (9 Dec 2026): the recompute still matches raw,
+        # F-270 re-pin (9 Dec 2026): the recompute still matches raw,
         # but the verdict is WEAKLY_SUPPORTED — the recorded confidence
         # is interim-era, so the fitted audit flags CONF_FORMULA_MISMATCH.
         for idx, expected_raw in ((174, 80.7), (177, 88.5)):
