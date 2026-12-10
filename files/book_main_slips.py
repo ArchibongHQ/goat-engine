@@ -434,7 +434,7 @@ def _leg_key(x):
 
 def categories(vs, full, cfg, regen_time=None, events=None,
                enrichment=None, stakes_parsed_path=None, stakes_as_of=None,
-               team_mapping=None):
+               team_mapping=None, story_verdicts=None):
     """Build every configured slip from verdicts + merge board lists.
 
     Delegates entirely to slip_builder (slips_config.json is the only
@@ -455,13 +455,22 @@ def categories(vs, full, cfg, regen_time=None, events=None,
     / ``stakes_parsed_path`` + ``stakes_as_of`` (+ ``team_mapping``)
     are the Tier 1 calibrated-pool inputs (4 Dec 2026, C2/C5): without
     them Tier 1 rates at league means with stakes fail-open — the
-    degraded behaviour, recorded in the slip notes.
+    degraded behaviour, recorded in the slip notes. ``story_verdicts``
+    (D-23) is the story selector's verdicts for the day — a loaded
+    story_verdicts.json doc, a {eventId: story-verdict} dict, or None
+    — passed through to slip_builder so the 100-odds and 1000-odds
+    slips rank by story conviction, exactly as the report build does.
+    The booker's rebuild must reproduce slips.json leg-for-leg, so
+    this input is loaded from the same run folder and the same file
+    the report read; with None both sides fall back to combined-score
+    order together.
     """
     built = slip_builder.build_slips(vs, full, cfg, regen_time=regen_time,
                                      events=events, enrichment=enrichment,
                                      stakes_parsed_path=stakes_parsed_path,
                                      stakes_as_of=stakes_as_of,
-                                     team_mapping=team_mapping)
+                                     team_mapping=team_mapping,
+                                     story_verdicts=story_verdicts)
     cats = {name: info["legs"] for name, info in built.items()}
     singles = slip_builder.singles_categories(cfg)
     top10 = []
@@ -778,6 +787,19 @@ def main():
                 events = json.load(f)
         except (json.JSONDecodeError, OSError, ValueError):
             events = None
+    # D-23: the 100-odds and 1000-odds slips rank by story conviction,
+    # so the booker's rebuild needs the same story verdicts the report
+    # build read (story_verdicts.json in this run folder). Missing or
+    # corrupt means None: both sides fall back to combined-score order
+    # together, and the rebuild still reproduces slips.json.
+    story_verdicts = None
+    _story_path = os.path.join(RUN, "story_verdicts.json")
+    if os.path.exists(_story_path):
+        try:
+            with open(_story_path, encoding="utf-8") as f:
+                story_verdicts = json.load(f)
+        except (json.JSONDecodeError, OSError, ValueError):
+            story_verdicts = None
     # Tier 1 calibrated-pool inputs (4 Dec 2026, C2/C5): enrichment for
     # the Dixon-Coles attack/defence ratings, football-data parsed rows
     # (+ run date as-of, + team mapping) for the stakes labels. Every
@@ -813,7 +835,8 @@ def main():
                                        enrichment=enrichment,
                                        stakes_parsed_path=stakes_parsed_path,
                                        stakes_as_of=stakes_as_of,
-                                       team_mapping=team_mapping)
+                                       team_mapping=team_mapping,
+                                       story_verdicts=story_verdicts)
     print("bookable legs:", len(bookable))
     for name, legs in cats.items():
         print(f"  {name}: {len(legs)} legs")
