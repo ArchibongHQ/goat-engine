@@ -317,6 +317,12 @@ def is_under_direction(family, market, outcome):
         return True
     if "Both Halves Over" in m and o == "No":
         return True
+    # F-250 (10 Dec 2026): an "Or Under" combo ("Home Team Or Under
+    # X.5" / Yes) wins on the Under leg alone, so it is Under-direction
+    # even though the outcome is just "Yes" and no family/outcome arm
+    # below sees it. Any market whose name contains "Or Under" counts.
+    if "Or Under" in m:
+        return True
     if any(marker in m for marker in ("GG/NG", "BTTS", "Both Teams")):
         oc = o.replace(" ", "").lower()
         if oc == "no" or oc.endswith("&no"):

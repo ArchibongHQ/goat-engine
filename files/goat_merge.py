@@ -1381,6 +1381,13 @@ def _is_under_candidate(cand):
     out = cand.get("outcome") or ""
     if fam in ("corners", "cards_shots_fouls_offsides"):
         return False
+    # F-250 (10 Dec 2026): an "Or Under" combo ("Home Team Or Under
+    # X.5" / Yes) wins on the Under leg alone, so it is Under-direction
+    # even though the outcome is just "Yes" and the result_and_totals
+    # arm below (which looks at the outcome only) misses it. Any market
+    # whose name contains "Or Under" counts, whatever the family.
+    if "Or Under" in (cand.get("market_name") or cand.get("market") or ""):
+        return True
     if fam in ("totals", "asian_totals", "team_totals", "halves"):
         return out.startswith("Under")
     if fam == "btts":
@@ -1570,6 +1577,15 @@ def normalise_candidates(entry):
             d.setdefault("raw_edge", _ref_raw_edge(ref))
             d.setdefault("edge_basis",
                          "EV" if ref.get("ev") else "implied")
+            # F-250 (10 Dec 2026): never trust a driver flag for the
+            # rule-17 ban — recompute eligibility uniformly (the same
+            # _dp_eligible the raw shapes go through). Verified 0
+            # diffs on the 9 Dec batch-4 file: the recompute agrees
+            # with the driver flag on all 997 candidates except
+            # Under-direction ones, which the driver had marked
+            # eligible (its "never creates Under-direction candidates"
+            # claim was false for "Or Under" combos).
+            d["eligible"] = _dp_eligible(d.get("raw_prob"), ref)
             dp.append(d)
         else:
             d = _raw_to_dp(c)

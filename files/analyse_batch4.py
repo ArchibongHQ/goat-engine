@@ -1217,8 +1217,9 @@ def build_families(eid, md, cands, pick):
     # each candidate (calibrated edge, v4). FIX 5 Dec 2026 (§2(b)+(e),
     # D-c/C1 + A1): the family's representative line is now its
     # MAX-EDGE pick-eligible line (raw_prob >= 50%, not an OR-market
-    # "No" complement — this driver never creates Under-direction
-    # candidates), and combined_score is THAT line's combined score.
+    # "No" complement and not an "Or Under" combo — F-250, 10 Dec 2026:
+    # the combo wins on the Under leg alone, so it is Under-direction),
+    # and combined_score is THAT line's combined score.
     # in_set is a label now, not eligibility: an out-of-set line can
     # be the family representative if it wins on signed Edge. The
     # selected family records the pick's own score (== the verdict's
@@ -1231,7 +1232,8 @@ def build_families(eid, md, cands, pick):
         return [c for c in by_fam.get(fam, [])
                 if c["not_lose"] >= 0.50
                 and not (" Or " in (c.get("market_name") or "")
-                         and c.get("outcome") == "No")]
+                         and c.get("outcome") == "No")
+                and " Or Under " not in (c.get("market_name") or "")]
     for fam, d in fams.items():
         if pick is not None and pick["family"] == fam:
             d["combined_score"] = round(pick["score"]["total"], 2)
@@ -1323,12 +1325,17 @@ for eid in IDS:
         # now a LABEL for ranking, not an eligibility test — a line
         # outside the low-variance set can still be picked if it wins
         # on signed Edge; it is recorded out-of-set on the verdict.
-        # OR-market "No" complements are never picks (this driver
-        # never creates Under-direction candidates, so no Under filter
-        # is needed here). NE31's 65% bar stays removed.
+        # OR-market "No" complements are never picks. F-250 (10 Dec
+        # 2026): "Or Under" combos are Under-direction — the combo wins
+        # on the Under leg alone — so they are never picks either. (The
+        # old comment claimed this driver never creates Under-direction
+        # candidates; true for pure Under lines, false for "Home/Away
+        # Team Or Under X.5" / Yes, which the 9 Dec board picked five
+        # times.) NE31's 65% bar stays removed.
         elig = (c["not_lose"] >= 0.50
                 and not (" Or " in (c.get("market_name") or "")
-                         and c.get("outcome") == "No"))
+                         and c.get("outcome") == "No")
+                and " Or Under " not in (c.get("market_name") or ""))
         c["eligible"] = elig
         scored.append(c)
     # NE31: the NE28 F5 halves-shippable exclusion is gone with the
@@ -1398,9 +1405,12 @@ for eid in IDS:
                 pick = ah[0]
                 pivoted = True
             else:
-                # next-best supported market (Under candidates are never
-                # built here, so the in-set pool is Under-free by
-                # construction). NE31: no 65% bar on the fallback pool.
+                # next-best supported market. F-250 (10 Dec 2026): the
+                # fallback pool must exclude "Or Under" combos
+                # explicitly — they ARE built here (the old comment
+                # claimed the pool was Under-free by construction, which
+                # was false for "Home/Away Team Or Under X.5" / Yes).
+                # NE31: no 65% bar on the fallback pool.
                 # D4 fix (3 Dec 2026): the fallback sorts by COMBINED
                 # SCORE, not raw probability — the old not_lose sort
                 # landed every pivot on the highest-probability short
@@ -1412,7 +1422,8 @@ for eid in IDS:
                 # decide_pick uses), not the low-variance set.
                 alt = [c for c in scored
                        if c["not_lose"] >= 0.50
-                       and c["family"] != "asian_handicap"]
+                       and c["family"] != "asian_handicap"
+                       and " Or Under " not in (c.get("market_name") or "")]
                 # FIX (review G1a, 5 Dec 2026): the fallback landing
                 # must clear the D-a slip value floor on its
                 # CALIBRATED edge (gs.PIVOT_FALLBACK_VALUE_FLOOR =

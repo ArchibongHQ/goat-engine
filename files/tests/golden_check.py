@@ -390,7 +390,12 @@ def eligible_best(name, cands, fam):
         elig = [c for c in cands
                 if c["family"] == fam and c["not_lose"] >= 0.50
                 and not (" Or " in (c.get("market_name") or "")
-                         and c.get("outcome") == "No")]
+                         and c.get("outcome") == "No")
+                # F-250 (10 Dec 2026): "Or Under" combos are
+                # Under-direction (the combo wins on the Under leg
+                # alone), so they are not pick-eligible — mirrors the
+                # driver's _pick_pool.
+                and " Or Under " not in (c.get("market_name") or "")]
         if not elig:
             return 0.0
         rep = max(elig, key=lambda c: (c["value_edge"], c["total"]))
