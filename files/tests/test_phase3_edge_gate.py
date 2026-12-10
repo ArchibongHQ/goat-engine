@@ -86,5 +86,105 @@ class NoBetCodeTests(unittest.TestCase):
             self.assertIn(code, NO_BET_CODES)
 
 
+class StoryMarketsTests(unittest.TestCase):
+    def _leg(self, story, market, line=None, combined=50.0,
+             eligible=True, outcome=None, team=None, **extra):
+        leg = {"story": story, "market": market, "line": line,
+               "score": {"combined": combined},
+               "eligible": eligible, "final_p": 0.6, "odds": 1.80}
+        if outcome is not None:
+            leg["outcome"] = outcome
+        if team is not None:
+            leg["team"] = team
+        leg.update(extra)
+        return leg
+
+    def _verdict(self, order, legs, selection):
+        return {"arbitration_order": order, "legs": legs,
+                "selection": selection, "eventId": "sr:match:1",
+                "story_scores": {}, "central": {}}
+
+    def test_order_is_arbitration_order_best_leg_per_story_first(self):
+        import story_selector as ss
+        legs = [
+            self._leg("BTTS", "BTTS", combined=80.0),
+            self._leg("GOALS", "Over/Under", line=2.5, combined=70.0),
+            self._leg("GOALS", "Over/Under", line=3.5, combined=60.0),
+        ]
+        got = ss._story_markets_for_verdict(
+            self._verdict(["GOALS", "BTTS"], legs, legs[1]))
+        # Story order wins over combined score: GOALS (70, then 60)
+        # comes before BTTS (80).
+        self.assertEqual(
+            [(e["story"], e["market"], e["outcome"]) for e in got],
+            [("GOALS", "Over/Under", "Over 2.5"),
+             ("GOALS", "Over/Under", "Over 3.5"),
+             ("BTTS", "GG/NG", "Yes")])
+
+    def test_ineligible_and_unmappable_legs_are_skipped(self):
+        import story_selector as ss
+        legs = [
+            self._leg("GOALS", "Over/Under", line=2.5, combined=70.0),
+            self._leg("GOALS", "Over/Under", line=1.5, combined=65.0,
+                      eligible=False),
+            # 1X2 with no team -> no derivable outcome -> skipped.
+            self._leg("RESULT_TOTALS", "1X2", combined=60.0),
+            self._leg("RESULT_TOTALS", "1X2", combined=55.0,
+                      team="home"),
+        ]
+        got = ss._story_markets_for_verdict(
+            self._verdict(["GOALS", "RESULT_TOTALS"], legs, legs[0]))
+        self.assertEqual(
+            [(e["story"], e["market"], e["outcome"]) for e in got],
+            [("GOALS", "Over/Under", "Over 2.5"),
+             ("RESULT_TOTALS", "1X2", "Home")])
+
+    def test_v_l1_excluded_leg_is_not_a_fallthrough_target(self):
+        import story_selector as ss
+        legs = [
+            self._leg("GOALS", "Over/Under", line=2.5, combined=70.0),
+            # Line one rung below the distance line with no
+            # step-down reason: Step 8 excludes it, so the
+            # fall-through must not resurrect it.
+            self._leg("GOALS", "Over/Under", line=1.5, combined=68.0,
+                      line_distance=2.5, line_selected=1.5),
+        ]
+        got = ss._story_markets_for_verdict(
+            self._verdict(["GOALS"], legs, legs[0]))
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["outcome"], "Over 2.5")
+
+    def test_empty_verdict_gives_empty_list(self):
+        import story_selector as ss
+        self.assertEqual(ss._story_markets_for_verdict({}), [])
+        self.assertEqual(
+            ss._story_markets_for_verdict(
+                {"arbitration_order": [], "legs": []}), [])
+
+    def test_emit_carries_story_markets(self):
+        import story_selector as ss
+        legs = [
+            self._leg("GOALS", "Over/Under", line=2.5, combined=70.0),
+            self._leg("BTTS", "BTTS", combined=65.0),
+        ]
+        handoff = ss.emit_story_verdict(
+            self._verdict(["GOALS", "BTTS"], legs, legs[0]))
+        self.assertEqual(handoff["market"], "Over/Under")
+        self.assertEqual(handoff["outcome"], "Over 2.5")
+        self.assertEqual(
+            [(e["story"], e["market"], e["outcome"])
+             for e in handoff["story_markets"]],
+            [("GOALS", "Over/Under", "Over 2.5"),
+             ("BTTS", "GG/NG", "Yes")])
+
+    def test_emit_no_bet_carries_empty_story_markets(self):
+        import story_selector as ss
+        handoff = ss.emit_story_verdict(
+            {"no_bet": True, "no_bet_reason_code": "data_void",
+             "eventId": "sr:match:1"})
+        self.assertEqual(handoff["story_markets"], [])
+        self.assertIsNone(handoff["market"])
+
+
 if __name__ == "__main__":
     unittest.main()
