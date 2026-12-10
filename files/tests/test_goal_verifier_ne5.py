@@ -336,7 +336,7 @@ class TestEvidenceAudit(unittest.TestCase):
         self.assertEqual(audit["verdict"], "WEAKLY_SUPPORTED")
         self.assertAlmostEqual(audit["recomputed_prob"], 77.1, delta=0.1)
         self.assertAlmostEqual(audit["delta_pts"], 6.5, delta=0.1)
-        # F-249 re-pin (9 Dec 2026): the fitted audit now also flags
+        # F-270 re-pin (9 Dec 2026): the fitted audit now also flags
         # CONF_FORMULA_MISMATCH + SCORE_CONF_MISMATCH — the recorded
         # confidence on this 2 Dec pick is interim-era.
         self.assertEqual(audit["flags"], ["CONF_FORMULA_MISMATCH",
@@ -476,7 +476,7 @@ class TestTargetReaudit(unittest.TestCase):
         audit = gv.audit_swap_target(verdict, target, totals_record(1.0))
         self.assertAlmostEqual(audit["recomputed_prob"], 73.3, delta=0.1)
         self.assertAlmostEqual(audit["delta_pts"], 1.7, delta=0.1)
-        # F-249 re-pin (9 Dec 2026): the target now audits SUPPORTED —
+        # F-270 re-pin (9 Dec 2026): the target now audits SUPPORTED —
         # the fitted confidence-formula check agrees with the
         # synthetic verdict's fitted confidence, so the only flag left
         # is IMPLIED_NOT_MARGIN_REMOVED. The point stands: the target
@@ -1585,11 +1585,11 @@ class TestFullBoardDec2(unittest.TestCase):
         # 76942650 was already blocked and stays KEEP_LABELLED). The
         # 76512772 block is the audit's own interim BAND_DISCOUNTS
         # table (goal_verifier_evidence.py:192) disagreeing with the
-        # fitted confidence — owed as F-249, outcome fail-closed.
+        # fitted confidence — owed as F-270, outcome fail-closed.
         # Agree 3 / mismatch 174 / unverifiable 1 / skipped 6 and the
         # audit tally 96 SUPPORTED / 67 WEAKLY / 15 NOT_SUPPORTED are
         # unchanged from the interim run.
-        # F-249 re-pin (9 Dec 2026, audit table fixed — _band_discount
+        # F-270 re-pin (9 Dec 2026, audit table fixed — _band_discount
         # now delegates to goat_scoring.band_gap, probe
         # /tmp/f249-probe-fullboard-wofdr9xt): swaps 0 -> 4, labels
         # 53 -> 49, keep 131 unchanged. The 4 swaps are 76512772,
@@ -1598,7 +1598,7 @@ class TestFullBoardDec2(unittest.TestCase):
         # which ships as a swap on the live tree, does not swap on
         # this tree — trigger NONE, no target is proposed for it —
         # a pre-existing tree difference in the swap proposal, not
-        # an F-249 effect.) The audit tally is now 0 SUPPORTED /
+        # an F-270 effect.) The audit tally is now 0 SUPPORTED /
         # 163 WEAKLY / 15 NOT_SUPPORTED over the 178 audited legs:
         # every leg on this 2 Dec board carries an interim-era
         # recorded confidence, so the fitted audit flags
@@ -1656,11 +1656,11 @@ class TestFullBoardDec2(unittest.TestCase):
         # CONF_FORMULA_MISMATCH flag forces WEAKLY. The M1 gate
         # requires SUPPORTED, so the swap is reverted and the leg
         # ships KEEP_LABELLED with trigger GOAL_STORY. The stale
-        # audit table is owed to the fix team as F-249 (see
+        # audit table is owed to the fix team as F-270 (see
         # RESULT-2.md) — the outcome here is fail-closed (no swap
         # ships on a disagreeing audit), so the test pins the
         # measured behaviour rather than the table being fixed here.
-        # F-249 re-pin (9 Dec 2026, audit table fixed — probe
+        # F-270 re-pin (9 Dec 2026, audit table fixed — probe
         # /tmp/f249-probe-fullboard-wofdr9xt): the F7 paragraph above
         # is superseded. The 1X2 Home @1.15 target now audits
         # SUPPORTED (recomputed 86.0, delta 1.9, flag
@@ -1726,7 +1726,7 @@ class TestFullBoardDec2(unittest.TestCase):
         # (sr:match:76990444, sr:match:77233898, sr:match:77253748),
         # verified against the pre-skip run. NOT_SUPPORTED stays 15.
         # The tally now covers 178 audited legs + 6 skipped.
-        # F-249 re-pin (9 Dec 2026, audit table fixed — probe
+        # F-270 re-pin (9 Dec 2026, audit table fixed — probe
         # /tmp/f249-probe-fullboard-wofdr9xt): audit tallies are now
         # 0 SUPPORTED / 163 WEAKLY / 15 NOT_SUPPORTED. All 96
         # SUPPORTED legs move to WEAKLY: their recorded confidences
