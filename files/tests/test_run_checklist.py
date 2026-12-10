@@ -353,6 +353,53 @@ class TestBookVerify(ChecklistCase):
         for iid in ("slip-merge", "book-live", "book-buffer", "book-verify"):
             self.assertEqual(items[iid]["status"], "FAIL", iid)
 
+    def _faithful_drop_booking(self, error=None, reason="BOOK_AS_NOT_OFFERED"):
+        # The F-245 shape: the slip's only leg vanished at booking —
+        # booked 0, the shortfall fully in unmatched under an allowed
+        # reason, no code, no totalOdds. No codes.json entry either:
+        # a code with zero legs is never created.
+        b = self.booking_for([], requested=1,
+                             unmatched=[{"eventId": "sr:match:100",
+                                         "reason": reason}])
+        b["slips"]["top_10"]["code"] = None
+        b["slips"]["top_10"]["totalOdds"] = None
+        b["slips"]["top_10"]["error"] = error
+        self.booking = b
+        self.codes = {"slips": []}
+
+    def test_faithful_drop_passes(self):
+        # F-245: a faithful drop is the correct record, not a
+        # verification failure — no code, no codes.json entry, no
+        # error, and the shortfall is fully accounted.
+        self._faithful_drop_booking()
+        code, items = self.check()
+        self.assertEqual(items["book-verify"]["status"], "PASS",
+                         items["book-verify"]["evidence"])
+        self.assertEqual(items["slip-merge"]["status"], "PASS",
+                         items["slip-merge"]["evidence"])
+
+    def test_faithful_drop_with_error_passes(self):
+        # F-261: the E3-ambiguous drop (10 Dec xG 10) MUST record its
+        # error — the error is the reason for the drop, recorded
+        # loudly, and nothing is claimed booked. The error problem is
+        # skipped exactly when the slip is a faithful drop.
+        self._faithful_drop_booking(
+            error="RuntimeError: E3 POST ambiguous: unparseable "
+                  "response — NOT retried",
+            reason="bind_error: E3 POST ambiguous — NOT retried")
+        code, items = self.check()
+        self.assertEqual(items["book-verify"]["status"], "PASS",
+                         items["book-verify"]["evidence"])
+
+    def test_faithful_drop_with_unallowed_reason_fails(self):
+        # The exemption is exact: a drop whose unmatched reason is not
+        # in the binder's allowed vocabulary is not a faithful drop,
+        # so the no-code problem still fires.
+        self._faithful_drop_booking(reason="market_gone")
+        code, items = self.check()
+        self.assertEqual(items["book-verify"]["status"], "FAIL")
+        self.assertIn("no booking code", items["book-verify"]["evidence"])
+
 
 class TestDropReasons(ChecklistCase):
     def setUp(self):
