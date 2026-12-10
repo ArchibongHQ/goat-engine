@@ -1199,18 +1199,51 @@ def main():
                 try:
                     code_info, resp = create_code(chunk)
                 except Exception as e:
+                    # F-258 (10 Dec 2026): an ambiguous E3 failure is a
+                    # faithful drop, not a booked slip — the chunk was
+                    # SUBMITTED, never confirmed. Record booked 0 and
+                    # the chunk legs in unmatched (a bind_error: reason
+                    # is in the checklist's allowed set); keep the error
+                    # as the reason for the drop. Never re-attempt the
+                    # POST (ambiguity rule). The leg fields come from
+                    # the bound selection's underscore keys (as in the
+                    # booked_legs construction below) — the plain
+                    # names (match, bound_market, ...) do not exist
+                    # on a selection.
                     log["slips"][part_name] = {
                         "code": None, "requested": len(legs),
-                        "booked": len(chunk), "totalOdds": None,
-                        "unmatched": unmatched,
+                        "booked": 0, "totalOdds": None,
+                        "booked_legs": [],
+                        "unmatched": unmatched + [
+                            {"eventId": s["eventId"],
+                             "match": s["_match"],
+                             "market": s["_market"],
+                             "outcome": s["_outcome"],
+                             "market_id": s["_market_id"],
+                             "reason": "bind_error: E3 POST ambiguous — "
+                                       "NOT retried",
+                             "reprice": s.get("_reprice")}
+                            for s in chunk],
                         "error": f"{type(e).__name__}: {e}"}
                     print(f"{part_name}: E3 FAILED ({type(e).__name__})")
                     return
                 if code_info is None:
+                    # F-258: same faithful-drop shape as the exception
+                    # branch above (see the comment there).
                     log["slips"][part_name] = {
                         "code": None, "requested": len(legs),
-                        "booked": len(chunk), "totalOdds": None,
-                        "unmatched": unmatched,
+                        "booked": 0, "totalOdds": None,
+                        "booked_legs": [],
+                        "unmatched": unmatched + [
+                            {"eventId": s["eventId"],
+                             "match": s["_match"],
+                             "market": s["_market"],
+                             "outcome": s["_outcome"],
+                             "market_id": s["_market_id"],
+                             "reason": "bind_error: E3 POST ambiguous — "
+                                       "NOT retried",
+                             "reprice": s.get("_reprice")}
+                            for s in chunk],
                         "error": str(resp)[:300]}
                     print(f"{part_name}: E3 FAILED "
                           f"bizCode={resp.get('bizCode')}")
