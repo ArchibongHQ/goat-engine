@@ -371,7 +371,18 @@ def lineups_from_livescore_packet(packet, event_id):
         out = []
         for player in side.get("xi") or []:
             if isinstance(player, dict):
-                name = player.get("playername") or player.get("name")
+                # F-288 (D-66, 10 Dec 2026): livescore_phaseb writes
+                # player names ONLY under "player_name_quarantined"
+                # (the quarantine rule — player names are quarantined
+                # data, never "playername"/"name"). The stored packet
+                # is the contract; read it first and keep the legacy
+                # keys only as fallbacks. Names are kept as stored
+                # ("Surname, Firstname"); never reformat them — the
+                # D-66 baseline and the confirmed XI both come from
+                # this reader, so the diff stays in one form.
+                name = (player.get("player_name_quarantined")
+                        or player.get("playername")
+                        or player.get("name"))
             else:
                 name = player
             name = _clean_player_name(name)

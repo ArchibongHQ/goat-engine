@@ -251,6 +251,37 @@ class LivescorePacketCase(unittest.TestCase):
         self.assertEqual(len(out["home"]["xi"]), 11)
         self.assertEqual(out["home"]["xi"][0], "Home Player 1")
 
+    def test_ok_squads_parse_quarantined_names(self):
+        # F-288 (D-66, 10 Dec 2026): livescore_phaseb writes player
+        # names ONLY under "player_name_quarantined" (the quarantine
+        # rule), never under "playername" or "name" — the 7 Dec 2026
+        # packet carries 897 quarantined names and 0 "playername".
+        # The reader used to look for "playername"/"name", so every
+        # real packet came back "XI incomplete (home 0, away 0
+        # starters)" even for fixtures with a full XI on file
+        # (e.g. sr:match:76760652). The stored shape is the contract.
+        def _side(prefix):
+            return {"formation": "4-3-3",
+                    "xi": [{"player_name_quarantined":
+                            "%s, Player %d" % (prefix, i)}
+                           for i in range(1, 12)],
+                    "substitutes": [{"player_name_quarantined":
+                                     "%s, Sub 1" % prefix}]}
+        packet = self._packet({"match_id": 1, "coverage_lineup": 1,
+                               "status": "ok",
+                               "home": _side("Home"),
+                               "away": _side("Away")})
+        out = FEED.lineups_from_livescore_packet(packet, "sr:match:1")
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["source"], "livescore_squads")
+        self.assertEqual(len(out["home"]["xi"]), 11)
+        # Names are kept as stored ("Surname, Firstname"); the
+        # reader must not reformat them — the D-66 baseline and the
+        # confirmed XI both come from this reader, so the diff stays
+        # consistent in one form.
+        self.assertEqual(out["home"]["xi"][0], "Home, Player 1")
+        self.assertEqual(len(out["away"]["xi"]), 11)
+
 
 class ApiFootballCase(unittest.TestCase):
     def test_no_key_is_not_configured_and_makes_no_call(self):
