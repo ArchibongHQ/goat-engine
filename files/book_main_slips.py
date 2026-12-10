@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """Book the 4 Dec 2026 main-run slips on Bookie Nigeria via E3.
 
+D-77 (10 Dec 2026): this is NOT the pipeline booker — book_slips_api.py
+is (pipeline step 8). This file stays only as a gated fallback: --book
+refuses unless invoked with an explicit --fallback flag, and the flag's
+use is logged. The gate exists because the 9 Dec wrong-program run
+used this file as the booker by mistake (it minted the same 8 codes
+without bound ids, and its snake_case journal keys defeated the
+journal guard). --dry-run is not gated: it mints nothing.
+
 NE14 (staged): builds the APPROVED 12-slip structure (slips_config.json
 v2.3 next to this script) via the NE14 slip_builder. The booking driver
 gains --journal / --out-dir / --regen-time so a regeneration run writes
@@ -60,8 +68,9 @@ name when an odds-target slip fell short, not the target name; the
 "slips" array carries "category" = internal name plus
 "display_name", existing Overnight entry preserved) in the run folder.
 """
-# CANONICAL (rescued 4 Dec 2026, F-198): this is the live copy of the
-# booker. It did not exist in the live files dir before 4 Dec — the
+# LEGACY FALLBACK (D-77, 10 Dec 2026): this is NOT the pipeline booker —
+# book_slips_api.py is. It stays only as a gated fallback (--book refuses
+# without an explicit --fallback flag). Rescued 4 Dec 2026, F-198: the
 # operative copy lived only in the run folders (GitHub migration §3
 # rescue gap). Source: ~/workspace/daily-runs/2026-12-04/book_main_slips.py
 # (md5 eb2680736944cb2d9f8ebdbbbd5aa714) + the F-198 pacing fix below.
@@ -813,6 +822,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--book", action="store_true")
+    ap.add_argument("--fallback", action="store_true",
+                    help="D-77: explicit opt-in to run this LEGACY booker "
+                    "as the booker. Required for --book: without it the "
+                    "run refuses, so the file can never be used as the "
+                    "booker by mistake again (9 Dec 2026 wrong-program "
+                    "run). The flag's use is logged.")
     ap.add_argument("--force", action="store_true",
                     help="re-book slips that already have a journaled code")
     ap.add_argument("--config", default=None,
@@ -834,6 +849,22 @@ def main():
                     help="WAT ISO time; fixtures kicking off at or before "
                     "it are excluded from every slip")
     args = ap.parse_args()
+    # D-77 gate: this file is a fallback, never the booker. --book
+    # without --fallback refuses BEFORE any board work (no E3 call, no
+    # journal write, no booking file). --dry-run is not gated: it mints
+    # nothing and is the safe way to verify the board.
+    if args.book and not args.fallback:
+        print("REFUSED: book_main_slips.py is NOT the pipeline booker — "
+              "book_slips_api.py is. This legacy booker runs as the "
+              "booker only with an explicit --fallback flag (D-77, "
+              "9 Dec 2026 wrong-program run). Re-run with --fallback "
+              "only if the API booker has failed outright; "
+              "--dry-run needs no flag.")
+        return 2
+    if args.book and args.fallback:
+        print("WARNING: --fallback: running the LEGACY booker "
+              "book_main_slips.py as the booker (D-77 gate) — the "
+              "pipeline booker is book_slips_api.py.")
     RUN = args.run_dir
     # The run date comes from the run folder name, never a hardcoded
     # value (merge_main.py does the same). All outputs/journal/log
