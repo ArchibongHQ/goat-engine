@@ -296,7 +296,7 @@ class VerifyReportCodesCase(unittest.TestCase):
         self.cfg = slip_builder.load_config(CONFIG)
         # Reduced map: only the slips the synthetic table below renders.
         # The other board slips are "" here so the row checks are scoped
-        # to the table under test (the full 11-slip case is covered by
+        # to the table under test (the full 12-slip case is covered by
         # the dry end-to-end rebuild, not by these unit rows).
         self.codes = {"3 odds": "", "100 odds": "XYSRAG",
                       "Defensible 10": "K85U8B", "Overnight": "KWTDBC"}

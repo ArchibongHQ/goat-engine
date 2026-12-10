@@ -143,6 +143,7 @@ SLIP_DISPLAY = {
     "overnight": "Overnight",
     "high_odds_acca": "High-odds acca",
     "top_10_singles": "Top 10 singles",
+    "nonsenior": "NONSENIOR",
 }
 
 UNDER_OUTCOME_RE = re.compile(r"^under\s", re.IGNORECASE)

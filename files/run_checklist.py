@@ -46,7 +46,7 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     previews) for the top 20, the near-gate fixtures (|raw_edge| <= 3) and
     the thin-data fixtures — the template used to say >=5 with no decision
     behind it (B16).
-  - slip-build checks the category names against the approved 11 (with the
+  - slip-build checks the category names against the approved 12 (with the
     known 1 Dec re-run names allowlisted), FAILs on banned category names,
     verifies the legs are ranked by combined score (corrected_score when the
     slip was ranked by it) — except the Tier 1 "3 odds" slip, whose legs
@@ -126,17 +126,18 @@ CANONICAL = {"1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_
 # every post-fix board.
 BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
          "PENDING": "#57606a", "N/A": "#57606a"}
-# The approved 11 slip categories (plan §14, 2 Dec 2026 slip structure
-# as approved by Peter ~08:47 WAT, plus xg_10, Peter-ordered 5 Dec 2026;
+# The approved 12 slip categories (plan §14, 2 Dec 2026 slip structure
+# as approved by Peter ~08:47 WAT, plus xg_10, Peter-ordered 5 Dec 2026,
+# plus nonsenior, D-17, Peter, 10 Dec 2026;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
     "3 odds", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",
     "Defensible 10", "Match result 10", "Halves 10", "Corners 10",
-    "xG 10", "Overnight",
+    "xG 10", "NONSENIOR", "Overnight",
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
-# Display name -> normalized (config) name for the approved 11 slips.
+# Display name -> normalized (config) name for the approved 12 slips.
 # slips_config.json is the source of truth (categories[].display /
 # categories[].name); this map mirrors it so the book items can resolve
 # DISPLAY names (slips.json slip names, codes.json "codes" dict) against
@@ -154,6 +155,7 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
     "xG 10": "xg_10",
+    "NONSENIOR": "nonsenior",
     "Overnight": "overnight",
 }
 SLIP_NORMALIZED_TO_DISPLAY = {v: k for k, v in SLIP_DISPLAY_TO_NORMALIZED.items()}
@@ -955,7 +957,7 @@ def main():
             fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
         unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in RERUN_CATEGORIES]
         if unknown:
-            fail_problems.append(f"category names not in the approved 11: {unknown}")
+            fail_problems.append(f"category names not in the approved 12: {unknown}")
         rank_keys = {}
         for n, legs in slip_legs.items():
             key = None

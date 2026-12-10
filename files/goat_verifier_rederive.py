@@ -1877,13 +1877,14 @@ def _parse_kickoff(text):
 # D12 — slip arithmetic (slip-level, called by the orchestrator)
 # ---------------------------------------------------------------------------
 
-# NE19: the approved 11 slip categories (Peter, 2 Dec 2026 ~08:47 WAT,
-# plus xG 10, Peter-ordered 5 Dec 2026), replacing the retired 22.
+# NE19: the approved 12 slip categories (Peter, 2 Dec 2026 ~08:47 WAT,
+# plus xG 10, Peter-ordered 5 Dec 2026, plus NONSENIOR, D-17, Peter,
+# 10 Dec 2026), replacing the retired 22.
 # Display names, as they appear in slips.json.
 APPROVED_CATEGORIES = {
     "3 odds", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",
     "Defensible 10", "Match result 10", "Halves 10", "Corners 10",
-    "xG 10", "Overnight",
+    "xG 10", "NONSENIOR", "Overnight",
 }
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 
@@ -1894,7 +1895,7 @@ def check_slip_arithmetic(slip_name, legs, verdicts_by_id, booking_totals=None):
     total is supplied). Returns a list of finding strings (empty = AGREE)."""
     findings = []
     if slip_name not in APPROVED_CATEGORIES and slip_name not in RERUN_CATEGORIES:
-        findings.append("D12 %s: category %r is not in the approved 11" % (slip_name, slip_name))
+        findings.append("D12 %s: category %r is not in the approved 12" % (slip_name, slip_name))
     if len(legs) > 40:
         findings.append("D12 %s: %d legs exceeds the 40-leg cap" % (slip_name, len(legs)))
     scores = []

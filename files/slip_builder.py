@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Config-driven slip construction for the GOAT Neural Engine (NE14).
 
-Builds the APPROVED 11-slip structure — the 10 slips (Peter, 2 Dec 2026
+Builds the APPROVED 12-slip structure — the 10 slips (Peter, 2 Dec 2026
 ~08:47 WAT, "Yes, build it as defined"), which replace plan section 14's
 22 categories, plus the 11th slip, xg_10 (Peter-ordered 5 Dec 2026
 ~23:58 WAT, issue #12: the top 10 legs by combined score among legs
-whose fixture carries xG data). All slip-construction parameters live in
-slips_config.json — tiers, caps, bands, the Tier 4 quota rule, family
-definitions, eligibility thresholds, pools, build order and board order.
+whose fixture carries xG data), plus the 12th slip, NONSENIOR (D-17,
+Peter 10 Dec 2026: junior / reserve / youth / women's fixtures get
+their own slip instead of mixing into the senior slips). All
+slip-construction parameters live in slips_config.json — tiers, caps,
+bands, the Tier 4 quota rule, family definitions, eligibility
+thresholds, pools, build order and board order.
 This module contains NO category lists, market lists, time windows, leg
 caps or odds bands of its own; it reads them from the config.
 
@@ -56,10 +59,13 @@ not re-gate them.
 Build order (config global.build_order): Tier 1 (three_odds) first, then
 Tier 5 pools + Tier 4 ticket, then Tier 2 from Tier 4, then Tier 3 from
 Tier 1 + Tier 2 + Tier 5. Tier 1 builds first so Tier 3 (which reads
-Tier 1's built legs) always sees them.
+Tier 1's built legs) always sees them. The NONSENIOR slip (tier 6)
+builds with the Tier 5 group; it is NOT tier 5, so its legs never enter
+the thousand_odds composite rest pool (which is the Tier 5 union).
 Board order (config global.board_order): Tier 1, Tier 2, Tier 3, Tier 4,
 Tier 5 (within Tier 5: 20,000 odds, Defensible 10, Match result 10,
-Halves 10, Corners 10, Overnight).
+Halves 10, Corners 10, xG 10, Overnight), with NONSENIOR (tier 6)
+between xG 10 and Overnight.
 
 D8 slip honesty (3 Dec 2026): every built slip carries an "honesty"
 diagnostics dict (see slip_honesty.py) — the acca gap (claimed vs
@@ -274,7 +280,7 @@ class SlipConfigError(ValueError):
 # ---------------------------------------------------------------- config
 
 def load_config(path=None):
-    """Load and validate a slips config (v2.2, 11-slip structure).
+    """Load and validate a slips config (v2.3, 12-slip structure).
 
     Validation is fail-closed: the category list must be exactly the
     approved slips in board order, no category may be a retired name,
@@ -556,7 +562,7 @@ def display_map(cfg):
 
 
 def singles_categories(cfg):
-    # The 11-slip structure has no singles categories (Top 10 singles is
+    # The 12-slip structure has no singles categories (Top 10 singles is
     # a pool inside the 20,000-odds slip, not separate codes). Kept so the
     # booking driver keeps working unchanged.
     return [c["name"] for c in cfg["categories"] if c.get("singles")]
@@ -1103,18 +1109,129 @@ def has_xg(v):
     return isinstance(source, str) and bool(source.strip())
 
 
+# ------------------------------------------------- non-senior routing (D-17)
+# D-17 (Peter, 10 Dec 2026): junior / reserve / youth / women's fixtures
+# get their own slip (NONSENIOR) instead of mixing into the senior slips
+# or being dropped silently. The classifier mirrors
+# story_selector.classify_fixture + slip_routing (design C5 / OD2) — the
+# story selector is the canonical copy; this one is a local mirror
+# because slip_builder is standalone and must not import the analysis
+# modules (the same reason book_main_slips.py keeps a local copy of the
+# verifier's specifier matcher). tests/test_nonsenior_slip.py pins the
+# two in agreement on a shared fixture table, so a drift in either
+# marker set fails loudly instead of silently re-routing legs.
+#
+# Classes: "senior" | "development" | "women_senior" | "women_club".
+# Routing: senior -> every slip; development / women_club -> NONSENIOR
+# only; women_senior with Data >= 40 -> senior slips (OD2, the
+# deliberate G.O.A.T. deviation from ORACLE); women_senior with Data
+# < 40 (or Data unknown) -> NONSENIOR only. One selection per fixture
+# is unchanged.
+#
+# League id: no league/tournament id is carried on a verdict or an
+# event at build time (events carry eventId + league NAME only; the
+# SportyBet sportList tournament ids are never joined to events), so
+# the competition NAME (+ team names) is the operative key. The
+# markers below are the same whole-word rules as story_selector
+# (F-227: a substring check misclassified "Boca Juniors" as
+# development — "junior" inside "juniors").
+_NONSENIOR_WOMEN_INTL_MARKERS = (
+    "international", "world cup", "euro", "euros", "nations",
+    "olympic", "friendly", "championship", "qualif")
+_NONSENIOR_DEV_MARKERS = (
+    "u21", "u23", "u19", "u20", "u18", "u17", "reserve", "reserves",
+    "youth", "academy", "junior", "development", "premier league 2",
+    "efl trophy")
+
+
+def _nonsenior_data_100(v):
+    """Data score 0-100 for one verdict: verdict["data_100"] when the
+    story selector wrote it, else score_breakdown["data"] (the same
+    0-100 number the merge carries), else None (unknown)."""
+    d = v.get("data_100")
+    if isinstance(d, (int, float)) and not isinstance(d, bool):
+        return d
+    sb = v.get("score_breakdown") or {}
+    d = sb.get("data")
+    if isinstance(d, (int, float)) and not isinstance(d, bool):
+        return d
+    return None
+
+
+def classify_nonsenior(v):
+    """Class of one verdict's fixture: "senior" | "development" |
+    "women_senior" | "women_club". Competition name first, team names
+    when the competition carries no marker — the same rules as
+    story_selector.classify_fixture. Returns (class, reason)."""
+    league = (v.get("league") or "")
+    home = (v.get("home") or "")
+    away = (v.get("away") or "")
+    low_league = league.lower()
+    text = low_league + " " + home.lower() + " " + away.lower()
+    women = any(k in low_league
+                for k in ("women", "wom", "female", "ladies"))
+    if women:
+        intl = any(k in low_league
+                   for k in _NONSENIOR_WOMEN_INTL_MARKERS)
+        return ("women_senior" if intl else "women_club",
+                "women's %s competition"
+                % ("senior international" if intl else "club"))
+    if any(re.search(r"\b" + re.escape(m) + r"\b", text)
+           for m in _NONSENIOR_DEV_MARKERS):
+        return ("development",
+                "development/reserve/youth marker in competition "
+                "or team name")
+    return "senior", "senior competition"
+
+
+def senior_eligible(v):
+    """True iff this verdict's leg may sit on a senior slip (D-17).
+
+    Development and women's-club legs never may. A women's senior
+    international may iff Data >= 40 (OD2); Data unknown fails closed
+    to NONSENIOR only — the leg still gets a slip, just the NONSENIOR
+    one, never silently dropped. Returns
+    (eligible, class, reason)."""
+    cls, why = classify_nonsenior(v)
+    if cls == "senior":
+        return True, cls, "senior fixture"
+    if cls == "women_senior":
+        d = _nonsenior_data_100(v)
+        if d is not None and d >= 40:
+            return (True, cls,
+                    "women's senior international with Data >= 40 (OD2)")
+        return (False, cls,
+                "women's senior international with Data %s (< 40) -> "
+                "Non-senior only" % ("unknown" if d is None else d))
+    return False, cls, "%s fixture -> Non-senior slip only" % cls
+
+
 def _filtered_pool(cat, eligible, cfg):
     """The shared pool filter for top_n and accumulate: pool split,
     family, low-variance, Over 1.5-only, story agreement, thin-data
     exclusion — in exactly the order _build_top_n always applied them.
-    Eligibility itself is unchanged; only the take rule differs."""
+    Eligibility itself is unchanged; only the take rule differs.
+
+    D-17 non-senior routing: every slip except "nonsenior" draws its
+    pool from senior-eligible legs only; the "nonsenior" slip draws
+    from the non-senior eligible legs of the main run. Early-pass legs
+    never enter a main-run pool: senior early legs belong to Overnight
+    and non-senior early legs are booked by the early pass on its own
+    NONSENIOR slip (merge_early.py) — the main NONSENIOR slip must not
+    re-book them."""
     build = cat["build"]
-    if build["pool"] == "eligible_early":
-        pool = [v for v in eligible if v.get("early_pass_done")]
+    if cat["name"] == "nonsenior":
+        pool = [v for v in eligible
+                if not v.get("early_pass_done")
+                and not senior_eligible(v)[0]]
+    elif build["pool"] == "eligible_early":
+        pool = [v for v in eligible
+                if v.get("early_pass_done") and senior_eligible(v)[0]]
     else:
         # Main-run pools exclude early-pass legs: they belong to the
         # Overnight slip (as before).
-        pool = [v for v in eligible if not v.get("early_pass_done")]
+        pool = [v for v in eligible
+                if not v.get("early_pass_done") and senior_eligible(v)[0]]
     # 5 Dec 2026 value fix (D-b B2): defence in depth — eligibility()
     # already vetoes cut-family / H1 Over 0.5 legs, so no such leg
     # can reach a pool; drop any that does anyway (e.g. a caller that
@@ -1982,6 +2099,18 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
         if not ok:
             reasons[why] = reasons.get(why, 0) + 1
             continue
+        # D-17: Tier 1 is a senior slip — a non-senior fixture never
+        # enters the three_odds pool, even when the competition
+        # exclusion above lets it through (it does not exclude women's
+        # club fixtures by name, and it cannot apply the OD2 Data>=40
+        # rule for women's senior internationals). The reason is
+        # counted in `reasons` and printed in the notes, like every
+        # other exclusion.
+        ok, _cls, _why = senior_eligible(nv)
+        if not ok:
+            why = "nonsenior_routing:%s" % _cls
+            reasons[why] = reasons.get(why, 0) + 1
+            continue
         ranked.append(r)
     ranked = _tier1_rank_pool(ranked)
     n_no_c_hat = sum(1 for r in rated if r.get("c_hat") is None)
@@ -2515,7 +2644,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
                 sharp_closes=None):
-    """Build the 11 approved slips from verdicts carrying goal_verifier
+    """Build the 12 approved slips from verdicts carrying goal_verifier
     blocks. board_lists is accepted and IGNORED (the old merge board
     lists no longer exist; pools are computed here among eligible legs
     only) — kept so existing callers keep working.
@@ -2565,7 +2694,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     "shortfall": str | None, "notes": [str, ...], "honesty": {...},
     "joint_rates": {...}}.
     "qualified" is the pool size. The output slip list is
-    asserted to be exactly the 11 approved slips; no retired category
+    asserted to be exactly the 12 approved slips; no retired category
     can be built. "honesty" is the D8 diagnostics dict (report-only:
     it never removes or re-orders a leg). "joint_rates" is the §9.1
     shared printing (joint hit rate, joint c_hat, market-implied
@@ -2714,7 +2843,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         else:  # pragma: no cover - load_config rejects unknown kinds
             raise SlipConfigError(f"unknown build kind {kind!r}")
     out = {name: built[name] for name in approved}
-    # The output slip list is exactly the 11 approved slips, in board
+    # The output slip list is exactly the 12 approved slips, in board
     # order; no retired category may be built.
     assert list(out) == approved, (
         f"slip list {list(out)} != approved {approved}")

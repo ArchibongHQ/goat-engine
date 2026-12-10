@@ -3967,9 +3967,12 @@ def slip_routing(classification, data_100):
     if cls == "senior":
         return {"senior_eligible": True, "slips": ["all"],
                 "reason": "senior fixture"}
-    if cls == "women_senior" and data_100 >= 40:
+    if cls == "women_senior" and data_100 is not None and data_100 >= 40:
         return {"senior_eligible": True, "slips": ["all"],
                 "reason": "women's senior international with Data >= 40 (OD2)"}
+    # D-17: Data unknown fails closed to Non-senior only (the old code
+    # compared None >= 40 and crashed). The leg still gets a slip,
+    # just the Non-senior one, never silently dropped.
     return {"senior_eligible": False, "slips": ["Non-senior"],
             "reason": "%s fixture -> Non-senior slip only (max 40)"
             % classification["class"]}

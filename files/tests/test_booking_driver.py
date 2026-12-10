@@ -207,7 +207,8 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                  "thousand_odds", "lottery_ticket",
                                  "twenty_thousand_odds", "defensible_10",
                                  "match_result_10", "halves_10",
-                                 "corners_10", "xg_10", "overnight"]))
+                                 "corners_10", "xg_10", "nonsenior",
+                                 "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
         self.assertEqual(overnight["code"], "KWTDBC")

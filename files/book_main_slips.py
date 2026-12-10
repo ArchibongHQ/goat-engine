@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Book the 4 Dec 2026 main-run slips on Bookie Nigeria via E3.
 
-NE14 (staged): builds the APPROVED 11-slip structure (slips_config.json
-v2.1 next to this script) via the NE14 slip_builder. The booking driver
+NE14 (staged): builds the APPROVED 12-slip structure (slips_config.json
+v2.3 next to this script) via the NE14 slip_builder. The booking driver
 gains --journal / --out-dir / --regen-time so a regeneration run writes
 its OWN journal and outputs under a regen folder, never the morning
 run's journal/files; and the never_rebook (Overnight) slip is SKIPPED
@@ -441,7 +441,7 @@ def categories(vs, full, cfg, regen_time=None, events=None,
     source of slip definitions). Returns (cats, top10, bookable) in the
     original shape: cats maps internal name -> legs, top10 is the
     ranked top-10 list booked as separate 1-leg codes (empty under the
-    11-slip structure — Top 10 singles is a pool, not separate codes),
+    12-slip structure — Top 10 singles is a pool, not separate codes),
     bookable is the deduplicated union of all slip legs (the legs the
     binder must bind; NE14 replaces the old global bookable rule, which
     no longer exists — slip-eligibility is the Q1+Q2 contract inside
