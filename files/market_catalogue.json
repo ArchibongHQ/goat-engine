@@ -1,0 +1,2254 @@
+{
+ "_meta": {
+  "generated_from": "9+10 Dec 2026 run folders (events.json, 143 + 96 events)",
+  "generator": "audit/build_catalogue.py",
+  "date_wat": "2026-12-10",
+  "families_whitelist": 20,
+  "families_cut": [
+   "cards_shots_fouls_offsides"
+  ],
+  "note": "asian_totals is a whitelist family with no offered market on 9+10 Dec \u2014 no catalogue row exists for it. Its disposition is recorded in PHASE1-DESIGN.md (F-226 cut reason still holds on the data)."
+ },
+ "rows": [
+  {
+   "market": "1X2",
+   "fixtures_9_10dec": 239,
+   "family": "1x2",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "1X2 & GG/NG",
+   "fixtures_9_10dec": 151,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "1X2 & Over/Under",
+   "fixtures_9_10dec": 151,
+   "family": "result_and_totals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "1X2 - 1UP",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Early-payout condition; the 1x2 pricing does not cover it \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1X2 - 2UP",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Early-payout condition; the 1x2 pricing does not cover it \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1X2 - Never Down",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Early-payout condition; the 1x2 pricing does not cover it \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1X2 Offsides",
+   "fixtures_9_10dec": 28,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1X2 Posts and Crossbars",
+   "fixtures_9_10dec": 28,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No woodwork model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st H Away Shots on Target O/U",
+   "fixtures_9_10dec": 27,
+   "family": "shots_on_target",
+   "status": "registered-not-priced",
+   "reason": "1st-half SoT: no half-split SoT rates \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st H Home Shots on Target O/U",
+   "fixtures_9_10dec": 27,
+   "family": "shots_on_target",
+   "status": "registered-not-priced",
+   "reason": "1st-half SoT: no half-split SoT rates \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st H Res Or Match Res",
+   "fixtures_9_10dec": 139,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No HT-result-vs-FT-result joint model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - 1X2",
+   "fixtures_9_10dec": 167,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - 1X2 & GG/NG",
+   "fixtures_9_10dec": 140,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - 1X2 & Total",
+   "fixtures_9_10dec": 139,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Away Clean Sheet",
+   "fixtures_9_10dec": 164,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Away Exact Bookings",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Away Exact Corners",
+   "fixtures_9_10dec": 61,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Maps to corners but is not a candidate source for it \u2014 the family's pricing reads ['Away Team Total Corners', 'Corners - Over/Under', 'Home Team Total Corners']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Away O/U",
+   "fixtures_9_10dec": 149,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Away Sending Off",
+   "fixtures_9_10dec": 44,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No sending-off model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Away Total Bookings",
+   "fixtures_9_10dec": 32,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Away Total Corners",
+   "fixtures_9_10dec": 68,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Maps to corners but is not a candidate source for it \u2014 the family's pricing reads ['Away Team Total Corners', 'Corners - Over/Under', 'Home Team Total Corners']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Booking 1X2",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Corner 1X2",
+   "fixtures_9_10dec": 61,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Corner Handicap",
+   "fixtures_9_10dec": 61,
+   "family": "asian_handicap",
+   "status": "mapped-not-priced",
+   "reason": "Maps to asian_handicap but is not a candidate source for it \u2014 the family's pricing reads ['Handicap']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Corner Range",
+   "fixtures_9_10dec": 61,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Corner-range market; the corners pricing covers Over/Under lines only \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Correct Score",
+   "fixtures_9_10dec": 160,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - DC & GG/NG",
+   "fixtures_9_10dec": 139,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Double Chance",
+   "fixtures_9_10dec": 165,
+   "family": "double_chance",
+   "status": "mapped-not-priced",
+   "reason": "Maps to double_chance but is not a candidate source for it \u2014 the family's pricing reads ['Double Chance']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Draw No Bet",
+   "fixtures_9_10dec": 167,
+   "family": "draw_no_bet",
+   "status": "mapped-not-priced",
+   "reason": "Maps to draw_no_bet but is not a candidate source for it \u2014 the family's pricing reads ['Draw No Bet']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Exact Bookings",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Exact Goals",
+   "fixtures_9_10dec": 162,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Exact-goal singles are not goal_bounds ranges \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - GG/NG",
+   "fixtures_9_10dec": 165,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Handicap",
+   "fixtures_9_10dec": 167,
+   "family": "handicap_3way",
+   "status": "mapped-not-priced",
+   "reason": "Maps to handicap_3way but is not a candidate source for it \u2014 the family's pricing reads ['Handicap']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Home Clean Sheet",
+   "fixtures_9_10dec": 164,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Home Exact Bookings",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Home Exact Corners",
+   "fixtures_9_10dec": 61,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Maps to corners but is not a candidate source for it \u2014 the family's pricing reads ['Away Team Total Corners', 'Corners - Over/Under', 'Home Team Total Corners']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Home O/U",
+   "fixtures_9_10dec": 149,
+   "family": "team_totals",
+   "status": "mapped-not-priced",
+   "reason": "Maps to team_totals but is not a candidate source for it \u2014 the family's pricing reads ['Away O/U', 'Home O/U']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Home Team Sending Off",
+   "fixtures_9_10dec": 44,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No sending-off model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Home Total Bookings",
+   "fixtures_9_10dec": 32,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Home Total Corners",
+   "fixtures_9_10dec": 68,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Maps to corners but is not a candidate source for it \u2014 the family's pricing reads ['Away Team Total Corners', 'Corners - Over/Under', 'Home Team Total Corners']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Last Corner",
+   "fixtures_9_10dec": 58,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No corner-sequence model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Multigoals",
+   "fixtures_9_10dec": 141,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Goal-range market; the goal_bounds pricing reads only the Goal Bounds partition \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Next Goal",
+   "fixtures_9_10dec": 110,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No goal-sequence model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Odd/Even",
+   "fixtures_9_10dec": 167,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Odd/Even Corners",
+   "fixtures_9_10dec": 61,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Over/Under",
+   "fixtures_9_10dec": 167,
+   "family": "halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "1st Half - Sending Off",
+   "fixtures_9_10dec": 44,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No sending-off model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Total Booking Points",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Total Bookings",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Total Corners",
+   "fixtures_9_10dec": 65,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Maps to corners but is not a candidate source for it \u2014 the family's pricing reads ['Away Team Total Corners', 'Corners - Over/Under', 'Home Team Total Corners']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half - Xth Booking",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "1st Half - Xth Corner",
+   "fixtures_9_10dec": 58,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No corner-sequence model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Away Goal Kicks Total",
+   "fixtures_9_10dec": 11,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No goal-kick model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Away Offsides O/U",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Away Saves Over/Under",
+   "fixtures_9_10dec": 2,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No saves model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Away Team Fouls Total",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Away Team Shots O/U",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Away Throw-Ins Total",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No throw-in model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Fouls 1X2",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Fouls Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Goal Kicks 1X2",
+   "fixtures_9_10dec": 22,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No goal-kick model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Goal Kicks Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No goal-kick model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Home Goal Kicks Total",
+   "fixtures_9_10dec": 11,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No goal-kick model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Home Offsides O/U",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Home Saves Over/Under",
+   "fixtures_9_10dec": 2,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No saves model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Home Team Fouls Total",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Home Team Shots O/U",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Home Throw-Ins Total",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No throw-in model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Offsides Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Posts and Crossbars 1X2",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No woodwork model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Posts and Crossbars O/U",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No woodwork model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Saves 1X2",
+   "fixtures_9_10dec": 2,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No saves model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Saves Over/Under",
+   "fixtures_9_10dec": 2,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No saves model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Shots 1X2",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Shots On Target 1X2",
+   "fixtures_9_10dec": 27,
+   "family": "shots_on_target",
+   "status": "registered-not-priced",
+   "reason": "SoT 1X2: no count-comparison model (same as Corners 1X2) \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Shots On Target Total",
+   "fixtures_9_10dec": 27,
+   "family": "shots_on_target",
+   "status": "registered-not-priced",
+   "reason": "1st-half SoT total: no half-split SoT rates \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Shots Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "1st Half Substitutions O/U",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No substitution-goal model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Throw-Ins 1X2",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No throw-in model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st Half Throw-Ins Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No throw-in model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "1st/2nd Half GG/NG",
+   "fixtures_9_10dec": 139,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - 1X2",
+   "fixtures_9_10dec": 167,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - 1X2 & GG/NG",
+   "fixtures_9_10dec": 139,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - 1X2 & Total",
+   "fixtures_9_10dec": 139,
+   "family": "second_half_goals",
+   "status": "mapped-not-priced",
+   "reason": "Maps to second_half_goals but is not a candidate source for it \u2014 the family's pricing reads ['2nd Half - Over/Under', '2nd Half - Total']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Away Clean Sheet",
+   "fixtures_9_10dec": 164,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Away Team Total",
+   "fixtures_9_10dec": 148,
+   "family": "team_totals",
+   "status": "mapped-not-priced",
+   "reason": "Maps to team_totals but is not a candidate source for it \u2014 the family's pricing reads ['Away O/U', 'Home O/U']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Correct Score",
+   "fixtures_9_10dec": 162,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - DC & GG/NG",
+   "fixtures_9_10dec": 139,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Double Chance",
+   "fixtures_9_10dec": 166,
+   "family": "halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "2nd Half - Draw No Bet",
+   "fixtures_9_10dec": 167,
+   "family": "draw_no_bet",
+   "status": "mapped-not-priced",
+   "reason": "Maps to draw_no_bet but is not a candidate source for it \u2014 the family's pricing reads ['Draw No Bet']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Exact Goals",
+   "fixtures_9_10dec": 162,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Exact-goal singles are not goal_bounds ranges \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - GG/NG",
+   "fixtures_9_10dec": 165,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Handicap",
+   "fixtures_9_10dec": 167,
+   "family": "asian_handicap",
+   "status": "mapped-not-priced",
+   "reason": "Maps to asian_handicap but is not a candidate source for it \u2014 the family's pricing reads ['Handicap']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Handicap X:Y",
+   "fixtures_9_10dec": 162,
+   "family": "handicap_3way",
+   "status": "mapped-not-priced",
+   "reason": "Maps to handicap_3way but is not a candidate source for it \u2014 the family's pricing reads ['Handicap']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Home Clean Sheet",
+   "fixtures_9_10dec": 164,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Home Team Total",
+   "fixtures_9_10dec": 148,
+   "family": "second_half_goals",
+   "status": "mapped-not-priced",
+   "reason": "Maps to second_half_goals but is not a candidate source for it \u2014 the family's pricing reads ['2nd Half - Over/Under', '2nd Half - Total']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Multigoals",
+   "fixtures_9_10dec": 141,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Goal-range market; the goal_bounds pricing reads only the Goal Bounds partition \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Odd/Even",
+   "fixtures_9_10dec": 167,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half - Total",
+   "fixtures_9_10dec": 167,
+   "family": "second_half_goals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "2nd Half - Xth Goal",
+   "fixtures_9_10dec": 110,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No goal-sequence/timing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half Away Total Odd/Even",
+   "fixtures_9_10dec": 165,
+   "family": "second_half_goals",
+   "status": "mapped-not-priced",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half Away to Win to Nil Y/N",
+   "fixtures_9_10dec": 116,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half DC and Over/Under",
+   "fixtures_9_10dec": 136,
+   "family": "second_half_goals",
+   "status": "mapped-not-priced",
+   "reason": "Maps to second_half_goals but is not a candidate source for it \u2014 the family's pricing reads ['2nd Half - Over/Under', '2nd Half - Total']; evaluated, not selected."
+  },
+  {
+   "market": "2nd Half Home Total Odd/Even",
+   "fixtures_9_10dec": 165,
+   "family": "second_half_goals",
+   "status": "mapped-not-priced",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "2nd Half Home to Win to Nil Y/N",
+   "fixtures_9_10dec": 165,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Any Team to lead by 1 Goal",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Any Team to lead by 2 Goals",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Any Team to lead by 3 Goals",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Anytime Goalscorer",
+   "fixtures_9_10dec": 62,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Highest Scoring Half",
+   "fixtures_9_10dec": 160,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No highest-half model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away No Bet",
+   "fixtures_9_10dec": 153,
+   "family": "draw_no_bet",
+   "status": "mapped-not-priced",
+   "reason": "DNB-shaped (one side + Draw, other side void); the DNB family is priced from the Draw No Bet market."
+  },
+  {
+   "market": "Away O/U",
+   "fixtures_9_10dec": 194,
+   "family": "team_totals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Away Offsides Over/Under",
+   "fixtures_9_10dec": 43,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Or Any Clean Sheet",
+   "fixtures_9_10dec": 150,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No joint model for result-or-clean-sheet combos \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Posts and Crossbars O/U",
+   "fixtures_9_10dec": 23,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No woodwork model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team Clean Sheet",
+   "fixtures_9_10dec": 195,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team Corner Range",
+   "fixtures_9_10dec": 61,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Corner-range market; the corners pricing covers Over/Under lines only \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team Exact Bookings",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Team Exact Goals",
+   "fixtures_9_10dec": 189,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Exact-goal singles are not goal_bounds ranges \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team Fouls Over/Under",
+   "fixtures_9_10dec": 43,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Team Goal Kicks Over/Under",
+   "fixtures_9_10dec": 25,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Team Multigoals",
+   "fixtures_9_10dec": 150,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Goal-range market; the goal_bounds pricing reads only the Goal Bounds partition \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team Odd/Even",
+   "fixtures_9_10dec": 150,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team Or GG/NG",
+   "fixtures_9_10dec": 150,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "Away Team Or Over X.5",
+   "fixtures_9_10dec": 152,
+   "family": "result_and_totals",
+   "status": "mapped-not-priced",
+   "reason": "Or-Under/Or-Over combos are priced into result_and_totals by the batches' OR-markets block; the merge map now agrees."
+  },
+  {
+   "market": "Away Team Or Under X.5",
+   "fixtures_9_10dec": 152,
+   "family": "result_and_totals",
+   "status": "mapped-not-priced",
+   "reason": "Or-Under/Or-Over combos are priced into result_and_totals by the batches' OR-markets block; the merge map now agrees."
+  },
+  {
+   "market": "Away Team Sending Off",
+   "fixtures_9_10dec": 44,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No sending-off model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team Shots Over/Under",
+   "fixtures_9_10dec": 52,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Team Shots on Target O/U",
+   "fixtures_9_10dec": 52,
+   "family": "shots_on_target",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Away Team Tackles Over/Under",
+   "fixtures_9_10dec": 16,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Team Throw-Ins Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Team Total Bookings",
+   "fixtures_9_10dec": 32,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Away Team Total Corners",
+   "fixtures_9_10dec": 68,
+   "family": "corners",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Away Team Win To Nil",
+   "fixtures_9_10dec": 151,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team to lead by 1 Goal",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team to lead by 2 Goals",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away Team to lead by 3 Goals",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Away To Score In Both Halves",
+   "fixtures_9_10dec": 164,
+   "family": "both_halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Away To Win Both Halves",
+   "fixtures_9_10dec": 134,
+   "family": "both_halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to both_halves but is not a candidate source for it \u2014 the family's pricing reads ['Away To Score In Both Halves', 'Both Halves Over 0.5', 'Both Halves Over X.5', 'Both Halves Under X.5', 'Home To Score In Both Halves']; evaluated, not selected."
+  },
+  {
+   "market": "Away To Win Either Half",
+   "fixtures_9_10dec": 142,
+   "family": "halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "BG - 1st Half - Correct Score",
+   "fixtures_9_10dec": 5,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "BG - 2nd Half - Correct Score",
+   "fixtures_9_10dec": 5,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Bookings - Over/Under",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Bookings 1X2",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Bookings Handicap",
+   "fixtures_9_10dec": 32,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Both Halves Over 0.5",
+   "fixtures_9_10dec": 61,
+   "family": "both_halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Both Halves Over X.5",
+   "fixtures_9_10dec": 162,
+   "family": "both_halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Both Halves Under X.5",
+   "fixtures_9_10dec": 162,
+   "family": "both_halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Both Teams to Receive 2+ Cards",
+   "fixtures_9_10dec": 21,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Both Teams to Receive a Card",
+   "fixtures_9_10dec": 21,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Corner Handicap",
+   "fixtures_9_10dec": 61,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Maps to corners but is not a candidate source for it \u2014 the family's pricing reads ['Away Team Total Corners', 'Corners - Over/Under', 'Home Team Total Corners']; evaluated, not selected."
+  },
+  {
+   "market": "Corner Range",
+   "fixtures_9_10dec": 61,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Corner-range market; the corners pricing covers Over/Under lines only \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Corners - Over/Under",
+   "fixtures_9_10dec": 65,
+   "family": "corners",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Corners 1X2",
+   "fixtures_9_10dec": 61,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "Maps to corners but is not a candidate source for it \u2014 the family's pricing reads ['Away Team Total Corners', 'Corners - Over/Under', 'Home Team Total Corners']; evaluated, not selected."
+  },
+  {
+   "market": "Correct Score",
+   "fixtures_9_10dec": 217,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Correct Score BG",
+   "fixtures_9_10dec": 5,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Correct score [x:y]",
+   "fixtures_9_10dec": 84,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "DC & 1st Half Both Teams Score",
+   "fixtures_9_10dec": 139,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "DC & 2nd Half Both Teams Score",
+   "fixtures_9_10dec": 139,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "Double Chance",
+   "fixtures_9_10dec": 230,
+   "family": "double_chance",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Double Chance & GG/NG",
+   "fixtures_9_10dec": 151,
+   "family": "double_chance",
+   "status": "mapped-not-priced",
+   "reason": "Maps to double_chance but is not a candidate source for it \u2014 the family's pricing reads ['Double Chance']; evaluated, not selected."
+  },
+  {
+   "market": "Double Chance & Total",
+   "fixtures_9_10dec": 153,
+   "family": "double_chance",
+   "status": "mapped-not-priced",
+   "reason": "Maps to double_chance but is not a candidate source for it \u2014 the family's pricing reads ['Double Chance']; evaluated, not selected."
+  },
+  {
+   "market": "Double Chance - 1UP",
+   "fixtures_9_10dec": 136,
+   "family": "double_chance",
+   "status": "mapped-not-priced",
+   "reason": "Early-payout condition; the 1x2 pricing does not cover it \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Draw No Bet",
+   "fixtures_9_10dec": 230,
+   "family": "draw_no_bet",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Draw Or Any Clean Sheet",
+   "fixtures_9_10dec": 150,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No joint model for result-or-clean-sheet combos \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Draw Or GG/NG",
+   "fixtures_9_10dec": 150,
+   "family": "draw_or_btts",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Draw Or Over X.5",
+   "fixtures_9_10dec": 152,
+   "family": "result_and_totals",
+   "status": "mapped-not-priced",
+   "reason": "Or-Under/Or-Over combos are priced into result_and_totals by the batches' OR-markets block; the merge map now agrees."
+  },
+  {
+   "market": "Draw Or Under X.5",
+   "fixtures_9_10dec": 152,
+   "family": "result_and_totals",
+   "status": "mapped-not-priced",
+   "reason": "Or-Under/Or-Over combos are priced into result_and_totals by the batches' OR-markets block; the merge map now agrees."
+  },
+  {
+   "market": "Each GK 1+ Save in Each Half",
+   "fixtures_9_10dec": 21,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No saves model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Exact Bookings",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Exact Goals",
+   "fixtures_9_10dec": 118,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Exact-goal singles are not goal_bounds ranges \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Excluded Goals",
+   "fixtures_9_10dec": 217,
+   "family": "excluded_number_of_goals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Excluded Goals - 1st Half",
+   "fixtures_9_10dec": 160,
+   "family": "excluded_number_of_goals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Excluded Goals - Away",
+   "fixtures_9_10dec": 189,
+   "family": "excluded_number_of_goals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Excluded Goals - Home",
+   "fixtures_9_10dec": 189,
+   "family": "excluded_number_of_goals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "First Half Offsides 1X2",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "First Player Carded",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "First to Score for their Team",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "First-scorer variant; no player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Fouls 1X2",
+   "fixtures_9_10dec": 28,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Fouls Over/Under",
+   "fixtures_9_10dec": 43,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "GG in Both Halves Yes/No",
+   "fixtures_9_10dec": 136,
+   "family": "both_halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to both_halves but is not a candidate source for it \u2014 the family's pricing reads ['Away To Score In Both Halves', 'Both Halves Over 0.5', 'Both Halves Over X.5', 'Both Halves Under X.5', 'Home To Score In Both Halves']; evaluated, not selected."
+  },
+  {
+   "market": "GG or Over 2.5 Goals",
+   "fixtures_9_10dec": 21,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No joint model for BTTS-or-totals combos \u2014 evaluated, not selected."
+  },
+  {
+   "market": "GG/NG",
+   "fixtures_9_10dec": 195,
+   "family": "btts",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "GG/NG 2+",
+   "fixtures_9_10dec": 195,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "Goal Bounds",
+   "fixtures_9_10dec": 216,
+   "family": "goal_bounds",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Goal Bounds - 1st Half",
+   "fixtures_9_10dec": 160,
+   "family": "goal_bounds",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Goal Bounds - Away",
+   "fixtures_9_10dec": 189,
+   "family": "goal_bounds",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Goal Bounds - Home",
+   "fixtures_9_10dec": 189,
+   "family": "goal_bounds",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Goal Kicks 1x2",
+   "fixtures_9_10dec": 22,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No goal-kick model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Goal Kicks Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Goal Range",
+   "fixtures_9_10dec": 116,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Goal-range market; the goal_bounds pricing reads only the Goal Bounds partition \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Goal Scored by a Substitution",
+   "fixtures_9_10dec": 22,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No substitution-goal model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Goal Scored with a Header",
+   "fixtures_9_10dec": 9,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No headed-goal model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "H2H Most Goals",
+   "fixtures_9_10dec": 42,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Player head-to-head prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "H2H Most Goals + Assists",
+   "fixtures_9_10dec": 37,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Player head-to-head prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "H2H Player Assists",
+   "fixtures_9_10dec": 37,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "H2H Player Fouls",
+   "fixtures_9_10dec": 37,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "H2H Player Saves",
+   "fixtures_9_10dec": 36,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "H2H Player Shots on Target",
+   "fixtures_9_10dec": 37,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "H2H Player total shots",
+   "fixtures_9_10dec": 37,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "HT Away Total Odd/Even",
+   "fixtures_9_10dec": 165,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "HT Away to Win to Nil Yes/No",
+   "fixtures_9_10dec": 165,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "HT DC and Over/Under",
+   "fixtures_9_10dec": 136,
+   "family": "result_and_totals",
+   "status": "mapped-not-priced",
+   "reason": "Maps to result_and_totals but is not a candidate source for it \u2014 the family's pricing reads ['1X2 & Over/Under', 'Away Team Or Over X.5', 'Away Team Or Under X.5', 'Draw Or Over X.5', 'Draw Or Under X.5', 'Home Team Or Over X.5', 'Home Team Or Under X.5']; evaluated, not selected."
+  },
+  {
+   "market": "HT Home Total Odd/Even",
+   "fixtures_9_10dec": 165,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "HT Home to Win to Nil Yes/No",
+   "fixtures_9_10dec": 165,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "HT/FT & 1st Half Total",
+   "fixtures_9_10dec": 141,
+   "family": "halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to halves but is not a candidate source for it \u2014 the family's pricing reads ['1st Half - Over/Under', '2nd Half - Double Chance', '2nd Half - Over/Under', '2nd Half - Total', 'Away To Win Either Half', 'Home To Win Either Half']; evaluated, not selected."
+  },
+  {
+   "market": "HT/FT & Exact Goals",
+   "fixtures_9_10dec": 141,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Exact-goal singles are not goal_bounds ranges \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Halftime/Fulltime",
+   "fixtures_9_10dec": 167,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No HT x FT joint model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Halftime/Fulltime & Total",
+   "fixtures_9_10dec": 141,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No HT x FT joint model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Halftime/fulltime correct score",
+   "fixtures_9_10dec": 141,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No correct-score selection model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Handicap",
+   "fixtures_9_10dec": 222,
+   "family": "handicap_3way",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Highest Scoring Half",
+   "fixtures_9_10dec": 167,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No highest-half model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Highest Scoring Half",
+   "fixtures_9_10dec": 160,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No highest-half model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home No Bet",
+   "fixtures_9_10dec": 153,
+   "family": "draw_no_bet",
+   "status": "mapped-not-priced",
+   "reason": "DNB-shaped (one side + Draw, other side void); the DNB family is priced from the Draw No Bet market."
+  },
+  {
+   "market": "Home O/U",
+   "fixtures_9_10dec": 194,
+   "family": "team_totals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Home Offsides Over/Under",
+   "fixtures_9_10dec": 43,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Or Any Clean Sheet",
+   "fixtures_9_10dec": 150,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No joint model for result-or-clean-sheet combos \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Posts and Crossbars O/U",
+   "fixtures_9_10dec": 24,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No woodwork model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team Clean Sheet",
+   "fixtures_9_10dec": 195,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No clean-sheet model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team Corner Range",
+   "fixtures_9_10dec": 61,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Corner-range market; the corners pricing covers Over/Under lines only \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team Exact Bookings",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Team Exact Goals",
+   "fixtures_9_10dec": 190,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Exact-goal singles are not goal_bounds ranges \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team Fouls Over/Under",
+   "fixtures_9_10dec": 43,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Team Goal Kicks Over/Under",
+   "fixtures_9_10dec": 25,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Team Multigoals",
+   "fixtures_9_10dec": 150,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Goal-range market; the goal_bounds pricing reads only the Goal Bounds partition \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team Odd/Even",
+   "fixtures_9_10dec": 150,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team Or GG/NG",
+   "fixtures_9_10dec": 150,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "Home Team Or Over X.5",
+   "fixtures_9_10dec": 152,
+   "family": "result_and_totals",
+   "status": "mapped-not-priced",
+   "reason": "Or-Under/Or-Over combos are priced into result_and_totals by the batches' OR-markets block; the merge map now agrees."
+  },
+  {
+   "market": "Home Team Or Under X.5",
+   "fixtures_9_10dec": 152,
+   "family": "result_and_totals",
+   "status": "mapped-not-priced",
+   "reason": "Or-Under/Or-Over combos are priced into result_and_totals by the batches' OR-markets block; the merge map now agrees."
+  },
+  {
+   "market": "Home Team Sending Off",
+   "fixtures_9_10dec": 44,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No sending-off model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team Shots Over/Under",
+   "fixtures_9_10dec": 51,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Team Shots on Target O/U",
+   "fixtures_9_10dec": 52,
+   "family": "shots_on_target",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Home Team Tackles Over/Under",
+   "fixtures_9_10dec": 16,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Team Throw-Ins Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Team Total Bookings",
+   "fixtures_9_10dec": 32,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Home Team Total Corners",
+   "fixtures_9_10dec": 68,
+   "family": "corners",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Home Team Win To Nil",
+   "fixtures_9_10dec": 151,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No win-to-nil model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team to lead by 1 Goal",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team to lead by 2 Goals",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home Team to lead by 3 Goals",
+   "fixtures_9_10dec": 136,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No lead-margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Home To Score In Both Halves",
+   "fixtures_9_10dec": 164,
+   "family": "both_halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Home To Win Both Halves",
+   "fixtures_9_10dec": 141,
+   "family": "both_halves",
+   "status": "mapped-not-priced",
+   "reason": "Maps to both_halves but is not a candidate source for it \u2014 the family's pricing reads ['Away To Score In Both Halves', 'Both Halves Over 0.5', 'Both Halves Over X.5', 'Both Halves Under X.5', 'Home To Score In Both Halves']; evaluated, not selected."
+  },
+  {
+   "market": "Home To Win Either Half",
+   "fixtures_9_10dec": 142,
+   "family": "halves",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Last Corner",
+   "fixtures_9_10dec": 58,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No corner-sequence model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Last Goal",
+   "fixtures_9_10dec": 112,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No goal-sequence model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Last Goalscorer",
+   "fixtures_9_10dec": 62,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "Last-scorer variant; no player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Match Cards",
+   "fixtures_9_10dec": 42,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Match Cards 1st Half",
+   "fixtures_9_10dec": 42,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Match Cards 2nd Half",
+   "fixtures_9_10dec": 42,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Match Penalty Scored",
+   "fixtures_9_10dec": 31,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No penalty-event model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Match Shots Outside Box",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Multigoals",
+   "fixtures_9_10dec": 152,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Goal-range market; the goal_bounds pricing reads only the Goal Bounds partition \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Multiscores",
+   "fixtures_9_10dec": 152,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No multiscore model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Next Goal",
+   "fixtures_9_10dec": 114,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No goal-sequence model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "No Draw Both Teams To Score Y/N",
+   "fixtures_9_10dec": 137,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "Odd/Even",
+   "fixtures_9_10dec": 225,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Odd/Even Corners",
+   "fixtures_9_10dec": 61,
+   "family": "corners",
+   "status": "mapped-not-priced",
+   "reason": "No odd/even model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Offsides Over/Under",
+   "fixtures_9_10dec": 43,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Over/Under",
+   "fixtures_9_10dec": 228,
+   "family": "totals",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Over/Under & GG/NG",
+   "fixtures_9_10dec": 151,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Maps to btts but is not a candidate source for it \u2014 the family's pricing reads ['GG/NG', 'Which Team To Score']; evaluated, not selected."
+  },
+  {
+   "market": "Over/Under - Early Goals",
+   "fixtures_9_10dec": 136,
+   "family": "totals",
+   "status": "mapped-not-priced",
+   "reason": "Maps to totals but is not a candidate source for it \u2014 the family's pricing reads ['Over/Under']; evaluated, not selected."
+  },
+  {
+   "market": "Overtime & Goal",
+   "fixtures_9_10dec": 11,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No overtime model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player 1st half shots on target",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player 2nd half shots on target",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Assists",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Fouls",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Fouls Won",
+   "fixtures_9_10dec": 37,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Goals",
+   "fixtures_9_10dec": 27,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Not to Score",
+   "fixtures_9_10dec": 42,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Offsides",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Passes",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player SOT outside box",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player Saves",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player To Be Carded",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Player To Be Sent Off",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player To Score and Assist",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "Combo needs an assist model as well as a player-goal model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player To Score or Assist",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "Combo needs an assist model as well as a player-goal model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player left foot shots on target",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player right foot SOT",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player shots",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player shots on goal",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player tackles",
+   "fixtures_9_10dec": 9,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Player prop; no player-level model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player to Score Free-Kick",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model (and no free-kick-goal model) \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player to be carded",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Player to score in 1st half",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player to score in 2nd half",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player to score in both halves",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player to score with left foot",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model (and no foot-split model) \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Player to score with right foot",
+   "fixtures_9_10dec": 31,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "No player-level pricing model (and no foot-split model) \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Posts and Crossbars O/U",
+   "fixtures_9_10dec": 45,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No woodwork model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Pre-canned BB",
+   "fixtures_9_10dec": 3,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Bookie combo product; no model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Saves 1X2",
+   "fixtures_9_10dec": 2,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No saves model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Saves Over/Under",
+   "fixtures_9_10dec": 2,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Sending Off",
+   "fixtures_9_10dec": 44,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No sending-off model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Shots 1X2",
+   "fixtures_9_10dec": 31,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Shots Over/Under",
+   "fixtures_9_10dec": 52,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Shots on Target 1X2",
+   "fixtures_9_10dec": 32,
+   "family": "shots_on_target",
+   "status": "registered-not-priced",
+   "reason": "SoT 1X2: no count-comparison model (same as Corners 1X2) \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Shots on Target Over/Under",
+   "fixtures_9_10dec": 52,
+   "family": "shots_on_target",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "Smart Combo",
+   "fixtures_9_10dec": 10,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Bookie combo product; no model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Tackles Over/Under",
+   "fixtures_9_10dec": 16,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Team 2nd half shots on target",
+   "fixtures_9_10dec": 31,
+   "family": "shots_on_target",
+   "status": "registered-not-priced",
+   "reason": "2nd-half SoT: no half-split SoT rates \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Team Assists",
+   "fixtures_9_10dec": 37,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Assist prop; no assist model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Throw-Ins 1X2",
+   "fixtures_9_10dec": 27,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No throw-in model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Throw-Ins Over/Under",
+   "fixtures_9_10dec": 27,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "To Qualify",
+   "fixtures_9_10dec": 11,
+   "family": "to_qualify",
+   "status": "priced",
+   "reason": ""
+  },
+  {
+   "market": "To Score A Header",
+   "fixtures_9_10dec": 31,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "Player/match header-goal prop; no headed-goal model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "To Score From Outside the Box",
+   "fixtures_9_10dec": 31,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No shot-location model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "To score in first 10 mins",
+   "fixtures_9_10dec": 31,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No minute-bracket goal model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Total Booking Points",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Which Team To Score",
+   "fixtures_9_10dec": 190,
+   "family": "btts",
+   "status": "mapped-not-priced",
+   "reason": "Its 'Both teams' outcome is already priced as BTTS Yes (batch fallback when no GG/NG market); the merge map now agrees."
+  },
+  {
+   "market": "Will There Be A P. S.",
+   "fixtures_9_10dec": 11,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No penalty-shootout model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Will There Be Overtime",
+   "fixtures_9_10dec": 11,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No overtime model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Winning Margin",
+   "fixtures_9_10dec": 152,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No margin model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Winning Method",
+   "fixtures_9_10dec": 9,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No winning-method model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Xth Booking",
+   "fixtures_9_10dec": 50,
+   "family": "cards_shots_fouls_offsides",
+   "status": "cut",
+   "reason": "Cut family \u2014 evaluated, not selected (F-226/F-228)."
+  },
+  {
+   "market": "Xth Corner",
+   "fixtures_9_10dec": 58,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No corner-sequence model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Xth Goal & 1X2",
+   "fixtures_9_10dec": 112,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No goal-sequence/timing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Xth Goal Scored (10 Min)",
+   "fixtures_9_10dec": 112,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No goal-sequence/timing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Xth Goal Scored (15 Min)",
+   "fixtures_9_10dec": 112,
+   "family": null,
+   "status": "evaluated-not-selected",
+   "reason": "No goal-sequence/timing model \u2014 evaluated, not selected."
+  },
+  {
+   "market": "Xth Goalscorer",
+   "fixtures_9_10dec": 62,
+   "family": "anytime_goalscorer",
+   "status": "registered-not-priced",
+   "reason": "Nth-scorer variant; no player-level pricing model \u2014 evaluated, not selected."
+  }
+ ]
+}
