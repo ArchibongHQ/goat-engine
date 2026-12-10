@@ -55,6 +55,8 @@ import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.request
 from datetime import date, datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -72,6 +74,16 @@ DEFAULT_BUDGET = 150    # max credits per CLI chunk (hard cap 1000)
 DISCOVERY_BUDGET = 40   # max search credits per run (2 per team)
 FOTMOB_TEAM_URL_RE = re.compile(
     r"(?:www\.)?fotmob\.com/teams/\d+(?:/[a-z0-9\-]+)?", re.I)
+# FotMob also surfaces the team id inside league-stats URLs, e.g.
+# https://www.fotmob.com/leagues/47/stats/season/36781/players/
+# total_high_claim/team/9825/arsenal-loanplayers-players
+# — /team/<id>/ with no /teams/<id> URL anywhere in the result.
+# The old extractor missed those entirely, which is why discovery
+# resolved 0 of 67 teams (10 Dec 2026 probe).
+FOTMOB_TEAM_ID_RE = re.compile(
+    r"fotmob\.com[^\"' ]*?/team/(\d+)(?:/|\"|'|$)", re.I)
+FOTMOB_TEAM_OVERVIEW_RE = re.compile(
+    r"/teams/(\d+)/overview/([a-z0-9\-]+)", re.I)
 FOTMOB_TEAM_SEARCH_OBJECTIVE = (
     "Find the FotMob team page URL for the named club.")
 
@@ -111,15 +123,21 @@ def extract_fotmob_team_url(search_result):
     """Find a fotmob.com/teams/<id> URL in a raw search result.
 
     The search tool returns an untyped dict; walk it for any string
-    matching the team-URL pattern. Returns the URL (with https
-    scheme) or None. No URL is ever guessed from a team name.
+    matching the team-URL pattern. A direct /teams/<id> URL is
+    preferred and returned as found; a team id found only inside
+    another FotMob URL (e.g. a league-stats URL carrying /team/<id>/)
+    is normalised to the canonical https://www.fotmob.com/teams/<id>.
+    Returns the URL or None. No URL is ever guessed from a team name.
     """
-    found = []
+    direct, fragments = [], []
 
     def walk(node):
         if isinstance(node, str):
             for m in FOTMOB_TEAM_URL_RE.finditer(node):
-                found.append("https://" + m.group(0).lower())
+                direct.append("https://" + m.group(0).lower())
+            for m in FOTMOB_TEAM_ID_RE.finditer(node):
+                fragments.append(
+                    "https://www.fotmob.com/teams/%s" % m.group(1))
         elif isinstance(node, dict):
             for v in node.values():
                 walk(v)
@@ -128,22 +146,162 @@ def extract_fotmob_team_url(search_result):
                 walk(v)
 
     walk(search_result)
-    return found[0] if found else None
+    if direct:
+        return direct[0]
+    return fragments[0] if fragments else None
 
 
-def discover_fotmob_team_url(team_name, search_fn=None):
+def extract_fotmob_team_ids(search_result):
+    """All distinct FotMob team ids in a raw search result, first-seen
+    order, from both /teams/<id> URLs and /team/<id>/ fragments.
+
+    Used by the backfill / ambiguity handling: more than one distinct
+    id means the search did not pin the team down, and the caller
+    must not guess.
+    """
+    ids = []
+
+    def walk(node):
+        if isinstance(node, str):
+            for m in FOTMOB_TEAM_URL_RE.finditer(node):
+                team_id = m.group(0).split("/teams/")[1].split("/")[0]
+                if team_id not in ids:
+                    ids.append(team_id)
+            for m in FOTMOB_TEAM_ID_RE.finditer(node):
+                if m.group(1) not in ids:
+                    ids.append(m.group(1))
+        elif isinstance(node, dict):
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(search_result)
+    return ids
+
+
+def _slug_matches_team(slug, team_name):
+    """Does a FotMob team slug name the team? Strict: the normalised
+    slug must EQUAL the normalised team name ('real-madrid' ==
+    'Real Madrid'). A looser token-subset check would accept the
+    wrong club for single-token names ('inter' is a token of
+    'inter-miami' and of 'inter-club-descaldes'), and a miss is
+    always safer than a wrong team — an undiscovered team is simply
+    retried later. Never used to guess: it only confirms."""
+    return xf.norm_name(slug.replace("-", " ")) == xf.norm_name(team_name)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect handler that refuses to follow: the 308 response
+    itself is the signal (see verify_fotmob_team_id)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fotmob_team_slug(team_id, opener=None):
+    """The FotMob slug for a team id, from its 308 redirect.
+
+    GET https://www.fotmob.com/teams/<id> without following
+    redirects: a valid team id answers 308 Permanent Redirect to
+    /teams/<id>/overview/<slug>; a bogus id answers 200 with the
+    Next.js shell and no redirect. Returns the slug or None. Any
+    network failure is None, never a crash.
+    """
+    if not str(team_id).isdigit():
+        return None
+    url = "https://www.fotmob.com/teams/%s" % team_id
+    opener = opener or urllib.request.build_opener(_NoRedirect())
+    try:
+        opener.open(urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0"}), timeout=10)
+        return None  # 200: no redirect — not a real team page
+    except urllib.error.HTTPError as e:
+        if e.code not in (301, 302, 303, 307, 308):
+            return None
+        loc = (e.headers or {}).get("Location", "") or ""
+        m = FOTMOB_TEAM_OVERVIEW_RE.search(loc)
+        if not m or int(m.group(1)) != int(team_id):
+            return None
+        return m.group(2)
+    except Exception:  # noqa: BLE001 - verification is best-effort
+        return None
+
+
+def verify_fotmob_team_id(team_id, team_name, opener=None):
+    """Verify a FotMob team id really is the named team.
+
+    The slug from the id's 308 redirect must name the team
+    (see _slug_matches_team). Returns (team_id, slug) or None.
+    Any network failure is a skip, never a crash.
+    """
+    slug = fotmob_team_slug(team_id, opener=opener)
+    if slug is None:
+        return None
+    return (int(team_id), slug) if _slug_matches_team(slug, team_name) \
+        else None
+
+
+def discover_fotmob_team_url(team_name, search_fn=None, verify_fn=None):
     """Discover one team's FotMob team-page URL via search (2 credits).
 
-    Returns the URL or None. Any search failure is a skip, never a
-    crash: discovery must not fail the refresh run.
+    Returns the URL or None. Every candidate id from the search
+    result is verified against FotMob (308 redirect + slug names the
+    team) before it is trusted; an unverified candidate is skipped,
+    never returned. Any search failure is a skip, never a crash:
+    discovery must not fail the refresh run.
     """
     search = search_fn or xf.search
+    verify = verify_fn or verify_fotmob_team_id
     try:
         result = search("FotMob %s team" % team_name,
                         objective=FOTMOB_TEAM_SEARCH_OBJECTIVE, limit=5)
     except Exception:  # noqa: BLE001 - discovery is best-effort by design
         return None
-    return extract_fotmob_team_url(result)
+    candidates = []
+    for team_id in extract_fotmob_team_ids(result):
+        # Re-derive the URL for this id: the first /teams/ hit may
+        # belong to another id when several are present.
+        full = None
+        for node_url in _all_fotmob_urls(result):
+            if "/teams/%s" % team_id in node_url:
+                full = node_url
+                break
+        candidates.append(
+            (full or "https://www.fotmob.com/teams/%s" % team_id,
+             team_id))
+    seen = set()
+    for url, team_id in candidates:
+        if team_id in seen:
+            continue
+        seen.add(team_id)
+        try:
+            if verify(team_id, team_name):
+                return url
+        except Exception:  # noqa: BLE001 - a failed check is a skip
+            continue
+    return None
+
+
+def _all_fotmob_urls(search_result):
+    """Every fotmob.com/teams/<id> URL string in a search result,
+    as found, in first-seen order."""
+    urls = []
+
+    def walk(node):
+        if isinstance(node, str):
+            for m in FOTMOB_TEAM_URL_RE.finditer(node):
+                urls.append("https://" + m.group(0).lower())
+        elif isinstance(node, dict):
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(search_result)
+    return urls
 
 
 def merge_rows(existing, new):
@@ -175,7 +333,7 @@ def merge_rows(existing, new):
 def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         cache_dir=None, n=5, budget=DEFAULT_BUDGET,
         max_teams=DEFAULT_MAX_TEAMS, discover=True, cli_path=None,
-        search_fn=None):
+        search_fn=None, verify_fn=None):
     """Run the FotMob refresh. Returns (exit_code, heartbeat dict)."""
     cli_path = cli_path or CLI_PATH
     fixtures_path = fixtures_path or os.path.join(run_dir, "fixtures.json")
@@ -256,7 +414,8 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         entry = url_map.get(xf.norm_name(name)) or {}
         url = entry.get("fotmob_team_url")
         if not url and discover and search_spend + 2 <= DISCOVERY_BUDGET:
-            url = discover_fotmob_team_url(name, search_fn=search_fn)
+            url = discover_fotmob_team_url(
+                name, search_fn=search_fn, verify_fn=verify_fn)
             search_spend += 2
             if url:
                 entry = dict(entry)

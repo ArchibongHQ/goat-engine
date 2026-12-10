@@ -16,6 +16,7 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -154,6 +155,92 @@ class TestDiscoverFotmobUrl(unittest.TestCase):
             "Nowhere Rovers", search_fn=_fake_search({}))
         self.assertIsNone(url)
 
+    def test_finds_team_id_inside_league_stats_url(self):
+        # The 10 Dec 2026 probe root cause: search results surface
+        # /team/<id>/ inside league-stats URLs, with no /teams/ URL.
+        result = {"results": [
+            {"url": "https://www.fotmob.com/leagues/47/stats/season/"
+                    "36781/players/total_high_claim/team/9825/"
+                    "arsenal-loanplayers-players",
+             "title": "Arsenal"}]}
+        self.assertEqual(
+            fxr.extract_fotmob_team_url(result),
+            "https://www.fotmob.com/teams/9825")
+
+    def test_teams_url_preferred_over_team_id_fragment(self):
+        result = {"results": [
+            {"url": "https://www.fotmob.com/leagues/47/stats/season/1/"
+                    "players/x/team/9825/arsenal-players",
+             "title": "stats"},
+            {"url": "https://www.fotmob.com/teams/9825/arsenal",
+             "title": "Arsenal"}]}
+        self.assertEqual(
+            fxr.extract_fotmob_team_url(result),
+            "https://www.fotmob.com/teams/9825/arsenal")
+
+    def test_extract_team_ids_distinct_first_seen_order(self):
+        result = {"results": [
+            {"url": "https://www.fotmob.com/teams/9825/arsenal"},
+            {"url": "https://www.fotmob.com/leagues/47/stats/season/1/"
+                    "players/x/team/8456/manchester-city-players"},
+            {"url": "https://www.fotmob.com/teams/9825/arsenal"}]}
+        self.assertEqual(fxr.extract_fotmob_team_ids(result),
+                         ["9825", "8456"])
+
+    def test_verify_accepts_matching_slug(self):
+        opener = _fake_opener_308("/teams/9825/overview/arsenal")
+        self.assertEqual(
+            fxr.verify_fotmob_team_id("9825", "Arsenal", opener=opener),
+            (9825, "arsenal"))
+
+    def test_verify_rejects_wrong_slug(self):
+        opener = _fake_opener_308("/teams/9825/overview/arsenal")
+        self.assertIsNone(
+            fxr.verify_fotmob_team_id("9825", "Chelsea", opener=opener))
+
+    def test_verify_rejects_200_no_redirect(self):
+        class Opener:  # 200: a bogus id serves the shell, no redirect
+            def open(self, req, timeout=None):
+                return None
+
+        self.assertIsNone(
+            fxr.verify_fotmob_team_id("9825", "Arsenal", opener=Opener()))
+
+    def test_team_slug_from_308_redirect(self):
+        opener = _fake_opener_308("/teams/8564/overview/milan")
+        self.assertEqual(fxr.fotmob_team_slug("8564", opener=opener),
+                         "milan")
+        # The redirect names a different id than the one requested.
+        self.assertIsNone(fxr.fotmob_team_slug("99999999", opener=opener))
+
+    def test_discovery_returns_nothing_when_verification_fails(self):
+        search = _fake_search({
+            "Everton": "https://www.fotmob.com/teams/8667/everton"})
+        url = fxr.discover_fotmob_team_url(
+            "Everton", search_fn=search,
+            verify_fn=lambda team_id, team_name: None)
+        self.assertIsNone(url)
+
+    def test_discovery_returns_verified_url(self):
+        search = _fake_search({
+            "Everton": "https://www.fotmob.com/teams/8667/everton"})
+        url = fxr.discover_fotmob_team_url(
+            "Everton", search_fn=search,
+            verify_fn=lambda team_id, team_name: (int(team_id), "everton"))
+        self.assertEqual(url, "https://www.fotmob.com/teams/8667/everton")
+
+
+def _fake_opener_308(location):
+    """An opener whose open() raises the 308 a real FotMob team id
+    answers with, redirecting to ``location``."""
+    class Opener:
+        def open(self, req, timeout=None):
+            raise urllib.error.HTTPError(
+                req.full_url, 308, "Permanent Redirect",
+                {"Location": location}, None)
+
+    return Opener()
+
 
 class TestMergeRows(unittest.TestCase):
     def test_appends_new_and_skips_duplicates(self):
@@ -211,7 +298,8 @@ class TestRefreshRun(unittest.TestCase):
         try:
             return fxr.run(
                 self.run_dir, RUN_DATE, team_urls_path=self.map_path,
-                cache_dir=self.cache_dir, search_fn=search_fn)
+                cache_dir=self.cache_dir, search_fn=search_fn,
+                verify_fn=lambda team_id, team_name: (int(team_id), "x"))
         finally:
             xp._run_cli_chunk = old_chunk
 
