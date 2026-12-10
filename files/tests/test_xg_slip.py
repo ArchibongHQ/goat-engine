@@ -150,8 +150,8 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_11_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 12)
+    def test_config_loads_and_has_13_slips(self):
+        self.assertEqual(len(self.cfg["approved_slips"]), 13)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -167,7 +167,10 @@ class TestXgConfig(unittest.TestCase):
         self.assertEqual(cat["build"]["n"], 10)
         self.assertEqual(cat["build"]["pool"], "eligible")
         self.assertTrue(cat["build"]["require_xg"])
-        self.assertEqual(cat["rank_key"], "combined_score")
+        # Phase 4 (adopted slip list, Peter 10 Dec 2026): top-N slips
+        # rank by calibrated edge; the old combined_score key rides
+        # as rank_key_legacy for the flag-OFF board.
+        self.assertEqual(cat["rank_key"], "edge")
         self.assertEqual(cat["max_legs"], 10)
         self.assertEqual(cat["tier"], 5)
         # Board position: after corners_10, before nonsenior (D-17
@@ -312,8 +315,14 @@ class TestXgSlipProof(unittest.TestCase):
             ["sr:match:73018778", "sr:match:72758398", "sr:match:72204356",
              "sr:match:72740902", "sr:match:72203998", "sr:match:72758392"])
 
-    def test_board_has_11_slips_in_board_order(self):
-        self.assertEqual(list(self.built), self.cfg["approved_slips"])
+    def test_board_has_12_slips_in_board_order_flag_off(self):
+        # Flag OFF (default): top_5 builds only when the Phase 4 flag
+        # is ON, so the built board is the 12-slip base in board
+        # order; the flag-ON 13-slip board is pinned in
+        # test_phase4_slip_list.
+        self.assertEqual(list(self.built),
+                         [n for n in self.cfg["approved_slips"]
+                          if n != "top_5"])
         self.assertEqual(len(self.built), 12)
 
 

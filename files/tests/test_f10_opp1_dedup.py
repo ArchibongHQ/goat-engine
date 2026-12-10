@@ -30,6 +30,17 @@ Fix (slip_builder.py): apply_exact_duplicate_dedup(), called at the
 end of build_slips() so every downstream consumer (slips.json, the
 booker, the report) sees the same board.
 
+Phase 4 (adopted slip list, Peter 10 Dec 2026 19:50 WAT): the dedup
+is REMOVED. Identical leg sets across slips are the expected outcome
+— slips are cuts of the same top-best pool — so with the Phase 4 flag
+ON the dedup does not run and both slips keep their legs. The
+function itself stays: it IS the flag-OFF path. The unit tests and
+the replays below pin the OFF behaviour (unchanged); the new
+TestPhase4DedupRemoved class pins the ON behaviour (identical sets
+survive). The flag is patched in those tests via
+slip_builder._phase4_enabled — the helper lives in goat_scoring.py
+(worker A) and no test here depends on its env var name.
+
 Run from files/tests: python3 -m unittest test_f10_opp1_dedup -v
 """
 import gzip
@@ -38,10 +49,26 @@ import math
 import os
 import sys
 import unittest
+from unittest import mock
+
 from ci_skip import requires_fixture
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNS = "/home/hatch/workspace/daily-runs"
+# Bundled fixture for the Phase 4 dedup tests: the 15 verdicts that
+# form the 2 Dec identical-slip triple, extracted from the real
+# 2026-12-02 verdicts.json (see fixtures/dedup_triple_2026-12-02.json).
+# The two Phase 4 tests used to read the live run folder
+# (load_day("2026-12-02")); that path does not exist in the GitHub
+# Actions runner, so both errored in CI with FileNotFoundError for
+# .../2026-12-02/verdicts.json.gz while passing locally. The bundled
+# fixture makes them self-contained: they run identically in CI and
+# on the VM, with the same assertions. The TestReplay tests below
+# still use the real run folders and skip in CI via requires_fixture.
+# (Named to avoid the repo's **/verdicts*.json gitignore rule.)
+FIXTURE_TRIPLE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "fixtures", "dedup_triple_2026-12-02.json")
 sys.path.insert(0, STAGE)
 
 import slip_builder  # noqa: E402
@@ -87,6 +114,26 @@ def recorded_leg_ids(day, display_name):
     return frozenset()
 
 
+def load_fixture_triple():
+    """(verdicts list, cfg dict, league-table dict) from the bundled
+    2 Dec triple fixture — no run-folder read, so this works in CI.
+
+    The fixture holds exactly the 15 verdicts that form the
+    thousand_odds == lottery_ticket == twenty_thousand_odds triple
+    under the current rules (the eligible pool is those 15: first-
+    reach-1000, top-40 and accumulate-to-20000 all take all of them,
+    product 238.14 < 1000). Verified against the full 125-verdict
+    day file: the built board's slip counts are identical for every
+    slip (three_odds 0, hundred_odds 12, thousand_odds 15,
+    defensible_10 10, halves_10 4, corners_10 5, the rest 0)."""
+    with open(FIXTURE_TRIPLE, encoding="utf-8") as f:
+        verdicts = json.load(f)["verdicts"]
+    cfg = slip_builder.load_config(CFG_PATH)
+    with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
+        league_table = json.load(f)
+    return verdicts, cfg, league_table
+
+
 def load_day(day):
     """(verdicts list, cfg dict, league-table dict) for one day.
 
@@ -130,6 +177,72 @@ def unpin_booker_context(mod, saved):
         mod.RANKERS.pop("edge_winsorized", None)
     else:
         mod.RANKERS["edge_winsorized"] = ranker
+
+
+class Phase4On:
+    """Run the block with the Phase 4 flag ON (or OFF), by patching
+    the builder's flag reader."""
+
+    def __init__(self, on=True):
+        self._patch = mock.patch.object(
+            slip_builder, "_phase4_enabled", return_value=on)
+
+    def __enter__(self):
+        return self._patch.__enter__()
+
+    def __exit__(self, *exc):
+        return self._patch.__exit__(*exc)
+
+
+class TestPhase4DedupRemoved(unittest.TestCase):
+    """Phase 4: the Opp-1 dedup is removed. Identical leg sets
+    survive with the flag ON; the old behaviour is preserved with
+    the flag OFF (pinned by TestDedupUnit and TestReplay above)."""
+
+    def setUp(self):
+        self._saved_pin = pin_booker_context(slip_builder)
+
+    def tearDown(self):
+        unpin_booker_context(slip_builder, self._saved_pin)
+
+    def test_board_keeps_identical_slips_flag_on(self):
+        # Full board, flag ON: no slip is emptied as a duplicate of
+        # another, even when two slips hold the same leg set.
+        # Self-contained: the bundled triple fixture, not the live
+        # run folder (which does not exist in CI).
+        verdicts, cfg, league_table = load_fixture_triple()
+        with Phase4On(True):
+            built = slip_builder.build_slips(verdicts, None, cfg,
+                                             league_table=league_table)
+        for name, slip in built.items():
+            self.assertNotIn("duplicate_of", slip, name)
+            self.assertNotIn("duplicate_legs", slip, name)
+        # The old 2 Dec triple is still a triple — all three slips
+        # hold the same legs — but all three keep them now.
+        triple = [built[n]["legs"] for n in
+                  ("thousand_odds", "lottery_ticket",
+                   "twenty_thousand_odds")]
+        self.assertTrue(all(len(legs) > 0 for legs in triple))
+        sets = [{v["eventId"] for v in legs} for legs in triple]
+        self.assertEqual(sets[0], sets[1])
+        self.assertEqual(sets[1], sets[2])
+
+    def test_board_still_dedups_flag_off(self):
+        # Same board, flag OFF: the old behaviour — the later
+        # duplicates are emptied and marked.
+        # Self-contained: the bundled triple fixture, not the live
+        # run folder (which does not exist in CI).
+        verdicts, cfg, league_table = load_fixture_triple()
+        with Phase4On(False):
+            built = slip_builder.build_slips(verdicts, None, cfg,
+                                             league_table=league_table)
+        self.assertEqual(built["lottery_ticket"]["legs"], [])
+        self.assertEqual(built["lottery_ticket"]["duplicate_of"],
+                         "thousand_odds")
+        self.assertEqual(built["twenty_thousand_odds"]["legs"], [])
+        self.assertEqual(built["twenty_thousand_odds"]["duplicate_of"],
+                         "thousand_odds")
+        self.assertEqual(len(built["thousand_odds"]["legs"]), 15)
 
 
 class TestDedupUnit(unittest.TestCase):

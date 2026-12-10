@@ -369,7 +369,7 @@ class TestConfigAndCoverage(unittest.TestCase):
                          "story_conviction")
         self.assertEqual(cats["thousand_odds"]["rank_key"],
                          "story_conviction")
-        self.assertEqual(cfg["version"], "slips_config 2.4")
+        self.assertEqual(cfg["version"], "slips_config 2.5")
         # The stale "Hard cap 25 legs" note on the 1000-odds slip is
         # corrected: the build cap is 40.
         self.assertIn("Hard cap 40 legs",

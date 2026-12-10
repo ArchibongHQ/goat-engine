@@ -1204,8 +1204,13 @@ def main():
     # deferred to the end (as in the original script) and booked one leg
     # at a time. never_rebook categories are logged from
     # early_codes.json and never re-booked.
+    # Phase 4 (10 Dec 2026): a category the builder did not build
+    # (top_5 while the Phase 4 flag is OFF) has no legs in cats — leave
+    # it out of the booking order instead of KeyErroring on cats[name]
+    # below. The booking loop then books exactly the slips built.
     order = [c["name"] for c in cfg["categories"]
-             if c["name"] not in slip_builder.singles_categories(cfg)]
+             if c["name"] in cats
+             and c["name"] not in slip_builder.singles_categories(cfg)]
     for name in order:
         if name in never_rebook:
             # 4 Dec 2026 fix (Conflict A): early_codes.json records the

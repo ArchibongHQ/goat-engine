@@ -641,6 +641,12 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
     # mints one code per leg.
     for cat in cfg["categories"]:
         name = cat["name"]
+        # Phase 4 (10 Dec 2026): a category the builder did not build
+        # (top_5 while the Phase 4 flag is OFF) has no entry in built —
+        # skip it instead of KeyErroring. The report shows exactly the
+        # slips that were built.
+        if name not in built:
+            continue
         info = built[name]
         legs = info["legs"]
         note = cat.get("note") or ""

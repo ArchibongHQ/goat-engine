@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Config-driven slip construction for the GOAT Neural Engine (NE14).
 
-Builds the APPROVED 12-slip structure — the 10 slips (Peter, 2 Dec 2026
+Builds the APPROVED 13-slip structure — the 10 slips (Peter, 2 Dec 2026
 ~08:47 WAT, "Yes, build it as defined"), which replace plan section 14's
 22 categories, plus the 11th slip, xg_10 (Peter-ordered 5 Dec 2026
 ~23:58 WAT, issue #12: the top 10 legs by combined score among legs
 whose fixture carries xG data), plus the 12th slip, NONSENIOR (D-17,
 Peter 10 Dec 2026: junior / reserve / youth / women's fixtures get
-their own slip instead of mixing into the senior slips). All
+their own slip instead of mixing into the senior slips), plus the 13th
+slip, top_5 (Phase 4 adopted slip list, Peter 10 Dec 2026 19:50 WAT).
+While the Phase 4 flag is OFF the board is the old 12-slip board,
+byte-identical to base (see the Phase 4 gating section below). All
 slip-construction parameters live in slips_config.json — tiers, caps,
 bands, the Tier 4 quota rule, family definitions, eligibility
 thresholds, pools, build order and board order.
@@ -197,6 +200,29 @@ except ImportError:  # pragma: no cover - missing sibling module
     sharp_edge = None
     _SHARP_EDGE_AVAILABLE = False
 
+# Phase 4 (10 Dec 2026): the honest gap record when no Pinnacle
+# close exists on disk. December 2026 OddsPapi quota is exhausted
+# (250/250 used), so the 9 Dec sharp_closing.json holds 0 closes and
+# 10 Dec has none at all -- the gap path is the live path today.
+SHARP_GAP_REASON = ("Pinnacle close unavailable -- December quota "
+                    "exhausted")
+
+
+def _phase4_flag_on():
+    """True when the Phase 4 sharp-reference rules are live.
+
+    One flag, one reader: delegates to _phase4_enabled() below, which
+    reads goat_scoring.phase4_price_blind_ranking() lazily via the
+    sibling loader (explicit file path beside this module, immune to
+    the sys.path shadowing that a bare ``import goat_scoring`` would
+    hit). Default OFF: base behaviour exactly. (An earlier draft of
+    this helper fell back to the env var directly when the import
+    failed; that fallback is gone — the helper in goat_scoring.py IS
+    the env reader, following the Phase 3 pattern, so there is exactly
+    one source of truth for the flag.)
+    """
+    return _phase4_enabled()
+
 try:
     # Tier 1 calibrated pool (4 Dec 2026, C2/C5): the ratings module
     # (Dixon-Coles attack x defence lambda + calibrated P(Over 1.5))
@@ -291,7 +317,8 @@ class SlipConfigError(ValueError):
 # ---------------------------------------------------------------- config
 
 def load_config(path=None):
-    """Load and validate a slips config (v2.3, 12-slip structure).
+    """Load and validate a slips config (v2.5, 13-slip structure; 12
+    while the Phase 4 flag is OFF).
 
     Validation is fail-closed: the category list must be exactly the
     approved slips in board order, no category may be a retired name,
@@ -374,6 +401,11 @@ def load_config(path=None):
             raise SlipConfigError(
                 f"{path}: category {name!r} has unknown rank_key "
                 f"{cat.get('rank_key')!r}")
+        if (cat.get("rank_key_legacy") is not None
+                and cat["rank_key_legacy"] not in VALID_RANK_KEYS):
+            raise SlipConfigError(
+                f"{path}: category {name!r} has unknown rank_key_legacy "
+                f"{cat.get('rank_key_legacy')!r}")
         max_legs = cat.get("max_legs")
         if not isinstance(max_legs, int) or max_legs <= 0:
             raise SlipConfigError(
@@ -404,6 +436,12 @@ def load_config(path=None):
                 raise SlipConfigError(
                     f"{path}: category {name!r} top_n n {build['n']} "
                     f"exceeds max_legs {max_legs}")
+            if (build.get("n_legacy") is not None
+                    and (not isinstance(build["n_legacy"], int)
+                         or build["n_legacy"] <= 0)):
+                raise SlipConfigError(
+                    f"{path}: category {name!r} top_n needs a positive "
+                    f"n_legacy")
             fam = build.get("family")
             if fam is not None and fam not in fams:
                 raise SlipConfigError(
@@ -781,7 +819,7 @@ def validate_product_identity(products, leg_key=None):
 
 
 def singles_categories(cfg):
-    # The 12-slip structure has no singles categories (Top 10 singles is
+    # The 13-slip structure has no singles categories (Top 10 singles is
     # a pool inside the 20,000-odds slip, not separate codes). Kept so the
     # booking driver keeps working unchanged.
     return [c["name"] for c in cfg["categories"] if c.get("singles")]
@@ -1241,6 +1279,110 @@ def _goat_scoring_sibling():
     return mod
 
 
+# ------------------------------------------- Phase 4 gating (10 Dec 2026)
+#
+# Phase 4 (story-first rebuild) — the ADOPTED slip list (Peter,
+# 10 Dec 2026 19:50 WAT, "Adopt the 13-slip list as proposed", all 10
+# questions yes as proposed):
+#   - top-N slips rank by calibrated edge ("edge"); odds-target slips
+#     (100/1000 odds) keep story conviction (D-23); three_odds keeps
+#     calibrated_p. NO family quota, NO line cap, NO 25% cap anywhere.
+#   - Top 5 is a NEW provisional slip (top 5 by edge, any family).
+#     Trial rule, recorded in its config note (a rule, not a timer):
+#     14 scored days; keep if it wins as a slip at least twice or its
+#     legs hit at least 75%; retire otherwise. The verdict comes at
+#     the weekly review.
+#   - Opp-1 exact-duplicate dedup is REMOVED: identical leg sets
+#     across slips survive (they are cuts of the same top-best pool).
+#   - 1000-odds cap is 40 (the config already said 40; the stale "25"
+#     note was fixed earlier — see _build_composite).
+#   - Overnight is uncapped: all supported early selections (n=40,
+#     the pipeline ceiling).
+#   - VERIFIER_FLAG legs stay out of slips.
+#   - The old Top-40 product name retires (one name: "Lottery
+#     ticket"); Top 20 stays a board list, never a slip.
+#   - Thin day ships short with a reason, never pads. Top-40
+#     exact-40: the Lottery ticket holds exactly 40 legs when 40
+#     eligible legs exist.
+#
+# GATING DESIGN — one flag, one config file, no second config. The
+# config carries the ADOPTED (flag-ON) values as the primary keys
+# (rank_key "edge", overnight n=40) plus the old values under
+# *_legacy keys (rank_key_legacy "combined_score", overnight
+# n_legacy 6); categories that exist only under Phase 4 carry
+# "phase4_only": true (top_5). The builder resolves the effective
+# value through _effective_rank_key() / _effective_top_n() /
+# _effective_approved() below: flag ON reads the primary keys, flag
+# OFF reads the legacy keys (and drops phase4_only categories), so a
+# flag-OFF board is byte-identical to the 12-slip base — same slips,
+# same order, same legs, same dedup. The flag itself is
+# goat_scoring.phase4_price_blind_ranking() (worker A, following the
+# Phase 3 pattern), read LAZILY through _goat_scoring_sibling() —
+# never a top-level import (import cycle). Until that helper lands,
+# _phase4_enabled() reads as OFF: the new behaviour cannot leak into
+# a board before the flag exists.
+
+
+def _phase4_enabled():
+    """True when the Phase 4 adopted slip list is live.
+
+    Reads goat_scoring.phase4_price_blind_ranking() lazily via the
+    sibling loader (same pattern as calibrated_edge_of). A missing
+    sibling, a missing helper, or any error reads as OFF — the
+    adopted list never activates by accident, and flag-OFF boards
+    stay byte-identical to base."""
+    _gs = _goat_scoring_sibling()
+    if _gs is None:
+        return False
+    fn = getattr(_gs, "phase4_price_blind_ranking", None)
+    if fn is None:
+        return False
+    try:
+        return bool(fn())
+    except Exception:  # pragma: no cover - defensive
+        return False
+
+
+def _effective_rank_key(cat):
+    """The rank key a category builds with under the current flag.
+
+    Flag ON: the config rank_key (the adopted key — "edge" for the
+    top-N slips, story_conviction for the odds-target slips,
+    calibrated_p for three_odds). Flag OFF: rank_key_legacy when the
+    category names one (the old combined_score), else the rank_key.
+    """
+    if _phase4_enabled():
+        return cat.get("rank_key") or "combined_score"
+    return cat.get("rank_key_legacy") or cat.get("rank_key") \
+        or "combined_score"
+
+
+def _effective_top_n(cat):
+    """The take count a top_n category builds with under the current
+    flag. Flag ON: build.n (Overnight 40, uncapped). Flag OFF:
+    build.n_legacy when the category names one (Overnight 6, the old
+    behaviour), else build.n."""
+    build = cat["build"]
+    if _phase4_enabled():
+        return build["n"]
+    return build.get("n_legacy", build["n"])
+
+
+def _effective_approved(cfg):
+    """The slip list build_slips() outputs under the current flag.
+
+    Flag ON: every approved slip (13, including top_5). Flag OFF:
+    the approved slips minus the phase4_only categories (12 — the
+    base board, byte-identical). Board order is preserved either way.
+    """
+    approved = list(cfg["approved_slips"])
+    if _phase4_enabled():
+        return approved
+    cats = {c["name"]: c for c in cfg["categories"]}
+    return [name for name in approved
+            if not (cats.get(name) or {}).get("phase4_only")]
+
+
 def calibrated_edge_of(v):
     """The leg's calibrated edge in points, or None when it cannot be
     determined. The verdict's recorded ``value_edge`` IS the calibrated
@@ -1377,6 +1519,15 @@ def eligibility(v, cfg):
                                 "swap_target_audit")
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
+    if _phase4_enabled() and v.get("verifier_label") == "VERIFIER_FLAG":
+        # Phase 4 adopted slip list (Peter, 10 Dec 2026): a leg the
+        # verifier flagged ships labelled on the board, but it is
+        # NEVER slip-eligible — the flag is the evidence check, and
+        # the new list changes ordering, not eligibility. F-289: no
+        # slip path excluded flagged legs before this gate (the label
+        # was display-only); flag OFF keeps the old behaviour, so a
+        # flagged leg stays eligible there.
+        return False, "verifier_flag"
     gv = v.get("goal_verifier")
     if not isinstance(gv, dict):
         return False, "no_goal_verifier"
@@ -1670,20 +1821,28 @@ def _filtered_pool(cat, eligible, cfg):
 def _build_top_n(cat, eligible, cfg):
     build = cat["build"]
     pool = _filtered_pool(cat, eligible, cfg)
-    ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
-    legs = ranked[:build["n"]]
+    ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
+    n = _effective_top_n(cat)
+    legs = ranked[:n]
     qualified = len(pool)
     shortfall = None
-    if build.get("quota") and len(legs) < build["n"]:
-        shortfall = (f"books short: {len(legs)} of {build['n']} — only "
+    if build.get("quota") and len(legs) < n:
+        shortfall = (f"books short: {len(legs)} of {n} — only "
                      f"{qualified} eligible leg(s) in the pool; "
                      f"supported-only wins, never pads with a weak leg")
-    elif build.get("require_xg") and 0 < len(legs) < build["n"]:
+    elif build.get("require_xg") and 0 < len(legs) < n:
         # xG slip: the pool is small by construction (xG coverage is
         # partial until the fetchers land), so booking short is the
         # expected outcome, not a failure — say so on the board.
-        shortfall = (f"books short: {len(legs)} of {build['n']} — only "
+        shortfall = (f"books short: {len(legs)} of {n} — only "
                      f"{qualified} eligible leg(s) with xG data; "
+                     f"books short, never pads")
+    elif build.get("shortfall_when_short") and 0 < len(legs) < n:
+        # Phase 4 (top_5): a short slip ships short with a reason,
+        # never pads — the same honesty as the quota branch, for a
+        # slip whose size is a target, not a quota.
+        shortfall = (f"books short: {len(legs)} of {n} — only "
+                     f"{qualified} eligible leg(s) in the pool; "
                      f"books short, never pads")
     elif not legs:
         shortfall = ("empty: no eligible leg in the pool"
@@ -1764,7 +1923,7 @@ def _build_accumulate(cat, eligible, cfg):
     target, cap = build["target"], build["cap"]
     ceiling = build.get("ceiling")
     pool = _filtered_pool(cat, eligible, cfg)
-    ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
+    ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
     legs, prod, stopped, nxt = _accumulate_take(ranked, target, cap, ceiling)
     qualified = len(pool)
     shortfall = _accumulate_shortfall(
@@ -1850,7 +2009,8 @@ def _best_line_of(v):
     return clean, None
 
 
-def _synthetic_leg(v, line, sharp_closes=None):
+def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
+                   sharp_include_raw_close=False):
     """A verdict-shaped leg for a totals best line (NE25).
 
     The leg is NOT the verdict's selection: its market fields come from
@@ -1900,13 +2060,20 @@ def _synthetic_leg(v, line, sharp_closes=None):
     # flag exactly like a selected leg (the line is an Over 1.5
     # totals leg, so the Pinnacle 1X2 mapping covers it). With
     # sharp_closes None the feature is inert and nothing is attached.
+    # Phase 4: the gap reason / raw-close flag thread through from
+    # build_slips, so a synthetic leg records the same gap as a
+    # selected leg when no closes exist on disk.
     if sharp_closes is not None and _SHARP_EDGE_AVAILABLE:
-        sharp_edge.attach_sharp_edges([leg], sharp_closes)
+        sharp_edge.attach_sharp_edges(
+            [leg], sharp_closes, missing_reason=sharp_missing_reason,
+            include_raw_close=sharp_include_raw_close)
     return leg
 
 
 def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
-                            exclude_event_ids=None, sharp_closes=None):
+                            exclude_event_ids=None, sharp_closes=None,
+                            sharp_missing_reason=None,
+                            sharp_include_raw_close=False):
     """NE25: build three_odds from the WHOLE day's fixtures — every
     fixture whose evaluated totals line is Over 1.5 — instead of only
     from the board's selected legs.
@@ -1980,8 +2147,10 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
                 reasons["story_disagrees_on_line"] = reasons.get(
                     "story_disagrees_on_line", 0) + 1
                 continue
-        pool.append(_synthetic_leg(v, line, sharp_closes=sharp_closes))
-    ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
+        pool.append(_synthetic_leg(v, line, sharp_closes=sharp_closes,
+                                   sharp_missing_reason=sharp_missing_reason,
+                                   sharp_include_raw_close=sharp_include_raw_close))
+    ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
     legs, prod, stopped, nxt = _accumulate_take(
         ranked, target, cap, build.get("ceiling"))
     qualified = len(pool)
@@ -2223,7 +2392,9 @@ def _tier1_competition_excluded(league_name, league_table):
     return False, ""
 
 
-def _tier1_synthetic_leg(v, r, sharp_closes=None):
+def _tier1_synthetic_leg(v, r, sharp_closes=None,
+                         sharp_missing_reason=None,
+                         sharp_include_raw_close=False):
     """A verdict-shaped leg for a Tier 1 calibrated-pool fixture.
 
     The leg is NOT the verdict's selection: it books full-time
@@ -2306,9 +2477,12 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None):
         leg["track"] = v["track"]
     # F5b: a Tier 1 synthetic leg is an Over 1.5 totals leg, so the
     # Pinnacle 1X2 mapping covers it -- same attach as every other
-    # leg (sharp_closes None keeps the feature inert).
+    # leg (sharp_closes None keeps the feature inert). Phase 4: the
+    # gap reason / raw-close flag thread through from build_slips.
     if sharp_closes is not None and _SHARP_EDGE_AVAILABLE:
-        sharp_edge.attach_sharp_edges([leg], sharp_closes)
+        sharp_edge.attach_sharp_edges(
+            [leg], sharp_closes, missing_reason=sharp_missing_reason,
+            include_raw_close=sharp_include_raw_close)
     return leg
 
 
@@ -2687,7 +2861,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  regen_time=None,
                                  exclude_event_ids=None,
                                  enforce_strict_tier=None,
-                                 sharp_closes=None):
+                                 sharp_closes=None,
+                                 sharp_missing_reason=None,
+                                 sharp_include_raw_close=False):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
 
@@ -2787,7 +2963,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                      + "; ".join(acc["failed_tests"]) + "; " + acc_txt)
         return [], qualified, shortfall, notes
     legs = [_tier1_synthetic_leg(verdict_by_id[r["eventId"]], r,
-                                 sharp_closes=sharp_closes)
+                                 sharp_closes=sharp_closes,
+                                 sharp_missing_reason=sharp_missing_reason,
+                                 sharp_include_raw_close=sharp_include_raw_close)
             for r in would_be]
     notes.append(
         "three_odds sourced from the Tier 1 calibrated pool: "
@@ -2852,7 +3030,7 @@ def _build_first_reach(cat, source_legs):
     books short and the shortfall says so (D-23)."""
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
-    ranker = RANKERS[cat.get("rank_key") or "combined_score"]
+    ranker = RANKERS[_effective_rank_key(cat)]
     ranked = ranker(source_legs)
     legs, prod = [], 1.0
     for v in ranked:
@@ -2923,7 +3101,7 @@ def _build_composite(cat, built, tier5_legs, cfg):
         # 65% bar removed). The rest pool takes every Tier 5 leg.
         seen_rest.add(key)
         rest_pool.append(v)
-    rest_pool = RANKERS[cat.get("rank_key") or "combined_score"](
+    rest_pool = RANKERS[_effective_rank_key(cat)](
         rest_pool)
     legs = list(base)
     for v in rest_pool:
@@ -2943,7 +3121,7 @@ def _build_composite(cat, built, tier5_legs, cfg):
     # or partial bind now keeps the best legs instead of the weakest.
     # D-23: "strongest" is the category's rank key, not combined
     # score (a category without one keeps combined-score order).
-    legs = RANKERS[cat.get("rank_key") or "combined_score"](legs)
+    legs = RANKERS[_effective_rank_key(cat)](legs)
     shortfall = None
     notes = list(excluded_notes)
     if not legs:
@@ -3014,6 +3192,13 @@ def _slip_leg_set(legs):
 def apply_exact_duplicate_dedup(built):
     """Drop exact-duplicate slips from a built board (Opp-1, option b).
 
+    Phase 4 (adopted slip list, Peter 10 Dec 2026): this dedup is
+    REMOVED — identical leg sets across slips survive, because slips
+    are cuts of the same top-best pool. The function remains only for
+    the flag-OFF path: build_slips() calls it only while the Phase 4
+    flag is OFF. Do not delete it (and do not call it unconditionally)
+    — the OFF board depends on it, and its unit tests pin it.
+
     ``built`` is the ordered dict build_slips() returns (name ->
     {"legs": [...], ...}), in board order. When two slips hold the
     same leg set (same selections, order-insensitive), the first in
@@ -3059,8 +3244,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
                 sharp_closes=None, story_verdicts=None):
-    """Build the 12 approved slips from verdicts carrying goal_verifier
-    blocks. board_lists is accepted and IGNORED (the old merge board
+    """Build the approved slips from verdicts carrying goal_verifier
+    blocks (13 with the Phase 4 flag ON — the adopted slip list,
+    including the new Top 5 — 12 with it OFF, byte-identical to base). board_lists is accepted and IGNORED (the old merge board
     lists no longer exist; pools are computed here among eligible legs
     only) — kept so existing callers keep working.
 
@@ -3076,6 +3262,16 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     eligible. The sharp closes at selection time are the F5a live
     samples (at most 7 fixtures/day within quota); legs without a
     close carry sharp_edge "not_available", never zero.
+
+    Phase 4 (10 Dec 2026, flag ON only): when sharp_closes is None
+    or {} -- no Pinnacle closes exist on disk at all (the December
+    quota-exhausted case) -- every SELECTION verdict still gets its
+    sharp_edge record, as "not_available" with the honest gap
+    reason (SHARP_GAP_REASON), and every slip's notes record the
+    gap, instead of no record at all. When closes DO exist, flag ON
+    also carries the raw quoted Pinnacle closing odds on each
+    available record ("closing_odds", beside "fair_odds"). Flag OFF
+    keeps the base behaviour above exactly.
 
     ``story_verdicts`` (optional, D-23): the story selector's
     verdicts for the day — a loaded {eventId: story-verdict} dict,
@@ -3123,8 +3319,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     "shortfall": str | None, "notes": [str, ...], "honesty": {...},
     "joint_rates": {...}}.
     "qualified" is the pool size. The output slip list is
-    asserted to be exactly the 12 approved slips; no retired category
-    can be built. "honesty" is the D8 diagnostics dict (report-only:
+    asserted to be exactly the approved slips (13 flag ON, 12 flag
+    OFF); no retired category can be built. "honesty" is the D8 diagnostics dict (report-only:
     it never removes or re-orders a leg). "joint_rates" is the §9.1
     shared printing (joint hit rate, joint c_hat, market-implied
     joint, break-even) — populated for Tier 1, break-even only for
@@ -3133,7 +3329,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         cfg = load_config()
     elif isinstance(cfg, str):
         cfg = load_config(cfg)
-    approved = list(cfg["approved_slips"])
+    # Phase 4: flag ON builds all 13 approved slips; flag OFF builds
+    # the base 12 (phase4_only categories — top_5 — are dropped).
+    approved = _effective_approved(cfg)
     retired = set(cfg.get("retired") or [])
     build_order = (cfg.get("global") or {}).get("build_order") or approved
     cats = {c["name"]: c for c in cfg["categories"]}
@@ -3142,13 +3340,29 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # these dicts, so the annotation rides into the pools, the slips,
     # and -- via build_report -- slips.json and the report). The flag
     # never changes membership: eligibility() does not read it.
+    # Phase 4 (flag ON only): no closes on disk (None, or {} -- the
+    # December quota-exhausted case) still annotates every leg, as
+    # not_available with the honest gap reason, instead of leaving
+    # no record at all; closes that DO exist also carry the raw
+    # quoted Pinnacle close on the record. Flag OFF is base exactly.
+    phase4 = _phase4_flag_on()
+    sharp_missing_reason = None
+    sharp_include_raw_close = False
+    effective_closes = sharp_closes
+    if phase4 and _SHARP_EDGE_AVAILABLE:
+        sharp_include_raw_close = True
+        if not sharp_closes:
+            effective_closes = {}
+            sharp_missing_reason = SHARP_GAP_REASON
     sharp_summary = None
-    if sharp_closes is not None:
+    if effective_closes is not None:
         if _SHARP_EDGE_AVAILABLE:
             sharp_summary = sharp_edge.attach_sharp_edges(
                 [v for v in verdicts
                  if isinstance(v, dict) and v.get("verdict") == "SELECTION"],
-                sharp_closes)
+                effective_closes,
+                missing_reason=sharp_missing_reason,
+                include_raw_close=sharp_include_raw_close)
         else:
             sharp_summary = {"sharp_edge_unavailable": True}
     # D-23: annotate SELECTION verdicts with their story conviction
@@ -3202,6 +3416,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                        sharp_summary["n_legs"],
                        sharp_summary["n_flagged"],
                        sharp_edge.SHARP_EDGE_FLAG_THRESHOLD_PCT))
+                # Phase 4 (flag ON only): when no leg has a close,
+                # say why on the board instead of silently building
+                # without a sharp reference.
+                if phase4 and sharp_summary["n_available"] == 0:
+                    notes.append(
+                        "Pinnacle close unavailable -- December quota "
+                        "exhausted (no sharp_closing.json closes on "
+                        "disk)")
         # D8: honesty diagnostics are report-only and attached here so
         # every slip carries them whatever its build kind was.
         if _HONESTY_AVAILABLE:
@@ -3231,6 +3453,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         }
 
     for name in build_order:
+        if name not in approved:
+            # Phase 4: a phase4_only category (top_5) is not built
+            # while the flag is OFF — the build order lists all 13.
+            continue
         cat = cats[name]
         kind = cat["build"]["kind"]
         if kind == "top_n":
@@ -3246,7 +3472,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 legs, qualified, shortfall, notes = _build_totals_best_line(
                     cat, verdicts, cfg, regen_time=regen_time,
                     exclude_event_ids=exclude_event_ids,
-                    sharp_closes=sharp_closes)
+                    sharp_closes=effective_closes,
+                    sharp_missing_reason=sharp_missing_reason,
+                    sharp_include_raw_close=sharp_include_raw_close)
                 _record(name, legs, qualified, shortfall, notes)
             elif cat["build"].get("pool_source") == "tier1_calibrated_pool":
                 # Tier 1 calibrated pool (4 Dec 2026, C2/C5): every
@@ -3268,7 +3496,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     regen_time=regen_time,
                     exclude_event_ids=exclude_event_ids,
                     enforce_strict_tier=enforce_strict_tier,
-                    sharp_closes=sharp_closes)
+                    sharp_closes=effective_closes,
+                    sharp_missing_reason=sharp_missing_reason,
+                    sharp_include_raw_close=sharp_include_raw_close)
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
@@ -3286,9 +3516,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         elif kind == "composite_first_reach":
             # The rest pool is the union of the Tier 5 slips' legs —
             # Tier 5 membership comes from the config (tier == 5), not
-            # from a hardcoded list.
+            # from a hardcoded list. Only slips actually built this
+            # run count (flag OFF: top_5 is not built, so it cannot
+            # contribute legs).
             tier5_names = [c["name"] for c in cfg["categories"]
-                           if c.get("tier") == 5]
+                           if c.get("tier") == 5
+                           and c["name"] in approved]
             tier5_legs = []
             for t5 in tier5_names:
                 tier5_legs.extend(built[t5]["legs"])
@@ -3322,7 +3555,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 if _name in built:
                     built[_name]["notes"].append(_cov_note)
     out = {name: built[name] for name in approved}
-    # The output slip list is exactly the 12 approved slips, in board
+    # The output slip list is exactly the approved slips, in board
     # order; no retired category may be built.
     assert list(out) == approved, (
         f"slip list {list(out)} != approved {approved}")
@@ -3330,8 +3563,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
     # Opp-1 (5 Dec 2026, option b): exact-duplicate slips book once.
     # Runs here so every downstream consumer (slips.json, the booker,
-    # the report) sees the same board.
-    apply_exact_duplicate_dedup(out)
+    # the report) sees the same board. Phase 4 REMOVES it (adopted
+    # slip list, Peter 10 Dec 2026): identical leg sets across slips
+    # are the expected outcome — slips are cuts of the same top-best
+    # pool — so flag ON the dedup does not run and both slips keep
+    # their legs. The function stays: it IS the flag-OFF path, and
+    # its unit tests pin that path.
+    if not _phase4_enabled():
+        apply_exact_duplicate_dedup(out)
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)
