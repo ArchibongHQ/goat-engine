@@ -391,6 +391,20 @@ class TestCallSitesRouteThroughBoundary(unittest.TestCase):
         # Now the transport counts it, once, with the fixture ids.
         fake = _FakeHelper(self)
         self._patch_transports_to_fake(fake)
+        # F-287: the pull ALSO probes the real helper file through
+        # production_sharp_config() (the tier-inert gate) — patching
+        # the transports alone does not make the tier live. The
+        # vaulted helper exists on the dev VM but NOT on the CI
+        # runner, so unpatched the gate returns {} there and the pull
+        # short-circuits with pulled 0 (CI run #116, the only failure
+        # in the run). Patch the probe to the helper-mode config:
+        # this test proves the pull counts once through the boundary,
+        # not the inert gate (that path has its own test below).
+        real_config = sharp.production_sharp_config
+        sharp.production_sharp_config = (
+            lambda: dict(sharp.HELPER_MODE_CONFIG))
+        self.addCleanup(lambda: setattr(
+            sharp, "production_sharp_config", real_config))
         scope = [{"eventId": "sr:match:111", "home": "Coventry City",
                   "away": "Ipswich Town", "kickoff_utc": KO}]
         with tempfile.TemporaryDirectory() as tmp:
@@ -415,6 +429,28 @@ class TestCallSitesRouteThroughBoundary(unittest.TestCase):
         self.assertEqual(rec["status"], "ok")
         self.assertEqual(rec["event_id"], "sr:match:111")
         self.assertEqual(rec["fixture_id"], "id1000189274695564")
+
+    def test_pull_history_helper_missing_tier_inert(self):
+        # The gate the sibling test patches away, pinned: with no
+        # vaulted helper the tier is inert and the pull returns no
+        # closes with pulled 0 — it never reaches the transports, so
+        # nothing is counted and nothing is fetched. This is the
+        # production behaviour the CI-only failure exposed; the
+        # counting boundary is only exercised once the tier is live.
+        real_config = sharp.production_sharp_config
+        sharp.production_sharp_config = lambda: {}
+        self.addCleanup(lambda: setattr(
+            sharp, "production_sharp_config", real_config))
+        scope = [{"eventId": "sr:match:111", "home": "Coventry City",
+                  "away": "Ipswich Town", "kickoff_utc": KO}]
+        counter = _counter()
+        closes, stats = pull.pull_sharp_history(
+            scope, "2026-12-01", counter=counter, sleep=lambda s: None)
+        self.assertEqual(closes, {})
+        self.assertEqual(stats["pulled"], 0)
+        self.assertEqual(stats["discovery"], "failed")
+        self.assertEqual(stats["reason"], "sharp tier inert (helper missing)")
+        self.assertEqual(counter.records, [])
 
 
 if __name__ == "__main__":
