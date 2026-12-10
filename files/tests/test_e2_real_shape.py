@@ -77,6 +77,20 @@ for _name in [n for n, m in list(sys.modules.items())
     del sys.modules[_name]
 
 
+def _branch_modules():
+    """The worktree (branch) sharp_closing / capture / pull modules.
+
+    This file imports the LIVE modules at module level for the
+    real-shape parsers; the counting tests must exercise the BRANCH
+    code, so they resolve the worktree modules here (LIVE_DIR was
+    evicted from sys.path and sys.modules above, so a fresh import
+    re-resolves from the worktree files/ dir)."""
+    import sharp_closing as branch_sharp
+    import capture_fixture_ids as branch_capture
+    import sharp_history_pull as branch_pull
+    return branch_sharp, branch_capture, branch_pull
+
+
 def _ko(iso):
     return datetime.fromisoformat(iso.replace("Z", "+00:00"))
 
@@ -88,6 +102,69 @@ def _load(name):
 
 def _dump_bytes(doc):
     return io.BytesIO(json.dumps(doc).encode("utf-8"))
+
+
+def _fake_helper_script(docs):
+    """Source for a fake oddspapi.py serving docs per endpoint.
+
+    docs: {"/v4/fixtures": doc, "/v4/odds": doc, ...}. The helper exits
+    1 when FAKE_HELPER_FAIL=1 (a failed call still counts). F-285: the
+    counting boundary is the real transport, so tests that assert a
+    call is recorded must drive the real transport at a fake helper —
+    a stub fetch double is not a call and is not counted."""
+    lines = [
+        "import json, os, sys",
+        "if os.environ.get('FAKE_HELPER_FAIL') == '1':",
+        "    print('boom', file=sys.stderr)",
+        "    sys.exit(1)",
+        "endpoint = sys.argv[1] if len(sys.argv) > 1 else ''",
+    ]
+    for endpoint, doc in docs.items():
+        lines.append("if endpoint == %r:" % endpoint)
+        lines.append("    print(json.dumps(%r))" % (doc,))
+        lines.append("    sys.exit(0)")
+    lines.append("print(json.dumps({}))")
+    return "\n".join(lines) + "\n"
+
+
+class _FakeHelper:
+    """A fake oddspapi.py on disk + transport patching to reach it.
+
+    Patches the BRANCH sharp_closing transports (resolved via
+    _branch_modules — this file's module-level `real` is the LIVE
+    module) to delegate to the real transports with helper=<fake>.
+    The real transports guard and count (F-285); the fake serves
+    canned docs. Restores both functions on close (via addCleanup)."""
+
+    def __init__(self, test, docs, fail=False):
+        self.tmp = tempfile.mkdtemp(prefix="goat_fake_helper_")
+        self.path = os.path.join(self.tmp, "oddspapi.py")
+        with open(self.path, "w") as f:
+            f.write(_fake_helper_script(docs))
+        self._old_env = dict(os.environ)
+        if fail:
+            os.environ["FAKE_HELPER_FAIL"] = "1"
+        else:
+            os.environ.pop("FAKE_HELPER_FAIL", None)
+        self._sharp, _, _ = _branch_modules()
+        self._real_fetch = self._sharp.fetch_via_helper
+        self._real_stream = self._sharp.open_stream_via_helper
+        fake_path = self.path
+        self._sharp.fetch_via_helper = (
+            lambda url, **kw: self._real_fetch(
+                url, helper=fake_path, **kw))
+        self._sharp.open_stream_via_helper = (
+            lambda url, **kw: self._real_stream(
+                url, helper=fake_path, **kw))
+        test.addCleanup(self.close)
+
+    def close(self):
+        self._sharp.fetch_via_helper = self._real_fetch
+        self._sharp.open_stream_via_helper = self._real_stream
+        os.environ.clear()
+        os.environ.update(self._old_env)
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
 
 ARNETT_KO = _ko("2026-12-01T01:00:00Z")
@@ -362,13 +439,20 @@ class TestCaptureFixtureIds(unittest.TestCase):
     def test_capture_offline(self):
         doc = _load("fixtures_window_trimmed.json")
         with tempfile.TemporaryDirectory() as td:
+            # F-285: the discovery call is counted by the real
+            # transport, so the test drives it at a fake helper — a
+            # stub fetch double is not a call and is not counted.
+            # Branch modules: this file's module-level `capture` is
+            # the LIVE copy (see _branch_modules).
+            _, branch_capture, _ = _branch_modules()
+            _FakeHelper(self, {"/v4/fixtures": doc})
             # Counting moved to call_counter: the discovery call is
             # recorded on the counter's in-memory log (the call log
             # file is written by main(), not by capture()).
             counter = CallCounter("2026-12-01", run_dir=td)
-            mapping, stats = capture.capture(
+            mapping, stats = branch_capture.capture(
                 self._fixtures(), "2026-12-01",
-                fetch=lambda _date: doc, counter=counter)
+                fetch=None, counter=counter)
             self.assertEqual(stats["matched"], 2)
             self.assertEqual(stats["unmatched"], 1)
             self.assertEqual(mapping["sr:match:74695564"]["fixtureId"],
@@ -392,12 +476,16 @@ class TestCaptureFixtureIds(unittest.TestCase):
 
     def test_capture_discovery_failure_still_recorded(self):
         # A failed discovery still consumed the attempt: it is recorded
-        # with status "failed", never silently dropped.
+        # with status "failed", never silently dropped. F-285: the
+        # failure is a real transport failure (fake helper exits 1),
+        # not a stub returning None.
         with tempfile.TemporaryDirectory() as td:
+            _, branch_capture, _ = _branch_modules()
+            _FakeHelper(self, {"/v4/fixtures": {}}, fail=True)
             counter = CallCounter("2026-12-01", run_dir=td)
-            _mapping, stats = capture.capture(
+            _mapping, stats = branch_capture.capture(
                 self._fixtures(), "2026-12-01",
-                fetch=lambda _date: None, counter=counter)
+                fetch=None, counter=counter)
             self.assertEqual(stats["discovery"], "failed")
             disc = [r for r in counter.records
                     if r["kind"] == "discovery"]
@@ -531,7 +619,7 @@ class TestMergedBehaviour(unittest.TestCase):
         p.update(kw)
         return p
 
-    def _stub_fetch(self, calls):
+    def _stub_docs(self):
         fixtures = {"fixtures": [
             {"participant1Name": "Coventry City",
              "participant2Name": "Ipswich Town",
@@ -554,6 +642,10 @@ class TestMergedBehaviour(unittest.TestCase):
                     "price": 3.55, "changedAt": "2026-12-01T19:00:00Z",
                     "active": True}}},
             }}}}}}
+        return fixtures, board
+
+    def _stub_fetch(self, calls):
+        fixtures, board = self._stub_docs()
 
         def fetch(url):
             calls.append(url)
@@ -568,15 +660,20 @@ class TestMergedBehaviour(unittest.TestCase):
     def test_fetch_sharp_close_gate_uses_market_name(self):
         # M4: a real 1X2 pick (market "1X2", NO market_family) passes
         # the gate, and the discovery call is recorded on the counter.
-        cfg = real.load_sharp_config(
-            {"sharp_provider": "oddspapi", "oddspapi_key": "fake-key",
-             "pinnacle_confirmed": True})
-        calls = []
+        # F-285: the discovery + live calls are counted by the real
+        # transport, so the test drives it at a fake helper in
+        # helper mode — a stub fetch double is not a call and is not
+        # counted. Branch modules: this file's module-level `real` is
+        # the LIVE copy (see _branch_modules).
+        branch_sharp, _, _ = _branch_modules()
+        fixtures, board = self._stub_docs()
+        cfg = dict(branch_sharp.HELPER_MODE_CONFIG)
         with tempfile.TemporaryDirectory() as td:
+            _FakeHelper(self, {"/v4/fixtures": fixtures,
+                               "/v4/odds": board})
             counter = CallCounter("2026-12-01", run_dir=td)
-            close = real.fetch_sharp_close(
-                cfg, self._pick(), fetch=self._stub_fetch(calls),
-                counter=counter)
+            close = branch_sharp.fetch_sharp_close(
+                cfg, self._pick(), fetch=None, counter=counter)
             self.assertIsNotNone(close)
             self.assertEqual(close["odds"],
                              {"Home": 2.42, "Draw": 3.55, "Away": 3.04})
@@ -587,6 +684,11 @@ class TestMergedBehaviour(unittest.TestCase):
             self.assertEqual(len(disc), 1)
             self.assertEqual(disc[0]["quota_cost"], 1)
             self.assertEqual(disc[0]["status"], "ok")
+            live = [r for r in counter.records
+                    if r["kind"] == "live"]
+            self.assertEqual(len(live), 1)
+            self.assertEqual(live[0]["endpoint"], "/v4/odds")
+            self.assertEqual(live[0]["status"], "ok")
 
     def test_fetch_sharp_close_gate_accepts_market_family_spelling(self):
         cfg = real.load_sharp_config(
@@ -613,25 +715,24 @@ class TestMergedBehaviour(unittest.TestCase):
     def test_history_pull_uses_capture_map_and_records(self):
         # M2: with a capture map present, no discovery fetch runs, the
         # captured fixtureId is used, and the history call is recorded.
-        scope = pull.load_scope(self._verdicts(), self._results())
+        # F-285: the history call is counted by the real transport, so
+        # the test drives it at a fake helper — a stub stream double is
+        # not a call and is not counted. Branch modules: this file's
+        # module-level `pull` is the LIVE copy (see _branch_modules).
+        _, _, branch_pull = _branch_modules()
+        scope = branch_pull.load_scope(self._verdicts(), self._results())
         hist = _load("history_arnett_trimmed.json")
 
-        def boom(url):
-            raise AssertionError(
-                "discovery must not run with a capture map: %s" % url)
-
-        def stream(url):
-            return io.BytesIO(json.dumps(hist).encode("utf-8"))
-
         with tempfile.TemporaryDirectory() as td:
+            _FakeHelper(self, {"/v4/historical-odds": hist})
             with open(os.path.join(td, "oddspapi_fixture_ids.json"),
                       "w", encoding="utf-8") as f:
                 json.dump({"mapping": {
                     "sr:match:74695564": {
                         "fixtureId": "id1000189274695564"}}}, f)
             counter = CallCounter("2026-12-01", run_dir=td)
-            closes, stats = pull.pull_sharp_history(
-                scope, "2026-12-01", fetch=boom, open_stream=stream,
+            closes, stats = branch_pull.pull_sharp_history(
+                scope, "2026-12-01", fetch=None, open_stream=None,
                 sleep=lambda s: None, run_dir=td, counter=counter)
             self.assertEqual(stats["discovery"], "capture_map")
             self.assertEqual(stats["matched"], 1)
@@ -639,6 +740,16 @@ class TestMergedBehaviour(unittest.TestCase):
             self.assertEqual(stats["with_close"], 1)
             self.assertEqual(stats["pct_1x2_with_close"], 0.5)
             self.assertEqual(list(closes), ["sr:match:74695564"])
+            # No discovery ran (capture map short-circuits it) and the
+            # one history call is recorded exactly once.
+            self.assertEqual(
+                [r for r in counter.records
+                 if r["kind"] == "discovery"], [])
+            hist_recs = [r for r in counter.records
+                         if r["endpoint"] == "/v4/historical-odds"]
+            self.assertEqual(len(hist_recs), 1)
+            self.assertEqual(hist_recs[0]["quota_cost"], 0)
+            self.assertEqual(hist_recs[0]["status"], "ok")
             self.assertEqual(closes["sr:match:74695564"]["odds"],
                              ARNETT_CLOSE)
             hist_recs = [r for r in counter.records

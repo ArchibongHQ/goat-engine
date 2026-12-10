@@ -32,8 +32,13 @@ Steps:
      (fetch_sharp_history). Only settled fixtures are pulled. Every
      history pull is guarded by a CallCounter (quota-free history is
      REFUSED once the monthly quota is used up, OddsPapi FAQ) and
-     recorded on it (kind "history", quota_cost 0); the fallback
-     discovery call is recorded too (kind "discovery", cost 1).
+     counted on it exactly once — the guard and the record both live
+     in the transport (sharp_closing.fetch_via_helper /
+     open_stream_via_helper, F-285); the pull keeps one pre-call guard
+     per matched fixture so a refusal still aborts the pull with the
+     named "refused" stats instead of failing fixture by fixture. The
+     fallback discovery call is counted the same way (kind "discovery",
+     cost 1).
   4. Write sharp_closing.json {eventId: sharp_close} (the flat mapping
      scoring.py --sharp-history reads) and sharp_closing_stats.json.
      F5a: BOTH files are ALWAYS written, even when the scope is empty
@@ -132,25 +137,6 @@ def load_capture_map(run_dir):
     return out
 
 
-def _recordable_event_id(event_id):
-    """event_id for the call log, or None when it is not a well-formed
-    sr:match:<digits> id (the counter refuses anything else; a bad id
-    must not break the pull -- the call is still counted)."""
-    if (isinstance(event_id, str) and event_id.startswith("sr:match:")
-            and event_id[len("sr:match:"):].isdigit()):
-        return event_id
-    return None
-
-
-def _recordable_fixture_id(fixture_id):
-    """fixture_id for the call log, or None when it is not a well-formed
-    id<digits> id (same reasoning as _recordable_event_id)."""
-    if (isinstance(fixture_id, str) and fixture_id.startswith("id")
-            and fixture_id[2:].isdigit()):
-        return fixture_id
-    return None
-
-
 def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
                        sleep=None, run_dir=None, counter=None):
     """Pull the sharp history close for each fixture in `scope`.
@@ -161,13 +147,14 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
     HISTORY_RATE_LIMIT_SECONDS. `run_dir` locates the pre-match capture
     map (<run-dir>/oddspapi_fixture_ids.json); when it exists, the
     captured fixtureId per eventId is used and NO discovery call is
-    made. `counter` is an optional CallCounter: every history pull is
-    guarded by it -- check_before_quota_call raises QuotaExceededError
-    / QuotaBaselineUnknownError when the quota is used up or the
-    baseline is unknown, and the raise propagates, never
-    caught-and-continued -- and recorded on it (kind "history",
-    quota_cost 0). The fallback discovery call is recorded the same
-    way (kind "discovery", cost 1, via sharp.record_discovery_call).
+    made. `counter` is the CallCounter the transports count on: the
+    discovery call (when the real transport is used) and every history
+    pull are guarded and recorded exactly once inside the transports
+    (F-285); without a counter the transports refuse and the pull
+    degrades to no closes instead of burning quota uncounted. The pull
+    keeps one pre-call guard per matched fixture so a quota refusal
+    still aborts the pull with the named "refused" stats (see main)
+    instead of failing fixture by fixture.
     Returns (closes, stats): closes is {eventId: sharp_close}; stats
     counts discovered/matched/pulled/unmatched/no_close plus with_close
     and pct_1x2_with_close (share of in-scope 1X2 fixtures with a
@@ -194,6 +181,10 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
     # to fetch_via_helper, so it skips the gate -- production wrappers
     # must go through fetch_via_helper by identity, or the gate must be
     # re-checked. No production caller wraps the transports today.
+    # F-285: the same identity check routes the counter into the real
+    # transports (a wrapper that calls the real transport without a
+    # counter gets a refusal, not a silent uncounted call — so a
+    # wrapper MUST pass the counter through itself).
     if fetch is sharp.fetch_via_helper or open_stream is sharp.open_stream_via_helper:
         config = sharp.production_sharp_config()
         if not config:
@@ -222,8 +213,14 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
         day = datetime.fromisoformat(date_iso).date()
         from_d = (day - timedelta(days=1)).isoformat()
         to_d = (day + timedelta(days=1)).isoformat()
-        doc = fetch(sharp.oddspapi_fixtures_url(from_d, to_d))
-        sharp.record_discovery_call(counter, doc is not None)
+        url = sharp.oddspapi_fixtures_url(from_d, to_d)
+        if fetch is sharp.fetch_via_helper:
+            # Real transport: the counter goes in, the transport
+            # guards and counts (F-285). Without one it refuses and
+            # discovery fails below — no uncounted call.
+            doc = sharp.fetch_via_helper(url, counter=counter)
+        else:
+            doc = fetch(url)
         if doc is None:
             stats["discovery"] = "failed"
             stats["reason"] = "fixture discovery returned nothing"
@@ -254,15 +251,17 @@ def pull_sharp_history(scope, date_iso, fetch=None, open_stream=None,
             # propagates -- a refused pull is never caught-and-continued.
             counter.check_before_quota_call(
                 "oddspapi", "/v4/historical-odds", quota_cost=0)
+        if open_stream is sharp.open_stream_via_helper:
+            # Real transport: route through it with the counter (F-285).
+            # The transport guards and counts the pull exactly once.
+            stream_fn = (lambda url, _fx=fx, _fid=fid:
+                         sharp.open_stream_via_helper(
+                             url, counter=counter,
+                             event_id=_fx["eventId"], fixture_id=_fid))
+        else:
+            stream_fn = open_stream
         close, fetch_reason = sharp.fetch_sharp_history_detailed(
-            config, fid, fx["kickoff_utc"], open_stream=open_stream)
-        if counter is not None:
-            counter.record(
-                "oddspapi", "/v4/historical-odds", kind="history",
-                quota_cost=0,
-                event_id=_recordable_event_id(fx["eventId"]),
-                fixture_id=_recordable_fixture_id(fid),
-                status="ok" if close is not None else "failed")
+            config, fid, fx["kickoff_utc"], open_stream=stream_fn)
         if close is None:
             stats["no_close"] += 1
             stats["failures"].append(

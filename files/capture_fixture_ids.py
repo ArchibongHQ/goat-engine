@@ -10,9 +10,12 @@ reads instead of re-discovering and re-matching by team name.
   python3 capture_fixture_ids.py --run-dir <dir> --fixtures-doc saved.json --dry-run
 
 Discovery is ONE quota call per run (a 3-day /v4/fixtures window via the
-vaulted helper; the key is never a value here). The call is recorded
-through call_counter.record_checked() on a CallCounter (kind
-"discovery", cost 1); the per-run call log is written beside the
+vaulted helper; the key is never a value here). The call goes through
+sharp_closing.fetch_via_helper — the one counting boundary for
+OddsPapi calls (F-285) — which guards it against the monthly quota
+and records it on the CallCounter exactly once; without a counter the
+transport refuses the call and discovery fails loudly instead of
+burning quota uncounted. The per-run call log is written beside the
 capture map. History pulls after settlement are quota-free but are
 REFUSED once quota is used up (OddsPapi FAQ) — so the quota guard
 gates the history pull too.
@@ -28,17 +31,12 @@ inputs are unreadable.
 
 import json
 import os
-import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sharp_closing as sharp
 from call_counter import CallCounter
-
-HELPER = ("/home/hatch/workspace/custom-connectors/custom.oddspapi"
-          "/bin/oddspapi.py")
-SPORT_ID_SOCCER = 10
 
 
 def _parse_ko(raw):
@@ -81,44 +79,25 @@ def load_fixtures(run_dir, events_path=None, verdicts_path=None):
     return out
 
 
-def fetch_fixtures_window(date_iso, helper=HELPER):
-    """One /v4/fixtures call (3-day window) via the vaulted helper.
-    Returns the parsed doc, or None on any failure. The key is never a
-    value here and never appears in any diagnostic."""
-    day = datetime.fromisoformat(date_iso).date()
-    frm = (day - timedelta(days=1)).isoformat()
-    to = (day + timedelta(days=1)).isoformat()
-    cmd = [sys.executable, helper, "/v4/fixtures",
-           "sportId=%d" % SPORT_ID_SOCCER, "from=%s" % frm, "to=%s" % to]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=60)
-    except Exception as exc:
-        print("capture_fixture_ids: helper failed (%s: %s)"
-              % (type(exc).__name__, exc), file=sys.stderr)
-        return None
-    if proc.returncode != 0:
-        print("capture_fixture_ids: helper exit %d for /v4/fixtures"
-              % proc.returncode, file=sys.stderr)
-        return None
-    try:
-        return json.loads(proc.stdout.decode("utf-8"))
-    except ValueError as exc:
-        print("capture_fixture_ids: bad JSON from helper (%s)"
-              % type(exc).__name__, file=sys.stderr)
-        return None
-
-
 def capture(fixtures, date_iso, fetch=None, counter=None):
     """Match every fixture to an OddsPapi fixtureId.
 
-    fetch: callable(date_iso) -> fixtures doc (default: the helper).
-    counter: CallCounter or None (the discovery call is recorded on it
-    via record_checked when one is supplied). Returns (mapping, stats)."""
-    fetch = fetch or fetch_fixtures_window
+    fetch: callable(date_iso) -> fixtures doc (default: the vaulted
+    helper via sharp_closing.fetch_via_helper — the one counting
+    boundary, F-285 — with the counter threaded through, so the
+    discovery call is guarded and recorded exactly once; without a
+    counter the transport refuses and discovery fails). counter:
+    CallCounter or None. Returns (mapping, stats)."""
+    if fetch is None:
+        def fetch(d):
+            day = datetime.fromisoformat(d).date()
+            url = sharp.oddspapi_fixtures_url(
+                (day - timedelta(days=1)).isoformat(),
+                (day + timedelta(days=1)).isoformat())
+            return sharp.fetch_via_helper(url, counter=counter)
     stats = {"discovery": "ok", "reason": "", "fixtures": len(fixtures),
              "discovered": 0, "matched": 0, "unmatched": 0}
     doc = fetch(date_iso)
-    sharp.record_discovery_call(counter, doc is not None)
     if doc is None:
         stats["discovery"] = "failed"
         stats["reason"] = "fixture discovery returned nothing"

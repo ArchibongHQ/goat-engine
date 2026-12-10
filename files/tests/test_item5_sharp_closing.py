@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import clv as clv_mod
 import scoring
 import sharp_closing as sharp
+from call_counter import CallCounter
 
 KO = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)  # Coventry v Ipswich, 21:00 WAT
 PICK_1X2 = {"eventId": "sr:match:111", "home": "Coventry City", "away": "Ipswich Town",
@@ -438,14 +439,16 @@ class TestHelperModePlumbing(unittest.TestCase):
         # fetch=None / open_stream=None in helper mode must default to the
         # helper fetchers, not raise the old RuntimeError. Monkeypatch the
         # helper fetchers so no network or real helper is touched.
+        # F-285: the patched doubles take the counter through (**kw) —
+        # they ARE the transport in this test, so nothing is recorded.
         cfg = dict(sharp.HELPER_MODE_CONFIG)
         real_fetch = sharp.fetch_via_helper
         real_stream = sharp.open_stream_via_helper
         try:
-            sharp.fetch_via_helper = lambda u: (
+            sharp.fetch_via_helper = lambda u, **kw: (
                 STUB_FIXTURES if "/v4/fixtures" in u else STUB_LIVE_BOARD)
 
-            def _patched_stream(u):
+            def _patched_stream(u, **kw):
                 # /v4/odds (live board) streams the board doc; history
                 # endpoints stream the history doc.
                 if "/v4/odds" in u:
@@ -453,10 +456,13 @@ class TestHelperModePlumbing(unittest.TestCase):
                 return history_stream(history_points())
 
             sharp.open_stream_via_helper = _patched_stream
-            close = sharp.fetch_sharp_close(cfg, PICK_1X2, fetch=None)
+            counter = CallCounter("2026-12-01", month_to_date=0)
+            close = sharp.fetch_sharp_close(cfg, PICK_1X2, fetch=None,
+                                            counter=counter)
             self.assertIsNotNone(close)
             self.assertEqual(close["odds"]["Home"], 2.40)
-            hist = sharp.fetch_sharp_history(cfg, 98765, KO, open_stream=None)
+            hist = sharp.fetch_sharp_history(cfg, 98765, KO, open_stream=None,
+                                             counter=counter)
             self.assertIsNotNone(hist)
             self.assertEqual(hist["odds"]["Home"], 2.40)
         finally:
@@ -475,11 +481,18 @@ class TestHelperModePlumbing(unittest.TestCase):
                     "    json.dump(sys.argv[1:], fh)\n"
                     "print(json.dumps([{'id': 1, 'name': 'Pinnacle Sports',"
                     " 'slug': 'pinnacle'}]))\n" % argv_log)
+            # F-285: the real transport refuses without a counter, so
+            # the call carries one — and the call is recorded once.
+            counter = CallCounter("2026-12-01", month_to_date=0)
             doc = sharp.fetch_via_helper(
                 "https://api.oddspapi.io/v4/fixtures?sportId=10"
                 "&from=2026-11-30&to=2026-12-02&apiKey=secret-test-key",
-                helper=fake)
+                helper=fake, counter=counter)
             self.assertEqual(doc[0]["slug"], "pinnacle")
+            self.assertEqual(len(counter.records), 1)
+            self.assertEqual(counter.records[0]["endpoint"], "/v4/fixtures")
+            self.assertEqual(counter.records[0]["kind"], "discovery")
+            self.assertEqual(counter.records[0]["status"], "ok")
             argv = json.load(open(argv_log))
             self.assertEqual(argv[0], "/v4/fixtures")
             joined = " ".join(argv)
