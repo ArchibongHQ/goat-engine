@@ -152,6 +152,65 @@ LISTING_PACE = 2.0    # seconds between listing pages — 0.5s triggered
 MAX_LEGS_PER_SLIP = 50  # Bookie site cap; split above this at booking
 NEVER_REBOOK = {"Overnight"}  # early-pass slip names (display names)
 
+# Display name -> normalized (config) name for the approved 11 slips.
+# Mirrors run_checklist.SLIP_DISPLAY_TO_NORMALIZED (slips_config.json
+# categories[].display / [].name is the source of truth). A booking
+# file can hold either spelling: this booker keys by display name,
+# the legacy booker by normalized name — the merge must treat them as
+# the same slip (F-252), or a re-book leaves the stale entry beside
+# the new one and the checklist reads the stale one first.
+SLIP_DISPLAY_TO_NORMALIZED = {
+    "3 odds": "three_odds",
+    "100 odds": "hundred_odds",
+    "1000 odds": "thousand_odds",
+    "Lottery ticket": "lottery_ticket",
+    "20,000 odds": "twenty_thousand_odds",
+    "Defensible 10": "defensible_10",
+    "Match result 10": "match_result_10",
+    "Halves 10": "halves_10",
+    "Corners 10": "corners_10",
+    "xG 10": "xg_10",
+    "Overnight": "overnight",
+}
+
+
+def _canonical_slip_key_by_display(name):
+    """A slip name resolved to its normalized (config) key, so DISPLAY
+    and NORMALIZED spellings of the same slip compare equal. Unknown
+    names pass through unchanged. (F-252 helper; named apart from the
+    two-arg _canonical_slip_key(key, internal_by_name) from D-77, which
+    shadows this name at module level — _merge_booking_slips must call
+    this one-arg form.)"""
+    if isinstance(name, str) and name in SLIP_DISPLAY_TO_NORMALIZED:
+        return SLIP_DISPLAY_TO_NORMALIZED[name]
+    return name
+
+
+def _merge_booking_slips(existing_slips, new_slips, never_rebook):
+    """Merge new booking entries over an existing booking file (F-252).
+
+    A re-booked slip REPLACES its earlier entry — including an entry
+    spelled the other way (display vs normalized name), which the old
+    exact-key update kept beside the new one. A never_rebook slip
+    keeps its existing (early-pass) record verbatim and the new entry
+    for it is dropped. Returns a new dict; inputs are untouched.
+    ``never_rebook`` is a set of slip names in either spelling.
+    """
+    merged = dict(existing_slips or {})
+    new = dict(new_slips or {})
+    never_canon = {_canonical_slip_key_by_display(n) for n in (never_rebook or set())}
+    for name in list(new):
+        if _canonical_slip_key_by_display(name) in never_canon and any(
+                _canonical_slip_key_by_display(k) == _canonical_slip_key_by_display(name)
+                for k in merged):
+            del new[name]
+    new_canon = {_canonical_slip_key_by_display(n) for n in new}
+    for key in list(merged):
+        if _canonical_slip_key_by_display(key) in new_canon:
+            del merged[key]
+    merged.update(new)
+    return merged
+
 # --- Dice matching (runbook §5, step 2; code on runbook p.4) ---
 STOP = set(["fc", "sc", "sk", "ac", "cd", "cf", "club", "de", "do",
             "the", "if", "fk", "pfk", "city", "united", "sportive",

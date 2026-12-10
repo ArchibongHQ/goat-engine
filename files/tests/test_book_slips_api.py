@@ -376,6 +376,62 @@ class BookSlipsApiE3FailureCase(BookSlipsApiCase):
         self.assertIn("19411", entry["error"])
 
 
+class TestMergeBookingSlips(unittest.TestCase):
+    """F-252: a re-booked slip REPLACES its earlier booking entry.
+
+    Proved on synthetic booking files, no network: the 9 Dec merged
+    file held both the 03:06 display-name entry and the re-book's
+    normalized-name entry for the same slip, and the checklist read
+    the stale one first.
+    """
+
+    def _entry(self, code, legs=2):
+        return {"code": code, "requested": legs, "booked": legs,
+                "totalOdds": 3.00, "booked_legs": [],
+                "unmatched": [], "error": None}
+
+    def test_rebook_replaces_stale_entry_in_either_spelling(self):
+        # Existing file: the 03:06 run's entries under BOTH spellings
+        # (the legacy booker's normalized keys + this booker's display
+        # keys). The re-book writes fresh display-keyed entries.
+        existing = {"3 odds": self._entry("OLD001"),
+                    "three_odds": self._entry("OLD001"),
+                    "100 odds": self._entry("OLD100")}
+        new = {"3 odds": self._entry("NEW001"),
+               "100 odds": self._entry("NEW100")}
+        merged = BSA._merge_booking_slips(existing, new, BSA.NEVER_REBOOK)
+        self.assertEqual(sorted(merged), ["100 odds", "3 odds"])
+        self.assertEqual(merged["3 odds"]["code"], "NEW001")
+        self.assertEqual(merged["100 odds"]["code"], "NEW100")
+
+    def test_rebook_replaces_normalized_existing_entry(self):
+        # Existing file keyed normalized only (legacy booker); the
+        # re-book is display-keyed. One entry per slip survives.
+        existing = {"three_odds": self._entry("OLD001")}
+        merged = BSA._merge_booking_slips(
+            existing, {"3 odds": self._entry("NEW001")}, BSA.NEVER_REBOOK)
+        self.assertEqual(list(merged), ["3 odds"])
+        self.assertEqual(merged["3 odds"]["code"], "NEW001")
+
+    def test_never_rebook_existing_entry_stands_verbatim(self):
+        # Overnight's early-pass record is never replaced — in either
+        # spelling of the existing key.
+        for existing_key in ("Overnight", "overnight"):
+            existing = {existing_key: self._entry("KHEXJ6", legs=10)}
+            merged = BSA._merge_booking_slips(
+                existing, {"Overnight": self._entry("OTHER", legs=10)},
+                BSA.NEVER_REBOOK)
+            self.assertEqual(list(merged), [existing_key])
+            self.assertEqual(merged[existing_key]["code"], "KHEXJ6")
+
+    def test_untouched_slips_survive(self):
+        existing = {"3 odds": self._entry("OLD001"),
+                    "100 odds": self._entry("OLD100")}
+        merged = BSA._merge_booking_slips(
+            existing, {"3 odds": self._entry("NEW001")}, BSA.NEVER_REBOOK)
+        self.assertEqual(merged["100 odds"]["code"], "OLD100")
+
+
 class BookSlipsApiRepriceCase(BookSlipsApiCase):
     """F5c: bind_leg re-prices against morning + Pinnacle fair close.
 
