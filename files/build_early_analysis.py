@@ -881,6 +881,69 @@ def fallback_below_floor_of(decision, value_edge):
     return bool(decision.get("fallback_used")) and float(value_edge) < VALUE_FLOOR
 
 
+def load_early_story_verdicts(base_dir):
+    """D-67 (Phase 2 story-first): the early story records for this
+    run, read from <base>/early_story/story_verdicts.json — the file
+    the 22:00 story run writes and the merge slice
+    (story_selector.merge_early_story_verdicts) reads. Returns
+    ({eventId: story record}, note): note is None when the file was
+    read, else a short reason ("missing" / "unreadable: ..."). A
+    missing file is normal at 22:00 build time (the story step runs
+    after this driver); it is reported by the caller, never raised
+    here, so a missing story file cannot kill the overnight board."""
+    path = os.path.join(base_dir or "", "early_story",
+                        "story_verdicts.json")
+    if not os.path.exists(path):
+        return {}, "missing"
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as exc:
+        return {}, "unreadable: %s: %s" % (type(exc).__name__, exc)
+    verdicts = doc.get("verdicts") if isinstance(doc, dict) else None
+    if not isinstance(verdicts, list):
+        return {}, "unreadable: no verdicts list"
+    by_id = {}
+    for v in verdicts:
+        if isinstance(v, dict) and v.get("eventId"):
+            by_id[v["eventId"]] = v
+    return by_id, None
+
+
+def attach_early_verdict_records(verdicts, events_by_id, story_by_id):
+    """D-67 (Phase 2 story-first): every early-pass verdict must carry
+    its event record AND its story record. Attaches, in place, the
+    verdict's event record as v["event"] (the raw event dict the
+    verdict was built from) and its story record as
+    v["story_verdict"] when one exists. A verdict with no story record
+    is flagged, never silently complete: v["story_record_missing"]
+    True + v["story_record_missing_reason"]. Returns the list of
+    eventIds with no story record (the gap list the caller writes to
+    early_story_gaps.json). Pure dict work: no I/O, never raises on
+    a missing event/story lookup (a verdict whose event is absent
+    from events_by_id simply carries no "event" key, and the gap
+    list still records its missing story record)."""
+    gaps = []
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        eid = v.get("eventId")
+        ev = (events_by_id or {}).get(eid) if eid else None
+        if isinstance(ev, dict):
+            v["event"] = ev
+        sv = (story_by_id or {}).get(eid) if eid else None
+        if isinstance(sv, dict):
+            v["story_verdict"] = sv
+        else:
+            v["story_record_missing"] = True
+            v["story_record_missing_reason"] = (
+                "no story record for %s in "
+                "early_story/story_verdicts.json (the story step has "
+                "not run for this fixture yet)" % (eid,))
+            gaps.append(eid)
+    return gaps
+
+
 # score all candidates (F8: eligibility for decide_pick is raw_prob >=
 # 50% only — the old rule-19 bar, raw >= 65% AND odds <= 1.55 AND in
 # the low-variance set, no longer decides the pick).
@@ -1631,6 +1694,47 @@ for eid in ORDER:
         v["both_halves_n_away"] = b["bh_n_away"]
         v["both_halves_source"] = b["bh_source"]
     verdicts.append(v)
+
+# D-67 (Phase 2 story-first, GOAT_PHASE2_STORY_FIRST, default OFF):
+# every early-pass verdict must carry its event record AND its story
+# record. WHY (8 Dec 2026, verified on the run data): the 3 Bolivian
+# Division Profesional verdicts shipped with neither — the verdict
+# flattened a few event fields but never attached the event record,
+# and the story step runs over the main events only, so fixtures the
+# fresh morning sweep drops (already kicked off at 00:00) never get
+# a story record either. Downstream joins by eventId against
+# events.json / story_verdicts.json then find nothing, and the cards
+# render without story text. MECHANISM (attach at build time +
+# completeness check before shipping): the event record is attached
+# here, at build time, when it is in hand; the story record is
+# attached when early_story/story_verdicts.json carries one, and a
+# verdict with no story record is flagged on the verdict itself
+# (story_record_missing) AND recorded in early_story_gaps.json, so
+# it ships flagged, never pretending to be complete. This driver
+# cannot conjure a story record the story step never persisted (on
+# 8 Dec no early_story/story_verdicts.json existed at all — only
+# the summary log) — the gap file is the backfill list for the
+# story step. Flag OFF: none of this runs; today's verdict shape
+# is byte-identical. This does NOT wire the story selector into
+# the 22:00 pass (the F8 known gap above stands).
+if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in ("1", "true", "yes"):
+    _story_by_id, _story_load_note = load_early_story_verdicts(BASE)
+    _story_gaps = attach_early_verdict_records(verdicts, EV_BY_ID, _story_by_id)
+    if _story_gaps or _story_load_note is not None:
+        json.dump({"date": "2026-12-06", "run": "early_pass",
+                   "story_file": "early_story/story_verdicts.json",
+                   "story_file_note": _story_load_note,
+                   "eventIds": _story_gaps},
+                  open(os.path.join(BASE, "early_story_gaps.json"), "w"),
+                  indent=1)
+        print("D-67 STORY GAP: %d early verdict(s) ship WITHOUT a story "
+              "record: %s" % (len(_story_gaps), ", ".join(_story_gaps)))
+        if _story_load_note is not None:
+            print("D-67 STORY GAP: early story file %s"
+                  % (_story_load_note,))
+    else:
+        print("D-67: all %d early verdicts carry event + story records"
+              % len(verdicts))
 
 out = {"batch": "early", "verdicts": verdicts}
 with open(os.path.join(BASE, "early_analysis.json"), "w") as f:

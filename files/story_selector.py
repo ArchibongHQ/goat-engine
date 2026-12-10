@@ -5404,6 +5404,65 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
             "odds_source": oc.get("odds_source")}
 
 
+def _canonical_outcome(outcome):
+    """Meaning of an outcome string as a structured tuple (Fix-9,
+    D-67): the side / line / set the outcome MEANS, not its wording.
+    "Over 2.5", "Over 2.5 goals", "o 2.5" and "Over 2.50" all mean
+    ("over", 2.5); "Home", "Home Win" and "1" all mean ("side",
+    "home"); "Home or Draw" and "1X" both mean the {home, draw} set;
+    "Yes", "GG Yes" and "BTTS Yes" all mean ("yes",); "Away (+1.0)"
+    and "Away +1.0" both mean ("ah", "away", 1.0). Anything
+    unrecognised canonicalises to its normalised wording (case and
+    whitespace folded), so wording-only differences still agree.
+    Returns None for a non-string / empty outcome."""
+    if not isinstance(outcome, str):
+        return None
+    s = " ".join(outcome.strip().lower().split())
+    if not s:
+        return None
+    m = re.match(r"^(over|under|o|u)\s+(\d+(?:\.\d+)?)\b", s)
+    if m:
+        kind = "over" if m.group(1) in ("over", "o") else "under"
+        return (kind, float(m.group(2)))
+    m = re.match(r"^(home|away)\s*\(?\s*([+-]?\d+(?:\.\d+)?)\s*\)?$", s)
+    if m:
+        return ("ah", m.group(1), float(m.group(2)))
+    if s in ("1x", "12", "x2"):
+        return ("dc", frozenset(
+            {"1x": ("home", "draw"), "12": ("home", "away"),
+             "x2": ("draw", "away")}[s]))
+    m = re.match(r"^(home|away|draw)\s*(?:or|/)\s*(home|away|draw)$", s)
+    if m and m.group(1) != m.group(2):
+        return ("dc", frozenset((m.group(1), m.group(2))))
+    side = {"home": "home", "home win": "home", "1": "home",
+            "away": "away", "away win": "away", "2": "away",
+            "draw": "draw", "x": "draw"}
+    if s in side:
+        return ("side", side[s])
+    if s in ("yes", "gg yes", "btts yes"):
+        return ("yes",)
+    if s in ("no", "gg no", "btts no"):
+        return ("no",)
+    if re.match(r"^\d+\s*-\s*\d+$", s):
+        return ("range", s.replace(" ", ""))
+    if s == "both teams":
+        return ("both_teams",)
+    return ("text", s)
+
+
+def _outcomes_agree(a, b):
+    """True when two outcome strings mean the same selection (Fix-9,
+    D-67): their canonical meanings (see _canonical_outcome) are
+    equal. A wording-only difference agrees; a different side, line
+    or set does not. False when either side carries no outcome."""
+    if a is None or b is None:
+        return False
+    ca, cb = _canonical_outcome(a), _canonical_outcome(b)
+    if ca is None or cb is None:
+        return False
+    return ca == cb
+
+
 def apply_story_verdict_to_candidates(engine_candidates, story_verdict):
     """Reference implementation of the extended D-c pick rule (A1):
     max-EDGE among raw_prob >= 50%, EXCEPT the story market, if within
@@ -5432,9 +5491,17 @@ def apply_story_verdict_to_candidates(engine_candidates, story_verdict):
                 continue
             cand_outcome = (cand.get("outcome")
                             or cand.get("outcome_label"))
-            if (story_outcome and cand_outcome
-                    and cand_outcome != story_outcome):
-                continue
+            if story_outcome and cand_outcome:
+                # Fix-9 (D-67): eligibility keys off meaning, not
+                # wording. Flag ON compares canonical outcomes
+                # (_outcomes_agree); flag OFF keeps the exact-string
+                # match, so today's behaviour is unchanged.
+                if (os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower()
+                        in ("1", "true", "yes")):
+                    if not _outcomes_agree(story_outcome, cand_outcome):
+                        continue
+                elif cand_outcome != story_outcome:
+                    continue
             story_cand = cand
             break
     expl = {"max_edge": best_edge, "n_eligible": n_eligible,
@@ -5512,7 +5579,11 @@ def resolve_story_disagreement(verdict, resolution, reason=None):
     (values "engine_stands:<reason>" or "moved_to_story").
     Raises ValueError on an unknown resolution, a missing reason for
     engine_stands, or moved_to_story with no story leg on the verdict.
-    Binding re-pick (Dd2) is NOT implemented — flag-only (Stage 1)."""
+    Binding re-pick (Dd2) is NOT implemented — flag-only (Stage 1).
+    Fix-9 (D-67, Phase 2 story-first): under GOAT_PHASE2_STORY_FIRST
+    the moved_to_story leg lookup keys off meaning -- markets_agree
+    for the market and _outcomes_agree for the outcome -- instead of
+    exact wording. Flag OFF keeps exact matching."""
     if resolution not in ("engine_stands", "moved_to_story"):
         raise ValueError("resolution must be 'engine_stands' or "
                          "'moved_to_story', got %r" % (resolution,))
@@ -5527,13 +5598,26 @@ def resolve_story_disagreement(verdict, resolution, reason=None):
         story_market = sv.get("market")
         story_outcome = sv.get("outcome")
         story_leg = None
+        # Fix-9 (D-67): the leg lookup keys off meaning under the
+        # Phase 2 flag (markets_agree + _outcomes_agree) and off exact
+        # wording when the flag is OFF.
+        _phase2 = (os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower()
+                   in ("1", "true", "yes"))
         for leg in out.get("legs") or []:
             if not isinstance(leg, dict):
                 continue
-            if engine_market_for_leg(leg) != story_market:
-                continue
-            if story_outcome and outcome_for_leg(leg) != story_outcome:
-                continue
+            if _phase2:
+                if not markets_agree(story_market,
+                                     engine_market_for_leg(leg)):
+                    continue
+                if (story_outcome and not _outcomes_agree(
+                        story_outcome, outcome_for_leg(leg))):
+                    continue
+            else:
+                if engine_market_for_leg(leg) != story_market:
+                    continue
+                if story_outcome and outcome_for_leg(leg) != story_outcome:
+                    continue
             story_leg = leg
             break
         if story_leg is None:
