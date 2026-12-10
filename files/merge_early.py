@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """Merge the 3 Dec 2026 early-pass analysis slices and build the Overnight slip.
 
+D-17 (Peter, 10 Dec 2026): the early pass builds TWO slips — Overnight
+(senior early fixtures) and NONSENIOR (junior / reserve / youth /
+women's early fixtures) — instead of mixing non-senior legs into
+Overnight. The NONSENIOR slip is capped at 40 legs (a ceiling, never
+a quota) and ranked by combined score, like the main board's NONSENIOR
+slip; the main board never re-books early legs.
+
 Modes:
   merge   read early_verdicts_slice_{A,B,C}.json, concatenate, sort by
           kickoff, write early_verdicts.json (envelope) + early_slips.json
-          with ONE slip, "Overnight" (all selections, ranked by combined
+          with the two slips (all selections, ranked by combined
           score). This is the pre-verifier board the Goal Verifier audits.
   rebuild read the POST-verifier early_verdicts.json (promoted swapped
           board, verdicts carry goal_verifier blocks) and rebuild the
-          Overnight slip keeping ONLY supported legs under the
+          slips keeping ONLY supported legs under the
           slip-eligibility contract (slip_builder.eligibility):
             KEEP + evidence_audit SUPPORTED -> eligible
             SWAP + swap_target_audit SUPPORTED -> eligible (swapped fields)
@@ -41,9 +48,9 @@ def atomic_write(path, obj):
 # Canonical 16 (5 Dec value fix / goat_merge WHITELIST_FAMILIES): asian_totals
 # and cards_shots_fouls_offsides are CUT; second_half_goals and
 # excluded_number_of_goals are live. Order matches build_early_analysis.
-# (Live-port: the live file already has this; the repo template still
-# carried the old 17-family list and failed the family assertion on
-# current early verdicts. Ported verbatim from live.)
+# (Live-port, D-17 branch: the live file already has this; the repo
+# template still carried the old 17-family list and failed the family
+# assertion on current early verdicts. Ported verbatim from live.)
 FAMILIES = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
             "totals", "team_totals", "btts", "both_halves", "halves",
             "result_and_totals", "goal_bounds", "to_qualify", "corners",
@@ -58,6 +65,88 @@ def leg_family(v):
             if f.get("selected"):
                 return k
     return "unknown"
+
+
+# ------------------------------------------------- non-senior routing (D-17)
+# Local mirror of slip_builder.classify_nonsenior / senior_eligible
+# (which mirror story_selector.classify_fixture + slip_routing, design
+# C5 / OD2). This script is standalone and must not import the analysis
+# modules; tests/test_nonsenior_slip.py pins all three copies in
+# agreement on a shared fixture table. League id: no league/tournament
+# id is carried on an early verdict, so the competition NAME (+ team
+# names) is the operative key, whole-word matched (F-227).
+_NONSENIOR_WOMEN_INTL_MARKERS = (
+    "international", "world cup", "euro", "euros", "nations",
+    "olympic", "friendly", "championship", "qualif")
+_NONSENIOR_DEV_MARKERS = (
+    "u21", "u23", "u19", "u20", "u18", "u17", "reserve", "reserves",
+    "youth", "academy", "junior", "development", "premier league 2",
+    "efl trophy")
+NONSENIOR_MAX_LEGS = 40
+
+
+def _nonsenior_data_100(v):
+    """Data score 0-100 for one verdict, else None (unknown)."""
+    d = v.get("data_100")
+    if isinstance(d, (int, float)) and not isinstance(d, bool):
+        return d
+    sb = v.get("score_breakdown") or {}
+    d = sb.get("data")
+    if isinstance(d, (int, float)) and not isinstance(d, bool):
+        return d
+    return None
+
+
+def classify_nonsenior(v):
+    """Class of one verdict's fixture: "senior" | "development" |
+    "women_senior" | "women_club"."""
+    import re
+    league = (v.get("league") or "")
+    home = (v.get("home") or "")
+    away = (v.get("away") or "")
+    low_league = league.lower()
+    text = low_league + " " + home.lower() + " " + away.lower()
+    women = any(k in low_league
+                for k in ("women", "wom", "female", "ladies"))
+    if women:
+        intl = any(k in low_league
+                   for k in _NONSENIOR_WOMEN_INTL_MARKERS)
+        return ("women_senior" if intl else "women_club",
+                "women's %s competition"
+                % ("senior international" if intl else "club"))
+    if any(re.search(r"\b" + re.escape(m) + r"\b", text)
+           for m in _NONSENIOR_DEV_MARKERS):
+        return ("development",
+                "development/reserve/youth marker in competition "
+                "or team name")
+    return "senior", "senior competition"
+
+
+def senior_eligible(v):
+    """True iff this verdict's leg may sit on the senior Overnight slip
+    (D-17). A women's senior international may iff Data >= 40 (OD2);
+    Data unknown fails closed to NONSENIOR only. Returns
+    (eligible, class, reason)."""
+    cls, why = classify_nonsenior(v)
+    if cls == "senior":
+        return True, cls, "senior fixture"
+    if cls == "women_senior":
+        d = _nonsenior_data_100(v)
+        if d is not None and d >= 40:
+            return (True, cls,
+                    "women's senior international with Data >= 40 (OD2)")
+        return (False, cls,
+                "women's senior international with Data %s (< 40) -> "
+                "Non-senior only" % ("unknown" if d is None else d))
+    return False, cls, "%s fixture -> Non-senior slip only" % cls
+
+
+def split_nonsenior(verdicts):
+    """Split verdicts into (senior, nonsenior) by D-17 routing."""
+    senior, nonsenior = [], []
+    for v in verdicts:
+        (senior if senior_eligible(v)[0] else nonsenior).append(v)
+    return senior, nonsenior
 
 def leg(v):
     return {
@@ -160,16 +249,26 @@ def main():
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                       "verdicts": verdicts})
         legs = [leg(v) for v in sorted(verdicts, key=lambda v: v["combined_score"], reverse=True)]
-        s = slip_doc("Overnight", "Overnight", legs,
-                     hit_rate_note="All early selections as one slip (pre-verifier board); "
-                                   "the post-verifier rebuild keeps supported legs only.")
+        senior_v, nonsenior_v = split_nonsenior(verdicts)
+        senior_legs = [leg(v) for v in sorted(senior_v, key=lambda v: v["combined_score"], reverse=True)]
+        nonsenior_legs = [leg(v) for v in sorted(nonsenior_v, key=lambda v: v["combined_score"], reverse=True)][:NONSENIOR_MAX_LEGS]
+        s = slip_doc("Overnight", "Overnight", senior_legs,
+                     hit_rate_note="All early senior selections as one slip (pre-verifier board); "
+                                   "the post-verifier rebuild keeps supported legs only. "
+                                   "Non-senior early fixtures are on the NONSENIOR slip (D-17).")
+        ns = slip_doc("NONSENIOR", "NONSENIOR", nonsenior_legs,
+                      hit_rate_note="D-17: non-senior early fixtures (junior / reserve / youth / women's) "
+                                    "as their own slip (pre-verifier board); the post-verifier rebuild keeps "
+                                    "supported legs only. Cap 40, never a quota.")
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
-                      "slips": [s]})
-        print(f"merged {len(verdicts)} verdicts; Overnight: {len(legs)} legs, "
+                      "slips": [s, ns]})
+        print(f"merged {len(verdicts)} verdicts; Overnight: {len(senior_legs)} legs, "
               f"combined odds {s['combined_odds']}, est hit rate {s['estimated_hit_rate']:.2%}, "
-              f"mean score {s['mean_combined_score']}")
+              f"mean score {s['mean_combined_score']}; "
+              f"NONSENIOR: {len(nonsenior_legs)} legs, combined odds {ns['combined_odds']}, "
+              f"est hit rate {ns['estimated_hit_rate']:.2%}, mean score {ns['mean_combined_score']}")
         print("Wrote early_verdicts.json and early_slips.json")
         return 0
     if mode == "rebuild":
@@ -180,20 +279,28 @@ def main():
         for v in verdicts:
             ok, reason = eligible(v)
             (elig if ok else inelig).append((v, reason))
-        legs = [leg(v) for v, _ in sorted(elig, key=lambda t: t[0]["combined_score"], reverse=True)]
+        senior_elig = [(v, r) for v, r in elig if senior_eligible(v)[0]]
+        nonsenior_elig = [(v, r) for v, r in elig if not senior_eligible(v)[0]]
+        legs = [leg(v) for v, _ in sorted(senior_elig, key=lambda t: t[0]["combined_score"], reverse=True)]
+        ns_legs = [leg(v) for v, _ in sorted(nonsenior_elig, key=lambda t: t[0]["combined_score"], reverse=True)][:NONSENIOR_MAX_LEGS]
         s = slip_doc("Overnight", "Overnight", legs,
                      hit_rate_note="Post-verifier rebuild: supported legs only "
                                    "(KEEP+SUPPORTED or SWAP+SUPPORTED-target). "
-                                   "Ineligible legs stay on the board, off the slip.")
+                                   "Ineligible legs stay on the board, off the slip. "
+                                   "Non-senior early fixtures are on the NONSENIOR slip (D-17).")
+        ns = slip_doc("NONSENIOR", "NONSENIOR", ns_legs,
+                      hit_rate_note="D-17 post-verifier rebuild: supported non-senior legs only. "
+                                    "Cap 40, never a quota.")
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
-                      "slips": [s]})
+                      "slips": [s, ns]})
         report = {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                   "eligible": [{"eventId": v["eventId"], "match": f"{v['home']} v {v['away']}",
                                 "market": (v.get("bookAs") or {}).get("market_name") or v.get("market"),
                                 "outcome": (v.get("bookAs") or {}).get("selection_desc") or v.get("outcome"),
                                 "odds": v["odds"], "combined_score": v["combined_score"],
+                                "slip": "NONSENIOR" if not senior_eligible(v)[0] else "Overnight",
                                 "reason": r} for v, r in elig],
                   "ineligible": [{"eventId": v["eventId"], "match": f"{v['home']} v {v['away']}",
                                   "market": (v.get("bookAs") or {}).get("market_name") or v.get("market"),
@@ -208,6 +315,9 @@ def main():
         print(f"Overnight (supported only): {len(legs)} legs, combined odds "
               f"{s['combined_odds']}, est hit rate {s['estimated_hit_rate']:.2%}, "
               f"mean score {s['mean_combined_score']}")
+        print(f"NONSENIOR (supported only): {len(ns_legs)} legs, combined odds "
+              f"{ns['combined_odds']}, est hit rate {ns['estimated_hit_rate']:.2%}, "
+              f"mean score {ns['mean_combined_score']}")
         print("Wrote early_slips.json and early_slip_rebuild.json")
         return 0
     print("usage: merge_early.py [merge|rebuild]")

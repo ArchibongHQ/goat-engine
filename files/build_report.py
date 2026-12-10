@@ -1953,6 +1953,48 @@ def main(argv=None):
         if overnight_code else
         "Overnight legs are the 22:00 early-pass selections, already booked — never re-booked."
     )
+    # D-17: the early pass books its own NONSENIOR slip at 22:00 (early
+    # non-senior legs never enter the main board's NONSENIOR slip, or
+    # the booker would re-book them). Carry it onto the main board as
+    # a standing row — visible, never re-booked — the same way the
+    # Overnight slip is carried. The standing_code flag filters it out
+    # of slips.json below, so the booker never sees it.
+    early_nonsenior = None
+    early_slips = load("early_slips.json", None)
+    if isinstance(early_slips, dict):
+        for s in (early_slips.get("slips") or []):
+            if isinstance(s, dict) and s.get("name") == "NONSENIOR" and s.get("legs"):
+                early_nonsenior = s
+                break
+    if early_nonsenior is not None:
+        ns_code = None
+        if isinstance(early_codes, dict):
+            for s in (early_codes.get("slips") or []):
+                if isinstance(s, dict) and s.get("category") == "NONSENIOR":
+                    ns_code = s.get("code")
+                    break
+        if not ns_code and isinstance(codes, dict):
+            ns_code = codes.get("NONSENIOR") or codes.get("nonsenior")
+        ns_legs = early_nonsenior["legs"]
+        ns_combined = 1.0
+        ns_hit = 1.0
+        for lg in ns_legs:
+            ns_combined *= float(lg["odds"])
+            ns_hit *= float(lg["confidence"]) / 100.0
+        slips.append({
+            "name": "NONSENIOR (early pass)",
+            "note": ("Non-senior early-pass selections (00:00-06:00), already booked at 22:00"
+                     + (f" (code {ns_code})" if ns_code else "")
+                     + " — never re-booked."),
+            "legs": [_leg_object(lg) for lg in ns_legs],
+            "leg_summaries": [
+                f"{lg['home']} v {lg['away']} — {lg['market']} {lg['outcome']} @ {fmt_odds(lg['odds'])} ({lg['confidence']}%)"
+                for lg in ns_legs
+            ],
+            "combined_odds": ns_combined,
+            "hit_rate": ns_hit,
+            "standing_code": True,
+        })
     # --use-existing-slips: the gated file on disk IS the board of
     # record -- do not rewrite it (re-serialising would change its
     # bytes and make the checklist's recorded board fingerprint read

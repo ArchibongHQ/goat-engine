@@ -44,8 +44,9 @@ from zoneinfo import ZoneInfo
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
 
-# The 11 approved slips (2 Dec 2026, Peter-approved, plus xg_10
-# Peter-ordered 5 Dec 2026; slips_config.json v2.1 global.board_order), in board order. Display names are exactly
+# The 12 approved slips (2 Dec 2026, Peter-approved, plus xg_10
+# Peter-ordered 5 Dec 2026, plus NONSENIOR, D-17, Peter, 10 Dec 2026;
+# slips_config.json v2.3 global.board_order), in board order. Display names are exactly
 # the keys of codes.json and the "name" of each slip in slips.json.
 # This list is the CANONICAL board order and the fallback for names a
 # run folder does not have — it is no longer the driver of which slips
@@ -67,6 +68,7 @@ CATEGORY_ORDER = [
     "Halves 10",
     "Corners 10",
     "xG 10",
+    "NONSENIOR",
     "Overnight",
 ]
 
