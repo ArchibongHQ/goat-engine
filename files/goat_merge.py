@@ -1419,9 +1419,11 @@ def enrichment_by_id(enrichment_doc):
 # application is a no-op consistency check (agreement, counted, no
 # swap, no double-apply). When the story candidate is not eligible,
 # the pick stands, recorded as engine_stands with the gate reason
-# ("story_ineligible"). No Phase 3 gate is invented here: the
-# calibrated-edge gate lands in a later phase; until then binding
-# is subject only to the gates above.
+# ("story_ineligible"). Phase 3 (GOAT_PHASE3_EDGE_GATE ON) replaces
+# this branch entirely — see _apply_story_phase3, dispatched from
+# _apply_story_to_verdict before the top-story lookup: the swap
+# target is decide_pick's gated, fallen-through pick, and the
+# calibrated-edge gate is the gate that lands there.
 #
 # Disagreement resolution (D-d): a story (dis)agreement left unresolved
 # blocks the leg in slip_builder.story_check, so the merge resolves
@@ -2089,6 +2091,164 @@ def _story_ineligible_why(story_cand):
     return "OR-market \"No\" complement"
 
 
+def _apply_story_phase3(v, story_verdict, dp_list, model, event,
+                        decision, final_story_flags, counts):
+    """Apply the story to ONE merged verdict under the Phase 3 flag
+    (GOAT_PHASE3_EDGE_GATE ON). The swap target is decide_pick's
+    pick — already gated at calibrated edge > 0 and fallen through
+    the story order — not the top-story candidate, and the Phase 2
+    near-tie / binding branches do not run. Returns the same outcome
+    strings as _apply_story_to_verdict. The fall-through audit
+    (decision's story_fallthrough) is recorded on the verdict so the
+    board shows what was tried and why each entry failed."""
+    eid = v.get("eventId")
+    pick = decision.get("pick")
+    pre = decision.get("pre_story_pick") or {}
+    if pre and not _same_pick(pre.get("market"), pre.get("outcome"),
+                              v.get("market"), v.get("outcome")):
+        counts["pre_mismatch"] = counts.get("pre_mismatch", 0) + 1
+    if decision.get("story_candidate_found"):
+        counts["story_candidate_found"] = \
+            counts.get("story_candidate_found", 0) + 1
+    else:
+        counts["story_not_a_candidate"] = \
+            counts.get("story_not_a_candidate", 0) + 1
+    # The EFFECTIVE story: the entry that supplied the pick
+    # (fall-through), so the flags and the resolution record agree
+    # with the pick that ships — a fall-through pick is not a
+    # disagreement with the story order that produced it.
+    eff_verdict = story_verdict
+    if decision.get("story_market_used") is not None:
+        eff_verdict = dict(story_verdict)
+        eff_verdict["market"] = decision["story_market_used"]["market"]
+        eff_verdict["outcome"] = decision["story_market_used"]["outcome"]
+    v["story_fallthrough"] = decision.get("story_fallthrough") or []
+    if pick is None:
+        # No gated story-aligned market (or no gated pool at all):
+        # no swap; the published pick stands, recorded as
+        # engine_stands with the gate reason. The published pick
+        # itself is a gated pick (the drivers gated it), so the leg
+        # stays bookable.
+        reason = (decision.get("reason")
+                  or "no story-aligned market with positive edge")
+        _a, disagrees, abstains = _set_story_flags(
+            v, eff_verdict, False, final_story_flags, False, reason)
+        if disagrees:
+            _record_engine_stands(v, eff_verdict, None, reason)
+            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+        elif abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        counts["story_ineligible"] = counts.get("story_ineligible", 0) + 1
+        return "story_ineligible"
+    if _same_pick(pick.get("market"), pick.get("outcome"),
+                  v.get("market"), v.get("outcome")):
+        # Agreement: the board already carries the gated story pick.
+        _a, _d, abstains = _set_story_flags(
+            v, eff_verdict, False, final_story_flags, True,
+            "story market %s %s is already the published pick; no change"
+            % (eff_verdict.get("market"), eff_verdict.get("outcome")))
+        counts["story_agrees_with_board"] = \
+            counts.get("story_agrees_with_board", 0) + 1
+        if abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        return "agrees"
+    if not decision.get("story_candidate_found"):
+        # No story market is gated: the max-EDGE gated pick stands,
+        # recorded as engine_stands (the story's markets fail the
+        # edge gate, so there is nothing to bind to).
+        reason = (decision.get("reason")
+                  or "no story market is a gated candidate")
+        _a, disagrees, abstains = _set_story_flags(
+            v, eff_verdict, False, final_story_flags, False, reason)
+        if disagrees:
+            _record_engine_stands(v, eff_verdict, pick, reason)
+            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+        elif abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        counts["story_ineligible"] = counts.get("story_ineligible", 0) + 1
+        return "story_ineligible"
+    # The gated story pick differs from the board pick: the story
+    # binds (the pick came from the gated pool, so no further
+    # eligibility check is needed — decide_pick already gated it).
+    # The coherence check and the _swap_pick guards still apply —
+    # they are live gates, not the cap.
+    board_edge = _num(v.get("value_edge"))
+    pick_edge = _num(pick.get("edge"))
+    reason = ("story-first (Phase 3): %s" % decision.get("reason")) \
+        if decision.get("reason") else \
+        ("story-first (Phase 3): story market %s %s binds"
+         % (pick.get("market"), pick.get("outcome")))
+    _coh = _cc.check_views([
+        ("engine", v.get("market"), v.get("outcome"),
+         v.get("specifier") or ""),
+        ("story", pick.get("market"), pick.get("outcome"),
+         pick.get("specifier") or "")])
+    if _coh:
+        counts.setdefault("coherence_violations", []).append(
+            {"eventId": eid,
+             "engine": "%s %s" % (v.get("market") or "",
+                                  v.get("outcome") or ""),
+             "story": "%s %s" % (pick.get("market") or "",
+                                 pick.get("outcome") or "")})
+        reason = ("coherence: engine pick %s %s and story pick "
+                  "%s %s are disjoint scoreline views; published "
+                  "pick stands"
+                  % (v.get("market"), v.get("outcome"),
+                     pick.get("market"), pick.get("outcome")))
+        _a, disagrees, abstains = _set_story_flags(
+            v, eff_verdict, False, final_story_flags, True, reason)
+        if disagrees:
+            _record_engine_stands(v, eff_verdict, pick, reason)
+            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+        elif abstains:
+            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        return "swap_blocked"
+    fell_through = not _same_pick(
+        pick.get("market"), pick.get("outcome"),
+        story_verdict.get("market"), story_verdict.get("outcome"))
+    old_pick = "%s %s" % (v.get("market") or "",
+                          v.get("outcome") or "")
+    if _swap_pick(v, pick, model, event, reason, counts):
+        _set_story_flags(v, eff_verdict, True,
+                         final_story_flags, True, reason)
+        # Belt and braces for _resolve_story: record the
+        # fall-through market as the story pick, so a later
+        # resolution compares against the market that shipped.
+        v["story_pick"] = {
+            "market": pick.get("market"),
+            "outcome": pick.get("outcome"),
+            "family": pick.get("family") or _infer_family(
+                pick.get("market") or "", pick.get("outcome") or "")}
+        counts["swaps"] = counts.get("swaps", 0) + 1
+        counts["story_first_binds"] = \
+            counts.get("story_first_binds", 0) + 1
+        if fell_through:
+            counts["phase3_fallthrough_swaps"] = \
+                counts.get("phase3_fallthrough_swaps", 0) + 1
+        counts.setdefault("swapped", []).append(
+            {"eventId": eid,
+             "from": old_pick,
+             "to": "%s %s" % (pick.get("market") or "",
+                             pick.get("outcome") or ""),
+             "story_edge": pick_edge,
+             "board_edge": board_edge,
+             "fell_through": fell_through})
+        return "swapped"
+    # A swap guard blocked it: the published pick stands, recorded
+    # as engine_stands.
+    reason = ("story-first (Phase 3): story pick %s %s binds but a "
+              "swap guard blocks it; published pick stands"
+              % (pick.get("market"), pick.get("outcome")))
+    _a, disagrees, abstains = _set_story_flags(
+        v, eff_verdict, False, final_story_flags, True, reason)
+    if disagrees:
+        _record_engine_stands(v, eff_verdict, pick, reason)
+        counts["engine_stands"] = counts.get("engine_stands", 0) + 1
+    elif abstains:
+        counts["abstentions"] = counts.get("abstentions", 0) + 1
+    return "swap_blocked"
+
+
 def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
                             decide_pick, final_story_flags, counts):
     """Apply the story to ONE merged verdict in place. Returns the
@@ -2099,6 +2259,17 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
     """
     eid = v.get("eventId")
     decision = decide_pick(dp_list, story_verdict)
+    if os.environ.get("GOAT_PHASE3_EDGE_GATE", "").strip().lower() in (
+            "1", "true", "yes"):
+        # Phase 3 (10 Dec 2026): the swap target is decide_pick's
+        # pick (gated at calibrated edge > 0, fallen through the
+        # story order), not the top-story candidate; the Phase 2
+        # branches below do not run. The calibrated-edge gate the
+        # section comment above said would land "in a later phase"
+        # IS this phase.
+        return _apply_story_phase3(v, story_verdict, dp_list, model,
+                                   event, decision, final_story_flags,
+                                   counts)
     story_cand = None
     for c in dp_list:
         if _story_matches(c, story_verdict):
@@ -2156,11 +2327,12 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
         # whenever it is an eligible candidate under the live gates
         # (raw_prob >= 50%, non-Under-direction, not an OR-market
         # "No" — the eligibility normalise_candidates recomputed
-        # uniformly). No Phase 3 gate is invented: a story pick
-        # further than 5 points behind the max-EDGE line still binds
-        # when eligible; the calibrated-edge gate is a later phase.
-        # The coherence check and the _swap_pick guards still apply
-        # (live gates, not the cap).
+        # uniformly). This branch runs only while the Phase 3 flag
+        # is OFF (the dispatch above routes flag-ON runs to
+        # _apply_story_phase3): a story pick further than 5 points
+        # behind the max-EDGE line still binds when eligible; the
+        # calibrated-edge gate is Phase 3. The coherence check and
+        # the _swap_pick guards still apply (live gates, not the cap).
         board_edge = _num(v.get("value_edge"))
         story_edge = _num(story_cand.get("edge"))
         if story_cand.get("eligible"):
@@ -2405,10 +2577,13 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
               "g2_blocked": 0, "swaps": 0, "pre_mismatch": 0,
               "engine_stands": 0, "abstentions": 0, "swapped": [],
               "coherence_violations": [], "story_first_binds": 0,
-              "story_ineligible": 0}
+              "story_ineligible": 0, "phase3_fallthrough_swaps": 0}
     report = {"status": "ok", "story_status": story_status,
               "story_first": os.environ.get(
                   "GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
+                      "1", "true", "yes"),
+              "phase3": os.environ.get(
+                  "GOAT_PHASE3_EDGE_GATE", "").strip().lower() in (
                       "1", "true", "yes"),
               "counts": counts}
     if decide_pick is None or final_story_flags is None:

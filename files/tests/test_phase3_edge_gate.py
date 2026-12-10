@@ -24,6 +24,7 @@ PARENT = os.path.dirname(HERE)
 sys.path.insert(0, PARENT)
 
 import goat_scoring as gs
+import goat_merge as gm
 
 
 def _cand(market, outcome, edge, raw_prob=60.0, eligible=True):
@@ -422,6 +423,182 @@ class Batch123GateTests(unittest.TestCase):
             src = self._src(name)
             self.assertIn("_gate_no_bet", src, name)
             self.assertIn('"no_positive_edge"', src, name)
+
+
+class MergePhase3Tests(unittest.TestCase):
+    """apply_story_at_merge with GOAT_PHASE3_EDGE_GATE ON: the swap
+    target is decide_pick's gated, fallen-through pick, not the
+    top-story candidate. Board builders mirror the Phase 2 tests'
+    shapes (batch-4 raw candidates -> normalise_candidates)."""
+
+    def setUp(self):
+        self._saved3 = os.environ.get("GOAT_PHASE3_EDGE_GATE")
+        self._saved2 = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        os.environ["GOAT_PHASE3_EDGE_GATE"] = "1"
+        os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+
+    def tearDown(self):
+        if self._saved3 is None:
+            os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
+        else:
+            os.environ["GOAT_PHASE3_EDGE_GATE"] = self._saved3
+        if self._saved2 is None:
+            os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+        else:
+            os.environ["GOAT_PHASE2_STORY_FIRST"] = self._saved2
+
+    def _raw_cand(self, market, outcome, edge, family,
+                  raw_pct=60.0, imp_pct=45.0):
+        return {"market": market, "market_name": market,
+                "outcome": outcome,
+                "label": "%s %s" % (market, outcome),
+                "value_edge": edge, "raw_pct": raw_pct,
+                "imp_pct": imp_pct, "combined_score": 55.0,
+                "conf": 55.0, "raw_edge": edge, "specifier": "",
+                "odds": 1.90, "family": family,
+                "market_id": "mid-%s-%s" % (market[:4], outcome[:4])}
+
+    def _board(self, fix):
+        """fix: [(eid, board(market, outcome, edge),
+        story_markets[{story, market, outcome}],
+        [(market, outcome, edge, family), ...]), ...]"""
+        verdicts, story_by_eid, cand_by_batch = [], {}, {4: {}}
+        for eid, board, sm, cands in fix:
+            verdicts.append({
+                "eventId": eid, "verdict": "SELECTION",
+                "market": board[0], "outcome": board[1],
+                "value_edge": board[2], "odds": 1.90,
+                "market_family": gm._infer_family(board[0], board[1])})
+            story_by_eid[eid] = {
+                "market": sm[0]["market"], "outcome": sm[0]["outcome"],
+                "confidence": 55.0, "findings": [], "disagrees": True,
+                "story_markets": sm}
+            cand_by_batch[4][eid] = {
+                "cands": [self._raw_cand(m, o, e, f)
+                          for (m, o, e, f) in cands],
+                "model": {"ph": 0.50, "pd": 0.25, "pa": 0.25}}
+        return verdicts, story_by_eid, cand_by_batch
+
+    def _run_merge(self, verdicts, story_by_eid, cand_by_batch):
+        return gm.apply_story_at_merge(
+            verdicts, story_by_eid, cand_by_batch, {},
+            decide_pick=gs.decide_pick,
+            final_story_flags=gs.final_story_flags, story_status="ok")
+
+    def test_fallthrough_swap_binds_and_releases_the_leg(self):
+        fix = [("sr:match:100001", ("1X2", "Home", 9.0),
+                [{"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 2.5"},
+                 {"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 3.5"}],
+                [("1X2", "Home", 9.0, "1x2"),
+                 ("Over/Under", "Over 2.5", -3.0, "totals"),
+                 ("Over/Under", "Over 3.5", 4.0, "totals")])]
+        verdicts, story_by_eid, cand_by_batch = self._board(fix)
+        rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
+        self.assertTrue(rep["phase3"])
+        self.assertEqual(rep["counts"].get("swaps"), 1)
+        self.assertEqual(rep["counts"].get("phase3_fallthrough_swaps"), 1)
+        v = verdicts[0]
+        self.assertEqual((v["market"], v["outcome"]),
+                         ("Over/Under", "Over 3.5"))
+        # The fall-through pick is NOT a disagreement: the flags
+        # agree with the effective story, the audit names the tried
+        # markets, and the story_pick record is the market that
+        # shipped (so _resolve_story would record moved_to_story).
+        self.assertFalse(v["story_disagrees"])
+        self.assertEqual(v["story_pick"]["outcome"], "Over 3.5")
+        self.assertEqual(len(v["story_fallthrough"]), 2)
+        self.assertFalse(v["story_fallthrough"][0]["matched"])
+        # The downstream gate releases the leg.
+        import slip_builder as sb
+        self.assertEqual(sb.story_check(v), (True, None))
+        self.assertIsNone(gm._resolve_story(v))
+
+    def test_no_gated_story_market_engine_stands(self):
+        fix = [("sr:match:100002",
+                ("Double Chance", "Home or Draw", 3.0),
+                [{"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 2.5"}],
+                [("Double Chance", "Home or Draw", 3.0,
+                  "double_chance"),
+                 ("1X2", "Home", 9.0, "1x2"),
+                 ("Over/Under", "Over 2.5", -2.0, "totals")])]
+        verdicts, story_by_eid, cand_by_batch = self._board(fix)
+        rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
+        self.assertEqual(rep["counts"].get("swaps"), 0)
+        self.assertEqual(rep["counts"].get("story_ineligible"), 1)
+        self.assertEqual(rep["counts"].get("engine_stands"), 1)
+        v = verdicts[0]
+        self.assertEqual((v["market"], v["outcome"]),
+                         ("Double Chance", "Home or Draw"))
+        self.assertTrue(v["story_disagrees"])
+        self.assertIn("no story market is a gated candidate",
+                      v["story_resolution_reason"])
+
+    def test_no_gated_pool_no_swap_engine_stands(self):
+        fix = [("sr:match:100003", ("1X2", "Home", 9.0),
+                [{"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 2.5"}],
+                [("1X2", "Home", -1.0, "1x2"),
+                 ("Over/Under", "Over 2.5", -2.0, "totals")])]
+        verdicts, story_by_eid, cand_by_batch = self._board(fix)
+        rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
+        self.assertEqual(rep["counts"].get("swaps"), 0)
+        self.assertEqual(rep["counts"].get("story_ineligible"), 1)
+        v = verdicts[0]
+        self.assertEqual((v["market"], v["outcome"]), ("1X2", "Home"))
+        self.assertIn("no story-aligned market with positive edge",
+                      v["story_resolution_reason"])
+
+    def test_agreement_no_swap(self):
+        fix = [("sr:match:100004", ("Over/Under", "Over 2.5", 5.0),
+                [{"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 2.5"}],
+                [("Over/Under", "Over 2.5", 5.0, "totals"),
+                 ("1X2", "Home", 9.0, "1x2")])]
+        verdicts, story_by_eid, cand_by_batch = self._board(fix)
+        rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
+        self.assertEqual(rep["counts"].get("story_agrees_with_board"), 1)
+        self.assertEqual(rep["counts"].get("swaps"), 0)
+        self.assertEqual((verdicts[0]["market"], verdicts[0]["outcome"]),
+                         ("Over/Under", "Over 2.5"))
+
+    def test_flag_off_old_path_no_phase3_swap(self):
+        os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
+        fix = [("sr:match:100001", ("1X2", "Home", 9.0),
+                [{"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 2.5"},
+                 {"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 3.5"}],
+                [("1X2", "Home", 9.0, "1x2"),
+                 ("Over/Under", "Over 2.5", -3.0, "totals"),
+                 ("Over/Under", "Over 3.5", 4.0, "totals")])]
+        verdicts, story_by_eid, cand_by_batch = self._board(fix)
+        rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
+        self.assertFalse(rep["phase3"])
+        self.assertEqual(rep["counts"].get("swaps"), 0)
+        self.assertEqual(rep["counts"].get("story_too_far"), 1)
+        self.assertEqual((verdicts[0]["market"], verdicts[0]["outcome"]),
+                         ("1X2", "Home"))
+
+    def test_both_flags_on_phase3_path_wins(self):
+        os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+        fix = [("sr:match:100001", ("1X2", "Home", 9.0),
+                [{"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 2.5"},
+                 {"story": "GOALS", "market": "Over/Under",
+                  "outcome": "Over 3.5"}],
+                [("1X2", "Home", 9.0, "1x2"),
+                 ("Over/Under", "Over 2.5", -3.0, "totals"),
+                 ("Over/Under", "Over 3.5", 4.0, "totals")])]
+        verdicts, story_by_eid, cand_by_batch = self._board(fix)
+        rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
+        self.assertTrue(rep["phase3"])
+        self.assertEqual(rep["counts"].get("swaps"), 1)
+        self.assertEqual(rep["counts"].get("phase3_fallthrough_swaps"), 1)
+        self.assertEqual((verdicts[0]["market"], verdicts[0]["outcome"]),
+                         ("Over/Under", "Over 3.5"))
 
 
 if __name__ == "__main__":
