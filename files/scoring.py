@@ -1010,4 +1010,14 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except grading.NoGradingRuleError as exc:
+        # D-12: a market with no grading rule fails the run loudly (exit
+        # 2) instead of writing a board with silently ungradeable legs.
+        # Nothing is written: main() only writes after scoring succeeds.
+        print("SCORING FAILED: %s" % (exc,), file=sys.stderr)
+        print("A market on this board has no grading rule (D-12). "
+              "Add the rule for that market, then re-run scoring.",
+              file=sys.stderr)
+        sys.exit(2)

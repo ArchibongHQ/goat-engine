@@ -35,6 +35,16 @@ Fair-odds / EV helpers (plan SS6 rule 25) are G.O.A.T.'s own and live here
 because the validator already asserts them: devig_1x2 (single de-vig only),
 dnb_fair_odds, dc_fair_odds_from_1x2 (the DC de-vig x2 trap is tested in
 tests/test_item5_grading.py), ev_edge in points.
+
+Market-id grading (D-12, 10 Dec 2026): the grading rule travels with the
+market, not with the family label. market_grade_key() derives a canonical
+grade key from the pick's own market id/line (family + market shape); a
+market whose key has no rule raises NoGradingRuleError -- it fails loudly,
+never silently not_gradeable. A market WITH a rule but missing or
+unparseable data (no specifier, no half-time score, corrupt line) still
+returns not_gradeable with the reason: that is a data refusal, not a
+missing rule. to_qualify is the same case (the rule exists; the tie
+outcome is unavailable).
 """
 
 import math
@@ -53,6 +63,116 @@ STAKE_FRACTION = {"win": 1.0, "half-win": 0.5, "push": 0.0,
 # Letters that count as decided (win/loss) for hit rate. Pushes are neither.
 DECIDED_LETTERS = frozenset({"W", "L", "V", "U"})
 SETTLED_LETTERS = frozenset({"W", "L", "P", "V", "U"})
+
+
+class NoGradingRuleError(Exception):
+    """A market has no grading rule (D-12).
+
+    Raised (never returned as not_gradeable) when a market's grade key
+    matches no rule. The scoring run must fail on this -- a new family or
+    market shape cannot silently fall through with no grading branch.
+    Carries the grade key and the pick's identity so the failure names
+    the market that needs a rule.
+    """
+
+
+# Result-&-totals shape patterns, shared by market_grade_key() and the
+# grade_goat_pick chain so the two can never disagree about which shape
+# a pick is. (D-12: the key IS the rule lookup; a shape the key cannot
+# resolve has no rule and must raise, not fall through.)
+_R_AND_TOTALS_OR = re.compile(
+    r"(Home|Away|Draw)(?: Team)? Or (Over|Under)\s+(?:X\.5|[\d.]+)")
+_R_AND_TOTALS_DC = re.compile(
+    r"(Home/Draw|Home/Away|Draw/Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)")
+_R_AND_TOTALS_AND = re.compile(
+    r"(Home|Draw|Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)")
+
+
+def market_grade_key(pick):
+    """Canonical grade key for one pick, from the pick's own market id/line.
+
+    The key is the market's identity: its family plus the market shape
+    that selects the grading rule (e.g. halves:dc:fh, result_and_totals:or,
+    count:cards, excluded:home). The line/specifier is the rule's input,
+    not part of the key. Returns None when the market has no grading
+    rule -- the caller must raise NoGradingRuleError, never grade it as
+    not_gradeable. A market WITH a rule but bad/missing data still gets
+    its key here; the rule itself refuses the data with not_gradeable.
+    """
+    fam = pick.get("market_family")
+    market = str(pick.get("market") or "")
+    outcome = str(pick.get("outcome") or "").strip()
+    if fam in ("1x2", "double_chance", "draw_no_bet", "asian_handicap",
+               "totals", "asian_totals", "team_totals", "btts",
+               "second_half_goals", "goal_bounds", "handicap_3way",
+               "to_qualify"):
+        return fam
+    if fam == "halves":
+        if "Win Either Half" in market:
+            return "halves:weh"
+        if "Double Chance" in market:
+            if "1st Half" in market:
+                return "halves:dc:fh"
+            if "2nd Half" in market:
+                return "halves:dc:sh"
+            return None
+        if "1st Half" in market:
+            return "halves:totals:fh"
+        if "2nd Half" in market:
+            return "halves:totals:sh"
+        return None
+    if fam == "both_halves":
+        if "Under" in market:
+            return "both_halves:under"
+        if "Over" in market:
+            return "both_halves:over"
+        return None
+    if fam == "corners":
+        return "corners"
+    if fam == "cards_shots_fouls_offsides":
+        low = market.lower()
+        if "card" in low or "booking" in low:
+            return "count:cards"
+        if "shot" in low:
+            return ("count:sot" if ("on target" in low or "sot" in low)
+                    else "count:shots")
+        if "foul" in low:
+            return "count:fouls"
+        if "offside" in low:
+            return "count:offsides"
+        return None
+    if fam == "excluded_number_of_goals":
+        low = market.lower()
+        if "1st half" in low or "first half" in low:
+            return "excluded:first_half"
+        if "2nd half" in low or "second half" in low:
+            return "excluded:second_half"
+        if market.endswith(" - Home"):
+            return "excluded:home"
+        if market.endswith(" - Away"):
+            return "excluded:away"
+        if market in ("Excluded Goals", "Excluded Number of Goals"):
+            return "excluded:match"
+        return None
+    if fam == "result_and_totals":
+        if _R_AND_TOTALS_OR.match(market) and outcome in ("Yes", "No"):
+            return "result_and_totals:or"
+        if _R_AND_TOTALS_DC.match(outcome):
+            return "result_and_totals:dc_and"
+        if _R_AND_TOTALS_AND.match(outcome):
+            return "result_and_totals:and"
+        return None
+    return None
+
+
+def _no_rule(pick, key, detail):
+    """Raise NoGradingRuleError naming the market that needs a rule."""
+    raise NoGradingRuleError(
+        "no grading rule for market (key=%r, family=%r, market=%r, "
+        "outcome=%r, event=%r): %s -- a new market/family needs a "
+        "grading rule before it can be scored (D-12)" % (
+            key, pick.get("market_family"), pick.get("market"),
+            pick.get("outcome"), pick.get("eventId"), detail))
 
 
 def parse_line(line):
@@ -143,13 +263,24 @@ def _digits_line(value):
 
 
 def _grade_via_leg(market_type, mr, odds, line=None):
-    """grade_leg wrapper -> G.O.A.T. grade dict."""
+    """grade_leg wrapper -> G.O.A.T. grade dict.
+
+    A leg the oracle cannot settle for lack of data returns
+    not_gradeable with the oracle's reason. A leg the oracle has NO
+    RULE for raises NoGradingRuleError (D-12): the missing rule must
+    be added, never silently counted as ungradeable.
+    """
     grade = og.grade_leg(market_type, mr, odds=odds, line=line)
     if grade is None:
         reason = og.unsettled_reason(market_type, mr, line)
+        reason = reason or f"market type {market_type!r} has no grading rule"
+        if "has no grading rule" in reason:
+            raise NoGradingRuleError(
+                "no grading rule for oracle market type %r: %s (D-12)"
+                % (market_type, reason))
         return {"outcome": "not_gradeable", "outcome_word": None,
                 "profit_fraction": None, "profit_units": None,
-                "reason": reason or f"market type {market_type!r} has no grading rule"}
+                "reason": reason}
     letter = og.RESULT_LETTER[grade.outcome]
     frac = STAKE_FRACTION[grade.outcome]
     pnl = grade.pnl
@@ -171,8 +302,14 @@ def grade_goat_pick(pick, result_row):
     Returns {"outcome": W/V/P/U/L | "not_gradeable" | "no_result",
              "outcome_word": ..., "profit_fraction": ..., "profit_units": ...,
              "reason": ...}. A fixture with no result is "no_result";
-    a market with no rule or no data is "not_gradeable" with the reason.
-    Never raises on a bad market -- it records, never guesses.
+    a market with a rule but no data is "not_gradeable" with the reason.
+
+    Raises NoGradingRuleError for a market with no grading rule (D-12):
+    a new family or market shape must get a rule before it can be scored,
+    so it fails loudly instead of going silently ungradeable. Never
+    guesses: data refusals (missing specifier, missing half-time score,
+    unparseable line, to_qualify's missing tie outcome) still return
+    not_gradeable with the reason.
     """
     if result_row is None:
         return {"outcome": "no_result", "outcome_word": None,
@@ -185,6 +322,12 @@ def grade_goat_pick(pick, result_row):
     outcome = str(pick.get("outcome") or "").strip()
     spec = pick.get("specifier") or ""
     try:
+        # D-12: the market's grade key is resolved FIRST. A market with
+        # no rule fails loudly here, before any branch can return it as
+        # silently not_gradeable.
+        key = market_grade_key(pick)
+        if key is None:
+            _no_rule(pick, key, "market shape matches no grading rule")
         if fam == "1x2":
             mt = {"Home": "home", "Draw": "draw", "Away": "away"}.get(outcome)
             if mt is None:
@@ -287,9 +430,9 @@ def grade_goat_pick(pick, result_row):
                 prefix = ("fh_" if "1st Half" in market else
                           "sh_" if "2nd Half" in market else None)
                 if prefix is None:
-                    return _not_gradeable(
-                        f"halves DC market is neither 1st nor 2nd half: "
-                        f"{market!r}")
+                    _no_rule(pick, key,
+                             f"halves DC market is neither 1st nor 2nd half: "
+                             f"{market!r}")
                 return _grade_via_leg(f"{prefix}{dc}", mr, odds)
             total = _spec_value(spec, "total")
             if total is None:
@@ -299,7 +442,8 @@ def grade_goat_pick(pick, result_row):
                 return _not_gradeable(f"unparseable halves outcome: {outcome!r}")
             prefix = "fh_" if "1st Half" in market else ("sh_" if "2nd Half" in market else None)
             if prefix is None:
-                return _not_gradeable(f"halves market is neither 1st nor 2nd half: {market!r}")
+                _no_rule(pick, key,
+                         f"halves market is neither 1st nor 2nd half: {market!r}")
             return _grade_via_leg(f"{prefix}{side}{_digits_line(total)}", mr, odds, line=total)
         if fam == "second_half_goals":
             # 2nd-half goals = FT minus HT (closes F-239; 8 legs on 8 Dec
@@ -334,7 +478,7 @@ def grade_goat_pick(pick, result_row):
                 return _not_gradeable(f"both-halves pick without total specifier: {spec!r}")
             direction = "under" if "Under" in market else ("over" if "Over" in market else None)
             if direction is None:
-                return _not_gradeable(f"unparseable Both Halves market: {market!r}")
+                _no_rule(pick, key, f"unparseable Both Halves market: {market!r}")
             selected = {"Yes": "yes", "No": "no"}.get(outcome)
             if selected is None:
                 return _not_gradeable(f"unparseable Both Halves outcome: {outcome!r}")
@@ -373,7 +517,8 @@ def grade_goat_pick(pick, result_row):
             elif "offside" in low:
                 stat = "offsides"
             if stat is None:
-                return _not_gradeable(f"count market has no recognised stat: {market!r}")
+                _no_rule(pick, key,
+                         f"count market has no recognised stat: {market!r}")
             scope = "_home" if "Home" in market else ("_away" if "Away" in market else "")
             return _grade_via_leg(f"{stat}{scope}_{side}_{_digits_line(total)}".replace(".", "_"),
                                   mr, odds, line=total)
@@ -397,9 +542,7 @@ def grade_goat_pick(pick, result_row):
             # Graded mechanically here; whether such picks may be SELECTED
             # at all is the open rule-17 decision (F-241) -- this branch
             # does not decide it.
-            m_or = re.match(
-                r"(Home|Away|Draw)(?: Team)? Or (Over|Under)\s+(?:X\.5|[\d.]+)",
-                market)
+            m_or = _R_AND_TOTALS_OR.match(market)
             if m_or and outcome in ("Yes", "No"):
                 total = _spec_value(spec, "total")
                 if total is None:
@@ -432,9 +575,7 @@ def grade_goat_pick(pick, result_row):
                         "profit_fraction": frac,
                         "profit_units": profit_units(frac, odds) if odds is not None else None,
                         "reason": None}
-            m_dc = re.match(
-                r"(Home/Draw|Home/Away|Draw/Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)",
-                outcome)
+            m_dc = _R_AND_TOTALS_DC.match(outcome)
             if m_dc:
                 won_side = {
                     "Home/Draw": mr.home_goals >= mr.away_goals,
@@ -450,10 +591,10 @@ def grade_goat_pick(pick, result_row):
                         "profit_fraction": frac,
                         "profit_units": profit_units(frac, odds) if odds is not None else None,
                         "reason": None}
-            m = re.match(r"(Home|Draw|Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)", outcome)
+            m = _R_AND_TOTALS_AND.match(outcome)
             if not m:
-                return _not_gradeable(
-                    f"result-and-totals outcome not parseable as side AND total: {outcome!r}")
+                _no_rule(pick, key,
+                         f"result-and-totals outcome not parseable as side AND total: {outcome!r}")
             side = m.group(1).lower()
             won_side = {"home": mr.home_goals > mr.away_goals,
                         "away": mr.away_goals > mr.home_goals,
@@ -528,8 +669,8 @@ def grade_goat_pick(pick, result_row):
             elif market in ("Excluded Goals", "Excluded Number of Goals"):
                 scope = "match"
             else:
-                return _not_gradeable(
-                    f"unrecognised excluded-goals market: {market!r}")
+                _no_rule(pick, key,
+                         f"unrecognised excluded-goals market: {market!r}")
             if scope == "first_half":
                 if mr.home_goals_ht is None or mr.away_goals_ht is None:
                     return _not_gradeable(
@@ -574,7 +715,9 @@ def grade_goat_pick(pick, result_row):
         if fam == "to_qualify":
             return _not_gradeable(
                 "to-qualify needs the tie outcome (aggregate / ET / penalties), not one leg's scoreline")
-        return _not_gradeable(f"unknown market_family: {fam!r}")
+        _no_rule(pick, key, f"unknown market_family: {fam!r}")
+    except NoGradingRuleError:
+        raise
     except Exception as exc:  # never let a grading bug lose a pick silently
         return _not_gradeable(f"grading failed: {type(exc).__name__}: {exc}")
 

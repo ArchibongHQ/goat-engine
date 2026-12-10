@@ -553,11 +553,12 @@ class TestGradeGoatPickDec2026Gaps(unittest.TestCase):
 
     def test_excluded_unknown_suffix_fails_closed(self):
         # An unrecognised market suffix must never default to the match
-        # total -- fail closed instead of guessing the scope.
+        # total. D-12: it is a market with no grading rule, so it fails
+        # loudly (raises) instead of going silently not_gradeable.
         pick = self._pick("excluded_number_of_goals",
                           "Excluded Goals - Extra Time", "1")
-        got = grading.grade_goat_pick(pick, self._res(1, 0))
-        self.assertEqual(got["outcome"], "not_gradeable", got)
+        with self.assertRaises(grading.NoGradingRuleError):
+            grading.grade_goat_pick(pick, self._res(1, 0))
 
     def test_excluded_top_band_must_match_the_scope(self):
         # Top bands are per scope: match 5+, team/half 3+. A '+' outcome
