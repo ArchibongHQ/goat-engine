@@ -52,7 +52,10 @@ from datetime import datetime, timezone
 from collections import Counter, defaultdict
 import requests
 
-WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
+# F-273: honour GOAT_RUN_DIR like enrich_v2.py, so WORK is the run
+# folder (the early-prep cron exports it before running any script) and
+# the coverage date below derives from it.
+WORK = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
 RAW = os.path.join(WORK, "raw")
 GISMO_DIR = os.path.join(RAW, "gismo")
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"}
@@ -1543,7 +1546,12 @@ for ev in target:
             conflicts[v.get("status")] += 1
 
 coverage = {
-    "date": "2026-12-06",
+    # F-273: the coverage date is the run date (WORK basename), never a
+    # literal — the gate's staleness check requires coverage date == run
+    # date, and a repair re-run after midnight must still write the run
+    # date (RUN_TS is "now" and could be the next day). The rstrip guards
+    # a trailing slash on WORK, matching the gate's own handling.
+    "date": os.path.basename(WORK.rstrip(os.sep)),
     "generated_at_utc": RUN_TS,
     "events_total": N,
     "target_fixtures_non_goal_market": NT,
