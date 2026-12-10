@@ -113,6 +113,21 @@ try:
 except ImportError:
     _lineup_feed_mod = None
 
+# D-21 (F-286): the booked display name + product-identity check.
+# Guarded like reprice/lineup_feed: the booker must keep booking
+# if the module is absent — display names then fall back to the
+# analysis name and the identity check is skipped (with a loud
+# warning). Only the script's own dir is added to sys.path (never
+# the live dir — the sibling's sys.path-poisoning note applies).
+try:
+    import slip_builder as _slip_builder_mod
+except ImportError:
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import slip_builder as _slip_builder_mod
+    except ImportError:
+        _slip_builder_mod = None
+
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 # Non-negotiable headers (runbook §2): without the full Chrome UA +
 # Accept + Origin + Referer, Bookie answers 403.
@@ -921,6 +936,184 @@ def _build_reprice_ctx(run_dir, date):
     return ctx
 
 
+# --- D-21 booked display names (F-286) ---
+# book_main_slips.py got these in PR #107; this booker is THE live
+# booker (pipeline step 8) and its codes.json writing never did.
+# The rules, ported from the sibling's merge_codes_doc /
+# _validate_merged_codes / _display_name_for:
+#   * the codes map is keyed by the BOOKED display name
+#     (re-evaluated from the booked odds, never the analysis name);
+#   * slips[] carries category = internal name + display_name;
+#   * a merged-codes identity violation raises instead of writing
+#     a lying file.
+
+
+def _load_slips_config(config_arg):
+    """The slips config for D-21 display names, or None.
+
+    Same defaulting as book_main_slips.py: --config, else
+    slips_config.json beside this script, else the live-files
+    location. Unreadable or invalid -> None + a loud warning:
+    the booker still books (display names fall back to the
+    analysis name, the identity check is skipped) — a missing
+    config must never block booking.
+    """
+    if _slip_builder_mod is None:
+        return None
+    path = config_arg
+    if path is None:
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "slips_config.json")
+        live = os.path.expanduser(
+            "~/workspace/goals/daily-oracle-report-pipeline/files/slips_config.json")
+        path = here if os.path.exists(here) else live
+    try:
+        return _slip_builder_mod.load_config(path)
+    except Exception as e:
+        print(f"WARNING: slips config unreadable ({path}): {e} — "
+              "display names fall back to analysis names (D-21)")
+        return None
+
+
+def _internal_name_for(log_key, internal_by_name):
+    """The internal (config) name for one log key (D-21).
+
+    The log key is the slips.json name (a display name); split
+    parts keep their suffix on the internal name ("100 odds_part2"
+    -> "hundred_odds_part2"). An unknown name stands as-is.
+    """
+    base, _, part = log_key.partition("_part")
+    internal = internal_by_name.get(base, base)
+    if part:
+        return f"{internal}_part{part}"
+    return internal
+
+
+def _display_name_for(log_key, total_odds, cfg, internal_by_name):
+    """The booked display name for one slip (D-21).
+
+    Re-evaluated from the BOOKED odds, not the analysis odds — a
+    slip in-band at analysis can fall below the floor at booking
+    (10 Dec: 100-odds 88.77 -> 56.99). The log key is the
+    slips.json name (a display name); the internal name resolves
+    through internal_by_name first, because
+    achieved_display_name keys on the internal name. Split parts
+    ("<base>_partN") take the base slip's band and gain a part
+    suffix; a part never occurs in practice (max 40 legs < the
+    50-leg site cap) but the name must still be honest if it ever
+    does. Without the module or the config, the base name stands
+    (no rename) — booking never blocks on naming.
+    """
+    base, _, part = log_key.partition("_part")
+    if _slip_builder_mod is not None and cfg is not None:
+        internal = internal_by_name.get(base, base)
+        disp, _renamed, _note = _slip_builder_mod.achieved_display_name(
+            internal, total_odds, cfg)
+    else:
+        disp = base
+    if part:
+        return f"{disp} — Part {part}"
+    return disp
+
+
+def _would_be_total(log_key, slips_by_name, bound):
+    """Product of the BOUND selections' odds for one slip (D-21).
+
+    Used only when the log entry has no booked total (a faithful
+    drop): the slip's achieved figure is the product of the legs
+    that were actually bound and submitted, not the analysis
+    total. Returns None when nothing bound (no achieved figure
+    exists). Part names ("<base>_partN") resolve to the base slip
+    — parts never occur in practice (max 40 legs < the 50-leg
+    site cap). Only odds-target slips can be renamed by the
+    figure this returns: achieved_display_name returns the config
+    display for every other slip whatever the odds, so a
+    never_rebook slip keeps its name here.
+    """
+    base, _, _part = log_key.partition("_part")
+    slip = slips_by_name.get(base)
+    if not slip:
+        return None
+    total = 1.0
+    n = 0
+    for leg in slip.get("legs") or []:
+        got = bound.get(_leg_key(leg))
+        sel = got[0] if got else None
+        if sel is None:
+            continue
+        total *= sel["odds"]
+        n += 1
+    if not n:
+        return None
+    return round(total, 2)
+
+
+def _booked_leg_key(v):
+    """The booking identity of one BOOKED leg (D-21 identity check):
+    the fixture plus the bound market and outcome — the booked_legs
+    records carry bound_market / bound_outcome, not the analysis
+    market_id / specifier / outcome keys. Kept in step with
+    book_main_slips.py's _booked_leg_key."""
+    return (v.get("eventId"), str(v.get("bound_market") or ""),
+            str(v.get("bound_outcome") or ""))
+
+
+def _validate_merged_codes(log, order, display, merged_codes):
+    """Run slip_builder.validate_product_identity on the merged
+    codes (D-21). Products are keyed by internal name; the codes
+    map's display keys resolve through the booked display names
+    (renamed slips) and the config display map. Codes carried in
+    the file that belong to no morning product (early-pass extras)
+    are their own products, keyed by their name. Raises ValueError
+    on any violation — the caller must not write the file. Skipped
+    (with a warning) when slip_builder is unavailable — booking
+    never blocks on the check.
+
+    NOTE on the sibling: book_main_slips.py's version iterates
+    ``for disp_name, cat in display.items()`` where display is
+    {internal: config-display}, so it maps internal -> display —
+    the wrong way round for a display->category lookup (a legacy
+    internal-name key for the same product with the same code
+    would raise there). This port maps config-display -> internal,
+    per this docstring; the sibling is left as-is (aligning it is
+    a separate job).
+    """
+    if _slip_builder_mod is None:
+        print("WARNING: slip_builder unavailable — merged-codes "
+              "identity check skipped (D-21)")
+        return
+    disp_to_cat = {}
+    for name in order:
+        entry = log["slips"].get(name) or {}
+        disp_to_cat[entry.get("display_name")
+                    or display.get(entry.get("category") or name, name)] = \
+            entry.get("category") or name
+    for cat, disp_name in display.items():
+        disp_to_cat.setdefault(disp_name, cat)
+    products = []
+    for name in order:
+        entry = log["slips"].get(name) or {}
+        products.append({
+            "category": entry.get("category") or name,
+            "name": entry.get("display_name")
+                    or display.get(entry.get("category") or name, name),
+            "code": entry.get("code") or "",
+            "legs": entry.get("booked_legs") or None,
+        })
+    order_cats = {p["category"] for p in products}
+    for disp_name, code in (merged_codes or {}).items():
+        cat = disp_to_cat.get(disp_name)
+        if cat in order_cats:
+            continue  # already covered by the order product above
+        products.append({"category": cat or disp_name, "name": disp_name,
+                         "code": code or "", "legs": None})
+    problems = _slip_builder_mod.validate_product_identity(
+        products, leg_key=_booked_leg_key)
+    if problems:
+        raise ValueError("D-21 product-identity violation in codes.json: "
+                         + "; ".join(problems))
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Book slips on Bookie Nigeria via the API "
@@ -945,6 +1138,9 @@ def main():
     ap.add_argument("--out-dir", default=None,
                     help="output dir for booking_<date>.json and "
                     "codes.json (default: the run folder)")
+    ap.add_argument("--config", default=None,
+                    help="slips config path (default: slips_config.json next "
+                    "to this script, else the live-files location)")
     ap.add_argument("--lock-hold-secs", type=int, default=0,
                     help="TEST ONLY: hold the booking lock this many "
                     "seconds after acquiring it, then exit")
@@ -974,7 +1170,11 @@ def main():
         ok_all, checked = True, 0
         for entry in slips_arr:
             code = (entry or {}).get("code")
-            name = (entry or {}).get("category") or "?"
+            # D-21 (F-286): the user reads the display name, so it
+            # is the label; the internal name is the fallback for
+            # pre-D-21 entries that carry no display_name.
+            name = ((entry or {}).get("display_name")
+                    or (entry or {}).get("category") or "?")
             want_legs = (entry or {}).get("legs")
             want_total = (entry or {}).get("combined_odds")
             if not code:
@@ -1001,9 +1201,21 @@ def main():
                   + (f" ({detail.get('error')})" if detail.get("error") else "")
                   + drift)
         # Also verify any codes in the map that have no slips entry.
+        # D-21 (F-286): map keys are BOOKED display names, so a key
+        # is known when it matches either the category or the
+        # display_name of a slips entry — checking the category
+        # alone re-verified every display-named key as a second
+        # "map only" product.
+        known_keys = set()
+        for e in slips_arr:
+            if not isinstance(e, dict):
+                continue
+            if e.get("category"):
+                known_keys.add(e["category"])
+            if e.get("display_name"):
+                known_keys.add(e["display_name"])
         for name, code in codes_map.items():
-            if code and not any((e or {}).get("category") == name
-                                for e in slips_arr):
+            if code and name not in known_keys:
                 checked += 1
                 ok, detail = verify_code(code, 0, None)
                 print(f"  {name}: {code} (map only) reload "
@@ -1027,6 +1239,25 @@ def main():
             print("TEST: lock released, exiting without minting")
             return 0
         _, slips = load_slips(run_dir)
+        # D-21 (F-286): the booked display names come from the slips
+        # config (same defaulting as book_main_slips.py). The
+        # internal name per slips.json entry: the entry's own
+        # "category" (post-D-21 files) is authoritative; pre-D-21
+        # files carry only the display name, which resolves through
+        # the config display map.
+        cfg = _load_slips_config(args.config)
+        if _slip_builder_mod is not None and cfg is not None:
+            display_by_internal = _slip_builder_mod.display_map(cfg)
+        else:
+            display_by_internal = {}
+        display_to_internal = {d: i for i, d in
+                               display_by_internal.items()}
+        internal_by_name = {}
+        for slip in slips:
+            nm = slip.get("name") or "?"
+            internal_by_name[nm] = (slip.get("category")
+                                    or display_to_internal.get(nm, nm))
+        slips_by_name = {s.get("name"): s for s in slips}
         print(f"run date: {date} (from run folder); journal: {journal_path}")
         print(f"slips.json: {len(slips)} slips")
         early = load_early_codes(run_dir)
@@ -1127,6 +1358,11 @@ def main():
             journal["slips"][name] = {
                 "code": code_info["code"], "loadUrl": code_info["loadUrl"],
                 "booked": n_legs, "totalOdds": total,
+                # D-21 (F-286): the journal records the booked
+                # display name too, so a later run re-derives the
+                # same name from the journaled odds.
+                "display_name": _display_name_for(
+                    name, total, cfg, internal_by_name),
                 "booked_at_utc": datetime.now(timezone.utc).isoformat(),
             }
             atomic_write_json(journal_path, journal)
@@ -1400,6 +1636,21 @@ def main():
                 continue
             book_one(name, legs)
 
+        # D-21 (F-286): stamp the booked identity on every log entry
+        # before anything is merged or written. display_name is
+        # re-evaluated from the BOOKED odds — or, for a faithful drop
+        # with no booked total, from the bound legs' product (the
+        # figure the slip was submitted at); category is the internal
+        # name. Additive only: no booked/drop shape changes.
+        for _name, _entry in log["slips"].items():
+            _total = _entry.get("totalOdds")
+            if _total is None:
+                _total = _would_be_total(_name, slips_by_name, bound)
+            _entry["display_name"] = _display_name_for(
+                _name, _total, cfg, internal_by_name)
+            _entry["category"] = _internal_name_for(
+                _name, internal_by_name)
+
         # Merge booking log + codes.json with any existing files
         # (preserving the early-pass Overnight entry verbatim).
         booking_path = os.path.join(out_dir, f"booking_{date}.json")
@@ -1422,27 +1673,55 @@ def main():
         existing_codes = _load_existing_json(codes_path)
         merged_codes = dict((existing_codes or {}).get("codes") or {})
         slips_arr = list((existing_codes or {}).get("slips") or [])
-        by_cat = {s.get("category"): i for i, s in enumerate(slips_arr)
-                  if isinstance(s, dict)}
+        # D-21 (F-286): slips[] is indexed by the INTERNAL name
+        # ("category") from this change on; pre-D-21 entries carry
+        # the display name there, so index by both fields and by the
+        # entry's display_name when present.
+        by_cat = {}
+        for _idx, _s in enumerate(slips_arr):
+            if not isinstance(_s, dict):
+                continue
+            for _key in (_s.get("category"), _s.get("display_name")):
+                if _key:
+                    by_cat.setdefault(_key, _idx)
         for name, entry in log["slips"].items():
-            if entry.get("code"):
-                merged_codes[name] = entry["code"]
-            elif name not in merged_codes:
-                merged_codes[name] = ""
+            # D-21: the codes map is keyed by the BOOKED display name
+            # (the achieved-odds name when the slip fell short), never
+            # the config target name — the map is what the user reads.
+            disp = entry.get("display_name") or _display_name_for(
+                name, entry.get("totalOdds"), cfg, internal_by_name)
+            internal = entry.get("category") or _internal_name_for(
+                name, internal_by_name)
+            code = entry.get("code") or ""
+            if code:
+                merged_codes[disp] = code
+            elif disp not in merged_codes:
+                merged_codes[disp] = ""
             if not entry.get("code"):
                 continue
-            if name in NEVER_REBOOK and name in by_cat:
-                continue
-            new_entry = {"category": name, "code": entry["code"],
+            if name in NEVER_REBOOK and (internal in by_cat or disp in by_cat):
+                continue  # existing never_rebook entry stands verbatim
+            new_entry = {"category": internal, "display_name": disp,
+                         "code": entry["code"],
                          "status": "booked",
                          "loadUrl": entry.get("loadUrl"),
                          "legs": entry.get("booked"),
                          "combined_odds": entry.get("totalOdds")}
-            if name in by_cat:
-                slips_arr[by_cat[name]] = new_entry
+            if internal in by_cat:
+                slips_arr[by_cat[internal]] = new_entry
+            elif disp in by_cat:
+                # Legacy entry keyed by its display name.
+                slips_arr[by_cat[disp]] = new_entry
             else:
-                by_cat[name] = len(slips_arr)
+                by_cat[internal] = len(slips_arr)
                 slips_arr.append(new_entry)
+        # D-21: one name, one definition, one code per product —
+        # validate the merged codes before writing. A violation
+        # raises instead of silently mapping two products to one
+        # code (the 5 Dec YZ36X0 shape) or overwriting one
+        # product's code with another's.
+        _validate_merged_codes(log, list(log["slips"]),
+                               display_by_internal, merged_codes)
         codes_doc = {"date": date,
                      "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                      "codes": merged_codes, "slips": slips_arr}
