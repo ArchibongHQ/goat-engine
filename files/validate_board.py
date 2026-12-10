@@ -107,7 +107,10 @@ LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void",
                 # Phase 3 (10 Dec 2026): the edge gate's No bet — no
                 # story-aligned market with positive calibrated edge.
-                "no_positive_edge"}
+                "no_positive_edge",
+                # D-42 (10 Dec 2026): non-senior / no-story exclusion
+                # (flag-gated, default OFF) — see goat_merge.py.
+                "d42_non_senior", "d42_no_story"}
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds

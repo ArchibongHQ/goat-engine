@@ -32,8 +32,10 @@ for _p in (os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     if os.path.exists(os.path.join(_p, "goat_merge.py")):
         sys.path.insert(0, _p)
         break
-from goat_merge import (MergeValidationError, enrichment_by_id,  # noqa: E402
-                        events_by_id, load_json, normalise_board)
+from goat_merge import (MergeValidationError, apply_d42_exclusion,  # noqa: E402
+                        d42_exclusion_code, d42_exclusion_on,
+                        enrichment_by_id, events_by_id, load_json,
+                        normalise_board)
 # Story at merge time (Option A, 8 Dec 2026): the story functions are
 # imported tolerantly — they are additive, not load-bearing. A
 # goat_merge predating Option A (e.g. the live dir while the worktree
@@ -74,7 +76,10 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 # here drifted — it accepted the retired keys excluded_goals /
 # halves_double_chance and rejected the canonical
 # second_half_goals — so it is deleted, not synced.
-PERMITTED_NB_CODES = {'kicked_off', 'buffer', 'no_markets', 'srl', 'data_void'}
+PERMITTED_NB_CODES = {'kicked_off', 'buffer', 'no_markets', 'srl', 'data_void',
+                      # D-42 (10 Dec 2026): non-senior / no-story
+                      # exclusion (flag-gated, default OFF).
+                      'd42_non_senior', 'd42_no_story'}
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
             "market", "specifier", "outcome", "odds", "confidence",
             "implied_prob", "value_edge", "edge_basis", "rationale",
@@ -219,6 +224,30 @@ def main():
                  story_report['counts'].get('no_story_verdict', 0),
                  story_report['counts'].get('no_candidates', 0),
                  story_report['counts'].get('pre_mismatch', 0)))
+
+    # D-42 (10 Dec 2026): non-senior / no-story exclusion, flag-gated
+    # (GOAT_D42_NON_SENIOR_EXCLUSION, default OFF). Runs here, after
+    # the story binding settles the final pick and before the
+    # REQUIRED-field loop, so converted No-bet verdicts are validated
+    # as No-bets. Early verdicts are appended after this point and are
+    # never touched (already booked overnight). story_by_eid is {} when
+    # the story file is unavailable — has_story then defaults True
+    # (fail-open: the no-story arm cannot fire on a pipeline outage).
+    if d42_exclusion_on():
+        _d42_n = 0
+        for _v in verdicts:
+            _has_story = (True if story_status == "unavailable"
+                          else _v.get("eventId") in story_by_eid)
+            _code = d42_exclusion_code(_v, _has_story)
+            if _code:
+                _pick = "%s %s @%s" % (_v.get("market") or "",
+                                       _v.get("outcome") or "",
+                                       _v.get("odds") or "")
+                apply_d42_exclusion(_v, _code)
+                corrections.append((_v.get("eventId"),
+                                    "D-42 excluded (%s)" % _code, _pick))
+                _d42_n += 1
+        print("D-42: %d fixture(s) excluded (flag ON)" % _d42_n)
 
     for v in verdicts:
         eid = v.get('eventId')
