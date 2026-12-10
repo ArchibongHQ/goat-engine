@@ -449,7 +449,7 @@ class TestCaptureFixtureIds(unittest.TestCase):
             # Counting moved to call_counter: the discovery call is
             # recorded on the counter's in-memory log (the call log
             # file is written by main(), not by capture()).
-            counter = CallCounter("2026-12-01", run_dir=td)
+            counter = CallCounter("2026-12-01", run_dir=td, month_to_date=0)
             mapping, stats = branch_capture.capture(
                 self._fixtures(), "2026-12-01",
                 fetch=None, counter=counter)
@@ -482,7 +482,7 @@ class TestCaptureFixtureIds(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             _, branch_capture, _ = _branch_modules()
             _FakeHelper(self, {"/v4/fixtures": {}}, fail=True)
-            counter = CallCounter("2026-12-01", run_dir=td)
+            counter = CallCounter("2026-12-01", run_dir=td, month_to_date=0)
             _mapping, stats = branch_capture.capture(
                 self._fixtures(), "2026-12-01",
                 fetch=None, counter=counter)
@@ -671,7 +671,7 @@ class TestMergedBehaviour(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             _FakeHelper(self, {"/v4/fixtures": fixtures,
                                "/v4/odds": board})
-            counter = CallCounter("2026-12-01", run_dir=td)
+            counter = CallCounter("2026-12-01", run_dir=td, month_to_date=0)
             close = branch_sharp.fetch_sharp_close(
                 cfg, self._pick(), fetch=None, counter=counter)
             self.assertIsNotNone(close)
@@ -730,7 +730,7 @@ class TestMergedBehaviour(unittest.TestCase):
                 json.dump({"mapping": {
                     "sr:match:74695564": {
                         "fixtureId": "id1000189274695564"}}}, f)
-            counter = CallCounter("2026-12-01", run_dir=td)
+            counter = CallCounter("2026-12-01", run_dir=td, month_to_date=0)
             closes, stats = branch_pull.pull_sharp_history(
                 scope, "2026-12-01", fetch=None, open_stream=None,
                 sleep=lambda s: None, run_dir=td, counter=counter)
