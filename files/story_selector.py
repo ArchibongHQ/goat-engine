@@ -336,7 +336,12 @@ COUNT_STORIES = ["CORNERS", "CARDS", "SHOTS", "FOULS", "OFFSIDES"]
 # Combined-score weights (rule 22): Edge 40 / Confidence 20 / Data 15 /
 # LowVar 15 / News 10. Edge is a RANKING input, never a filter (rule 21).
 W_EDGE, W_CONF, W_DATA, W_LOWVAR, W_NEWS = 40.0, 20.0, 15.0, 15.0, 10.0
-CORNER_COMBINED_DISCOUNT = 4.0  # corner picks -4 (plan SS15)
+CORNER_COMBINED_DISCOUNT = 4.0  # corner picks -4 (plan SS15).
+# Phase 2 story-first (GOAT_PHASE2_STORY_FIRST, default OFF): when the
+# flag is ON this discount is NOT applied -- corners compete on the same
+# terms as every other family (no bonus is given, only the penalty is
+# removed). The constant stays defined so other code referencing it
+# keeps working; combined_score() makes it inert under the flag.
 # §3(d) corners investigation (5 Dec 2026, measured on the 4 Dec board,
 # story_verdicts.json, 229 fixtures — see findings_register.md):
 # corner legs exist on exactly the 34 fixtures that offer a corners market
@@ -371,6 +376,11 @@ STORY_CONCENTRATION_LIMIT = 0.40  # §3(c) tripwire: one market+outcome
 STORY_NEAR_TIE_EDGE_PTS = 5.0  # A1 (5 Dec 2026): the story market wins a
 # value-near-tie when within 5 calibrated-edge points of the pre-story
 # max-EDGE candidate (engine pick rule, extended D-c C1).
+# Phase 2 story-first (GOAT_PHASE2_STORY_FIRST, default OFF): when the
+# flag is ON this cap is gone -- the story market wins at any gap, so
+# apply_story_verdict_to_candidates() returns the story candidate
+# outright. The constant stays defined (flag OFF keeps today's
+# behaviour exactly); it is inert under the flag.
 
 # E5 (ladder-aware de-vig) interface: BUILT -- ``builds/holistic/E5/ladder.py``
 # (staged v0.2.0-e5-staged-p3, 35/35 tests) + ``builds/holistic/B1/
@@ -3269,7 +3279,9 @@ def combined_score(leg, feats):
     """Rule 22 combined score with a full breakdown. ``leg`` carries
     p_stats, final_p, p_fair, odds, story, and (for the pivot exception)
     pivoted. Returns the breakdown dict; the leg's "combined" is set by
-    the caller. Corner picks take a further -4 (plan SS15)."""
+    the caller. Corner picks take a further -4 (plan SS15) -- EXCEPT
+    under Phase 2 story-first (GOAT_PHASE2_STORY_FIRST=1/true/yes),
+    where the -4 is gone and corners compete on equal terms."""
     edge_pts = (leg["p_stats"] - leg["p_fair"]) * 100.0
     edge = W_EDGE * edge_component(edge_pts) / 100.0
     conf_adj = max(0.0, leg["final_p"] - band_discount(leg["final_p"]))
@@ -3279,16 +3291,19 @@ def combined_score(leg, feats):
     lowvar = lowvar_score(leg["odds"], leg["final_p"])
     news = W_NEWS * news_score(feats)
     combined = edge + confidence + data + lowvar + news
-    if leg.get("story") == "CORNERS":
-        combined -= CORNER_COMBINED_DISCOUNT
+    corner_discount = 0.0
+    if leg.get("story") == "CORNERS" and not (
+            os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower()
+            in ("1", "true", "yes")):
+        corner_discount = CORNER_COMBINED_DISCOUNT
+        combined -= corner_discount
     return {"edge": round(edge, 2), "confidence": round(confidence, 2),
             "confidence_adj": round(conf_adj, 4),
             "band_discount": band_discount(leg["final_p"]),
             "data": round(data, 2), "data_100": data100,
             "lowvar": round(lowvar, 2), "news": round(news, 2),
             "combined": round(combined, 2),
-            "corner_discount": CORNER_COMBINED_DISCOUNT
-            if leg.get("story") == "CORNERS" else 0.0}
+            "corner_discount": corner_discount}
 
 
 # ---------------------------------------------------------------- leg building
@@ -3700,7 +3715,9 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
     # offsides ladders are RETIRED (§6 step 5 — the
     # cards_shots_fouls_offsides family is cut). Corner story types
     # (Total / Team Corners) STAY, with the §3(d) investigation recorded
-    # at CORNER_COMBINED_DISCOUNT (no arm change).
+    # at CORNER_COMBINED_DISCOUNT. Phase 2 story-first: under
+    # GOAT_PHASE2_STORY_FIRST the -4 and the V-L1 guard no longer apply
+    # to these legs (see combined_score / _line_rules_selectable).
     for fam in ("CORNERS",):
         fam_key = fam.lower()
         mu_h_c, mu_a_c = count_means(feats, fam_key)
@@ -4113,7 +4130,17 @@ def _line_rules_selectable(leg, legs):
     Line-less legs and legs with no distance line always pass (the
     validator skips them too). Legs that fail here are excluded from
     selection in Step 8; the story then falls to its distance leg,
-    or another story wins on combined score."""
+    or another story wins on combined score.
+    Phase 2 story-first (GOAT_PHASE2_STORY_FIRST, default OFF): when
+    the flag is ON this rule does NOT apply to corner legs
+    (story == "CORNERS") -- they are always selectable, so they
+    compete on the same terms as every other family. The rule still
+    applies to every non-corner leg, and to corners when the flag is
+    OFF. No bonus is given to corners; only the exclusion is removed."""
+    if leg.get("story") == "CORNERS" and (
+            os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower()
+            in ("1", "true", "yes")):
+        return True
     ld = leg.get("line_distance")
     ls = leg.get("line_selected")
     if ld is None or ls is None:
@@ -4557,6 +4584,10 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # count model's Edge component prices a far-below line as
     # near-certain (p_stats capped at 0.9 vs a market p_fair near 0.6),
     # so without this guard a trivially low line wins on Edge alone.
+    # Phase 2 story-first: under GOAT_PHASE2_STORY_FIRST the guard does
+    # not apply to corner legs (_line_rules_selectable returns True for
+    # them), so they are never in excluded_v_l1; every other leg is
+    # still guarded exactly as before.
     # Excluded legs stay in the legs record as evaluated-not-selected;
     # the count is noted for the audit trail. If the filter empties the
     # list, the fixture falls through to the data-void no-bet below.
@@ -5378,6 +5409,9 @@ def apply_story_verdict_to_candidates(engine_candidates, story_verdict):
     max-EDGE among raw_prob >= 50%, EXCEPT the story market, if within
     STORY_NEAR_TIE_EDGE_PTS (5) calibrated-edge points of the max-EDGE
     candidate, wins the pick (the story breaks value-near-ties).
+    Phase 2 story-first (GOAT_PHASE2_STORY_FIRST, default OFF): when
+    the flag is ON the 5-point cap is gone -- the story market wins at
+    ANY gap (rule "story_pick"), so the story's pick is binding.
     Returns (winner_or_None, explanation_dict). The ENGINE owns the live
     pick — this helper is the shared reference its final decision
     function builds to; it changes nothing by itself."""
@@ -5418,6 +5452,13 @@ def apply_story_verdict_to_candidates(engine_candidates, story_verdict):
         return best, expl
     gap = best_edge - _candidate_edge(story_cand)
     expl["gap_pts"] = round(gap, 2)
+    if (os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower()
+            in ("1", "true", "yes")):
+        expl["rule"] = "story_pick"
+        expl["note"] = ("Phase 2 story-first: story market wins at any "
+                        "gap (%.2f pts behind max-EDGE, cap removed)"
+                        % gap)
+        return story_cand, expl
     if gap <= STORY_NEAR_TIE_EDGE_PTS:
         expl["rule"] = "story_near_tie"
         return story_cand, expl
