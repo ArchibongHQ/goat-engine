@@ -19,13 +19,12 @@ RUN = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-0
 # whitelist keys. Cut: asian_totals, cards_shots_fouls_offsides only.
 # F-226 (7 Dec 2026): the two cut families are now RECORDED as
 # evaluated-not-selected (F-228 ruling), so the canonical shape is
-# 18 keys. D-27 (10 Dec 2026): clean_sheet joins the whitelist, so
-# the canonical shape is 19 keys.
+# 18 keys.
 CANONICAL = ["1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
              "totals", "team_totals", "btts", "both_halves", "halves",
              "result_and_totals", "goal_bounds", "to_qualify", "corners",
              "second_half_goals", "excluded_number_of_goals", "asian_totals",
-             "clean_sheet", "cards_shots_fouls_offsides"]
+             "cards_shots_fouls_offsides"]
 
 def convert(path):
     d = json.load(open(path))
@@ -41,7 +40,7 @@ def convert(path):
         assert isinstance(ef, list), (path, v["eventId"])
         keys = [f["family"] for f in ef]
         assert sorted(keys) == sorted(CANONICAL), (v["eventId"], keys)
-        assert len(set(keys)) == 19
+        assert len(set(keys)) == 18
         v["evaluated_families"] = {
             # NE13: carry combined_score through when present (pre-NE13
             # lists have none; the field is added by the driver now).

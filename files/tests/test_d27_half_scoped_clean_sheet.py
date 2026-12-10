@@ -13,7 +13,8 @@ What this proves:
      (never a loud failure), and an unknown clean-sheet shape has no
      key — so grade_goat_pick raises NoGradingRuleError (D-12).
   2. the register, family maps and per-driver key lists all carry
-     clean_sheet (17 whitelist families on this base).
+     clean_sheet (21 whitelist families — Phase 1 merged,
+     so the 17th family is in).
   3. the batch 4 driver prices zero D-27 candidates with the rollout
      flag off and prices them with the flag on (subprocess, hermetic
      stub run dir — the driver cannot be imported).
@@ -43,13 +44,16 @@ FAM_KEYS_123 = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
                 "handicap_3way", "totals", "asian_totals", "team_totals",
                 "btts", "both_halves", "halves", "result_and_totals",
                 "goal_bounds", "excluded_number_of_goals", "to_qualify",
-                "corners", "clean_sheet", "cards_shots_fouls_offsides"]
+                "corners", "second_half_goals", "anytime_goalscorer",
+                "shots_on_target", "draw_or_btts", "clean_sheet",
+                "cards_shots_fouls_offsides"]
 FAM_KEYS_456 = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
                 "handicap_3way", "totals", "team_totals", "btts",
                 "both_halves", "halves", "result_and_totals", "goal_bounds",
                 "to_qualify", "corners", "second_half_goals",
-                "excluded_number_of_goals", "asian_totals", "clean_sheet",
-                "cards_shots_fouls_offsides"]
+                "excluded_number_of_goals", "asian_totals",
+                "anytime_goalscorer", "shots_on_target", "draw_or_btts",
+                "clean_sheet", "cards_shots_fouls_offsides"]
 
 CLEAN_SHEET_MARKETS = [
     "Home Team Clean Sheet", "Away Team Clean Sheet",
@@ -177,12 +181,12 @@ class TestD27RegisterAndMaps(unittest.TestCase):
         self.assertIsNotNone(m)
         fams = re.findall(r"\"([a-z0-9_]+)\"", m.group(1))
         self.assertIn("clean_sheet", fams)
-        # 17 whitelist families on this base. NOTE (rebase): Phase 1
-        # (PR #95, the 17th family) adds anytime_goalscorer,
-        # shots_on_target, draw_or_btts and asian_totals — once it
-        # merges, this count becomes 21 and the merge-order note in
-        # the PR body must be updated with it.
-        self.assertEqual(len(fams), 17)
+        # 21 whitelist families: 16 F-226 keys + Phase 1's four
+        # (anytime_goalscorer, shots_on_target, draw_or_btts,
+        # asian_totals — PR #95 merged 10 Dec 2026, 02e6f47) +
+        # clean_sheet (D-27). Cut is only
+        # cards_shots_fouls_offsides now.
+        self.assertEqual(len(fams), 21)
 
     def test_merge_infer_family_files_clean_sheet_and_half_totals(self):
         src = _read("goat_merge.py")
@@ -263,9 +267,11 @@ class TestD27RegisterAndMaps(unittest.TestCase):
             self.assertIn('"%s"' % name, src)
 
     def test_canonical_sets_carry_clean_sheet(self):
+        # NOTE: convert_families.py is deliberately NOT here — it is
+        # the frozen 2 Dec migration script and stays at 18 keys
+        # (Phase 1 ruling, test_convert_canonical_stays_eighteen).
         for name, pattern in (
                 ("tests/golden_check.py", r"CANONICAL = \[(.*?)\]"),
-                ("convert_families.py", r"CANONICAL = \[(.*?)\]"),
                 ("run_checklist.py", r"CANONICAL = \{(.*?)\}")):
             src = _read(name)
             self.assertIn("clean_sheet",
