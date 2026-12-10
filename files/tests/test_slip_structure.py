@@ -29,6 +29,14 @@ REGEN_TIME = "2026-12-02 08:47:00+01:00"
 APPROVED = ["three_odds", "hundred_odds", "thousand_odds", "lottery_ticket",
             "twenty_thousand_odds", "defensible_10", "match_result_10",
             "halves_10", "corners_10", "xg_10", "nonsenior", "overnight"]
+# Phase 4 (adopted slip list, 10 Dec 2026): the config carries 13
+# categories — the 12 above plus the new top_5 after three_odds.
+# Flag OFF the builder outputs the 12 (APPROVED); flag ON it outputs
+# all 13 (APPROVED_CONFIG).
+APPROVED_CONFIG = ["three_odds", "top_5", "hundred_odds", "thousand_odds",
+                   "lottery_ticket", "twenty_thousand_odds",
+                   "defensible_10", "match_result_10", "halves_10",
+                   "corners_10", "xg_10", "nonsenior", "overnight"]
 RETIRED = ["strongest_5", "top_3_treble", "three_odds_slip",
            "top_10_singles", "best_value_5", "value_acca_10",
            "top_best_20", "forty_best", "goals", "match_result",
@@ -272,12 +280,12 @@ class TestEligibilityContract(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_categories_are_exactly_the_approved_twelve(self):
+    def test_categories_are_exactly_the_approved_thirteen(self):
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(slip_builder.category_names(cfg), APPROVED)
-        self.assertEqual(cfg["global"]["board_order"], APPROVED)
+        self.assertEqual(slip_builder.category_names(cfg), APPROVED_CONFIG)
+        self.assertEqual(cfg["global"]["board_order"], APPROVED_CONFIG)
         self.assertEqual(sorted(cfg["global"]["build_order"]),
-                         sorted(APPROVED))
+                         sorted(APPROVED_CONFIG))
 
     def test_retired_categories_rejected(self):
         with open(CONFIG) as f:
