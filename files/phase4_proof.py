@@ -104,6 +104,15 @@ def _set_flag(on):
         os.environ.pop(FLAG_ENV, None)
 
 
+GAP_REASON = getattr(
+    slip_builder, "SHARP_GAP_REASON",
+    "Pinnacle close unavailable -- December quota exhausted")
+# getattr fallback so this script also runs on base (pre-Phase 4) code
+# for the --dump-off comparison: base has no SHARP_GAP_REASON, and the
+# R4a check then fails there (expected) while the dump is still
+# written.
+
+
 def _phase4_on():
     """The flag as slip_builder reads it (worker A's helper wins
     when landed, else this env var -- the Phase 3 pattern)."""
@@ -364,11 +373,11 @@ def _check_r4_sharp(results, run_dir, verdicts_doc, events, built_on):
         if closes is None or len(closes) == 0:
             if len(avail) == 0 and not bad_gap and all(
                     v["sharp_edge"].get("reason")
-                    == slip_builder.SHARP_GAP_REASON for v in gaps):
+                    == GAP_REASON for v in gaps):
                 results.check("R4a", "PASS",
                               "%d/%d legs record the honest gap "
                               "(%s; %s)" % (len(gaps), len(legs),
-                                            slip_builder.SHARP_GAP_REASON,
+                                            GAP_REASON,
                                             note))
             else:
                 results.check("R4a", "FAIL",

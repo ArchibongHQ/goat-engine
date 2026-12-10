@@ -282,11 +282,16 @@ class TestGapRecording(_FlagMixin, unittest.TestCase):
         self.assertEqual(rec["sharp_edge"], "available")
         self.assertEqual(rec["fair_odds"], 1.55)
         self.assertEqual(rec["closing_odds"], 1.50)
-        # ... and the extra reference field still does not move a pick.
-        self._set_flag(False)
+        # ... and the extra reference field still does not move a pick:
+        # the same board with the closes reversed (E01 favoured, E12
+        # disfavoured) builds identical slips under the flag. (Not an
+        # ON-vs-OFF comparison: the flag toggles the whole Phase 4 —
+        # Top 5, rank keys, dedup — so ON and OFF boards differ by
+        # design; the pick-invariance check is two flag-ON boards
+        # differing only in the closes.)
         plain = slip_builder.build_slips(
             board_verdicts(), None, cfg, regen_time=REGEN_TIME,
-            sharp_closes=copy.deepcopy(FAVOURS_LAST))
+            sharp_closes=copy.deepcopy(FAVOURS_FIRST))
         self.assertEqual(_slip_legs(built), _slip_legs(plain))
 
     def test_synthetic_legs_record_gap_under_flag(self):

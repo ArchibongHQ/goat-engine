@@ -211,19 +211,17 @@ SHARP_GAP_REASON = ("Pinnacle close unavailable -- December quota "
 def _phase4_flag_on():
     """True when the Phase 4 sharp-reference rules are live.
 
-    Reads goat_scoring.phase4_price_blind_ranking() when worker A
-    has landed it (lazy import -- goat_scoring is not imported at
-    module top, to avoid a cycle); until then falls back to the
-    GOAT_PHASE4_PRICE_BLIND_RANKING env var (1/true/yes), following
-    the Phase 3 flag pattern. Default OFF: base behaviour exactly.
+    One flag, one reader: delegates to _phase4_enabled() below, which
+    reads goat_scoring.phase4_price_blind_ranking() lazily via the
+    sibling loader (explicit file path beside this module, immune to
+    the sys.path shadowing that a bare ``import goat_scoring`` would
+    hit). Default OFF: base behaviour exactly. (An earlier draft of
+    this helper fell back to the env var directly when the import
+    failed; that fallback is gone — the helper in goat_scoring.py IS
+    the env reader, following the Phase 3 pattern, so there is exactly
+    one source of truth for the flag.)
     """
-    try:
-        from goat_scoring import phase4_price_blind_ranking
-        return bool(phase4_price_blind_ranking())
-    except (ImportError, AttributeError):
-        return os.environ.get(
-            "GOAT_PHASE4_PRICE_BLIND_RANKING", "").strip().lower() in (
-                "1", "true", "yes")
+    return _phase4_enabled()
 
 try:
     # Tier 1 calibrated pool (4 Dec 2026, C2/C5): the ratings module
@@ -1301,7 +1299,7 @@ def _goat_scoring_sibling():
 #   - Overnight is uncapped: all supported early selections (n=40,
 #     the pipeline ceiling).
 #   - VERIFIER_FLAG legs stay out of slips.
-#   - "Daily Top 40" retires as a product name (one name: "Lottery
+#   - The old Top-40 product name retires (one name: "Lottery
 #     ticket"); Top 20 stays a board list, never a slip.
 #   - Thin day ships short with a reason, never pads. Top-40
 #     exact-40: the Lottery ticket holds exactly 40 legs when 40
