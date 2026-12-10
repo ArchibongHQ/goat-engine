@@ -25,7 +25,7 @@ import math
 import os
 import sys
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
@@ -2177,7 +2177,14 @@ def main(argv=None):
             # report concern only — the verifier and checklist consume
             # slips.json, and a 0-leg slip there would read as a booking
             # entry with no code. Filter them out of the written file.
-            json.dump({"date": "2026-12-02", "generated_at": "2026-12-02",
+            # F-246: the envelope date is the run date from verdicts.json —
+            # a hardcoded 2026-12-02 here stamped every later board with a
+            # stale date (the 9 Dec slips.json said 2026-12-02).
+            _slips_date = (verdicts_data.get("date")
+                           or os.path.basename(os.getcwd()))
+            _slips_generated = (verdicts_data.get("generated_at_utc")
+                                or datetime.now(timezone.utc).isoformat())
+            json.dump({"date": _slips_date, "generated_at": _slips_generated,
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
                        "slips": [{k: s[k] for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate")}
