@@ -7,10 +7,15 @@ refuses unless invoked with an explicit --fallback flag, and the flag's
 use is logged. The gate exists because the 9 Dec wrong-program run
 used this file as the booker by mistake (it minted the same 8 codes
 without bound ids, and its snake_case journal keys defeated the
-journal guard). --dry-run is not gated: it mints nothing.
+journal guard). --dry-run is not gated: it mints nothing. F-251
+(10 Dec 2026): its entries now record bound ids and journal by
+display name, so any run through it still passes book-verify; do not
+point the pipeline at it again. It is kept for the booking-driver
+tests and because book_feeling_lucky.py imports its bind / journal
+helpers. (The regen driver uses book_slips_api.py, not this file.)
 
-NE14 (staged): builds the APPROVED 12-slip structure (slips_config.json
-v2.3 next to this script) via the NE14 slip_builder. The booking driver
+NE14 (staged): builds the APPROVED 13-slip structure (slips_config.json
+v2.5 next to this script) via the NE14 slip_builder. The booking driver
 gains --journal / --out-dir / --regen-time so a regeneration run writes
 its OWN journal and outputs under a regen folder, never the morning
 run's journal/files; and the never_rebook (Overnight) slip is SKIPPED
