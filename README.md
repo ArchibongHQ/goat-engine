@@ -12,7 +12,7 @@ Maintained by Peter Archibong (ArchibongHQ).
 
 ## The Short Version
 
-Every morning at 06:00 WAT, G.O.A.T. delivers a standalone HTML board of football selections: it takes every fixture SportyBet Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates every market family on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more. Its governing objective is accuracy first: for each fixture, select the market most likely to win at honest odds, and be measured on it honestly — hit rate against claimed confidence first, closing-line value second.
+Every morning at 06:00 WAT, G.O.A.T. delivers a standalone HTML board of football selections: it takes every fixture a bookmaker in Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates every market family on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more. Its governing objective is accuracy first: for each fixture, select the market most likely to win at honest odds, and be measured on it honestly — hit rate against claimed confidence first, closing-line value second.
 
 ## Current Status
 
@@ -138,7 +138,6 @@ The engine improves by a weekly loop, not by hand-tuning. Every Sunday the loop 
 ```mermaid
 flowchart LR
     subgraph Sources
-        S1[SportyBet Nigeria API]
         S2[Sportradar gismo]
         S3[BetExplorer]
         S4[OddsPapi]
@@ -169,8 +168,6 @@ flowchart LR
 | Layer | Technology |
 |---|---|
 | Language | Python 3.12 — standard library plus `requests` 2.31.0 (the only dependency) |
-| Fixture source | SportyBet Nigeria API — the only fixture source; other sources enrich only |
-| Enrichment | Sportradar gismo, BetExplorer, OddsPapi, football-data.co.uk CSVs, FotMob |
 | History | SQLite history database (168,946 fixtures, 2001–2024) |
 | Scheduling | cron — definitions in `crons/`, bodies reference absolute paths |
 | Tests | unittest suite (`files/tests/run_tests.py`), golden-master behaviour lock |
@@ -215,7 +212,7 @@ tag and fork from that commit.
 
 What you need: a VPS running Ubuntu 22.04+ with at least 2 vCPU, 4 GB
 RAM and 50 GB disk; Python 3.12; git (with Git LFS), curl, cron;
-outbound HTTPS to SportyBet, gismo, BetExplorer, OddsPapi and Telegram;
+outbound HTTPS, gismo, BetExplorer, OddsPapi and Telegram;
 timezone Africa/Lagos.
 
 1. Fork the repo on GitHub, then clone your fork.
@@ -227,7 +224,7 @@ timezone Africa/Lagos.
    Telegram bot token and chat id (create the bot via @BotFather), your
    own OddsPapi, The Odds API, football-data, API-Football, Kaggle,
    OpenWeather and Apify credentials, and your own mail/Slack details.
-   Never commit your `.env`. No credential is stored for SportyBet.
+   Never commit your `.env`..
    One bot, one poller, one machine — a second poller returns HTTP 409
    and kills inbound delivery.
 5. Install the schedule from `crons/` with `crontab`. The files in
@@ -283,7 +280,7 @@ Where the pipeline keeps its data:
 
 - Run folders — one dated folder per day under the pipeline's daily-runs directory (e.g. `2026-12-08/`), holding that day's fixtures, verdicts, slips, codes, checklist and report. A delivered run folder is never modified.
 - History database — SQLite (`goat_history.db`), holding the fixture and odds history plus the calibration record. It is read by the weekly improvement loop and the scoring pipeline; the daily run never rewrites history.
-- `.env` — credentials live in `.env` (copied from `.env.example`), read only through `files/goat_env.py`, never committed, never pasted in chat, files, logs or code. No credential is stored for SportyBet.
+- `.env` — credentials live in `.env` (copied from `.env.example`), read only through `files/goat_env.py`, never committed, never pasted in chat, files, logs or code.
 
 What never leaves the machine: run folders, the history database and `.env` stay on the machine that runs the pipeline. The only thing that leaves is the board itself, delivered to the maintainer's own chat and Telegram.
 
@@ -314,7 +311,7 @@ Sequencing verified 8 Dec 2026 (fix plan, Week 1 Phase C done except the merges)
 
 ## Legal & Privacy
 
-The code is dual-licensed (see Licence below). Data from SportyBet, Sportradar, BetExplorer, OddsPapi and football-data.co.uk is used to analyse fixtures; it is not republished. This is an analysis tool, not betting advice: nothing in this repo tells anyone to place a bet, and the pipeline itself never places one.
+The code is dual-licensed (see Licence below). Data from a Nigerian bookmaker, Sportradar, BetExplorer, OddsPapi and football-data.co.uk is used to analyse fixtures; it is not republished. This is an analysis tool, not betting advice: nothing in this repo tells anyone to place a bet, and the pipeline itself never places one.
 
 ## Licence
 
