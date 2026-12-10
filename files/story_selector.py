@@ -3225,7 +3225,7 @@ def pool_price(idx, feats, devig_hook=None, devig_method=None):
 
 
 # ---------------------------------------------------------------- combined score
-# Rule 22: 0.30 Edge + 0.30 Confidence + 0.15 Data + 0.15 LowVar + 0.10 News.
+# Rule 22 (Phase 7, 10 Dec 2026): 0.40 Edge + 0.20 Confidence + 0.15 Data + 0.00 LowVar + 0.10 News — reporting-only.
 # Edge is from p_stats (C7 -- using the blended probability would shrink
 # every edge to ~20% of its true size, final_p being 80% market).
 # Confidence is the BAND-DISCOUNTED final_p (interim map, plan SS15).
