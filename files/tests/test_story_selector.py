@@ -10,6 +10,7 @@ field shape the selector can emit (including ``fav``-style string fields).
 
 Run:  python3 -m unittest discover -s tests -v   (from the B1 staging dir)
 """
+import calendar
 import copy
 import importlib.util
 import json
@@ -96,8 +97,48 @@ def full_enriched_packet(home_goals=1.6, away_goals=1.1, **over):
                 "Over 3.5": 1.95, "Under 3.5": 1.85}},
         ]},
         "stats": {"form": [{"_id": 1}], "stats_season_goals": [{"_id": 1}],
-                  "h2h": [{"total_goals": 3}, {"total_goals": 2},
-                          {"total_goals": 4}, {"total_goals": 2}]},
+                  # D-25: H2H in the production envelope shape -- a list of
+                  # meetings with dates, scores and competition ids, not a
+                  # flat list of totals. Four recent same-competition
+                  # meetings (totals 3, 2, 4, 2; avg 2.75) preserve the
+                  # pull the old flat list produced.
+                  "h2h": [{"event": "stats_team_versusrecent", "data": {
+                      "upcomingmatches": [{"_id": 10000001, "_tid": 1001,
+                                           "_utid": 101,
+                                           "time": {"uts": calendar.timegm(
+                                               (2026, 12, 2, 19, 0, 0, 0, 0, 0))}}],
+                      "tournaments": {"1001": {"name": "Premier League",
+                                               "_rcid": 1, "_utid": 101}},
+                      "matches": [
+                          {"_id": 9001, "_tid": 1001, "_utid": 101, "_seasonid": 2026,
+                           "time": {"date": "25/11/26", "uts": calendar.timegm(
+                               (2026, 11, 25, 20, 0, 0, 0, 0, 0))},
+                           "teams": {"home": {"uid": 111, "name": "Highfield United"},
+                                     "away": {"uid": 222, "name": "Lowtown Rovers"}},
+                           "periods": {"ft": {"home": 2, "away": 1}},
+                           "result": {"home": 2, "away": 1, "winner": "home"}},
+                          {"_id": 9002, "_tid": 1001, "_utid": 101, "_seasonid": 2026,
+                           "time": {"date": "08/11/26", "uts": calendar.timegm(
+                               (2026, 11, 8, 20, 0, 0, 0, 0, 0))},
+                           "teams": {"home": {"uid": 222, "name": "Lowtown Rovers"},
+                                     "away": {"uid": 111, "name": "Highfield United"}},
+                           "periods": {"ft": {"home": 1, "away": 1}},
+                           "result": {"home": 1, "away": 1, "winner": "draw"}},
+                          {"_id": 9003, "_tid": 1001, "_utid": 101, "_seasonid": 2026,
+                           "time": {"date": "18/10/26", "uts": calendar.timegm(
+                               (2026, 10, 18, 20, 0, 0, 0, 0, 0))},
+                           "teams": {"home": {"uid": 111, "name": "Highfield United"},
+                                     "away": {"uid": 222, "name": "Lowtown Rovers"}},
+                           "periods": {"ft": {"home": 3, "away": 1}},
+                           "result": {"home": 3, "away": 1, "winner": "home"}},
+                          {"_id": 9004, "_tid": 1001, "_utid": 101, "_seasonid": 2026,
+                           "time": {"date": "27/09/26", "uts": calendar.timegm(
+                               (2026, 9, 27, 20, 0, 0, 0, 0, 0))},
+                           "teams": {"home": {"uid": 222, "name": "Lowtown Rovers"},
+                                     "away": {"uid": 111, "name": "Highfield United"}},
+                           "periods": {"ft": {"home": 0, "away": 2}},
+                           "result": {"home": 0, "away": 2, "winner": "away"}},
+                      ]}}]},
         "external": {
             "fotmob": {
                 "xg_home": {"xg": 24.0, "xg_conceded": 16.0, "played": 16},
