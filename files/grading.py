@@ -379,8 +379,16 @@ def grade_goat_pick(pick, result_row):
     try:
         # D-12: the market's grade key is resolved FIRST. A market with
         # no rule fails loudly here, before any branch can return it as
-        # silently not_gradeable.
-        key = market_grade_key(pick)
+        # silently not_gradeable. The key is resolved from the
+        # RESOLVED family (fam), not the pick's raw family: the F-254
+        # fallback above sets fam="totals" for a null-family market-18
+        # leg, and D-12 landed after F-254 — resolving from the pick
+        # would see family None, return no key, and raise on a leg
+        # the fallback had just identified. Passing fam through keeps
+        # D-12's loud failure for genuinely rule-less markets (a
+        # null-family leg on any other market still resolves no key)
+        # while the fallback keeps working.
+        key = market_grade_key({**pick, "market_family": fam})
         if key is None:
             _no_rule(pick, key, "market shape matches no grading rule")
         if fam == "1x2":

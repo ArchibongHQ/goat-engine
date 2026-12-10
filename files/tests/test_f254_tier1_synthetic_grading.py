@@ -115,13 +115,19 @@ class TestTier1Grading9Dec(unittest.TestCase):
 
     def test_null_family_other_market_stays_not_gradeable(self):
         # The fallback never guesses: a null-family leg that is NOT a
-        # market-18 Over/Under line stays not_gradeable.
-        grade = grading.grade_goat_pick(
-            {"eventId": "sr:match:74166082", "market": "1X2",
-             "market_id": "1", "market_family": None,
-             "specifier": "", "outcome": "Home", "odds": 1.30},
-            _results_by_id()["sr:match:74166082"])
-        self.assertEqual(grade["outcome"], "not_gradeable")
+        # market-18 Over/Under line gets no family from the fallback.
+        # Under D-12 (grade by market id, loud failure for markets
+        # with no rule — landed after F-254) that leg resolves no
+        # grade key, so grade_goat_pick raises NoGradingRuleError
+        # instead of returning not_gradeable. The raise IS the
+        # never-guesses contract now: the leg is refused loudly
+        # rather than silently scored or silently dropped.
+        with self.assertRaises(grading.NoGradingRuleError):
+            grading.grade_goat_pick(
+                {"eventId": "sr:match:74166082", "market": "1X2",
+                 "market_id": "1", "market_family": None,
+                 "specifier": "", "outcome": "Home", "odds": 1.30},
+                _results_by_id()["sr:match:74166082"])
 
 
 class TestTier1SlipTallies9Dec(unittest.TestCase):
