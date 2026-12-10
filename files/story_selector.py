@@ -4690,6 +4690,12 @@ ENGINE_MARKET_FOR_STORY = {
     "To Qualify": "To Qualify",
     "1X2 & Over/Under": "1X2 & Over/Under",
     "2nd Half - Double Chance": "2nd Half - Double Chance",
+    # Phase 1 (10 Dec 2026): the new families' story labels, so the
+    # handoff CAN express them. The story arms that produce these picks
+    # land in Phase 2; the map lands now so coverage is expressible.
+    "Draw or BTTS": "Draw Or GG/NG",
+    "Shots on Target": "Shots on Target Over/Under",
+    "Anytime Goalscorer": "Anytime Goalscorer",
 }
 
 # Amendment A3 (5 Dec 2026): the Excluded Number of Goals family
@@ -4706,6 +4712,20 @@ GOAL_BOUNDS_AGREEING_ENGINE_MARKETS = frozenset((
     "Excluded Goals - 1st Half",
 ))
 
+# Phase 1 (10 Dec 2026): A3-pattern coverage for the new families.
+# Draw-or-BTTS agrees with a BTTS story (the BTTS leg is the value
+# driver, the draw leg is the hedge); Asian Totals agrees with an
+# Over/Under story (same goals-count reasoning, same distribution).
+# Shots on Target and Anytime Goalscorer have no covering story yet —
+# their arms land in Phase 2 — so they agree only with their own story
+# label (ENGINE_MARKET_FOR_STORY above).
+BTTS_AGREEING_ENGINE_MARKETS = frozenset((
+    "Draw Or GG/NG",
+))
+TOTALS_AGREEING_ENGINE_MARKETS = frozenset((
+    "Asian Total",
+))
+
 
 def markets_agree(story_market, engine_market):
     """Agreement check (A3): True when the two markets are the same
@@ -4715,8 +4735,18 @@ def markets_agree(story_market, engine_market):
     on the market."""
     if story_market is not None and story_market == engine_market:
         return True
-    return (story_market == "Goal Bounds"
-            and engine_market in GOAL_BOUNDS_AGREEING_ENGINE_MARKETS)
+    if story_market == "Goal Bounds":
+        return engine_market in GOAL_BOUNDS_AGREEING_ENGINE_MARKETS
+    # NB: markets_agree receives the story market AFTER
+    # engine_market_for_leg maps it to engine spelling, so the BTTS
+    # story arrives as "GG/NG" (ENGINE_MARKET_FOR_STORY maps BTTS ->
+    # GG/NG), not as "BTTS". Over/Under maps to itself, so that branch
+    # keys on the plain label.
+    if story_market == "GG/NG":
+        return engine_market in BTTS_AGREEING_ENGINE_MARKETS
+    if story_market == "Over/Under":
+        return engine_market in TOTALS_AGREEING_ENGINE_MARKETS
+    return False
 
 _COUNT_FAMILIES = ("Corners", "Cards", "Shots", "Fouls", "Offsides")
 
