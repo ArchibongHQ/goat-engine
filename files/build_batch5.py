@@ -1501,9 +1501,14 @@ def pick(eid, M, cands):
     # meaning as a provenance marker: 1 = pick in the low-variance
     # set, 5 = pick out of it (or the rule-21 fallback pool).
     # See goat_scoring.decide_pick (the handoff contract lives there).
+    # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the 50%
+    # raw-probability floor is gone — eligible is non-Under and
+    # not-OR-"No" only (the Phase 3 edge gate replaces the floor).
+    # Flag OFF: the 50.0 term applies exactly as before.
     decision = gs.decide_pick(
         [dict(key=i, edge=c["value_edge"], raw_prob=c["raw_pct"],
-              eligible=(c["raw_pct"] >= 50.0 and c["direction"] != "under"
+              eligible=((gs.phase7_objective() or c["raw_pct"] >= 50.0)
+                        and c["direction"] != "under"
                         and not (" Or " in (c.get("market") or "")
                                  and c.get("outcome") == "No")),
               market=c.get("market"), outcome=c.get("outcome"),
@@ -1543,10 +1548,12 @@ def pick(eid, M, cands):
             # another market outscored it.
             # FIX (review F2, 5 Dec 2026): in_set is a label now, not
             # eligibility (§2(e)) — the fallback pool is the
-            # pick-eligible pool (raw_prob >= 50%, non-Under, not an
-            # OR-market "No"), the same eligibility decide_pick uses.
+            # pick-eligible pool (raw_prob >= 50% with the Phase 7
+            # flag OFF; floor-free with it ON — the same floor
+            # decide_pick uses), non-Under, not an OR-market "No".
             alt = [c for c in sel
-                   if c["direction"] != "under" and c["raw_pct"] >= 50.0
+                   if c["direction"] != "under"
+                   and (gs.phase7_objective() or c["raw_pct"] >= 50.0)
                    and not (" Or " in (c.get("market") or "")
                             and c.get("outcome") == "No")]
             # FIX (review G1a, 5 Dec 2026): the fallback landing must
@@ -1763,9 +1770,13 @@ def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
     # eligible line records 0.0 (numeric, never top). No score is
     # recomputed here — values are copied from the candidates'
     # combined_score, which pick() set via score().
+    # Phase 7 (10 Dec 2026): the 50% floor is gone with
+    # GOAT_PHASE7_OBJECTIVE=ON — the rep pool is the floor-free
+    # eligible set. Flag OFF: as before.
     def _pick_pool(k):
         return [c for c in scored if c["family"] == k
-                and c["raw_pct"] >= 50.0 and c["direction"] != "under"
+                and (gs.phase7_objective() or c["raw_pct"] >= 50.0)
+                and c["direction"] != "under"
                 and not (" Or " in (c.get("market") or "")
                          and c.get("outcome") == "No")]
     for k, d in fams.items():

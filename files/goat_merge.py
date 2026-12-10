@@ -1410,7 +1410,8 @@ def enrichment_by_id(enrichment_doc):
 # BINDS. The 5-point cap is gone at this site (G1's near-tie test in
 # decide_pick and the G2 board-pick guard below are both skipped):
 # when the story candidate is an eligible candidate (the live gates
-# that exist today — raw_prob >= 50%, non-Under-direction, not an
+# that exist today — raw_prob >= 50% with the Phase 7 flag OFF
+# (floor-free with it ON), non-Under-direction, not an
 # OR-market "No" complement) and it is not already the board pick,
 # the engine re-picks to it, whatever the edge gap. The coherence
 # check and the _swap_pick guards (cut family, specifier, market id,
@@ -1563,12 +1564,19 @@ def _is_under_candidate(cand):
 
 def _dp_eligible(raw_prob, cand):
     """decide_pick eligibility, recomputed uniformly for raw
-    candidates: raw_prob >= 50 AND non-Under-direction AND not an
-    OR-market "No" complement. This is the rule batches 4-6 build
-    their decide_pick inputs with; batches 1-3 record "eligible" as
-    in_set instead, so their flag is NOT trusted here.
+    candidates: non-Under-direction AND not an OR-market "No"
+    complement — and, with the Phase 7 flag OFF only, raw_prob >=
+    50. Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON) removes
+    the 50% floor (the Phase 3 edge gate replaces it); goat_scoring
+    may be None in the exotic layout without it alongside, in which
+    case the floor applies (flag OFF behaviour). This is the rule
+    batches 4-6 build their decide_pick inputs with; batches 1-3
+    record "eligible" as in_set instead, so their flag is NOT
+    trusted here.
     """
-    if raw_prob is None or raw_prob < 50.0:
+    floor_on = not (goat_scoring is not None
+                    and goat_scoring.phase7_objective())
+    if floor_on and (raw_prob is None or raw_prob < 50.0):
         return False
     if _is_under_candidate(cand):
         return False
@@ -2079,12 +2087,16 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
 
 def _story_ineligible_why(story_cand):
     """One-line reason a story candidate fails the live pick gates
-    (Phase 2 binding path): the 50% raw-probability floor, the
-    Under-direction ban, or the OR-market "No" complement ban — the
-    gates that exist today, in the order _dp_eligible applies them.
+    (Phase 2 binding path): the 50% raw-probability floor (Phase 7
+    flag OFF only — with GOAT_PHASE7_OBJECTIVE=ON the floor is
+    gone), the Under-direction ban, or the OR-market "No"
+    complement ban — the gates that exist today, in the order
+    _dp_eligible applies them.
     """
     raw_prob = _num(story_cand.get("raw_prob"))
-    if raw_prob is not None and raw_prob < 50.0:
+    floor_on = not (goat_scoring is not None
+                    and goat_scoring.phase7_objective())
+    if floor_on and raw_prob is not None and raw_prob < 50.0:
         return "raw_prob %.1f%% below the 50%% floor" % raw_prob
     if _is_under_candidate(story_cand.get("ref") or story_cand):
         return "Under-direction (rule 17)"
@@ -2325,7 +2337,8 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
         # near-tie test nor the G2 board-pick guard below applies —
         # this branch runs before both. The story candidate wins
         # whenever it is an eligible candidate under the live gates
-        # (raw_prob >= 50%, non-Under-direction, not an OR-market
+        # (raw_prob >= 50% with the Phase 7 flag OFF — floor-free
+        # with it ON — non-Under-direction, not an OR-market
         # "No" — the eligibility normalise_candidates recomputed
         # uniformly). This branch runs only while the Phase 3 flag
         # is OFF (the dispatch above routes flag-ON runs to
@@ -2407,8 +2420,8 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
             return "swap_blocked"
         # Story candidate exists but is not pick-eligible under the
         # live gates: the published pick stands, recorded as
-        # engine_stands (never a bind to an Under-direction or
-        # sub-50% line).
+        # engine_stands (never a bind to an Under-direction line,
+        # or — with the Phase 7 flag OFF — a sub-50% line).
         reason = ("story-first (Phase 2): story market %s %s is not "
                   "pick-eligible under the live gates (%s); published "
                   "pick stands"

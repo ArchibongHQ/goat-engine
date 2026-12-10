@@ -1400,7 +1400,13 @@ for eid in ORDER:
     # decision["pick"] is the driver's own candidate dict (via ref).
     decision = gs.decide_pick(
         [dict(key=i, edge=c['value_edge'], raw_prob=c['raw'],
-              eligible=(c['raw'] >= 50.0 and not c['under']
+              # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the
+              # 50% raw-probability floor is gone — eligible is
+              # non-Under and not-OR-"No" only (the Phase 3 edge gate
+              # replaces the floor). Flag OFF: the 50.0 term applies
+              # exactly as before.
+              eligible=((gs.phase7_objective() or c['raw'] >= 50.0)
+                        and not c['under']
                         and not (' Or ' in (c.get('market') or '')
                                  and c.get('outcome') == 'No')),
               market=c.get('market'), outcome=c.get('outcome'),
@@ -1429,10 +1435,12 @@ for eid in ORDER:
         else:
             # FIX (review F2, 5 Dec 2026): in_set is a label now, not
             # eligibility (§2(e)) — the fallback pool is the
-            # pick-eligible pool (raw_prob >= 50%, non-Under, not an
-            # OR-market "No"), the same eligibility decide_pick uses.
+            # pick-eligible pool (raw_prob >= 50% with the Phase 7
+            # flag OFF; floor-free with it ON — the same floor
+            # decide_pick uses), non-Under, not an OR-market "No".
             _fb = [c for c in cands
-                   if not c['under'] and c['raw'] >= 50.0
+                   if not c['under']
+                   and (gs.phase7_objective() or c['raw'] >= 50.0)
                    and not (' Or ' in (c.get('market') or '')
                             and c.get('outcome') == 'No')]
             # FIX (review G1a, 5 Dec 2026): the fallback landing must
@@ -1547,7 +1555,12 @@ for eid in ORDER:
             # "Win Either Half Yes"); Under lines are still priced and
             # recorded, never selected.
             sel = pick is not None and pick['family'] == f
-            elig = [c for c in fc if c['raw'] >= 50.0 and not c['under']
+            # Phase 7 (10 Dec 2026): the 50% floor is gone with
+            # GOAT_PHASE7_OBJECTIVE=ON — the rep pool is the
+            # floor-free eligible set. Flag OFF: as before.
+            elig = [c for c in fc
+                    if (gs.phase7_objective() or c['raw'] >= 50.0)
+                    and not c['under']
                     and not (' Or ' in (c.get('market') or '')
                              and c.get('outcome') == 'No')]
             rep = max(elig, key=lambda x: (x['value_edge'], x['combined'])) if elig else None

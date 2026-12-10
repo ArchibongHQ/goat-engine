@@ -1508,9 +1508,13 @@ def build_families(eid, md, cands, pick):
     # records 0.0 (numeric, never top). No score is recomputed here —
     # values are copied from c["score"]["total"], which score_cand()
     # set via score().
+    # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the 50%
+    # raw-probability floor is gone — the pool is the floor-free
+    # eligible set (non-OR-"No", non-"Or Under" only). Flag OFF:
+    # the 0.50 term applies exactly as before.
     def _pick_pool(fam):
         return [c for c in by_fam.get(fam, [])
-                if c["not_lose"] >= 0.50
+                if (gs.phase7_objective() or c["not_lose"] >= 0.50)
                 and not (" Or " in (c.get("market_name") or "")
                          and c.get("outcome") == "No")
                 and " Or Under " not in (c.get("market_name") or "")]
@@ -1612,7 +1616,12 @@ for eid in IDS:
         # candidates; true for pure Under lines, false for "Home/Away
         # Team Or Under X.5" / Yes, which the 9 Dec board picked five
         # times.) NE31's 65% bar stays removed.
-        elig = (c["not_lose"] >= 0.50
+        # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the 50%
+        # raw-probability floor is gone — eligible is non-OR-"No"
+        # and non-"Or Under" only (the Phase 3 edge gate replaces
+        # the floor). Flag OFF: the 0.50 term applies exactly as
+        # before.
+        elig = ((gs.phase7_objective() or c["not_lose"] >= 0.50)
                 and not (" Or " in (c.get("market_name") or "")
                          and c.get("outcome") == "No")
                 and " Or Under " not in (c.get("market_name") or ""))
@@ -1698,10 +1707,11 @@ for eid in IDS:
                 # another market outscored it.
                 # FIX (review F2, 5 Dec 2026): in_set is a label now,
                 # not eligibility (§2(e)) — the fallback pool is the
-                # pick-eligible pool (raw_prob >= 50%, the same floor
+                # pick-eligible pool (raw_prob >= 50% with the Phase 7
+                # flag OFF; floor-free with it ON — the same floor
                 # decide_pick uses), not the low-variance set.
                 alt = [c for c in scored
-                       if c["not_lose"] >= 0.50
+                       if (gs.phase7_objective() or c["not_lose"] >= 0.50)
                        and c["family"] != "asian_handicap"
                        and " Or Under " not in (c.get("market_name") or "")]
                 # FIX (review G1a, 5 Dec 2026): the fallback landing
