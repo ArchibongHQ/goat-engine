@@ -1129,11 +1129,20 @@ def main():
             else:
                 sels.append(sel)
         if not sels:
+            # F-245: a slip whose every leg vanished at booking is a
+            # faithful drop, not a booking failure: the legs are recorded
+            # in unmatched with their allowed reasons, no code is created
+            # (a code with zero legs is never created), and no "error"
+            # is set — the checklist's book-verify exempts exactly this
+            # shape.
             log["slips"][name] = {"code": None, "requested": len(legs),
                                   "booked": 0, "totalOdds": None,
                                   "display_name": _display_name_for(name, None),
+                                  "booked_legs": [],
                                   "unmatched": unmatched,
-                                  "error": "no picks could be mapped"}
+                                  "error": None,
+                                  "note": "no picks could be mapped — "
+                                          "slip dropped, no code"}
             print(f"{name}: NO CODE (0/{len(legs)} bound)")
             return
         if _shadow_ok:
