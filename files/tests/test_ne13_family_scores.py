@@ -411,6 +411,19 @@ class TestConvertFamiliesIdempotent(unittest.TestCase):
     """The staged convert_families.py passes dict-form output through
     unchanged and converts legacy list-form, carrying combined_score."""
 
+    # convert_families.py is the FROZEN 2 Dec migration script: it only
+    # ever sees the 2 Dec files, which have 18 keys. Its CANONICAL
+    # stays 18 — do not "fix" it to 21 (a 21-key CANONICAL would make
+    # it reject the real 2 Dec files). This test therefore builds its
+    # synthetic data from the frozen 18-key register, not the current
+    # 21-key CANONICAL.
+    EIGHTEEN = ["1x2", "double_chance", "draw_no_bet", "asian_handicap",
+                "handicap_3way", "totals", "team_totals", "btts",
+                "both_halves", "halves", "result_and_totals", "goal_bounds",
+                "to_qualify", "corners", "second_half_goals",
+                "excluded_number_of_goals", "asian_totals",
+                "cards_shots_fouls_offsides"]
+
     def test_dict_passthrough_and_list_conversion(self):
         td = tempfile.mkdtemp(dir=TMP)
         dict_form = {"verdicts": [{
@@ -418,13 +431,13 @@ class TestConvertFamiliesIdempotent(unittest.TestCase):
             "evaluated_families": {
                 f: {"selected": f == "1x2", "reason": "r",
                     "combined_score": 61.24 if f == "1x2" else 0.0}
-                for f in CANONICAL}}]}
+                for f in self.EIGHTEEN}}]}
         list_form = {"verdicts": [{
             "eventId": "sr:match:2",
             "evaluated_families": [
                 {"family": f, "selected": f == "totals", "reason": "r",
                  "combined_score": 55.0 if f == "totals" else 0.0}
-                for f in CANONICAL]}]}
+                for f in self.EIGHTEEN]}]}
         with open(os.path.join(td, "early_analysis.json"), "w") as f:
             json.dump(dict_form, f)
         with open(os.path.join(td, "early_verdicts.json"), "w") as f:
