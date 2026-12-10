@@ -25,7 +25,7 @@ corners ladder sum to ~2.3–3.3, not ~1.06. Normalising by that sum
 a factor of three (e.g. Over 8.5 corners: naive 0.28 vs correct 0.69).
 That error corrupts every probability downstream of ``p_fair`` —
 confidence, edge, combined score, calibration — which is why this
-matters under the accuracy-first objective.
+matters under the story-first objective.
 
 The fix (three layers, in order)
 --------------------------------

@@ -5,16 +5,19 @@ selector, merged with G.O.A.T. rules 17-22. Design doc:
 ``goat_story_selector_merge_design.md`` (design only, 1 Dec 2026); plan item B1
 in ``goat_holistic_implementation_plan.md``.
 
-GOVERNING OBJECTIVE (approved by Peter 1 Dec 2026 ~19:39 WAT, Option 1,
-ACCURACY FIRST): produce, every morning, the most accurate possible assessment
-of every Bookie Nigeria fixture and select, for each fixture, the market
-MOST LIKELY TO WIN at honest odds. Success is measured first by hit rate
-against claimed confidence (calibration), second by closing-line value, with
-expected value as a ranking input, never a filter. The selector therefore
-optimises for the market most likely to win: the combined score keeps its
-meaning (Confidence 30 / Edge 30, not edge-first) and EV is a tie-break inside
-the selector, never the ranking. Options 2 (value first) and 3 (beat the
-close) were NOT chosen and are not built toward.
+GOVERNING OBJECTIVE (Phase 7, 10 Dec 2026 — the story-first
+objective, replacing the 1 Dec 2026 accuracy-first objective):
+for each fixture, the story is the pick — the market whose line
+best matches the story's central estimate, among allowed markets
+with positive calibrated edge. Measure first by hit rate against
+claimed confidence, second by closing-line value, third by return.
+The selector therefore optimises for the story's pick: the combined
+score is reporting-only (it decides nothing — LowVar weighs 0.00)
+and EV is a tie-break inside the selector, never the ranking.
+The old accuracy-first wording ("produce, every morning, the most
+accurate possible assessment ... and select, for each fixture, the
+market MOST LIKELY TO WIN at honest odds") is superseded, not kept
+alongside.
 
 ORACLE SOURCES (all at HEAD ``184ce80d``, PR #296, 1 Dec 2026) -- every ported
 function cites its source file and the adaptation made:

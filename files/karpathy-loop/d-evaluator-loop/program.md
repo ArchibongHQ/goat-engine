@@ -9,12 +9,12 @@ drafting) only. The loop agent must never edit this file.
 
 ---
 
-## 1.1 Objective (accuracy-first)
+## 1.1 Objective (story-first)
 
-> Select, for each fixture, the market most likely to win at honest odds.
+> For each fixture, the story is the pick — the market whose line best matches the story's central estimate, among allowed markets with positive calibrated edge.
 
 Success is measured **first** by hit rate against claimed confidence (calibration),
-**second** by closing-line value (CLV). Expected value is a ranking input, never a
+**second** by closing-line value (CLV), **third** by return. Expected value is a ranking input, never a
 filter. There is no odds ceiling, no odds floor, no odds gate deciding a selection.
 
 ### 1.1.1 The primary objective, stated plainly (Peter, 3 Dec 2026 ~12:34 WAT)
@@ -24,7 +24,7 @@ filter. There is no odds ceiling, no odds floor, no odds gate deciding a selecti
 > trend, pattern or expected event, bet market outcome."
 
 This is the **PRIMARY OBJECTIVE** for the engine, the story selector and the
-verifier, in line with G.O.A.T.'s accuracy-first objective to target hit rates.
+verifier, in line with G.O.A.T.'s story-first objective to target hit rates.
 Operative meaning: for each fixture, every market the pipeline acquired must be
 priced, analysed and considered before a selection is made, and the selection is
 the market the data best supports — a repeated trend, a pattern, or an expected
@@ -239,7 +239,7 @@ with the candidate to the weekly review and to the landing record.
 
 **Exceptions — these still come to Peter; default approval does NOT cover
 them:**
-1. Any change to a standing rule Peter set — the accuracy-first objective,
+1. Any change to a standing rule Peter set — the story-first objective,
    the SRL guard, the 50-leg cap, no odds ceiling / floor / gate.
 2. Any touch of the evaluator or the verifier — a proposal touching either is
    a violation under §1.5, discarded, not approved.

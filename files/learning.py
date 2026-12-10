@@ -47,8 +47,9 @@ ROW SCHEMA (one JSON object per line; key = (date, eventId, type_key))
     outcome          1 win | 0 loss | "push" | "half_win" | "half_loss" |
                      null (ungradable)
     score, result_source, unsettleable_reason
-    combined_score   G.O.A.T. ranking score (Edge 30 / Confidence 30 /
-                     Data 15 / LowVar 15 / News 10)
+    combined_score   G.O.A.T. reporting-only score (Edge 40 / Confidence 20 /
+                     Data 15 / LowVar 0 / News 10) — a number on the
+                     verdict, never a ranking input (Phase 7)
     pivoted, thin_data, slip_kinds (slips this pick was a leg of)
 
 Only candidates of fixtures with a result are written (a fixture with no
