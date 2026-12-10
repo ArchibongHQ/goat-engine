@@ -29,13 +29,15 @@ and before the story selector (pipeline step 6a):
    (``get_team_page`` returns None past ``TEAM_PAGE_CACHE_TTL_S`` =
    24h), so a stale team page can never contribute a row here.
 2. JOIN — calls ``attach_xg`` (``xg_fetcher.py``) on every verdict
-   with the FootyStats rows (default source; the no-mix rule means a
-   second source would live in its own field, never averaged — this
-   script joins one source only). A side with no rows gets ``None``:
-   xG is never invented, never substituted from the other source.
-   Partial coverage is honest, not a failure: the report counts
-   verdicts/selections with and without xG, and the ``xg_10`` slip
-   books short on the covered pool.
+   with the FootyStats rows (default source) into ``verdict["xg"]``,
+   then a second pass with the FotMob rows (appended by the 02:00
+   fotmob_xg_refresh run) into ``verdict["xg_fotmob"]``. The no-mix
+   rule: the second source lives in its own field, never averaged
+   with the first, never written over it. A side with no rows gets
+   ``None``: xG is never invented, never substituted from the other
+   source. Partial coverage is honest, not a failure: the report
+   counts verdicts/selections with and without xG per source, and
+   the ``xg_10`` slip books short on the covered pool.
 3. REPORT — writes ``xg_join_<date>.json`` with the gate outcome and
    the coverage counts, and prints one loud summary line.
 
@@ -121,14 +123,18 @@ def check_freshness(manifest, rows, run_date):
     return (not failures), failures, notes
 
 
-def join_xg(verdicts, rows, source="footystats", n=5):
-    """Attach xG to every verdict in place. Returns coverage counts."""
+def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
+    """Attach xG to every verdict in place. Returns coverage counts.
+
+    ``key`` is the verdict field written ("xg" by default; D-26
+    joins FotMob rows under "xg_fotmob" — own field, never mixed).
+    """
     with_xg = 0
     selections_with_xg = 0
     selections = 0
     for v in verdicts:
-        xf.attach_xg(v, rows, source=source, n=n)
-        xg = v.get("xg")
+        xf.attach_xg(v, rows, source=source, n=n, key=key)
+        xg = v.get(key)
         has = (isinstance(xg, dict)
                and isinstance(xg.get("home"), (int, float))
                and isinstance(xg.get("away"), (int, float)))
@@ -214,6 +220,14 @@ def run(run_dir, run_date, source="footystats", n=5):
         verdicts, wrap = [], None
 
     coverage = join_xg(verdicts, rows, source=source, n=n)
+    # D-26: second source, own field, never mixed. FotMob rows appended
+    # by the 02:00 fotmob_xg_refresh run join under "xg_fotmob"; the
+    # FootyStats field above is untouched. The block is always present
+    # in the report — 0 rows is a visible fact, not an absence.
+    fotmob_rows = [r for r in rows if r.get("source") == "fotmob"]
+    coverage["fotmob"] = join_xg(verdicts, fotmob_rows, source="fotmob",
+                                 n=n, key="xg_fotmob")
+    coverage["fotmob_rows"] = len(fotmob_rows)
     coverage["teams_requested"] = (manifest or {}).get("teams_requested")
     coverage["teams_with_rows"] = (manifest or {}).get("teams_with_rows")
     coverage["rows_joined"] = len(rows)
@@ -231,7 +245,10 @@ def run(run_dir, run_date, source="footystats", n=5):
     print(f"XG_JOIN ok: {coverage['verdicts_with_xg']}/{coverage['verdicts']} "
           f"verdicts with xG ({coverage['selections_with_xg']}/"
           f"{coverage['selections']} selections); "
-          f"teams {coverage['teams_with_rows']}/{coverage['teams_requested']}")
+          f"teams {coverage['teams_with_rows']}/{coverage['teams_requested']}; "
+          f"FotMob xg_fotmob on {coverage['fotmob']['verdicts_with_xg']}/"
+          f"{coverage['fotmob']['verdicts']} verdicts "
+          f"({coverage['fotmob_rows']} rows)")
     if notes:
         print("XG_JOIN notes: " + "; ".join(notes))
     print(f"wrote {report_path}; verdicts.json updated in place")

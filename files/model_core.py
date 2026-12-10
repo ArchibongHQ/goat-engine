@@ -114,6 +114,8 @@ Limits (stated plainly)
 
 import math
 
+import xg_provenance
+
 __all__ = [
     "MAX_GOALS",
     "FH_SHARE",
@@ -1496,7 +1498,8 @@ def lambdas_from_xg(home_xg_for, away_xg_against, away_xg_for, home_xg_against,
 
 
 def lambdas_from_team_records(home_team, away_team, league,
-                              avg_home_goals=None, avg_away_goals=None):
+                              avg_home_goals=None, avg_away_goals=None,
+                              xg_kind=None, proxy_xg_mode=None):
     """Lambdas from derived.json team + league records, xG first.
 
     Inputs: home_team / away_team — derived.json team entries (schema
@@ -1523,6 +1526,21 @@ def lambdas_from_team_records(home_team, away_team, league,
     means), so the caller must supply the split means from the match
     history instead of letting the function invent them. A missing xG
     value (None) or a non-positive one is treated as absent.
+
+    Provenance weighting (D-26, E9 — ``xg_provenance``): the xG rates
+    are weighted by their source before they touch the lambdas.
+    ``xg_kind`` ("real" / "proxy" / "mirrored" / "none") defaults to
+    "real" — the feed is football-data's published HxG/AxG, a measured
+    model source — and may also be read from the team records'
+    ``xg_kind`` fields (the weaker side wins). ``proxy_xg_mode``
+    ("reduce" / "drop" / "full", default "reduce" from GOAT_PROXY_XG)
+    sets what happens to weak xG. At weight 1.0 the lambdas are pure
+    xG (today's behaviour); at 0 < weight < 1 each lambda is blended
+    (1 - w) * goals + w * xG, which needs the split goals means (a
+    ValueError names the missing input instead of inventing it); at
+    weight 0.0 the xG is dropped and the goals path runs, with the
+    drop recorded in ``xg_note``. The result always carries
+    ``xg_weight``, ``xg_kind`` and ``xg_note`` (None when pure xG).
     """
     for name, team in (("home_team", home_team), ("away_team", away_team)):
         if not isinstance(team, dict):
@@ -1539,13 +1557,87 @@ def lambdas_from_team_records(home_team, away_team, league,
         hxg_for, axg_against, axg_for, hxg_against, league_hxg, league_axg))
     home_matches = home_team.get("matches")
     away_matches = away_team.get("matches")
+
+    # D-26: resolve the xG provenance kind for this record set.
+    # An explicit xg_kind wins; else the weaker of the two team
+    # records' recorded kinds; else "real" (the feed is football-data
+    # published HxG/AxG). An unknown kind resolves to "none" and is
+    # dropped, never trusted blind.
+    if xg_kind is not None:
+        kind = xg_provenance.classify_xg(kind=xg_kind,
+                                         mode=proxy_xg_mode)["kind"]
+    else:
+        recorded = [t.get("xg_kind") for t in (home_team, away_team)]
+        recorded = [k for k in recorded if k is not None]
+        if recorded:
+            pair = xg_provenance.classify_xg_pair(
+                recorded[0],
+                recorded[1] if len(recorded) > 1 else recorded[0],
+                mode=proxy_xg_mode)
+            kind = pair["kind"]
+        else:
+            kind = "real"
+    mode = xg_provenance.proxy_xg_mode(proxy_xg_mode)
+    weight = xg_provenance.weight_for_kind(kind, mode)
+
+    def _goals_lambdas():
+        return expected_goals_from_rates(
+            float(home_team["goals_for_home"]),
+            float(away_team["goals_against_away"]),
+            float(away_team["goals_for_away"]),
+            float(home_team["goals_against_home"]),
+            _check_lambda(avg_home_goals, "avg_home_goals"),
+            _check_lambda(avg_away_goals, "avg_away_goals"))
+
     if xg_available:
         lam_h, lam_a = lambdas_from_xg(
             hxg_for, axg_against, axg_for, hxg_against, league_hxg, league_axg)
+        if weight >= 1.0:
+            return {
+                "lambda_home": lam_h, "lambda_away": lam_a,
+                "source": "xg", "xg_available": True,
+                "fallback_reason": None,
+                "home_matches": home_matches, "away_matches": away_matches,
+                "xg_weight": 1.0, "xg_kind": kind, "xg_note": None,
+            }
+        if weight > 0.0:
+            if avg_home_goals is None or avg_away_goals is None:
+                raise ValueError(
+                    "xG present but down-weighted (kind %r, weight %.2f, "
+                    "mode %r): the blend needs the goals side too — "
+                    "supply avg_home_goals / avg_away_goals from the "
+                    "match history, the goals fallback cannot be "
+                    "computed without them" % (kind, weight, mode))
+            g_h, g_a = _goals_lambdas()
+            return {
+                "lambda_home": xg_provenance.blend(g_h, lam_h, weight),
+                "lambda_away": xg_provenance.blend(g_a, lam_a, weight),
+                "source": "xg", "xg_available": True,
+                "fallback_reason": None,
+                "home_matches": home_matches, "away_matches": away_matches,
+                "xg_weight": weight, "xg_kind": kind,
+                "xg_note": ("xG down-weighted: kind %r at weight %.2f "
+                            "(mode %r); lambdas blended "
+                            "(1 - w) * goals + w * xG"
+                            % (kind, weight, mode)),
+            }
+        # weight 0.0: the xG is dropped (bad kind, or drop mode).
+        note = ("xG dropped: kind %r at weight 0.0 (mode %r) — goals "
+                "only" % (kind, mode))
+        if avg_home_goals is None or avg_away_goals is None:
+            raise ValueError(
+                "xG dropped for this fixture (%s) and no "
+                "avg_home_goals / avg_away_goals supplied: derived.json "
+                "league entries carry no split goals means, so supply "
+                "the split means from the match history — the goals "
+                "fallback cannot be computed without them" % note)
+        lam_h, lam_a = _goals_lambdas()
         return {
             "lambda_home": lam_h, "lambda_away": lam_a,
-            "source": "xg", "xg_available": True, "fallback_reason": None,
+            "source": "goals", "xg_available": True,
+            "fallback_reason": note,
             "home_matches": home_matches, "away_matches": away_matches,
+            "xg_weight": 0.0, "xg_kind": kind, "xg_note": note,
         }
     if avg_home_goals is None or avg_away_goals is None:
         raise ValueError(
@@ -1555,13 +1647,7 @@ def lambdas_from_team_records(home_team, away_team, league,
             "league entries carry no split goals means, so supply the "
             "split means from the match history — the goals fallback "
             "cannot be computed without them")
-    lam_h, lam_a = expected_goals_from_rates(
-        float(home_team["goals_for_home"]),
-        float(away_team["goals_against_away"]),
-        float(away_team["goals_for_away"]),
-        float(home_team["goals_against_home"]),
-        _check_lambda(avg_home_goals, "avg_home_goals"),
-        _check_lambda(avg_away_goals, "avg_away_goals"))
+    lam_h, lam_a = _goals_lambdas()
     return {
         "lambda_home": lam_h, "lambda_away": lam_a,
         "source": "goals", "xg_available": False,
@@ -1570,6 +1656,9 @@ def lambdas_from_team_records(home_team, away_team, league,
             "fallback per rule 20 (never raw per-game averages alone)"
         ),
         "home_matches": home_matches, "away_matches": away_matches,
+        # No xG values exist to weigh, so the kind is "none" here even
+        # when a kind was asserted — there is nothing to down-weight.
+        "xg_weight": 0.0, "xg_kind": "none", "xg_note": None,
     }
 
 
