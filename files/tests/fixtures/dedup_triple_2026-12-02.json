@@ -1,0 +1,2330 @@
+{
+ "date": "2026-12-02",
+ "note": "Minimal fixture for test_f10_opp1_dedup.TestPhase4DedupRemoved: the 15 verdicts that form the 2 Dec identical-slip triple (thousand_odds == lottery_ticket == twenty_thousand_odds) under the current rules. Extracted from the real 2026-12-02 verdicts.json (md5 569b59137eb577143c7516adf4358ad2); the other 110 verdicts never reach a slip leg set. Do not hand-edit: re-extract the 15 triple-leg verdicts from that file if the rules change.",
+ "verdicts": [
+  {
+   "away": "Dundee United",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "900301",
+    "market_name": "Away Team Total Corners",
+    "selection_desc": "Over 3.5",
+    "specifier": "total=3.5"
+   },
+   "combined_score": 89.23,
+   "confidence": 69,
+   "edge_basis": "probability",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 54.18,
+     "reason": "Best in family (1X2 Home @ 1.25, raw 71.8%, edge -5.0pp, score 54.2) scores below the selected market",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 58.24,
+     "reason": "Best in family (Both Halves Under X.5 No @ 1.18, raw 77.8%, edge -3.1pp, score 58.2) scores below the selected market",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 45.99,
+     "reason": "Best in family (GG/NG Yes @ 1.61, raw 61.0%, edge +2.7pp, score 46.0) scores below the selected market",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Priced from last-5 match_statistics (n=5): total yellows ~3.6/game, fouls ~21.2, shots ~22.0, offsides ~1.6; not in the rule-19 low-variance set \u2014 evaluated-not-selected",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 89.23,
+     "reason": "Selected: Away Team Total Corners Over 3.5 @ 2.0 (raw 84.1%, edge +37.4pp, score 89.2)",
+     "selected": true
+    },
+    "double_chance": {
+     "combined_score": 61.11,
+     "reason": "Best in family (Double Chance Home or Draw @ 1.07, raw 87.4%, edge -6.5pp, score 61.1) scores below the selected market",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 61.11,
+     "reason": "Best in family (Draw No Bet Home @ 1.09, raw 87.4%, edge -6.2pp, score 61.1) scores below the selected market",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 60.96,
+     "reason": "Best in family not in the rule-19 low-variance set (Goal Bounds 1-5+ @ 1.01, raw 97.1%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 59.99,
+     "reason": "Best in family is Under-direction (2nd Half - Total Under 3.5 @ 1.17, raw 89.0%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 55.01,
+     "reason": "Best in family (Double Chance & Total Home/Draw & Over 1.5 @ 1.14, raw 74.5%, edge -3.5pp, score 55.0) scores below the selected market",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 53.67,
+     "reason": "Best in family is Under-direction (Home O/U Under 3.5 @ 1.45, raw 77.0%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 60.96,
+     "reason": "Best in family is Under-direction (Over/Under Under 6.5 @ 1.09, raw 93.1%) \u2014 banned by rule 17",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:72201750",
+   "flag_for_oddsportal": true,
+   "flag_for_review": true,
+   "flag_reasons": [
+    "corners rationale does not cite venue-split corner rates: rationale mentions corners but cites no venue-split corner rate (rates: home corners for_avg 7.20, home total_corners_avg 11.00, home combined_expected_corners 11.00, home hit over_8.5 60.00, home hit over_9.5 60.00, home hit over_10.5 60.00, home hit over_11.5 40.00, away corners for_avg 7.60, away total_corners_avg 16.00, away combined_expected_corners 16.00, away hit over_8.5 100.00, away hit over_9.5 80.00, away hit over_10.5 80.00, away hit over_11.5 60.00)"
+   ],
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -56.4,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @2.2 (edge -18.4 pts); engine edge +38.0 pts; edge distance -56.4 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 2.2,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 2.1,
+     "evidence": "Rangers v Dundee United: corners Over 3.5: team for_avg 7.6 (n=5) + opp against_avg 3.8 -> expected 5.70, Poisson P=82.0%. claimed raw 84.1%, recomputed 82.0%, delta 2.1pts. implied 46.7% (odds 2.00).",
+     "flags": [],
+     "recomputed_prob": 82.0,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Rangers",
+   "implied_prob": 46.7,
+   "kickoff_wat": "2026-12-02 20:45:00+01:00",
+   "league": "Premiership",
+   "level": "Senior",
+   "market": "Away Team Total Corners",
+   "market_family": "corners",
+   "market_id": "900301",
+   "odds": 2.0,
+   "original_under_market": null,
+   "outcome": "Over 3.5",
+   "p_draw": 0.156,
+   "p_win": 0.718,
+   "pivoted": false,
+   "previews_found": 6,
+   "rationale": "Model \u03bb 2.44-1.10 (halves + season ga blended with SportyBet margin-removed 1X2/OU, preview xG 2.7-0.9); Away Team Total Corners Over 3.5 @ 2.0 carries raw 84.1% vs implied 46.7% (edge +37.4pp, confidence 69%). Previews (6 found): Unanimous Rangers: Forepitch 79/14/7, xG 2.7-0.9, Over 2.5 70%; Sportskeeda 3-1; Rangers 10 straight wins; Dundee Utd conceded 7 at home at the weekend. Sources: SportyBet NG odds + gismo halves (n=10) retrieved 2 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 2 Dec 2026 ~05:30 WAT.",
+   "raw_edge": 37.4,
+   "raw_prob": 84.1,
+   "score_breakdown": {
+    "confidence": 69.1,
+    "data": 90,
+    "edge": 100.0,
+    "lowvar": 100,
+    "news": 100,
+    "total": 89.2
+   },
+   "specifier": "total=3.5",
+   "thin_data": false,
+   "value_edge": 22.4,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Villarreal",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "900300",
+    "market_name": "Home Team Total Corners",
+    "selection_desc": "Over 3.5",
+    "specifier": "total=3.5"
+   },
+   "combined_score": 79.81,
+   "confidence": 65,
+   "edge_basis": "probability",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 56.06,
+     "reason": "Best in family (1X2 Away @ 1.27, raw 78.0%, edge +2.9pp, score 56.1) scores below the selected market",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 56.85,
+     "reason": "Best in family (Both Halves Under X.5 No @ 1.22, raw 80.7%, edge +2.8pp, score 56.9) scores below the selected market",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 37.22,
+     "reason": "Best in family (GG/NG Yes @ 1.69, raw 51.7%, edge -3.7pp, score 37.2) scores below the selected market",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Priced from last-5 match_statistics (n=5): total yellows ~4.4/game, fouls ~28.3, shots ~19.8, offsides ~3.5; not in the rule-19 low-variance set \u2014 evaluated-not-selected",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 79.76,
+     "reason": "Selected: Home Team Total Corners Over 3.5 @ 1.9 (raw 80.2%, edge +31.0pp, score 79.8)",
+     "selected": true
+    },
+    "double_chance": {
+     "combined_score": 60.04,
+     "reason": "Best in family (Double Chance Draw or Away @ 1.08, raw 91.3%, edge -1.4pp, score 60.0) scores below the selected market",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 60.04,
+     "reason": "Best in family (Draw No Bet Away @ 1.09, raw 91.3%, edge -1.7pp, score 60.0) scores below the selected market",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 59.29,
+     "reason": "Best in family not in the rule-19 low-variance set (Goal Bounds 1-5+ @ 1.01, raw 97.6%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 58.97,
+     "reason": "Best in family (2nd Half - Total Over 0.5 @ 1.12, raw 87.7%, edge +3.5pp, score 59.0) scores below the selected market",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 57.66,
+     "reason": "Best in family (Double Chance & Total Draw/Away & Over 1.5 @ 1.17, raw 83.4%, edge +7.5pp, score 57.7) scores below the selected market",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 61.09,
+     "reason": "Best in family is Under-direction (Home O/U Under 2.5 @ 1.04, raw 95.4%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 58.05,
+     "reason": "Best in family (To Qualify Away @ 1.13, raw 84.7%, edge +0.3pp, score 58.0) scores below the selected market",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 59.29,
+     "reason": "Best in family not in the rule-19 low-variance set (Over/Under Over 0.5 @ 1.01, raw 97.6%)",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:77107390",
+   "flag_for_oddsportal": true,
+   "flag_for_review": true,
+   "flag_reasons": [
+    "corners rationale does not cite venue-split corner rates: rationale mentions corners but cites no venue-split corner rate (rates: home corners for_avg 5.70, home total_corners_avg 19.00, home combined_expected_corners 12.40, home hit over_8.5 100.00, home hit over_9.5 100.00, home hit over_10.5 100.00, home hit over_11.5 100.00, away corners for_avg 5.30, away total_corners_avg 10.00, away combined_expected_corners 10.60, away hit over_8.5 100.00, away hit over_9.5 100.00, away hit over_10.5 0.00, away hit over_11.5 0.00)"
+   ],
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -41.9,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @2.3 (edge -18.4 pts); engine edge +23.5 pts; edge distance -41.9 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 2.3,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 0.4,
+     "evidence": "Sestao River Club v Villarreal: corners Over 3.5: team for_avg 5.7 (n=1) + opp against_avg 5.3 -> expected 5.50, Poisson P=79.8%. claimed raw 80.2%, recomputed 79.8%, delta 0.4pts. implied 49.2% (odds 1.90). score edge 80.0 matches v4 (v4-calibrated[confidence], v4-calibrated[breakdown-confidence]), not v3 (100.0).",
+     "flags": [],
+     "recomputed_prob": 79.8,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Sestao River Club",
+   "implied_prob": 49.2,
+   "kickoff_wat": "2026-12-02 21:00:00+01:00",
+   "league": "Copa del Rey",
+   "level": "Senior",
+   "market": "Home Team Total Corners",
+   "market_family": "corners",
+   "market_id": "900300",
+   "odds": 1.9,
+   "original_under_market": null,
+   "outcome": "Over 3.5",
+   "p_draw": 0.133,
+   "p_win": 0.087,
+   "pivoted": false,
+   "previews_found": 7,
+   "rationale": "Model \u03bb 0.79-2.96 (halves + season ga blended with SportyBet margin-removed 1X2/OU, preview xG 0.5-3.6); Home Team Total Corners Over 3.5 @ 1.9 carries raw 80.2% vs implied 49.2% (edge +31.0pp, confidence 65%). Previews (7 found): Villarreal heavy favourite (Forepitch 91%, xG 0.5-3.6; TipIQ 78%); Over 2.5 69-78%, BTTS 56-64%; Sestao beat Espanyol in the previous round; Villarreal missing Foyth, Akhomach, Veiga; MBet AI's Sestao 49% rejected as a small-sample outlier. Sources: SportyBet NG odds + gismo halves (n=10) retrieved 2 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 2 Dec 2026 ~05:30 WAT.",
+   "raw_edge": 31.0,
+   "raw_prob": 80.2,
+   "score_breakdown": {
+    "confidence": 65.2,
+    "data": 75,
+    "edge": 80.0,
+    "lowvar": 100,
+    "news": 100,
+    "total": 79.81
+   },
+   "specifier": "total=3.5",
+   "thin_data": false,
+   "value_edge": 16.0,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Leeds United",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "16",
+    "market_name": "Handicap",
+    "selection_desc": "Away (+1.5)",
+    "specifier": "hcp=-1.5"
+   },
+   "combined_score": 73.33,
+   "confidence": 75.6,
+   "edge_basis": "ev",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 34.0,
+     "reason": "Outscored by the pick (best 1X2 Home raw 46.0%, score 34.0)",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 73.33,
+     "reason": "Selected: Handicap Away (+1.5) @ 1.49 (raw 84.6%, edge -6.1, score 73.33)",
+     "selected": true
+    },
+    "asian_totals": {
+     "combined_score": 49.81,
+     "reason": "Not in low-variance set (best Over/Under Over 1 raw 86.6%)",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 41.02,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Both Halves Over X.5 No raw 83.7%)",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 40.78,
+     "reason": "Outscored by the pick (best GG/NG Yes raw 58.6%, score 40.78)",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Offered but not priceable from the packet (sample quarantined / rates unavailable)",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 52.6,
+     "reason": "Not in low-variance set (best Corners - Over/Under Over 7.5 raw 76.1%)",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 54.04,
+     "reason": "Outscored by the pick (best Double Chance Home or Away raw 76.3%, score 54.04)",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 47.56,
+     "reason": "Outscored by the pick (best Draw No Bet Home raw 46.0%, score 47.56)",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 57.43,
+     "reason": "Not in low-variance set (best Goal Bounds 0-4 raw 83.0%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 57.34,
+     "reason": "Outscored by the pick (best 2nd Half - Total Over 0.5 raw 77.3%, score 57.34)",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Not in low-variance set (best Handicap Home (0:1) raw 0.0%)",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 0.0,
+     "reason": "Under-direction \u2014 banned by rule 17 (best 1X2 & Over/Under Home & Under 4.5 raw 36.3%)",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 59.62,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Home O/U Under 2.5 raw 83.9%)",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "Not offered on the live book",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 57.76,
+     "reason": "Not in low-variance set (best Over/Under Over 0.5 raw 94.5%)",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:72221450",
+   "flag_for_oddsportal": true,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -31.7,
+     "evidence": "story pick 1st Half - Over/Under Over 0.5 @1.86 (edge -19.1 pts); engine edge +12.6 pts; edge distance -31.7 pts; different market",
+     "story_pick": {
+      "market": "1st Half - Over/Under",
+      "odds": 1.86,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 0.1,
+     "evidence": "Man City v Leeds United: AH away (+1.5): lambda 1.38/1.53, Skellam p_cover 84.5% p_push 0.0% -> outright 84.5%. claimed raw 84.6%, recomputed 84.5%, delta 0.1pts. implied 64.0% (odds 1.49). score edge 63.0 matches v4 (v4-ah-outright[confidence]), not v3 (100.0).",
+     "flags": [],
+     "recomputed_prob": 84.5,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Man City",
+   "implied_prob": 64.0,
+   "kickoff_wat": "2026-12-02 20:30:00+01:00",
+   "league": "Premier League",
+   "level": "Senior",
+   "market": "Handicap",
+   "market_family": "asian_handicap",
+   "market_id": "16",
+   "odds": 1.49,
+   "original_under_market": null,
+   "outcome": "Away (+1.5)",
+   "p_draw": 0.237,
+   "p_win": 0.46,
+   "pivoted": false,
+   "previews_found": 5,
+   "rationale": "Model \u03bb 1.38\u20131.53 from season attack/defence vs league mean (gismo stats_season_uniqueteamstats, retrieved 2026-12-02T03:58:05Z), blended with the margin-removed SportyBet book \u03bb and a 50/50 Poisson/book 1X2 (46.0/23.7/30.3). Pick Handicap Away (+1.5) @ 1.49: raw probability 84.6% (confidence 75.6% after the band-gap calibration), raw edge -6.1 pts, combined score 73.33 (tier 1). Previews (5 found, 2 Dec 2026): City 2-1 + BTTS (tnt, sportytrader); City winless in 5, Leeds 3 straight wins; H2H City won last 6, 20-4 agg. Football-data.co.uk England Premier League (through 2026-11-29, retrieved 2026-12-02T03:5xZ): league avg 2.80 goals/game, Over 2.5 49%. Weather (Open-Meteo, retrieved 2026-12-02T03:54:59Z): 0.0mm rain, 4.7km/h wind at kickoff. MSport comparison 1X2 1.68/4.25/5.00 (retrieved 2026-12-02T03:23:37Z).",
+   "raw_edge": 20.6,
+   "raw_prob": 84.6,
+   "score_breakdown": {
+    "confidence": 75.6,
+    "data": 85,
+    "edge": 63.0,
+    "lowvar": 100,
+    "news": 40,
+    "total": 73.33
+   },
+   "specifier": "hcp=-1.5",
+   "thin_data": false,
+   "value_edge": 12.6,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Motherwell FC",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "900301",
+    "market_name": "Away Team Total Corners",
+    "selection_desc": "Over 3.5",
+    "specifier": "total=3.5"
+   },
+   "combined_score": 71.95,
+   "confidence": 76,
+   "edge_basis": "probability",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 38.3,
+     "reason": "Best in family (1X2 Home @ 2.38, raw 42.8%, edge +2.5pp, score 38.3) scores below the selected market",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 53.27,
+     "reason": "Best in family is Under-direction (Both Halves Over X.5 No @ 1.19, raw 85.8%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 42.8,
+     "reason": "Best in family (GG/NG Yes @ 1.59, raw 57.8%, edge -1.3pp, score 42.8) scores below the selected market",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Priced from last-5 match_statistics (n=5): total yellows ~5.4/game, fouls ~27.6, shots ~13.6, offsides ~1.2; not in the rule-19 low-variance set \u2014 evaluated-not-selected",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 72.0,
+     "reason": "Selected: Away Team Total Corners Over 3.5 @ 1.35 (raw 88.5%, edge +19.2pp, score 72.0)",
+     "selected": true
+    },
+    "double_chance": {
+     "combined_score": 56.55,
+     "reason": "Best in family (Double Chance Home or Away @ 1.3, raw 74.7%, edge -2.9pp, score 56.5) scores below the selected market",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 52.35,
+     "reason": "Best in family (Draw No Bet Home @ 1.73, raw 68.2%, edge -0.5pp, score 52.4) scores below the selected market",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 59.94,
+     "reason": "Best in family not in the rule-19 low-variance set (Goal Bounds 1-5+ @ 1.03, raw 94.5%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 66.71,
+     "reason": "Best in family is Under-direction (2nd Half - Total Under 1.5 @ 1.85, raw 75.4%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 43.32,
+     "reason": "Best in family is Under-direction (Double Chance & Total Home/Away & Under 4.5 @ 1.57, raw 60.4%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 60.44,
+     "reason": "Best in family is Under-direction (Away O/U Under 3.5 @ 1.03, raw 95.9%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 59.94,
+     "reason": "Best in family not in the rule-19 low-variance set (Over/Under Over 0.5 @ 1.04, raw 94.5%)",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:72201744",
+   "flag_for_oddsportal": true,
+   "flag_for_review": true,
+   "flag_reasons": [
+    "corners rationale does not cite venue-split corner rates: rationale mentions corners but cites no venue-split corner rate (rates: home corners for_avg 2.60, home total_corners_avg 11.00, home combined_expected_corners 11.00, home hit over_8.5 100.00, home hit over_9.5 40.00, home hit over_10.5 40.00, home hit over_11.5 40.00, away corners for_avg 6.00, away total_corners_avg 12.60, away combined_expected_corners 12.60, away hit over_8.5 80.00, away hit over_9.5 60.00, away hit over_10.5 40.00, away hit over_11.5 40.00)"
+   ],
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -17.2,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.63 (edge -14.6 pts); engine edge +2.6 pts; edge distance -17.2 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.63,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 4.3,
+     "evidence": "Falkirk FC v Motherwell FC: corners Over 3.5: team for_avg 6.0 (n=5) + opp against_avg 8.4 -> expected 7.20, Poisson P=92.8%. claimed raw 88.5%, recomputed 92.8%, delta 4.3pts. implied 69.3% (odds 1.35). score edge 31.0 matches v4 (v4-calibrated[breakdown-confidence]), not v3 (96.0); pivoted pick did not land on an AH line (rule 18 pivot is to the dominant team's AH line). flags: PIVOT_NOT_AH.",
+     "flags": [
+      "PIVOT_NOT_AH"
+     ],
+     "recomputed_prob": 92.8,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Falkirk FC",
+   "implied_prob": 69.3,
+   "kickoff_wat": "2026-12-02 20:45:00+01:00",
+   "league": "Premiership",
+   "level": "Senior",
+   "market": "Away Team Total Corners",
+   "market_family": "corners",
+   "market_id": "900301",
+   "odds": 1.35,
+   "original_under_market": "2nd Half - Total Under 1.5",
+   "outcome": "Over 3.5",
+   "p_draw": 0.253,
+   "p_win": 0.428,
+   "pivot_edge": 19.2,
+   "pivot_original_market": "2nd Half - Total Under 1.5",
+   "pivoted": true,
+   "previews_found": 5,
+   "rationale": "Model \u03bb 1.62-1.28 (halves + season ga blended with SportyBet margin-removed 1X2/OU, preview xG 1.5-1.4); Away Team Total Corners Over 3.5 @ 1.35 carries raw 88.5% vs implied 69.3% (edge +19.2pp, confidence 76%). Previews (5 found): Sports Mole 2-0 Falkirk; Forepitch 39/28/33, xG 1.5-1.4, Over 2.5 57%, BTTS 61%; Falkirk missing Strain, McCann, Spencer (injured). Pivot (rule 18): the best market was Under-direction (2nd Half - Total Under 1.5), banned by rule 17, so pivoted from 2nd Half - Total Under 1.5 to Away Team Total Corners Over 3.5. Sources: SportyBet NG odds + gismo halves (n=10) retrieved 2 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 2 Dec 2026 ~05:30 WAT.",
+   "raw_edge": 19.2,
+   "raw_prob": 88.5,
+   "score_breakdown": {
+    "confidence": 75.5,
+    "data": 100,
+    "edge": 31.0,
+    "lowvar": 100,
+    "news": 100,
+    "total": 71.95
+   },
+   "specifier": "total=3.5",
+   "thin_data": false,
+   "value_edge": 6.2,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Mallorca",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "900300",
+    "market_name": "Home Team Total Corners",
+    "selection_desc": "Over 3.5",
+    "specifier": "total=3.5"
+   },
+   "combined_score": 62.63,
+   "confidence": 61,
+   "edge_basis": "probability",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 31.03,
+     "reason": "Best in family (1X2 Away @ 1.78, raw 53.6%, edge +0.2pp, score 31.0) scores below the selected market",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 37.81,
+     "reason": "Best in family is Under-direction (Both Halves Over X.5 No @ 1.14, raw 86.0%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 30.05,
+     "reason": "Best in family (GG/NG Yes @ 1.86, raw 50.3%, edge +0.1pp, score 30.1) scores below the selected market",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Priced from last-5 match_statistics (n=5): total yellows ~5.2/game, fouls ~27.3, shots ~18.4, offsides ~5.1; not in the rule-19 low-variance set \u2014 evaluated-not-selected",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 62.63,
+     "reason": "Selected: Home Team Total Corners Over 3.5 @ 1.81 (raw 76.4%, edge +24.8pp, score 62.6)",
+     "selected": true
+    },
+    "double_chance": {
+     "combined_score": 49.38,
+     "reason": "Best in family (Double Chance Draw or Away @ 1.22, raw 78.3%, edge -4.5pp, score 49.4) scores below the selected market",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 49.38,
+     "reason": "Best in family (Draw No Bet Away @ 1.34, raw 78.3%, edge -3.5pp, score 49.4) scores below the selected market",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 49.92,
+     "reason": "Best in family not in the rule-19 low-variance set (Goal Bounds 1-5+ @ 1.05, raw 92.8%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 49.05,
+     "reason": "Best in family is Under-direction (1st Half - Over/Under Under 3 @ 1.02, raw 92.9%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 32.66,
+     "reason": "Best in family is Under-direction (Double Chance & Total Draw/Away & Under 4.5 @ 1.35, raw 68.2%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 50.25,
+     "reason": "Best in family is Under-direction (Away O/U Under 4.5 @ 1.01, raw 97.2%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 42.08,
+     "reason": "Best in family (To Qualify Away @ 1.41, raw 65.9%, edge -1.7pp, score 42.1) scores below the selected market",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 45.84,
+     "reason": "Best in family is Under-direction (Over/Under Under 5.5 @ 1.03, raw 94.8%) \u2014 banned by rule 17",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:77107418",
+   "flag_for_oddsportal": true,
+   "flag_for_review": true,
+   "flag_reasons": [
+    "corners rationale does not cite venue-split corner rates: rationale mentions corners but cites no venue-split corner rate (rates: home corners for_avg 5.30, home total_corners_avg 9.00, home combined_expected_corners 10.40, home hit over_8.5 100.00, home hit over_9.5 0.00, home hit over_10.5 0.00, home hit over_11.5 0.00, away corners for_avg 4.70, away total_corners_avg 7.00, away combined_expected_corners 10.00, away hit over_8.5 0.00, away hit over_9.5 0.00, away hit over_10.5 0.00, away hit over_11.5 0.00)"
+   ],
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -25.1,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.57 (edge -14.7 pts); engine edge +10.4 pts; edge distance -25.1 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.57,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 1.1,
+     "evidence": "CF Rayo Majadahonda v Mallorca: corners Over 3.5: team for_avg 5.3 (n=1) + opp against_avg 5.3 -> expected 5.30, Poisson P=77.5%. claimed raw 76.4%, recomputed 77.5%, delta 1.1pts. implied 51.6% (odds 1.81). score edge 49.0 matches v4 (v4-calibrated[breakdown-confidence]), not v3 (100.0).",
+     "flags": [],
+     "recomputed_prob": 77.5,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "CF Rayo Majadahonda",
+   "implied_prob": 51.6,
+   "kickoff_wat": "2026-12-02 21:00:00+01:00",
+   "league": "Copa del Rey",
+   "level": "Senior",
+   "market": "Home Team Total Corners",
+   "market_family": "corners",
+   "market_id": "900300",
+   "odds": 1.81,
+   "original_under_market": null,
+   "outcome": "Over 3.5",
+   "p_draw": 0.247,
+   "p_win": 0.217,
+   "pivoted": false,
+   "previews_found": 6,
+   "rationale": "Model \u03bb 0.97-1.67 (halves + season ga blended with SportyBet margin-removed 1X2/OU); Home Team Total Corners Over 3.5 @ 1.81 carries raw 76.4% vs implied 51.6% (edge +24.8pp, confidence 61%). Previews (6 found): Mallorca favourite but spread wide (TipIQ 58%, probablyfootball 81%, Bawler 37%); Rayo 1 win in 5, scored 2 in 5; Mallorca DDWDD unbeaten in 5; H2H Mallorca won both prior meetings 2-0, 1-0; Rayo without Iranzo (suspended); low scoring expected. Sources: SportyBet NG odds + gismo halves (n=10) retrieved 2 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 2 Dec 2026 ~05:30 WAT.",
+   "raw_edge": 24.8,
+   "raw_prob": 76.4,
+   "score_breakdown": {
+    "confidence": 61.4,
+    "data": 50,
+    "edge": 49.0,
+    "lowvar": 100,
+    "news": 70,
+    "total": 62.6
+   },
+   "specifier": "total=3.5",
+   "thin_data": false,
+   "value_edge": 9.8,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "CA Nacional Potosi",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "90",
+    "market_name": "2nd Half - Total",
+    "selection_desc": "Over 0.5",
+    "specifier": "total=0.5"
+   },
+   "combined_score": 60.93,
+   "confidence": 77,
+   "edge_basis": "probability",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 38.76,
+     "reason": "Best in family (1X2 Home @ 1.73, raw 51.9%, edge -1.7pp, score 38.8) scores below the selected market",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 57.16,
+     "reason": "Best in family is Under-direction (Both Halves Over X.5 No @ 1.3, raw 78.6%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 50.22,
+     "reason": "Best in family (GG/NG Yes @ 1.41, raw 65.6%, edge +1.2pp, score 50.2) scores below the selected market",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 57.48,
+     "reason": "Best in family (Double Chance Home or Away @ 1.22, raw 77.8%, edge -5.1pp, score 57.5) scores below the selected market",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 54.13,
+     "reason": "Best in family (Draw No Bet Home @ 1.35, raw 74.1%, edge -7.7pp, score 54.1) scores below the selected market",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 59.77,
+     "reason": "Best in family not in the rule-19 low-variance set (Goal Bounds 1-5+ @ 1.01, raw 96.7%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 60.93,
+     "reason": "Selected: 2nd Half - Total Over 0.5 @ 1.12 (raw 89.3%, edge +7.3pp, score 60.9)",
+     "selected": true
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 50.61,
+     "reason": "Best in family (Double Chance & Total Home/Away & Over 1.5 @ 1.33, raw 66.9%, edge +3.0pp, score 50.6) scores below the selected market",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 59.98,
+     "reason": "Best in family (Home O/U Over 0.5 @ 1.09, raw 86.1%, edge +1.3pp, score 60.0) scores below the selected market",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 59.77,
+     "reason": "Best in family is Under-direction (Over/Under Under 5.5 @ 1.13, raw 87.0%) \u2014 banned by rule 17",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:75449130",
+   "flag_for_oddsportal": false,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": true,
+     "distance_pts": -5.5,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.72 (edge -19.3 pts); engine edge -13.8 pts; edge distance -5.5 pts; same market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.72,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 1.6,
+     "evidence": "The Strongest v CA Nacional Potosi: 2H Over 0.5: observed 2H total lambda 2.90 (n=10) -> rate 94.5%; season half-lambda 1.89 -> rate 85.0%; shrunk 90.9%. claimed raw 89.3%, recomputed 90.9%, delta 1.6pts. implied 82.0% (odds 1.12). score edge 0.0 matches v4 (v4-calibrated[confidence]), not v3 (36.5).",
+     "flags": [],
+     "recomputed_prob": 90.9,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story agrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "The Strongest",
+   "implied_prob": 82.0,
+   "kickoff_wat": "2026-12-02 23:30:00+01:00",
+   "league": "Division Profesional",
+   "level": "Senior",
+   "market": "2nd Half - Total",
+   "market_family": "halves",
+   "market_id": "90",
+   "odds": 1.12,
+   "original_under_market": null,
+   "outcome": "Over 0.5",
+   "p_draw": 0.222,
+   "p_win": 0.519,
+   "pivoted": false,
+   "previews_found": 6,
+   "rationale": "Model \u03bb 1.97-1.43 (halves + season ga blended with SportyBet margin-removed 1X2/OU, preview xG 2.23-1.14); 2nd Half - Total Over 0.5 @ 1.12 carries raw 89.3% vs implied 82.0% (edge +7.3pp, confidence 77%). Previews (6 found): The Strongest favourite (Pitchside 61%, xG 2.23-1.14; OddVora 55%, xG 1.96-1.31, BTTS 67%; DeepPitch 68%, xG 2.34-0.96); goals agreed everywhere: Over 2.5 58-69%, BTTS 57-78%; Potosi scored 18 in last 5, beat Oriente 5-0; SportPremi's away-win 53% is the outlier; match at altitude (Estadio Hernando Siles, La Paz); weather 11C, precip 3.2mm, wind 7.4km/h. Sources: SportyBet NG odds + gismo halves (n=10) retrieved 2 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 2 Dec 2026 ~05:30 WAT.",
+   "raw_edge": 7.3,
+   "raw_prob": 89.3,
+   "score_breakdown": {
+    "confidence": 77.3,
+    "data": 85,
+    "edge": 0.0,
+    "lowvar": 100,
+    "news": 100,
+    "total": 60.9
+   },
+   "specifier": "total=0.5",
+   "thin_data": false,
+   "value_edge": -4.7,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Gazelle FA de Garoua",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "18",
+    "market_name": "Over/Under",
+    "selection_desc": "Over 1.5",
+    "specifier": "total=1.5"
+   },
+   "combined_score": 57.93,
+   "confidence": 72.3,
+   "edge_basis": "implied",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (rule-19 low-variance set / raw_prob >=65%); best priced 1X2 Home (P 56.9%, score 38.77)",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (rule-19 low-variance set / raw_prob >=65%); best priced Handicap Home (-0.5) (P 56.9%, score 38.78)",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "No Asian Totals market offered on this fixture.",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 0.0,
+     "reason": "No Both Halves market offered on this fixture.",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 0.0,
+     "reason": "No eligible line; best priced GG/NG Yes (P 61.9%) Under-direction \u2014 banned by rule 17",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "No cards/shots/fouls/offsides market offered on this fixture.",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "No corner market offered on this fixture.",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 56.35,
+     "reason": "Best eligible: Double Chance Home or Away @1.23 (P 79.0%, score 56.35)",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 56.02,
+     "reason": "Best eligible: Draw No Bet Home @1.26 (P 77.9%, score 56.02)",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 57.93,
+     "reason": "Best eligible: Goal Bounds 2-5+ @1.24 (P 84.3%, score 57.93); best Under line Goal Bounds 2 priced, Under-direction \u2014 banned by rule 17",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 0.0,
+     "reason": "No halves market offered on this fixture.",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (rule-19 low-variance set / raw_prob >=65%); best priced Handicap Away (0:1) (P 43.1%, score 34.62)",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 0.0,
+     "reason": "No Result & Total Goals market offered on this fixture.",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 54.16,
+     "reason": "Best eligible: Away O/U Over 0.5 @1.49 (P 70.8%, score 54.16); best Under line Home O/U Under 1.5 priced, Under-direction \u2014 banned by rule 17",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "No To Qualify market offered on this fixture.",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 57.93,
+     "reason": "Selected: Over/Under Over 1.5 @1.23 (P 84.3%, conf 72.3%, raw edge +9.7, score 57.93)",
+     "selected": true
+    }
+   },
+   "eventId": "sr:match:75619130",
+   "flag_for_oddsportal": true,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": true,
+     "distance_pts": -8.0,
+     "evidence": "story pick Over/Under Over 1.5 @1.23 (edge -19.1 pts); engine edge -11.1 pts; edge distance -8.0 pts; same market",
+     "story_pick": {
+      "market": "Over/Under",
+      "odds": 1.23,
+      "outcome": "Over 1.5",
+      "specifier": "total=1.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 0.0,
+     "evidence": "Panthere Sportive v Gazelle FA de Garoua: totals Over 1.5: lambda_total 3.31, Poisson P=84.3%. claimed raw 84.3%, recomputed 84.3%, delta 0.0pts. implied 74.5% (odds 1.23). score edge 0.0 matches v4 (v4-calibrated[confidence]), not v3 (48.5).",
+     "flags": [],
+     "recomputed_prob": 84.3,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story agrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Panthere Sportive",
+   "implied_prob": 74.5,
+   "kickoff_wat": "2026-12-02 15:30:00+01:00",
+   "league": "Elite One",
+   "lean": false,
+   "level": "Senior",
+   "market": "Over/Under",
+   "market_family": "totals",
+   "market_id": "18",
+   "odds": 1.23,
+   "outcome": "Over 1.5",
+   "p_draw": 0.21,
+   "p_win": 0.569,
+   "pivoted": false,
+   "previews_found": 7,
+   "rationale": "v4 regen: Poisson lambda_total 3.31 (home 2.08 / away 1.23) -> P Over 1.5 84.3% vs fresh margin-removed implied 74.5% (SportyBet fresh odds, retrieved 2 Dec 2026 ~09:34 UTC). Raw edge +9.7 (passes gate); confidence 72.3% after band discount; combined score 57.93 (Edge 0.0 / Conf 72.3 / Data 75 / LowVar 100 / News 100). Previews (7 found, retrieved 2 Dec 2026 ~05:24-05:55 WAT): DeepPitch Panthere 42%/draw 32%/Gazelle 26%, expects 1.27-0.94, Over 2.5 33.8%, BTTS 41.4%; Panthere 3rd (13 pts, GD +10), Gazelle 10th (7 pts); Panthere home W3 D0 L0, Gazelle away W0 D0 L3.",
+   "raw_edge": 9.7,
+   "raw_prob": 84.3,
+   "score_breakdown": {
+    "confidence": 72.3,
+    "data": 75,
+    "edge": 0.0,
+    "lowvar": 100,
+    "news": 100,
+    "total": 57.93
+   },
+   "specifier": "total=1.5",
+   "thin_data": false,
+   "value_edge": -2.2,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Nottingham Forest",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "16",
+    "market_name": "Handicap",
+    "selection_desc": "Home (+1.5)",
+    "specifier": "hcp=1.5"
+   },
+   "combined_score": 57.19,
+   "confidence": 74.8,
+   "edge_basis": "ev",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 32.32,
+     "reason": "Outscored by the pick (best 1X2 Away raw 40.4%, score 32.32)",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 57.19,
+     "reason": "Selected: Handicap Home (+1.5) @ 1.31 (raw 86.8%, edge -5.6, score 57.19)",
+     "selected": true
+    },
+    "asian_totals": {
+     "combined_score": 42.7,
+     "reason": "Not in low-variance set (best Over/Under Over 1 raw 82.8%)",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 38.44,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Both Halves Over X.5 No raw 87.9%)",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 35.92,
+     "reason": "Outscored by the pick (best GG/NG Yes raw 52.4%, score 35.92)",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Offered but not priceable from the packet (sample quarantined / rates unavailable)",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 40.6,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Corners - Over/Under Under 10.5 raw 78.5%)",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 50.95,
+     "reason": "Outscored by the pick (best Double Chance Home or Away raw 73.5%, score 50.95)",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 47.65,
+     "reason": "Outscored by the pick (best Draw No Bet Away raw 40.4%, score 47.65)",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 55.27,
+     "reason": "Not in low-variance set (best Goal Bounds 0-4 raw 87.9%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 54.34,
+     "reason": "Under-direction \u2014 banned by rule 17 (best 1st Half - Over/Under Under 2 raw 81.7%)",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Not in low-variance set (best Handicap Home (0:1) raw 0.0%)",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 0.0,
+     "reason": "Under-direction \u2014 banned by rule 17 (best 1X2 & Over/Under Away & Under 4.5 raw 33.7%)",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 57.19,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Away O/U Under 2.5 raw 88.1%)",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "Not offered on the live book",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 50.83,
+     "reason": "Not in low-variance set (best Over/Under Over 0.5 raw 92.5%)",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:72221446",
+   "flag_for_oddsportal": false,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -12.1,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.62 (edge -14.1 pts); engine edge -2.0 pts; edge distance -12.1 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.62,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 0.0,
+     "evidence": "Hull City v Nottingham Forest: AH home (+1.5): lambda 1.40/1.19, Skellam p_cover 86.8% p_push 0.0% -> outright 86.8%. claimed raw 86.8%, recomputed 86.8%, delta 0.0pts. implied 72.8% (odds 1.31). score edge 0.0 matches v4 (v4-ah-outright[confidence]), not v3 (70.0).",
+     "flags": [],
+     "recomputed_prob": 86.8,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Hull City",
+   "implied_prob": 72.8,
+   "kickoff_wat": "2026-12-02 20:30:00+01:00",
+   "league": "Premier League",
+   "level": "Senior",
+   "market": "Handicap",
+   "market_family": "asian_handicap",
+   "market_id": "16",
+   "odds": 1.31,
+   "original_under_market": "Away Team Total Corners Under 5.5",
+   "outcome": "Home (+1.5)",
+   "p_draw": 0.265,
+   "p_win": 0.33,
+   "pivot_edge": 14.0,
+   "pivot_original_market": "Away Team Total Corners Under 5.5",
+   "pivoted": true,
+   "previews_found": 4,
+   "rationale": "Model \u03bb 1.40\u20131.19 from season attack/defence vs league mean (gismo stats_season_uniqueteamstats, retrieved 2026-12-02T03:58:05Z), blended with the margin-removed SportyBet book \u03bb and a 50/50 Poisson/book 1X2 (33.0/26.5/40.4). Pick Handicap Home (+1.5) @ 1.31: raw probability 86.8% (confidence 74.8% after the band-gap calibration), raw edge -5.6 pts, combined score 57.19 (tier 1). PIVOT (rule 18): the best market was Away Team Total Corners Under 5.5, banned by rule 17, so the pick pivots to the dominant team's AH line. Previews (4 found, 2 Dec 2026): Split: Hull win (sportsmole, sportytrader) vs Forest favourites 48.8% (legalbet); Hull unbeaten at home, Forest beat City + Chelsea. Football-data.co.uk England Premier League (through 2026-11-29, retrieved 2026-12-02T03:5xZ): league avg 2.80 goals/game, Over 2.5 49%. BeyondElo (retrieved 2026-12-02T03:57:47Z): 1797 vs 1861. Weather (Open-Meteo, retrieved 2026-12-02T03:54:59Z): 0.0mm rain, 8.3km/h wind at kickoff. MSport comparison 1X2 3.99/3.62/1.99 (retrieved 2026-12-02T03:23:35Z).",
+   "raw_edge": 14.0,
+   "raw_prob": 86.8,
+   "score_breakdown": {
+    "confidence": 74.8,
+    "data": 85,
+    "edge": 0.0,
+    "lowvar": 100,
+    "news": 70,
+    "total": 57.19
+   },
+   "specifier": "hcp=1.5",
+   "thin_data": false,
+   "value_edge": 2.0,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Hibernian FC",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "900300",
+    "market_name": "Home Team Total Corners",
+    "selection_desc": "Over 3.5",
+    "specifier": "total=3.5"
+   },
+   "combined_score": 57.16,
+   "confidence": 70,
+   "edge_basis": "probability",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 33.62,
+     "reason": "Best in family (1X2 Away @ 2.23, raw 42.2%, edge -0.9pp, score 33.6) scores below the selected market",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 51.83,
+     "reason": "Best in family is Under-direction (Both Halves Over X.5 No @ 1.22, raw 79.7%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 43.89,
+     "reason": "Best in family (GG/NG Yes @ 1.53, raw 62.0%, edge +0.9pp, score 43.9) scores below the selected market",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Priced from last-5 match_statistics (n=5): total yellows ~4.6/game, fouls ~22.8, shots ~15.8, offsides ~2.2; not in the rule-19 low-variance set \u2014 evaluated-not-selected",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 57.11,
+     "reason": "Selected: Home Team Total Corners Over 3.5 @ 1.34 (raw 83.2%, edge +13.4pp, score 57.1)",
+     "selected": true
+    },
+    "double_chance": {
+     "combined_score": 54.4,
+     "reason": "Best in family (Double Chance Home or Away @ 1.29, raw 75.0%, edge -3.2pp, score 54.4) scores below the selected market",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 47.56,
+     "reason": "Best in family (Draw No Bet Away @ 1.63, raw 67.2%, edge -6.2pp, score 47.6) scores below the selected market",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 56.36,
+     "reason": "Best in family not in the rule-19 low-variance set (Goal Bounds 1-5+ @ 1.03, raw 95.5%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 56.75,
+     "reason": "Best in family is Under-direction (1st Half - Over/Under Under 3 @ 1.04, raw 90.1%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Offered but no priceable line in the kept inventory",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 43.38,
+     "reason": "Best in family (Double Chance & Total Home/Away & Over 1.5 @ 1.53, raw 62.3%, edge +4.2pp, score 43.4) scores below the selected market",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 56.0,
+     "reason": "Best in family is Under-direction (Away O/U Under 4.5 @ 1.01, raw 97.5%) \u2014 banned by rule 17",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "Not offered by the book",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 56.36,
+     "reason": "Best in family not in the rule-19 low-variance set (Over/Under Over 0.5 @ 1.03, raw 95.5%)",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:72201748",
+   "flag_for_oddsportal": true,
+   "flag_for_review": true,
+   "flag_reasons": [
+    "corners rationale does not cite venue-split corner rates: rationale mentions corners but cites no venue-split corner rate (rates: home corners for_avg 7.60, home total_corners_avg 11.60, home combined_expected_corners 11.60, home hit over_8.5 80.00, home hit over_9.5 80.00, home hit over_10.5 80.00, home hit over_11.5 60.00, away corners for_avg 4.40, away total_corners_avg 9.20, away combined_expected_corners 9.20, away hit over_8.5 40.00, away hit over_9.5 20.00, away hit over_10.5 20.00, away hit over_11.5 20.00)"
+   ],
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -11.8,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.73 (edge -18.0 pts); engine edge -6.2 pts; edge distance -11.8 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.73,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 3.4,
+     "evidence": "Kilmarnock FC v Hibernian FC: corners Over 3.5: team for_avg 7.6 (n=5) + opp against_avg 4.8 -> expected 6.20, Poisson P=86.6%. claimed raw 83.2%, recomputed 86.6%, delta 3.4pts. implied 69.8% (odds 1.34). score edge 2.0 matches v4 (v4-calibrated[confidence], v4-calibrated[breakdown-confidence]), not v3 (67.0); pivoted pick did not land on an AH line (rule 18 pivot is to the dominant team's AH line). flags: PIVOT_NOT_AH.",
+     "flags": [
+      "PIVOT_NOT_AH"
+     ],
+     "recomputed_prob": 86.6,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Kilmarnock FC",
+   "implied_prob": 69.8,
+   "kickoff_wat": "2026-12-02 20:45:00+01:00",
+   "league": "Premiership",
+   "level": "Senior",
+   "market": "Home Team Total Corners",
+   "market_family": "corners",
+   "market_id": "900300",
+   "odds": 1.34,
+   "original_under_market": "Away Team Total Corners Under 6.5",
+   "outcome": "Over 3.5",
+   "p_draw": 0.25,
+   "p_win": 0.328,
+   "pivot_edge": 13.4,
+   "pivot_original_market": "Away Team Total Corners Under 6.5",
+   "pivoted": true,
+   "previews_found": 6,
+   "rationale": "Model \u03bb 1.48-1.63 (halves + season ga blended with SportyBet margin-removed 1X2/OU, preview xG 1.4-1.6); Home Team Total Corners Over 3.5 @ 1.34 carries raw 83.2% vs implied 69.8% (edge +13.4pp, confidence 70%). Previews (6 found): Hibs lean but draw in play: TuringStats 7/10 models draw, Hibs 44%; Forepitch 31/27/42, xG 1.4-1.6, Over 2.5 59%, BTTS 63%; Foresportia Hibs 46.9%, DC X2 75.7%. Pivot (rule 18): the best market was Under-direction (Away Team Total Corners Under 6.5), banned by rule 17, so pivoted from Away Team Total Corners Under 6.5 to Home Team Total Corners Over 3.5. Sources: SportyBet NG odds + gismo halves (n=10) retrieved 2 Dec 2026 ~03:58Z; MSport comparison retrieved ~03:24Z; previews searched 2 Dec 2026 ~05:30 WAT.",
+   "raw_edge": 13.4,
+   "raw_prob": 83.2,
+   "score_breakdown": {
+    "confidence": 70.2,
+    "data": 90,
+    "edge": 2.0,
+    "lowvar": 100,
+    "news": 70,
+    "total": 57.16
+   },
+   "specifier": "total=3.5",
+   "thin_data": false,
+   "value_edge": 0.4,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Al Mesaimeer",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "69",
+    "market_name": "1st Half - Home O/U",
+    "selection_desc": "Over 0.5",
+    "specifier": "total=0.5"
+   },
+   "combined_score": 56.53,
+   "confidence": 59.7,
+   "edge_basis": "implied",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (rule-19 low-variance set / raw_prob >=65%); best priced 1X2 Home (P 57.0%, score 35.05)",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (rule-19 low-variance set / raw_prob >=65%); best priced Handicap Home (-0.5) (P 57.1%, score 35.08)",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "No Asian Totals market offered on this fixture.",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 0.0,
+     "reason": "No Both Halves market offered on this fixture.",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 0.0,
+     "reason": "No eligible line; best priced GG/NG Yes (P 58.3%) Under-direction \u2014 banned by rule 17",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "No cards/shots/fouls/offsides market offered on this fixture.",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "No corner market offered on this fixture.",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 52.48,
+     "reason": "Best eligible: Double Chance Home or Draw @1.17 (P 78.6%, score 52.48)",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 52.48,
+     "reason": "Best eligible: Draw No Bet Home @1.25 (P 78.6%, score 52.48)",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 0.0,
+     "reason": "No Goal Bounds market offered on this fixture.",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 56.53,
+     "reason": "Selected: 1st Half - Home O/U Over 0.5 @1.68 (P 70.7%, conf 59.7%, raw edge +16.6, score 56.53)",
+     "selected": true
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (rule-19 low-variance set / raw_prob >=65%); best priced Handicap Away (0:1) (P 42.9%, score 30.82)",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 0.0,
+     "reason": "No Result & Total Goals market offered on this fixture.",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 45.61,
+     "reason": "Best eligible: Away O/U Over 0.5 @1.4 (P 67.7%, score 45.61); best Under line Home O/U Under 1.5 priced, Under-direction \u2014 banned by rule 17",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "No To Qualify market offered on this fixture.",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 53.4,
+     "reason": "Best eligible: Over/Under Over 1.5 @1.16 (P 81.7%, score 53.40); best Under line Over/Under Under 4.5 priced, Under-direction \u2014 banned by rule 17",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:74289560",
+   "flag_for_oddsportal": true,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -22.1,
+     "evidence": "story pick Both Halves Under X.5 No @1.15 (edge -21.8 pts); engine edge +0.3 pts; edge distance -22.1 pts; different market",
+     "story_pick": {
+      "market": "Both Halves Under X.5",
+      "odds": 1.15,
+      "outcome": "No",
+      "specifier": ""
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 2.8,
+     "evidence": "AL Markhiya v Al Mesaimeer: 1H Over 0.5: observed home 1H lambda 1.43 (n=7) -> rate 76.1%; season half-lambda 0.88 -> rate 58.4%; shrunk 67.9%. claimed raw 70.7%, recomputed 67.9%, delta 2.8pts. implied 54.1% (odds 1.68). score edge 27.9 matches v4 (v4-calibrated[confidence]), not v3 (83.0).",
+     "flags": [],
+     "recomputed_prob": 67.9,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "AL Markhiya",
+   "implied_prob": 54.1,
+   "kickoff_wat": "2026-12-02 17:30:00+01:00",
+   "league": "2. Division",
+   "lean": false,
+   "level": "Senior",
+   "market": "1st Half - Home O/U",
+   "market_family": "halves",
+   "market_id": "69",
+   "odds": 1.68,
+   "outcome": "Over 0.5",
+   "p_draw": 0.216,
+   "p_win": 0.57,
+   "pivoted": false,
+   "previews_found": 8,
+   "rationale": "v4 regen: Poisson lambda_total 3.11 (home 1.98 / away 1.13) -> P Over 0.5 70.7% vs fresh margin-removed implied 54.1% (SportyBet fresh odds, retrieved 2 Dec 2026 ~09:34 UTC). Raw edge +16.6 (passes gate); confidence 59.7% after band discount; combined score 56.53 (Edge 27.9 / Conf 59.7 / Data 50 / LowVar 85 / News 100). Previews (8 found, retrieved 2 Dec 2026 ~05:24-05:55 WAT): BetsLoaded Over 1.5 @1.14; TFP 1X 80 pts, BTTS Yes 72 pts, Over 1.5 83 pts; Golsinyali home 57.4%; Markhiya 2nd (16 pts, 17-6) vs Mesaimeer 9th (7 pts, 10-8); H2H Markhiya 13-7-6.",
+   "raw_edge": 16.6,
+   "raw_prob": 70.7,
+   "score_breakdown": {
+    "confidence": 59.7,
+    "data": 50,
+    "edge": 27.9,
+    "lowvar": 85,
+    "news": 100,
+    "total": 56.53
+   },
+   "specifier": "total=0.5",
+   "thin_data": false,
+   "value_edge": 5.6,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Panathinaikos",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "90",
+    "market_name": "2nd Half - Total",
+    "selection_desc": "Over 0.5",
+    "specifier": "total=0.5"
+   },
+   "combined_score": 54.04,
+   "confidence": 66.8,
+   "edge_basis": "implied",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 0.0,
+     "reason": "Model H 40.4% / D 30.0% / A 29.5% vs margin-removed implied H 39.0% / D 33.4% / A 27.5%. 1X2 Home @2.4 P 40.4% imp 39.0%; 1X2 Draw @2.8 P 30.0% imp 33.4%; 1X2 Away @3.4 P 29.5% imp 27.5% Not selected: no 1X2 line outscores the pick.",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Priced from the goals margin distribution (whole lines: value = P(win) + 1/2 P(push)). No Asian Handicap market offered. Not selected: no AH line outscores the pick.",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "No distinct Asian Totals market offered (Over/Under covers the lines). Not selected.",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 36.37,
+     "reason": "Half-level data only (1H lam 0.80, 2H lam 1.55). Both Halves Under 1.5 - No @1.67 P 56.4% imp 55.1% Not selected; Both Halves Under 1.5 Yes is Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 33.7,
+     "reason": "Model BTTS Yes 47.5%. BTTS Yes @1.83 P 47.5% imp 50.1% Not selected; BTTS No is Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "No last-5 cards/shots/fouls/offsides data (fixture offers no such market); rates Not publicly available - evaluated, not selected.",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "No corner data/market: fixture offers no corner market or no last-5 corner data.",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 43.3,
+     "reason": "EV method (rule 25). DC 1X @1.3 P 70.5% imp 71.6%; DC 12 @1.4 P 70.0% imp 66.4%; DC X2 @1.5 P 59.6% imp 62.0% Not selected: no DC line outscores the pick.",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 0.0,
+     "reason": "EV method (rule 25): fair DNB odds = (1-P(draw))/P(win). DNB Home @1.6 P 40.4% imp 57.9%; DNB Away @2.2 P 29.5% imp 42.1% Not selected.",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 47.59,
+     "reason": "De-vigged over the exact-total partition (ranges overlap). Goal Bounds 1-3 @1.42 P 69.3% imp 62.7%; Goal Bounds 2-4 @1.57 P 59.1% imp 57.6% Not selected; low Goal Bounds ranges are Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 54.04,
+     "reason": "Half lambdas 1H 0.80 / 2H 1.55 (halves n=3). 2H Over 0.5 @1.31 P 78.8% imp 71.0%; Win Either Half Home @1.66 P 60.0% imp 54.3%; 1H Over 0.5 @1.46 P 55.2% imp 63.6%; 2H Over 1.5 @2.4 P 46.0% imp 38.6%; Win Either Half Away @2.0 P 36.0% imp 44.9%; 1H Over 1.5 @3.0 P 19.2% imp 30.7% SELECTED.",
+     "selected": true
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Priced: Handicap 1:0 outcomes {'Home (1:0)': 1.3, 'Draw (1:0)': 4.9, 'Away (1:0)': 7.7}. Not in the rule-19 low-variance set; evaluated, not selected.",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 20.02,
+     "reason": "Joint probability with correlation adjustment stated. Home & Over 1.5 @3.1 P 28.9% imp 27.4%; Away & Over 1.5 @4.5 P 21.1% imp 18.8%; Home & Over 2.5 @4.1 P 17.8% imp 20.6%; Away & Over 2.5 @6.0 P 13.0% imp 14.1% Not selected; Under-side combos are Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 49.84,
+     "reason": "Team lambdas H 1.29 / A 1.07. Home Team Total Over 0.5 @1.3 P 72.3% imp 71.1%; Away Team Total Over 0.5 @1.43 P 65.7% imp 64.5%; Home Team Total Over 1.5 @2.45 P 36.8% imp 38.0%; Away Team Total Over 1.5 @3.1 P 29.0% imp 30.0% Not selected.",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "No To Qualify market offered (not a cup tie on the live book). Not selected.",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 47.26,
+     "reason": "Poisson lambda_total 2.36 (book-implied 2.36 where available, league mean 2.60). Over 1.5 @1.39 P 68.2% imp 68.0%; Over 2 (whole line) @1.66 P 55.0% imp 57.0%; Over 2.5 @2.25 P 41.9% imp 41.9%; Over 3 (whole line) @3.25 P 31.5% imp 29.0%; Over 3.5 @3.9 P 21.2% imp 24.1% Under-direction lines priced and banned by rule 17 (never selected).",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:74069162",
+   "flag_for_oddsportal": false,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": true,
+     "distance_pts": -6.9,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.79 (edge -19.4 pts); engine edge -12.5 pts; edge distance -6.9 pts; same market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.79,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 3.8,
+     "evidence": "Olympiacos v Panathinaikos: 2H Over 0.5: observed 2H total lambda (stated) 1.55 (n=3) -> rate 78.8%; season half-lambda 1.31 -> rate 73.1%; shrunk 75.0%. claimed raw 78.8%, recomputed 75.0%, delta 3.8pts. implied 71.0% (odds 1.31). score edge 0.0 matches v4 (v4-calibrated[confidence]), not v3 (39.5). flags: HALF_LAMBDA_PACKET_GAP.",
+     "flags": [
+      "HALF_LAMBDA_PACKET_GAP"
+     ],
+     "recomputed_prob": 75.0,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story agrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Olympiacos",
+   "implied_prob": 71.0,
+   "kickoff_wat": "2026-12-02 18:00:00+01:00",
+   "league": "Greece Cup",
+   "level": "Senior",
+   "market": "2nd Half - Total",
+   "market_family": "halves",
+   "market_id": "90",
+   "odds": 1.31,
+   "original_under_market": null,
+   "outcome": "Over 0.5",
+   "p_draw": 0.3,
+   "p_win": 0.404,
+   "pivoted": false,
+   "previews_found": 9,
+   "rationale": "Model lambda H 1.29 / A 1.07 (total 2.36; book-implied total 2.36 where available; league mean 2.60) from SportyBet Nigeria 1X2 de-vigged H 39.0%/D 33.4%/A 27.5% and gismo season data (retrieved 2 Dec 2026 03:58 UTC). Form: Olympiacos WWWWW (ppg 3.0, pos 1) vs Panathinaikos WWWWW (ppg 3.0, pos 2); season Over 2.5 H 66.7% / A 33.3%. Previews (9 found, 2 Dec 2026): 9 previews; winner MIXED (Rarabet/Clevertips lean Panathinaikos 44-46%, GolaFootball/FF lean Olympiacos 41%) but goals agree (Over 2.5 70%, BTTS 70%, Rarabet/Clevertips). 2H Over 0.5 P=78.8% vs margin-removed implied 71.0% (SportyBet Nigeria odds, retrieved 2 Dec 2026 03:30 UTC); confidence 66.8 = 78.8 - 12 band. football-data: not covered. Weather at kickoff (Open-Meteo, retrieved 2 Dec 2026 03:58 UTC): {'venue': 'Karaiskakis Stadium, Piraeus, Greece', 'latitude': 37.94203, 'longitude': 23.64619, 'elevation_m': 32.0, 'kickoff_hour_utc': '2026-12-02T17:00', 'temperature_c': 5.8, 'precipitation_mm': 0.0, 'wind_speed_kmh': 4.6, 'humidity_pct': 61} - heavy rain/strong wind would only ever drop confidence, never select an Under market.",
+   "raw_edge": 7.9,
+   "raw_prob": 78.8,
+   "score_breakdown": {
+    "confidence": 66.8,
+    "data": 60,
+    "edge": 0.0,
+    "lowvar": 100,
+    "news": 100,
+    "total": 54.04
+   },
+   "specifier": "total=0.5",
+   "thin_data": false,
+   "value_edge": -4.2,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "AVS Futebol SAD",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "16",
+    "market_name": "Handicap",
+    "selection_desc": "Away (+1.5)",
+    "specifier": "hcp=-1.5"
+   },
+   "combined_score": 49.51,
+   "confidence": 71.2,
+   "edge_basis": "ev",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 32.35,
+     "reason": "Outscored by the pick (best 1X2 Home raw 48.0%, score 32.35)",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 49.51,
+     "reason": "Selected: Handicap Away (+1.5) @ 1.42 (raw 80.2%, edge -7.7, score 49.51)",
+     "selected": true
+    },
+    "asian_totals": {
+     "combined_score": 37.78,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Over/Under Under 4 raw 77.3%)",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 37.57,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Both Halves Over X.5 No raw 86.3%)",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 31.84,
+     "reason": "Outscored by the pick (best GG/NG Yes raw 56.3%, score 31.84)",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "Not offered on the live book",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "Not offered on the live book",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 48.52,
+     "reason": "Outscored by the pick (best Double Chance Home or Away raw 75.4%, score 48.52)",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 48.43,
+     "reason": "Outscored by the pick (best Draw No Bet Home raw 48.0%, score 48.43)",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 49.57,
+     "reason": "Not in low-variance set (best Goal Bounds 0-4 raw 85.0%)",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 48.73,
+     "reason": "Under-direction \u2014 banned by rule 17 (best 1st Half - Over/Under Under 2 raw 77.9%)",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Not in low-variance set (best Handicap Home (0:1) raw 0.0%)",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 0.0,
+     "reason": "Under-direction \u2014 banned by rule 17 (best 1X2 & Over/Under Home & Under 4.5 raw 38.8%)",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 52.03,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Away O/U Under 2.5 raw 85.5%)",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "Not offered on the live book",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 48.88,
+     "reason": "Under-direction \u2014 banned by rule 17 (best Over/Under Under 4.5 raw 85.0%)",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:76626808",
+   "flag_for_oddsportal": false,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -20.9,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.96 (edge -19.8 pts); engine edge +1.1 pts; edge distance -20.9 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.96,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 0.0,
+     "evidence": "SL Benfica B v AVS Futebol SAD: AH away (+1.5): lambda 1.47/1.31, Skellam p_cover 80.2% p_push 0.0% -> outright 80.2%. claimed raw 80.2%, recomputed 80.2%, delta 0.0pts. implied 65.9% (odds 1.42). score edge 5.5 matches v4 (v4-ah-outright[confidence]), not v3 (71.5).",
+     "flags": [],
+     "recomputed_prob": 80.2,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "SL Benfica B",
+   "implied_prob": 65.9,
+   "kickoff_wat": "2026-12-02 19:00:00+01:00",
+   "league": "Liga Portugal 2",
+   "level": "Senior",
+   "market": "Handicap",
+   "market_family": "asian_handicap",
+   "market_id": "16",
+   "odds": 1.42,
+   "original_under_market": "Home O/U Under 2.5",
+   "outcome": "Away (+1.5)",
+   "p_draw": 0.246,
+   "p_win": 0.48,
+   "pivot_edge": 14.3,
+   "pivot_original_market": "Home O/U Under 2.5",
+   "pivoted": true,
+   "previews_found": 5,
+   "rationale": "Model \u03bb 1.47\u20131.31 from season attack/defence vs league mean (gismo stats_season_uniqueteamstats, retrieved 2026-12-02T03:58:05Z), blended with the margin-removed SportyBet book \u03bb and a 50/50 Poisson/book 1X2 (48.0/24.6/27.4). Pick Handicap Away (+1.5) @ 1.42: raw probability 80.2% (confidence 71.2% after the band-gap calibration), raw edge -7.7 pts, combined score 49.51 (tier 1). PIVOT (rule 18): the best market was Home O/U Under 2.5, banned by rule 17, so the pick pivots to the dominant team's AH line. Previews (5 found, 2 Dec 2026): Benfica B slight favourite (foresportia 39.6%, probablyfootball 42%, FF 54%); wincomparator dissents (AVS 43.7%); H2H AVS 2-0. football-data.co.uk: not covered for this fixture (retrieved 2026-12-02). Weather (Open-Meteo, retrieved 2026-12-02T03:54:59Z): 0.0mm rain, 6.9km/h wind at kickoff. MSport comparison 1X2 1.70/3.95/4.40 (retrieved 2026-12-02T03:25:00Z).",
+   "raw_edge": 14.3,
+   "raw_prob": 80.2,
+   "score_breakdown": {
+    "confidence": 71.2,
+    "data": 50,
+    "edge": 5.5,
+    "lowvar": 100,
+    "news": 40,
+    "total": 49.51
+   },
+   "specifier": "hcp=-1.5",
+   "thin_data": false,
+   "value_edge": 5.3,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Tractor Tabriz",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "450001",
+    "market_name": "Goal Bounds",
+    "selection_desc": "1-3",
+    "specifier": ""
+   },
+   "combined_score": 48.76,
+   "confidence": 61.7,
+   "edge_basis": "implied",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (1X2 Draw @ 3.1; raw 37.3% below the 65% low-variance bar); evaluated, not selected.",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (Handicap Home (+0.5) @ 1.47; outside the rule-19 low-variance set); evaluated, not selected.",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "No asian_totals line offered on this fixture.",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 0.0,
+     "reason": "Best line is Under-direction (Both Halves Under X.5 Yes @ 1.84, raw 69.5%) \u2014 Under-direction \u2014 banned by rule 17; no eligible line.",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 0.0,
+     "reason": "Best line is Under-direction (GG/NG No @ 1.61, raw 73.2%) \u2014 Under-direction \u2014 banned by rule 17; no eligible line.",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "No cards/shots/fouls/offsides market offered on this fixture.",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "No corner market offered on this fixture.",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 46.09,
+     "reason": "Best eligible: Double Chance Draw or Away @ 1.38 \u2014 raw 69.3% vs implied 66.4%, combined 46.09. Not selected.",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 45.49,
+     "reason": "Best eligible: Draw No Bet Away @ 1.75 \u2014 raw 69.3% vs implied 51.9%, combined 45.49. Not selected.",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 48.76,
+     "reason": "Selected: Goal Bounds 1-3 @ 1.33 \u2014 raw 70.7% vs margin-removed implied 66.0%, combined 48.76.",
+     "selected": true
+    },
+    "halves": {
+     "combined_score": 0.0,
+     "reason": "Best line is Under-direction (2nd Half - Total Under 1.5 @ 1.41, raw 83.4%) \u2014 Under-direction \u2014 banned by rule 17; no eligible line.",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Not in the rule-19 low-variance set; evaluated, not selected.",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 0.0,
+     "reason": "No Result & Totals market offered on this fixture.",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 0.0,
+     "reason": "No eligible line (Away O/U Over 0.5 @ 1.39; raw 52.3% below the 65% low-variance bar); evaluated, not selected.",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "No To Qualify market offered on this fixture.",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 0.0,
+     "reason": "Best line is Under-direction (Over/Under Under 2.5 @ 1.47, raw 81.9%) \u2014 Under-direction \u2014 banned by rule 17; no eligible line.",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:76570824",
+   "flag_for_oddsportal": false,
+   "gate_passes": true,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -2.8,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.94 (edge -20.7 pts); engine edge -17.9 pts; edge distance -2.8 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.94,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 0.0,
+     "evidence": "Foolad Khuzestan FC v Tractor Tabriz: goal bounds 1-3: lambda_total 1.46, Poisson P(1-3)=70.7%. claimed raw 70.7%, recomputed 70.7%, delta 0.0pts. implied 66.0% (odds 1.33). score edge 0.0 matches v4 (v4-calibrated[confidence]), not v3 (23.5); pivoted pick did not land on an AH line (rule 18 pivot is to the dominant team's AH line). flags: PIVOT_NOT_AH.",
+     "flags": [
+      "PIVOT_NOT_AH"
+     ],
+     "recomputed_prob": 70.7,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Foolad Khuzestan FC",
+   "implied_prob": 66.0,
+   "kickoff_wat": "2026-12-02 14:00:00+01:00",
+   "league": "Pro League",
+   "level": "Senior",
+   "market": "Goal Bounds",
+   "market_family": "goal_bounds",
+   "market_id": "450001",
+   "odds": 1.33,
+   "original_under_market": "Over/Under Under 2.5 @ 1.47",
+   "outcome": "1-3",
+   "p_draw": 0.37,
+   "p_win": 0.31,
+   "pivot_edge": 4.7,
+   "pivot_original_market": "Over/Under Under 2.5 @ 1.47",
+   "pivoted": true,
+   "previews_found": 8,
+   "rationale": "Poisson \u03bb 0.72/0.74 (gismo goal-timing halves, retrieved 2 Dec 2026 ~09:38 UTC; football-data not covered for this fixture). Goal Bounds 1-3 @ 1.33: raw 70.7% vs margin-removed implied 66.0% (SportyBet NG odds, retrieved 2 Dec 2026 ~09:34 UTC). Previews (8 found, retrieved 2 Dec 2026 ~05:25\u201306:00 WAT): OddVora xG 0.89/0.83, balanced 34/31/35, Under 2.5 69%, total 1.7; MatchPal Tractor 46%, Under 2.5 70%, 0-1; Golsinyali balanced 33/32/35, Foolad Under 2.5 7/10, Tractor Under 2.5 15/20, away Under 2.5 7/8; PredictStats H2H 9: Foolad 3W/Tractor 4W/2D, Over 2.5 45%/25%; bettingtips draw + Under 2.5 - previews agree balanced + low total (WinComparator Tractor 56% is an outlier vs balanced models) Pivot (rule 18): Over/Under Under 2.5 priced best (raw 81.9%, edge +19.4) but Under-direction is banned by rule 17; pivoted to this Over-direction market. Pivot (rule 18): Over/Under Under 2.5 @ 1.47 was the best-priced market (raw 81.9%, edge +19.4) but Under-direction is banned by rule 17; pivoted to this market.",
+   "raw_edge": 4.7,
+   "raw_prob": 70.7,
+   "score_breakdown": {
+    "confidence": 61.7,
+    "data": 50,
+    "edge": 0.0,
+    "lowvar": 85,
+    "news": 100,
+    "total": 48.76
+   },
+   "specifier": "",
+   "thin_data": false,
+   "value_edge": -4.3,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "Volos NPS",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "90",
+    "market_name": "2nd Half - Total",
+    "selection_desc": "Over 0.5",
+    "specifier": "total=0.5"
+   },
+   "combined_score": 46.6,
+   "confidence": 69.5,
+   "edge_basis": "implied",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 0.0,
+     "reason": "Model H 52.7% / D 25.3% / A 22.0% vs margin-removed implied H 52.4% / D 25.9% / A 21.7%. 1X2 Home @1.78 P 52.7% imp 52.4%; 1X2 Draw @3.6 P 25.3% imp 25.9%; 1X2 Away @4.3 P 22.0% imp 21.7% Not selected: no 1X2 line outscores the pick.",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Priced from the goals margin distribution (whole lines: value = P(win) + 1/2 P(push)). No Asian Handicap market offered. Not selected: no AH line outscores the pick.",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "No distinct Asian Totals market offered (Over/Under covers the lines). Not selected.",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 33.25,
+     "reason": "Half-level data only (1H lam 0.87, 2H lam 1.69). Both Halves Under 1.5 - No @1.56 P 61.0% imp 59.1% Not selected; Both Halves Under 1.5 Yes is Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 25.9,
+     "reason": "Model BTTS Yes 49.0%. BTTS Yes @1.87 P 49.0% imp 49.0% Not selected; BTTS No is Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "No last-5 cards/shots/fouls/offsides data (fixture offers no such market); rates Not publicly available - evaluated, not selected.",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "No corner data/market: fixture offers no corner market or no last-5 corner data.",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 45.55,
+     "reason": "EV method (rule 25). DC 1X @1.21 P 78.0% imp 77.0%; DC 12 @1.27 P 74.7% imp 73.4%; DC X2 @1.88 P 47.3% imp 49.6% Not selected: no DC line outscores the pick.",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 0.0,
+     "reason": "EV method (rule 25): fair DNB odds = (1-P(draw))/P(win). DNB Home @1.32 P 52.7% imp 70.1%; DNB Away @3.1 P 22.0% imp 29.9% Not selected.",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 38.59,
+     "reason": "De-vigged over the exact-total partition (ranges overlap). Goal Bounds 1-3 @1.43 P 66.8% imp 62.4%; Goal Bounds 2-4 @1.55 P 60.8% imp 58.2% Not selected; low Goal Bounds ranges are Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "halves": {
+     "combined_score": 46.6,
+     "reason": "Half lambdas 1H 0.87 / 2H 1.69 (halves n=3). 2H Over 0.5 @1.25 P 81.5% imp 73.7%; 1H Over 0.5 @1.4 P 58.2% imp 66.3%; Win Either Half Away @2.4 P 55.0% imp 37.5%; 2H Over 1.5 @2.2 P 50.2% imp 42.1%; Win Either Half Home @1.41 P 44.7% imp 63.9%; 1H Over 1.5 @2.8 P 21.7% imp 33.0% SELECTED.",
+     "selected": true
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Priced: Handicap 1:0 outcomes {'Home (1:0)': 1.2, 'Draw (1:0)': 5.7, 'Away (1:0)': 11.0}. Not in the rule-19 low-variance set; evaluated, not selected.",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 22.0,
+     "reason": "Joint probability with correlation adjustment stated. Home & Over 1.5 @2.15 P 40.0% imp 39.3%; Home & Over 2.5 @2.85 P 26.0% imp 29.9%; Away & Over 1.5 @5.9 P 16.7% imp 14.3%; Away & Over 2.5 @7.7 P 10.9% imp 11.1% Not selected; Under-side combos are Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 46.15,
+     "reason": "Team lambdas H 1.61 / A 0.95. Home Team Total Over 0.5 @1.19 P 80.0% imp 77.5%; Away Team Total Over 0.5 @1.55 P 61.3% imp 59.7%; Home Team Total Over 1.5 @1.92 P 47.8% imp 48.2%; Away Team Total Over 1.5 @3.6 P 24.5% imp 25.8% Not selected.",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "No To Qualify market offered (not a cup tie on the live book). Not selected.",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 41.62,
+     "reason": "Poisson lambda_total 2.56 (book-implied 2.56 where available, league mean 2.60). Over 1.5 @1.33 P 72.4% imp 71.0%; Over 2 (whole line) @1.52 P 59.8% imp 62.2%; Over 2.5 @2.0 P 47.1% imp 47.1%; Over 3 (whole line) @2.8 P 36.3% imp 33.6%; Over 3.5 @3.5 P 25.5% imp 26.9% Under-direction lines priced and banned by rule 17 (never selected).",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:74069164",
+   "flag_for_oddsportal": false,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": true,
+     "distance_pts": -2.9,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.57 (edge -16.0 pts); engine edge -13.1 pts; edge distance -2.9 pts; same market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.57,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 3.7,
+     "evidence": "OFI Crete v Volos NPS: 2H Over 0.5: observed 2H total lambda (stated) 1.69 (n=3) -> rate 81.5%; season half-lambda 1.43 -> rate 76.0%; shrunk 77.8%. claimed raw 81.5%, recomputed 77.8%, delta 3.7pts. implied 73.7% (odds 1.25). thin-data -5 discount not applied (confidence matches the no-thin variant); score edge 0.0 matches v4 (v4-calibrated[confidence]), not v3 (39.0). flags: HALF_LAMBDA_PACKET_GAP, THIN_DISCOUNT_INCONSISTENT.",
+     "flags": [
+      "HALF_LAMBDA_PACKET_GAP",
+      "THIN_DISCOUNT_INCONSISTENT"
+     ],
+     "recomputed_prob": 77.8,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story agrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "OFI Crete",
+   "implied_prob": 73.7,
+   "kickoff_wat": "2026-12-02 18:00:00+01:00",
+   "league": "Greece Cup",
+   "level": "Senior",
+   "market": "2nd Half - Total",
+   "market_family": "halves",
+   "market_id": "90",
+   "odds": 1.25,
+   "original_under_market": null,
+   "outcome": "Over 0.5",
+   "p_draw": 0.253,
+   "p_win": 0.527,
+   "pivoted": false,
+   "previews_found": 3,
+   "rationale": "Model lambda H 1.61 / A 0.95 (total 2.56; book-implied total 2.56 where available; league mean 2.60) from SportyBet Nigeria 1X2 de-vigged H 52.4%/D 25.9%/A 21.7% and gismo season data (retrieved 2 Dec 2026 03:58 UTC). Form: OFI Crete WLWLL (ppg 1.33, pos 7) vs Volos NPS LDLLL (ppg 0.33, pos 13); season Over 2.5 H 33.3% / A 100.0%. Previews (3 found, 2 Dec 2026): 3 listings (bettingtips.today, tvevents, TheyScored); no deep preview found. 2H Over 0.5 P=81.5% vs margin-removed implied 73.7% (SportyBet Nigeria odds, retrieved 2 Dec 2026 03:30 UTC); confidence 69.5 = 81.5 - 12 band. football-data: not covered. Weather at kickoff (Open-Meteo, retrieved 2 Dec 2026 03:58 UTC): {'venue': 'Pagritio, Heraklion, Greece', 'latitude': 35.32787, 'longitude': 25.14341, 'elevation_m': 65.0, 'kickoff_hour_utc': '2026-12-02T17:00', 'temperature_c': 9.6, 'precipitation_mm': 0.2, 'wind_speed_kmh': 21.2, 'humidity_pct': 68} - heavy rain/strong wind would only ever drop confidence, never select an Under market. THIN DATA: data component below 40 - best low-variance market taken, confidence discounted.",
+   "raw_edge": 7.8,
+   "raw_prob": 81.5,
+   "score_breakdown": {
+    "confidence": 69.5,
+    "data": 25,
+    "edge": 0.0,
+    "lowvar": 100,
+    "news": 70,
+    "total": 46.6
+   },
+   "specifier": "total=0.5",
+   "thin_data": true,
+   "value_edge": -4.2,
+   "verdict": "SELECTION"
+  },
+  {
+   "away": "GS Marko",
+   "best_pick_flag": true,
+   "bookAs": {
+    "market_id": "450001",
+    "market_name": "Goal Bounds",
+    "selection_desc": "1-3",
+    "specifier": ""
+   },
+   "combined_score": 41.98,
+   "confidence": 61.6,
+   "edge_basis": "implied",
+   "evaluated_families": {
+    "1x2": {
+     "combined_score": 0.0,
+     "reason": "Model H 39.4% / D 29.7% / A 31.0% vs margin-removed implied H 38.8% / D 31.1% / A 30.1%. 1X2 Home @2.4 P 39.4% imp 38.8%; 1X2 Away @3.1 P 31.0% imp 30.1%; 1X2 Draw @3.0 P 29.7% imp 31.1% Not selected: no 1X2 line outscores the pick.",
+     "selected": false
+    },
+    "asian_handicap": {
+     "combined_score": 0.0,
+     "reason": "Priced from the goals margin distribution (whole lines: value = P(win) + 1/2 P(push)). No Asian Handicap market offered. Not selected: no AH line outscores the pick.",
+     "selected": false
+    },
+    "asian_totals": {
+     "combined_score": 0.0,
+     "reason": "No distinct Asian Totals market offered (Over/Under covers the lines). Not selected.",
+     "selected": false
+    },
+    "both_halves": {
+     "combined_score": 26.8,
+     "reason": "Half-level data only (1H lam 1.05, 2H lam 1.19). Both Halves Under 1.5 - No @1.77 P 52.0% imp 51.9% Not selected; Both Halves Under 1.5 Yes is Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "btts": {
+     "combined_score": 24.7,
+     "reason": "Model BTTS Yes 45.0%. BTTS Yes @1.99 P 45.0% imp 46.1% Not selected; BTTS No is Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "cards_shots_fouls_offsides": {
+     "combined_score": 0.0,
+     "reason": "No last-5 cards/shots/fouls/offsides data (fixture offers no such market); rates Not publicly available - evaluated, not selected.",
+     "selected": false
+    },
+    "corners": {
+     "combined_score": 0.0,
+     "reason": "No corner data/market: fixture offers no corner market or no last-5 corner data.",
+     "selected": false
+    },
+    "double_chance": {
+     "combined_score": 41.89,
+     "reason": "EV method (rule 25). DC 12 @1.36 P 70.3% imp 68.4%; DC 1X @1.33 P 69.0% imp 70.0%; DC X2 @1.51 P 60.6% imp 61.6% Not selected: no DC line outscores the pick.",
+     "selected": false
+    },
+    "draw_no_bet": {
+     "combined_score": 0.0,
+     "reason": "EV method (rule 25): fair DNB odds = (1-P(draw))/P(win). DNB Home @1.64 P 39.4% imp 56.1%; DNB Away @2.1 P 31.0% imp 43.9% Not selected.",
+     "selected": false
+    },
+    "goal_bounds": {
+     "combined_score": 41.98,
+     "reason": "De-vigged over the exact-total partition (ranges overlap). Goal Bounds 1-3 @1.37 P 70.6% imp 64.8%; Goal Bounds 2-4 @1.62 P 57.7% imp 55.9% SELECTED.",
+     "selected": true
+    },
+    "halves": {
+     "combined_score": 39.4,
+     "reason": "Half lambdas 1H 1.05 / 2H 1.19 (halves n=4). 2H Over 0.5 @1.33 P 69.5% imp 70.0%; 1H Over 0.5 @1.52 P 64.9% imp 60.7%; Win Either Half Away @2.0 P 56.1% imp 44.9%; Win Either Half Home @1.71 P 41.7% imp 52.6%; 2H Over 1.5 @2.55 P 33.2% imp 36.4%; 1H Over 1.5 @3.33 P 28.1% imp 27.8% Not selected.",
+     "selected": false
+    },
+    "handicap_3way": {
+     "combined_score": 0.0,
+     "reason": "Priced: Handicap 1:0 outcomes {'Home (1:0)': 1.34, 'Draw (1:0)': 4.6, 'Away (1:0)': 7.5}. Not in the rule-19 low-variance set; evaluated, not selected.",
+     "selected": false
+    },
+    "result_and_totals": {
+     "combined_score": 17.2,
+     "reason": "Joint probability with correlation adjustment stated. Home & Over 1.5 @3.25 P 27.0% imp 26.0%; Away & Over 1.5 @4.4 P 21.2% imp 19.2%; Home & Over 2.5 @4.4 P 15.9% imp 19.2%; Away & Over 2.5 @6.1 P 12.5% imp 13.9% Not selected; Under-side combos are Under-direction, banned by rule 17.",
+     "selected": false
+    },
+    "team_totals": {
+     "combined_score": 39.49,
+     "reason": "Team lambdas H 1.20 / A 1.03. Home Team Total Over 0.5 @1.35 P 69.8% imp 68.6%; Away Team Total Over 0.5 @1.48 P 64.5% imp 62.8%; Home Team Total Over 1.5 @2.65 P 33.6% imp 35.0%; Away Team Total Over 1.5 @3.2 P 27.7% imp 28.9% Not selected.",
+     "selected": false
+    },
+    "to_qualify": {
+     "combined_score": 0.0,
+     "reason": "No To Qualify market offered (not a cup tie on the live book). Not selected.",
+     "selected": false
+    },
+    "totals": {
+     "combined_score": 38.14,
+     "reason": "Poisson lambda_total 2.23 (book-implied 2.23 where available, league mean 2.60). Over 1.5 @1.46 P 65.3% imp 64.5%; Over 2 (whole line) @1.81 P 52.0% imp 52.2%; Over 2.5 @2.45 P 38.6% imp 38.6%; Over 3 (whole line) @3.75 P 28.7% imp 25.1%; Over 3.5 @4.5 P 18.7% imp 20.9% Under-direction lines priced and banned by rule 17 (never selected).",
+     "selected": false
+    }
+   },
+   "eventId": "sr:match:74069176",
+   "flag_for_oddsportal": false,
+   "goal_verifier": {
+    "action": "KEEP",
+    "agreement": {
+     "agree": false,
+     "distance_pts": -4.2,
+     "evidence": "story pick 2nd Half - Total Over 0.5 @1.86 (edge -19.8 pts); engine edge -15.6 pts; edge distance -4.2 pts; different market",
+     "story_pick": {
+      "market": "2nd Half - Total",
+      "odds": 1.86,
+      "outcome": "Over 0.5",
+      "specifier": "total=0.5"
+     }
+    },
+    "evidence_audit": {
+     "delta_pts": 0.0,
+     "evidence": "Niki Volou 1924 PAE v GS Marko: goal bounds 1-3: lambda_total 2.23, Poisson P(1-3)=70.6%. claimed raw 70.6%, recomputed 70.6%, delta 0.0pts. implied 64.8% (odds 1.37). thin-data -5 discount not applied (confidence matches the no-thin variant); score edge 0.0 matches v4 (v4-calibrated[confidence]), not v3 (29.0). flags: THIN_DISCOUNT_INCONSISTENT.",
+     "flags": [
+      "THIN_DISCOUNT_INCONSISTENT"
+     ],
+     "recomputed_prob": 70.6,
+     "verdict": "SUPPORTED"
+    },
+    "reason": "no strong disagreement: audit SUPPORTED, story disagrees",
+    "swap": null,
+    "swap_target_audit": null,
+    "trigger": "NONE"
+   },
+   "home": "Niki Volou 1924 PAE",
+   "implied_prob": 64.8,
+   "kickoff_wat": "2026-12-02 18:00:00+01:00",
+   "league": "Greece Cup",
+   "level": "Senior",
+   "market": "Goal Bounds",
+   "market_family": "goal_bounds",
+   "market_id": "450001",
+   "odds": 1.37,
+   "original_under_market": null,
+   "outcome": "1-3",
+   "p_draw": 0.297,
+   "p_win": 0.394,
+   "pivoted": false,
+   "previews_found": 2,
+   "rationale": "Model lambda H 1.20 / A 1.03 (total 2.23; book-implied total 2.23 where available; league mean 2.60) from SportyBet Nigeria 1X2 de-vigged H 38.8%/D 31.1%/A 30.1% and gismo season data (retrieved 2 Dec 2026 03:58 UTC). Form: Niki Volou 1924 PAE WWDWD (ppg 1.0, pos 12) vs GS Marko LWDWW (ppg 0.33, pos 14); season Over 2.5 H 33.3% / A 33.3%. Previews (2 found, 2 Dec 2026): 2 listings (bettingtips.today, tvevents); no deep preview found. Goal Bounds 1-3 P=70.6% vs margin-removed implied 64.8% (SportyBet Nigeria odds, retrieved 2 Dec 2026 03:30 UTC); confidence 61.6 = 70.6 - 9 band. football-data: not covered. Weather at kickoff (Open-Meteo, retrieved 2 Dec 2026 03:58 UTC): {'venue': 'Panthessaliko, Volos, Greece', 'latitude': 39.36923, 'longitude': 22.94769, 'elevation_m': 16.0, 'kickoff_hour_utc': '2026-12-02T17:00', 'temperature_c': 5.2, 'precipitation_mm': 0.0, 'wind_speed_kmh': 6.6, 'humidity_pct': 57} - heavy rain/strong wind would only ever drop confidence, never select an Under market. THIN DATA: data component below 40 - best low-variance market taken, confidence discounted.",
+   "raw_edge": 5.8,
+   "raw_prob": 70.6,
+   "score_breakdown": {
+    "confidence": 61.6,
+    "data": 25,
+    "edge": 0.0,
+    "lowvar": 85,
+    "news": 70,
+    "total": 41.98
+   },
+   "specifier": "",
+   "thin_data": true,
+   "value_edge": -3.2,
+   "verdict": "SELECTION"
+  }
+ ]
+}

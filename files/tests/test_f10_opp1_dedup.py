@@ -55,6 +55,20 @@ from ci_skip import requires_fixture
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNS = "/home/hatch/workspace/daily-runs"
+# Bundled fixture for the Phase 4 dedup tests: the 15 verdicts that
+# form the 2 Dec identical-slip triple, extracted from the real
+# 2026-12-02 verdicts.json (see fixtures/dedup_triple_2026-12-02.json).
+# The two Phase 4 tests used to read the live run folder
+# (load_day("2026-12-02")); that path does not exist in the GitHub
+# Actions runner, so both errored in CI with FileNotFoundError for
+# .../2026-12-02/verdicts.json.gz while passing locally. The bundled
+# fixture makes them self-contained: they run identically in CI and
+# on the VM, with the same assertions. The TestReplay tests below
+# still use the real run folders and skip in CI via requires_fixture.
+# (Named to avoid the repo's **/verdicts*.json gitignore rule.)
+FIXTURE_TRIPLE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "fixtures", "dedup_triple_2026-12-02.json")
 sys.path.insert(0, STAGE)
 
 import slip_builder  # noqa: E402
@@ -98,6 +112,26 @@ def recorded_leg_ids(day, display_name):
                 return frozenset(legs)
             return frozenset(l["eventId"] for l in legs)
     return frozenset()
+
+
+def load_fixture_triple():
+    """(verdicts list, cfg dict, league-table dict) from the bundled
+    2 Dec triple fixture — no run-folder read, so this works in CI.
+
+    The fixture holds exactly the 15 verdicts that form the
+    thousand_odds == lottery_ticket == twenty_thousand_odds triple
+    under the current rules (the eligible pool is those 15: first-
+    reach-1000, top-40 and accumulate-to-20000 all take all of them,
+    product 238.14 < 1000). Verified against the full 125-verdict
+    day file: the built board's slip counts are identical for every
+    slip (three_odds 0, hundred_odds 12, thousand_odds 15,
+    defensible_10 10, halves_10 4, corners_10 5, the rest 0)."""
+    with open(FIXTURE_TRIPLE, encoding="utf-8") as f:
+        verdicts = json.load(f)["verdicts"]
+    cfg = slip_builder.load_config(CFG_PATH)
+    with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
+        league_table = json.load(f)
+    return verdicts, cfg, league_table
 
 
 def load_day(day):
@@ -174,7 +208,9 @@ class TestPhase4DedupRemoved(unittest.TestCase):
     def test_board_keeps_identical_slips_flag_on(self):
         # Full board, flag ON: no slip is emptied as a duplicate of
         # another, even when two slips hold the same leg set.
-        verdicts, cfg, league_table = load_day("2026-12-02")
+        # Self-contained: the bundled triple fixture, not the live
+        # run folder (which does not exist in CI).
+        verdicts, cfg, league_table = load_fixture_triple()
         with Phase4On(True):
             built = slip_builder.build_slips(verdicts, None, cfg,
                                              league_table=league_table)
@@ -194,7 +230,9 @@ class TestPhase4DedupRemoved(unittest.TestCase):
     def test_board_still_dedups_flag_off(self):
         # Same board, flag OFF: the old behaviour — the later
         # duplicates are emptied and marked.
-        verdicts, cfg, league_table = load_day("2026-12-02")
+        # Self-contained: the bundled triple fixture, not the live
+        # run folder (which does not exist in CI).
+        verdicts, cfg, league_table = load_fixture_triple()
         with Phase4On(False):
             built = slip_builder.build_slips(verdicts, None, cfg,
                                              league_table=league_table)
