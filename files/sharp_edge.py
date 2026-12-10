@@ -390,7 +390,8 @@ def fair_odds_for_leg(leg, sharp_close, fit_cache=None):
                   % (fam or "unknown",))
 
 
-def sharp_edge_for_leg(leg, sharp_close, fit_cache=None):
+def sharp_edge_for_leg(leg, sharp_close, fit_cache=None,
+                       missing_reason=None, include_raw_close=False):
     """Sharp edge for one leg against its Pinnacle close.
 
     Returns a record: {"sharp_edge": "available" | "not_available",
@@ -403,6 +404,20 @@ def sharp_edge_for_leg(leg, sharp_close, fit_cache=None):
     sharp edge, so there is exactly one computation, shared. A missing
     close or an unmapped family is "not_available" with the reason;
     missing is never zero.
+
+    ``missing_reason`` (Phase 4, 10 Dec 2026): when no close exists
+    for the fixture at all, this string is recorded as the reason
+    instead of the generic "no Pinnacle close for this fixture" --
+    the caller (slip_builder, flag ON) uses it to record WHY the
+    close is missing (December OddsPapi quota exhausted). It never
+    applies to a mapping failure on a leg that HAS a close: that
+    keeps its own specific reason. ``include_raw_close`` (Phase 4):
+    when True the record also carries "closing_odds" -- the raw
+    quoted Pinnacle closing odds for the outcome, beside the fair
+    odds -- as the reference field; None where no quoted close
+    exists for the leg's market (mapped families have no quoted
+    Pinnacle price). Both parameters default off, so existing
+    callers get byte-identical records.
     """
     record = {"sharp_edge": _NOT_AVAILABLE, "sharp_edge_linear": None,
               "sharp_edge_pct": None, "fair_odds": None, "basis": None,
@@ -413,7 +428,8 @@ def sharp_edge_for_leg(leg, sharp_close, fit_cache=None):
         record["reason"] = "leg is not a dict"
         return record
     if not isinstance(sharp_close, dict):
-        record["reason"] = "no Pinnacle close for this fixture"
+        record["reason"] = (missing_reason
+                            or "no Pinnacle close for this fixture")
         return record
     odds = _num(leg.get("odds"))
     if odds is None or odds <= 1.0:
@@ -438,6 +454,9 @@ def sharp_edge_for_leg(leg, sharp_close, fit_cache=None):
             "basis": row.get("clv_basis"),
             "derivation": "pinnacle_1x2_fair_direct (clv.sharp_clv_for_pick)",
         })
+        if include_raw_close:
+            # The raw quoted Pinnacle close beside the fair close.
+            record["closing_odds"] = row.get("closing_odds")
         return record
     fair, derivation = fair_odds_for_leg(leg, sharp_close,
                                          fit_cache=fit_cache)
@@ -464,11 +483,40 @@ def sharp_edge_for_leg(leg, sharp_close, fit_cache=None):
         "basis": basis,
         "derivation": derivation,
     })
+    if include_raw_close:
+        # A mapped family has no quoted Pinnacle price of its own --
+        # the fair odds above are derived from the 1X2 trio -- so
+        # the raw close is the direct markets entry only when the
+        # close record carries one, else None (never a derived
+        # number presented as a quote).
+        record["closing_odds"] = _direct_market_raw(leg, sharp_close)
     return record
 
 
+def _direct_market_raw(leg, sharp_close):
+    """Raw quoted Pinnacle close for the leg's outcome, or None.
+
+    Reads the same markets[<family>] entry _direct_market_fair
+    reads, but the raw "odds" side. A leg whose family has no direct
+    close entry has no quoted Pinnacle price -- None, never derived.
+    """
+    markets = sharp_close.get("markets")
+    if not isinstance(markets, dict):
+        return None
+    fam = (_family_for_pick(leg) or "").lower()
+    entry = markets.get(fam)
+    if not isinstance(entry, dict):
+        return None
+    outcome = str(leg.get("outcome") or "").strip()
+    odds = entry.get("odds")
+    if isinstance(odds, dict):
+        return _num(odds.get(outcome))
+    return None
+
+
 def attach_sharp_edges(legs, sharp_closes,
-                       threshold_pct=SHARP_EDGE_FLAG_THRESHOLD_PCT):
+                       threshold_pct=SHARP_EDGE_FLAG_THRESHOLD_PCT,
+                       missing_reason=None, include_raw_close=False):
     """Annotate legs with their sharp edge + the report-only flag.
 
     legs: leg/verdict dicts (mutated in place -- the builder's legs
@@ -481,6 +529,13 @@ def attach_sharp_edges(legs, sharp_closes,
     ("sharp_edge:<pct>% ..."). The flag is report-only: it never
     changes eligibility or slip membership -- eligibility() does not
     read sharp_edge, and this function returns only counts.
+
+    ``missing_reason`` (Phase 4): when a leg has no close at all,
+    this string is recorded as the record's reason (see
+    sharp_edge_for_leg) -- the honest gap record. ``include_raw_close``
+    (Phase 4): when True, available records also carry the raw
+    quoted Pinnacle closing odds ("closing_odds"). Both default off,
+    so existing callers get byte-identical records.
 
     Returns {"n_legs", "n_available", "n_flagged",
     "n_not_available", "by_family": {family: {"available": n,
@@ -499,7 +554,10 @@ def attach_sharp_edges(legs, sharp_closes,
         fam_summary = summary["by_family"].setdefault(
             fam, {"available": 0, "flagged": 0, "not_available": 0})
         close = (sharp_closes or {}).get(leg.get("eventId"))
-        record = sharp_edge_for_leg(leg, close, fit_cache=fit_cache)
+        record = sharp_edge_for_leg(
+            leg, close, fit_cache=fit_cache,
+            missing_reason=missing_reason,
+            include_raw_close=include_raw_close)
         leg["sharp_edge"] = record
         if record["sharp_edge"] == "available":
             summary["n_available"] += 1

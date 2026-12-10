@@ -197,6 +197,31 @@ except ImportError:  # pragma: no cover - missing sibling module
     sharp_edge = None
     _SHARP_EDGE_AVAILABLE = False
 
+# Phase 4 (10 Dec 2026): the honest gap record when no Pinnacle
+# close exists on disk. December 2026 OddsPapi quota is exhausted
+# (250/250 used), so the 9 Dec sharp_closing.json holds 0 closes and
+# 10 Dec has none at all -- the gap path is the live path today.
+SHARP_GAP_REASON = ("Pinnacle close unavailable -- December quota "
+                    "exhausted")
+
+
+def _phase4_flag_on():
+    """True when the Phase 4 sharp-reference rules are live.
+
+    Reads goat_scoring.phase4_price_blind_ranking() when worker A
+    has landed it (lazy import -- goat_scoring is not imported at
+    module top, to avoid a cycle); until then falls back to the
+    GOAT_PHASE4_PRICE_BLIND_RANKING env var (1/true/yes), following
+    the Phase 3 flag pattern. Default OFF: base behaviour exactly.
+    """
+    try:
+        from goat_scoring import phase4_price_blind_ranking
+        return bool(phase4_price_blind_ranking())
+    except (ImportError, AttributeError):
+        return os.environ.get(
+            "GOAT_PHASE4_PRICE_BLIND_RANKING", "").strip().lower() in (
+                "1", "true", "yes")
+
 try:
     # Tier 1 calibrated pool (4 Dec 2026, C2/C5): the ratings module
     # (Dixon-Coles attack x defence lambda + calibrated P(Over 1.5))
@@ -1850,7 +1875,8 @@ def _best_line_of(v):
     return clean, None
 
 
-def _synthetic_leg(v, line, sharp_closes=None):
+def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
+                   sharp_include_raw_close=False):
     """A verdict-shaped leg for a totals best line (NE25).
 
     The leg is NOT the verdict's selection: its market fields come from
@@ -1900,13 +1926,20 @@ def _synthetic_leg(v, line, sharp_closes=None):
     # flag exactly like a selected leg (the line is an Over 1.5
     # totals leg, so the Pinnacle 1X2 mapping covers it). With
     # sharp_closes None the feature is inert and nothing is attached.
+    # Phase 4: the gap reason / raw-close flag thread through from
+    # build_slips, so a synthetic leg records the same gap as a
+    # selected leg when no closes exist on disk.
     if sharp_closes is not None and _SHARP_EDGE_AVAILABLE:
-        sharp_edge.attach_sharp_edges([leg], sharp_closes)
+        sharp_edge.attach_sharp_edges(
+            [leg], sharp_closes, missing_reason=sharp_missing_reason,
+            include_raw_close=sharp_include_raw_close)
     return leg
 
 
 def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
-                            exclude_event_ids=None, sharp_closes=None):
+                            exclude_event_ids=None, sharp_closes=None,
+                            sharp_missing_reason=None,
+                            sharp_include_raw_close=False):
     """NE25: build three_odds from the WHOLE day's fixtures — every
     fixture whose evaluated totals line is Over 1.5 — instead of only
     from the board's selected legs.
@@ -1980,7 +2013,9 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
                 reasons["story_disagrees_on_line"] = reasons.get(
                     "story_disagrees_on_line", 0) + 1
                 continue
-        pool.append(_synthetic_leg(v, line, sharp_closes=sharp_closes))
+        pool.append(_synthetic_leg(v, line, sharp_closes=sharp_closes,
+                                   sharp_missing_reason=sharp_missing_reason,
+                                   sharp_include_raw_close=sharp_include_raw_close))
     ranked = _one_leg_per_fixture(RANKERS[cat["rank_key"]](pool))
     legs, prod, stopped, nxt = _accumulate_take(
         ranked, target, cap, build.get("ceiling"))
@@ -2223,7 +2258,9 @@ def _tier1_competition_excluded(league_name, league_table):
     return False, ""
 
 
-def _tier1_synthetic_leg(v, r, sharp_closes=None):
+def _tier1_synthetic_leg(v, r, sharp_closes=None,
+                         sharp_missing_reason=None,
+                         sharp_include_raw_close=False):
     """A verdict-shaped leg for a Tier 1 calibrated-pool fixture.
 
     The leg is NOT the verdict's selection: it books full-time
@@ -2306,9 +2343,12 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None):
         leg["track"] = v["track"]
     # F5b: a Tier 1 synthetic leg is an Over 1.5 totals leg, so the
     # Pinnacle 1X2 mapping covers it -- same attach as every other
-    # leg (sharp_closes None keeps the feature inert).
+    # leg (sharp_closes None keeps the feature inert). Phase 4: the
+    # gap reason / raw-close flag thread through from build_slips.
     if sharp_closes is not None and _SHARP_EDGE_AVAILABLE:
-        sharp_edge.attach_sharp_edges([leg], sharp_closes)
+        sharp_edge.attach_sharp_edges(
+            [leg], sharp_closes, missing_reason=sharp_missing_reason,
+            include_raw_close=sharp_include_raw_close)
     return leg
 
 
@@ -2687,7 +2727,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  regen_time=None,
                                  exclude_event_ids=None,
                                  enforce_strict_tier=None,
-                                 sharp_closes=None):
+                                 sharp_closes=None,
+                                 sharp_missing_reason=None,
+                                 sharp_include_raw_close=False):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
 
@@ -2787,7 +2829,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                      + "; ".join(acc["failed_tests"]) + "; " + acc_txt)
         return [], qualified, shortfall, notes
     legs = [_tier1_synthetic_leg(verdict_by_id[r["eventId"]], r,
-                                 sharp_closes=sharp_closes)
+                                 sharp_closes=sharp_closes,
+                                 sharp_missing_reason=sharp_missing_reason,
+                                 sharp_include_raw_close=sharp_include_raw_close)
             for r in would_be]
     notes.append(
         "three_odds sourced from the Tier 1 calibrated pool: "
@@ -3077,6 +3121,16 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     samples (at most 7 fixtures/day within quota); legs without a
     close carry sharp_edge "not_available", never zero.
 
+    Phase 4 (10 Dec 2026, flag ON only): when sharp_closes is None
+    or {} -- no Pinnacle closes exist on disk at all (the December
+    quota-exhausted case) -- every SELECTION verdict still gets its
+    sharp_edge record, as "not_available" with the honest gap
+    reason (SHARP_GAP_REASON), and every slip's notes record the
+    gap, instead of no record at all. When closes DO exist, flag ON
+    also carries the raw quoted Pinnacle closing odds on each
+    available record ("closing_odds", beside "fair_odds"). Flag OFF
+    keeps the base behaviour above exactly.
+
     ``story_verdicts`` (optional, D-23): the story selector's
     verdicts for the day — a loaded {eventId: story-verdict} dict,
     a {"verdicts": [...]} doc, a bare list, or a path to
@@ -3142,13 +3196,29 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # these dicts, so the annotation rides into the pools, the slips,
     # and -- via build_report -- slips.json and the report). The flag
     # never changes membership: eligibility() does not read it.
+    # Phase 4 (flag ON only): no closes on disk (None, or {} -- the
+    # December quota-exhausted case) still annotates every leg, as
+    # not_available with the honest gap reason, instead of leaving
+    # no record at all; closes that DO exist also carry the raw
+    # quoted Pinnacle close on the record. Flag OFF is base exactly.
+    phase4 = _phase4_flag_on()
+    sharp_missing_reason = None
+    sharp_include_raw_close = False
+    effective_closes = sharp_closes
+    if phase4 and _SHARP_EDGE_AVAILABLE:
+        sharp_include_raw_close = True
+        if not sharp_closes:
+            effective_closes = {}
+            sharp_missing_reason = SHARP_GAP_REASON
     sharp_summary = None
-    if sharp_closes is not None:
+    if effective_closes is not None:
         if _SHARP_EDGE_AVAILABLE:
             sharp_summary = sharp_edge.attach_sharp_edges(
                 [v for v in verdicts
                  if isinstance(v, dict) and v.get("verdict") == "SELECTION"],
-                sharp_closes)
+                effective_closes,
+                missing_reason=sharp_missing_reason,
+                include_raw_close=sharp_include_raw_close)
         else:
             sharp_summary = {"sharp_edge_unavailable": True}
     # D-23: annotate SELECTION verdicts with their story conviction
@@ -3202,6 +3272,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                        sharp_summary["n_legs"],
                        sharp_summary["n_flagged"],
                        sharp_edge.SHARP_EDGE_FLAG_THRESHOLD_PCT))
+                # Phase 4 (flag ON only): when no leg has a close,
+                # say why on the board instead of silently building
+                # without a sharp reference.
+                if phase4 and sharp_summary["n_available"] == 0:
+                    notes.append(
+                        "Pinnacle close unavailable -- December quota "
+                        "exhausted (no sharp_closing.json closes on "
+                        "disk)")
         # D8: honesty diagnostics are report-only and attached here so
         # every slip carries them whatever its build kind was.
         if _HONESTY_AVAILABLE:
@@ -3246,7 +3324,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 legs, qualified, shortfall, notes = _build_totals_best_line(
                     cat, verdicts, cfg, regen_time=regen_time,
                     exclude_event_ids=exclude_event_ids,
-                    sharp_closes=sharp_closes)
+                    sharp_closes=effective_closes,
+                    sharp_missing_reason=sharp_missing_reason,
+                    sharp_include_raw_close=sharp_include_raw_close)
                 _record(name, legs, qualified, shortfall, notes)
             elif cat["build"].get("pool_source") == "tier1_calibrated_pool":
                 # Tier 1 calibrated pool (4 Dec 2026, C2/C5): every
@@ -3268,7 +3348,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     regen_time=regen_time,
                     exclude_event_ids=exclude_event_ids,
                     enforce_strict_tier=enforce_strict_tier,
-                    sharp_closes=sharp_closes)
+                    sharp_closes=effective_closes,
+                    sharp_missing_reason=sharp_missing_reason,
+                    sharp_include_raw_close=sharp_include_raw_close)
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
