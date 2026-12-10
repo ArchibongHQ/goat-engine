@@ -2164,6 +2164,12 @@ for ev in events:
     rec["goal_timing_halves"]["retrieved_at"] = RUN_TS
     # --- distill additions (d) for every fixture
     rec["distill_additions"] = distill_additions(ev)
+    # Bind `add` here, not only in the per_fixture_last branch above:
+    # a non-target fixture never enters that branch, so `add` was
+    # unbound when match_context read add["pitch_size"] below
+    # (NameError on a zero-target slate), and on a mixed slate a
+    # non-target fixture silently reused the previous fixture's `add`.
+    add = rec["distill_additions"]
     # --- FIX2 livescore (Peter 5 Dec ~15:06 WAT routing: livescore belongs
     # in ENRICHMENT, not the verifier). SSR HTML per fixture, parsed
     # stdlib-only. Gismo values are NOT overwritten: livescore referee /
