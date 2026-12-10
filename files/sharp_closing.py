@@ -48,9 +48,13 @@ LIVE PATH (sampling only):
 
 QUOTA MATH (December 2026, reconciled 1 Dec ~22:30 WAT): 13 of 250
 used (8 Pinnacle-verification calls + 4 E2 calls + 1 OD20 call), 237
-left. Every OddsPapi call is recorded through
-call_counter.record_checked() (the per-run call log feeds
-run_manifest.py --cost, which enforces the 250/month cap); the old
+left. Every OddsPapi call is guarded and counted by the transports
+themselves (fetch_via_helper / open_stream_via_helper, F-287): the
+quota check runs BEFORE the helper is invoked and the call is recorded
+on the CallCounter exactly once AFTER it is made. A caller that passes
+no counter gets no call at all — the transport refuses loudly — so the
+December 2026 exhaustion (~232 unbudgeted, unrecorded calls from
+live-sampling settled picks with no counter) cannot recur. The old
 December-8 seed is stale and must never be asserted. The history
 path consumes quota ONLY on fixture discovery (~10-30 calls/month
 for 3-day windows), so full-board sharp closing after settlement is
@@ -169,7 +173,45 @@ def _helper_args(url):
     return endpoint, params
 
 
-def fetch_via_helper(url, helper=ODDSPAPI_HELPER):
+def _recordable_event_id(event_id):
+    """event_id for the call log, or None when it is not a well-formed
+    sr:match:<digits> id (the counter refuses anything else; a bad id
+    must not break the call — the call is still counted)."""
+    if isinstance(event_id, str) \
+            and re.fullmatch(r"sr:match:\d+", event_id):
+        return event_id
+    return None
+
+
+def _recordable_fixture_id(fixture_id):
+    """fixture_id for the call log, or None when it is not a well-formed
+    id<digits> id (same reasoning as _recordable_event_id)."""
+    if isinstance(fixture_id, str) \
+            and re.fullmatch(r"id\d+", fixture_id):
+        return fixture_id
+    return None
+
+
+def _record_transport_call(counter, endpoint, status, event_id, fixture_id):
+    """Record one transport call on the counter — exactly once per
+    helper invocation. kind/quota_cost are derived from the endpoint
+    by the counter (/v4/fixtures 1, /v4/odds 1, /v4/historical-odds 0,
+    unknown /v4/* 1, fail-closed). A recording failure is loud but
+    never loses the fetched doc: the call was already made."""
+    try:
+        counter.record("oddspapi", endpoint,
+                       event_id=_recordable_event_id(event_id),
+                       fixture_id=_recordable_fixture_id(fixture_id),
+                       status=status)
+    except Exception as exc:
+        print("sharp_closing: could not record %s on the call counter "
+              "(%s: %s) — the call was made but is uncounted; fix the "
+              "counter, do not re-run the call"
+              % (endpoint, type(exc).__name__, exc), file=sys.stderr)
+
+
+def fetch_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
+                     event_id=None, fixture_id=None):
     """Production fetch for OddsPapi URLs: shell out to the vaulted helper
     CLI, return the parsed JSON doc, or None on any failure. The key is
     never a value here and never appears in the diagnostic.
@@ -178,7 +220,22 @@ def fetch_via_helper(url, helper=ODDSPAPI_HELPER):
     the transport boundary — not only in call_counter's accounting
     layer. The account endpoint returns the API key in its response
     body, so no caller may ever reach the helper with it, in any
-    spelling (call_counter._is_account_endpoint semantics)."""
+    spelling (call_counter._is_account_endpoint semantics).
+
+    F-287 (10 Dec 2026): this function and open_stream_via_helper are
+    the ONLY code that invokes the helper CLI, and they are the ONE
+    counting boundary for OddsPapi calls. Every call is guarded by
+    the counter's quota check BEFORE it is made and recorded on the
+    counter exactly once AFTER it is made (status ok / failed /
+    timeout, from the helper's outcome). A caller that passes no
+    counter gets NO call at all — the function refuses loudly and
+    returns None — so an uncounted call can no longer happen (the
+    December 2026 exhaustion was ~232 unbudgeted, unrecorded calls
+    from call sites that never passed a counter). A quota refusal
+    likewise makes no call and records nothing (the call never
+    happened). A helper that fails to start (missing binary) never
+    left the machine, so nothing is recorded for it; a timeout IS
+    recorded (the call may have consumed quota server-side)."""
     endpoint, params = _helper_args(url)
     if _is_account_endpoint(endpoint):
         print("sharp_closing: fetch_via_helper: refusing /v4/account "
@@ -188,32 +245,78 @@ def fetch_via_helper(url, helper=ODDSPAPI_HELPER):
         print("sharp_closing: fetch_via_helper: refusing non-/v4/ endpoint",
               file=sys.stderr)
         return None
+    if counter is None:
+        print("sharp_closing: fetch_via_helper: refusing %s — no "
+              "CallCounter supplied; every OddsPapi call must be "
+              "counted (F-287)" % endpoint, file=sys.stderr)
+        return None
+    if not os.path.exists(helper):
+        # The helper script itself is missing: python would exit 2
+        # ("can't open file") without any API call, so nothing is
+        # recorded — a phantom record would inflate the quota.
+        print("sharp_closing: fetch_via_helper: helper missing: %s"
+              % helper, file=sys.stderr)
+        return None
+    try:
+        counter.check_before_quota_call("oddspapi", endpoint)
+    except (QuotaExceededError, QuotaBaselineUnknownError) as exc:
+        print("sharp_closing: fetch_via_helper: quota refuses %s "
+              "(%s: %s)" % (endpoint, type(exc).__name__, exc),
+              file=sys.stderr)
+        return None
     cmd = [sys.executable, helper, endpoint]
     cmd += ["%s=%s" % (k, v) for k, v in params.items()]
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        _record_transport_call(counter, endpoint, "timeout",
+                               event_id, fixture_id)
+        print("sharp_closing: fetch_via_helper: helper timed out for %s"
+              % endpoint, file=sys.stderr)
+        return None
+    except OSError as exc:
+        # The helper binary could not even be started (missing path):
+        # the call never left the machine, so nothing is recorded.
+        print("sharp_closing: fetch_via_helper: helper failed to start "
+              "(%s: %s)" % (type(exc).__name__, exc), file=sys.stderr)
+        return None
     except Exception as exc:
         print("sharp_closing: fetch_via_helper: helper failed (%s: %s)"
               % (type(exc).__name__, exc), file=sys.stderr)
         return None
     if proc.returncode != 0:
+        _record_transport_call(counter, endpoint, "failed",
+                               event_id, fixture_id)
         print("sharp_closing: fetch_via_helper: helper exit %d for %s"
               % (proc.returncode, endpoint), file=sys.stderr)
         return None
     try:
-        return json.loads(proc.stdout.decode("utf-8"))
+        doc = json.loads(proc.stdout.decode("utf-8"))
     except Exception as exc:
+        _record_transport_call(counter, endpoint, "failed",
+                               event_id, fixture_id)
         print("sharp_closing: fetch_via_helper: bad JSON from helper "
               "(%s: %s)" % (type(exc).__name__, exc), file=sys.stderr)
         return None
+    _record_transport_call(counter, endpoint, "ok", event_id, fixture_id)
+    return doc
 
 
-def open_stream_via_helper(url, helper=ODDSPAPI_HELPER):
+def open_stream_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
+                           event_id=None, fixture_id=None):
     """Stream a history pull to a temp file; return an open binary handle.
     The key is never a value here (the helper supplies the credential).
 
     H2 (security review 2 Dec 2026): /v4/account is refused here too,
-    before the helper is invoked (see fetch_via_helper)."""
+    before the helper is invoked (see fetch_via_helper).
+
+    F-287 (10 Dec 2026): same counting boundary as fetch_via_helper —
+    the call is guarded by the counter's quota check before it is made
+    and recorded exactly once after the helper exits (status ok /
+    failed / timeout from the helper's outcome; a downstream parse
+    failure is the caller's business, not the transport's). No counter
+    means no call; a quota refusal means no call and no record; a
+    helper that fails to start records nothing."""
     import tempfile
     endpoint, params = _helper_args(url)
     if _is_account_endpoint(endpoint):
@@ -223,11 +326,41 @@ def open_stream_via_helper(url, helper=ODDSPAPI_HELPER):
     if not endpoint.startswith("/v4/"):
         print("sharp_closing: refusing non-/v4/ endpoint", file=sys.stderr)
         return None
+    if counter is None:
+        print("sharp_closing: open_stream_via_helper: refusing %s — no "
+              "CallCounter supplied; every OddsPapi call must be "
+              "counted (F-287)" % endpoint, file=sys.stderr)
+        return None
+    if not os.path.exists(helper):
+        # See fetch_via_helper: a missing helper script never makes
+        # an API call, so nothing is recorded for it.
+        print("sharp_closing: open_stream_via_helper: helper missing: %s"
+              % helper, file=sys.stderr)
+        return None
+    try:
+        counter.check_before_quota_call("oddspapi", endpoint)
+    except (QuotaExceededError, QuotaBaselineUnknownError) as exc:
+        print("sharp_closing: open_stream_via_helper: quota refuses %s "
+              "(%s: %s)" % (endpoint, type(exc).__name__, exc),
+              file=sys.stderr)
+        return None
     cmd = [sys.executable, helper, endpoint]
     cmd += ["%s=%s" % (k, v) for k, v in params.items()]
     tmp = tempfile.TemporaryFile()
     try:
         proc = subprocess.run(cmd, stdout=tmp, timeout=120)
+    except subprocess.TimeoutExpired:
+        tmp.close()
+        _record_transport_call(counter, endpoint, "timeout",
+                               event_id, fixture_id)
+        print("sharp_closing: helper timed out for %s" % endpoint,
+              file=sys.stderr)
+        return None
+    except OSError as exc:
+        tmp.close()
+        print("sharp_closing: helper failed to start (%s: %s)"
+              % (type(exc).__name__, exc), file=sys.stderr)
+        return None
     except Exception as exc:
         tmp.close()
         print("sharp_closing: helper failed (%s: %s)"
@@ -235,9 +368,12 @@ def open_stream_via_helper(url, helper=ODDSPAPI_HELPER):
         return None
     if proc.returncode != 0:
         tmp.close()
+        _record_transport_call(counter, endpoint, "failed",
+                               event_id, fixture_id)
         print("sharp_closing: helper exit %d for %s"
               % (proc.returncode, endpoint), file=sys.stderr)
         return None
+    _record_transport_call(counter, endpoint, "ok", event_id, fixture_id)
     tmp.seek(0)
     return tmp
 
@@ -963,7 +1099,8 @@ def sharp_close_from_history_stream_detailed(stream, kickoff_utc,
     return close, "ok", detail
 
 def fetch_sharp_history(config, fixture_id, kickoff_utc, open_stream=None,
-                        market_id=PINNACLE_MARKET_1X2):
+                        market_id=PINNACLE_MARKET_1X2, counter=None,
+                        event_id=None):
     """Fetch the Pinnacle history close for one settled fixture.
 
     `open_stream` is an injectable callable url -> binary stream (the
@@ -981,21 +1118,30 @@ def fetch_sharp_history(config, fixture_id, kickoff_utc, open_stream=None,
     fetch_sharp_close: the sharp tier is an enhancement, never a
     reason to fail the morning). `market_id` defaults to "101" (1X2);
     other Pinnacle market ids are F5b's to verify before use.
+
+    F-287: `counter` is the CallCounter the transport counts the call
+    on. Without one the transport refuses the call and this returns
+    None — a history pull can no longer happen uncounted (the old
+    fetch_sharp_history had no counter parameter at all). An injected
+    open_stream double is the transport in tests and is called as-is
+    (no real call, nothing to count).
     """
     close, _reason = fetch_sharp_history_detailed(
         config, fixture_id, kickoff_utc, open_stream=open_stream,
-        market_id=market_id)
+        market_id=market_id, counter=counter, event_id=event_id)
     return close
 
 
 def fetch_sharp_history_detailed(config, fixture_id, kickoff_utc,
                                  open_stream=None,
-                                 market_id=PINNACLE_MARKET_1X2):
+                                 market_id=PINNACLE_MARKET_1X2,
+                                 counter=None, event_id=None):
     """(close, reason) version of fetch_sharp_history (F5a).
 
     Reasons: "ok"; "config" (tier inert — no provider/key); "transport"
     (the stream could not be opened — helper failure, timeout, bad
-    exit); "no_history" / "no_pre_kickoff_point" / "shape" (see
+    exit, or the transport refusing for want of a counter / quota);
+    "no_history" / "no_pre_kickoff_point" / "shape" (see
     sharp_close_from_history_stream_detailed). The pull records the
     reason per fixture instead of one undifferentiated "failed".
     """
@@ -1003,17 +1149,28 @@ def fetch_sharp_history_detailed(config, fixture_id, kickoff_utc,
         return None, "config"
     if not config.get("api_key") and not _is_helper_mode(config):
         return None, "config"
+    url = _with_key(oddspapi_history_url(fixture_id), config)
     if open_stream is None:
         if _is_helper_mode(config):
-            open_stream = open_stream_via_helper
+            stream = open_stream_via_helper(
+                url, counter=counter, fixture_id=fixture_id,
+                event_id=event_id)
         else:
             print("sharp_closing: fetch_sharp_history called without an "
                   "open_stream callable in key-value mode — degrading to "
                   "None (no sharp close for this fixture)",
                   file=sys.stderr)
             return None, "transport"
-    url = _with_key(oddspapi_history_url(fixture_id), config)
-    stream = open_stream(url)
+    elif open_stream is open_stream_via_helper:
+        # The caller passed the real transport: route through it with
+        # the counter (F-287 — the transport counts, the caller must
+        # not). A wrapper around the real transport is NOT identical
+        # to it and is treated as a double below: it must pass the
+        # counter through itself, or the transport refuses the call.
+        stream = open_stream_via_helper(
+            url, counter=counter, fixture_id=fixture_id, event_id=event_id)
+    else:
+        stream = open_stream(url)
     if stream is None:
         return None, "transport"
     try:
@@ -1127,46 +1284,6 @@ def parse_odds_api_response(doc, home, away):
 
 
 # ------------------------------------------------------- provider interface
-def record_discovery_call(counter, ok):
-    """Record one /v4/fixtures discovery call on a CallCounter, if given.
-
-    Recording path is CallCounter.record_checked() (quota guard, then
-    record). It runs AFTER the fetch here because the fetch result
-    determines the recorded status -- so a guard refusal at this point
-    means the call was already made: fall back to record() so the
-    consumed quota is still accounted for, never silently dropped.
-    (The retired E2 ledger is not used anywhere.)
-    """
-    if counter is None:
-        return
-    kwargs = {"kind": "discovery", "quota_cost": 1,
-              "status": "ok" if ok else "failed"}
-    try:
-        counter.record_checked("oddspapi", "/v4/fixtures", **kwargs)
-    except (QuotaExceededError, QuotaBaselineUnknownError):
-        counter.record("oddspapi", "/v4/fixtures", **kwargs)
-
-
-def record_live_call(counter, ok):
-    """Record one /v4/odds live-board call on a CallCounter, if given.
-
-    F5a: the live-board call was never recorded anywhere — the December
-    2026 quota exhaustion (§0.8) was invisible to every ledger because
-    scoring.py's live sampling bypassed the counter entirely. Same
-    after-the-fact pattern as record_discovery_call (the call was
-    already made when the status is known; a guard refusal falls back
-    to record() so consumed quota is never silently dropped).
-    """
-    if counter is None:
-        return
-    kwargs = {"kind": "live", "quota_cost": 1,
-              "status": "ok" if ok else "failed"}
-    try:
-        counter.record_checked("oddspapi", "/v4/odds", **kwargs)
-    except (QuotaExceededError, QuotaBaselineUnknownError):
-        counter.record("oddspapi", "/v4/odds", **kwargs)
-
-
 def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
                       counter=None, open_stream=None):
     """Fetch the sharp (Pinnacle) closing 1X2 for one pick, or None.
@@ -1178,12 +1295,14 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
     is available, for the board). `open_stream` is an injectable
     callable url -> binary stream; in helper mode it defaults to
     open_stream_via_helper and the ~63 MB board is streamed through
-    parse_live_board_stream, never held whole. `counter` is an
-    optional CallCounter: the discovery call is recorded on it via
-    record_checked() (kind "discovery", cost 1) and the live-board call
-    likewise (kind "live", cost 1 — F5a; the board call was never
-    recorded before, which is how the December 2026 quota exhaustion
-    stayed invisible). A live-sampling caller MUST pass a counter.
+    parse_live_board_stream, never held whole. `counter` is the
+    CallCounter the transports count on: in helper mode the default
+    fetch and the default stream are the counting transports, so a
+    live-sampling call without a counter is refused by the transport
+    and this returns None (F-287 — the December 2026 exhaustion was
+    live sampling with no counter at all). An injected fetch /
+    open_stream double is the transport in tests and is called as-is
+    (no real call, nothing to count).
     Returns {"odds":
     {Home, Draw, Away}, "provider": ..., "bookmaker": "pinnacle",
     "quality": "KICKOFF_PROXY", "source": ...} or None. 1X2 picks
@@ -1215,7 +1334,8 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
         return None
     if fetch is None:
         if _is_helper_mode(config):
-            fetch = fetch_via_helper
+            fetch = lambda url: fetch_via_helper(
+                url, counter=counter, event_id=pick.get("eventId"))
         else:
             print("sharp_closing: fetch_sharp_close called without a "
                   "fetch callable in key-value mode — degrading to None "
@@ -1245,7 +1365,6 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
         fx_doc = fetch(_with_key(oddspapi_fixtures_url(
             (ko - timedelta(days=1)).date().isoformat(),
             (ko + timedelta(days=1)).date().isoformat()), config))
-        record_discovery_call(counter, fx_doc is not None)
         fid = parse_oddspapi_fixtures(fx_doc, home, away, ko) if fx_doc is not None else None
         if fid is None:
             return None
@@ -1255,7 +1374,9 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
             stream = open_stream(_with_key(oddspapi_odds_url(fid), config))
         elif _is_helper_mode(config):
             stream = open_stream_via_helper(
-                _with_key(oddspapi_odds_url(fid), config))
+                _with_key(oddspapi_odds_url(fid), config),
+                counter=counter, event_id=pick.get("eventId"),
+                fixture_id=fid)
         if stream is not None:
             try:
                 parsed = parse_live_board_stream(stream)
@@ -1268,11 +1389,6 @@ def fetch_sharp_close(config, pick, fetch=None, quota=None, date_iso=None,
             odds_doc = fetch(_with_key(oddspapi_odds_url(fid), config))
             parsed = (parse_oddspapi_odds_doc(odds_doc)
                       if odds_doc is not None else None)
-        # F5a: the live-board call costs 1 quota unit and is recorded
-        # on the counter when one is given (it never was before — see
-        # record_live_call). Without a counter the call still happens;
-        # callers that sample live MUST pass one (scoring.py does).
-        record_live_call(counter, parsed is not None)
         if parsed is None:
             return None
         parsed["quality"] = QUALITY_KICKOFF_PROXY

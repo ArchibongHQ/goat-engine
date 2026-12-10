@@ -104,6 +104,54 @@ STUB_LIVE_BOARD = {"bookmakerOdds": {"pinnacle": {"markets": {"101": {
                  "103": {"players": {"0": _live_point(3.10)}}}}}}}}
 
 
+def _fake_helper_script(docs):
+    """Source for a fake oddspapi.py serving docs per endpoint.
+
+    F-287: the counting boundary is the real transport, so a test
+    that asserts a call is recorded must drive the real transport at
+    a fake helper — a stub fetch double is not a call and is not
+    counted."""
+    lines = ["import json, sys",
+             "endpoint = sys.argv[1] if len(sys.argv) > 1 else ''"]
+    for endpoint, doc in docs.items():
+        lines.append("if endpoint == %r:" % endpoint)
+        lines.append("    print(json.dumps(%r))" % (doc,))
+        lines.append("    sys.exit(0)")
+    lines.append("print(json.dumps({}))")
+    return "\n".join(lines) + "\n"
+
+
+class _FakeHelper:
+    """A fake oddspapi.py on disk + transport patching to reach it.
+
+    Patches sharp_closing.fetch_via_helper / open_stream_via_helper
+    to delegate to the real transports with helper=<fake>. The real
+    transports guard and count (F-287); the fake serves canned docs.
+    Restores both functions on close (call via addCleanup)."""
+
+    def __init__(self, test, docs):
+        self.tmp = tempfile.mkdtemp(prefix="goat_fake_helper_")
+        self.path = os.path.join(self.tmp, "oddspapi.py")
+        with open(self.path, "w") as f:
+            f.write(_fake_helper_script(docs))
+        self._real_fetch = sharp.fetch_via_helper
+        self._real_stream = sharp.open_stream_via_helper
+        fake_path = self.path
+        sharp.fetch_via_helper = (
+            lambda url, **kw: self._real_fetch(
+                url, helper=fake_path, **kw))
+        sharp.open_stream_via_helper = (
+            lambda url, **kw: self._real_stream(
+                url, helper=fake_path, **kw))
+        test.addCleanup(self.close)
+
+    def close(self):
+        sharp.fetch_via_helper = self._real_fetch
+        sharp.open_stream_via_helper = self._real_stream
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
 class TestPullAlwaysWritesFiles(unittest.TestCase):
     def test_empty_scope_writes_empty_closes_and_stats(self):
         # The 3 Dec 2026 shape: selections exist, none is 1X2.
@@ -317,8 +365,11 @@ class TestScoringNeverSamplesSettled(unittest.TestCase):
         self.assertIsNone(summary["sharp_clv"].get("warn"))
 
     def test_future_pick_samples_live_and_records_both_calls(self):
-        # A pre-kickoff pick IS live-sampled (key-value mode so the
-        # board comes through the stub fetch, never the real helper).
+        # A pre-kickoff pick IS live-sampled in helper mode, through
+        # the real transports at a fake helper — so both quota calls
+        # (discovery + live board) are counted. F-287: a stub fetch
+        # double is not a call and is not counted, so the old
+        # key-value-mode shape of this test no longer proves counting.
         ko = datetime.now(timezone.utc) + timedelta(days=2)
         pick = dict(PICK_1X2,
                     kickoff_wat=ko.strftime("%Y-%m-%d %H:%M:%S+00:00"))
@@ -329,22 +380,15 @@ class TestScoringNeverSamplesSettled(unittest.TestCase):
                      "trueStartTime": ko.strftime("%Y-%m-%dT%H:%M:%SZ"),
                      "statusId": 2}]
 
-        def stub_fetch(url):
-            if "/v4/fixtures" in url:
-                return fixtures
-            if "/v4/odds" in url:
-                return STUB_LIVE_BOARD
-            return None
-
-        cfg = sharp.load_sharp_config(
-            {"sharp_provider": "oddspapi", "oddspapi_key": "fake-key",
-             "pinnacle_confirmed": True})
+        cfg = dict(sharp.HELPER_MODE_CONFIG)
         with tempfile.TemporaryDirectory() as tmp:
+            _FakeHelper(self, {"/v4/fixtures": {"fixtures": fixtures},
+                               "/v4/odds": STUB_LIVE_BOARD})
             tracker = sharp.SharpQuotaTracker(
                 os.path.join(tmp, "sharp_quota.json"))
             counter = CallCounter("2026-12-01", month_to_date=0)
             rows, summary = scoring.score_board(
-                [pick], {}, {}, sharp_config=cfg, sharp_fetch=stub_fetch,
+                [pick], {}, {}, sharp_config=cfg, sharp_fetch=None,
                 sharp_history=None, sharp_quota=tracker,
                 sharp_counter=counter,
                 sharp_date_iso=ko.date().isoformat())

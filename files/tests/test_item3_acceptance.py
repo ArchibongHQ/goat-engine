@@ -38,17 +38,17 @@ REGISTER = os.path.join(ITEM3, "findings_register.md")
 # F-robustness (3c): finding ids intentionally never assigned. The count
 # check below derives the expected heading count from the ids themselves
 # instead of hardcoding it, so the next filed finding cannot stale it.
-KNOWN_UNASSIGNED_IDS = {"F-081", "F-082", "F-083", "F-084", "F-287"}
+KNOWN_UNASSIGNED_IDS = {"F-081", "F-082", "F-083", "F-084"}
 # D-14 (10 Dec 2026): no extension needed — F-271–F-278 were claimed by
 # parallel decisions branches at filing time, but all eight merged before
 # this branch rebased onto origin/main, so F-279 files contiguously
 # after F-278.
-# D-66 (10 Dec 2026): F-287 is claimed in flight by PR #125 (Phase 4)
-# and PR #123 (OddsPapi counting), neither merged when F-288 was filed,
-# so F-288 files with F-287 unassigned for now. REMOVE "F-287" from this
-# set in the same PR that lands F-287 on main (that PR must drop it when
-# it rebases, or the count check fails the other way: 284 headings
-# against an expected 283).
+# D-66 (10 Dec 2026): F-287 was claimed in flight by PR #125 (Phase 4)
+# and PR #123 (OddsPapi counting) when F-288 was filed, so F-288 filed
+# with F-287 unassigned for now. PR #123 lands F-287 on main, so this
+# PR drops "F-287" from the set (per the D-66 note: the PR landing
+# F-287 must drop it when it rebases, or the count check fails the
+# other way: 284 headings against an expected 283).
 
 
 def sha256(path):
