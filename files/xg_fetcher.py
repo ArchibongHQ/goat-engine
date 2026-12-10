@@ -749,11 +749,15 @@ def merge_rows(rows):
 # Enrich join: attach recent-form xG to a verdict.
 # --------------------------------------------------------------------------
 
-def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N):
+def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N,
+              key="xg"):
     """Attach recent-form per-match xG to a verdict (the enrich join).
 
-    Sets verdict["xg"] = {"home": <float|None>, "away": <float|None>,
-    "source": source} and returns the verdict. Each side's value is the
+    Sets verdict[key] = {"home": <float|None>, "away": <float|None>,
+    "source": source} and returns the verdict. ``key`` is "xg" by
+    default; a second source joins under its own key (D-26: FotMob
+    rows join under "xg_fotmob") — the no-mix rule: never averaged,
+    never written over the first source's field. Each side's value is the
     mean of that team's OWN xG across its n most recent rows from the
     given source (a team's own xG in a match is home_xg when the team
     was home, away_xg when away). Only team-mode rows join (row["team"]
@@ -763,7 +767,7 @@ def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N):
     only known after full time, so joining one would leak the result
     into a pre-match verdict. A side with no rows gets None — never
     invented, never substituted from the other source (no-mix rule).
-    Only verdict["xg"] is written; every other key is untouched. The
+    Only verdict[key] is written; every other key is untouched. The
     per-match rows are the audit trail and live in the run folder's xG
     output file, not on the verdict.
     """
@@ -787,7 +791,7 @@ def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N):
             return None
         return round(sum(own) / len(own), 3)
 
-    verdict["xg"] = {
+    verdict[key] = {
         "home": side_xg(verdict.get("home")),
         "away": side_xg(verdict.get("away")),
         "source": source,

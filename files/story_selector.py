@@ -110,6 +110,7 @@ import sys
 from datetime import datetime, timezone
 
 from goat_scoring import edge_component
+import xg_provenance
 
 # --- Phase 1 Slice C (D4/D17/D18/D19, 3 Dec 2026) -------------------------
 # New modules land alongside this file; the import is guarded so the
@@ -1029,7 +1030,43 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     played_a = _num(_first(fotmob.get("xg_away") or {}, "played"))
     feats["xg_present"] = bool(coverage.get("xg_present")) or (
         xg_home is not None or xg_away is not None)
-    feats["xg_w_used"] = 0.5  # real xG weight (0.25 proxy / 0 mirrored)
+    # D-26 (E9 provenance weighting): FotMob publishes measured (real)
+    # xG unless the block records another kind (``xg_kind``). Each
+    # side blends at its own weight; the pair counts as real only
+    # when BOTH sides are real, so the single reported weight
+    # (``xg_w_used``) is the pair weight (the weaker side). An absent
+    # side weighs 0.0 and simply does not blend — the goals rate
+    # stands. The old hardcoded 0.5 (the legacy ORACLE sidecar
+    # weight) is gone: real xG now blends at 1.0.
+    _xg_kind = fotmob.get("xg_kind")
+    _home_cls = (xg_provenance.classify_xg(source="fotmob", kind=_xg_kind)
+                 if xg_home is not None else None)
+    _away_cls = (xg_provenance.classify_xg(source="fotmob", kind=_xg_kind)
+                 if xg_away is not None else None)
+    feats["xg_w_home"] = _home_cls["weight"] if _home_cls else 0.0
+    feats["xg_w_away"] = _away_cls["weight"] if _away_cls else 0.0
+    feats["xg_home_kind"] = _home_cls["kind"] if _home_cls else "none"
+    feats["xg_away_kind"] = _away_cls["kind"] if _away_cls else "none"
+    # The single reported weight is the pair weight (the weaker side)
+    # when both sides are present; when only one side has xG it is
+    # that side's weight, and xg_pair_complete says the pair is
+    # partial — the present side still blends at its own weight, the
+    # absent side simply does not blend.
+    if _home_cls is not None and _away_cls is not None:
+        _pair = xg_provenance.classify_xg_pair(_home_cls, _away_cls)
+        feats["xg_kind"] = _pair["kind"]
+        feats["xg_w_used"] = _pair["weight"]
+        feats["xg_pair_complete"] = True
+    elif _home_cls is not None or _away_cls is not None:
+        _one = _home_cls or _away_cls
+        feats["xg_kind"] = _one["kind"]
+        feats["xg_w_used"] = _one["weight"]
+        feats["xg_pair_complete"] = False
+    else:
+        feats["xg_kind"] = "none"
+        feats["xg_w_used"] = 0.0
+        feats["xg_pair_complete"] = False
+    feats["xg_source"] = "fotmob" if (_home_cls or _away_cls) else "none"
     if xg_home is not None and played_h:
         feats["xg_home_pg"] = xg_home / played_h
         feats["xg_home_conc_pg"] = (xg_home_c or 0.0) / played_h
@@ -1532,16 +1569,20 @@ def stats_lambdas(feats):
     Floor lambda at 0.05.
     """
     lg_h, lg_a = LEAGUE_DEFAULTS["goals_home"], LEAGUE_DEFAULTS["goals_away"]
+    # D-26: per-side provenance weights (build_features sets
+    # xg_w_home / xg_w_away from the xG record's source; the
+    # xg_w_used fallback keeps the legacy 0.5 for hand-built feats
+    # dicts that carry no provenance).
     w = feats.get("xg_w_used", 0.5)
+    w_home = feats.get("xg_w_home", w)
+    w_away = feats.get("xg_w_away", w)
     # Blend each venue rate toward its xG per-game value where both exist.
-    def _blend(rate, xg_val):
-        if xg_val is None:
-            return rate
-        return (1.0 - w) * rate + w * xg_val
-    ah = _blend(feats["ah"], feats.get("xg_home_pg"))
-    da = _blend(feats["da"], feats.get("xg_away_conc_pg"))
-    aa = _blend(feats["aa"], feats.get("xg_away_pg"))
-    dh = _blend(feats["dh"], feats.get("xg_home_conc_pg"))
+    # The formula is ORACLE blended(): (1 - w) * rate + w * xg, shared
+    # with xg_provenance so the two can never drift apart.
+    ah = xg_provenance.blend(feats["ah"], feats.get("xg_home_pg"), w_home)
+    da = xg_provenance.blend(feats["da"], feats.get("xg_away_conc_pg"), w_away)
+    aa = xg_provenance.blend(feats["aa"], feats.get("xg_away_pg"), w_away)
+    dh = xg_provenance.blend(feats["dh"], feats.get("xg_home_conc_pg"), w_home)
     lh = count_lambda(shrunk_rate(ah, feats["n_ah"], lg_h),
                       shrunk_rate(da, feats["n_da"], lg_h), lg_h)
     la = count_lambda(shrunk_rate(aa, feats["n_aa"], lg_a),
@@ -4170,6 +4211,11 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["lambda_source"] = feats.get("lambda_source")
     verdict["lambda_fallback"] = bool(feats.get("lambda_fallback"))
     verdict["xg_w_used"] = feats["xg_w_used"]
+    verdict["xg_kind"] = feats.get("xg_kind")
+    verdict["xg_source"] = feats.get("xg_source")
+    verdict["xg_w_home"] = feats.get("xg_w_home")
+    verdict["xg_w_away"] = feats.get("xg_w_away")
+    verdict["xg_pair_complete"] = bool(feats.get("xg_pair_complete"))
     # Step 3: goals grid + half splits.
     rho = (m2 or {}).get("rho", RHO_M0)
     p_infl = (m2 or {}).get("p_infl", 0.0)

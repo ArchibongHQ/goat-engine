@@ -276,6 +276,13 @@ def build_packet_block(raw_block, derived=None, parsed=None, run_date=None):
         "league_avg_away_xg": pick("avg_away_xg"),
         "xg_populated": pick("xg_populated"),
         "fotmob_xg_already_present": raw_xg.get("fotmob_xg_already_present"),
+        # D-26: provenance for the Use-4 xG. The HxG/AxG columns are
+        # football-data's published (measured) xG — kind "real",
+        # weight 1.0 — so a consumer can weigh them without guessing
+        # where they came from. The weight itself is derived from the
+        # kind by xg_provenance, never stored (it depends on the mode).
+        "xg_src": "football-data",
+        "xg_kind": "real",
         "note": raw_xg.get("note") or
                 "football-data xG fills the gap where FotMob has none",
     }
