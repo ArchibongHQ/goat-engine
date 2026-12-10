@@ -15,7 +15,7 @@
    "fixtures_9_10dec": 239,
    "family": "1x2",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for 1x2 \u2014 priced by the 1x2 builder."
   },
   {
    "market": "1X2 & GG/NG",
@@ -29,7 +29,7 @@
    "fixtures_9_10dec": 151,
    "family": "result_and_totals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for result_and_totals \u2014 priced by the result_and_totals builder."
   },
   {
    "market": "1X2 - 1UP",
@@ -330,7 +330,7 @@
    "fixtures_9_10dec": 167,
    "family": "halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for halves \u2014 priced by the halves builder."
   },
   {
    "market": "1st Half - Sending Off",
@@ -631,7 +631,7 @@
    "fixtures_9_10dec": 166,
    "family": "halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for halves \u2014 priced by the halves builder."
   },
   {
    "market": "2nd Half - Draw No Bet",
@@ -701,7 +701,7 @@
    "fixtures_9_10dec": 167,
    "family": "second_half_goals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for second_half_goals \u2014 priced by the second_half_goals builder."
   },
   {
    "market": "2nd Half - Xth Goal",
@@ -792,7 +792,7 @@
    "fixtures_9_10dec": 194,
    "family": "team_totals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for team_totals \u2014 priced by the team_totals builder."
   },
   {
    "market": "Away Offsides Over/Under",
@@ -911,7 +911,7 @@
    "fixtures_9_10dec": 52,
    "family": "shots_on_target",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for shots_on_target \u2014 priced off the SoT lambdas (Phase 1)."
   },
   {
    "market": "Away Team Tackles Over/Under",
@@ -939,7 +939,7 @@
    "fixtures_9_10dec": 68,
    "family": "corners",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for corners \u2014 priced by the corners builder."
   },
   {
    "market": "Away Team Win To Nil",
@@ -974,7 +974,7 @@
    "fixtures_9_10dec": 164,
    "family": "both_halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for both_halves \u2014 priced by the both_halves builder."
   },
   {
    "market": "Away To Win Both Halves",
@@ -988,7 +988,7 @@
    "fixtures_9_10dec": 142,
    "family": "halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for halves \u2014 priced by the halves builder."
   },
   {
    "market": "BG - 1st Half - Correct Score",
@@ -1030,21 +1030,21 @@
    "fixtures_9_10dec": 61,
    "family": "both_halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for both_halves \u2014 priced by the both_halves builder."
   },
   {
    "market": "Both Halves Over X.5",
    "fixtures_9_10dec": 162,
    "family": "both_halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for both_halves \u2014 priced by the both_halves builder."
   },
   {
    "market": "Both Halves Under X.5",
    "fixtures_9_10dec": 162,
    "family": "both_halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for both_halves \u2014 priced by the both_halves builder."
   },
   {
    "market": "Both Teams to Receive 2+ Cards",
@@ -1079,7 +1079,7 @@
    "fixtures_9_10dec": 65,
    "family": "corners",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for corners \u2014 priced by the corners builder."
   },
   {
    "market": "Corners 1X2",
@@ -1128,7 +1128,7 @@
    "fixtures_9_10dec": 230,
    "family": "double_chance",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for double_chance \u2014 priced by the double_chance builder."
   },
   {
    "market": "Double Chance & GG/NG",
@@ -1156,7 +1156,7 @@
    "fixtures_9_10dec": 230,
    "family": "draw_no_bet",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for draw_no_bet \u2014 priced by the draw_no_bet builder."
   },
   {
    "market": "Draw Or Any Clean Sheet",
@@ -1170,7 +1170,7 @@
    "fixtures_9_10dec": 150,
    "family": "draw_or_btts",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for draw_or_btts \u2014 priced from the exact Poisson grid (Phase 1)."
   },
   {
    "market": "Draw Or Over X.5",
@@ -1212,28 +1212,28 @@
    "fixtures_9_10dec": 217,
    "family": "excluded_number_of_goals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for excluded_number_of_goals \u2014 priced by the excluded_number_of_goals builder."
   },
   {
    "market": "Excluded Goals - 1st Half",
    "fixtures_9_10dec": 160,
    "family": "excluded_number_of_goals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for excluded_number_of_goals \u2014 priced by the excluded_number_of_goals builder."
   },
   {
    "market": "Excluded Goals - Away",
    "fixtures_9_10dec": 189,
    "family": "excluded_number_of_goals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for excluded_number_of_goals \u2014 priced by the excluded_number_of_goals builder."
   },
   {
    "market": "Excluded Goals - Home",
    "fixtures_9_10dec": 189,
    "family": "excluded_number_of_goals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for excluded_number_of_goals \u2014 priced by the excluded_number_of_goals builder."
   },
   {
    "market": "First Half Offsides 1X2",
@@ -1289,7 +1289,7 @@
    "fixtures_9_10dec": 195,
    "family": "btts",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for btts \u2014 priced by the btts builder."
   },
   {
    "market": "GG/NG 2+",
@@ -1303,28 +1303,28 @@
    "fixtures_9_10dec": 216,
    "family": "goal_bounds",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for goal_bounds \u2014 priced by the goal_bounds builder."
   },
   {
    "market": "Goal Bounds - 1st Half",
    "fixtures_9_10dec": 160,
    "family": "goal_bounds",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for goal_bounds \u2014 priced by the goal_bounds builder."
   },
   {
    "market": "Goal Bounds - Away",
    "fixtures_9_10dec": 189,
    "family": "goal_bounds",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for goal_bounds \u2014 priced by the goal_bounds builder."
   },
   {
    "market": "Goal Bounds - Home",
    "fixtures_9_10dec": 189,
    "family": "goal_bounds",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for goal_bounds \u2014 priced by the goal_bounds builder."
   },
   {
    "market": "Goal Kicks 1x2",
@@ -1485,7 +1485,7 @@
    "fixtures_9_10dec": 222,
    "family": "handicap_3way",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for handicap_3way \u2014 priced by the handicap_3way builder."
   },
   {
    "market": "Highest Scoring Half",
@@ -1513,7 +1513,7 @@
    "fixtures_9_10dec": 194,
    "family": "team_totals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for team_totals \u2014 priced by the team_totals builder."
   },
   {
    "market": "Home Offsides Over/Under",
@@ -1632,7 +1632,7 @@
    "fixtures_9_10dec": 52,
    "family": "shots_on_target",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for shots_on_target \u2014 priced off the SoT lambdas (Phase 1)."
   },
   {
    "market": "Home Team Tackles Over/Under",
@@ -1660,7 +1660,7 @@
    "fixtures_9_10dec": 68,
    "family": "corners",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for corners \u2014 priced by the corners builder."
   },
   {
    "market": "Home Team Win To Nil",
@@ -1695,7 +1695,7 @@
    "fixtures_9_10dec": 164,
    "family": "both_halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for both_halves \u2014 priced by the both_halves builder."
   },
   {
    "market": "Home To Win Both Halves",
@@ -1709,7 +1709,7 @@
    "fixtures_9_10dec": 142,
    "family": "halves",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for halves \u2014 priced by the halves builder."
   },
   {
    "market": "Last Corner",
@@ -1821,7 +1821,7 @@
    "fixtures_9_10dec": 228,
    "family": "totals",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for totals \u2014 priced by the totals builder."
   },
   {
    "market": "Over/Under & GG/NG",
@@ -2094,7 +2094,7 @@
    "fixtures_9_10dec": 52,
    "family": "shots_on_target",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for shots_on_target \u2014 priced off the SoT lambdas (Phase 1)."
   },
   {
    "market": "Smart Combo",
@@ -2143,7 +2143,7 @@
    "fixtures_9_10dec": 11,
    "family": "to_qualify",
    "status": "priced",
-   "reason": ""
+   "reason": "Candidate source for to_qualify \u2014 priced by the to_qualify builder."
   },
   {
    "market": "To Score A Header",
