@@ -1435,7 +1435,7 @@ def value_floor_check(v, cfg):
     floor. Raw edge is never consulted: it is miscalibrated on short
     prices, which is why the old F7 raw-edge gate was removed."""
     floor = _value_floor_of(cfg)
-    # F-330 haircut is a ranking demotion, not a gate: the floor
+    # F-331 haircut is a ranking demotion, not a gate: the floor
     # reads the pre-haircut calibrated edge when present.
     fh = v.get("family_haircut") or {}
     edge = _num(fh.get("value_edge_before"))
@@ -3799,7 +3799,7 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
             % len(eligible)), counts
 
 
-# F-330: halves super-family concentration guard. Fresh board 11 Dec:
+# F-331: halves super-family concentration guard. Fresh board 11 Dec:
 # halves+both_halves 36/51 selections (70.6%), Top 5 5/5, Defensible
 # 9/10. Correlated-theme exposure: many legs driven by one model
 # basis behave as one oversized position when that basis is wrong.
@@ -3843,7 +3843,7 @@ def haircut_copy(v):
     """Copy with family haircut applied to ranking/gate edges.
     Originals preserved under family_haircut; verdict untouched."""
     h = family_haircut_pts(v)
-    # F-330 quarantine as ranking demotion: claimed raw edge past
+    # F-331 quarantine as ranking demotion: claimed raw edge past
     # 10pts is penalised point-for-point (dose-response ROI
     # -31.2% halves / -36.2% non-halves at 15pts+), not hard
     # exclusion, which emptied band slips on replay boards.
@@ -3938,7 +3938,7 @@ def apply_halves_guard(built, eligible, cfg=None):
             legs.sort(key=lambda l: tuple(l.get("story_conviction")
                                           or ()), reverse=True)
         slip["combined_odds"] = combined_odds(legs)
-        note = ("halves guard (F-330): %s halves+both_halves capped "
+        note = ("halves guard (F-331): %s halves+both_halves capped "
                 "at %.0f%% (%d swapped for non-halves, %d dropped, "
                 "%d kept to hold band floor, no negative-value pad)"
                 % (name, 100 * HALVES_MAX_SHARE, swapped, dropped,
@@ -4050,7 +4050,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         cfg = load_config()
     elif isinstance(cfg, str):
         cfg = load_config(cfg)
-    # F-330 family haircut on copies: ranking/gate edges shrunk by
+    # F-331 family haircut on copies: ranking/gate edges shrunk by
     # partial-pooling family gap; original verdicts untouched. Runs
     # here so report and booker build identical slips.
     verdicts = [haircut_copy(v) if isinstance(v, dict) else v
@@ -4327,7 +4327,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         if not _info.get("legs") and not _info.get("empty_reason"):
             _info["empty_reason"] = (
                 "no qualifying selections after family haircut / "
-                "raw-edge quarantine / halves guard (F-330)")
+                "raw-edge quarantine / halves guard (F-331)")
     apply_exact_duplicate_dedup(out)
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).

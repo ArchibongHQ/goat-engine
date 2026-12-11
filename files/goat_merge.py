@@ -1479,14 +1479,59 @@ def _with_odds_check(sv, rec):
     inside story_verdict; newer emits carry it in both. Merge-owned
     propagation needs it on the handoff either way. Returns a copy
     when attaching, never mutates the loaded record."""
-    if not isinstance(sv, dict) or sv.get("odds_check") is not None:
+    if not isinstance(sv, dict):
         return sv
-    oc = (rec or {}).get("odds_check")
-    if oc is None:
-        return sv
+    # Batch C (F-330): outer record also carries data_100/thin/xg and
+    # the story selection; attach any the handoff lacks so merge can
+    # propagate them onto the verdict for the data-honesty gate.
     out = dict(sv)
-    out["odds_check"] = oc
+    for key in ("odds_check", "data_100", "thin_data", "xg_kind",
+                "xg_source", "selection", "news_rows_verified"):
+        if out.get(key) is None and (rec or {}).get(key) is not None:
+            out[key] = (rec or {}).get(key)
     return out
+
+
+def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
+                         enrichment_by_id=None):
+    """Copy story data fields onto verdicts (Batch C, F-330).
+
+    story_data_100/story_thin_data/xg_kind/story_pick, odds
+    retrieved-at from the event inventory, verified news rows from
+    enrichment. data_honesty.reconcile (board gate) then publishes
+    the lower score and gates divergence/thin/stale odds."""
+    counts = {"propagated": 0, "no_story": 0}
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        sv = (story_by_eid or {}).get(v.get("eventId")) or {}
+        if not sv:
+            counts["no_story"] += 1
+        else:
+            if sv.get("data_100") is not None:
+                v["story_data_100"] = sv["data_100"]
+            if sv.get("thin_data") is not None:
+                v["story_thin_data"] = bool(sv["thin_data"])
+            for key in ("xg_kind", "xg_source"):
+                if sv.get(key) is not None:
+                    v[key] = sv[key]
+            sel = sv.get("selection") or {}
+            if sel.get("market"):
+                v["story_pick"] = {"market": sel.get("market"),
+                                   "outcome": sel.get("outcome")}
+            counts["propagated"] += 1
+        ev = (events_by_id or {}).get(v.get("eventId")) or {}
+        retrieved = (ev.get("odds") or {}).get("retrieved_at")
+        if retrieved and not v.get("odds_retrieved_at"):
+            v["odds_retrieved_at"] = retrieved
+        en = (enrichment_by_id or {}).get(v.get("eventId")) or {}
+        news = en.get("news") or {}
+        rows = 0
+        for side in ("home", "away"):
+            rows += len(((news.get(side) or {}).get("rows")) or [])
+        if news:
+            v["news_rows_verified"] = rows
+    return counts
 
 
 def _norm_pick_text(x):

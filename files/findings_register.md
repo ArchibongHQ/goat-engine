@@ -4089,7 +4089,18 @@
 - Verifier: `files/tests/test_f329_verifier_supported_split.py` (7 tests) plus recorded-board replay above.
 - Note: Batch E's parallel `honest_counts` split (PR #187) is superseded by this entry's `honest_counts`/`leg_outcome`; Batch E must rebase and drop its duplicate split, keeping render/ledger/family work.
 
-### F-330 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration
+### F-330 — Two data scores, story-thin ships, false story agreement
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/data_honesty.py`, `files/board_gate.py`, `files/goat_merge.py`, `files/merge_main.py`, `files/build_report.py`.
+- Claim: fresh board verdict vs story data scores diverged >=20 pts on 41/51 selections with slips/report using the higher; 6 story-thin (data_100=39) selections shipped thin_data=False; story_disagrees=False on 51/51 while exact story match was 4/51 and self-check agree 0/51; odds_check on 11/51, rationale odds ~18h stale; engine xG none 51/51 while rationale mentioned preview xG 49/51; news 100 with zero verified rows.
+- Evidence: `board-audit-fresh-2026-12-11/03-data-backing.md` audit 03 (51 selections checked); `files/tests/test_batch_c_data_honesty.py` replay through new gate: 51 selections -> 0 ship (40 data-honesty blocked, 11 odds-check blocked on stale recorded odds), rates exact-match 4/51, self-check agree 0/51.
+- Status: fixed
+- Fix: single published data score = lower of verdict/story (both preserved), published <40 or story-thin gates to NO_BET; divergence >=20 recorded/labelled (sanity replay: rubrics differ by construction, verdict median 85 vs story 55, divergence alone blocked 40/51 fresh-odds selections — double-counting the stricter rubric; fresh-odds replay ships 45/51, 6 thin blocked); story_disagrees truthful exact market+outcome, unaligned disagreement gated, aligned fall-through recorded; odds_check re-derived exact shipped market from inventory retrieved within 2h or gated; xG basis printed (Not publicly available when none); news capped 40 with zero verified rows; board rates published in verdicts doc and report.
+- Verifier: `files/tests/test_batch_c_data_honesty.py` (8 tests).
+
+### F-331 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration
 
 - Date: 2026-12-11
 - Severity: HIGH
@@ -4098,4 +4109,4 @@
 - Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/01-integrity.md`, `02-methodology.md`, `05-slips.md`; family audit on scored history (5-6 Dec excluded): halves gap +2.0pts roi/pick -0.094, both_halves gap +15.5pts roi -0.289 (n=32), corners gap +25.4pts roi -0.301 claimed_edge_inflated, AH/DC/goal_bounds underconfident — halves concentration is not supported by realised family returns.
 - Status: fixed
 - Fix: regen verifier iterates codes.json itself (renamed slips included) and requires the honesty section; checklist rep-build asserts honesty section + every booked code present; completeness takes board_generated_at freshness (stale sends named STALE_BEFORE_BOARD) and expected channel kinds (absent channel named), pipeline health derives board time from codes.json; halves super-family 35% cap on generic slips swap-or-drop, never negative pad, board-face concentration warning incl. super-family share; honest_counts splits contradicted hard vs model-only with board explanation; family_edge_audit.py claimed-vs-realised/CLV per family, never pooled.
-- Verifier: `files/tests/test_f330_batch_e.py` (11 tests).
+- Verifier: `files/tests/test_f331_batch_e.py` (11 tests).

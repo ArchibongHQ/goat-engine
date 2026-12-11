@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -28,7 +29,9 @@ def verdict(eid, home, away, **kw):
          "level": "Senior", "verdict": "SELECTION", "market": "1X2",
          "market_family": "1x2", "outcome": "Home", "odds": 1.90,
          "specifier": "", "confidence": 55.0, "value_edge": 3.0,
-         "raw_edge": 2.0, "implied_prob": 52.6, "thin_data": False,
+         "raw_edge": 2.0, "implied_prob": 52.6, "thin_data": False, "story_data_100": 75,
+         "odds_check": {"book_odds": 1.90},
+         "odds_retrieved_at": datetime.now(timezone.utc).isoformat(),
          "rationale": "Model lambda H 1.60 / A 1.00.",
          "score_breakdown": {"data": 80, "confidence": 55, "edge": 55,
                              "lowvar": 50, "news": 70, "total": 60},

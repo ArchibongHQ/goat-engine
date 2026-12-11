@@ -213,7 +213,7 @@ def eligible_legs_v2(verdicts, cfg, regen_time=None,
             ineligible.append((v, "kicked_off"))
             continue
         ok, reason = eligibility_v2(v, cfg)
-        # F-330 dose-response quarantine is a ranking demotion in
+        # F-331 dose-response quarantine is a ranking demotion in
         # slip_builder.haircut_copy (excess raw edge past 10pts
         # penalised point-for-point), not hard exclusion.
         if ok:
@@ -349,7 +349,7 @@ def format_eligibility_report(report):
            fs.get("hard", 0), fs.get("model_disagreement", 0)))
     if fs.get("model_disagreement"):
         lines.append(
-            "Verifier labels split (F-330): hard-integrity flags "
+            "Verifier labels split (F-331): hard-integrity flags "
             "exclude; model-disagreement labels (D4/D5/D6) ship "
             "labelled. Self-check SUPPORTED requires zero model "
             "disagreement, so supported=0 alone is not a hard fail "
@@ -531,7 +531,7 @@ def selection_exclusions(built, verdicts, cfg, regen_time=None,
                     "exclusion_reason": reason})
     return out
 
-# F-330 guard/haircut/quarantine live in slip_builder so report and
+# F-331 guard/haircut/quarantine live in slip_builder so report and
 # booker build identical slips; re-exported here for callers/tests.
 HALVES_SUPERFAMILY = slip_builder.HALVES_SUPERFAMILY
 HALVES_MAX_SHARE = slip_builder.HALVES_MAX_SHARE

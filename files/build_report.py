@@ -38,6 +38,10 @@ try:
 except ImportError:
     board_honesty = None
 try:
+    import data_honesty  # Batch C: rates + xG basis
+except Exception:
+    data_honesty = None
+try:
     import market_coverage  # Batch C: per-family pricing coverage
 except ImportError:
     market_coverage = None
@@ -2192,7 +2196,7 @@ def market_diversity(verdicts, events=None):
     flagged = sorted(((f, shares[f]) for f in counts
                       if shares[f] > DIVERSITY_SHARE_FLAG),
                      key=lambda t: -t[1])
-    # F-330: halves+both_halves are one super-family (one model
+    # F-331: halves+both_halves are one super-family (one model
     # basis); 43.1% + 27.5% = 70.6% on the 11 Dec fresh board hid
     # behind two family names.
     halves_n = counts.get("halves", 0) + counts.get("both_halves", 0)
@@ -2252,6 +2256,20 @@ def ad_wiring_section(verdicts, slips, events):
     pricing coverage table, and selection family distribution.
     Every block fail-open with a plain unavailable line."""
     parts = ["<h2 id='board-honesty'>Board honesty, eligibility and coverage</h2>"]
+    if data_honesty is not None:
+        _r = data_honesty.board_rates(verdicts)
+        parts.append(
+            "<p>Story exact-match %s/%s, self-check agree %s/%s "
+            "(contradicted %s) — %s.</p>" % (
+                _r["story_exact_match"], _r["selections"],
+                _r["selfcheck_agree"], _r["selections"],
+                _r["selfcheck_contradicted"], esc(_r["label"])))
+        _xg = {}
+        for _v in verdicts or []:
+            if _v.get("verdict") == "SELECTION":
+                _b = _v.get("xg_basis") or "engine xG: Not publicly available"
+                _xg[_b] = _xg.get(_b, 0) + 1
+        parts.append("<p>xG basis: %s</p>" % esc(str(_xg)))
     if LAST_ELIGIBILITY_LINES:
         parts.append("<h3>Slip eligibility</h3><ul>" + "".join(
             f"<li>{esc(line)}</li>" for line in LAST_ELIGIBILITY_LINES)
