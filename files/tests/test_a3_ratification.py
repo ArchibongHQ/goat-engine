@@ -233,8 +233,8 @@ class MutantV2Test(unittest.TestCase):
         shutil.rmtree(self.td, ignore_errors=True)
 
     def test_r11_duplicate_eventid_is_killed(self):
-        """103 FAIL -> 106 FAIL (Batch A R27 re-baseline 11 Dec 2026:
-        frozen board baseline 5 -> 103 FAIL, 98 R27 gate findings); the new FAILs are R11 on the duplicated id
+        """119 FAIL -> 122 FAIL (Batch B coherence re-baseline 11 Dec 2026:
+        frozen board baseline 103 -> 119 FAIL, raw-edge R27 findings added); the new FAILs are R11 on the duplicated id
         (x1) plus the duplicated id's own phantom R11 (x2 — the duplicated
         verdict is itself a phantom 11111111 fixture). Baseline is 5 FAIL
         since the NE6 fix-8 backstop (3 phantom R11s + FCSB R25 + Morocco
@@ -251,11 +251,11 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R11", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("106 FAIL", out)
+        self.assertIn("122 FAIL", out)
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
-        used: 103 FAIL -> 107 FAIL (Batch A R27 re-baseline) with a new R21 FAIL (plus 2 R26 slip FAILs).
+        used: 119 FAIL -> 122 FAIL (Batch B coherence re-baseline) with a new R21 FAIL (plus 2 R26 slip FAILs).
         Baseline is 5 FAIL since the NE6 fix-8 backstop (3 phantom R11s +
         FCSB R25 + Morocco R21); it was 2 FAIL before the backstop landed
         2 Dec 2026."""
@@ -271,7 +271,7 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("107 FAIL", out)
+        self.assertIn("122 FAIL", out)
 
     def test_r21_strip_variant_prefers_coded_nobet(self):
         """Unit-level: with a coded NO_BET present, the strip variant is
