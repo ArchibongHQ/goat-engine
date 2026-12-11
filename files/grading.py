@@ -105,6 +105,8 @@ def _resolve_family(pick):
     fam = pick.get("market_family")
     if fam == "excluded_goals":
         return "excluded_number_of_goals"
+    if fam in ("halves_double_chance", "half_double_chance"):
+        return "halves"
     if fam:
         return fam
     market = str(pick.get("market") or "")
@@ -398,7 +400,7 @@ def grade_goat_pick(pick, result_row):
                 "reason": "no final result fetched for this fixture"}
     mr = build_match_result(result_row)
     odds = pick.get("odds")
-    fam = pick.get("market_family")
+    fam = _resolve_family(pick)
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
     spec = pick.get("specifier") or ""

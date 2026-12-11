@@ -1,6 +1,6 @@
 # Generated tables — families and slips
 
-Generated 2026-12-11 WAT by `files/generate_docs_tables.py` from `files/goat_merge.py` and `files/slips_config.json`. Do not hand-edit; regenerate instead. Counts reflect the branch base at generation time — regenerate after parallel batches land.
+Generated 2026-12-11 WAT by `files/generate_docs_tables.py` from `files/goat_merge.py` and `files/slips_config.json`. Do not hand-edit; regenerate instead. Counts reflect the code/config at generation time — regenerate after batches land.
 
 ## Family register (22 keys: 21 whitelist + 1 cut)
 
@@ -47,4 +47,4 @@ Generated 2026-12-11 WAT by `files/generate_docs_tables.py` from `files/goat_mer
 | `nonsenior` | NONSENIOR | 40 | `edge` | — |
 | `overnight` | Overnight | 40 | `edge` | — |
 
-Odds bands are the leading-digit bands decided 11 Dec 2026 (`3 odds` = [3, 4), `100 odds` = [100, 200), `1000 odds` = [1000, 2000), `20,000 odds` = [20000, 30000)). `slips_config.json` still carries the older target/ceiling pairs; migrating the config to band fields is pending, and this table must be regenerated when it lands.
+Odds bands are the leading-digit bands decided 11 Dec 2026 (`3 odds` = [3, 4), `100 odds` = [100, 200), `1000 odds` = [1000, 2000), `20,000 odds` = [20000, 30000)), read from each category's build fields in `slips_config.json` (floor/product_floor/target + ceiling). No band value is hardcoded in the generator.

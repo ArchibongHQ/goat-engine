@@ -8,13 +8,10 @@ truth instead: the family register is parsed from goat_merge.py
 slip table from slips_config.json. Output: docs/generated-tables.md.
 
 Leading-digit odds bands (decided 11 Dec 2026: a "3 odds" slip may land
-anywhere in [3,4), likewise 100/1000/20000) are not yet fields in
-slips_config.json -- the config still carries the older target/ceiling
-pairs. The generator prints the decided bands from LEADING_DIGIT_BANDS
-below and flags the config migration as pending; when the config gains
-band fields, read them from there and delete the constant. Regenerate
-after batches A-D land: counts here reflect the branch base they were
-generated from (stamped in the output).
+anywhere in [3,4), likewise 100/1000/20000) are read from each
+category's build fields in slips_config.json (floor/product_floor/target
++ ceiling), landed with the empty-slip methodology fix. No band values
+are hardcoded here.
 
 Usage: python3 generate_docs_tables.py [--out docs/generated-tables.md]
        [--check]   exit 1 if the committed file differs from generated
@@ -29,13 +26,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
-# Decided 11 Dec 2026 (leading-digit bands). Config migration pending.
-LEADING_DIGIT_BANDS = {
-    "three_odds": (3, 4),
-    "hundred_odds": (100, 200),
-    "thousand_odds": (1000, 2000),
-    "twenty_thousand_odds": (20000, 30000),
-}
+def odds_band(cat):
+    """Leading-digit band from config build fields, or None."""
+    build = cat.get("build") or {}
+    ceiling = build.get("ceiling")
+    if ceiling is None:
+        return None
+    floor = build.get("floor", build.get("product_floor",
+                                          build.get("target")))
+    if floor is None:
+        return None
+    return (floor, ceiling)
 
 
 def family_register(path=None):
@@ -75,8 +76,7 @@ def render(today=None):
         "Generated %s WAT by `files/generate_docs_tables.py` from "
         "`files/goat_merge.py` and `files/slips_config.json`. "
         "Do not hand-edit; regenerate instead. Counts reflect the "
-        "branch base at generation time — regenerate after parallel "
-        "batches land." % stamp,
+        "code/config at generation time — regenerate after batches land." % stamp,
         "",
         "## Family register (%d keys: %d whitelist + %d cut)" % (
             len(whitelist) + len(cut), len(whitelist), len(cut)),
@@ -98,7 +98,7 @@ def render(today=None):
     by_name = {c["name"]: c for c in cats}
     for name in approved:
         cat = by_name[name]
-        band = LEADING_DIGIT_BANDS.get(name)
+        band = odds_band(cat)
         band_s = "[%g, %g)" % band if band else "—"
         lines.append("| `%s` | %s | %s | `%s` | %s |" % (
             name, cat.get("display", name), cat.get("max_legs", "—"),
@@ -107,10 +107,10 @@ def render(today=None):
         "",
         "Odds bands are the leading-digit bands decided 11 Dec 2026 "
         "(`3 odds` = [3, 4), `100 odds` = [100, 200), `1000 odds` = "
-        "[1000, 2000), `20,000 odds` = [20000, 30000)). "
-        "`slips_config.json` still carries the older target/ceiling "
-        "pairs; migrating the config to band fields is pending, and "
-        "this table must be regenerated when it lands.",
+        "[1000, 2000), `20,000 odds` = [20000, 30000)), read from "
+        "each category's build fields in `slips_config.json` "
+        "(floor/product_floor/target + ceiling). No band value is "
+        "hardcoded in the generator.",
         "",
     ]
     return "\n".join(lines)

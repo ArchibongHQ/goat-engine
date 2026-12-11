@@ -3941,9 +3941,19 @@
 - Verifier: data-line/category tests in `files/tests/test_board_honesty.py`; dry-run above.
 - Register note: see F-314.
 
-### F-317 — Early-pass picks shipped exempt from Batch A gate; story odds_check dropped at merge (D-63)
 
-- Date: 2026-12-11 (D-63 cohort audit)
+### F-317 — Partial delivery never alerted: 8 Dec codes message never attempted, no absence check
+
+- Date: 2026-12-11 (ledger read-back resolution)
+- Severity: HIGH
+- Source: `files/delivery_ledger.py`, `files/pipeline_health.py`.
+- Claim: The 8 Dec Telegram codes message was never sent and never attempted (no INTENDED entry); dedupe and integrity checks only inspect entries that exist, so nothing alerted that day. Message-id sequence read-back proved NOT_SENT; entry resolved append-only 11 Dec.
+- Evidence: Live ledger 8 Dec SENT families = report + all_fixtures only; `delivery_ledger.py completeness --run-date 2026-12-08` now exits 2 naming codes NOT_SENT, 11 Dec exits 0. Historical note: 4 Dec all_fixtures also absent (stream not yet running then) — guard is forward-looking from the 06:05 tick.
+- Status: fixed
+- Fix: `delivery_completeness` checks absence per channel: once any board family (codes/report/all-fixtures, canonicalised across sender label variants) is SENT, every family must be SENT; never-attempted and INTENDED/AMBIGUOUS/NOT_SENT-only families are named. Withheld-only day is complete. Wired into `pipeline_health.py check` past 06:00 WAT (06:05 cron): partial board or unreadable ledger alerts exit 2 same morning. Scope: ledger-recorded channels (Telegram); WhatsApp/main-chat sends are not in this ledger and remain unverified by this guard.
+- Verifier: `files/tests/test_f317_delivery_completeness.py` (9 tests) + live-ledger runs above.
+
+### F-318 — Early-pass- Date: 2026-12-11 (D-63 cohort audit)
 - Severity: HIGH
 - Source: `files/board_gate.py`, `files/merge_early.py`, `files/goat_merge.py`, `files/merge_main.py`, `files/story_selector.py`.
 - Claim: Early-pass selections were the worst cohort (-66.1% ROI) and exempt post-booking (`board_gate_early_exempt` recorded, never gated); story `odds_check` never reached final verdicts, so R27 unverified-story-odds FAIL could not fire.
