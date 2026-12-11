@@ -918,5 +918,46 @@ class TestIdentityAndShapes(unittest.TestCase):
         self.assertIn("RESULT: FAIL", out)
 
 
+class TestR27UnverifiedStoryOdds(unittest.TestCase):
+    """D-63 C1: a shipped selection with odds_check book_odds=None
+    (story price never verified against the book) must FAIL R27."""
+
+    def test_book_odds_none_fails_even_out_of_slip(self):
+        v = verdict(value_edge=3.0, odds_check={
+            "checked": True, "story_odds": 1.30, "book_odds": None,
+            "odds_source": "no odds recorded", "match": False})
+        code, out = run_validator([v])
+        self.assertEqual(code, 1, out)
+        self.assertIn("R27", out)
+        self.assertIn("unverified story odds", out)
+
+    def test_book_odds_present_passes(self):
+        v = verdict(value_edge=3.0, odds_check={
+            "checked": True, "story_odds": 1.30, "book_odds": 1.30,
+            "odds_source": "book", "match": True})
+        code, out = run_validator([v], {"top_10": {"legs": [v]}})
+        self.assertEqual(code, 0, out)
+
+    def test_no_odds_check_field_does_not_fail(self):
+        v = verdict(value_edge=3.0)
+        self.assertNotIn("odds_check", v)
+        code, out = run_validator([v], {"top_10": {"legs": [v]}})
+        self.assertEqual(code, 0, out)
+
+    def test_no_bet_with_unverified_odds_check_does_not_fail(self):
+        v = verdict(verdict="NO_BET", market=None, outcome=None,
+                    confidence=None, odds=None, market_family=None,
+                    no_bet_reason_code="no_value",
+                    no_bet_reason="No bet (no_value): Data score 80, "
+                                  "markets offered 10, best edge -1 "
+                                  "pts; rule: no value.",
+                    no_bet_bucket="no_value",
+                    odds_check={"checked": False, "story_odds": None,
+                                "book_odds": None,
+                                "odds_source": "no odds recorded"})
+        code, out = run_validator([v])
+        self.assertEqual(code, 0, out)
+
+
 if __name__ == "__main__":
     unittest.main()

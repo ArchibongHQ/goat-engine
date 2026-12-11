@@ -96,6 +96,11 @@ Checks:
   R24  every slip leg carries market_id + specifier + outcome (bookAs fields).
   R26  every slip leg's eventId is a selection in the verdicts, and its
        bookAs triple matches the verdict.
+  R27  Batch A board gate (board_gate.py) plus: a shipped SELECTION
+       carrying an odds_check whose book_odds is None (story price
+       never verified against the book) FAILs — unverified story odds
+       never ship. Selections without an odds_check field (legacy /
+       other paths) do not fail on this clause.
 
 Exit 0 = PASS (board may be booked). Exit 1 = FAIL (do not book).
 """
@@ -488,6 +493,25 @@ def main():
     # lean without a written data-backed reason; reason text names the
     # shipped market/outcome; NO_BET records carry no market/confidence
     # and always carry a written reason. Single home: board_gate.py.
+    # D-63 C1: unverified story odds never ship. A SELECTION whose
+    # odds_check exists with book_odds None was priced from a story
+    # price the book never confirmed; that is a structural FAIL even
+    # out of slip. No odds_check field at all (legacy/other paths,
+    # where the check was never recorded on the verdict) does not
+    # fail here.
+    for _v in vs:
+        if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
+            continue
+        if "odds_check" not in _v or _v.get("odds_check") is None:
+            continue
+        _oc = _v.get("odds_check")
+        _book = _oc.get("book_odds") if isinstance(_oc, dict) else None
+        if _book is None:
+            fail("R27 %s v %s (%s): shipped selection has unverified "
+                 "story odds (odds_check book_odds is None) — %s %s "
+                 "@%s was never verified against the book"
+                 % (_v.get("home"), _v.get("away"), _v.get("eventId"),
+                    _v.get("market"), _v.get("outcome"), _v.get("odds")))
     try:
         import board_gate as _board_gate
         for _msg in _board_gate.reason_mismatches(vs):
