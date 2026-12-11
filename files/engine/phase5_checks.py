@@ -346,7 +346,7 @@ def honest_counts(leg_results):
     "verified_share": float} — verified means SUPPORTED only.
     """
     counts = {"supported": 0, "contradicted": 0, "unverified": 0}
-    # F-326 label split: supported=0 on the 11 Dec fresh board was
+    # F-327 label split: supported=0 on the 11 Dec fresh board was
     # structural — any D4/D5/D6 model disagreement makes the leg
     # MISMATCH, and their union covered all 46 contradicted legs.
     # Split contradicted into hard-integrity (D2/D3/D7/D8 disagree)

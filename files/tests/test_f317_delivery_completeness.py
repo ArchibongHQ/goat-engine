@@ -128,7 +128,7 @@ class HealthWiringTest(unittest.TestCase):
         early = datetime(2026, 12, 8, 5, 0, tzinfo=WAT)
         self.assertFalse(health.evaluate_health(
             runs, "2026-12-08", now=early, ledger_path=path)["alert"])
-        # F-326: complete means all three channels, not Telegram only.
+        # F-327: complete means all three channels, not Telegram only.
         runs, path = self._setup(_ledger(
             _entry("2026-12-08", "codes_text", "SENT"),
             _entry("2026-12-08", "report.html", "SENT"),

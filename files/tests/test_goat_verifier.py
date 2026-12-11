@@ -1055,18 +1055,23 @@ class TestConfigParity(GateTestCase):
 
     @requires_fixture("live_files")
     def test_good_board_is_p1_clean(self):
-        # Batch A R27 (11 Dec 2026): the fair-priced fixture legs carry
-        # slightly negative value_edge by construction (de-vigged
-        # probabilities), so R27 correctly flags exactly those three;
-        # no other P1 finding may appear on the self-consistent board.
+        # Batch A R27 + Batch B coherence (11 Dec 2026): the
+        # fair-priced fixture legs carry slightly negative
+        # value_edge/raw_edge by construction (de-vigged
+        # probabilities), so R27 correctly flags exactly those
+        # three legs on both counts; no other P1 finding may
+        # appear on the self-consistent board.
         board = good_board()
         self.write_board(board)
         code, result, _out = self.run_gate()
         findings = result["p1_findings"]
-        self.assertEqual(len(findings), 3, findings)
+        self.assertEqual(len(findings), 6, findings)
         for f in findings:
             self.assertEqual(f["rule"], "R27", f)
-            self.assertIn("negative_value_edge", f["text"], f)
+        self.assertEqual(
+            sum("negative_value_edge" in f["text"] for f in findings), 3)
+        self.assertEqual(
+            sum("raw_edge_nonpositive" in f["text"] for f in findings), 3)
 
     def test_mixed_board_produces_verdict_with_full_coverage(self):
         """One board carrying the bare-string crash shape, a DC leg

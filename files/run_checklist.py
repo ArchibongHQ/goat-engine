@@ -1587,7 +1587,7 @@ def main():
             rep_problems.append(f"report shows {n_sel_badges} Selection badges but the board has {n_sel} selections")
         if vs and n_nobet_badges != n_nobet:
             rep_problems.append(f"report shows {n_nobet_badges} No-bet badges but the board has {n_nobet} no-bets")
-        # F-326: honesty/eligibility section + every booked code must
+        # F-327: honesty/eligibility section + every booked code must
         # be in the rendered report (render-after-booking). The 11 Dec
         # fresh report missed both and no checklist item noticed.
         if "Board honesty, eligibility and coverage" not in html_text:

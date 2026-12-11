@@ -1,4 +1,4 @@
-"""F-326 batch E: render-after-booking, ledger freshness, halves
+"""F-327 batch E: render-after-booking, ledger freshness, halves
 guard, verifier label split, family edge audit."""
 import json
 import os
@@ -174,14 +174,16 @@ class HaircutQuarantineTest(unittest.TestCase):
                                    "value_edge": 12.0})
         self.assertLess(corners["value_edge"], 0)
 
-    def test_raw_edge_quarantine_drops_from_slip(self):
-        legs = [{"eventId": "sr:match:1", "market_family": "1x2",
-                 "value_edge": 5, "raw_edge": 16.0, "odds": 2.0},
-                {"eventId": "sr:match:2", "market_family": "1x2",
-                 "value_edge": 5, "raw_edge": 3.0, "odds": 2.0}]
-        built = {"top_5": {"legs": list(legs)},
-                 "lottery_ticket": {"legs": list(legs)}}
-        lines = se.apply_halves_guard(built, [])
-        self.assertEqual(len(built["top_5"]["legs"]), 1)
-        self.assertEqual(len(built["lottery_ticket"]["legs"]), 2)
-        self.assertTrue(any("raw-edge quarantine" in l for l in lines))
+    def test_raw_edge_quarantine_demotes_in_ranking(self):
+        # Excess claimed raw edge past 10pts penalised point-for-
+        # point in ranking edge; leg not hard-excluded (hard
+        # exclusion emptied band slips on replay boards).
+        inflated = se.haircut_copy(
+            {"market_family": "1x2", "value_edge": 5.0,
+             "raw_edge": 16.0})
+        honest = se.haircut_copy(
+            {"market_family": "1x2", "value_edge": 5.0,
+             "raw_edge": 3.0})
+        self.assertAlmostEqual(inflated["value_edge"], 5.0 - 1.5 - 6.0)
+        self.assertAlmostEqual(honest["value_edge"], 3.5)
+        self.assertLess(inflated["value_edge"], honest["value_edge"])
