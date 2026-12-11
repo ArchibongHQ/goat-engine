@@ -38,19 +38,16 @@ REGISTER = os.path.join(ITEM3, "findings_register.md")
 # F-robustness (3c): finding ids intentionally never assigned. The count
 # check below derives the expected heading count from the ids themselves
 # instead of hardcoding it, so the next filed finding cannot stale it.
-# Phase 8 rebase (11 Dec 2026): F-289 has landed (Phase 4, PR #125), so
-# it drops out of this set. Phase 8 files as F-301 because F-290 landed
-# with Phase 5 (PR #139) and the live register has already assigned
-# F-291–F-300 to findings not yet ported into this repo register. Those
-# ten ids are reserved here until their live entries are ported; remove
-# each from the set as its entry lands, or the count check fails.
+# Register reconcile (11 Dec 2026): the live-only entries F-291–F-300
+# and F-302–F-304 are ported into this repo register, so they drop out
+# of this set. The F-290 id collision is resolved as the live register
+# had it: F-290 is the nightly-settlement finding and the Phase 5
+# verifier entry (filed in the repo as F-290, PR #139) is F-302. What
+# remains unassigned is the original F-081–F-084 gap plus F-305–F-309,
+# claimed in flight by the empty-slip-categories branch; remove each
+# from the set as its entry lands, or the count check fails.
 KNOWN_UNASSIGNED_IDS = {
     "F-081", "F-082", "F-083", "F-084",
-    "F-291", "F-292", "F-293", "F-294", "F-295",
-    "F-296", "F-297", "F-298", "F-299", "F-300",
-    # Batch A (11 Dec 2026) files as F-310 to avoid the in-flight
-    # F-305..F-309 entries; F-302..F-304 are reserved until theirs land.
-    "F-302", "F-303", "F-304",
     "F-305", "F-306", "F-307", "F-308", "F-309",
 }
 # D-14 (10 Dec 2026): no extension needed — F-271–F-278 were claimed by

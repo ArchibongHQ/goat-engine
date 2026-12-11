@@ -61,12 +61,15 @@ REGISTER = os.path.join(GATE_DIR, "findings_register.md")
 # F-robustness (3c): finding ids intentionally never assigned. The count
 # check below derives the expected heading count from the ids themselves
 # instead of hardcoding it, so the next filed finding cannot stale it.
-# NOTE (Phase 8 rebase, 11 Dec 2026): this file reads the LIVE register
-# (GATE_DIR), which runs contiguously to F-300 apart from the gap below,
-# so no F-289/F-291–F-300 reservation belongs in this set. The repo
-# register ends at F-290 plus Phase 8's F-301; test_item3_acceptance.py
-# reserves F-291–F-300 there until the live entries are ported.
-KNOWN_UNASSIGNED_IDS = {"F-081", "F-082", "F-083", "F-084"}
+# NOTE (register reconcile, 11 Dec 2026): this file reads the LIVE
+# register (GATE_DIR). Live and repo registers are reconciled to the
+# same 307 entries (F-001–F-316), so this set matches
+# test_item3_acceptance.py: the original F-081–F-084 gap plus
+# F-305–F-309, claimed in flight by the empty-slip-categories branch.
+KNOWN_UNASSIGNED_IDS = {
+    "F-081", "F-082", "F-083", "F-084",
+    "F-305", "F-306", "F-307", "F-308", "F-309",
+}
 
 
 def run_validator(verdicts, slips=None, events=None):
