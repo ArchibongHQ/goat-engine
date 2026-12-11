@@ -814,8 +814,12 @@ for eid in ORDER:
         ve = round(ce, 1)
         # FIX 5 Dec 2026 (§2(b)): LowVar is estimate-uncertainty from
         # the engine/market lambda disagreement (lam_tot is the blended
-        # engine total lambda, lam_tot_book the book-implied one).
-        sb, tot = score(ce, conf, data, c['raw'], news,
+        # engine total lambda, lam_tot_book the book-implied one). The
+        # raw_pct argument is only the legacy fallback basis when fewer
+        # than two lambdas are available: pass conf_raw (P(win) for
+        # DC/DNB, §2(c)) as batch4/batch5 do, not c['raw'] (the DC
+        # union / DNB push-adjusted probability).
+        sb, tot = score(ce, conf, data, conf_raw, news,
                         engine_lam=lam_tot, market_lam=lam_tot_book, thin=thin)
         c['conf'] = round(conf); c['value_edge'] = ve; c['score_breakdown'] = sb; c['combined'] = tot
         # D-75 (F-283): record the probability the confidence was
