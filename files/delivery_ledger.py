@@ -83,7 +83,7 @@ Every send records the byte length and SHA-256 of exactly what went
 out (see ``content_digest`` / ``proof_for_text`` / ``proof_for_file``).
 Resolution of an unresolved entry is completion, not a rewrite.
 
-WhatsApp/main-chat coverage (F-318, 11 Dec 2026): record_channel_delivery
+WhatsApp/main-chat coverage (F-319, 11 Dec 2026): record_channel_delivery
 records those sends from evidence (cron run verified / read-back), and
 completeness expectations are channel-aware (WhatsApp board +
 all-fixtures + Feeling Lucky; main codes/report/all-fixtures).
@@ -956,7 +956,7 @@ def ledger_integrity_check(ledger_or_path):
 
 def record_channel_delivery(path, run_date, channel, artifact, evidence,
                             source_file=None, content=None):
-    """Record a WhatsApp/main-chat delivery from evidence (F-318).
+    """Record a WhatsApp/main-chat delivery from evidence (F-319).
 
     These channels have no Bot-API message_id; SENT requires a written
     evidence string (cron run id verified succeeded, message id, or
@@ -1010,7 +1010,7 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
 # all_fixtures_replacement), so completeness is judged on the family,
 # never the exact label.
 EXPECTED_FAMILIES = ("codes", "report", "all_fixtures")
-# F-318: channel-aware expectations. WhatsApp board job carries codes
+# F-319: channel-aware expectations. WhatsApp board job carries codes
 # text + report attachment in ONE message, so its family is "board";
 # Feeling Lucky is WhatsApp-only. Main chat gets codes/report/fixtures.
 CHANNEL_EXPECTED_FAMILIES = {
@@ -1387,7 +1387,7 @@ def main(argv):
     p.set_defaults(func=_cli_completeness)
 
     p = sub.add_parser("record-delivery", help="record a WhatsApp/"
-                       "main-chat delivery from evidence (F-318); "
+                       "main-chat delivery from evidence (F-319); "
                        "identical evidence deduplicates, never resends")
     p.add_argument("--run-date", required=True)
     p.add_argument("--channel", required=True,

@@ -3954,7 +3954,7 @@
 - Fix: `delivery_completeness` checks absence per channel: once any board family (codes/report/all-fixtures, canonicalised across sender label variants) is SENT, every family must be SENT; never-attempted and INTENDED/AMBIGUOUS/NOT_SENT-only families are named. Withheld-only day is complete. Wired into `pipeline_health.py check` past 06:00 WAT (06:05 cron): partial board or unreadable ledger alerts exit 2 same morning. Scope: ledger-recorded channels (Telegram); WhatsApp/main-chat sends are not in this ledger and remain unverified by this guard.
 - Verifier: `files/tests/test_f317_delivery_completeness.py` (9 tests) + live-ledger runs above.
 
-### F-318 — WhatsApp/main-chat sends unverifiable by completeness guard
+### F-319 — WhatsApp/main-chat sends unverifiable by completeness guard
 
 - Date: 2026-12-11
 - Severity: MEDIUM
