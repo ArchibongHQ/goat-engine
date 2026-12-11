@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""data_honesty.py — Batch C data/story honesty (audit 03, F-328).
+"""data_honesty.py — Batch C data/story honesty (audit 03, F-329).
 
 Peter's standing rule (11 Dec 2026 21:26 WAT): every selection is
 data-backed and directed by the story selector; no selection ships on
@@ -17,8 +17,14 @@ and news score 100 with zero verified news rows.
 
 Rules here (research-grounded, see PR): conflicting scores are both
 preserved, the published score is the conservative lower one, and a
-gap >= 20 pts is a hard gate (gap rule: investigate, do not average
-or cherry-pick the higher). Odds are re-checked against a price
+gap >= 20 pts is recorded/labelled (gap rule: investigate, do not
+average or cherry-pick the higher). Sanity replay 11 Dec: the two
+rubrics differ by construction (verdict median 85, story median 55),
+so divergence alone blocked 40/51 fresh-odds selections — double-
+counting the stricter story rubric. The gate is therefore the
+published (lower) score itself: thin / published < 40 never ships;
+divergence ships labelled when the lower score still clears 40.
+Odds are re-checked against a price
 retrieved within 2 hours; a stale or missing check on the shipped
 market blocks the selection (prices move before kickoff; value is
 only value at a price still available).
@@ -194,7 +200,7 @@ def honesty_violations(v):
     out = []
     div = _num(v.get("data_score_divergence"))
     if div is not None and div >= DIVERGENCE_GATE_PTS:
-        out.append("data_score_divergence")
+        v["data_score_divergence_label"] = True  # labelled, not gated
     published = _num(v.get("data_score_published"))
     if v.get("thin_data") or (published is not None
                               and published < DATA_FLOOR):

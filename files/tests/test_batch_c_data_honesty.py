@@ -30,11 +30,20 @@ class TestBatchC(unittest.TestCase):
         assert v["score_breakdown"]["data"] == 75
         assert v["verdict_data_score"] == 85 and v["story_data_100"] == 75
 
-    def test_divergence_20_gates_to_no_bet(self):
-        v = gate(sel(story_data_100=55))
-        assert v["verdict"] == "NO_BET"
-        assert v["no_bet_reason_code"] == "data_honesty_gate"
-        assert "divergence 30" in v["no_bet_reason"]
+    def test_divergence_20_labelled_not_gated_when_lower_clears_40(self):
+        # Rubrics differ by construction (replay medians 85 vs 55);
+        # divergence alone blocked 40/51. Lower score gates, gap labels.
+        v = sel(story_data_100=55)
+        v["odds_retrieved_at"] = datetime.now(timezone.utc).isoformat()
+        v = gate(v)
+        assert v["verdict"] == "SELECTION"
+        assert v["data_score_divergence"] == 30
+        assert v["data_score_divergence_label"] is True
+        assert v["data_score_published"] == 55
+        # Divergence with a thin lower score still gates.
+        thin = gate(sel(story_data_100=35, story_thin_data=True))
+        assert thin["verdict"] == "NO_BET"
+        assert thin["no_bet_reason_code"] == "data_honesty_gate"
 
     def test_story_thin_propagates_and_gates(self):
         v = gate(sel(story_data_100=39, story_thin_data=True,

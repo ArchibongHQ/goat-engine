@@ -4065,7 +4065,7 @@
 - Research: Dixon & Coles 1997 score grid -- one joint distribution prices all groupings coherently (predictionengine.app/learn/dixon-coles-soccer-model; sekin.in Dixon-Coles write-up, checked 11 Dec); unproven families shadow until proof, apparent edge from uncalibrated model is usually model error (footinsights.com "Can you beat the bookmaker with maths?"); coverage denominators published (dev.to coverage-gate audit).
 - Verifier: `files/tests/test_market_register_expand.py` (7 tests) plus neighbouring story/corners-coverage suites.
 
-### F-328 — Two data scores, story-thin ships, false story agreement
+### F-329 — Two data scores, story-thin ships, false story agreement
 
 - Date: 2026-12-11
 - Severity: HIGH
@@ -4073,5 +4073,5 @@
 - Claim: fresh board verdict vs story data scores diverged >=20 pts on 41/51 selections with slips/report using the higher; 6 story-thin (data_100=39) selections shipped thin_data=False; story_disagrees=False on 51/51 while exact story match was 4/51 and self-check agree 0/51; odds_check on 11/51, rationale odds ~18h stale; engine xG none 51/51 while rationale mentioned preview xG 49/51; news 100 with zero verified rows.
 - Evidence: audit 03 data-backing (51 selections checked); replay through new gate: 51 selections -> 0 ship (40 data-honesty blocked, 11 odds-check blocked on stale recorded odds), rates exact-match 4/51, self-check agree 0/51.
 - Status: fixed
-- Fix: single published data score = lower of verdict/story (both preserved), divergence >=20 or published <40 or story-thin gates to NO_BET; story_disagrees truthful exact market+outcome, unaligned disagreement gated, aligned fall-through recorded; odds_check re-derived exact shipped market from inventory retrieved within 2h or gated; xG basis printed (Not publicly available when none); news capped 40 with zero verified rows; board rates published in verdicts doc and report.
+- Fix: single published data score = lower of verdict/story (both preserved), published <40 or story-thin gates to NO_BET; divergence >=20 recorded/labelled (sanity replay: rubrics differ by construction, verdict median 85 vs story 55, divergence alone blocked 40/51 fresh-odds selections — double-counting the stricter rubric; fresh-odds replay ships 45/51, 6 thin blocked); story_disagrees truthful exact market+outcome, unaligned disagreement gated, aligned fall-through recorded; odds_check re-derived exact shipped market from inventory retrieved within 2h or gated; xG basis printed (Not publicly available when none); news capped 40 with zero verified rows; board rates published in verdicts doc and report.
 - Verifier: `files/tests/test_batch_c_data_honesty.py` (8 tests).
