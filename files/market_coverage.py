@@ -90,7 +90,7 @@ FAMILY_STAGE = {
     "both_halves": "priced", "halves": "priced",
     "second_half_goals": "partial", "draw_or_btts": "partial",
     "to_qualify": "partial",
-    "corners": "partial",        # NB Over lines selectable-path (F-313); all markets shadow-priced record-only (F-326)
+    "corners": "partial",        # NB Over lines selectable-path (F-313); all markets shadow-priced record-only (F-328)
     "team_totals": "partial",    # some half/team variants unpriced
     "asian_handicap": "partial", "handicap_3way": "partial",
     "asian_totals": "partial",   # distinct market rarely offered
@@ -213,7 +213,7 @@ if __name__ == "__main__":
 
 
 def corners_coverage_table(fixtures_markets):
-    """F-326 board-face table: corner markets offered per fixture count,
+    """F-328 board-face table: corner markets offered per fixture count,
     so "only team Over 3.5" is visible same-day. fixtures_markets is a
     list of iterables of offered market names."""
     from collections import Counter
@@ -226,7 +226,7 @@ def corners_coverage_table(fixtures_markets):
         offered.update(corner)
     n = len(fixtures_markets or [])
     lines = ["Corners coverage — offered on %d/%d fixtures; new markets "
-             "shadow-priced record-only until NB proof passes (F-326)"
+             "shadow-priced record-only until NB proof passes (F-328)"
              % (with_corners, n), "",
              "| corner market | fixtures offering |", "|---|---:|"]
     for name, count in offered.most_common():

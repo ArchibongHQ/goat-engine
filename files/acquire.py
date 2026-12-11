@@ -469,7 +469,7 @@ for ev in today:
         ev["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                       "market_count": len(flat), "markets": flat,
                       "market_names": [m["name"] for m in flat],
-                      # F-326: corners offered on 23/189 fixtures
+                      # F-328: corners offered on 23/189 fixtures
                       # 11 Dec; record per fixture so the inventory
                       # constraint is visible daily (detail fetch
                       # already runs per fixture; widening is

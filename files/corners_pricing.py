@@ -236,7 +236,7 @@ def price_corners(markets, ngr, thin=False):
     return cands
 
 
-# --- F-326: all offered corner markets, record-only shadow pricing ---
+# --- F-328: all offered corner markets, record-only shadow pricing ---
 # Audit 6 (11 Dec 2026): only team Over 3.5 ever selected; total lines,
 # handicaps, 1X2, ranges, team 2.5/5.5 never priced in the live pool.
 # Research: Yip et al. compound-Poisson corners (20,190 matches,
@@ -427,7 +427,7 @@ def price_all_corner_markets(markets, ngr):
 
 
 def line_exact_violations(selections, tol_pts=1.5):
-    """F-326 validator: a shipped corners Over leg carrying model_mu
+    """F-328 validator: a shipped corners Over leg carrying model_mu
     must recompute at its exact line (Arbroath Over 4.5 carrying the
     3.5 probability hard-fails). Selections without model_mu/line are
     skipped here (legacy paths); monotonicity across same-market lines
