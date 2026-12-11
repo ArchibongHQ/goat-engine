@@ -2261,6 +2261,9 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
                     "identical to Lottery ticket leg set and no distinct "
                     "candidate exists — duplicate dedup will empty it")
     qualified = len(pool)
+    # Rank-order presentation (see Tier 1 note): band-fit swaps may
+    # disturb accumulation order; the slip contract is rank order.
+    legs = RANKERS[_effective_rank_key(cat)](legs)
     shortfall = _accumulate_shortfall(
         legs, prod, target, cap, qualified,
         "empty: no eligible leg in the pool",
@@ -2488,6 +2491,9 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
     legs, prod, stopped, nxt = _accumulate_take(
         ranked, target, cap, build.get("ceiling"))
     qualified = len(pool)
+    # Rank-order presentation (see Tier 1 note): band-fit swaps may
+    # disturb accumulation order; the slip contract is rank order.
+    legs = RANKERS[_effective_rank_key(cat)](legs)
     shortfall = _accumulate_shortfall(
         legs, prod, target, cap, qualified,
         "empty: no evaluated Over 1.5 line in the pool",
@@ -3341,6 +3347,11 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         shortfall = ("no slip: book test failed — "
                      + "; ".join(acc["failed_tests"]) + "; " + acc_txt)
         return [], qualified, shortfall, notes
+    # Present in c_hat rank order: ceiling-fit accumulation may take
+    # a later leg before an earlier one, but slips.json legs are
+    # rank-ordered by contract (checklist slip-build verifies it).
+    would_be = sorted(would_be, key=lambda r: (-(r.get("c_hat") or 0),
+                                               r.get("kickoff_wat") or ""))
     legs = [_tier1_synthetic_leg(verdict_by_id[r["eventId"]], r,
                                  sharp_closes=sharp_closes,
                                  sharp_missing_reason=sharp_missing_reason,
@@ -4231,7 +4242,7 @@ LEG_FIELDS = (
     "kickoff_wat", "league", "level", "market", "market_family",
     "market_id", "odds", "outcome", "p_model_pct", "pivoted",
     "raw_edge", "raw_prob", "score_breakdown", "sourced_from",
-    "specifier", "thin_data", "value_edge",
+    "specifier", "thin_data", "value_edge", "c_hat",
 )
 
 

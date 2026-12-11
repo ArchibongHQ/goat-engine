@@ -423,6 +423,14 @@ def _stage1_odds(ev, mno, url, raw_path):
             st = 200 if js is not None else None
         return js, st
     js = curl_get_json(url, raw_path, source="bookie:event")
+    if not _has_markets(js) and (ev.get("marketCount_listing") or 0):
+        # Listing priced this fixture but detail returned empty
+        # (suspension / rate-limit shape): one live retry before
+        # recording an empty inventory.
+        note("bookie:event",
+             f"{ev['eventId']}: detail empty but listing marketCount="
+             f"{ev.get('marketCount_listing')}; retrying once")
+        js = curl_get_json(url, raw_path, source="bookie:event")
     if not _has_markets(js):
         # F-256: live fetch yielded no usable odds — fall back to the
         # early-pass cache when the fixture has a valid one.
@@ -462,6 +470,10 @@ for ev in today:
                       "market_count": len(flat), "markets": flat,
                       "market_names": [m["name"] for m in flat],
                       "lastOddsChangeTime": _latest_odds_change(flat)}
+        if not flat:
+            ev["odds"]["error"] = (
+                "empty detail inventory (listing marketCount=%s)"
+                % ev.get("marketCount_listing"))
     else:
         err = f"no usable response (HTTP {st})"
         if _LAST_BIZCODE.get("value") is not None and not js:
