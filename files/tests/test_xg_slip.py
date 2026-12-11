@@ -244,14 +244,17 @@ class TestXgSlipSynthetic(unittest.TestCase):
 
     def test_ineligible_xg_legs_stay_out(self):
         # An xG leg that fails the global contract must not enter:
-        # audit NOT_SUPPORTED, KEEP_LABELLED, and a calibrated edge
+        # audit NOT_SUPPORTED, hard M1 label, and a calibrated edge
         # below the -5.0 floor.
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(3)]
         vs.append(make_verdict(10, combined=99.0, xg=xg(),
                                audit="NOT_SUPPORTED"))
-        vs.append(make_verdict(11, combined=98.0, xg=xg(),
-                               action="KEEP_LABELLED", audit="SUPPORTED"))
+        hard = make_verdict(11, combined=98.0, xg=xg(),
+                            action="KEEP_LABELLED", audit="SUPPORTED")
+        hard["goal_verifier"]["trigger"] = "M1"
+        hard["goal_verifier"]["reason"] = "M1: synthetic hard"
+        vs.append(hard)
         vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
         out = slip_builder.build_slips(vs, None, self.cfg)
         # F10 Opp-1 (option b): on a 3-leg pool hundred_odds takes

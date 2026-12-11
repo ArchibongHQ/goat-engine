@@ -197,8 +197,8 @@ class TestSlipEligibilityNoBounds(unittest.TestCase):
 
     def test_supported_only_still_holds(self):
         import slip_builder
-        # Supported-only did not go away with the gate: a NOT_SUPPORTED
-        # audit is still ineligible, and KEEP_LABELLED never is.
+        # F-305: NOT_SUPPORTED audit still ineligible; KEEP_LABELLED
+        # model disagreement is labelled-but-eligible.
         v = self._verdict(odds=1.50, raw_prob=70.0, raw_edge=5.0,
                           audit="NOT_SUPPORTED")
         ok, _reason = slip_builder.eligibility(v, {})
@@ -206,7 +206,7 @@ class TestSlipEligibilityNoBounds(unittest.TestCase):
         v = self._verdict(odds=1.50, raw_prob=70.0, raw_edge=5.0,
                           action="KEEP_LABELLED")
         ok, _reason = slip_builder.eligibility(v, {})
-        self.assertFalse(ok)
+        self.assertTrue(ok)
 
 
 class TestSwapTargetNoFloor(unittest.TestCase):

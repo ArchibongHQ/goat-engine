@@ -36,9 +36,9 @@ def verdict(**kw):
 
 
 def cand(market, outcome, conf, value, raw=2.0, family="totals",
-         story_aligned=True):
+         story_aligned=True, odds=1.80):
     return {"market": market, "outcome": outcome, "family": family,
-            "odds": 1.80, "specifier": "", "edge": raw, "imp": 0.55,
+            "odds": odds, "specifier": "", "edge": raw, "imp": 0.55,
             "story_aligned": story_aligned,
             "score": {"conf": conf, "value_edge": value}}
 
@@ -241,6 +241,63 @@ class TestReasonReconciliation(unittest.TestCase):
         shipped = [v for v in board if v["verdict"] == "SELECTION"]
         self.assertTrue(all(v["confidence"] >= 40 for v in shipped))
         self.assertEqual(bg.reason_mismatches(board), [])
+
+
+class TestShortOddsPreference(unittest.TestCase):
+    """D-63 C1: <=1.10 is a fall-through preference, never a floor."""
+
+    def test_short_pick_swaps_to_longer_story_aligned_candidate(self):
+        v = verdict(odds=1.08, confidence=92.0)
+        cands = {"sr:match:1": {"cands": [
+            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+        rep = bg.apply_board_gate([v], cands)
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertEqual((v["market"], v["outcome"], v["odds"]),
+                         ("Over/Under", "Over 1.5", 1.45))
+        self.assertEqual(rep["fallthroughs"][0]["reason"],
+                         "short_odds_preference")
+        self.assertEqual(v["board_gate_fallthrough"]["reason"],
+                         "short_odds_preference")
+
+    def test_exactly_110_swaps_and_111_does_not(self):
+        for odds, swapped in ((1.10, True), (1.11, False)):
+            v = verdict(odds=odds, confidence=92.0)
+            cands = {"sr:match:1": {"cands": [
+                cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+            bg.apply_board_gate([v], cands)
+            self.assertEqual(v["odds"] == 1.45, swapped, odds)
+
+    def test_no_qualifying_candidate_short_pick_ships_unchanged(self):
+        pools = [
+            [cand("Over/Under", "Over 0.5", 95.0, 4.0, odds=1.05)],
+            [cand("Over/Under", "Over 1.5", 39.0, 4.0, odds=1.45)],
+            [cand("Over/Under", "Over 1.5", 62.0, -1.0, odds=1.45)],
+            [cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=None)],
+            [],
+        ]
+        for pool in pools:
+            v = verdict(odds=1.08, confidence=92.0)
+            rep = bg.apply_board_gate(
+                [v], {"sr:match:1": {"cands": pool}})
+            self.assertEqual(v["verdict"], "SELECTION")
+            self.assertEqual((v["market"], v["odds"]), ("1X2", 1.08))
+            self.assertEqual(rep["fallthroughs"], [])
+
+    def test_early_pass_booked_pick_is_never_swapped(self):
+        v = verdict(odds=1.05, confidence=95.0, early_pass_done=True)
+        cands = {"sr:match:1": {"cands": [
+            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+        rep = bg.apply_board_gate([v], cands)
+        self.assertEqual((v["market"], v["odds"]), ("1X2", 1.05))
+        self.assertEqual(rep["fallthroughs"], [])
+
+    def test_violation_fallthrough_prefers_odds_above_110(self):
+        v = verdict(confidence=17, value_edge=2.7)
+        cands = {"sr:match:1": {"cands": [
+            cand("Over/Under", "Over 0.5", 95.0, 9.0, odds=1.05),
+            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+        bg.apply_board_gate([v], cands)
+        self.assertEqual((v["outcome"], v["odds"]), ("Over 1.5", 1.45))
 
 
 if __name__ == "__main__":

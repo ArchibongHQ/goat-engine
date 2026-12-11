@@ -17,47 +17,26 @@ thresholds, pools, build order and board order.
 This module contains NO category lists, market lists, time windows, leg
 caps or odds bands of its own; it reads them from the config.
 
-Slip-eligibility contract (coordinator's decision, implemented exactly):
-a leg is slip-eligible iff its FINAL selection (post-swap) passes BOTH
-  (Q2) the Goal Verifier evidence audit verdict == SUPPORTED, and
-  (Q1) no strong disagreement from the story engine.
-Strong disagreement = the Goal Verifier action is SWAP with trigger
-GOAL_STORY or GOAL_BOTH, or action is KEEP_LABELLED with a story-driven
-trigger. Consequences: KEEP legs are eligible iff audit == SUPPORTED;
-KEEP_LABELLED legs are never eligible; SWAP legs are judged on the TARGET
-via goal_verifier.swap_target_audit — eligible iff that verdict is
-SUPPORTED, and NOT eligible when swap_target_audit is absent (the
-integration fallback).
+Slip-eligibility contract (Phase 5 alignment, 11 Dec 2026): a leg is
+slip-eligible unless it carries a HARD integrity failure — an M1/hard
+trigger, a NOT_SUPPORTED evidence audit (or NOT_SUPPORTED swap target),
+calibrated edge below the -5 floor, a cut family, an Under-direction
+selection, or a missing verifier block / swap-target audit. Model
+disagreement labels ship labelled AND eligible: GOAL_STORY / GOAL_BOTH
+KEEP_LABELLED legs, WEAKLY_SUPPORTED / UNVERIFIABLE audits, a
+self-check CONTRADICTED outcome without a hard trigger, and an
+unresolved story disagreement are all labelled-but-eligible. The
+VERIFIER_FLAG label alone never excludes a leg; it excludes only when
+the leg also carries a hard trigger. This contract applies with the
+Phase 4 flag ON or OFF (flag OFF still builds the 12-slip board; it no
+longer restores the pre-Phase-5 eligibility starvation).
 
-5 Dec 2026 value fix (FIX_PLAN §5/§9, Peter-approved): three further
-vetoes apply to every audit-passing leg, uniformly across all slips
-including the lottery quota (a slip books short rather than padding
-with a vetoed leg):
-  (V1) calibrated-edge floor (D-a A2): the recorded calibrated edge
-       (verdict ``value_edge``) must be >= -5. This is an EDGE floor,
-       not an odds floor: a 1.01 line with genuinely positive calibrated
-       edge could still book, and a 2.50 line with negative edge could
-       not. It explicitly reverses the NE31 no-gate principle for value
-       only; no odds ceiling/floor may decide a selection.
-  (V2) market-level whitelist (D-b B2, Amendments A2/A3 5 Dec 2026):
-       a leg in a cut family (asian_totals,
-       cards_shots_fouls_offsides) is ineligible, and H1 Over 0.5
-       legs are additionally excluded. 2nd Half Over 0.5 is KEPT
-       (Second Half Goals Over, key second_half_goals). Corners 10
-       stays (D-f).
-  (V3) story-disagreement block (D-d Dd1, flag-only): a pick carrying
-       ``story_disagrees: true`` with no ``story_resolution`` — or with
-       ``story_resolution`` "unresolved" (the merge's word for a
-       disagreement with no recorded reason) — cannot be booked until
-       a re-pick is recorded (``engine_stands:<reason>`` or
-       ``moved_to_story``). A recorded ``story_abstains:<scope>``
-       (fix round 3, C9: the story has no view on the pick's family,
-       corners only) is NOT a disagreement and releases the block.
-       The flag labels; it never deletes the leg from the board.
-Tier 1 (three_odds) synthetic legs bypass eligibility() by design
-(they carry no goal_verifier block — the block describes the selected
-pick, not the line) and keep the C2/C5 support test; the floor does
-not re-gate them.
+Family categories (match_result_10, halves_10, corners_10) draw
+candidate legs from each eligible fixture's evaluated_families
+best_line for the family's source families (config
+build.best_line_families), positive calibrated edge only, plus the
+fixture's final selection when it is itself in the family — one leg
+per fixture, ranked by calibrated edge, cap 10, thin days book short.
 
 Build order (config global.build_order): Tier 1 (three_odds) first, then
 Tier 5 pools + Tier 4 ticket, then Tier 2 from Tier 4, then Tier 3 from
@@ -1508,13 +1487,35 @@ def story_check(v):
     return False, "story_resolution_unrecognised:%s" % (res,)
 
 
+def is_under_direction(v):
+    """True when the selected side is Under-direction (rule 17):
+    an Under outcome on any market, an "Or Under" combo, Both Halves
+    Under Yes / Both Halves Over No, or a BTTS/GG No. The market name
+    "Over/Under" alone is not Under-direction — the side is."""
+    market = (v.get("market") or "").lower()
+    outcome = (v.get("outcome") or "").strip().lower()
+    if outcome.startswith("under"):
+        return True
+    if "or under" in market:
+        return True
+    if "both halves under" in market and outcome == "yes":
+        return True
+    if "both halves over" in market and outcome == "no":
+        return True
+    if outcome in ("no", "n") and ("btts" in market
+                                   or "both teams to score" in market
+                                   or "gg/ng" in market):
+        return True
+    return False
+
+
 def _post_audit_vetoes(v, cfg):
-    """The three value-fix vetoes on an audit-passing leg, in order:
-    story block, whitelist, value floor. Returns (True, "eligible")
-    or (False, reason)."""
-    ok, reason = story_check(v)
-    if not ok:
-        return False, reason
+    """The hard vetoes on an audit-passing leg, in order:
+    Under-direction, whitelist (cut families), value floor. A story
+    disagreement is a model label, not a veto (Phase 5 alignment).
+    Returns (True, "eligible") or (False, reason)."""
+    if is_under_direction(v):
+        return False, "under_direction"
     ok, reason = whitelist_check(v, cfg)
     if not ok:
         return False, reason
@@ -1538,92 +1539,67 @@ def _trigger_of(gv):
     return reason.split(":")[0].strip()
 
 
-def eligibility(v, cfg):
-    """The slip-eligibility contract for one verdict.
+HARD_TRIGGERS_DEFAULT = ("M1",)
+LABELLED_AUDITS = ("SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE")
 
-    Returns (eligible: bool, reason: str). The reason names the failing
-    check, or 'eligible'. The verdict's top-level fields are the FINAL
-    (post-swap) selection; goal_verifier.evidence_audit describes the
-    ORIGINAL pick for SWAP legs, so it is never used to judge a swap.
-    After the audit dispatch, the 5 Dec 2026 value-fix vetoes apply
-    (_post_audit_vetoes): story-disagreement block (D-d), market-level
-    whitelist (D-b), calibrated-edge floor >= -5 (D-a). A leg that fails
-    Q2/Q1 keeps its audit reason; only an audit-passing leg is vetoed.
+
+def _hard_trigger_of(v, cfg=None):
+    """The leg's hard-integrity trigger, or None. Hard triggers are
+    config global.eligibility.hard_triggers (default ["M1"]). Model
+    triggers (GOAL_STORY / GOAL_BOTH) are labels, never hard."""
+    gv = v.get("goal_verifier") if isinstance(v, dict) else None
+    if not isinstance(gv, dict):
+        return None
+    elig_cfg = ((cfg or {}).get("global") or {}).get("eligibility") or {}
+    hard = set(elig_cfg.get("hard_triggers") or HARD_TRIGGERS_DEFAULT)
+    trigger = _trigger_of(gv)
+    return trigger if trigger in hard else None
+
+
+def eligibility(v, cfg):
+    """The Phase 5 slip-eligibility contract for one verdict.
+
+    Returns (eligible: bool, reason: str). Excluded only for hard
+    integrity: missing verifier, M1/hard trigger, NOT_SUPPORTED audit
+    (or swap target), Under-direction, cut family, calibrated edge
+    below the floor. GOAL_STORY/GOAL_BOTH labels, WEAKLY_SUPPORTED /
+    UNVERIFIABLE audits, self-check CONTRADICTED without a hard
+    trigger, unresolved story disagreement and the VERIFIER_FLAG
+    label on a non-hard leg are labelled-but-eligible. Applies flag
+    ON and OFF alike.
     """
     elig_cfg = ((cfg.get("global") or {}).get("eligibility") or {})
-    supported = elig_cfg.get("audit_supported_verdict", "SUPPORTED")
-    ineligible_audits = set(
-        elig_cfg.get("audit_ineligible_verdicts") or
-        ["WEAKLY_SUPPORTED", "NOT_SUPPORTED", "UNVERIFIABLE"])
-    strong_triggers = set(
-        elig_cfg.get("strong_disagreement_triggers") or
-        ["GOAL_STORY", "GOAL_BOTH"])
     target_field = elig_cfg.get("swap_target_audit_field",
                                 "swap_target_audit")
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
-    if _phase4_enabled() and v.get("verifier_label") == "VERIFIER_FLAG":
-        # Phase 4 adopted slip list (Peter, 10 Dec 2026): a leg the
-        # verifier flagged ships labelled on the board, but it is
-        # NEVER slip-eligible — the flag is the evidence check, and
-        # the new list changes ordering, not eligibility. F-289: no
-        # slip path excluded flagged legs before this gate (the label
-        # was display-only); flag OFF keeps the old behaviour, so a
-        # flagged leg stays eligible there.
-        return False, "verifier_flag"
     gv = v.get("goal_verifier")
     if not isinstance(gv, dict):
         return False, "no_goal_verifier"
+    hard = _hard_trigger_of(v, cfg)
+    if hard:
+        return False, f"hard_trigger:{hard}"
+    if v.get("verifier_label") == "VERIFIER_FLAG" and hard:
+        return False, "verifier_flag_hard"
     action = gv.get("action")
-    # Phase 5: slip eligibility consults the engine self-check too.
-    # A leg the corrected re-derivation CONTRADICTS but the action
-    # left as KEEP cannot happen on a well-formed board (M1 fires
-    # clause (A), so the leg is swapped or labelled) — if it ever
-    # does, the leg is ineligible rather than silently shipping.
-    # (A C2 story/board disagreement is recorded on the board, not
-    # a veto: the published pick stands, per the merge rule.)
-    sc = _check_block(v)
-    if (isinstance(sc, dict) and sc.get("outcome") == "CONTRADICTED"
-            and action == "KEEP"):
-        return False, "selfcheck_contradicted"
-    audit = (gv.get("evidence_audit") or {}).get("verdict")
-    # F7 history (kept, not deleted). NE31 (2 Dec 2026, Peter: "No cap
-    # or gating anything"): the NE28 F7 hard gate lived here — it
-    # excluded an otherwise SUPPORTED leg from every slip when its RAW
-    # edge was under +3pts or (1X2) its raw probability was under 65%.
-    # It was REMOVED ENTIRELY (not reverted to a ranking penalty, not
-    # lowered), because raw edge is miscalibrated on short prices.
-    # 5 Dec 2026 value fix (FIX_PLAN §5, Peter-approved D-a A2): the
-    # gate returns in a NEW form — an EDGE gate, not the old raw-edge
-    # gate. A leg is slip-eligible only if its CALIBRATED edge
-    # (verdict ``value_edge``) is >= -5 (tolerance floor; the WEAKLY
-    # tripwire at <= -10 is the verifier's, §4). The old raw-edge < +3
-    # gate is NOT restored. The gate is enforced by _post_audit_vetoes()
-    # on every audit-passing leg below (KEEP and SWAP alike), alongside
-    # the D-b whitelist veto and the D-d story-disagreement block, so it
-    # applies to every slip uniformly, including the lottery quota —
-    # the lottery books short rather than padding with a below-floor leg.
-    if action == "KEEP":
-        if audit == supported:
-            return _post_audit_vetoes(v, cfg)
-        if audit in ineligible_audits:
-            return False, f"audit_{audit}"
-        return False, f"audit_{audit}"
-    if action == "KEEP_LABELLED":
-        # Never eligible: audit-driven means the audit is NOT_SUPPORTED;
-        # story-driven means Q1 strong disagreement.
-        return False, f"keep_labelled:{_trigger_of(gv)}"
     if action == "SWAP":
-        # The driver's audit describes the ORIGINAL pick, not the target.
         target = gv.get(target_field)
         if not isinstance(target, dict):
-            # Integration fallback: no re-audit of the target exists.
             return False, "swap_no_target_audit"
         target_verdict = target.get("verdict")
-        if target_verdict == supported:
-            return _post_audit_vetoes(v, cfg)
-        return False, f"swap_target_{target_verdict}"
-    return False, f"unknown_action:{action}"
+        if target_verdict == "NOT_SUPPORTED":
+            return False, "swap_target_NOT_SUPPORTED"
+        if target_verdict not in LABELLED_AUDITS:
+            return False, f"swap_target_{target_verdict}"
+        return _post_audit_vetoes(v, cfg)
+    if action not in ("KEEP", "KEEP_LABELLED"):
+        return False, f"unknown_action:{action}"
+    audit = (gv.get("evidence_audit") or {}).get("verdict")
+    if audit == "NOT_SUPPORTED":
+        return False, "audit_NOT_SUPPORTED"
+    if audit not in LABELLED_AUDITS:
+        return False, f"audit_{audit}"
+    return _post_audit_vetoes(v, cfg)
 
 
 def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
@@ -1818,6 +1794,17 @@ def senior_eligible(v):
     return False, cls, "%s fixture -> Non-senior slip only" % cls
 
 
+def is_nonsenior_leg(v):
+    """True when a leg belongs on NONSENIOR, never a senior slip:
+    level != Senior (Women's / U21 / ...), or the D-17 classifier
+    routes it non-senior. A missing level falls back to the
+    classifier alone."""
+    level = (v.get("level") or "").strip()
+    if level and level.lower() != "senior":
+        return True
+    return not senior_eligible(v)[0]
+
+
 def _filtered_pool(cat, eligible, cfg):
     """The shared pool filter for top_n and accumulate: pool split,
     family, low-variance, Over 1.5-only, story agreement, thin-data
@@ -1834,16 +1821,17 @@ def _filtered_pool(cat, eligible, cfg):
     build = cat["build"]
     if cat["name"] == "nonsenior":
         pool = [v for v in eligible
-                if not v.get("early_pass_done")
-                and not senior_eligible(v)[0]]
+                if not v.get("early_pass_done") and is_nonsenior_leg(v)]
     elif build["pool"] == "eligible_early":
-        pool = [v for v in eligible
-                if v.get("early_pass_done") and senior_eligible(v)[0]]
+        # Overnight is exempt from senior routing: early fixtures
+        # belong to the early pass whatever their level.
+        pool = [v for v in eligible if v.get("early_pass_done")]
     else:
-        # Main-run pools exclude early-pass legs: they belong to the
-        # Overnight slip (as before).
+        # Main-run senior pools exclude early-pass legs (Overnight)
+        # and non-senior legs (NONSENIOR, D-17 no mixing).
         pool = [v for v in eligible
-                if not v.get("early_pass_done") and senior_eligible(v)[0]]
+                if not v.get("early_pass_done")
+                and not is_nonsenior_leg(v)]
     # 5 Dec 2026 value fix (D-b B2): defence in depth — eligibility()
     # already vetoes cut-family / H1 Over 0.5 legs, so no such leg
     # can reach a pool; drop any that does anyway (e.g. a caller that
@@ -1872,8 +1860,177 @@ def _filtered_pool(cat, eligible, cfg):
     return pool
 
 
-def _build_top_n(cat, eligible, cfg):
+# --------------------------------------- family best-line pools (11 Dec)
+# A family category pool that only sees each fixture's single final
+# pick can almost never fill: on 11 Dec 2026 zero final selections
+# were corners while 19 fixtures carried a corners best_line (16 with
+# positive edge). Family pools therefore draw candidate legs from
+# evaluated_families.<family>.best_line per eligible fixture, plus the
+# final selection when it is itself in the family.
+
+FAMILY_BEST_LINE_SOURCES = {
+    "corners": ("corners",),
+    "match_result": ("1x2", "draw_no_bet", "double_chance"),
+    "halves": ("halves", "both_halves"),
+}
+
+
+def _family_sources(cat):
+    build = cat.get("build") or {}
+    src = build.get("best_line_families")
+    if isinstance(src, (list, tuple)) and src:
+        return tuple(str(s) for s in src)
+    return FAMILY_BEST_LINE_SOURCES.get(build.get("family") or "", ())
+
+
+def _valid_best_line(line):
+    """A best_line dict validated fail-closed for booking, or None."""
+    if not isinstance(line, dict):
+        return None
+    market, outcome = line.get("market"), line.get("outcome")
+    specifier, market_id = line.get("specifier"), line.get("market_id")
+    if not isinstance(market, str) or not market.strip():
+        return None
+    if not isinstance(outcome, str) or not outcome.strip():
+        return None
+    if not isinstance(specifier, str):
+        return None
+    if market_id is None or str(market_id).strip() == "":
+        return None
+    odds, edge = _num(line.get("odds")), _num(line.get("value_edge"))
+    if odds is None or odds <= 1.0 or edge is None or edge <= 0:
+        return None
+    if is_under_direction({"market": market, "outcome": outcome}):
+        return None
+    return line
+
+
+def _family_synthetic_leg(v, fam, line):
+    """A verdict-shaped leg for a family best line. Carries the exact
+    bookAs triple (market_id / market_name / specifier /
+    selection_desc) the booker binds on, sourced_from
+    "family_best_line:<family>" so the validator checks it against
+    the recorded best_line, never the final selection."""
+    leg = {
+        "eventId": v["eventId"], "home": v.get("home"),
+        "away": v.get("away"), "league": v.get("league"),
+        "level": v.get("level"), "kickoff_wat": v.get("kickoff_wat"),
+        "verdict": "SELECTION", "market": line["market"],
+        "market_family": fam, "market_id": str(line["market_id"]),
+        "specifier": line["specifier"], "outcome": line["outcome"],
+        "odds": float(line["odds"]),
+        "raw_prob": _num(line.get("raw_prob")),
+        "combined_score": _num(line.get("combined_score")) or 0,
+        "confidence": _num(line.get("confidence")) or 0,
+        "value_edge": float(line["value_edge"]),
+        "raw_edge": _num(line.get("raw_edge")),
+        "implied_prob": _num(line.get("implied_prob")),
+        "score_breakdown": line.get("score_breakdown"),
+        "thin_data": bool(v.get("thin_data")),
+        "early_pass_done": False, "pivoted": False,
+        "original_under_market": None,
+        "bookAs": {"market_id": str(line["market_id"]),
+                   "market_name": line["market"],
+                   "specifier": line["specifier"],
+                   "selection_desc": line["outcome"]},
+        "sourced_from": "family_best_line:%s" % fam,
+        "evaluated_not_selected": True,
+    }
+    if v.get("track") is not None:
+        leg["track"] = v["track"]
+    return leg
+
+
+def _family_candidates(cat, eligible, verdicts, cfg):
+    """Candidate legs for a family category: one per fixture, the
+    higher calibrated edge of (final selection in family, best
+    positive-edge best_line across the source families). Fixtures
+    must be slip-eligible senior main-run selections — a hard leg's
+    best line never enters. Ranked by calibrated edge."""
+    sources = _family_sources(cat)
+    family = (cat.get("build") or {}).get("family")
+    eligible_ids = {v["eventId"] for v in eligible
+                    if not v.get("early_pass_done")
+                    and not is_nonsenior_leg(v)}
+    by_id = {}
+    for v in (verdicts if verdicts is not None else eligible):
+        if isinstance(v, dict) and v.get("eventId") in eligible_ids:
+            by_id[v["eventId"]] = v
+    candidates, n_best, n_final = [], 0, 0
+    for eid, v in by_id.items():
+        options = []
+        if family and in_family(v, family, cfg) \
+                and not is_under_direction(v) \
+                and whitelist_check(v, cfg)[0]:
+            final_leg = dict(v)
+            if not final_leg.get("sourced_from"):
+                final_leg["sourced_from"] = "family_final_selection"
+            if not final_leg.get("bookAs"):
+                final_leg["bookAs"] = {
+                    "market_id": str(v.get("market_id") or ""),
+                    "market_name": v.get("market"),
+                    "specifier": v.get("specifier") or "",
+                    "selection_desc": v.get("outcome")}
+            options.append((_num(v.get("value_edge")) or 0.0,
+                            final_leg, "final"))
+        fams = v.get("evaluated_families") or {}
+        for fam in sources:
+            line = _valid_best_line((fams.get(fam) or {}).get("best_line")
+                                    if isinstance(fams.get(fam), dict)
+                                    else None)
+            if line is None:
+                continue
+            leg = _family_synthetic_leg(v, fam, line)
+            if not whitelist_check(leg, cfg)[0]:
+                continue
+            options.append((float(line["value_edge"]), leg, "best_line"))
+        if not options:
+            continue
+        options.sort(key=lambda o: (-o[0],
+                                    -(o[1].get("combined_score") or 0)))
+        _edge, leg, kind = options[0]
+        if kind == "best_line":
+            n_best += 1
+        else:
+            n_final += 1
+        candidates.append(leg)
+    if _phase7_on():
+        candidates.sort(key=lambda x: (
+            -(_num(x.get("value_edge")) or 0.0),
+            -(x.get("raw_prob") or 0), x.get("kickoff_wat") or "",
+            x["eventId"]))
+    else:
+        candidates.sort(key=lambda x: (
+            -(_num(x.get("value_edge")) or 0.0),
+            -(x.get("combined_score") or 0),
+            x.get("kickoff_wat") or "", x["eventId"]))
+    return candidates, {"best_line_candidates": n_best,
+                        "final_selection_candidates": n_final,
+                        "senior_eligible_fixtures": len(eligible_ids)}
+
+
+
+def _build_top_n(cat, eligible, cfg, verdicts=None):
     build = cat["build"]
+    if _family_sources(cat):
+        pool, counts = _family_candidates(cat, eligible, verdicts, cfg)
+        ranked = _one_leg_per_fixture(pool)
+        n = _effective_top_n(cat)
+        legs = ranked[:n]
+        shortfall = None
+        if len(legs) < n:
+            shortfall = (
+                f"books short: {len(legs)} of {n} — only {len(pool)} "
+                f"candidate leg(s) ({counts['best_line_candidates']} "
+                f"positive-edge best line(s), "
+                f"{counts['final_selection_candidates']} final "
+                f"selection(s)) among "
+                f"{counts['senior_eligible_fixtures']} senior eligible "
+                f"fixture(s); books short, never pads")
+        notes = ["family pool: %s candidate(s) from evaluated "
+                 "best lines + final selections, ranked by calibrated "
+                 "edge" % len(pool)]
+        return legs, len(pool), shortfall, notes
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
     n = _effective_top_n(cat)
@@ -1925,8 +2082,11 @@ def _accumulate_take(ranked, target, cap, ceiling=None):
             break
         nxt = prod * float(v["odds"])
         if ceiling is not None and nxt >= ceiling:
+            # Odds band (Peter, 11 Dec 2026): never exceed the
+            # ceiling, but try later legs that fit inside the band
+            # before stopping short below the floor.
             ceiling_stopped, ceiling_next = True, nxt
-            break
+            continue
         legs.append(v)
         prod = nxt
         if prod >= target:
@@ -1945,9 +2105,10 @@ def _accumulate_shortfall(legs, prod, target, cap, qualified, empty_text,
     if prod < target:
         if ceiling_stopped:
             return (f"target not reached: combined odds {prod:.2f} < "
-                    f"{target} — stopped by the {ceiling:.2f} ceiling: "
-                    f"the next leg would take combined odds to "
-                    f"{ceiling_next:.2f}; books short and reports it")
+                    f"{target} — band ceiling {ceiling:.2f} (exclusive): "
+                    f"no later leg fits inside the band (next would "
+                    f"reach {ceiling_next:.2f}); ships closest below "
+                    f"the floor with this reason")
         if len(legs) >= cap:
             why = f"after {len(legs)} leg(s) (cap {cap})"
         else:
@@ -1958,33 +2119,152 @@ def _accumulate_shortfall(legs, prod, target, cap, qualified, empty_text,
     return None
 
 
-def _build_accumulate(cat, eligible, cfg):
+def _extension_candidates(verdicts, legs, cfg):
+    """Remaining positive-edge selections for the 20,000-odds reach:
+    senior main-run SELECTIONs not already taken, not hard-excluded
+    (full eligibility must pass), ranked by calibrated edge then
+    odds. Hard legs are never resurrected by the reach."""
+    taken = {v["eventId"] for v in legs}
+    out = []
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("eventId") in taken:
+            continue
+        if v.get("verdict") != "SELECTION" or v.get("early_pass_done"):
+            continue
+        if is_nonsenior_leg(v):
+            continue
+        edge = _num(v.get("value_edge"))
+        if edge is None or edge <= 0 or (_num(v.get("odds")) or 0) <= 1:
+            continue
+        if not eligibility(v, cfg)[0]:
+            continue
+        out.append(v)
+    out.sort(key=lambda x: (-(_num(x.get("value_edge")) or 0.0),
+                            -float(x["odds"]), x["eventId"]))
+    return out
+
+
+def _build_accumulate(cat, eligible, cfg, verdicts=None):
     """Accumulate filtered-pool legs in rank_key order until the
-    running product first reaches or exceeds the config target. The
-    pool filters are exactly _build_top_n's — only the take rule
-    changes: keep adding while the product is below target and stop at
-    the first product >= target. If the pool exhausts first the slip
-    books short with the honest total, even a 1-leg slip; never pads.
-    Max legs is the config cap (global ceiling). A config ceiling stops
-    the take before any leg that would push the product to >= the
-    ceiling. NOTE: no live category uses this builder today — Tier 1
-    three_odds routes to _build_tier1_calibrated_pool, and from the
-    4 Dec 2026 plan as decided (C2/C5: target 2.50, ceiling 3.50,
-    rank by calibrated probability, joint floor 25% on prod(p_model),
-    5th leg only if p_model >= 75%); the NE24 2.80 target named here
-    before is superseded."""
+    running product first reaches the config target; book short on
+    exhaustion, never pad. The 20,000-odds slip additionally: when
+    the eligible pool exhausts (or the 40 cap binds) below target it
+    extends into remaining positive-edge selections (edge, then
+    odds) / swaps in higher-odds remaining legs, and it must never
+    hold a leg set identical to the Lottery ticket — an identical
+    set swaps its lowest-odds leg for the next best distinct
+    candidate, recorded in the notes."""
     build = cat["build"]
     target, cap = build["target"], build["cap"]
     ceiling = build.get("ceiling")
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
     legs, prod, stopped, nxt = _accumulate_take(ranked, target, cap, ceiling)
+    notes = []
+    is_20k = cat["name"] == "twenty_thousand_odds"
+    if is_20k and legs and prod < target:
+        if len(legs) >= cap:
+            # Cap-bound: swap lowest-odds legs for remaining
+            # positive-edge legs with higher odds until target.
+            remaining = [v for v in ranked if v not in legs
+                         and (_num(v.get("value_edge")) or 0) > 0]
+            remaining.sort(key=lambda x: (-float(x["odds"]),
+                                          -(_num(x.get("value_edge"))
+                                            or 0.0)))
+            swapped = 0
+            for cand in remaining:
+                if prod >= target:
+                    break
+                lowest = min(legs, key=lambda x: float(x["odds"]))
+                if float(cand["odds"]) <= float(lowest["odds"]):
+                    break
+                prod = prod / float(lowest["odds"]) * float(cand["odds"])
+                legs[legs.index(lowest)] = cand
+                swapped += 1
+            if swapped:
+                notes.append(
+                    "20,000 odds cap-bound reach: swapped %d lowest-odds "
+                    "leg(s) for higher-odds remaining positive-edge "
+                    "selection(s)" % swapped)
+        else:
+            ext = _extension_candidates(verdicts, legs, cfg)
+            added = 0
+            for cand in ext:
+                if prod >= target or len(legs) >= cap:
+                    break
+                if ceiling is not None and prod * float(
+                        cand["odds"]) >= ceiling:
+                    continue  # band ceiling is exclusive
+                legs.append(cand)
+                prod *= float(cand["odds"])
+                added += 1
+            if added:
+                notes.append(
+                    "20,000 odds pool exhausted below target — extended "
+                    "into %d remaining positive-edge selection(s) "
+                    "(ranked edge, then odds)" % added)
+    if is_20k and legs and prod < target:
+        # Band-fit swap: accumulation/extension skipped legs that
+        # would breach the ceiling and stalled below the floor;
+        # swap lowest-odds legs for higher-odds remaining legs
+        # that land inside the band.
+        remaining = [v for v in ranked if v not in legs]
+        remaining += [v for v in _extension_candidates(
+            verdicts, legs, cfg) if v not in remaining]
+        remaining.sort(key=lambda x: -float(x["odds"]))
+        swapped = 0
+        for cand in remaining:
+            if prod >= target:
+                break
+            lowest = min(legs, key=lambda x: float(x["odds"]))
+            new_prod = prod / float(lowest["odds"]) * float(cand["odds"])
+            if new_prod <= prod:
+                continue
+            if ceiling is not None and new_prod >= ceiling:
+                continue
+            prod = new_prod
+            legs[legs.index(lowest)] = cand
+            swapped += 1
+        if swapped:
+            notes.append(
+                "20,000 odds band-fit: swapped %d lowest-odds leg(s) "
+                "for higher-odds remaining leg(s) inside the band"
+                % swapped)
+    if is_20k and legs:
+        lottery_set = {v["eventId"] for v in ranked[:40]}
+        if {v["eventId"] for v in legs} == lottery_set:
+            distinct = [v for v in ranked if v not in legs]
+            distinct += [v for v in _extension_candidates(
+                verdicts, legs, cfg) if v not in distinct]
+            distinct.sort(key=lambda x: (-(_num(x.get("value_edge"))
+                                           or 0.0), -float(x["odds"])))
+            if distinct:
+                lowest = min(legs, key=lambda x: (
+                    float(x["odds"]), _num(x.get("value_edge")) or 0.0))
+                pick = None
+                for cand in distinct:
+                    if prod / float(lowest["odds"]) * float(
+                            cand["odds"]) >= target:
+                        pick = cand
+                        break
+                if pick is None:
+                    pick = max(distinct, key=lambda x: float(x["odds"]))
+                prod = prod / float(lowest["odds"]) * float(pick["odds"])
+                legs[legs.index(lowest)] = pick
+                notes.append(
+                    "identical to Lottery ticket leg set — swapped "
+                    "lowest-odds leg %s for next distinct candidate %s "
+                    "to keep 20,000 odds distinct (combined odds %.2f)"
+                    % (lowest["eventId"], pick["eventId"], prod))
+            else:
+                notes.append(
+                    "identical to Lottery ticket leg set and no distinct "
+                    "candidate exists — duplicate dedup will empty it")
     qualified = len(pool)
     shortfall = _accumulate_shortfall(
         legs, prod, target, cap, qualified,
         "empty: no eligible leg in the pool",
         ceiling=ceiling, ceiling_stopped=stopped, ceiling_next=nxt)
-    notes = []
     return legs, qualified, shortfall, notes
 
 
@@ -2802,7 +3082,7 @@ def _tier1_accumulate(ranked, build):
     joint_key = build.get("joint_input", "p_model")
     joint_floor = build.get("joint_floor", 0.25)
     product_floor = build.get("product_floor", 2.00)
-    stop4_floor = min(2.80, target)
+    stop4_floor = target  # band floor (Peter 11 Dec: aim into [3,4))
     fifth_key = build.get("fifth_key", "p_model_pct")
     fifth_min = build.get("fifth_min", 75.0)
     cap = build["cap"]
@@ -2819,12 +3099,12 @@ def _tier1_accumulate(ranked, build):
             continue
         if len(legs) == 4 and (cand.get(fifth_key) or 0) < fifth_min:
             continue  # 5th leg needs the quality gate
-        if ceiling is not None and prod * odds > ceiling:
+        if ceiling is not None and prod * odds >= ceiling:
             # try later legs for one that fits under the ceiling
             fitted = None
             for j in range(i, len(ranked)):
                 o2 = ranked[j].get("ft_over15_odds")
-                if o2 and prod * o2 <= ceiling and (
+                if o2 and prod * o2 < ceiling and (
                         len(legs) < 4
                         or (ranked[j].get(fifth_key) or 0) >= fifth_min):
                     fitted, i = ranked[j], j + 1
@@ -2869,6 +3149,35 @@ def _tier1_accumulate(ranked, build):
             break
         if prod >= target and len(legs) >= 3:
             break
+    if legs and prod < target:
+        # Band-fit swap (Peter 11 Dec, leading-digit band [3,4)):
+        # safest-first accumulation can stall below the floor at
+        # the cap; swap lowest-odds legs for higher-odds supported
+        # legs from the ranked pool that land inside the band.
+        unused = [c for c in ranked if c not in legs
+                  and c.get("ft_over15_odds")]
+        unused.sort(key=lambda c: -float(c["ft_over15_odds"]))
+        for cand in unused:
+            if prod >= target:
+                break
+            if len(legs) >= 5 and (cand.get(fifth_key) or 0) < fifth_min:
+                continue
+            lowest = min(legs, key=lambda c: float(c["ft_over15_odds"]))
+            new_prod = (prod / float(lowest["ft_over15_odds"])
+                        * float(cand["ft_over15_odds"]))
+            if new_prod <= prod:
+                continue
+            if ceiling is not None and new_prod >= ceiling:
+                continue
+            legs[legs.index(lowest)] = cand
+            prod = new_prod
+            acc_notes.append(
+                "band-fit swap: %s @%.2f in for %s @%.2f to reach "
+                "the [%.2f,%.2f) band (product %.2f)"
+                % (cand.get("eventId"), float(cand["ft_over15_odds"]),
+                   lowest.get("eventId"),
+                   float(lowest["ft_over15_odds"]),
+                   target, ceiling or 0.0, prod))
     if not legs:
         return {"legs": [], "product": None, "book": False,
                 "joint": None, "joint_c_hat": None,
@@ -2897,8 +3206,17 @@ def _tier1_accumulate(ranked, build):
     failed = []
     if len(legs) < 3:
         failed.append("legs %d < 3" % len(legs))
-    if prod < product_floor:
-        failed.append("product %.2f < %.2f" % (prod, product_floor))
+    # Band rule (Peter 11 Dec): aim into [target, ceiling); if the
+    # band is unreachable ship closest below the floor with the
+    # reason (renamed to achieved odds) instead of emptying the
+    # slip. The hard book minimum stays the legacy 2.00.
+    if prod < min(product_floor, 2.00):
+        failed.append("product %.2f < %.2f" % (prod, min(product_floor, 2.00)))
+    elif prod < product_floor:
+        acc_notes.append(
+            "band floor %.2f not reached: product %.2f ships closest "
+            "below the floor, renamed to achieved odds"
+            % (product_floor, prod))
     if joint is None:
         failed.append("joint unavailable (a leg lacks %s)" % joint_key)
     elif joint < joint_floor:
@@ -3095,12 +3413,12 @@ def _build_first_reach(cat, source_legs):
     ranked = ranker(source_legs)
     legs, prod = [], 1.0
     for v in ranked:
-        if len(legs) >= cap:
+        if len(legs) >= cap or prod >= floor:
             break
+        if ceiling is not None and prod * float(v["odds"]) >= ceiling:
+            continue  # band: try later legs that fit (Peter 11 Dec)
         legs.append(v)
         prod *= float(v["odds"])
-        if prod >= floor:
-            break
     shortfall = None
     if not legs:
         shortfall = "empty: the source slip has no legs"
@@ -3113,8 +3431,8 @@ def _build_first_reach(cat, source_legs):
         shortfall = (f"band floor not reached: combined odds "
                      f"{prod:.2f} < {floor} {why}; books short and "
                      f"reports it")
-    elif prod > ceiling:
-        shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
+    elif prod >= ceiling:
+        shortfall = (f"band ceiling reached: combined odds {prod:.2f} >= "
                      f"{ceiling} — reported honestly, not trimmed")
     notes = []
     return legs, len(source_legs), shortfall, notes
@@ -3168,6 +3486,8 @@ def _build_composite(cat, built, tier5_legs, cfg):
     for v in rest_pool:
         if len(legs) >= cap or prod >= floor:
             break
+        if ceiling is not None and prod * float(v["odds"]) >= ceiling:
+            continue  # band: try later legs that fit (Peter 11 Dec)
         legs.append(v)
         seen_keys.add(_dedup_key(v))
         seen_events.add(v["eventId"])
@@ -3291,6 +3611,8 @@ def apply_exact_duplicate_dedup(built):
                     "joint_input"))
             info.setdefault("notes", []).append(
                 f"Identical to {kept} — not booked separately")
+            info["empty_reason"] = (
+                f"identical leg set to {kept} — not booked separately")
             dups.append((name, kept))
         else:
             seen[key] = name
@@ -3333,6 +3655,94 @@ def _early_overnight_legs():
                 return carried
         return None
     return None
+
+
+def _early_overnight_code():
+    """The already-booked Overnight code from early_codes.json in the
+    run folder, or None. Used only to reference the standing code in
+    the Overnight empty/short reason — never to book."""
+    for base in (os.environ.get("GOAT_RUN_DIR"), os.getcwd()):
+        if not base:
+            continue
+        path = os.path.join(base, "early_codes.json")
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path) as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            return None
+        for s in doc.get("slips") or []:
+            if isinstance(s, dict) and (s.get("category") or s.get(
+                    "name")) in ("Overnight", "overnight") and s.get("code"):
+                return s["code"]
+        codes = doc.get("codes") or {}
+        return codes.get("Overnight") or codes.get("overnight")
+    return None
+
+
+def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
+    """(empty_reason, pool_counts) for one built category. Every
+    category carries pool counts; an empty category carries a real
+    reason with counts, never a generic placeholder when the cause
+    is known."""
+    selections = [v for v in verdicts
+                  if isinstance(v, dict)
+                  and v.get("verdict") == "SELECTION"]
+    counts = {"fixtures": len(verdicts), "selections": len(selections),
+              "eligible": len(eligible),
+              "qualified": info.get("qualified"),
+              "legs": len(info.get("legs") or [])}
+    if info.get("legs"):
+        return None, counts
+    if name == "xg_10":
+        with_xg = sum(1 for v in verdicts if has_xg(v))
+        elig_xg = sum(1 for v in eligible if has_xg(v))
+        counts.update({"fixtures_with_xg": with_xg,
+                       "eligible_with_xg": elig_xg})
+        return ("%d/%d fixtures with xG values; %d eligible leg(s) "
+                "with xG data — xG coverage gap, books empty rather "
+                "than padding" % (with_xg, len(verdicts), elig_xg)), counts
+    if name == "overnight":
+        early = [v for v in verdicts if isinstance(v, dict)
+                 and v.get("early_pass_done")]
+        early_sel = [v for v in early if v.get("verdict") == "SELECTION"]
+        counts.update({"early_fixtures": len(early),
+                       "early_selections": len(early_sel)})
+        code = _early_overnight_code()
+        if code:
+            return ("%d early fixture(s), %d early selection(s); "
+                    "already booked under standing code %s — never "
+                    "re-booked" % (len(early), len(early_sel), code)), counts
+        reasons = {}
+        early_ids = {v.get("eventId") for v in early}
+        for v, reason in ineligible:
+            if v.get("eventId") in early_ids:
+                reasons[reason] = reasons.get(reason, 0) + 1
+        detail = ("; early ineligible: " + ", ".join(
+            "%s=%d" % kv for kv in sorted(reasons.items()))) if reasons \
+            else ""
+        return ("%d early fixture(s), %d early selection(s) on the "
+                "main board; no standing Overnight code recorded — "
+                "early slip empty%s"
+                % (len(early), len(early_sel), detail)), counts
+    if name in ("corners_10", "match_result_10", "halves_10"):
+        senior = sum(1 for v in eligible if not v.get("early_pass_done")
+                     and not is_nonsenior_leg(v))
+        counts["senior_eligible"] = senior
+        return ("0 candidate leg(s): no positive-edge %s best line or "
+                "final selection among %d senior eligible fixture(s)"
+                % (name.replace("_10", "").replace("_", " "), senior)), counts
+    if name == "nonsenior":
+        ns = sum(1 for v in selections if is_nonsenior_leg(v))
+        counts["nonsenior_selections"] = ns
+        return ("0 eligible non-senior leg(s) from %d non-senior "
+                "selection(s)" % ns), counts
+    shortfall = info.get("shortfall")
+    if shortfall:
+        return shortfall, counts
+    return ("0 qualified leg(s) from %d eligible selection(s)"
+            % len(eligible)), counts
 
 
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
@@ -3472,7 +3882,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         [v for v in verdicts
          if isinstance(v, dict) and v.get("verdict") == "SELECTION"],
         story_verdicts)
-    eligible, _ineligible = eligible_legs(
+    eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
     pools = compute_pools(eligible, cfg)
@@ -3583,7 +3993,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                      "re-booked."])
         elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
-                cat, eligible, cfg)
+                cat, eligible, cfg, verdicts=verdicts)
             _record(name, legs, qualified, shortfall, notes)
         elif kind == "accumulate":
             if cat["build"].get("pool_source") == "totals_best_line":
@@ -3624,7 +4034,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
-                    cat, eligible, cfg)
+                    cat, eligible, cfg, verdicts=verdicts)
                 _record(name, legs, qualified, shortfall, notes)
         elif kind == "pool_union":
             legs, qualified, shortfall, notes = _build_pool_union(
@@ -3676,6 +4086,11 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             for _name in _odds_conviction:
                 if _name in built:
                     built[_name]["notes"].append(_cov_note)
+    for _name, _info in built.items():
+        _reason, _counts = _empty_reason_and_counts(
+            _name, _info, verdicts, eligible, ineligible)
+        _info["empty_reason"] = _reason
+        _info["pool_counts"] = _counts
     out = {name: built[name] for name in approved}
     # The output slip list is exactly the approved slips, in board
     # order; no retired category may be built.
@@ -3812,10 +4227,11 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
 # can grade it.) Copied verbatim from the Phase 4 fix
 # (build_report._LEG_FIELDS) so the two can never drift.
 LEG_FIELDS = (
-    "away", "combined_score", "confidence", "eventId", "home",
-    "kickoff_wat", "league", "market", "market_family", "market_id",
-    "odds", "outcome", "p_model_pct", "pivoted", "raw_edge", "raw_prob",
-    "sourced_from", "specifier", "thin_data",
+    "away", "bookAs", "combined_score", "confidence", "eventId", "home",
+    "kickoff_wat", "league", "level", "market", "market_family",
+    "market_id", "odds", "outcome", "p_model_pct", "pivoted",
+    "raw_edge", "raw_prob", "score_breakdown", "sourced_from",
+    "specifier", "thin_data", "value_edge",
 )
 
 
@@ -3859,5 +4275,9 @@ def slips_document(built, display=None):
             "legs": legs,
             "combined_odds": info.get("combined_odds"),
             "hit_rate": hit,
+            "empty_reason": info.get("empty_reason"),
+            "pool_counts": info.get("pool_counts"),
+            "qualified": info.get("qualified"),
+            "shortfall": info.get("shortfall"),
         })
     return {"slips": slips}

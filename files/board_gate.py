@@ -18,6 +18,17 @@ shipped on the 11 Dec 2026 boards:
    maths error, quarantined (recorded in the report and on the verdict),
    never shipped.
 4. Negative value edge never ships (hard gate).
+5. Short-odds fall-through preference (D-63 C1): a selection at odds
+   <= 1.10 swaps to the next story-aligned candidate only when that
+   candidate is priced above 1.10 with positive value edge and
+   confidence >= 40. This is a preference, never a floor: with no such
+   candidate the short pick ships unchanged (the <=1.10 band was the
+   best-ROI band in the C1 audit, and favourite-longshot research says
+   favourites are the least badly priced side; the preference only
+   stops the ranking collapsing onto the shortest line when a
+   story-aligned alternative with value exists). Violation
+   fall-throughs likewise prefer candidates above 1.10 when available.
+   Early-pass picks already booked are never rewritten by it.
 
 Every NO_BET leaves with a written reason carrying numbers (data score,
 markets offered, best edge found, the rule that stopped it) and one of
@@ -44,6 +55,7 @@ import sys
 
 CONFIDENCE_FLOOR = 40.0
 RAW_EDGE_CAP = 25.0
+SHORT_ODDS_THRESHOLD = 1.10
 BUCKETS = ("no_data", "no_value", "story_value_conflict", "kicked_off",
            "nonsenior_thin")
 
@@ -218,8 +230,15 @@ def _aligned(c, v):
     return bool(s_side and c_side and s_side == c_side)
 
 
-def fallthrough_candidate(v, cand_record):
-    """Next story-aligned candidate >= floor with positive value edge."""
+def fallthrough_candidate(v, cand_record, min_odds=None,
+                          prefer_min_odds=None):
+    """Next story-aligned candidate >= floor with positive value edge.
+
+    ``min_odds`` is a hard candidate filter (odds must exist and exceed
+    it) used by the short-odds preference. ``prefer_min_odds`` only
+    reorders the pool: candidates above it rank first, but a shorter
+    candidate still ships when nothing longer qualifies.
+    """
     cands = []
     if isinstance(cand_record, dict):
         cands = cand_record.get("cands") or cand_record.get("candidates") \
@@ -242,11 +261,18 @@ def fallthrough_candidate(v, cand_record):
             continue
         if c["raw_edge"] is not None and c["raw_edge"] > RAW_EDGE_CAP:
             continue
+        if min_odds is not None and (c["odds"] is None
+                                     or c["odds"] <= min_odds):
+            continue
         if not _aligned(c, v):
             continue
         ok.append(c)
-    ok.sort(key=lambda c: (c["value_edge"], c["confidence"]),
-            reverse=True)
+    def _rank(c):
+        longer = 1 if (prefer_min_odds is not None
+                       and c["odds"] is not None
+                       and c["odds"] > prefer_min_odds) else 0
+        return (longer, c["value_edge"], c["confidence"])
+    ok.sort(key=_rank, reverse=True)
     return ok[0] if ok else None
 
 
@@ -401,7 +427,7 @@ def reason_mismatches(verdicts):
     return out
 
 
-def _swap_to(v, c, violations):
+def _swap_to(v, c, violations, reason=None):
     old = "%s %s conf %s" % (v.get("market"), v.get("outcome"),
                              v.get("confidence"))
     v["market"], v["outcome"] = c["market"], c["outcome"]
@@ -419,6 +445,7 @@ def _swap_to(v, c, violations):
                        "selection_desc": c["outcome"],
                        "specifier": c["specifier"]}
     v["board_gate_fallthrough"] = {"from": old, "violations": violations,
+                                   "reason": reason or ", ".join(violations),
                                    "to": "%s %s conf %s"
                                    % (c["market"], c["outcome"],
                                       c["confidence"])}
@@ -488,7 +515,9 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None):
                     v["quarantined_pick"] = pick
                     report["quarantined"].append(pick)
                     counts["quarantined"] += 1
-                cand = fallthrough_candidate(v, cand_record)
+                cand = fallthrough_candidate(
+                    v, cand_record,
+                    prefer_min_odds=SHORT_ODDS_THRESHOLD)
                 # A story-against pick only falls through to a candidate
                 # that is itself story-aligned (enforced in the pool).
                 if cand is not None:
@@ -549,6 +578,34 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None):
                     write_no_bet_reason(v, bucket, rule, cand_record,
                                         event, keep_prefix=False)
                     counts["no_bet_reasons_written"] += 1
+            if v.get("verdict") == "SELECTION" \
+                    and not v.get("early_pass_done"):
+                # D-63 C1 short-odds preference (not a floor): swap a
+                # <=1.10 pick only to a story-aligned candidate priced
+                # above 1.10 with positive value edge at >=40%
+                # confidence; otherwise the short pick ships unchanged.
+                # Early-pass booked picks are exempt (never rewritten).
+                odds = _num(v.get("odds"))
+                if odds is not None and odds <= SHORT_ODDS_THRESHOLD:
+                    cand = fallthrough_candidate(
+                        v, cand_record,
+                        min_odds=SHORT_ODDS_THRESHOLD)
+                    if cand is not None:
+                        snapshot = dict(v)
+                        _swap_to(v, cand, ["short_odds_preference"],
+                                 reason="short_odds_preference")
+                        if selection_violations(v):
+                            v.clear()
+                            v.update(snapshot)
+                        else:
+                            counts["fallthroughs"] += 1
+                            counts["short_odds_swaps"] = \
+                                counts.get("short_odds_swaps", 0) + 1
+                            report["fallthroughs"].append(
+                                {"eventId": v.get("eventId"),
+                                 "fixture": "%s v %s" % (v.get("home"),
+                                                         v.get("away")),
+                                 **v["board_gate_fallthrough"]})
             if v.get("verdict") == "SELECTION":
                 counts["selections_after"] += 1
         if v.get("verdict") == "NO_BET":

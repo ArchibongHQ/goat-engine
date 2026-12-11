@@ -113,21 +113,21 @@ class TestTier1Grading9Dec(unittest.TestCase):
             grade = grading.grade_goat_pick(leg, results[eid])
             self.assertEqual(grade["outcome"], expected, (eid, grade))
 
-    def test_null_family_other_market_stays_not_gradeable(self):
-        # Exact market names resolve (legacy boards wrote 1X2 with a
-        # null family; settlement sweep 11 Dec 2026), but an unknown
-        # market name still raises -- never guesses.
-        grade = grading.grade_goat_pick(
+    def test_null_family_exact_name_market_grades(self):
+        # Exact-name resolver (11 Dec settlement): a null-family 1X2
+        # leg resolves by exact market name and grades. Unknown
+        # tagless markets still raise NoGradingRuleError (D-12).
+        graded = grading.grade_goat_pick(
             {"eventId": "sr:match:74166082", "market": "1X2",
              "market_id": "1", "market_family": None,
              "specifier": "", "outcome": "Home", "odds": 1.30},
             _results_by_id()["sr:match:74166082"])
-        self.assertIn(grade["outcome"], ("W", "L"))
+        self.assertIn(graded["outcome"], ("W", "L", "P"))
         with self.assertRaises(grading.NoGradingRuleError):
             grading.grade_goat_pick(
-                {"eventId": "sr:match:74166082", "market": "Mystery Market",
-                 "market_family": None, "specifier": "",
-                 "outcome": "Home", "odds": 1.30},
+                {"eventId": "sr:match:74166082", "market": "Something",
+                 "market_id": "999", "market_family": None,
+                 "specifier": "", "outcome": "Home", "odds": 1.30},
                 _results_by_id()["sr:match:74166082"])
 
 class TestTier1SlipTallies9Dec(unittest.TestCase):

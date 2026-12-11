@@ -42,15 +42,14 @@ EXPECTED_LIVE_HITS = {
     "goat_merge.py": [],
     "ne2_packet_adapter.py": [],
     "learning.py": [],
-    "goat_verifier_rederive.py": [],
+    "engine/goat_verifier_rederive.py": [],  # moved under engine/ (Phase 5)
     "verify_board.py": [],
-    "analyse_batch4.py": [(510, "ppg"), (511, "league_position")],  # live file reads
-                        # ppg/league_position at 510/511 (verified by grep + scan).
-                        # TEMPORARY (11 Dec 2026, rebase of F-264): this test scans
-                        # the LIVE tree, so it pins the LIVE lines. The repo file
-                        # reads at 540/541 — live is 30 lines behind. Proper fix
-                        # (owed after the merge pipeline): live-sync analyse_batch4.py
-                        # from the repo, then re-pin this entry to 540/541.
+    "analyse_batch4.py": [(540, "ppg"), (541, "league_position")],  # live file reads
+                        # ppg/league_position at 540/541 (verified by grep + scan).
+                        # Re-pinned 11 Dec 2026 (replacement-board live sync):
+                        # analyse_batch4.py live-synced from repo main 5d753de,
+                        # so live and repo agree at 540/541. The temporary
+                        # 510/511 live pin is retired.
                         # F9 (9 Dec 2026): the added `import draw_rule` line moved
                         # the reads 459/460 -> 460/461. Same two reads, no new use,
                         # verified by grep + scan.
