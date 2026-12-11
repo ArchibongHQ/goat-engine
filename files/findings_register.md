@@ -4020,7 +4020,7 @@
 - Verifier: `files/tests/test_early_story_shadow.py` (5 tests).
 
 
-### F-324 — Two data scores, story-thin ships, false story agreement
+### F-325 — Two data scores, story-thin ships, false story agreement
 
 - Date: 2026-12-11
 - Severity: HIGH
@@ -4030,3 +4030,14 @@
 - Status: fixed
 - Fix: single published data score = lower of verdict/story (both preserved), divergence >=20 or published <40 or story-thin gates to NO_BET; story_disagrees truthful exact market+outcome, unaligned disagreement gated, aligned fall-through recorded; odds_check re-derived exact shipped market from inventory retrieved within 2h or gated; xG basis printed (Not publicly available when none); news capped 40 with zero verified rows; board rates published in verdicts doc and report.
 - Verifier: `files/tests/test_batch_c_data_honesty.py` (8 tests).
+### F-324 — Fresh-board audit Batch A: kicked-off leg, Tier 1 NO_BET, best-line floor, silent exclusions
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/book_slips_api.py`, `files/book_main_slips.py`, `files/slip_builder.py`, `files/slip_eligibility.py`.
+- Claim: audit 01/05 (`board-audit-fresh-2026-12-11`): Etoile Carouge leg booked 26s after 20:15 WAT kickoff in 6 slips (bind-time check, mint later — check-then-act gap); Tier 1 shipped Academico Over 1.5 while board said NO_BET; Match family best-lines at confidence 19.8-33.4 bypassed the 40% floor; three selections excluded from every slip with no written reason.
+- Evidence: audit reports 01-integrity.md / 05-slips.md; `files/tests/test_f324_audit_batch_a.py` reproduces the 20:15:26 case.
+- Status: fixed
+- Fix: 30-minute delivered-board kickoff buffer in both bookers and Tier 1 pool; per-leg `kickoff_recheck` immediately before each share POST (unknown kickoff relies on bind live check; known inside buffer drops named `kickoff_too_close` in unmatched); Tier 1 pool excludes NO_BET/longshot_watch verdicts with counted reasons; family/totals best-lines require confidence >= 40 (missing fails closed); `selection_exclusions` writes a reason for every selection on no slip, rendered in eligibility summary lines.
+- Research: TOCTOU guidance — re-validate at point of use, never trust a stale check (tacnode.io/glossary/race-condition; nhimg.org TOCTOU explainer); closing line is the last pre-kickoff price, so a post-kickoff leg has no valid pre-match price basis (fasthorseswin.com/calculator/closing-line-value; polycoolapp.com/learn/live-betting on in-play repricing/suspension). Parameter note: 30 min is Peter's approved delivered-board buffer, wider than the prior 10, absorbing bind-to-mint delay observed 11 Dec.
+- Verifier: `files/tests/test_f324_audit_batch_a.py` (4 checks) plus neighbouring slip-eligibility/empty-category tests.

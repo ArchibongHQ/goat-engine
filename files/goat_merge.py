@@ -1481,7 +1481,7 @@ def _with_odds_check(sv, rec):
     when attaching, never mutates the loaded record."""
     if not isinstance(sv, dict):
         return sv
-    # Batch C (F-324): outer record also carries data_100/thin/xg and
+    # Batch C (F-325): outer record also carries data_100/thin/xg and
     # the story selection; attach any the handoff lacks so merge can
     # propagate them onto the verdict for the data-honesty gate.
     out = dict(sv)
@@ -1494,7 +1494,7 @@ def _with_odds_check(sv, rec):
 
 def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
                          enrichment_by_id=None):
-    """Copy story data fields onto verdicts (Batch C, F-324).
+    """Copy story data fields onto verdicts (Batch C, F-325).
 
     story_data_100/story_thin_data/xg_kind/story_pick, odds
     retrieved-at from the event inventory, verified news rows from

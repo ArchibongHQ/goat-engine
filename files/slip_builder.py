@@ -1900,6 +1900,11 @@ def _valid_best_line(line):
     odds, edge = _num(line.get("odds")), _num(line.get("value_edge"))
     if odds is None or odds <= 1.0 or edge is None or edge <= 0:
         return None
+    # F-324: family best-lines obey the 40% selection floor; missing
+    # confidence fails closed (Match slip shipped 19.8-33.4 legs).
+    conf = _num(line.get("confidence"))
+    if conf is None or conf < BEST_LINE_CONFIDENCE_FLOOR:
+        return None
     if is_under_direction({"market": market, "outcome": outcome}):
         return None
     return line
@@ -2352,6 +2357,8 @@ def _best_line_of(v):
         return None, "best_line combined_score missing"
     if confidence is None:
         return None, "best_line confidence missing"
+    if float(line["confidence"]) < BEST_LINE_CONFIDENCE_FLOOR:
+        return None, "best_line confidence below 40% floor (F-324)"
     clean = {
         "market": market, "market_id": str(market_id),
         "specifier": specifier, "outcome": outcome,
@@ -2576,7 +2583,8 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
 # explicit default-OFF flag — the reference does not enforce it, and
 # enforcing it changes the slips (see REPORT.md, open decision #1).
 
-_TIER1_BOOKING_BUFFER_MIN = 10  # plan §2.1: kickoff must clear regen + 10 min
+_TIER1_BOOKING_BUFFER_MIN = 30  # F-324: delivered-board 30-min kickoff buffer
+BEST_LINE_CONFIDENCE_FLOOR = 40.0  # F-324: same floor as selections
 _OVER25_SIMPLE_RE = re.compile(r"Over 2\.5 @([\d.]+)")
 
 
@@ -3011,6 +3019,13 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
         if eid in excluded:
             reasons["excluded_event_id"] = reasons.get(
                 "excluded_event_id", 0) + 1
+            continue
+        # F-324: Tier 1 never resurrects a NO_BET/longshot_watch
+        # fixture (Academico shipped on 3 odds while board said No bet).
+        if v.get("verdict") != "SELECTION":
+            why = ("longshot_watch" if "longshot_watch" in
+                   str(v.get("no_bet_reason") or "") else "no_bet_verdict")
+            reasons[why] = reasons.get(why, 0) + 1
             continue
         nv, was_list = _tier1_normalize_verdict(v)
         verdict_by_id[eid] = nv
