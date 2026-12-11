@@ -506,6 +506,32 @@ for ev in today:
     if (today.index(ev) + 1) % 30 == 0:
         print(f"  odds {today.index(ev)+1}/{len(today)}", flush=True)
 
+# Inventory widening (F-325): re-fetch empty/thin detail and
+# large-catalogue no-corners fixtures once, paced and budget-capped,
+# merging the market union. Fail-open: a widening failure never loses
+# Stage-1 inventory or blocks the run; corners still absent after a
+# refetch are the book not offering them, recorded as such.
+try:
+    import inventory_widening as _iw
+    _cov_before = _iw.coverage_report(today)
+    print(f"  inventory: corners offered "
+          f"{_cov_before['corners_offered_fixtures']}/{_cov_before['fixtures']} "
+          f"median detail {_cov_before['median_detail_markets']} "
+          f"statuses {_cov_before['statuses']}", flush=True)
+    _widen = _iw.widen_events(today)
+    print(f"  inventory widening: attempted {_widen['attempted']} "
+          f"deferred {_widen['deferred_over_budget']}", flush=True)
+    atomic_write(os.path.join(WORK, "inventory_coverage.json"),
+                 {"before": {k: v for k, v in _cov_before.items()
+                             if k != "rows"},
+                  "widening": _widen,
+                  "after": {k: v for k, v in
+                            _iw.coverage_report(today).items()
+                            if k != "rows"}})
+except Exception as _e:
+    note("inventory_widening", f"widening pass failed (fail-open): {_e}")
+    print(f"  inventory widening skipped (fail-open): {_e}", flush=True)
+
 # ---------------------------------------------------------------- stage 2: gismo
 print("STAGE 2: Sportradar gismo stats", flush=True)
 SEASON_QUERIES = ["stats_season_tables", "stats_season_goals", "stats_season_overunder",
