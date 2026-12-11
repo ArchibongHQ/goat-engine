@@ -4,8 +4,8 @@
 Covers the proof bar (a)-(g) at the mechanism level — fast, no board
 runs (the end-to-end proof over the recorded 8/9/10 Dec boards lives
 in files/phase5_proof.py, run as a script):
-  (a) the mismatch bar (5.0 pts) and the 0.25 block bar are the
-      recorded constants, with the reasoning in phase5_checks.py
+  (a) the mismatch bar (5.0 pts) and the fitted hard-integrity
+      contract (11 Dec 2026 redesign) are the recorded constants
   (b) a deliberately changed recorded number is CONTRADICTED past
       the bar (m1_gap), never silently kept
   (c) a missing input is UNVERIFIED, never SUPPORTED (tri-state +
@@ -65,7 +65,11 @@ class TestMismatchBar(unittest.TestCase):
 
     def test_bar_is_5_points(self):
         self.assertEqual(p5.MISMATCH_BAR_PTS, 5.0)
-        self.assertEqual(p5.BLOCK_DISAGREEMENT_SHARE, 0.25)
+        # Fitted 11 Dec 2026 on 8/9/10/11 Dec boards; the unfitted
+        # 0.25 disagreement block bar is gone.
+        self.assertEqual(p5.HARD_INTEGRITY_CAP_SHARE, 0.40)
+        self.assertEqual(p5.DISAGREEMENT_REPORTING_SHARE, 0.97)
+        self.assertFalse(hasattr(p5, "BLOCK_DISAGREEMENT_SHARE"))
 
     def test_gap_below_bar_does_not_fire(self):
         fired, _detail, prob_gap, _edge, _hard = p5.m1_gap(
@@ -92,6 +96,82 @@ class TestMismatchBar(unittest.TestCase):
              "rederived_edge": 5.0})
         self.assertTrue(fired)
         self.assertTrue(hard)
+
+
+class TestHardIntegrityContract(unittest.TestCase):
+    """11 Dec 2026 redesign: hard integrity blocks systemically,
+    model disagreement labels only, D1 is model-based."""
+
+    def _leg(self, i, codes, action="KEEP_LABELLED", verdict="MISMATCH"):
+        return {"eventId": "sr:match:%d" % i, "verdict": verdict,
+                "fixture": "A v B", "market": "M", "outcome": "Home",
+                "checks": {c: {"status": "DISAGREE"} for c in codes},
+                "goal_verifier": {"action": action}}
+
+    def test_code_classes(self):
+        self.assertEqual(p5.HARD_INTEGRITY_CODES,
+                         ("D2", "D3", "D7", "D8"))
+        for code in ("D1", "D4", "D5", "D6", "D10"):
+            self.assertIn(code, p5.MODEL_LABEL_CODES)
+            self.assertNotIn(code, p5.HARD_INTEGRITY_CODES)
+
+    def test_model_disagreement_never_withholds(self):
+        legs = [self._leg(i, ["D4", "D5", "D6", "D1", "D10"])
+                for i in range(100)]
+        summary = p5.board_integrity_summary(
+            legs, [l["eventId"] for l in legs])
+        self.assertEqual(summary["disagreement_share_selections"], 1.0)
+        self.assertEqual(summary["model_label_counts"]["D6"], 100)
+        withhold, _ = p5.hard_block_decision(summary)
+        self.assertFalse(withhold)
+
+    def test_isolated_hard_leg_labels_not_withholds(self):
+        legs = [self._leg(0, ["D8"])] + [
+            self._leg(i + 1, [], action="KEEP", verdict="AGREE")
+            for i in range(99)]
+        summary = p5.board_integrity_summary(
+            legs, [l["eventId"] for l in legs])
+        self.assertEqual(len(summary["unrepaired_hard_legs"]), 1)
+        withhold, _ = p5.hard_block_decision(summary)
+        self.assertFalse(withhold)
+
+    def test_systemic_hard_withholds_and_names_legs(self):
+        legs = [self._leg(i, ["D7"]) for i in range(60)] + [
+            self._leg(100 + i, [], action="KEEP", verdict="AGREE")
+            for i in range(40)]
+        summary = p5.board_integrity_summary(
+            legs, [l["eventId"] for l in legs])
+        withhold, reason = p5.hard_block_decision(summary)
+        self.assertTrue(withhold)
+        self.assertIn("sr:match:0", reason)
+        self.assertIn("D7", reason)
+
+    def test_shipping_hard_leg_withholds_at_any_share(self):
+        legs = [self._leg(0, ["D2"], action="KEEP")] + [
+            self._leg(i + 1, [], action="KEEP", verdict="AGREE")
+            for i in range(99)]
+        summary = p5.board_integrity_summary(
+            legs, [l["eventId"] for l in legs])
+        withhold, reason = p5.hard_block_decision(summary)
+        self.assertTrue(withhold)
+        self.assertIn("unlabelled", reason)
+
+    def test_swapped_hard_leg_is_repaired(self):
+        legs = [self._leg(i, ["D8"], action="SWAP") for i in range(60)]
+        legs += [self._leg(100 + i, [], action="KEEP", verdict="AGREE")
+                 for i in range(40)]
+        summary = p5.board_integrity_summary(
+            legs, [l["eventId"] for l in legs])
+        self.assertEqual(summary["unrepaired_hard_legs"], [])
+        withhold, _ = p5.hard_block_decision(summary)
+        self.assertFalse(withhold)
+
+    def test_selections_denominator_excludes_no_bets(self):
+        legs = [self._leg(i, ["D6"]) for i in range(50)]
+        summary = p5.board_integrity_summary(
+            legs, [l["eventId"] for l in legs[:50]])
+        self.assertEqual(summary["selections"], 50)
+        self.assertEqual(summary["code_shares"]["D6"], 1.0)
 
 
 class TestTriStateAndInputs(unittest.TestCase):
