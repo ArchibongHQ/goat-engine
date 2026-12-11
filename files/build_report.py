@@ -2315,6 +2315,9 @@ def ad_wiring_section(verdicts, slips, events):
                 market_coverage.board_coverage(fixtures))
             parts.append("<h3>Market pricing coverage</h3><pre>"
                          + esc(table) + "</pre>")
+            parts.append("<h3>Corners coverage</h3><pre>" + esc(
+                market_coverage.corners_coverage_table(
+                    [f["markets_offered"] for f in fixtures])) + "</pre>")
         except Exception as exc:
             parts.append(f"<p class='note'>Market coverage unavailable: "
                          f"{esc(str(exc))}</p>")
