@@ -1986,9 +1986,10 @@ def run_goal_verifier(args, params, timestamp):
                 _scope = ("hard_integrity"
                           if (_hard or trigger == SWAP_TRIGGER_M1)
                           else "model_disagreement")
+                # Scope lives on the result leg and the self-check
+                # block only: verdicts and swap records are frozen
+                # golden-master outputs and must not gain fields.
                 p2["verifier_label_scope"] = _scope
-                verdict["verifier_label_scope"] = _scope
-                label_rec["label_scope"] = _scope
                 verdict["verifier_swap_id"] = label_rec.get("swap_id")
             block = {"agreement": agreement, "evidence_audit": audit,
                      "action": action, "swap": swap_block,
@@ -2014,6 +2015,7 @@ def run_goal_verifier(args, params, timestamp):
                 _sc_block = {
                     "outcome": p2.get("selfcheck_outcome"),
                     "model_codes": p2.get("selfcheck_model_codes", []),
+                    "label_scope": p2.get("verifier_label_scope"),
                     "model_outcome": p2.get("selfcheck_model_outcome"),
                     "inputs_used": p2.get("inputs_used", []),
                     "missing_inputs": p2.get("missing_inputs", []),
