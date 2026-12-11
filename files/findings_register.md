@@ -4091,6 +4091,9 @@
 
 ### F-330 — Validator/merge NO_BET enum missed coherence_gate; enum hand-copied in two places
 - Date: 2026-12-11
+- Severity: HIGH
+- Evidence: board_gate.py coherence branch sets code "coherence_gate"; validate_board.NO_BET_CODES and merge_main.PERMITTED_NB_CODES lacked it (grep, 11 Dec); scorecard reasons covered 5/15 codes.
+- Status: fixed
 - Claim: board_gate (F-326) emits no_bet_reason_code "coherence_gate", but validate_board.NO_BET_CODES and merge_main.PERMITTED_NB_CODES never listed it, so every coherence-blocked NO_BET failed validator R21 / merge validation permanently. The enum lived as two hand-copied literals and drifted from its emitters; build_scorecard.NO_BET_REASONS covered only 5 of 15 codes.
 - Fix: single source files/no_bet_codes.py (15 codes incl. coherence_gate); validate_board and merge_main import it; scorecard reasons completed for all 15. tests/test_no_bet_codes_enum.py statically scans every literal emitter in files/*.py (field, _nb_code, board_gate code/bucket/classify_bucket, D-42 constants) and fails if an emitted code is unregistered or a consumer drifts; dynamic test proves a coherence-blocked pick becomes a valid NO_BET.
 - Audit: all gate reason codes checked — acquisition/story, Phase 3 no_positive_edge, D-42 pair, Batch A buckets/labels, F-326 coherence_gate. coherence_gate was the only unregistered emitter.
