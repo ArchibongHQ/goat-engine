@@ -48,6 +48,10 @@ KNOWN_UNASSIGNED_IDS = {
     "F-081", "F-082", "F-083", "F-084",
     "F-291", "F-292", "F-293", "F-294", "F-295",
     "F-296", "F-297", "F-298", "F-299", "F-300",
+    # Batch A (11 Dec 2026) files as F-310 to avoid the in-flight
+    # F-305..F-309 entries; F-302..F-304 are reserved until theirs land.
+    "F-302", "F-303", "F-304",
+    "F-305", "F-306", "F-307", "F-308", "F-309",
 }
 # D-14 (10 Dec 2026): no extension needed — F-271–F-278 were claimed by
 # parallel decisions branches at filing time, but all eight merged before
