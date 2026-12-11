@@ -509,7 +509,7 @@ def main():
     # settled picks, before verdicts.json is written. A gate failure is
     # a merge problem (fail closed): a board the gate could not judge
     # must not ship ungated.
-    # Batch C (F-327): story data + odds_check on every verdict
+    # Batch C (F-328): story data + odds_check on every verdict
     # before the gate, so divergence/thin/stale-odds can gate.
     try:
         if propagate_story_data is not None:
