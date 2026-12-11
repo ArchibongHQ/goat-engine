@@ -172,13 +172,18 @@ class TestRankKeys(unittest.TestCase):
               for i in range(12)]
         with Phase4On(True):
             out = slip_builder.build_slips(vs, None, cfg)
+        # Peter 11 Dec 2026 combined-odds cap 1000: 2.50^7=610 fits,
+        # 2.50^8=1526 does not, so Defensible keeps the top 7 in
+        # edge order and the drop is counted in the slip notes.
         self.assertEqual(
             [v["eventId"] for v in out["defensible_10"]["legs"]],
             ["sr:match:91000011", "sr:match:91000010",
              "sr:match:91000009", "sr:match:91000008",
              "sr:match:91000007", "sr:match:91000006",
-             "sr:match:91000005", "sr:match:91000004",
-             "sr:match:91000003", "sr:match:91000002"])
+             "sr:match:91000005"])
+        self.assertLessEqual(
+            slip_builder.combined_odds(out["defensible_10"]["legs"]),
+            1000.0)
         # F-307: 20,000 odds now reaches its target with a distinct
         # set instead of duplicating the Lottery ticket, so on this
         # pool no slip is an exact duplicate and dedup empties
@@ -195,11 +200,11 @@ class TestRankKeys(unittest.TestCase):
             out = slip_builder.build_slips(vs, None, cfg)
         self.assertEqual(
             [v["eventId"] for v in out["defensible_10"]["legs"]],
+            # cap 1000 also binds flag-OFF: top 7 combined-ranked
             ["sr:match:91000000", "sr:match:91000001",
              "sr:match:91000002", "sr:match:91000003",
              "sr:match:91000004", "sr:match:91000005",
-             "sr:match:91000006", "sr:match:91000007",
-             "sr:match:91000008", "sr:match:91000009"])
+             "sr:match:91000006"])
 
     def test_odds_target_slips_keep_story_conviction(self):
         cfg = load_cfg()
@@ -313,9 +318,17 @@ class TestNoCapNoQuota(unittest.TestCase):
         self.assertEqual(len(ticket["legs"]), 40)
         self.assertEqual([v["eventId"] for v in ticket["legs"]],
                          expected_top_n(eligible, 40, cfg))
+        # Peter 11 Dec 2026 cap: Defensible is the longest prefix of
+        # the top-10 whose combined odds stay <= 1000.
+        _exp = expected_top_n(eligible, 10, cfg)
+        _by_id = {v["eventId"]: v for v in eligible}
+        _prod, _keep = 1.0, []
+        for _eid in _exp:
+            if _keep and _prod * float(_by_id[_eid]["odds"]) > 1000.0:
+                break
+            _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
         self.assertEqual([v["eventId"] for v in
-                          out["defensible_10"]["legs"]],
-                         expected_top_n(eligible, 10, cfg))
+                          out["defensible_10"]["legs"]], _keep)
         self.assertEqual([v["eventId"] for v in out["top_5"]["legs"]],
                          expected_top_n(eligible, 5, cfg))
         # Model-labelled VERIFIER_FLAG legs are eligible (Phase 5
@@ -337,9 +350,17 @@ class TestNoCapNoQuota(unittest.TestCase):
         self.assertEqual(len(ticket["legs"]), 40)
         self.assertEqual([v["eventId"] for v in ticket["legs"]],
                          expected_top_n(eligible, 40, cfg))
+        # Peter 11 Dec 2026 cap: Defensible is the longest prefix of
+        # the top-10 whose combined odds stay <= 1000.
+        _exp = expected_top_n(eligible, 10, cfg)
+        _by_id = {v["eventId"]: v for v in eligible}
+        _prod, _keep = 1.0, []
+        for _eid in _exp:
+            if _keep and _prod * float(_by_id[_eid]["odds"]) > 1000.0:
+                break
+            _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
         self.assertEqual([v["eventId"] for v in
-                          out["defensible_10"]["legs"]],
-                         expected_top_n(eligible, 10, cfg))
+                          out["defensible_10"]["legs"]], _keep)
         for name, slip in out.items():
             for v in slip["legs"]:
                 self.assertIsNone(
