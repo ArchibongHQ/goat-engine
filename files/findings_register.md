@@ -3680,7 +3680,7 @@
 - Fix: branch `fix/audit-batch-c-corners-coverage`: new `files/corners_pricing.py` — NB Over pricing (variance ratio 1.1856, whole-line push), multiplicative winning x conceding / league-mean expectations shrunk n/(n+5) with the measured +0.95 venue split, rule-23 n>=3 quarantine, Over only (corners Under is Under-direction, rule 17 — existing rule, unchanged), selectable only at confidence >= 40% (Batch A floor) with positive calibrated edge. Drivers hook flag-gated GOAT_BATCHC_CORNERS_NB (default off, old block byte-identical): analyse_batch1-4 price every offered Over line via the module; build_batch5/analyze_batch6 swap Poisson for NB in their corners blocks. Game-state standardisation stays in corners_model.py (no state-mix data today, rates unchanged and flagged).
 - Verifier: `files/tests/test_audit_batch_c_corners_coverage.py` NbModelTest + PriceCornersTest (8 tests, fail-before on base, pass after); py_compile on all six drivers; dry-run above. Flag flip is a separate approval after proof.
 - Register note: See F-312 note on reserved F-302–F-311.
-### F-313 — Board confidence, raw probability, implied probability and edge could disagree with each other and ship unflagged (Batch D, Finding 4)
+### F-314 — Board confidence, raw probability, implied probability and edge could disagree with each other and ship unflagged (Batch D, Finding 4)
 
 - Date: 2026-12-11 (board audit, both boards)
 - Severity: MEDIUM
