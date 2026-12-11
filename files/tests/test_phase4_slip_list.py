@@ -179,14 +179,12 @@ class TestRankKeys(unittest.TestCase):
              "sr:match:91000007", "sr:match:91000006",
              "sr:match:91000005", "sr:match:91000004",
              "sr:match:91000003", "sr:match:91000002"])
-        # Lottery holds the same 12 legs as thousand_odds on this
-        # thin pool, so unconditional dedup (D-21) empties it; the
-        # ranking itself is pinned on defensible_10 above and on
-        # the duplicate legs here.
-        self.assertEqual(out["lottery_ticket"]["legs"], [])
+        # F-307: 20,000 odds now reaches its target with a distinct
+        # set instead of duplicating the Lottery ticket, so on this
+        # pool no slip is an exact duplicate and dedup empties
+        # nothing; the Lottery ticket holds all 12 edge-ranked legs.
         self.assertEqual(
-            [v["eventId"] for v in
-             out["lottery_ticket"]["duplicate_legs"]],
+            [v["eventId"] for v in out["lottery_ticket"]["legs"]],
             ["sr:match:91000011", "sr:match:91000010",
              "sr:match:91000009", "sr:match:91000008",
              "sr:match:91000007", "sr:match:91000006",
