@@ -8,69 +8,73 @@ Maintained by Peter Archibong (ArchibongHQ).
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776ab?style=for-the-badge">
 </p>
 
-[What It Is](#what-it-is) · [How a Day Runs](#how-a-day-runs) · [The Engine](#the-engine) · [Quick Start](#quick-start-fork) · [Rules](#product-principles) · [Status](#current-status) · [Licence](#licence)
+[What It Is](#what-it-is) · [How a Day Runs](#how-a-day-runs) · [The Engine](#the-engine) · [Slips](#the-13-slips) · [Delivery and Scoring](#delivery-and-scoring) · [Research Grounding](#research-grounding) · [Quick Start](#quick-start-fork) · [Rules](#product-principles) · [Status](#current-status) · [Licence](#licence)
 
 ## The Short Version
 
-Every morning at 06:00 WAT, G.O.A.T. delivers a standalone HTML board of football selections: it takes every fixture a bookmaker in Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates every market family on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more. Its governing objective is story-first: for each fixture, the story is the pick — the market whose line best matches the story's central estimate, among allowed markets with positive calibrated edge — and it is measured on it honestly — hit rate against claimed confidence first, closing-line value second, return third.
+Every morning at 06:00 WAT, G.O.A.T. delivers a standalone HTML board of football selections: it takes every fixture a bookmaker in Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates the markets on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more.
+
+The governing objective is **story-first**: for each fixture, the story the combined data tells is the pick. The engine falls through the story-aligned markets in order until it finds one with a positive calibrated edge; if none has one, the fixture is an honest **No bet** with a written reason. It is measured on that honestly — hit rate against claimed confidence first, closing-line value second, return third.
 
 ## Current Status
 
-Verified 8 Dec 2026.
+Verified 11 Dec 2026.
 
 | Area | Status |
 |---|---|
-| Daily board | Live — delivered daily at 06:00 WAT. 8 Dec: the board was withheld, then corrected with the same eight codes. |
-| Morning scoring | Live — 7 scored days (1–7 Dec 2026) in the calibration record. |
-| Calibration | Interim band map in force; 7 of 30 scored days. Live fit due at ~30 scored days (~30 Dec). Backtest-fitted interim calibration approved, lands after the backfill and model work. |
-| Grading coverage | Gaps F-233–F-238 being closed through the closeout queue (F-235 and F-238 merged 8 Dec). |
-| Live-vs-repo sync | F1, F2 and F3 live-synced and diff-verified 8 Dec. PRs #56 (F1) and #57 (F3) open, awaiting the merge decision. |
-| Test suite | 3,328 tests (9 Dec, PR #83). |
-| CI | Live — GitHub Actions runs the portable subset on push/PR to main. Tests that need VM-only fixtures (live pipeline files, daily run folders, scratch boards, run backups) skip when those fixtures are absent; the full 3,328-test suite runs locally on the dev VM. |
-| Releases | None yet — v0.1.0 release notes are prepared, held until the closeout queue finishes merging. |
-
-Open item (8 Dec): the corrected 8 Dec board's Telegram re-delivery.
+| Daily board | Live — delivered daily at 06:00 WAT to main chat, Telegram and WhatsApp. 11 Dec: a second board was delivered the same day (172 fixtures, 139 selections, 33 no-bets), superseding the morning board through the delivery ledger. |
+| Selection model | Story-first with fall-through to the next story-aligned market with positive calibrated edge; otherwise No bet with a written reason in one of five buckets. |
+| Self-check | Phase 5 hard-integrity self-check live: hard-integrity legs are swapped/corrected or labelled and excluded from slips; the board withholds only on unrepaired hard legs above the systemic cap or an unlabelled hard leg. Model disagreement is labelled, never a withhold on its own. |
+| Slips | 13 slips (see [The 13 Slips](#the-13-slips)), plus Feeling Lucky booked separately. Leading-digit odds bands; identical slips deduplicated. |
+| Calibration | Interim band map in force. Calibration sample cleaned to 8 honest scored days; a calibration fitted on the engine's own results is due at ~30 scored days. |
+| Test suite | ~4,300 tests. |
+| CI | Green — GitHub Actions runs the portable subset on push/PR to `main`; tests needing VM-only fixtures skip when those fixtures are absent, and the full suite runs locally. |
+| Repository | Public. `main` includes merged PRs up to #158 (11 Dec 2026). |
+| Releases | See the [Releases page](https://github.com/ArchibongHQ/goat-engine/releases) for the latest tagged version; fork from a release, not from a moving `main`. |
 
 ## Star History
 
 <a href="https://www.star-history.com/?repos=ArchibongHQ%2Fgoat-engine&type=timeline&legend=top-left">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=ArchibongHQ/goat-engine&type=timeline&theme=dark&legend=top-left" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Archibong/goat-engine&type=timeline&legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=ArchibongHQ/goat-engine&type=timeline&legend=top-left" />
     <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=ArchibongHQ/goat-engine&type=timeline&legend=top-left" />
   </picture>
 </a>
 
-0 stars at time of writing (verified 8 Dec 2026). The repository was made public on 7 Dec 2026.
+The repository was made public on 7 Dec 2026.
 
 ## What It Is
 
-A daily agentic workflow that acquires every daily fixture, enriches it with cross-verified data, evaluates every market family, books slip codes, and delivers a standalone HTML board at 06:00 WAT (Africa/Lagos).
+A daily agentic workflow that acquires every daily fixture, enriches it with cross-verified data, evaluates the markets on offer, books slip codes, and delivers a standalone HTML board at 06:00 WAT (Africa/Lagos).
 
-Governing objective — **story-first**: for each fixture, the story is the pick — the market whose line best matches the story's central estimate, among allowed markets with positive calibrated edge. Success is measured first by hit rate against claimed confidence (calibration), second by closing-line value, third by return; the combined score is reporting-only (LowVar weighs 0.00) and decides nothing.
+Governing objective — **story-first**: for each fixture, the story is the pick. The engine works through the markets that match the story, in order, and selects the first with a positive calibrated edge (estimated chance, after calibration discount, above the chance the odds imply). If no story-aligned market has positive calibrated edge, the fixture ships as a No bet with the reason written out — it is never forced into a selection, and value is a gate, not just a ranking input. Success is measured first by hit rate against claimed confidence (calibration), second by closing-line value, third by return.
 
 ## What This Is Not
 
 - Not a web app, not a hosted service. No server, no login, no accounts.
-- No money is ever staked. Booking = Bookie share-code generation only.
-- Bookie Nigeria is the only fixture source; other sources enrich only.
-- Not a multi-user or paid product. The multi-user layer is a separate codebase and a separate decision; nothing in this repo launches it.
+- No money is ever staked. Booking = bookmaker share-code generation only.
+- The Nigerian bookmaker is the only fixture source; other sources enrich only and never add fixtures.
+- Not a multi-user or paid product. Nothing in this repo launches one.
 - Not betting advice. Nothing here tells anyone to place a bet, and the pipeline itself never places one.
 
 ## Visual Workflow
 
 ```mermaid
 flowchart TD
-    A[Acquire — Bookie Nigeria inventory + live odds] --> B[Enrich — form, xG, H2H, Elo, corners, weather]
-    B --> C[Analyse — v4 selector + story selector]
-    C --> D[Engine self-check — re-derivation from raw data]
-    D --> E[Build slips — ranked by combined score]
-    E --> F{Suite + validator + checklist green?}
-    F -->|Yes| G[Book — share codes only]
-    F -->|No| H[WITHHELD page delivered, fix loop runs]
-    G --> I[Report — standalone HTML board]
-    I --> J[Deliver 06:00 WAT]
-    H --> C
+    A[Acquire — Nigerian bookmaker inventory + live odds] --> B[Enrich — form, xG, H2H, Elo, corners, weather]
+    B --> C[Analyse — story-first selector, fall through story-aligned markets]
+    C --> D{Positive calibrated edge?}
+    D -->|Yes| E[Selection — market, odds, confidence, edge, rationale]
+    D -->|No| F[No bet — written reason, one of five buckets]
+    E --> G[Phase 5 hard-integrity self-check]
+    G --> H[Build 13 slips — max 40 legs, never pad]
+    H --> I{Validator + checklist green?}
+    I -->|Yes| J[Book — share codes only, reload-verified]
+    I -->|No| K[WITHHELD page on the same channels, fix loop runs]
+    J --> L[Report — standalone HTML board]
+    L --> M[Deliver 06:00 WAT — main chat + Telegram + WhatsApp]
+    K --> C
 ```
 
 ## How a Day Runs
@@ -78,66 +82,154 @@ flowchart TD
 All times WAT (Africa/Lagos).
 
 - 22:00 — early pass: tomorrow's 00:00–06:00 fixtures, Overnight slip.
-- 02:00 — main pipeline: acquire → enrich → analyse → Goal Verifier → slips → book → checklist → report → deliver 06:00.
+- 01:00–02:00 — main pipeline: acquire → enrich → analyse → Phase 5 self-check → slips → book → checklist → report → deliver 06:00.
+- 06:05 — pipeline health alert tick: a separate check confirms the morning stages actually ran and delivered; a silent failure raises an alert instead of passing unnoticed.
 - 12:00 — midday refresh: re-scrape odds, late team news, re-issue slips whose legs were withdrawn.
-- Every 5 min — closing-odds sweep and Telegram poller (inbound only).
-- 06:25 / 22:45 — WITHHELD watchers (fix loop for failed gates).
-- Sundays — weekly review; football-charts dataset refresh.
+- Through the day — closing-odds sweeps capture closing prices for closing-line value, shipped legs first.
+- Nightly — settlement and scoring of the day's selections (see [Delivery and Scoring](#delivery-and-scoring)).
+- Sundays — weekly review; the improvement loop reads the scored record.
 
-On any failed gate, a WITHHELD page is delivered instead of the board, naming the failing checks and what was withheld. The fix loop re-runs the failing checks; if they clear before the delivery deadline, the real board goes out with a short correction note. The run is never silent.
+On any failed gate, a WITHHELD page is delivered instead of the board, on the same channels (main chat, Telegram, WhatsApp), naming the failing checks and what was withheld. The fix loop re-runs the failing checks; if they clear, the real board goes out and the delivery ledger records the supersession, so every channel shows which board replaced which. The run is never silent.
 
 ## The Engine
 
-GOAT Engine (Python): story-first selector + Kaunitz screen + engine self-check — every leg re-derived from raw data, missing input flagged never passed, swaps on re-derivation mismatch, never removes a leg. (Phase 5, 10 Dec 2026: the standalone Goal Verifier was folded into the engine; the advisory LLM check lands with Phase 6.)
+Python. A story-first selector, a board gate that decides what may ship, and the Phase 5 hard-integrity self-check folded into the engine — there is no standalone verifier product; verification is an internal stage of the pipeline.
 
-### The selector
+### Story-first selection
 
-Each batch driver builds an independent-Poisson goals model: total-goals λ recovered from the book's de-vigged Over 2.5 price, blended with preview xG where available, split home/away against de-vigged 1X2, then final 1X2 blended 60% model / 40% book. Candidate markets are priced off the Poisson grid and the pick is the maximum calibrated edge. A story selector may break near-ties within 5 points.
+Each fixture is enriched first (form, expected goals where available, head-to-head, Elo, corners, weather, team news), and the combined data tells a story: who controls the match, where the goals or corners are likely to come from, how open or tight it should be. That story — not a raw odds screen — decides the pick. The engine prices the story-aligned markets and falls through them in order until one carries a **positive calibrated edge**: the estimated chance, discounted by the calibration band map, still above the margin-removed chance implied by the odds. The first such market is the selection, shipped with its market, odds, confidence, value edge and rationale.
 
-### The whitelist
+If no story-aligned market clears that gate, the fixture is a **No bet** with a written reason carrying the numbers (data score, markets offered, best edge found, the rule that stopped it) and one of five buckets:
 
-Only whitelisted market families can be selected. The 16 canonical family keys (plan rule 23):
+| Bucket | Meaning |
+|---|---|
+| `no_data` | The data is too thin or void to price the fixture honestly. |
+| `no_value` | Markets were priced; none had positive calibrated edge. |
+| `story_value_conflict` | The story and the value point at different markets, and no story-aligned market has edge. |
+| `kicked_off` | The fixture kicked off before it could ship. |
+| `nonsenior_thin` | A non-senior fixture whose data is too thin to select. |
 
-`1x2`, `double_chance`, `draw_no_bet`, `asian_handicap`, `handicap_3way`, `totals`, `asian_totals`, `team_totals`, `btts`, `both_halves`, `halves`, `result_and_totals`, `goal_bounds`, `to_qualify`, `corners`, `cards_shots_fouls_offsides`.
+A below-floor longshot is labelled `longshot_watch` on its own list — it is not a sixth bucket and never enters a slip. No-bet records carry no market or confidence, and the written reason is reconciled with the shipped market and outcome before delivery, so the board never explains a different pick from the one it shows.
 
-Anytime Goalscorer has since joined the whitelist (booking gated on story coverage). Draw-or-BTTS is queued as the next addition (approved 5 Dec 2026). Every market family the book offers for a fixture must be evaluated when the data meets the sample rule — corners, bookings, shots, fouls and offsides as well as goals — and an evaluation that does not select is recorded with its reason, so a zero in any family is auditable instead of silent.
+### The board gate — what may ship
+
+- **Confidence floor 40%.** A selection below 40% claimed confidence does not ship as a selection; it is labelled a longshot watch and excluded from every slip.
+- **Negative edge never ships.** A selection whose calibrated edge is negative is stopped at the gate, full stop.
+- **Edge sanity cap 25 points.** A claimed raw edge above 25 points is treated as an estimation error, not value, and quarantined rather than shipped.
+- **Story-agreement check.** The shipped market must agree with the fixture's story; a pick that contradicts its own rationale does not ship unexplained.
+- **Reserve-team classification.** Reserve sides (a trailing 2, II, III, B or Reserves in the team name) are reclassified out of Senior, so they route with the non-senior pool instead of mixing into senior slips.
+- **Reason reconciliation.** Every shipped reason is checked against the shipped market/outcome; stale reason text is rewritten or the leg is stopped.
+- Equal home/away lambdas — the model knows nothing about the fixture — are flagged data-void, never silently priced.
+
+### Phase 5 hard-integrity self-check
+
+Before slips are built, every selection is re-derived from raw data and checked. The checks split into two kinds, and they are treated differently on purpose:
+
+- **Hard-integrity checks (D2, D3, D7, D8 and M1)** — the leg does not match the raw data: wrong fixture, wrong market or specifier, a price that was never offered, a market the book does not carry. A hard leg is **swapped or corrected** where a correct story-aligned replacement exists; where it cannot be repaired it is labelled `VERIFIER_FLAG` and **excluded from every slip**. The board **withholds only** if unrepaired hard legs exceed the systemic cap of **0.40** of selections — the signature of a catastrophic payload or checker failure, not isolated bad legs — or if a hard leg would ship **unlabelled**. Isolated hard legs label and exclude; they do not take the whole board down.
+- **Model-disagreement checks (D1, D4, D5, D6, D10)** — the re-derivation model disagrees with the story's estimate. These are **labelled** on the board with their shares computed over the **selections denominator**, and they never withhold the board on their own. A story-first engine will often disagree with a mechanical model; that disagreement is information to print, not a reason to suppress the board.
+
+### Market coverage — priced, not-priced, and the register
+
+The canonical family register holds **22 keys: 21 whitelist families plus 1 cut family** (`cards_shots_fouls_offsides`, recorded when offered, never selected). The whitelist:
+
+`1x2`, `anytime_goalscorer`, `asian_handicap`, `asian_totals`, `both_halves`, `btts`, `clean_sheet`, `corners`, `double_chance`, `draw_no_bet`, `draw_or_btts`, `excluded_number_of_goals`, `goal_bounds`, `halves`, `handicap_3way`, `result_and_totals`, `second_half_goals`, `shots_on_target`, `team_totals`, `to_qualify`, `totals`.
+
+Coverage is printed honestly: for each board, the families actually **priced** and the families offered but **not priced** are both shown, so a family with no selections is auditable — was it evaluated and rejected, or never priced at all? An evaluation that does not select is recorded with its reason. The generated family and slip tables in `docs/generated-tables.md` are regenerated from the code register, never hand-edited.
+
+**Corners** are priced with a negative-binomial model (flag-gated in the batch drivers): corner counts are overdispersed relative to a Poisson — variance above the mean — so the negative binomial's extra dispersion parameter fits the tails of corner totals better than a plain Poisson. Corner picks also carry a further ~4-point calibration discount.
 
 ### The calibration band map
 
-Confidence is agent judgement synthesised from the data under the plan's rules, not a fitted statistical model — until 30 scored days exist. The interim map (approved 1 Dec 2026, effective from the 2 Dec run) discounts stated confidence by the implied-probability band before slip ranking:
+Confidence is judgement synthesised from the data under the plan's rules, not a fitted statistical model — until enough scored days exist. The interim map discounts stated confidence by the implied-probability band before the edge gate and slip ranking:
 
 | Implied band | Discount to stated confidence |
 |---|---|
-| 0–10% (odds 10+) | −33 pts (model said 39.1%, actual 5.6%) |
-| 10–20% | −23 pts (36.7% vs 13.6%) |
-| 20–30% | −18 pts (40.4% vs 22.7%) |
-| 30–40% | −15 pts (48.0% vs 32.7%) |
-| 40–50% | −11 pts (56.0% vs 44.7%) |
-| 50–60% | −11 pts (64.1% vs 53.0%) |
-| 60–70% | −9 pts (72.0% vs 62.7%) |
-| 70–80% | −12 pts (79.4% vs 67.4%) |
+| 0–10% | −33 pts |
+| 10–20% | −23 pts |
+| 20–30% | −18 pts |
+| 30–40% | −15 pts |
+| 40–50% | −11 pts |
+| 50–60% | −11 pts |
+| 60–70% | −9 pts |
+| 70–80% | −12 pts |
 
-Corner picks get a further ~4-point discount. There is no longshot anchoring cap: a pick anchors a slip on its combined score and support, at whatever odds.
+Honest limit: these bands come from a mechanical Poisson model's backtest, not from this engine's own live picks. They are the interim map only. The calibration sample has been cleaned to 8 honest scored days (non-comparable early rows excluded), and the bands are replaced by a calibration fitted on the engine's own results at ~30 scored days.
 
-Honest limit: these bands come from the mechanical Poisson model, not from G.O.A.T.'s own live picks. They are the interim map only. They are replaced by a calibration fitted on the engine's own results once 30 scored days exist (~30 Dec 2026), with a backtest-fitted interim calibration landing first, after the backfill and model work.
+### The 13 slips
 
-### The slip model
+Thirteen slips are built from the shipped selections, plus **Feeling Lucky**, a separate small slip booked on its own. One leg per fixture per slip. The bookmaker allows at most 50 legs per slip; the pipeline ceiling is **40 legs**, and 40 is a maximum, never a quota: on a thin day slips book **short rather than padding** with weaker legs — the single exception is the Lottery ticket, where filling toward 40 legs is the point of the slip and its honest, very low hit rate is printed. If two categories would produce the identical slip, the duplicate is removed rather than booked twice under two names.
 
-Ten slips. Tier 1 (3 odds, Over 1.5 only), Tier 2 (100 odds), Tier 3 (1000 odds), Tier 4 (40-leg lottery ticket), Tier 5 (six slips including 20,000 odds, Defensible 10, Match result 10, Halves 10, Corners 10, Overnight). Supported legs only; slips book short, never pad. Bookie allows at most 50 legs per slip; the pipeline ceiling is 40. Big accas are labelled lottery tickets with real hit rates.
+| Slip | Max legs | Odds band |
+|---|---|---|
+| 3 odds | 5 | [3, 4) |
+| Top 5 | 5 | — |
+| 100 odds | 40 | [100, 200) |
+| 1000 odds | 40 | [1000, 2000) |
+| 20,000 odds | 40 | [20000, 30000) |
+| Lottery ticket | 40 | — |
+| Defensible 10 | 10 | — |
+| Match result 10 | 10 | — |
+| Halves 10 | 10 | — |
+| Corners 10 | 10 | — |
+| xG 10 | 10 | — |
+| NONSENIOR | 40 | — |
+| Overnight | 40 | — |
 
-### Value and edge
+The odds-target slips use **leading-digit bands**: "3 odds" means total odds in [3, 4), "100 odds" means [100, 200), "1000 odds" means [1000, 2000), and "20,000 odds" means [20000, 30000). NONSENIOR carries the development and women's-club selections separately from the senior slips; Overnight carries the early-pass fixtures. Big accumulators are labelled lottery tickets with real hit rates printed — a sub-1% slip says so.
 
-The calibrated value edge — band-discounted confidence above the margin-removed implied probability — is the Edge component of the combined score. It is a ranking input, never a filter: a fixture is never skipped for lack of value. There is no odds ceiling or floor deciding a selection. Whether a fixture with no positive calibrated edge should be a No bet is undecided until the fitted calibration lands and is measured on fresh numbers.
+Slip eligibility is its own gate: only shipped, unflagged selections at or above the confidence floor with positive calibrated edge may enter a slip, routed senior/non-senior as above, and every booked code is reload-verified against the legs it claims to contain.
 
-### The Karpathy Loop
+### The improvement loop
 
-The engine improves by a weekly loop, not by hand-tuning. Every Sunday the loop reads the scored record, proposes changes, and tests each one on held-out data with log-loss first. Only changes that measurably improve on held-out data are kept. The Goal Verifier is the frozen judge and is never improved by the loop.
+The engine improves by a weekly loop, not by hand-tuning. Every Sunday the loop reads the scored record, proposes changes, and tests each one on held-out data, log-loss first. Only changes that measurably improve on held-out data are kept; the scoring record is the judge and is never edited to flatter a change.
+
+### Audit batches A–I (11 Dec 2026)
+
+A full board audit landed as nine batches, each through its own branch and PR:
+
+| Batch | What it fixed |
+|---|---|
+| A | Board gate — 40% confidence floor, 25-point edge cap, negative edge never ships, five no-bet buckets with written reasons, reserve-team classification, reason reconciliation. |
+| B | Slip eligibility — only shipped, eligible legs enter slips; scoped-flag eligibility reconciled with the eligibility layer. |
+| C | Corners and coverage — negative-binomial corners pricing (flag-gated), per-family pricing coverage printed (priced vs not-priced). |
+| D | Board honesty — honesty checks, board-to-board diff summary, data lines, coherence checks. |
+| E | Pipeline health and delivery — stage-result recording, 06:05 health alert, ledger notice deduplication by permanent business ID, closing-odds coverage with source tiers. |
+| F | Calibration sample cleanup — non-comparable early rows excluded (8 honest days), backlog sweep, band-gap and Brier-skill reporting, quota/DB fixes. |
+| G | Drift and retention — worktree-prune inventory, live-vs-repo drift report, compression keep-days floor, atomic publish. |
+| H | Docs — generated family/slip tables from the code register; decision records reconciled. |
+| I | Hygiene and acceptance — credential inventory and quarterly hygiene check, acceptance reusing the recorded suite result by board+code hash. |
+
+## Delivery and Scoring
+
+**Delivery.** The board goes to three channels: main chat, Telegram and WhatsApp. A WITHHELD page goes to the same three channels — a failed board is announced, never silent. Every delivery is written to an append-only **delivery ledger**; when a corrected or second board replaces an earlier one, the ledger records the supersession and duplicate notices are deduplicated by permanent business ID, so no channel receives the same notice twice and every board can be traced to the one it replaced.
+
+**Pipeline health.** Each stage records its result, and a separate health tick (06:05 WAT, then hourly) checks that the morning stages ran and delivered. A stage that never ran, or a delivery that never landed, raises an alert — the failure mode this guards against is a quiet morning that looks like a quiet day.
+
+**Scoring.** Selections settle nightly against results. Scoring reports:
+
+- **Hit rate against claimed confidence** — the first objective: a 60% claim should land about 60% of the time.
+- **Brier score** (with skill against the base rate) — a proper scoring rule that penalises confident-and-wrong far more than honest uncertainty.
+- **Closing-line value (CLV)** — the second objective: did the taken price beat the closing price? CLV is reported **by closing-source tier** (the bookmaker's own close, sharp reference, soft consensus, unknown) and the tiers are **never pooled** into one headline number; the headline is the bookmaker tier the picks were actually taken at.
+- **Return** — third, reported plainly, including the losing days.
+
+The calibration sample currently holds **8 honest scored days** after cleanup; the fitted calibration lands at ~30 scored days. Until then, confidence is discounted judgement under the interim band map, and the board says so.
+
+## Research Grounding
+
+Design choices here rest on published research, checked against current sources before adoption:
+
+- **Favourite–longshot bias.** Betting odds systematically overprice longshots and underprice favourites: bets on longshots lose more, on average, than bets on favourites, in bookmaker markets as well as pari-mutuel ones. That is why this engine has a 40% confidence floor, labels below-floor picks as longshot watch instead of slipping them, and discounts low implied-probability bands hardest in the calibration map. Sources: "Market structure and prices in online betting markets: theory and evidence" (Oxford Economic Papers) — https://academic.oup.com/oep/article/78/1/90/8244336?guestAccessKey= — and Ottaviani & Sørensen, "The Favorite-Longshot Bias: An Overview of the Main Explanations" — https://citeseerx.ist.psu.edu/document?doi=708d243b09b2aa146278b3d9b41cc99a35dd08ee&repid=rep1&type=pdf
+- **Calibration and proper scoring.** A probability is only worth acting on if it is calibrated — stated 60% events happen about 60% of the time — and the Brier score, a strictly proper scoring rule, is minimised only by reporting your true probability, with a reliability component that penalises exactly the gap between claimed confidence and observed frequency. That is why hit rate against claimed confidence is the first objective and Brier skill is reported nightly. Sources: "Calibration and the Brier Score in Sports Prediction Markets" — https://fourthandvalue.com/research/brier-scores-and-calibration.html — and "Does 30% mean 30%?", a reliability-diagram study of public forecasts — https://jakeliu.me/research/calibration/
+- **Closing-line value.** Beating the closing price is the standard market-based test of whether a taken price held value, because the close aggregates the most information. CLV here is tiered by closing source and never pooled, so a recovered or soft close cannot flatter the headline.
+- **Negative-binomial corners.** Corner counts are overdispersed — their variance exceeds their mean — which a Poisson model cannot express and a negative binomial can, giving fatter, more honest tails for corner totals. Corners pricing therefore uses the negative-binomial model (flag-gated) rather than a plain Poisson.
+- **Estimation error and shrinkage.** A few points of probability-estimation error erase a typical claimed edge, so very large claimed edges are more likely error than value — the basis for the 25-point edge sanity cap and for discounting claimed confidence before the edge gate rather than after it.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Sources
+        S1[Nigerian bookmaker]
         S2[Sportradar gismo]
         S3[BetExplorer]
         S4[OddsPapi]
@@ -149,29 +241,31 @@ flowchart LR
     S4 --> ENR
     S5 --> ENR
     ACQ --> ENR
-    ENR --> AN[analyse_batch*.py]
-    AN --> SC[Engine self-check]
-    SC --> SL[Slip builder]
+    ENR --> AN[analyse_batch*.py — story-first]
+    AN --> BG[Board gate]
+    BG --> SC[Phase 5 hard-integrity self-check]
+    SC --> SL[Slip builder — 13 slips]
     SL --> BK[book_slips_api.py]
     BK --> RP[build_report.py]
-    RP --> DL[HTML board + Telegram]
+    RP --> DL[HTML board — main chat + Telegram + WhatsApp]
     subgraph Stores
         RF[Run folders]
         DB[(History DB — SQLite)]
         GM[Golden master — Git LFS]
+        LD[Delivery ledger]
     end
     AN --> RF
-    GV --> DB
     BK --> RF
+    DL --> LD
 ```
 
 | Layer | Technology |
 |---|---|
 | Language | Python 3.12 — standard library plus `requests` 2.31.0 (the only dependency) |
-| History | SQLite history database (168,946 fixtures, 2001–2024) |
+| History | SQLite history database (fixture and odds history, calibration record) |
 | Scheduling | cron — definitions in `crons/`, bodies reference absolute paths |
-| Tests | unittest suite (`files/tests/run_tests.py`), golden-master behaviour lock |
-| Delivery | Standalone HTML board + Telegram bot |
+| Tests | unittest suite (`files/tests/run_tests.py`, ~4,300 tests), golden-master behaviour lock |
+| Delivery | Standalone HTML board to main chat, Telegram and WhatsApp, with an append-only delivery ledger |
 
 There is no MCP server or agent skill hosted here — the engine is a scheduled workflow, not a skill host. Its runbook surface is `crons/` and `docs/plans/`.
 
@@ -254,7 +348,7 @@ All commands run from the repo root. The full suite must be green before any run
 pip install -r requirements.txt          # the only dependency: requests==2.31.0
 python3 files/tests/run_tests.py         # full regression suite; exit non-zero on any failure
 python3 files/verify_board.py --events <events.json> --enrichment <enrichment.json> --slips all --out report.json
-                                         # independent re-derivation verifier (Goal Verifier)
+                                         # Phase 5 hard-integrity self-check (internal stage)
 python3 files/book_slips_api.py --dry-run --run-dir <run-folder>
                                          # booker dry-run: resolves every leg, never POSTs
 python3 files/midday_value_gate.py --run-dir <run-folder>
@@ -289,11 +383,13 @@ What never leaves the machine: run folders, the history database and `.env` stay
 ### Rules that must never be broken
 
 - SRL (simulated) fixtures are NEVER acquired, analysed or booked.
-- No Under-direction selections, ever (pivot to Asian Handicap instead).
-- Every fixture gets a selection; the value gate ranks, it never filters.
-- Bookie allows at most 50 legs per slip; the pipeline ceiling is 40.
+- No Under-direction selections, ever (pivot to a story-aligned alternative instead).
+- The story is the pick: fall through story-aligned markets until positive calibrated edge, else an honest No bet with a written reason. A fixture is never forced into a selection.
+- Negative calibrated edge never ships; confidence below 40% never enters a slip.
+- The bookmaker allows at most 50 legs per slip; the pipeline ceiling is 40, a maximum and never a quota — slips book short on thin days rather than padding (Lottery ticket excepted).
 - Booking codes only — never place a bet, never stake money, never log in.
 - Unavailable data is recorded as "Not publicly available", never invented.
+- A failed board is never silent: the WITHHELD page goes to the same channels as the board.
 
 ## Contributing
 
@@ -301,13 +397,11 @@ Contributions follow the Standard Procedure above: branch, atomic signed commits
 
 ## Roadmap
 
-Sequencing verified 8 Dec 2026 (fix plan, Week 1 Phase C done except the merges).
+Sequencing verified 11 Dec 2026.
 
-- **Done — Week 1 (F1, F2, F3):** story-selector value fix, midday gate + booker landing, pricing verification. Implemented, live-synced and diff-verified 8 Dec. PRs #56 (F1) and #57 (F3) open, awaiting the merge decision; F2 has no PR (its repo half was already on main). Midday cron wired.
-- **Next — Week 2:** F4 (backfill database into daily analysis), F5 (sharp price and CLV in selection), F11 (grading gaps F-233–F-238), F12 (xG fetcher into the live pipeline), F13 (lineup / team-news acquisition for the pre-kickoff re-price).
-- **Then — Weeks 3–4:** F6 (independent λ + Experiment B), F7-interim (backtest-fitted calibration, after the F4/F6 machinery), F7 (live fitted calibration, ~30 Dec), F8 (power de-vig shadow trial), F9 (draw rule + market-coherence check), F10 (catch-up: Opp-1/Opp-2 slip opportunities, whitelist-18, team dossier, C1 model work).
-- **Also:** v0.1.0 release (notes prepared; publishes after the closeout queue finishes merging), end-to-end dry run with zero hand patches, CI (not live yet).
-- **Decision point:** whether a fixture with no positive calibrated edge should be a No bet — decided after F7 lands, on fresh numbers.
+- **Done:** story-first selection with fall-through and honest No bets; Phase 5 hard-integrity self-check (hard legs label/exclude, systemic withhold cap 0.40, model disagreement labelled); 13 slips with leading-digit bands and identical-slip deduplication; board gate (40% floor, 25-point edge cap, five no-bet buckets); audit batches A–I; delivery to main chat, Telegram and WhatsApp with ledger supersession; 06:05 pipeline health alert; nightly settlement with Brier and tiered CLV; negative-binomial corners pricing (flag-gated); generated family/slip tables from the 22-key register.
+- **Next:** fitted calibration at ~30 scored days (8 honest days in the cleaned sample today), replacing the interim band map; migrating `slips_config.json` from target/ceiling pairs to leading-digit band fields and regenerating the tables; widening priced-family coverage where the printed not-priced list shows gaps the data can support.
+- **Ongoing:** the Sunday improvement loop — proposed changes kept only when they measurably improve on held-out data; findings filed, fixed and verified as separate passes.
 
 ## Legal & Privacy
 
