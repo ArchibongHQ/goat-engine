@@ -205,6 +205,7 @@ from .phase5_checks import (  # noqa: E402
     hard_block_decision,
     honest_counts,
     leg_inputs,
+    leg_outcome,
     m1_gap,
     raw_only_verdict,
     surface_c2_disagreements,
@@ -1752,7 +1753,10 @@ def run_goal_verifier(args, params, timestamp):
                 _used, _missing = leg_inputs(
                     verdict, event, record, consensus,
                     _story_pick_for_inputs)
-                p2["selfcheck_outcome"] = tri_state(p2.get("verdict"))
+                _outcome = leg_outcome(p2)
+                p2["selfcheck_outcome"] = _outcome["integrity"]
+                p2["selfcheck_model_codes"] = _outcome["model_codes"]
+                p2["selfcheck_model_outcome"] = _outcome["model_outcome"]
                 p2["inputs_used"] = _used
                 p2["missing_inputs"] = _missing
             # Job 2: evidence audit.
@@ -1972,6 +1976,19 @@ def run_goal_verifier(args, params, timestamp):
                 p2["swap_id"] = label_rec.get("swap_id")
                 p2["verifier_label"] = LABEL_VERIFIER_FLAG
                 verdict["verifier_label"] = LABEL_VERIFIER_FLAG
+                # F-325 label split: VERIFIER_FLAG alone diluted to
+                # the majority state (58/127 slip legs, 11 Dec).
+                # Scope says whether the flag is hard integrity
+                # (excluded from slips) or model disagreement
+                # (labelled, eligible). The label string is kept
+                # for existing readers; scope is the discriminator.
+                _hard = leg_outcome(p2)["hard_codes"] if phase5 else []
+                _scope = ("hard_integrity"
+                          if (_hard or trigger == SWAP_TRIGGER_M1)
+                          else "model_disagreement")
+                p2["verifier_label_scope"] = _scope
+                verdict["verifier_label_scope"] = _scope
+                label_rec["label_scope"] = _scope
                 verdict["verifier_swap_id"] = label_rec.get("swap_id")
             block = {"agreement": agreement, "evidence_audit": audit,
                      "action": action, "swap": swap_block,
@@ -1996,6 +2013,8 @@ def run_goal_verifier(args, params, timestamp):
             if phase5:
                 _sc_block = {
                     "outcome": p2.get("selfcheck_outcome"),
+                    "model_codes": p2.get("selfcheck_model_codes", []),
+                    "model_outcome": p2.get("selfcheck_model_outcome"),
                     "inputs_used": p2.get("inputs_used", []),
                     "missing_inputs": p2.get("missing_inputs", []),
                     "m1_trigger": p2.get("m1_trigger"),
