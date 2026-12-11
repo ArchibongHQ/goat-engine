@@ -704,6 +704,82 @@ def names_compatible(a, b):
     return bool(set(ta) & set(tb))
 
 
+# D-73: alias-aware team-map resolution. Entity-resolution practice
+# (Fellegi-Sunter three-way decision; football ER literature) is
+# match / reject / review, never a silent coin flip in the ambiguous
+# middle. Exact normalised key and recorded aliases are matches; a
+# unique distinctive-token containment is a match; anything ambiguous
+# resolves to None (review/quarantine), because a wrong-team xG row
+# poisons every downstream number while a miss is honest "none"
+# provenance. Aliases live on the map entry ("aliases": [norm, ...])
+# so the map grows durably instead of re-discovering variants daily.
+_GENERIC_TOKENS = {"fc", "cf", "sc", "ac", "club", "city", "united",
+                   "real", "inter", "atletico", "deportivo", "sporting",
+                   "wanderers", "rovers", "town", "albion", "hotspur"}
+
+
+def _distinctive(tokens):
+    return [t for t in tokens if t not in _GENERIC_TOKENS and len(t) >= 3]
+
+
+def resolve_team_key(name, url_map):
+    """Resolve a fixture team name to a durable map key, or None.
+
+    Order: exact normalised key, recorded alias, then unique
+    distinctive-token containment either way (map 'psis semarang'
+    vs fixture 'PSIS'; fixture 'Elche CF' vs map 'elche'). Two or
+    more candidate keys is ambiguous and returns None: quarantine,
+    never guess."""
+    if not name or not isinstance(url_map, dict):
+        return None
+    norm = norm_name(name)
+    if norm in url_map:
+        return norm
+    for key, entry in url_map.items():
+        aliases = (entry or {}).get("aliases") or []
+        if norm in {norm_name(a) for a in aliases}:
+            return key
+    # Distinctive-token sets must be EQUAL. Containment is not
+    # enough: dry-run on 11 Dec fixtures showed containment would
+    # merge FC Eindhoven into PSV Eindhoven, Craiova II into the
+    # senior side, and Jong PSV into PSV. Level markers (jong, ii,
+    # reserves, women) are distinctive and block the match.
+    want = set(_distinctive(_name_tokens(name)))
+    if not want:
+        return None
+    level = {"jong", "ii", "iii", "reserves", "reserve", "women",
+             "wfc", "u21", "u23", "youth", "academy"}
+    name_tokens = set(norm_name(name).split())
+    candidates = []
+    for key in url_map:
+        if set(_distinctive(_name_tokens(key))) != want:
+            continue
+        if (name_tokens ^ set(key.split())) & level:
+            continue  # senior vs reserve/women/youth: different team
+        candidates.append(key)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def row_team_quarantine(row):
+    """Reason string when a fetched row is wrong-team data, else None.
+
+    A team-mode row must name its team on one side of the match.
+    The 11 Dec Persiku Kudus row described a Danish match
+    (Fiukungdomsklubben Odense v Aalborg BK): discovery had found
+    the wrong club page. Such rows are quarantined at join time,
+    counted and named, never joined and never silently dropped."""
+    team = (row or {}).get("team")
+    if not team:
+        return None  # fixture-mode row: attach_xg ignores it by design
+    home, away = row.get("home"), row.get("away")
+    if home and names_compatible(team, home):
+        return None
+    if away and names_compatible(team, away):
+        return None
+    return (f"wrong-team row quarantined: team {team!r} matches "
+            f"neither side ({home!r} v {away!r})")
+
+
 def merge_rows(rows):
     """Group per-source rows into per-match records.
 

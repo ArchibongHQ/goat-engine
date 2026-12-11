@@ -357,15 +357,18 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
     teams, without_url, discovered = [], [], []
     search_spend = 0
     for name in selected:
-        entry = url_map.get(xf.norm_name(name)) or {}
+        key = xf.resolve_team_key(name, url_map)
+        entry = url_map.get(key) or {} if key else {}
         url = entry.get("footystats_team_url")
         if not url and discover and search_spend + 2 <= DISCOVERY_BUDGET:
             url = discover_team_url(name)
             search_spend += 2
             if url:
-                url_map[xf.norm_name(name)] = {
+                merged_entry = dict(entry)
+                merged_entry.update({
                     "footystats_team_url": url,
-                    "discovered": run_date, "via": "search"}
+                    "discovered": run_date, "via": "search"})
+                url_map[key or xf.norm_name(name)] = merged_entry
                 discovered.append(name)
         if url and "footystats" in sources:
             teams.append({"name": name, "footystats_team_url": url})

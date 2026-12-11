@@ -70,9 +70,11 @@ DEFAULT_MAP_PATH = xp.DEFAULT_MAP_PATH
 DEFAULT_CACHE_DIR = xp.DEFAULT_CACHE_DIR
 CLI_PATH = xp.CLI_PATH
 
-DEFAULT_MAX_TEAMS = 10  # top-up only: the prep already covers 40
+DEFAULT_MAX_TEAMS = 20  # top-up (D-73: 10 left most uncovered teams
+# unattempted; 20 cold teams at n=5 is ~120 credits, inside chunk budget)
 DEFAULT_BUDGET = 150    # max credits per CLI chunk (hard cap 1000)
-DISCOVERY_BUDGET = 40   # max search credits per run (2 per team)
+DISCOVERY_BUDGET = 80   # max search credits per run (2 per team, D-73:
+# 40 teams; the 40-credit cap starved the long tail the refresh exists for)
 FOTMOB_TEAM_URL_RE = re.compile(
     r"(?:www\.)?fotmob\.com/teams/\d+(?:/[a-z0-9\-]+)?", re.I)
 # FotMob also surfaces the team id inside league-stats URLs, e.g.
@@ -190,7 +192,19 @@ def _slug_matches_team(slug, team_name):
     'inter-miami' and of 'inter-club-descaldes'), and a miss is
     always safer than a wrong team — an undiscovered team is simply
     retried later. Never used to guess: it only confirms."""
-    return xf.norm_name(slug.replace("-", " ")) == xf.norm_name(team_name)
+    slug_norm = xf.norm_name(slug.replace("-", " "))
+    team_norm = xf.norm_name(team_name)
+    if slug_norm == team_norm:
+        return True
+    # D-73 alias form: FotMob slugs are often the short name
+    # ('psis' for PSIS Semarang, verified 11 Dec 2026:
+    # fotmob.com/teams/165202/overview/psis). Accept when every slug
+    # token is a distinctive token of the team name. Generic tokens
+    # never confirm ('inter' must not confirm Inter Miami), and a
+    # longer slug than the team name never confirms.
+    slug_tokens = xf._distinctive(xf._name_tokens(slug_norm))
+    team_tokens = set(xf._distinctive(xf._name_tokens(team_norm)))
+    return bool(slug_tokens) and set(slug_tokens) <= team_tokens
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -432,7 +446,8 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
     teams, without_url, discovered = [], [], []
     search_spend = 0
     for name in selected:
-        entry = url_map.get(xf.norm_name(name)) or {}
+        key = xf.resolve_team_key(name, url_map)
+        entry = url_map.get(key) or {} if key else {}
         url = entry.get("fotmob_team_url")
         if not url and discover and search_spend + 2 <= DISCOVERY_BUDGET:
             url = discover_fotmob_team_url(
@@ -442,8 +457,14 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
                 entry = dict(entry)
                 entry["fotmob_team_url"] = url
                 entry["fotmob_discovered"] = run_date
-                entry["fotmob_via"] = "search"
-                url_map[xf.norm_name(name)] = entry
+                entry["fotmob_via"] = "search+verify"
+                aliases = list(entry.get("aliases") or [])
+                if xf.norm_name(name) not in aliases and \
+                        xf.norm_name(name) != (key or xf.norm_name(name)):
+                    aliases.append(xf.norm_name(name))
+                if aliases:
+                    entry["aliases"] = aliases
+                url_map[key or xf.norm_name(name)] = entry
                 discovered.append(name)
         if url:
             teams.append({"name": name, "fotmob_team_url": url})
