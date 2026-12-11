@@ -388,6 +388,12 @@ def grade_goat_pick(pick, result_row):
         if (str(pick.get("market_id")) == "18"
                 and re.match(r"^(Over|Under) \d+(\.\d+)?$", outcome)):
             fam = "totals"
+        elif market == "1X2":
+            fam = "1x2"
+        elif market in ("1st Half - Total", "2nd Half - Total"):
+            fam = "halves"
+    if fam == "excluded_goals":
+        fam = "excluded_number_of_goals"
     try:
         # D-12: the market's grade key is resolved FIRST. A market with
         # no rule fails loudly here, before any branch can return it as
