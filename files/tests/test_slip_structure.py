@@ -820,18 +820,19 @@ class TestTier2Band(unittest.TestCase):
                 for i in range(n)]
 
     def test_first_reach_stops_at_floor(self):
-        # 1.30^16 = 66.5, 1.30^17 = 86.5: first reach of 80 is 17 legs.
+        # F-309 leading-digit band [100, 200): 1.30^17 = 86.5 is
+        # below the floor, 1.30^18 = 112.5 first reaches it.
         vs = self._ticket_pool(40, 1.30)
         out = slip_builder.build_slips(vs, None, self.cfg)
         t2 = out["hundred_odds"]
-        self.assertEqual(len(t2["legs"]), 17)
-        self.assertGreaterEqual(t2["combined_odds"], 80)
-        self.assertLessEqual(t2["combined_odds"], 125)
+        self.assertEqual(len(t2["legs"]), 18)
+        self.assertGreaterEqual(t2["combined_odds"], 100)
+        self.assertLess(t2["combined_odds"], 200)
         self.assertIsNone(t2["shortfall"])
         # Legs are the lottery ticket's legs, in combined-score order.
         self.assertEqual([v["eventId"] for v in t2["legs"]],
                          [v["eventId"]
-                          for v in out["lottery_ticket"]["legs"][:17]])
+                          for v in out["lottery_ticket"]["legs"][:18]])
 
     def test_cap_40_when_floor_never_reached(self):
         # 1.10^40 = 45.3 < 80: books short at the 40-leg cap (NE22: cap
@@ -860,13 +861,15 @@ class TestTier3Composite(unittest.TestCase):
 
     def test_composite_legs_base_plus_tier5_rest_deduped(self):
         # NE31: no odds/probability bound on Tier 3 any more. 40
-        # Goals-family legs feed the ticket; Tier 2 takes the first 17
-        # (1.30 odds) — the base is Tier 2's 17 legs (Tier 1 is empty:
+        # Goals-family legs feed the ticket; Tier 2 takes the first 18
+        # (1.30 odds, F-309 band [100, 200)) — the base is Tier 2's 18
+        # legs (Tier 1 is empty:
         # no events inventory, so no calibrated pool). 7 Dec 2026,
         # issue #8: the Tier 5 union now holds the 20,000-odds
         # accumulate legs (38 of them), so the rest pool is the 21
-        # legs ranked 18..38 — Tier 3 adds the top 9 of them and
-        # first-reaches 800 at 26 legs (1.30^26 = 918.19).
+        # legs ranked 19..38 — Tier 3 adds the top 9 of them and
+        # first-reaches the [1000, 2000) band floor at 27 legs
+        # (1.30^27 = 1193.6).
         vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
               for i in range(40)]
         out = slip_builder.build_slips(vs, None, self.cfg)
@@ -878,15 +881,16 @@ class TestTier3Composite(unittest.TestCase):
         self.assertEqual(len(t3_ids), len(set(t3_ids)))
         self.assertTrue(t1_ids <= set(t3_ids))
         self.assertTrue(t2_ids <= set(t3_ids))
-        # 17 base + 9 rest = 26 legs, first reach of 800.
-        self.assertEqual(len(t3_ids), 26)
-        self.assertAlmostEqual(t3["combined_odds"], 1.30 ** 26, places=6)
-        self.assertGreaterEqual(t3["combined_odds"], 800)
+        # 18 base + 9 rest = 27 legs, first reach of 1000.
+        self.assertEqual(len(t3_ids), 27)
+        self.assertAlmostEqual(t3["combined_odds"], 1.30 ** 27, places=6)
+        self.assertGreaterEqual(t3["combined_odds"], 1000)
+        self.assertLess(t3["combined_odds"], 2000)
         self.assertIsNone(t3["shortfall"])
-        # The rest legs are the next best Tier 5 legs (ranks 18..26),
+        # The rest legs are the next best Tier 5 legs (ranks 19..27),
         # each once.
-        self.assertEqual(t3_ids[17:],
-                         [f"sr:match:900000{i:02d}" for i in range(17, 26)])
+        self.assertEqual(t3_ids[18:],
+                         [f"sr:match:900000{i:02d}" for i in range(18, 27)])
 
     def test_tier1_base_legs_and_tier5_rest_leg_in_tier3(self):
         # C2/C5 (4 Dec 2026): Tier 1 legs enter Tier 3 as base legs
@@ -941,9 +945,9 @@ class TestTier3Composite(unittest.TestCase):
         # The top legs sit in both the 20,000-odds accumulate slip and
         # Defensible 10, so without rest dedup the product would be
         # inflated and the floor wrongly reported as reached early.
-        # With dedup, Tier 3 first-reaches 800 at 26 legs (1.30^26).
-        self.assertEqual(len(ids), 26)
-        self.assertAlmostEqual(t3["combined_odds"], 1.30 ** 26, places=6)
+        # With dedup, Tier 3 first-reaches 1000 at 27 legs (1.30^27).
+        self.assertEqual(len(ids), 27)
+        self.assertAlmostEqual(t3["combined_odds"], 1.30 ** 27, places=6)
         self.assertIsNone(t3["shortfall"])
 
     def test_rest_comes_from_tier5_pools_only(self):
@@ -952,7 +956,7 @@ class TestTier3Composite(unittest.TestCase):
         # slip now holds the top 38 legs, so Tier 5 reaches rank 38 —
         # only the legs ranked 39th and 40th sit outside every Tier 5
         # slip (and outside Tier 1/2), and neither may appear in
-        # Tier 3. The rest legs Tier 3 does take are ranks 18..26.
+        # Tier 3. The rest legs Tier 3 does take are ranks 19..27.
         vs = [goals_leg(i, combined=90.0 - i, odds=1.30, raw_prob=70.0)
               for i in range(40)]
         out = slip_builder.build_slips(vs, None, self.cfg)
@@ -962,7 +966,7 @@ class TestTier3Composite(unittest.TestCase):
         for v in out["lottery_ticket"]["legs"][38:]:
             self.assertNotIn(v["eventId"], t1_ids | t2_ids)
             self.assertNotIn(v["eventId"], t3_ids)
-        for i in range(17, 26):
+        for i in range(18, 27):
             self.assertIn(f"sr:match:900000{i:02d}", t3_ids)
 
 
