@@ -125,3 +125,47 @@ class DiversityGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OddsBandTests(unittest.TestCase):
+    """Peter 11 Dec: leading-digit bands [3,4) [100,200) [1000,2000) [20000,30000)."""
+
+    def test_accumulate_skips_breaching_leg_tries_later(self):
+        import slip_builder
+        ranked = [{"odds": 2.0}, {"odds": 2.5}, {"odds": 1.6}]
+        legs, prod, stopped, _ = slip_builder._accumulate_take(
+            ranked, target=3.0, cap=5, ceiling=4.0)
+        self.assertEqual([l["odds"] for l in legs], [2.0, 1.6])
+        self.assertAlmostEqual(prod, 3.2)
+        self.assertTrue(stopped)
+
+    def test_band_unreachable_ships_below_floor_never_over(self):
+        import slip_builder
+        ranked = [{"odds": 2.0}, {"odds": 2.5}]
+        legs, prod, stopped, _ = slip_builder._accumulate_take(
+            ranked, target=3.0, cap=5, ceiling=4.0)
+        self.assertLess(prod, 3.0)
+        self.assertTrue(stopped)
+
+    def test_config_bands(self):
+        import json
+        import slip_builder
+        cfg = json.load(open(os.path.join(PARENT, "slips_config.json")))
+        cats = {c["name"]: c for c in cfg["categories"]}
+        self.assertEqual(slip_builder.odds_target_band(
+            cats["three_odds"]), (3.0, 4.0))
+        self.assertEqual(slip_builder.odds_target_band(
+            cats["hundred_odds"]), (100.0, 200.0))
+        self.assertEqual(slip_builder.odds_target_band(
+            cats["thousand_odds"]), (1000.0, 2000.0))
+        self.assertEqual(slip_builder.odds_target_band(
+            cats["twenty_thousand_odds"]), (20000.0, 30000.0))
+
+
+class CornersTotalMappingTests(unittest.TestCase):
+    def test_story_total_corners_maps_to_engine_market(self):
+        import story_selector
+        leg = {"market": "Total Corners", "line": 8.5}
+        self.assertEqual(story_selector.engine_market_for_leg(leg),
+                         "Corners - Over/Under")
+        self.assertEqual(story_selector.outcome_for_leg(leg), "Over 8.5")

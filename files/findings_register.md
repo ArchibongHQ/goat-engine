@@ -3846,6 +3846,17 @@
 - Fix: `_decide_pick_gated` evaluates every story entry and picks the max calibrated edge among story-aligned gated candidates (story order breaks exact ties only; every entry recorded, winner flagged chosen). Report gains a Market diversity section: family counts/shares, priced coverage, median offered markets, catalogue-only statement (player props and other markets with no model/data remain unpriced — an invented edge is worse than no price), and a guard flagging any family over 35% of selections (basis: largest historical share 31.0% halves on 10 Dec; 2 Dec 20.8%, 11 Dec 27.3%) with the reason required in the report.
 - Verifier: `test_market_diversity_f308` (max-edge story-aligned, tie-break, no unaligned hijack, diversity counts/flag/no-flag) + `test_phase3_edge_gate`; 11 Dec dry-run simulation.
 - Register note: Filed as F-308, next after F-307; F-302–F-304 reserved as live-only (see F-305 note).
+### F-309 — Peter's 39 ground-truth selections: 0/39 exact match; corners-total story leg could never match engine; slip odds bands
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/story_selector.py` `ENGINE_MARKET_FOR_STORY`, `files/slip_builder.py` band accumulation, `files/slips_config.json`.
+- Claim: Against Peter's 39 top-40 selections (corners x4, AH x5, DC Home-or-Away x7, team totals x4, Goal Bounds x2, Over 3 x5, DNB x2, Both Halves No x2, Or-Over x4) the board matched 0/39 exact markets and chose Or-Over on 15/39. Peter's family was priced (best_line present) on 37/39, but: story "Total Corners" mapped to engine market "Total Corners" while engine candidates carry the book name "Corners - Over/Under", so a corners-total story leg could never match; DC Home-or-Away best lines priced exact but at edge <= 0 on the replay fixtures (gate-rejected); AH/corners best_line is the max-edge line (team corners / other handicap lines), not Peter's exact line; 2 fixtures D-42 excluded (Talleres Women thin data; Inter Santa Tecla league "Primera Division, Reserves" development marker, Data 0 — level Senior but reserve competition, not a level misclassification). Slip odds also ignored Peter's band rule (3 odds shipped 2.44).
+- Evidence: replay table `~/workspace/scratch/empty-slips-2026-12-11/replay/replay.md` (39 rows, cause classified per fixture); 11 Dec verdicts/story verdicts/events.
+- Status: fixed
+- Fix: "Total Corners" maps to "Corners - Over/Under" (F-308 max-edge story-aligned pick already lets corners/AH/DC/team-totals/goal-bounds win when their calibrated edge is highest; no artificial quotas). Leading-digit odds bands (Peter 11 Dec 13:45 WAT): 3 odds [3,4), 100 [100,200), 1000 [1000,2000), 20,000 [20000,30000) — accumulate into band, skip legs breaching the exclusive ceiling and try later legs that fit, band-fit swaps when safest-first stalls below the floor, never reach the ceiling, closest below floor ships with the band reason and achieved odds in the name/report. Dry-run 11 Dec: 3 odds 5@3.23 (was 2.44 shipped / 2.33 dry), 100 odds 21@113.49, 1000 odds 29@1,123.96, 20,000 24@20,225.74 — all inside band.
+- Verifier: `test_market_diversity_f308` band + corners-mapping tests; `test_empty_slip_categories` 20k band re-pin; 11 Dec dry-run.
+- Register note: Filed as F-309, next after F-308; F-302–F-304 reserved as live-only (see F-305 note).
 ### F-310 — Board shipped longshots against the bookmaker, negative-edge and maths-error picks, and no-bets with no written reason (Batch A, board audit 11 Dec 2026)
 
 - Date: 2026-12-11 (board audit of both 11 Dec boards; fix approved same day)
@@ -3929,4 +3940,5 @@
 - Fix: `data_line` per fixture (Data score, previews, xG basis real/proxy/mirrored/none, odds age; thin-data labelled with `slip_eligible_default=False`), `data_line_completeness`, and `category_contents` (legs/target/short_by/reason_if_short, using eligible-pool counts when supplied).
 - Verifier: data-line/category tests in `files/tests/test_board_honesty.py`; dry-run above.
 - Register note: see F-314.
+
 

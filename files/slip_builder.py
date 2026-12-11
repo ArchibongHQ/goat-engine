@@ -2082,8 +2082,11 @@ def _accumulate_take(ranked, target, cap, ceiling=None):
             break
         nxt = prod * float(v["odds"])
         if ceiling is not None and nxt >= ceiling:
+            # Odds band (Peter, 11 Dec 2026): never exceed the
+            # ceiling, but try later legs that fit inside the band
+            # before stopping short below the floor.
             ceiling_stopped, ceiling_next = True, nxt
-            break
+            continue
         legs.append(v)
         prod = nxt
         if prod >= target:
@@ -2102,9 +2105,10 @@ def _accumulate_shortfall(legs, prod, target, cap, qualified, empty_text,
     if prod < target:
         if ceiling_stopped:
             return (f"target not reached: combined odds {prod:.2f} < "
-                    f"{target} — stopped by the {ceiling:.2f} ceiling: "
-                    f"the next leg would take combined odds to "
-                    f"{ceiling_next:.2f}; books short and reports it")
+                    f"{target} — band ceiling {ceiling:.2f} (exclusive): "
+                    f"no later leg fits inside the band (next would "
+                    f"reach {ceiling_next:.2f}); ships closest below "
+                    f"the floor with this reason")
         if len(legs) >= cap:
             why = f"after {len(legs)} leg(s) (cap {cap})"
         else:
@@ -2188,6 +2192,9 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
             for cand in ext:
                 if prod >= target or len(legs) >= cap:
                     break
+                if ceiling is not None and prod * float(
+                        cand["odds"]) >= ceiling:
+                    continue  # band ceiling is exclusive
                 legs.append(cand)
                 prod *= float(cand["odds"])
                 added += 1
@@ -2196,6 +2203,33 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
                     "20,000 odds pool exhausted below target — extended "
                     "into %d remaining positive-edge selection(s) "
                     "(ranked edge, then odds)" % added)
+    if is_20k and legs and prod < target:
+        # Band-fit swap: accumulation/extension skipped legs that
+        # would breach the ceiling and stalled below the floor;
+        # swap lowest-odds legs for higher-odds remaining legs
+        # that land inside the band.
+        remaining = [v for v in ranked if v not in legs]
+        remaining += [v for v in _extension_candidates(
+            verdicts, legs, cfg) if v not in remaining]
+        remaining.sort(key=lambda x: -float(x["odds"]))
+        swapped = 0
+        for cand in remaining:
+            if prod >= target:
+                break
+            lowest = min(legs, key=lambda x: float(x["odds"]))
+            new_prod = prod / float(lowest["odds"]) * float(cand["odds"])
+            if new_prod <= prod:
+                continue
+            if ceiling is not None and new_prod >= ceiling:
+                continue
+            prod = new_prod
+            legs[legs.index(lowest)] = cand
+            swapped += 1
+        if swapped:
+            notes.append(
+                "20,000 odds band-fit: swapped %d lowest-odds leg(s) "
+                "for higher-odds remaining leg(s) inside the band"
+                % swapped)
     if is_20k and legs:
         lottery_set = {v["eventId"] for v in ranked[:40]}
         if {v["eventId"] for v in legs} == lottery_set:
@@ -3048,7 +3082,7 @@ def _tier1_accumulate(ranked, build):
     joint_key = build.get("joint_input", "p_model")
     joint_floor = build.get("joint_floor", 0.25)
     product_floor = build.get("product_floor", 2.00)
-    stop4_floor = min(2.80, target)
+    stop4_floor = target  # band floor (Peter 11 Dec: aim into [3,4))
     fifth_key = build.get("fifth_key", "p_model_pct")
     fifth_min = build.get("fifth_min", 75.0)
     cap = build["cap"]
@@ -3065,12 +3099,12 @@ def _tier1_accumulate(ranked, build):
             continue
         if len(legs) == 4 and (cand.get(fifth_key) or 0) < fifth_min:
             continue  # 5th leg needs the quality gate
-        if ceiling is not None and prod * odds > ceiling:
+        if ceiling is not None and prod * odds >= ceiling:
             # try later legs for one that fits under the ceiling
             fitted = None
             for j in range(i, len(ranked)):
                 o2 = ranked[j].get("ft_over15_odds")
-                if o2 and prod * o2 <= ceiling and (
+                if o2 and prod * o2 < ceiling and (
                         len(legs) < 4
                         or (ranked[j].get(fifth_key) or 0) >= fifth_min):
                     fitted, i = ranked[j], j + 1
@@ -3115,6 +3149,35 @@ def _tier1_accumulate(ranked, build):
             break
         if prod >= target and len(legs) >= 3:
             break
+    if legs and prod < target:
+        # Band-fit swap (Peter 11 Dec, leading-digit band [3,4)):
+        # safest-first accumulation can stall below the floor at
+        # the cap; swap lowest-odds legs for higher-odds supported
+        # legs from the ranked pool that land inside the band.
+        unused = [c for c in ranked if c not in legs
+                  and c.get("ft_over15_odds")]
+        unused.sort(key=lambda c: -float(c["ft_over15_odds"]))
+        for cand in unused:
+            if prod >= target:
+                break
+            if len(legs) >= 5 and (cand.get(fifth_key) or 0) < fifth_min:
+                continue
+            lowest = min(legs, key=lambda c: float(c["ft_over15_odds"]))
+            new_prod = (prod / float(lowest["ft_over15_odds"])
+                        * float(cand["ft_over15_odds"]))
+            if new_prod <= prod:
+                continue
+            if ceiling is not None and new_prod >= ceiling:
+                continue
+            legs[legs.index(lowest)] = cand
+            prod = new_prod
+            acc_notes.append(
+                "band-fit swap: %s @%.2f in for %s @%.2f to reach "
+                "the [%.2f,%.2f) band (product %.2f)"
+                % (cand.get("eventId"), float(cand["ft_over15_odds"]),
+                   lowest.get("eventId"),
+                   float(lowest["ft_over15_odds"]),
+                   target, ceiling or 0.0, prod))
     if not legs:
         return {"legs": [], "product": None, "book": False,
                 "joint": None, "joint_c_hat": None,
@@ -3341,12 +3404,12 @@ def _build_first_reach(cat, source_legs):
     ranked = ranker(source_legs)
     legs, prod = [], 1.0
     for v in ranked:
-        if len(legs) >= cap:
+        if len(legs) >= cap or prod >= floor:
             break
+        if ceiling is not None and prod * float(v["odds"]) >= ceiling:
+            continue  # band: try later legs that fit (Peter 11 Dec)
         legs.append(v)
         prod *= float(v["odds"])
-        if prod >= floor:
-            break
     shortfall = None
     if not legs:
         shortfall = "empty: the source slip has no legs"
@@ -3359,8 +3422,8 @@ def _build_first_reach(cat, source_legs):
         shortfall = (f"band floor not reached: combined odds "
                      f"{prod:.2f} < {floor} {why}; books short and "
                      f"reports it")
-    elif prod > ceiling:
-        shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
+    elif prod >= ceiling:
+        shortfall = (f"band ceiling reached: combined odds {prod:.2f} >= "
                      f"{ceiling} — reported honestly, not trimmed")
     notes = []
     return legs, len(source_legs), shortfall, notes
@@ -3414,6 +3477,8 @@ def _build_composite(cat, built, tier5_legs, cfg):
     for v in rest_pool:
         if len(legs) >= cap or prod >= floor:
             break
+        if ceiling is not None and prod * float(v["odds"]) >= ceiling:
+            continue  # band: try later legs that fit (Peter 11 Dec)
         legs.append(v)
         seen_keys.add(_dedup_key(v))
         seen_events.add(v["eventId"])

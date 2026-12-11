@@ -207,8 +207,16 @@ class TestTwentyThousand(unittest.TestCase):
         vs = [mk(i, edge=30.0 - i * 0.1, odds=1.60) for i in range(45)]
         out = build(vs)
         legs = out["twenty_thousand_odds"]["legs"]
-        self.assertGreaterEqual(out["twenty_thousand_odds"]
-                                ["combined_odds"], 20000)
+        # Band [20000,30000): 1.60^21=19342.81, the next leg
+        # would reach 30948 >= ceiling, and every remaining leg is
+        # also 1.60, so no band fit exists — ship closest below
+        # the floor with the band reason, never over the ceiling.
+        self.assertLess(out["twenty_thousand_odds"]["combined_odds"],
+                        30000.0)
+        self.assertAlmostEqual(out["twenty_thousand_odds"]
+                               ["combined_odds"], 19342.81, places=1)
+        self.assertIn("band ceiling",
+                      out["twenty_thousand_odds"]["shortfall"])
         self.assertLessEqual(len(legs), 40)
         self.assertNotEqual(
             {l["eventId"] for l in legs},
