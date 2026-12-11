@@ -18,8 +18,9 @@ STAGE = os.path.dirname(HERE)
 
 BATCH = ["build_early_analysis.py", "analyse_batch4.py",
          "build_batch5.py", "analyze_batch6.py"]
-VERIFIER = ["goat_verifier.py", "goat_verifier_rederive.py",
-            "goat_verifier_swap.py", "verify_board.py"]
+# Phase 5 (10 Dec 2026): the verifier modules moved into engine/.
+VERIFIER = ["engine/goat_verifier.py", "engine/goat_verifier_rederive.py",
+            "engine/goat_verifier_swap.py", "verify_board.py"]
 
 
 def read(name):
@@ -113,7 +114,7 @@ class TestNoDuplicateDefinitions(unittest.TestCase):
         # D20 independence: the verifier re-derives from scratch and
         # must NOT import the analysis scoring module — but its copy
         # must exist and be the only margin-removal definition there.
-        src = read("goat_verifier_rederive.py")
+        src = read("engine/goat_verifier_rederive.py")
         self.assertNotIn("import goat_scoring", src)
         self.assertIn("def _margin_removed_implied_for_market(", src)
         self.assertEqual(
@@ -178,20 +179,20 @@ class TestGateIsRawInPatchedCode(unittest.TestCase):
 
 class TestVerifierV4Wiring(unittest.TestCase):
     def test_swap_candidate_uses_margin_removed_implied(self):
-        src = read("goat_verifier_swap.py")
+        src = read("engine/goat_verifier_swap.py")
         self.assertIn("gs.margin_removed_implied_for_market", src)
         self.assertNotIn("cand_edge = (prob * odds - 1.0) * 100", src)
         self.assertIn('"calibrated_edge"', src)
         self.assertIn('"implied_prob"', src)
 
     def test_apply_path_rebuilds_edge_from_calibrated(self):
-        src = read("goat_verifier.py")
+        src = read("engine/goat_verifier.py")
         self.assertIn('swapped["calibrated_edge"]', src)
         self.assertNotIn('5.0 * swapped["edge"]', src)
         self.assertIn('swapped.get("implied_prob")', src)
 
     def test_d4_uses_margin_removed_basis(self):
-        src = read("goat_verifier_rederive.py")
+        src = read("engine/goat_verifier_rederive.py")
         self.assertIn("_margin_removed_implied_for_market(live_market", src)
         self.assertIn("rederived_edge = (rederived - imp_mr) * 100", src)
 

@@ -128,7 +128,7 @@ def _is_under_direction(market, outcome, verifier_dir):
     text = ("%s %s" % (market or "", outcome or "")).lower()
     try:
         sys.path.insert(0, verifier_dir)
-        from goat_verifier_rederive import infer_family, is_under_direction
+        from engine.goat_verifier_rederive import infer_family, is_under_direction
         family = infer_family(market or "", outcome or "")
         return bool(is_under_direction(family, market or "", outcome or ""))
     except Exception:
@@ -144,7 +144,7 @@ def _pool_status(pool_weights, family_key, min_n, verifier_dir):
         return "unknown", "no pool_weights file — no scored population yet", None
     try:
         sys.path.insert(0, verifier_dir)
-        from goat_verifier_poolweight import pool_weight_status
+        from engine.goat_verifier_poolweight import pool_weight_status
         return pool_weight_status(pool_weights, family_key, min_n=min_n)
     except Exception as exc:
         return "unknown", "pool-weight module unavailable: %s: %s" % (
@@ -314,7 +314,7 @@ class VerifierAgent:
         gate failure, so this is called on every WITHHELD path."""
         try:
             sys.path.insert(0, self.args["verifier_dir"])
-            from goat_verifier_withheld import write_withheld_event
+            from engine.goat_verifier_withheld import write_withheld_event
             return write_withheld_event(
                 self.out_dir, self.date, self.run_id, list(codes),
                 self.verdict_path or "")

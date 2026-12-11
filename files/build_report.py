@@ -211,12 +211,14 @@ def kickoff_short(v):
     return s[11:16] if len(s) >= 16 else s
 
 
-# ------------------------------------------------------- goal verifier
-# NE10: Goal Verifier block, rendered under each selection (plan: the
-# verifier's two answers with evidence). Reads verdict["goal_verifier"]
-# exactly as NE5 produces it; never invents a value — anything absent is
-# rendered as "not available", and a verdict with no goal_verifier at all
-# (older boards) renders the "not run" line instead of crashing.
+# ------------------------------------------------------- engine self-check
+# Phase 5 (10 Dec 2026): the engine self-check block, rendered under
+# each selection (plan: the check's two answers with evidence). Reads
+# verdict["goal_verifier"] exactly as the folded-in engine produces
+# it, plus verdict["engine_selfcheck"] for the Phase 5 fields; never
+# invents a value — anything absent is rendered as "not available",
+# and a verdict with no check block at all (older boards) renders the
+# "not run" line instead of crashing.
 # The block is visually subordinate to the selection (smaller, muted) and
 # never changes the selection's own market/odds/confidence display.
 # Swapped legs show the FINAL (post-swap) market as the selection — that is
@@ -266,14 +268,31 @@ def _gv_text(x):
 
 
 def render_goal_verifier(v):
-    """Goal Verifier block for one fixture card. ``v`` is the verdict.
-    Returns the block HTML (always a string, never raises on partial data)."""
+    """Engine self-check block for one fixture card. ``v`` is the verdict.
+    Returns the block HTML (always a string, never raises on partial data).
+    Phase 5: the Phase 5 fields — tri-state outcome, missing inputs,
+    M1 trigger, C2 disagreement — render as extra lines when the
+    verdict carries an engine_selfcheck block."""
     gv = v.get("goal_verifier")
-    head = "<div class='verifier'><p class='verifier-title'>Goal Verifier</p>"
+    head = "<div class='verifier'><p class='verifier-title'>Engine self-check</p>"
     if not isinstance(gv, dict):
-        return (head + "<p>Goal Verifier: not run for this board.</p></div>")
+        return (head + "<p>Engine self-check: not run for this board.</p></div>")
     lines = [head]
-    # (a) Second-engine agreement: the story engine's pick, agree/disagree,
+    # Phase 5 fields (present on boards built with the folded-in
+    # engine; absent on older boards, which render the lines below).
+    sc = v.get("engine_selfcheck") if isinstance(v, dict) else None
+    if isinstance(sc, dict):
+        outcome = sc.get("outcome") or GV_NOT_AVAILABLE
+        lines.append(
+            f"<p><b>Self-check:</b> {esc(str(outcome))}"
+            + (f" — missing input(s): {esc(', '.join(sc.get('missing_inputs') or []))}"
+               if sc.get("missing_inputs") else " — all inputs present")
+            + (f"; M1 trigger fired: {esc(str((sc.get('m1_trigger') or {}).get('detail') or ''))}"
+               if (sc.get("m1_trigger") or {}).get("fired") else "")
+            + (f"; story/board views disagree (C2)"
+               if sc.get("c2_disagreement") else "")
+            + ".</p>")
+    # (a) Story agreement: the story pick, agree/disagree,
     # the distance in points, and the evidence string.
     ag = gv.get("agreement")
     if isinstance(ag, dict):
@@ -284,12 +303,12 @@ def render_goal_verifier(v):
         dist = (_gv_pts(ag.get("distance_pts"))
                 if ag.get("distance_pts") is not None else GV_NOT_AVAILABLE)
         lines.append(
-            f"<p><b>Second-engine agreement:</b> story pick "
+            f"<p><b>Story agreement:</b> story pick "
             f"{esc(_gv_pick(ag.get('story_pick')))} — {esc(agree_txt)} "
             f"(distance {esc(dist)}). "
             f"Evidence: {esc(_gv_text(ag.get('evidence')))}</p>")
     else:
-        lines.append("<p><b>Second-engine agreement:</b> not available.</p>")
+        lines.append("<p><b>Story agreement:</b> not available.</p>")
     # (b) Evidence audit: verdict, recomputed probability vs claimed,
     # delta, flags, and the evidence string.
     # INTEGRATION (target re-audit): on a SWAP leg the audit that judges
@@ -1671,18 +1690,28 @@ def checklist_section():
 
 
 def verifier_swaps_section(date):
-    """Render the merged verifier's difference log (C1, design §7) as a
-    human-readable table. Reads verifier_result_<date>.json and
-    verifier_swaps_<date>.json from the run folder; if the verifier did
-    not run for this board, the section says so plainly rather than
+    """Render the engine self-check's difference log (C1, design §7) as a
+    human-readable table. Reads engine_selfcheck_result_<date>.json
+    first (verifier_result_<date>.json on the flag-OFF path) and
+    verifier_swaps_<date>.json from the run folder; if the self-check
+    did not run for this board, the section says so plainly rather than
     inventing one. Every field is escaped — record text can contain team
     and market names that must never become markup."""
-    vfile = "verifier_result_%s.json" % date if date else None
-    verdict = load(vfile, None) if vfile else None
+    vfile = None
+    verdict = None
+    if date:
+        for _name in ("engine_selfcheck_result_%s.json" % date,
+                      "verifier_result_%s.json" % date,
+                      "early_engine_selfcheck_result_%s.json" % date,
+                      "early_verifier_result_%s.json" % date):
+            verdict = load(_name, None)
+            if verdict:
+                vfile = _name
+                break
     if not verdict:
         return ("<h2 id=\"verifier-swaps\">Verifier swaps</h2>\n"
-                "<p class=\"sub\">The merged verifier did not run for this board — "
-                "no verifier_result file is in this run folder.</p>\n")
+                "<p class=\"sub\">The engine self-check did not run for this board — "
+                "no engine_selfcheck_result file is in this run folder.</p>\n")
     log = load("verifier_swaps_%s.json" % date, None) if date else None
     records = (log or {}).get("records") or []
     n_legs = len(verdict.get("legs") or [])
@@ -1690,10 +1719,10 @@ def verifier_swaps_section(date):
     for r in records:
         kinds[r.get("kind", "?")] = kinds.get(r.get("kind", "?"), 0) + 1
     head = (f"<h2 id=\"verifier-swaps\">Verifier swaps</h2>\n"
-            f"<p class=\"sub\">Merged verifier (P1 rules + P2 independent re-derivation): "
+            f"<p class=\"sub\">Engine self-check (P1 rules + P2 independent re-derivation): "
             f"result {esc(str(verdict.get('verdict', '?')))} — {n_legs} legs re-derived, "
             f"{kinds.get('swap', 0)} swap(s), {kinds.get('correction', 0)} correction(s), "
-            f"{kinds.get('label', 0)} label(s). The verifier never removes a leg: it swaps "
+            f"{kinds.get('label', 0)} label(s). The engine never removes a leg: it swaps "
             f"a market, corrects numbers on the same market, or labels a leg.</p>\n")
     if not records:
         return head + ("<p class=\"sub\">No swaps, corrections or labels on this board — "
@@ -2022,7 +2051,7 @@ def main(argv=None):
     --slips-only (M4, review 2 Dec 2026): rebuild slips.json from the
     verdicts and exit WITHOUT rendering the report — the slip-build
     step the regen driver and the daily cron run after analyse and
-    before the Goal Verifier, so the verifier reads a slips.json built
+    before the engine self-check, so it reads a slips.json built
     by the new builder on the current verdicts (never the morning's
     stale file). The slip build itself is identical either way
     (build_slips + the same envelope); only the report render is

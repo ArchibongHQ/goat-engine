@@ -137,7 +137,10 @@ import os
 import re
 import sys
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
+# Phase 5 (10 Dec 2026): this module moved into engine/; its
+# sibling data files (validate_board.py, verifier_params.json,
+# story_selector.py) still live one level up, in files/.
+_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _NE7_DIR = os.path.expanduser(
     "~/workspace/daily-runs/2026-12-02/builds/neural-engine/ne7-pricing"
 )
@@ -690,7 +693,7 @@ def _enrichment_is_empty(verdict, enrichment):
 
 # ---------------------------------------------------------- lambda resolution
 
-def resolve_lambdas(verdict):
+def resolve_lambdas(verdict, trust_cited_pair=True):
     """Resolve (lam_h, lam_a, lambda_total, source, flags).
 
     Sources, in order: the totals family's lambda_total plus a
@@ -708,6 +711,14 @@ def resolve_lambdas(verdict):
     interrogated rather than rubber-stamped. When the inversion
     fails (no lambda_total, or the Skellam draw sanity check
     fails), the rationale pair is still used as the fallback.
+
+    Phase 5 (Fix 1): trust_cited_pair=False removes that fallback.
+    The folded-in engine self-check passes False: when the
+    inversion fails there is no trusted lambda, so the audit is
+    UNVERIFIABLE instead of SUPPORTED on the engine's own cited
+    pair. The default True keeps the old behaviour for the
+    flag-OFF path (byte-identical) and for the report-only
+    priced-lines audit.
     """
     flags = []
     rationale = verdict.get("rationale") or ""
@@ -724,6 +735,16 @@ def resolve_lambdas(verdict):
                     and abs((pair[0] + pair[1]) - lam_total) > 0.05):
                 flags.append("LAMBDA_TOTAL_MISMATCH")
             return lam_h, lam_a, lam_total, "lambda_total + Skellam inversion", flags
+    if not trust_cited_pair:
+        # Phase 5 Fix 1: no fallback to the engine's cited pair.
+        flags.append("LAMBDA_NO_SOURCE")
+        if lam_total is not None:
+            return (None, None, lam_total,
+                    "lambda_total only (split unknown) — Skellam "
+                    "inversion failed, cited pair not trusted", flags)
+        return (None, None, None,
+                "no trusted lambda — Skellam inversion failed, cited "
+                "pair not trusted", flags)
     pair = parse_lambda_pair(rationale) or parse_lambda_pair(totals_reason)
     if pair is not None:
         lam_h, lam_a = pair
@@ -2830,7 +2851,8 @@ def _parse_stated_ev(verdict, family):
 
 # -------------------------------------------------------------- audit_pick
 
-def audit_pick(verdict, enrichment=None, event=None):
+def audit_pick(verdict, enrichment=None, event=None,
+               trust_cited_pair=True):
     """Audit one selection against its own cited data.
 
     verdict     : one entry from verdicts.json (dict).
@@ -2840,6 +2862,11 @@ def audit_pick(verdict, enrichment=None, event=None):
                   Goal Bounds / Excluded Goals arms only (FIX 1:
                   book-first re-derivation). Callers without the
                   event keep the Poisson fallback for those arms.
+    trust_cited_pair: Phase 5 (Fix 1) — False removes the
+                  rationale-pair fallback in resolve_lambdas, so a
+                  failed Skellam inversion is UNVERIFIABLE instead
+                  of SUPPORTED on the engine's own cited pair.
+                  Default True keeps the old behaviour.
     Returns {"recomputed_prob", "delta_pts", "verdict", "flags",
              "evidence", "stats"} (stats carries stats.news, Slice C).
     """
@@ -2903,7 +2930,8 @@ def audit_pick(verdict, enrichment=None, event=None):
         return _result(None, None, "NOT_SUPPORTED", flags, evidence, stats=stats)
 
     # ---- resolve lambdas ----------------------------------------------
-    lam_h, lam_a, lam_total, lam_source, lam_flags = resolve_lambdas(verdict)
+    lam_h, lam_a, lam_total, lam_source, lam_flags = resolve_lambdas(
+        verdict, trust_cited_pair=trust_cited_pair)
     flags.extend(lam_flags)
     rationale = verdict.get("rationale") or ""
     if lam_h is not None and "goal-timing halves" in rationale:

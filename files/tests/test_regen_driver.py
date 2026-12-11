@@ -7,9 +7,9 @@ and the real run folder is never touched. Covers the regen wiring: the
 regen folder + regen journal, the manifest under the regen folder, the
 pool-lists write after the verifier, and the book command carrying
 --journal / --out-dir / --regen-time. NE15: the step list is the
-integrated step-6 order (story -> consensus -> Goal Verifier -> report
--> book -> checklist); the verifier default is goal_verifier.py and the
-report it must write is verifier_result_<date>.json.
+integrated step-6 order (story -> consensus -> engine self-check -> report
+-> book -> checklist); the verifier default is engine_selfcheck.py and the
+report it must write is engine_selfcheck_result_<date>.json.
 """
 import json
 import os
@@ -68,12 +68,12 @@ class TestRegenDriverWiring(unittest.TestCase):
                           "consensus", "verify", "report", "book",
                           "checklist"])
 
-    def test_default_verifier_cmd_is_goal_verifier(self):
+    def test_default_verifier_cmd_is_engine_selfcheck(self):
         cmd = rb.default_verifier_cmd(
             self.tmp, os.path.join(self.tmp, "verdicts.json"),
             os.path.join(self.tmp, "slips.json"), "2026-12-02")
         joined = " ".join(cmd)
-        self.assertIn("goal_verifier.py", joined)
+        self.assertIn("engine_selfcheck.py", joined)
         self.assertNotIn("goat_verifier.py", joined)
         for flag in ("--consensus", "--story-verdicts", "--out-dir",
                      "--date", "--run-dir", "--verdicts", "--slips",
@@ -107,12 +107,18 @@ class TestRegenDriverWiring(unittest.TestCase):
             # NE25: slip_builder imports goal_verifier_story, which
             # imports goat_verifier_rederive -> goat_verifier_market_model
             # (stdlib only beyond that) — the fake live dir needs the
-            # whole import chain, not just slip_builder.py.
+            # whole import chain, not just slip_builder.py. Phase 5:
+            # those modules moved into engine/, so they are staged
+            # under live/engine/ (with its __init__.py).
+            live_engine = os.path.join(live, "engine")
+            os.makedirs(live_engine)
+            shutil.copy(os.path.join(STAGE, "engine", "__init__.py"),
+                        os.path.join(live_engine, "__init__.py"))
             for mod in ("goal_verifier_story.py",
                         "goat_verifier_rederive.py",
                         "goat_verifier_market_model.py"):
-                shutil.copy(os.path.join(STAGE, mod),
-                            os.path.join(live, mod))
+                shutil.copy(os.path.join(STAGE, "engine", mod),
+                            os.path.join(live_engine, mod))
             env = dict(os.environ)
             env["HOME"] = fake_home
             env.pop("PYTHONPATH", None)
@@ -165,7 +171,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         self.assertEqual(len(data["strongest_5"]), 5)
 
     @requires_fixture("backups_goat_run_2026_12_02")
-    def test_write_pool_lists_skipped_without_goal_verifier(self):
+    def test_write_pool_lists_skipped_without_selfcheck(self):
         morning = json.load(open(os.path.join(MORNING_RUN, "verdicts.json")))
         # Verdicts only: the morning file's own board lists must not be
         # mistaken for pool lists written by this step.
@@ -183,9 +189,9 @@ class TestRegenDriverWiring(unittest.TestCase):
         def fake_run_step(name, cmd, run_dir, env_extra=None):
             calls.append((name, list(cmd)))
             if name.startswith("verify"):
-                # Simulate the Goal Verifier writing a fresh PASS result.
+                # Simulate the engine self-check writing a fresh PASS result.
                 report = os.path.join(run_dir,
-                                      "verifier_result_2026-12-02.json")
+                                      "engine_selfcheck_result_2026-12-02.json")
                 with open(report, "w") as f:
                     json.dump({"pass": True}, f)
                 # Clearly fresh: the driver requires mtime > step start,
@@ -237,7 +243,7 @@ class TestRegenDriverWiring(unittest.TestCase):
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
                                  "story (story engine --live)", "consensus",
-                                 "verify (Goal Verifier)", "report", "book",
+                                 "verify (engine self-check)", "report", "book",
                                  "checklist (final gate)"])
         slips_calls = [cmd for name, cmd in calls
                        if name.startswith("slips")]
@@ -253,14 +259,14 @@ class TestRegenDriverWiring(unittest.TestCase):
         self.assertIn("build_consensus.py", " ".join(consensus_cmd))
         verify_cmd = [cmd for name, cmd in calls
                       if name.startswith("verify")][0]
-        self.assertIn("goal_verifier.py", " ".join(verify_cmd))
+        self.assertIn("engine_selfcheck.py", " ".join(verify_cmd))
         self.assertNotIn("goat_verifier.py", " ".join(verify_cmd))
         checklist_cmd = [cmd for name, cmd in calls
                          if name.startswith("checklist")][0]
         self.assertIn("--verifier", checklist_cmd)
         self.assertEqual(
             checklist_cmd[checklist_cmd.index("--verifier") + 1],
-            "verifier_result_2026-12-02.json")
+            "engine_selfcheck_result_2026-12-02.json")
         # Dry-run: no --final (there is no booking file yet; the book
         # items are PENDING by design and --final would abort the preview).
         self.assertNotIn("--final", checklist_cmd)

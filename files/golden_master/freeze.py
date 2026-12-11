@@ -124,6 +124,7 @@ def freeze(run_dir, golden_dir, date, verdicts_name, allow_incomplete):
                 "files": {}}
     candidates = [verdicts_name, "slips.json", "events.json",
                   "enrichment_v2.json", "enrichment.json",
+                  "engine_selfcheck_result_%s.json" % date,
                   "verifier_result_%s.json" % date,
                   "verifier_swaps_%s.json" % date]
     for name in candidates:

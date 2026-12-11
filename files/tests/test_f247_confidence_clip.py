@@ -91,7 +91,7 @@ class TestVerifierSwapClipSites(unittest.TestCase):
     cand_conf assignment must carry the [0, 100] clip."""
 
     def test_all_three_cand_conf_sites_clipped(self):
-        with open(os.path.join(STAGE, "goat_verifier_swap.py"),
+        with open(os.path.join(STAGE, "engine", "goat_verifier_swap.py"),
                   encoding="utf-8") as f:
             src = f.read()
         sites = [line.strip() for line in src.splitlines()

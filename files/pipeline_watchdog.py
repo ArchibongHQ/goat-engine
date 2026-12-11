@@ -67,7 +67,7 @@ STAGES = {
     "enrich":    ("02:00", "03:15", 20, "raw/gismo",     "enrichment_v2.json"),
     "repair":    ("03:15", "03:35", 10, "raw/gismo",     "coverage_v2.json"),
     "analysis":  ("03:35", "04:05", 10, "analysis_results", "verdicts.json"),
-    "verifier":  ("04:05", "04:25", 10, None,            "verifier_result_{date}.json"),
+    "verifier":  ("04:05", "04:25", 10, None,            "engine_selfcheck_result_{date}.json"),
 }
 # Booking (04:25–04:40) and report/delivery (04:45–06:00) are OUT OF SCOPE
 # by design (amended plan §D): the watchdog never observes, alerts on, or

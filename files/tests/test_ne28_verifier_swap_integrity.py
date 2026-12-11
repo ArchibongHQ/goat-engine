@@ -39,13 +39,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
 import goat_scoring as gs
-import goal_verifier_evidence as ge
-from goal_verifier_evidence import audit_pick, recompute_dnb_dc
-from goat_verifier_rederive import (
+from engine import goal_verifier_evidence as ge
+from engine.goal_verifier_evidence import audit_pick, recompute_dnb_dc
+from engine.goat_verifier_rederive import (
     league_half_means,
     rederive_probability,
 )
-from goal_verifier import _swap_target_gate_blocks, audit_swap_target
+from engine.goal_verifier import _swap_target_gate_blocks, audit_swap_target
 from slip_builder import eligibility
 
 

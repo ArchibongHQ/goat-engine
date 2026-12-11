@@ -54,14 +54,14 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import goat_scoring as _goat_scoring  # noqa: E402  (F7 flag for pre-flip pins)
-import goat_verifier
-import goat_verifier_market_model as mm
-import goat_verifier_rederive as rd
-from goat_verifier_p8 import (
+from engine import goat_verifier
+from engine import goat_verifier_market_model as mm
+from engine import goat_verifier_rederive as rd
+from engine.goat_verifier_p8 import (
     KAUNITZ_DEFAULT_THRESHOLD, _s6_params, derive_fair_odds, evaluate_s6,
     kaunitz_screen, load_consensus, screen_outcome, try_s6_swap,
 )
-from goat_verifier_swap import decide_swap, evaluate_candidates
+from engine.goat_verifier_swap import decide_swap, evaluate_candidates
 
 DATE = "2026-12-02"
 # NE21 (2 Dec 2026): FIXED_TS is the frozen D7 clock — 04:00 WAT, before
@@ -1072,7 +1072,7 @@ class TestS6Swap(unittest.TestCase):
         ev, v, consensus = fire_fixture()
         enrichment = make_enrichment(ev["eventId"])
         red, _ctx = rederive(ev, v, enrichment, consensus)
-        with mock.patch("goat_verifier_p8.try_s6_swap",
+        with mock.patch("engine.goat_verifier_p8.try_s6_swap",
                         side_effect=RuntimeError("boom")):
             action, rec = decide(ev, v, enrichment, consensus, red)
         self.assertEqual(action, "label")

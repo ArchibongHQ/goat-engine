@@ -63,7 +63,7 @@ Governing objective — **accuracy first**: produce the most accurate possible a
 flowchart TD
     A[Acquire — Bookie Nigeria inventory + live odds] --> B[Enrich — form, xG, H2H, Elo, corners, weather]
     B --> C[Analyse — v4 selector + story selector]
-    C --> D[Goal Verifier — independent re-derivation]
+    C --> D[Engine self-check — re-derivation from raw data]
     D --> E[Build slips — ranked by combined score]
     E --> F{Suite + validator + checklist green?}
     F -->|Yes| G[Book — share codes only]
@@ -88,7 +88,7 @@ On any failed gate, a WITHHELD page is delivered instead of the board, naming th
 
 ## The Engine
 
-GOAT Engine (Python): v4 selector + story selector + Kaunitz screen + independent re-derivation check on every leg — it labels disagreements, can swap a market when its own numbers disagree, and never removes a leg.
+GOAT Engine (Python): story-first selector + Kaunitz screen + engine self-check — every leg re-derived from raw data, missing input flagged never passed, swaps on re-derivation mismatch, never removes a leg. (Phase 5, 10 Dec 2026: the standalone Goal Verifier was folded into the engine; the advisory LLM check lands with Phase 6.)
 
 ### The selector
 
@@ -150,8 +150,8 @@ flowchart LR
     S5 --> ENR
     ACQ --> ENR
     ENR --> AN[analyse_batch*.py]
-    AN --> GV[Goal Verifier]
-    GV --> SL[Slip builder]
+    AN --> SC[Engine self-check]
+    SC --> SL[Slip builder]
     SL --> BK[book_slips_api.py]
     BK --> RP[build_report.py]
     RP --> DL[HTML board + Telegram]

@@ -1,4 +1,4 @@
-"""NE10 — Goal Verifier block in the board (GOAT Neural Engine).
+"""NE10 — Engine self-check block in the board (GOAT Neural Engine).
 
 Tests render_goal_verifier() and fixture_card() from the staged patched
 build_report.py. The schema under test is exactly the one NE5 produces:
@@ -62,9 +62,9 @@ def card(v):
 class FullVerifierCase(unittest.TestCase):
     def test_full_goal_verifier_renders_both_answers_with_evidence(self):
         out = br.render_goal_verifier(verdict(goal_verifier=full_gv()))
-        self.assertIn("Goal Verifier", out)
-        # (a) second-engine agreement: story pick, agree, distance, evidence
-        self.assertIn("Second-engine agreement", out)
+        self.assertIn("Engine self-check", out)
+        # (a) story agreement: story pick, agree, distance, evidence
+        self.assertIn("Story agreement", out)
         self.assertIn("Over/Under Over 2.5 (total=2.5) @ 1.85", out)
         self.assertIn("agrees", out)
         self.assertIn("+2.5 pts", out)
@@ -101,8 +101,8 @@ class FullVerifierCase(unittest.TestCase):
         self.assertIn(sel_line, with_gv)
         # A card with no goal_verifier degrades to the "not run" line;
         # a card with one shows the two answers instead.
-        self.assertIn("Goal Verifier: not run for this board.", plain)
-        self.assertIn("Second-engine agreement", with_gv)
+        self.assertIn("Engine self-check: not run for this board.", plain)
+        self.assertIn("Story agreement", with_gv)
         self.assertIn("Evidence audit", with_gv)
         self.assertNotIn("not run for this board", with_gv)
 
@@ -154,9 +154,9 @@ class KeepLabelledCase(unittest.TestCase):
 class MissingAndPartialCase(unittest.TestCase):
     def test_no_goal_verifier_renders_not_run_line(self):
         out = br.render_goal_verifier(verdict())
-        self.assertIn("Goal Verifier: not run for this board.", out)
+        self.assertIn("Engine self-check: not run for this board.", out)
         out2 = card(verdict())
-        self.assertIn("Goal Verifier: not run for this board.", out2)
+        self.assertIn("Engine self-check: not run for this board.", out2)
 
     def test_partial_goal_verifier_does_not_crash_and_shows_not_available(self):
         # agreement present but story_pick None and no distance; audit
@@ -178,7 +178,7 @@ class MissingAndPartialCase(unittest.TestCase):
 
     def test_missing_subsections_render_not_available(self):
         out = br.render_goal_verifier(verdict(goal_verifier={"action": "KEEP"}))
-        self.assertIn("Second-engine agreement:</b> not available.", out)
+        self.assertIn("Story agreement:</b> not available.", out)
         self.assertIn("Evidence audit:</b> not available.", out)
         self.assertIn("kept as selected", out)
 

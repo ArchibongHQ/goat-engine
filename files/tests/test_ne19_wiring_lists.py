@@ -51,7 +51,7 @@ def _load_staged(name):
 
 vb = _load_staged("verify_board")
 sv = _load_staged("story_validator")
-import goat_verifier_rederive as rd  # staged copy wins via sys.path order
+from engine import goat_verifier_rederive as rd  # staged copy wins via sys.path order
 
 APPROVED_12_DISPLAY = (
     "3 odds", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",
@@ -234,7 +234,9 @@ class TestFix2RederiveD12(unittest.TestCase):
                          set(APPROVED_12_DISPLAY))
 
     def test_no_approved_22_wording_left(self):
-        with open(os.path.join(MODULES, "goat_verifier_rederive.py")) as fh:
+        # Phase 5: the rederive module moved into engine/.
+        with open(os.path.join(MODULES, "engine",
+                               "goat_verifier_rederive.py")) as fh:
             src = fh.read()
         self.assertNotIn("approved 22", src)
 

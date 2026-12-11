@@ -5,7 +5,7 @@ Feeling Lucky plan (Peter approved 4 Dec 2026):
 ~/workspace/your_files/daily-oracle-plan/feeling-lucky-plan-2026-12-04.md
 
 Selection — a fixture qualifies only if ALL of these hold:
-  1. Supported-only: slip_builder.eligibility() (Goal Verifier audit ==
+  1. Supported-only: slip_builder.eligibility() (engine self-check audit ==
      SUPPORTED, no strong disagreement) — the same contract as the board.
   2. Calibrated edge (verdict value_edge) >= +8.
   3. Band-discounted confidence >= 70.

@@ -477,7 +477,7 @@ def _live_odds(event, market_id, specifier, outcome):
     """Live inventory price for one (market, outcome), or None.
     Same source the candidates are screened at, so the original and
     the candidates are compared on one price vintage (RT-4)."""
-    from goat_verifier_rederive import find_market  # local import: same package
+    from .goat_verifier_rederive import find_market  # local import: same package
     market = find_market(event, market_id, specifier, outcome)
     if not isinstance(market, dict):
         return None
@@ -519,7 +519,7 @@ def evaluate_s6(verdict, leg, event, record, ctx, params, rederived):
     floor" reporting — a candidate is screened on the consensus
     screen itself.
     """
-    from goat_verifier_swap import evaluate_candidates  # local import: same package
+    from .goat_verifier_swap import evaluate_candidates  # local import: same package
     cfg = _s6_params(params)
     consensus = (ctx or {}).get("consensus")
     if not consensus:
@@ -602,7 +602,7 @@ def try_s6_swap(verdict, leg, event, record, ctx, params, rederived, base):
     does not apply, and the record says so. The unfitted threshold is
     a calibration issue handled by swap scoring + the 30-day gate.
     """
-    from goat_verifier_swap import make_swap_record  # local import: same package
+    from .goat_verifier_swap import make_swap_record  # local import: same package
     evaluation = evaluate_s6(verdict, leg, event, record, ctx, params, rederived)
     rederived["s6_evaluation"] = evaluation
     if evaluation.get("status") != "found":

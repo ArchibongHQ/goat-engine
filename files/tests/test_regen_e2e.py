@@ -10,7 +10,7 @@ merged regenerate_board.py in dry-run with acquire / enrich / analyse /
 story / consensus faked (story + consensus are pre-seeded, as NE14's
 tests do) and slips / verify / report / book / checklist executed for
 real. Confirms: the driver imports from the run-folder layout, the
-verify step runs goal_verifier.py with --promote, the promoted
+verify step runs engine_selfcheck.py with --promote, the promoted
 verdicts.json carries goal_verifier blocks, the report renders GV
 blocks, and the checklist step records verifier_exit / verifier_result.
 
@@ -91,10 +91,21 @@ class TestRegenEndToEnd(unittest.TestCase):
         # tier1_ratings dies on ModuleNotFoundError, Tier 1 builds
         # empty, the report rebuild yields 3 slips and the book step
         # refuses the md5 mismatch.
-        for name in ("build_report.py", "slips_config.json",
-                     "slip_builder.py", "goal_verifier_story.py",
+        # Phase 5: goal_verifier_story / goat_verifier_rederive /
+        # goat_verifier_market_model moved into engine/; stage them
+        # under run_dir/engine/ (with its __init__.py) so the staged
+        # layout stays self-contained.
+        _engine_dir = os.path.join(run_dir, "engine")
+        os.makedirs(_engine_dir, exist_ok=True)
+        shutil.copy(os.path.join(STAGE, "engine", "__init__.py"),
+                    os.path.join(_engine_dir, "__init__.py"))
+        for name in ("goal_verifier_story.py",
                      "goat_verifier_rederive.py",
-                     "goat_verifier_market_model.py",
+                     "goat_verifier_market_model.py"):
+            shutil.copy(os.path.join(STAGE, "engine", name),
+                        os.path.join(_engine_dir, name))
+        for name in ("build_report.py", "slips_config.json",
+                     "slip_builder.py",
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
@@ -132,12 +143,12 @@ class TestRegenEndToEnd(unittest.TestCase):
             ["acquire", "enrich", "analyse",
              "slips (rebuild slips.json from the new builder)",
              "story (story engine --live)", "consensus",
-             "verify (Goal Verifier)", "report", "book",
+             "verify (engine self-check)", "report", "book",
              "checklist (final gate)"])
-        # The verify step ran goal_verifier.py WITH --promote.
+        # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls
                       if name.startswith("verify")][0]
-        self.assertIn("goal_verifier.py", " ".join(verify_cmd))
+        self.assertIn("engine_selfcheck.py", " ".join(verify_cmd))
         self.assertIn("--promote", verify_cmd)
         # The promoted verdicts.json carries goal_verifier blocks on all
         # 178 still-to-play fixtures (6 kicked off before regen time),
@@ -312,9 +323,16 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         # goat_verifier_rederive -> goat_verifier_market_model; stage
         # the whole import closure or the staged build_report.py dies
         # on ModuleNotFoundError (same as the e2e test above).
-        for name in ("build_report.py", "slip_builder.py",
-                     "goal_verifier_story.py", "goat_verifier_rederive.py",
+        _engine_dir = os.path.join(run_dir, "engine")
+        os.makedirs(_engine_dir, exist_ok=True)
+        shutil.copy(os.path.join(STAGE, "engine", "__init__.py"),
+                    os.path.join(_engine_dir, "__init__.py"))
+        for name in ("goal_verifier_story.py",
+                     "goat_verifier_rederive.py",
                      "goat_verifier_market_model.py"):
+            shutil.copy(os.path.join(STAGE, "engine", name),
+                        os.path.join(_engine_dir, name))
+        for name in ("build_report.py", "slip_builder.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         with open(os.path.join(STAGE, "slips_config.json"),

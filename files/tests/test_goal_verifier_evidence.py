@@ -25,8 +25,8 @@ from ci_skip import requires_fixture
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
-import goal_verifier_evidence as ge  # noqa: E402
-from goal_verifier_evidence import audit_board, audit_pick, audit_priced_lines  # noqa: E402
+from engine import goal_verifier_evidence as ge  # noqa: E402
+from engine.goal_verifier_evidence import audit_board, audit_pick, audit_priced_lines  # noqa: E402
 
 RUN_DIR = os.path.expanduser("~/workspace/backups/goat-run-2026-12-02")
 # The board-backed tests pin the MORNING board (184 verdicts, morning

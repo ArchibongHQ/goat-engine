@@ -111,7 +111,7 @@ audit-judged NOT_SUPPORTED, so the cap basis is 0 after the Goal Bounds
 cannot_derive_probability count (30) for transparency.
 
 Usage:
-  python3 goal_verifier.py --date 2026-12-02 --run-dir DIR \\
+  python3 engine_selfcheck.py --date 2026-12-02 --run-dir DIR \\
       --verdicts verdicts.json --slips slips.json \\
       --events events.json --enrichment enrichment_v2.json \\
       [--story-verdicts story_verdicts.json] [--football-data DIR] \\
@@ -119,7 +119,7 @@ Usage:
       [--validator PATH] [--pool-weights pool_weights.json] \\
       [--consensus consensus.json] [--out-dir DIR]
       [--fixed-timestamp ISO] [--timeout SEC]
-  python3 goal_verifier.py --date 2026-12-02 --run-dir DIR --stage p3 \\
+  python3 engine_selfcheck.py --date 2026-12-02 --run-dir DIR --stage p3 \\
       --booking booking.json --codes codes.json \\
       --verified-slips swapped_slips.json [--verifier-params ...]
 
@@ -141,14 +141,17 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Phase 5 (10 Dec 2026): this module moved into engine/; its
+# sibling data files (validate_board.py, verifier_params.json,
+# story_selector.py) still live one level up, in files/.
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 # The merged verifier, re-exported: goal_verifier.py is the canonical
 # entry module; goat_verifier.py keeps its filename so every existing
 # import (tests, verifier_agent, the fix loop) keeps working.
-import goat_verifier as _merged  # noqa: E402
-from goat_verifier import (  # noqa: E402
+from . import goat_verifier as _merged  # noqa: E402
+from .goat_verifier import (  # noqa: E402
     _apply_repairs,
     _emit_withheld,
     _revert_swaps,
@@ -165,9 +168,9 @@ from goat_verifier import (  # noqa: E402
     slip_legs_by_name,
     verdict_list,
 )
-from goat_verifier_market_model import ev_at_p, p_mm_for_market  # noqa: E402
-from goat_verifier_poolweight import load_pool_weights  # noqa: E402
-from goat_verifier_rederive import (  # noqa: E402
+from .goat_verifier_market_model import ev_at_p, p_mm_for_market  # noqa: E402
+from .goat_verifier_poolweight import load_pool_weights  # noqa: E402
+from .goat_verifier_rederive import (  # noqa: E402
     devig_1x2,
     find_1x2,
     infer_family,
@@ -176,7 +179,8 @@ from goat_verifier_rederive import (  # noqa: E402
     league_half_means,
     rederive_leg,
 )
-from goat_verifier_swap import (  # noqa: E402
+from .goat_verifier_swap import (  # noqa: E402
+    _apply_pool_gate,
     _delta_block,
     _original_block,
     evaluate_candidates,
@@ -184,12 +188,29 @@ from goat_verifier_swap import (  # noqa: E402
     validate_log,
     write_swap_log_atomic,
 )
-from goal_verifier_evidence import (  # noqa: E402
+# Phase 5 (10 Dec 2026): the folded-in engine self-check's pure
+# functions live in engine/phase5_checks.py (no import of this module,
+# so no cycle): the raw-only re-derivation inputs, the rebuilt D10,
+# the M1 mismatch trigger, the tri-state outcomes and the C2 surfacing.
+from .phase5_checks import (  # noqa: E402
+    BLOCK_DISAGREEMENT_SHARE,
+    MISMATCH_BAR_PTS,
+    assert_no_drop,
+    c2_for_pair,
+    d10_evidence_trail,
+    honest_counts,
+    leg_inputs,
+    m1_gap,
+    raw_only_verdict,
+    surface_c2_disagreements,
+    tri_state,
+)
+from .goal_verifier_evidence import (  # noqa: E402
     audit_board_priced_lines,
     audit_pick,
 )
 import goat_scoring as gs  # noqa: E402  (NE32: ĉ via confidence_from_raw)
-from goal_verifier_story import (  # noqa: E402
+from .goal_verifier_story import (  # noqa: E402
     canonical_key,
     get_story_pick,
     picks_agree,
@@ -240,6 +261,13 @@ SWAP_TRIGGER_AUDIT = "GOAL_AUDIT"
 SWAP_TRIGGER_STORY = "GOAL_STORY"
 SWAP_TRIGGER_BOTH = "GOAL_BOTH"
 SWAP_TRIGGER_S6 = "GOAL_S6"  # INTEGRATION: Kaunitz S6 consensus-outlier finding
+# Phase 5 (10 Dec 2026): M1 is the NEW swap trigger — re-derivation
+# mismatch beyond MISMATCH_BAR_PTS (phase5_checks). Not the old "M1"
+# in the comments below (the NE28/F1 swap-target audit gate, which
+# reverts a swap whose target fails its audit); that gate keeps its
+# job and its name in prose, while the trigger value on a Phase 5
+# swap record is "M1".
+SWAP_TRIGGER_M1 = "M1"
 LABEL_VERIFIER_FLAG = "VERIFIER_FLAG"
 
 # Families whose specifier carries a line and must be non-empty (clause B).
@@ -354,7 +382,7 @@ def chat_for_candidate(candidate, verdict, event=None):
     implied = _num((candidate or {}).get("implied_prob"))
     if implied is None and event is not None:
         try:
-            from goat_verifier_rederive import _bind_by_name
+            from .goat_verifier_rederive import _bind_by_name
             family = ((candidate or {}).get("family") or infer_family(
                 (candidate or {}).get("market") or "",
                 (candidate or {}).get("outcome") or ""))
@@ -546,7 +574,7 @@ def _specifier_present(target):
     if family in _LINE_FAMILIES:
         if not spec:
             return False, "specifier missing (line market needs one)"
-        from goat_verifier_rederive import parse_line
+        from .goat_verifier_rederive import parse_line
         if parse_line(spec) is None and parse_line(target.get("outcome") or "") is None:
             return False, "specifier %r carries no parseable line" % spec
     return True, "specifier present"
@@ -792,7 +820,7 @@ def _independence_suffix(independence):
 
 def decide_goal_action(verdict, audit, story_pick, candidates,
                        event=None, ctx=None, params=None, s6_evaluation=None,
-                       independence=None):
+                       independence=None, m1_fired=False, m1_detail=""):
     """The Goal Verifier swap decision for one pick.
 
     verdict: the engine verdict. audit: the evidence-audit dict from
@@ -802,6 +830,14 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
     story pick as a candidate when it binds) — each with market,
     market_id, specifier, outcome, odds, probability (fraction),
     edge, confidence, combined_score, family, implied_prob.
+
+    m1_fired / m1_detail: Phase 5 — the new M1 swap trigger. When the
+    corrected re-derivation disagrees with the recorded numbers by
+    more than MISMATCH_BAR_PTS, M1 fires clause (A) exactly like
+    GOAL_AUDIT / GOAL_STORY / GOAL_S6: the leg is swapped when a
+    target clears (B)+(C), labelled when none does. The trigger is
+    "M1" when M1 is the only firing cause. Default False keeps the
+    old behaviour.
 
     NE32: the swap decision is pure win probability. Clause (C) is
     ĉ(target) − ĉ(selected) > 2 pts (ε); there is no EV/price
@@ -814,9 +850,10 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
       action "SWAP"         — target clears (B)+(C) under a fired (A).
       action "KEEP_LABELLED" — (A) fired but no target clears (B)+(C).
       action "KEEP"          — (A) did not fire.
-    trigger: GOAL_AUDIT / GOAL_STORY / GOAL_BOTH / "NONE".
-    A leg is NEVER removed: this function only ever returns one of the
-    three actions above.
+    trigger: GOAL_AUDIT / GOAL_STORY / GOAL_BOTH / "NONE" / "M1"
+    (Phase 5: "M1" when the re-derivation mismatch is the firing
+    cause). A leg is NEVER removed: this function only ever returns
+    one of the three actions above.
 
     D3 independence (labels only): `independence` is the dict from
     build_independence_audit (verifier_independence.independence_audit).
@@ -863,7 +900,7 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
             s6_target = s6_evaluation.get("target")
             s6_disagrees = (s6_target is not None
                             and s6_evaluation.get("mode") == "live")
-    clause_a = audit_fail or story_disagrees or s6_disagrees
+    clause_a = audit_fail or story_disagrees or s6_disagrees or m1_fired
     if audit_fail and story_disagrees:
         trigger = SWAP_TRIGGER_BOTH
     elif audit_fail:
@@ -872,6 +909,8 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
         trigger = SWAP_TRIGGER_STORY
     elif s6_disagrees:
         trigger = SWAP_TRIGGER_S6
+    elif m1_fired:
+        trigger = SWAP_TRIGGER_M1
     else:
         trigger = "NONE"
     if not clause_a:
@@ -949,16 +988,19 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
         target["chat_gain"] = round(_gain, 1)
         return ("SWAP", target, trigger,
                 "%s: swap to %s %s @%s (ĉ %.1f%% vs engine ĉ %.1f%%, "
-                "gain %+.1f pts)%s"
+                "gain %+.1f pts)%s%s"
                 % (trigger, target.get("market"), target.get("outcome"),
                    target.get("odds"), _chat,
                    engine_chat if engine_chat is not None else 0.0, _gain,
+                   ("; %s" % m1_detail) if m1_fired and m1_detail else "",
                    _independence_suffix(independence)))
     return ("KEEP_LABELLED", None, trigger,
             "%s: strong disagreement but no swap target clears the "
             "deterministic checks and the ĉ-gain > 2 pts — "
-            "ships labelled VERIFIER_FLAG%s"
-            % (trigger, _independence_suffix(independence)))
+            "ships labelled VERIFIER_FLAG%s%s"
+            % (trigger,
+               ("; %s" % m1_detail) if m1_fired and m1_detail else "",
+               _independence_suffix(independence)))
 
 
 def cap_unjudged_legs(results):
@@ -1075,6 +1117,55 @@ def _goal_withheld(args, params, date, run_id, codes, reason, timestamp,
     return result
 
 
+def _write_early_canonical(result, results, swap_records, phase5,
+                           out_dir, date, result_prefix):
+    """Attach the per-leg results + the engine self-check block to an
+    early-WITHHELD result and write the canonical
+    engine_selfcheck_result_<date>.json alongside verifier_result.
+
+    Phase 5: the canonical result is written ALWAYS — the early
+    withhold paths (cannot-derive cap, coverage, timeout, crash,
+    no-removal, bad swap log) return before the main result dict is
+    built, so without this the checklist, the regen driver and the
+    crons would fail on a MISSING file instead of failing loudly on
+    a WITHHELD verdict. Best-effort: a write failure is printed,
+    never fatal — the withhold itself already stands. The C2 list
+    here comes from the per-leg blocks (the post-repair sweep has
+    not run yet on these paths); the main result path still uses
+    the swept list.
+    """
+    result["legs"] = results
+    if phase5:
+        c2 = []
+        for r in results:
+            sc = r.get("engine_selfcheck") or {}
+            d = sc.get("c2_disagreement")
+            if d:
+                c2.append(d)
+        result["engine_selfcheck"] = {
+            "phase5_foldin": True,
+            "flag": "GOAT_PHASE5_VERIFIER_FOLDIN",
+            "mismatch_bar_pts": MISMATCH_BAR_PTS,
+            "block_disagreement_share": BLOCK_DISAGREEMENT_SHARE,
+            "blocking": "always-on (no --blocking opt-in)",
+            "honest_counts": honest_counts(results),
+            "m1_swaps": sum(1 for r in swap_records
+                            if r.get("trigger") == SWAP_TRIGGER_M1
+                            and r.get("kind") == "swap"),
+            "m1_labels": sum(1 for r in swap_records
+                             if r.get("trigger") == SWAP_TRIGGER_M1
+                             and r.get("kind") == "label"),
+            "c2_disagreements": c2,
+        }
+    try:
+        atomic_write_json(
+            os.path.join(out_dir, "%sengine_selfcheck_result_%s.json"
+                         % (result_prefix, date)), result)
+    except Exception as exc:  # noqa: BLE001 — recorded, not fatal
+        print("goal_verifier: early engine_selfcheck result unwritable "
+              "(%s) — verifier_result stands" % exc)
+
+
 def _story_pick_as_candidate(story_pick, event):
     """The story pick as a swap-target candidate, or None.
 
@@ -1083,7 +1174,7 @@ def _story_pick_as_candidate(story_pick, event):
     target. Its probability is the story engine's final_p."""
     if story_pick is None or event is None:
         return None
-    from goat_verifier_rederive import _bind_by_name
+    from .goat_verifier_rederive import _bind_by_name
     family = infer_family(story_pick.get("market") or "",
                           story_pick.get("outcome") or "")
     bound = _bind_by_name(event, family, story_pick.get("market"),
@@ -1501,7 +1592,7 @@ def run_goal_verifier(args, params, timestamp):
     consensus = None
     s6_status = "consensus_not_provided"
     if args.get("consensus"):
-        from goat_verifier_p8 import _s6_params, load_consensus
+        from .goat_verifier_p8 import _s6_params, load_consensus
         consensus, s6_status = load_consensus(
             args["consensus"], expected_date=date,
             min_books_floor=_s6_params(params)["min_books"])
@@ -1602,10 +1693,34 @@ def run_goal_verifier(args, params, timestamp):
                 continue
             # P2 re-derivation (second-engine re-derivation; the legs
             # list carries its verdict verbatim for checklist parity).
+            # Phase 5: the folded-in engine re-derives from RAW inputs
+            # only — the verdict is stripped of the engine's own claim
+            # fields first (Fix 1), and D10 is the rebuilt raw-trail
+            # check (Fix 4), never the verdict's previews_found. The
+            # flag-OFF path passes the verdict straight through, as
+            # before, so it is byte-identical.
+            phase5 = bool(args.get("phase5"))
+            audit_verdict = verdict
+            d10_override = None
+            if phase5:
+                audit_verdict = raw_only_verdict(verdict, record)
+                _rec_edge = None
+                try:
+                    from .goat_verifier_rederive import recorded_edge as _rec_edge_fn
+                    _rec_edge = _rec_edge_fn(verdict)
+                except Exception:
+                    _rec_edge = None
+                d10_override = d10_evidence_trail(
+                    record,
+                    thin=bool(verdict.get("thin_data")),
+                    near_gate=(_rec_edge is not None
+                               and abs(_rec_edge) <= 3),
+                    top=(slip_rank is not None and slip_rank <= 20))
             try:
                 p2 = rederive_leg(
-                    verdict, leg, event, record, ctx, params,
-                    now_wat=now_wat, slip_name=slip_name, slip_rank=slip_rank)
+                    audit_verdict, leg, event, record, ctx, params,
+                    now_wat=now_wat, slip_name=slip_name,
+                    slip_rank=slip_rank, d10_override=d10_override)
             except Exception as exc:
                 p2 = {"eventId": event_id, "slip": slip_name,
                       "fixture": "%s v %s" % (verdict.get("home"), verdict.get("away")),
@@ -1616,17 +1731,48 @@ def run_goal_verifier(args, params, timestamp):
                                 % (type(exc).__name__, exc),
                       "checks": {}}
             p2["slip"] = slip_name
+            # Phase 5 (Fix 2): every leg records which raw inputs its
+            # checks used and which were missing, and its tri-state
+            # outcome — a check with a missing input says so on the
+            # board. UNVERIFIED is never SUPPORTED.
+            if phase5:
+                _story_pick_for_inputs = get_story_pick(
+                    event_id, {"story_verdicts": story_doc}
+                    if story_doc is not None else {})
+                _used, _missing = leg_inputs(
+                    verdict, event, record, consensus,
+                    _story_pick_for_inputs)
+                p2["selfcheck_outcome"] = tri_state(p2.get("verdict"))
+                p2["inputs_used"] = _used
+                p2["missing_inputs"] = _missing
             # Job 2: evidence audit.
             # INTEGRATION: NE4's real audit_pick(verdict, enrichment) —
             # the NE5 stub accepted event/ctx/params kwargs; the real
             # module does not. The enrichment record is the audit's
             # only input besides the verdict.
-            audit = audit_pick(verdict, record)
+            # Phase 5 (Fix 1): the folded-in audit does not trust the
+            # rationale's cited lambda pair — a failed Skellam
+            # inversion is UNVERIFIABLE, not SUPPORTED on the
+            # engine's own numbers. Flag OFF keeps the old call.
+            audit = audit_pick(verdict, record,
+                               trust_cited_pair=not phase5)
             # Job 1: second-engine agreement.
             fixture_data = ({"story_verdicts": story_doc}
                             if story_doc is not None else {})
             story_pick = get_story_pick(event_id, fixture_data)
             agreement = build_agreement(verdict, story_pick)
+            # Phase 5 (step 10, D-61 C2 gap): the C2 comparison runs
+            # on EVERY fixture where both views exist and are
+            # mappable, whether or not the story was applied — the
+            # old merge check only ran it when a swap was on the
+            # table, so disjoint board/story views on unapplied
+            # stories never surfaced. The disagreement is recorded
+            # on the board instead of silently keeping the engine
+            # pick. (The C1 rule revision is already landed; this
+            # step does not re-litigate it.)
+            c2_disagreement = False
+            if phase5:
+                c2_disagreement = c2_for_pair(verdict, story_pick)
             # Swap targets: the merged verifier's eligibility enumerator
             # WITHOUT its old improvement filter (the Goal Verifier's
             # clause (C) is the improvement bar now — NE32: a ĉ
@@ -1665,7 +1811,7 @@ def run_goal_verifier(args, params, timestamp):
             s6_evaluation = None
             if consensus is not None and p2.get("verdict") == "MISMATCH":
                 try:
-                    from goat_verifier_p8 import evaluate_s6 as _evaluate_s6
+                    from .goat_verifier_p8 import evaluate_s6 as _evaluate_s6
                     s6_evaluation = _evaluate_s6(
                         verdict, leg, event, record, ctx, params, p2)
                     p2["s6_evaluation"] = s6_evaluation
@@ -1684,9 +1830,25 @@ def run_goal_verifier(args, params, timestamp):
             # Absent payload -> "not_available", never a crash, never
             # a swap trigger (see decide_goal_action).
             independence = build_independence_audit(verdict)
+            # Phase 5 (Fix 3): the new M1 swap trigger — the corrected
+            # re-derivation disagreeing with the recorded numbers by
+            # more than MISMATCH_BAR_PTS fires clause (A) exactly
+            # like the audit/story/S6 triggers. The old trigger
+            # (story chance beats engine chance) cannot fire under
+            # story-first, where the engine's pick IS the story's
+            # pick; M1 replaces it.
+            m1_fired = False
+            m1_detail = ""
+            if phase5:
+                m1_fired, m1_detail, _pg, _eg, _hard = m1_gap(
+                    verdict, p2)
             action, target, trigger, reason = decide_goal_action(
                 verdict, audit, story_pick, candidates, event=event, ctx=ctx,
-                s6_evaluation=s6_evaluation, independence=independence)
+                s6_evaluation=s6_evaluation, independence=independence,
+                m1_fired=m1_fired, m1_detail=m1_detail)
+            if phase5 and m1_fired:
+                p2["m1_trigger"] = {"fired": True, "detail": m1_detail,
+                                    "bar_pts": MISMATCH_BAR_PTS}
             swap_block = None
             swap_target_audit = None
             if action == "SWAP":
@@ -1735,23 +1897,42 @@ def run_goal_verifier(args, params, timestamp):
                     base = _goal_base(verdict, p2, date, run_id, seq, timestamp, params)
                     _act, record_out = make_swap_record(
                         base, target, trigger, reason, base["evidence"], verdict)
-                    record_out["evidence"]["goal_verifier"] = _goal_evidence_extension(
-                        agreement, audit, independence)
-                    swap_records.append(record_out)
-                    p2["swap_action"] = "swap"
-                    p2["swap_id"] = record_out.get("swap_id")
-                    # NE10 convention: the verdict's own fields carry the
-                    # FINAL post-swap selection (rewritten by _apply_repairs
-                    # when it builds the swapped board), and the
-                    # goal_verifier "swap" block holds the ORIGINAL pick
-                    # plus the reason — so the swap is reversible from the
-                    # board alone. The verdict still holds the original
-                    # pick at this point (_apply_repairs deep-copies first).
-                    swap_block = {"market": verdict.get("market"),
-                                  "outcome": verdict.get("outcome"),
-                                  "odds": verdict.get("odds"),
-                                  "specifier": verdict.get("specifier"),
-                                  "reason": reason}
+                    # Phase 5 (step 5): an M1 swap passes the pool
+                    # gate too — the same screen the merged verifier
+                    # applies to its swaps (S1/S2). A blocked swap is
+                    # downgraded to a label: the original ships,
+                    # flagged, and the gate's reason is carried into
+                    # the label below. The P1 re-run over the swapped
+                    # board and the P3 de-vigging (inside the
+                    # re-derivation) already run for every swap.
+                    if phase5 and trigger == SWAP_TRIGGER_M1:
+                        _act, record_out = _apply_pool_gate(
+                            _act, record_out, "M1", target,
+                            pool_weights, params, base)
+                    if _act == "label":
+                        action = "KEEP_LABELLED"
+                        reason = ("%s; pool-weight gate (P1): %s"
+                                  % (reason,
+                                     record_out.get("reason", "")))
+                        swap_block = None
+                    else:
+                        record_out["evidence"]["goal_verifier"] = _goal_evidence_extension(
+                            agreement, audit, independence)
+                        swap_records.append(record_out)
+                        p2["swap_action"] = "swap"
+                        p2["swap_id"] = record_out.get("swap_id")
+                        # NE10 convention: the verdict's own fields carry the
+                        # FINAL post-swap selection (rewritten by _apply_repairs
+                        # when it builds the swapped board), and the
+                        # goal_verifier "swap" block holds the ORIGINAL pick
+                        # plus the reason — so the swap is reversible from the
+                        # board alone. The verdict still holds the original
+                        # pick at this point (_apply_repairs deep-copies first).
+                        swap_block = {"market": verdict.get("market"),
+                                      "outcome": verdict.get("outcome"),
+                                      "odds": verdict.get("odds"),
+                                      "specifier": verdict.get("specifier"),
+                                      "reason": reason}
             if action == "KEEP_LABELLED":
                 seq += 1
                 base = _goal_base(verdict, p2, date, run_id, seq, timestamp, params)
@@ -1774,11 +1955,27 @@ def run_goal_verifier(args, params, timestamp):
                      # must not have to re-parse it out of the reason
                      # text. It is the trigger decide_goal_action
                      # returned (GOAL_AUDIT / GOAL_STORY / GOAL_BOTH /
-                     # GOAL_S6 / "NONE"); on an M1 revert it still names
+                     # GOAL_S6 / "NONE" / "M1"); on an M1 revert it still names
                      # what proposed the swap.
                      "trigger": trigger}
             verdict["goal_verifier"] = block
             p2["goal_verifier"] = block
+            # Phase 5: the engine self-check's own block on the
+            # verdict — the tri-state outcome, the inputs the checks
+            # used and missed, the M1 trigger state, and the C2
+            # disagreement. This is what the board renders as
+            # evidence (build_report reads it via
+            # engine_selfcheck.verdict_check_block).
+            if phase5:
+                _sc_block = {
+                    "outcome": p2.get("selfcheck_outcome"),
+                    "inputs_used": p2.get("inputs_used", []),
+                    "missing_inputs": p2.get("missing_inputs", []),
+                    "m1_trigger": p2.get("m1_trigger"),
+                    "c2_disagreement": c2_disagreement,
+                }
+                verdict["engine_selfcheck"] = _sc_block
+                p2["engine_selfcheck"] = _sc_block
             results.append(p2)
             if p2.get("rederived_prob") is None:
                 cannot_derive_probability.append(event_id)
@@ -1789,6 +1986,8 @@ def run_goal_verifier(args, params, timestamp):
             % (type(exc).__name__, exc), timestamp,
             extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_CRASH")
         return 1
 
@@ -1798,6 +1997,17 @@ def run_goal_verifier(args, params, timestamp):
         d12_findings.extend(_merged.check_slip_arithmetic(
             name, slips_by_name[name], verdicts_by_id))
 
+    # Phase 5: the early pass runs in the same dated folder as the
+    # main run, so its result files carry the early_ prefix (the
+    # 9 Dec folder already holds early_verifier_result_<date>.json
+    # on this convention) — otherwise the 01:00 main run would
+    # overwrite the early result, and the early checklist would
+    # later read the main run's file. Detected from the verdicts
+    # filename (early_verdicts.json), the same signal the early
+    # pass already uses for its other files.
+    result_prefix = ("early_"
+                     if os.path.basename(args["verdicts"] or "")
+                     .startswith("early_") else "")
     # --- coverage + cannot-derive cap (probability-based; see module docstring) ---
     legs_reviewed = len(results)
     legs_total = len(verdicts)
@@ -1843,6 +2053,8 @@ def run_goal_verifier(args, params, timestamp):
                    "unjudged_legs": unjudged,
                    "p1_findings": p1_findings})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — %s" % ", ".join(hard))
         return 1
 
@@ -1881,6 +2093,8 @@ def run_goal_verifier(args, params, timestamp):
                     % unbindable[:5], timestamp,
                     extra={"board_hash": digest, "scope": "all"})
                 _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+                _write_early_canonical(result, results, swap_records, phase5,
+                                             out_dir, date, result_prefix)
                 print("RESULT: WITHHELD — SWAP_LOOP_NONTERMINATION")
                 return 1
             p1b_exit, p1b_findings = p1c_exit, p1c_findings
@@ -1898,6 +2112,8 @@ def run_goal_verifier(args, params, timestamp):
             % (len(verdicts), len(in_ids), len(swapped_verdicts), len(out_ids)),
             timestamp, extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_CRASH (no-removal invariant)")
         return 1
 
@@ -1911,6 +2127,8 @@ def run_goal_verifier(args, params, timestamp):
             "swap log unwritable or schema-invalid: %s" % exc, timestamp,
             extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_LOG_INVALID")
         return 1
     log_problems = validate_log(swap_records)
@@ -1920,6 +2138,8 @@ def run_goal_verifier(args, params, timestamp):
             "swap log fails its own schema check: %s" % "; ".join(log_problems[:5]),
             timestamp, extra={"board_hash": digest, "scope": "all"})
         _emit_withheld(args, result, out_dir, date, run_id, timestamp)
+        _write_early_canonical(result, results, swap_records, phase5,
+                                     out_dir, date, result_prefix)
         print("RESULT: WITHHELD — VERIFIER_LOG_INVALID")
         return 1
 
@@ -1944,7 +2164,35 @@ def run_goal_verifier(args, params, timestamp):
     else:
         verdict_word = "PASS"
         label = None
-    would_block = bool(engine_mismatch and args["blocking"])
+    # Phase 5 (step 1): the publication blocker moved inside the
+    # engine. The old code blocked only when the caller passed
+    # --blocking — the crons never did, so engine_mismatch=True
+    # boards shipped anyway (8/9 Dec: disagreement 90–93% with
+    # would_block False, exit 0). The folded-in engine always
+    # blocks on engine_mismatch: disagreement share above the
+    # 0.25 bar from verifier_params.json withholds the board.
+    # D-05 (Tier 1 bypass) is NOT decided here — Phase 9 re-examines
+    # it. D-03 is this blocker: the engine's self-check.
+    phase5 = bool(args.get("phase5"))
+    if phase5:
+        would_block = bool(engine_mismatch)
+    else:
+        would_block = bool(engine_mismatch and args["blocking"])
+    # Phase 5 (step 10): C2 surfacing on the FINAL board picks
+    # (the swapped board, as delivered) vs the story picks — every
+    # fixture where both views exist and are mappable, whether or
+    # not the story was applied. The per-leg flags recorded in the
+    # loop are the pre-swap view; this list is the delivered board.
+    c2_list = []
+    if phase5:
+        try:
+            c2_list = surface_c2_disagreements(
+                swapped_verdicts, story_doc)
+        except Exception as exc:  # noqa: BLE001 — recorded, not a crash
+            print("goal_verifier: C2 surfacing error (%s: %s) — "
+                  "recorded, board verdict unaffected"
+                  % (type(exc).__name__, exc))
+            c2_list = []
     # --- priced-lines audit (F3, 8 Dec 2026; A-F9) -------------------
     # audit_board_priced_lines checks the reason-text P on priced
     # non-selected 1X2 / DNB / DC / handicap-3way / AH lines — the
@@ -2016,6 +2264,23 @@ def run_goal_verifier(args, params, timestamp):
                     "cannot_derive_share": cannot_share},
         "engine_mismatch": engine_mismatch,
         "label": label,
+        "engine_selfcheck": ({
+            "phase5_foldin": True,
+            "flag": "GOAT_PHASE5_VERIFIER_FOLDIN",
+            "mismatch_bar_pts": MISMATCH_BAR_PTS,
+            "block_disagreement_share": BLOCK_DISAGREEMENT_SHARE,
+            "blocking": "always-on (no --blocking opt-in)",
+            "honest_counts": honest_counts(results),
+            "m1_swaps": sum(
+                1 for r in swap_records
+                if r.get("trigger") == SWAP_TRIGGER_M1
+                and r.get("kind") == "swap"),
+            "m1_labels": sum(
+                1 for r in swap_records
+                if r.get("trigger") == SWAP_TRIGGER_M1
+                and r.get("kind") == "label"),
+            "c2_disagreements": c2_list,
+        } if phase5 else None),
         "p1_findings": p1_findings,
         "p1_swapped_findings": p1b_findings,
         "d12_findings": d12_findings,
@@ -2031,7 +2296,54 @@ def run_goal_verifier(args, params, timestamp):
         "would_block": would_block,
         "timestamp": timestamp,
     }
-    verdict_path = os.path.join(out_dir, "verifier_result_%s.json" % date)
+    verdict_path = os.path.join(
+        out_dir, "%sverifier_result_%s.json" % (result_prefix, date))
+    # Phase 5 (step 1): the folded-in blocker. A board whose
+    # self-check disagrees on more than a quarter of its legs is
+    # WITHHELD, not shipped with a PASS_LABELLED stamp: the result
+    # file still exists (so the checklist reads a WITHHELD verdict
+    # and fails loudly instead of failing on a missing file), the
+    # WITHHELD page is emitted, and the exit code is 2. No fallback
+    # board is ever delivered (D-15).
+    if phase5 and engine_mismatch:
+        withheld = _goal_withheld(
+            args, params, date, run_id, ["ENGINE_MISMATCH"],
+            "engine self-check: disagreement share %.1f%% exceeds "
+            "the %.0f%% block bar (%d/%d legs MISMATCH); the board "
+            "is withheld, not shipped"
+            % ((disagree_share or 0.0) * 100,
+               BLOCK_DISAGREEMENT_SHARE * 100,
+               len(mismatch), legs_total),
+            timestamp,
+            extra={"board_hash": digest, "scope": "all",
+                   "coverage": {"legs_total": legs_total,
+                                "legs_reviewed": legs_reviewed,
+                                "unreviewed": unreviewed},
+                   "disagreement_share": disagree_share,
+                   "engine_selfcheck": result.get("engine_selfcheck")})
+        withheld["verdict"] = "WITHHELD"
+        withheld["exit_code"] = 2
+        withheld["would_block"] = True
+        withheld["blocking_mode"] = True
+        withheld["engine_selfcheck"] = result.get("engine_selfcheck")
+        withheld["legs"] = results
+        withheld["summary"] = result.get("summary")
+        try:
+            atomic_write_json(verdict_path, withheld)
+            atomic_write_json(
+                os.path.join(out_dir,
+                             "%sengine_selfcheck_result_%s.json"
+                             % (result_prefix, date)),
+                withheld)
+        except Exception as exc:
+            print("goal_verifier: WITHHELD result unwritable (%s) — "
+                  "still withholding" % exc)
+        _emit_withheld(args, withheld, out_dir, date, run_id, timestamp)
+        print("RESULT: WITHHELD — ENGINE_MISMATCH "
+              "(disagreement %.1f%% > %.0f%% bar)"
+              % ((disagree_share or 0.0) * 100,
+                 BLOCK_DISAGREEMENT_SHARE * 100))
+        return 2
     try:
         atomic_write_json(verdict_path, result)
     except Exception as exc:
@@ -2052,6 +2364,22 @@ def run_goal_verifier(args, params, timestamp):
         _emit_withheld(args, withheld, out_dir, date, run_id, timestamp)
         print("RESULT: WITHHELD — VERIFIER_NO_VERDICT")
         return 1
+    # Phase 5: the folded-in engine's canonical result file (same
+    # content as verifier_result_<date>.json, which is kept for
+    # checklist compatibility). Written ALWAYS, flag ON or OFF: the
+    # flag changes the checks (raw-only re-derivation, M1, the
+    # always-on block bar), never the file layout — the regen
+    # driver, the crons and the checklist all point --verifier at
+    # this file, and the flag-OFF path must produce it too.
+    try:
+        atomic_write_json(
+            os.path.join(out_dir,
+                         "%sengine_selfcheck_result_%s.json"
+                         % (result_prefix, date)),
+            result)
+    except Exception as exc:  # noqa: BLE001 — recorded, not fatal
+        print("goal_verifier: engine_selfcheck result unwritable "
+              "(%s) — verifier_result stands" % exc)
     print("goal_verifier: %s — %d agree, %d mismatch, %d unverifiable, "
           "%d skipped, %d swaps, %d corrections, %d labels, %d keep "
           "(disagreement %.1f%%)"

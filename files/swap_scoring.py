@@ -45,7 +45,7 @@ import math
 import os
 import random
 
-from goat_verifier_poolweight import calibration_slope, fit_pool_weight
+from engine.goat_verifier_poolweight import calibration_slope, fit_pool_weight
 
 STAKE_FRACTION = {"win": 1.0, "half-win": 0.5, "push": 0.0,
                   "half-loss": -0.5, "loss": -1.0}

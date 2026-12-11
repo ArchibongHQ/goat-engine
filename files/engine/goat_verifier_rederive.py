@@ -48,7 +48,7 @@ Known limits, stated honestly:
 import math
 import re
 
-from goat_verifier_market_model import (
+from .goat_verifier_market_model import (
     devig_1x2, devig_1x2_with_meta, devig_two_way, ev_at_p, fit_lambdas,
     model_total_over, p_mm_for_market, poisson_pmf,
 )
@@ -1304,9 +1304,17 @@ def _check(status, detail, **extra):
 
 
 def rederive_leg(verdict, leg, event, record, ctx, params, now_wat=None,
-                 slip_name=None, slip_rank=None):
+                 slip_name=None, slip_rank=None, d10_override=None):
     """Run D1–D11 for one slip leg. ctx carries league_means, corner_mean,
     events_by_id and the football-data tables (or None).
+
+    d10_override: Phase 5 (Fix 4) — when given, D10 (the evidence
+    trail) is set from this (status, detail) pair, computed by the
+    caller from the RAW enrichment record, instead of from the
+    verdict's ``previews_found`` / ``sources_checked`` /
+    ``second_source`` fields (which the engine itself wrote). The
+    default None keeps the old field-read D10 (flag-OFF behaviour,
+    byte-identical).
 
     Returns a result dict: eventId, fixture, market, outcome, odds,
     family, recorded_prob, rederived_prob, p_mm, ev_mm, checks {D1..D11},
@@ -1706,30 +1714,41 @@ def rederive_leg(verdict, leg, event, record, ctx, params, now_wat=None,
         set_check("D9", "AGREE", "eventId exists in the sweep packet (duplicate scan is slip-level, D9b)")
 
     # --- D10: evidence trail (rule 16) ---
-    previews = _num(verdict.get("previews_found"))
-    if previews is None:
-        set_check("D10", "CANNOT_DERIVE", "verdict records no previews_found — the trail cannot be checked")
+    # Phase 5 (Fix 4): when the caller supplies d10_override, the
+    # trail is the raw-record count, never the verdict's fields.
+    if d10_override is not None:
+        _d10_status, _d10_detail = d10_override
+        _d10_extra = {}
+        if _d10_status == "DISAGREE":
+            _d10_extra["label"] = "EDGE_UNPROVEN"
+        set_check("D10", _d10_status,
+                  "rebuilt D10 (Phase 5, raw evidence trail): %s" % _d10_detail,
+                  **_d10_extra)
     else:
-        thin = bool(verdict.get("thin_data"))
-        near_gate = rec_edge is not None and abs(rec_edge) <= 3
-        top = slip_rank is not None and slip_rank <= 20
-        need = 10 if (thin or near_gate or top) else 1
-        sources = _num(verdict.get("sources_checked"))
-        second = bool(verdict.get("second_source")) or (sources is not None and sources >= 2)
-        if previews < need:
-            set_check("D10", "DISAGREE",
-                      "previews_found %s < %d required (%s) — the edge is unproven, not wrong (label, not swap)"
-                      % (previews, need, "top-20/near-gate/thin-data" if need == 10 else "rule 16 minimum"),
-                      label="EDGE_UNPROVEN")
-        elif not second and need == 10:
-            set_check("D10", "DISAGREE",
-                      "no second source recorded for a top-20/near-gate/thin-data selection — "
-                      "the edge is unproven, not wrong (label, not swap)",
-                      label="EDGE_UNPROVEN")
+        previews = _num(verdict.get("previews_found"))
+        if previews is None:
+            set_check("D10", "CANNOT_DERIVE", "verdict records no previews_found — the trail cannot be checked")
         else:
-            set_check("D10", "AGREE",
-                      "previews_found %s (>= %d required); second source %s"
-                      % (previews, need, "recorded" if second else "not required at this level"))
+            thin = bool(verdict.get("thin_data"))
+            near_gate = rec_edge is not None and abs(rec_edge) <= 3
+            top = slip_rank is not None and slip_rank <= 20
+            need = 10 if (thin or near_gate or top) else 1
+            sources = _num(verdict.get("sources_checked"))
+            second = bool(verdict.get("second_source")) or (sources is not None and sources >= 2)
+            if previews < need:
+                set_check("D10", "DISAGREE",
+                          "previews_found %s < %d required (%s) — the edge is unproven, not wrong (label, not swap)"
+                          % (previews, need, "top-20/near-gate/thin-data" if need == 10 else "rule 16 minimum"),
+                          label="EDGE_UNPROVEN")
+            elif not second and need == 10:
+                set_check("D10", "DISAGREE",
+                          "no second source recorded for a top-20/near-gate/thin-data selection — "
+                          "the edge is unproven, not wrong (label, not swap)",
+                          label="EDGE_UNPROVEN")
+            else:
+                set_check("D10", "AGREE",
+                          "previews_found %s (>= %d required); second source %s"
+                          % (previews, need, "recorded" if second else "not required at this level"))
 
     # --- D11: low-variance slip integrity ---
     # NE31 (2 Dec 2026, Peter: remove ALL odds bounds + the 65% bar):

@@ -43,9 +43,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ci_skip import requires_fixture  # noqa: E402
 
 import goat_scoring as _goat_scoring  # noqa: E402  (F7 flag for pre-flip pins)
-import goat_verifier
-from goat_verifier_p8 import _s6_params, evaluate_s6
-from goat_verifier_swap import (
+from engine import goat_verifier
+from engine.goat_verifier_p8 import _s6_params, evaluate_s6
+from engine.goat_verifier_swap import (
     decide_swap, evaluate_candidates, validate_log,
 )
 from test_p8 import (

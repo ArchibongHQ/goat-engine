@@ -21,8 +21,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import goal_verifier as gv
-from goal_verifier import (
+from engine import goal_verifier as gv
+from engine.goal_verifier import (
     build_independence_audit, decide_goal_action,
 )
 from verifier_independence import independence_audit

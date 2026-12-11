@@ -79,7 +79,9 @@ class F247ConfidenceClipCase(unittest.TestCase):
         # the same quantity outside confidence_from_raw; each must
         # carry the same [0, 100] clip (behaviourally covered by the
         # shared arithmetic above; this pins the sites themselves).
-        swap = open(os.path.join(FILES, "goat_verifier_swap.py")).read()
+        # Phase 5: the verifier files moved into engine/.
+        swap = open(os.path.join(FILES, "engine",
+                                 "goat_verifier_swap.py")).read()
         self.assertEqual(
             swap.count("cand_conf = min(100.0, max(0.0, prob * 100 - gap))"), 2)
         self.assertIn(

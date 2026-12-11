@@ -87,7 +87,7 @@ class SyncCase(unittest.TestCase):
     def test_real_manifest_loads_and_covers_f263_seven(self):
         names = sync_mod.load_manifest(
             os.path.join(FILES, "gate_modules_manifest.json"))
-        for required in ("goat_verifier.py", "verifier_params.json",
+        for required in ("engine/goat_verifier.py", "verifier_params.json",
                          "xg_fetcher.py", "run_manifest.py", "goat_errors.py",
                          "story_validator.py", "goat_env.py"):
             self.assertIn(required, names)

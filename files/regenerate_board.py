@@ -6,7 +6,7 @@ NE14 (staged): the regen uses the APPROVED 10-slip structure
 and writes its OWN booking journal + outputs under a regen folder
 (--regen-dir, default <run-dir>/regen_v2) — never the morning run's
 journal (booking_2026-12-02_journal.json) or its booking/codes files.
-After the Goal Verifier step passes, the four 20,000-odds pool lists
+After the engine self-check step passes, the four 20,000-odds pool lists
 are written into the regen verdicts file so the report dashboard's
 Strongest 5 table resolves. The Overnight slip is skipped when its
 pool is empty (book_slips_api.py logs it; the delivered code stands).
@@ -19,19 +19,19 @@ the merge step, the batches being produced by the batch agents) ->
 story (story_selector.py run_board --live) -> consensus
 (build_consensus.py, disabled-safe: a build failure never blocks) ->
 slip-build (rebuild slips.json from the new builder on the regen
-verdicts, M4 — the verifier must not consume the morning's 22-category
-slips.json) -> Goal Verifier (goal_verifier.py --promote, B1) -> build
+verdicts, M4 — the self-check must not consume the morning's 22-category
+slips.json) -> engine self-check (engine_selfcheck.py --promote, B1) -> build
 report -> book -> place codes + re-render report + verify codes (NE27:
 the booker writes codes.json to the regen folder, but build_report.py
 reads the run root — the driver archives the morning board's codes.json,
 places the regen codes at the run root, re-renders the report, and fails
 loudly when a booked code is not shown in the rendered table) ->
 checklist (run_checklist.py --verifier
-verifier_result_<date>.json, the FINAL gate after book; a checklist
+engine_selfcheck_result_<date>.json, the FINAL gate after book; a checklist
 failure aborts the regen as undelivered).
 
 Pipeline (same order as the daily run): acquire -> enrich -> analyse ->
-story -> consensus -> slip-build -> Goal Verifier (--promote) -> build
+story -> consensus -> slip-build -> engine self-check (--promote) -> build
 report -> book -> place codes + re-render report + verify codes (NE27) ->
 checklist.
 Only fixtures with kickoff STRICTLY AFTER the regeneration time (WAT)
@@ -65,13 +65,13 @@ and at booking bind (live kickoff check). The manifest records exactly
 which fixtures the regeneration may touch; nothing excluded ever reaches
 the verifier, the report or a booking. A future acquire --events-file
 flag would enforce the filter upstream; that is out of NE11 scope. The verifier command is configurable
-(--verifier-cmd); the default runs the Goal Verifier (goal_verifier.py,
+(--verifier-cmd); the default runs the engine self-check (engine_selfcheck.py,
 PIPELINE_WIRING.md §1c) against the merged verdicts + built slips, with
 --consensus and --story-verdicts. The driver checks for the verifier
-result file (--verifier-report, default verifier_result_<date>.json in
+result file (--verifier-report, default engine_selfcheck_result_<date>.json in
 the run folder) after the step and refuses to continue without it. The
 checklist step is the final gate after book: it runs run_checklist.py
-with --verifier verifier_result_<date>.json (and --final in --book mode
+with --verifier engine_selfcheck_result_<date>.json (and --final in --book mode
 only — in dry-run there is no booking file yet, so the book items are
 PENDING by design and --final would abort the preview); a checklist
 failure aborts the regen as undelivered.
@@ -120,7 +120,7 @@ STEPS = [
     ("analyse", ["python3", "merge_main.py"]),  # merge analysed batches
     ("story", None),      # story engine run_board --live
     ("consensus", None),  # build_consensus.py (disabled-safe, never a block)
-    ("verify", None),     # Goal Verifier — command from --verifier-cmd
+    ("verify", None),     # engine self-check — command from --verifier-cmd
     ("report", ["python3", "build_report.py"]),
     ("book", None),       # book_slips_api.py --book / --dry-run (D-77)
     ("checklist", None),  # run_checklist.py --verifier (final gate)
@@ -443,15 +443,15 @@ def build_slips_file(run_dir, env_extra=None):
 
 
 def default_verifier_cmd(run_dir, verdicts, slips, date):
-    """Goal Verifier driver (PIPELINE_WIRING.md §1c): goal_verifier.py
-    with --consensus and --story-verdicts, writing
-    verifier_result_<date>.json into the run folder (--out-dir), and
-    --promote (B1): after a PASSING run only, the swapped board is
-    copied over verdicts.json / slips.json (backed up first), so the
-    report and book steps see the swaps and the goal_verifier blocks.
-    A --verifier-cmd override must include --promote itself if the
-    caller wants promotion."""
-    return ["python3", os.path.join(LIVE_FILES, "goal_verifier.py"),
+    """Engine self-check driver (PIPELINE_WIRING.md §1c, Phase 5):
+    engine_selfcheck.py with --consensus and --story-verdicts,
+    writing engine_selfcheck_result_<date>.json into the run folder
+    (--out-dir), and --promote (B1): after a PASSING run only, the
+    swapped board is copied over verdicts.json / slips.json (backed
+    up first), so the report and book steps see the swaps and the
+    self-check blocks. A --verifier-cmd override must include
+    --promote itself if the caller wants promotion."""
+    return ["python3", os.path.join(LIVE_FILES, "engine_selfcheck.py"),
             "--date", date, "--run-dir", run_dir,
             "--verdicts", verdicts, "--slips", slips,
             "--events", os.path.join(run_dir, "events.json"),
@@ -496,17 +496,19 @@ def _main(argv=None):
                     "{slips} {date} are substituted")
     ap.add_argument("--verifier-report", default=None,
                     help="verifier report file expected in the run folder "
-                    "(default: verifier_result_<date>.json, the Goal "
-                    "Verifier's result file)")
+                    "(default: engine_selfcheck_result_<date>.json, the "
+                    "engine self-check's result file)")
     args = ap.parse_args(argv)
 
     run_dir = args.run_dir
     regen_time = parse_regen_time(args.regen_time)
     date = regen_time.strftime("%Y-%m-%d")
-    # NE15: the Goal Verifier writes verifier_result_<date>.json; that is
-    # the report the fail-closed check reads. --verifier-report overrides
-    # it (e.g. a caller still running the merged C1 verifier).
-    verifier_report = args.verifier_report or f"verifier_result_{date}.json"
+    # NE15 (Phase 5): the engine self-check writes
+    # engine_selfcheck_result_<date>.json; that is the report the
+    # fail-closed check reads. --verifier-report overrides it (e.g. a
+    # caller still reading the compat verifier_result_<date>.json copy).
+    verifier_report = (args.verifier_report
+                       or f"engine_selfcheck_result_{date}.json")
     regen_dir = args.regen_dir or os.path.join(run_dir, "regen_v2")
     os.makedirs(regen_dir, exist_ok=True)
     regen_journal = os.path.join(
@@ -608,11 +610,11 @@ def _main(argv=None):
                 vcmd = default_verifier_cmd(run_dir, verdicts_path,
                                             slips_path, date)
             _step_start = time.time()
-            run_step("verify (Goal Verifier)", vcmd, run_dir, env_extra)
+            run_step("verify (engine self-check)", vcmd, run_dir, env_extra)
             ok, msg = verifier_completed(run_dir, verifier_report,
                                          min_mtime=_step_start)
             if not ok:
-                raise RegenError(f"Goal Verifier did not complete: {msg} — "
+                raise RegenError(f"Engine self-check did not complete: {msg} — "
                                  "refusing to build the report or book")
             print(f"[regen] {msg}")
             # B1: the verify command promotes the swapped board (the

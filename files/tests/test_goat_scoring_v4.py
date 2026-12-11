@@ -487,17 +487,13 @@ class TestRederiveIndependenceCrossCheck(unittest.TestCase):
 
     @staticmethod
     def _staged_rederive():
-        # Load the STAGED rederive by file path: the pipeline dir sits
-        # at sys.path[0] (for model_core), so a plain import would
-        # resolve to the live copy, which lacks the v4 helpers.
-        import importlib.util
-        spec = importlib.util.spec_from_file_location(
-            "goat_verifier_rederive_staged",
-            os.path.join(os.path.dirname(HERE),
-                         "goat_verifier_rederive.py"))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
+        # Phase 5: the rederive module moved into engine/ and uses a
+        # relative import, so it can no longer be loaded standalone
+        # by file path (no parent package). Import it through the
+        # engine package instead: under test the package resolves
+        # to the worktree copy, which is the staged module.
+        from engine import goat_verifier_rederive
+        return goat_verifier_rederive
 
     def test_rederive_market_helper_agrees_with_gs(self):
         rd = self._staged_rederive()

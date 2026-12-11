@@ -28,7 +28,7 @@ and nothing is lost — the corrected fields and the original values are
 both recorded. This keeps the action enum exactly KEEP / SWAP /
 KEEP_LABELLED, as specified, while the correction detail survives.
 
-Also recorded per leg: the evidence-audit verdict (the Goal Verifier's
+Also recorded per leg: the evidence-audit verdict (the engine self-check's
 second job — does the pick's own cited data support it; vocabulary from
 the 2 Dec adjudication) and the agreement result (the verifier's first
 job — second-engine agreement: AGREE / MISMATCH / UNVERIFIABLE, from
@@ -59,7 +59,7 @@ WAT = timezone(timedelta(hours=1))
 
 VERIFIER_ACTIONS = ("KEEP", "SWAP", "KEEP_LABELLED")
 
-# Evidence-audit verdicts (Goal Verifier job 2). Vocabulary from the
+# Evidence-audit verdicts (engine self-check job 2). Vocabulary from the
 # 2 Dec 2026 adjudication; "unverifiable" when the audit could not be
 # run on the leg; "not_audited" when no audit was attempted.
 EVIDENCE_VERDICTS = (
@@ -67,7 +67,7 @@ EVIDENCE_VERDICTS = (
     "not_supported", "unverifiable", "not_audited",
 )
 
-# Agreement results (Goal Verifier job 1 — second-engine agreement).
+# Agreement results (engine self-check job 1 — story agreement).
 # Vocabulary from verify_board: AGREE / MISMATCH, plus the
 # unverifiable list; "not_checked" when the leg was out of scope.
 AGREEMENT_RESULTS = ("agree", "mismatch", "unverifiable", "not_checked")

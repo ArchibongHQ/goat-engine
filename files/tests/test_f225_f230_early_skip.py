@@ -29,7 +29,7 @@ STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
 sys.path.insert(0, os.path.join(STAGE, "tests"))
 
-import goal_verifier as gv  # noqa: E402
+from engine import goal_verifier as gv  # noqa: E402
 from test_goal_verifier_ne5 import (  # noqa: E402
     make_event,
     make_verdict,

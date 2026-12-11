@@ -52,7 +52,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-F263_MODULES = ["goat_verifier", "xg_fetcher", "run_manifest",
+# Phase 5 (11 Dec 2026): the standalone verifier folded into the
+# engine self-check — goat_verifier lives under engine/ now, so the
+# F-263 import set names it by its dotted path.
+F263_MODULES = ["engine.goat_verifier", "xg_fetcher", "run_manifest",
                 "goat_errors", "story_validator", "goat_env"]
 # A share code is 6 alphanumerics mixing letters and digits (S4J5NU,
 # KHEXJ6, J01G9U). Pure words (AGENTS) and pure numbers have no digit /
@@ -269,7 +272,8 @@ def _import_check(directory, label):
     if not directory or not os.path.isdir(directory):
         return [f"{label}: directory does not exist"]
     missing = [m for m in F263_MODULES
-               if not os.path.isfile(os.path.join(directory, m + ".py"))]
+               if not os.path.isfile(os.path.join(
+                   directory, m.replace(".", os.sep) + ".py"))]
     if missing:
         return [f"{label}: missing module file(s): {', '.join(missing)}"]
     code = ("import sys; sys.path.insert(0, %r); "

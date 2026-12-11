@@ -71,18 +71,21 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Phase 5 (10 Dec 2026): this module moved into engine/; its
+# sibling data files (validate_board.py, verifier_params.json,
+# story_selector.py) still live one level up, in files/.
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
-from goat_verifier_market_model import resolve_fair_price_source  # noqa: E402
-from goat_verifier_poolweight import load_pool_weights  # noqa: E402
-from goat_verifier_rederive import (  # noqa: E402
+from .goat_verifier_market_model import resolve_fair_price_source  # noqa: E402
+from .goat_verifier_poolweight import load_pool_weights  # noqa: E402
+from .goat_verifier_rederive import (  # noqa: E402
     check_slip_arithmetic, infer_family, is_under_direction,
     league_corner_mean, league_half_means, rederive_leg,
 )
-from goat_verifier_swap import decide_swap, validate_log, write_swap_log_atomic  # noqa: E402
-from goat_verifier_withheld import build_withheld_page, write_withheld_event  # noqa: E402
-from goat_verifier_void import void_status  # noqa: E402
+from .goat_verifier_swap import decide_swap, validate_log, write_swap_log_atomic  # noqa: E402
+from .goat_verifier_withheld import build_withheld_page, write_withheld_event  # noqa: E402
+from .goat_verifier_void import void_status  # noqa: E402
 
 WAT = ZoneInfo("Africa/Lagos")
 VERIFIER_NAME = "Goal Verifier"
@@ -301,7 +304,7 @@ def _s6_verdict_block(params, args, consensus, s6_status, results, swap_records)
     S6 evaluation errors (RT-3): a systematic S6 failure must be
     diagnosable from the verdict file, not indistinguishable from
     "evaluated and found nothing"."""
-    from goat_verifier_p8 import S6_VERSION, _s6_params  # local import: same package
+    from .goat_verifier_p8 import S6_VERSION, _s6_params  # local import: same package
     cfg = _s6_params(params)
     errors = [r.get("s6_error") for r in (results or [])
               if r.get("s6_error")]
@@ -339,7 +342,7 @@ def _s6_verdict_block(params, args, consensus, s6_status, results, swap_records)
 def _withheld_result(args, params, date, run_id, codes, reason, timestamp,
                      extra=None):
     """Build a WITHHELD verdict dict (shared by every hard-failure path)."""
-    from goat_verifier_p8 import S6_VERSION, _s6_params  # local import: same package
+    from .goat_verifier_p8 import S6_VERSION, _s6_params  # local import: same package
     s6_cfg = _s6_params(params)
     result = {
         "verdict": "WITHHELD",
@@ -579,7 +582,7 @@ def run_p1p2(args, params, timestamp):
     consensus = None
     s6_status = "consensus_not_provided"
     if args.get("consensus"):
-        from goat_verifier_p8 import _s6_params, load_consensus  # local import: same package
+        from .goat_verifier_p8 import _s6_params, load_consensus  # local import: same package
         consensus, s6_status = load_consensus(
             args["consensus"], expected_date=date,
             min_books_floor=_s6_params(params)["min_books"])

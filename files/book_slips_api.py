@@ -2022,6 +2022,34 @@ def main():
         atomic_write_json(codes_path, codes_doc)
         print(f"wrote {os.path.basename(booking_path)} and codes.json: "
               f"{sorted(merged['slips'])}")
+        # Phase 5 (10 Dec 2026): post-booking verification, engine-owned.
+        # When the Phase 5 flag is on, the engine self-check
+        # cross-checks codes.json against the board it was booked from
+        # (offline, deterministic — no network, no booking call). A
+        # mismatch is a loud failure (exit 1): the codes are already
+        # minted, but the run must not silently ship unverified ones.
+        # Flag OFF: no hook (the cron's --verify-codes step runs only
+        # under the flag too). If the facade is not importable the
+        # hook is skipped loudly — the cron step is the binding gate.
+        if os.environ.get("GOAT_PHASE5_VERIFIER_FOLDIN", "").lower() in (
+                "1", "true", "yes", "on"):
+            try:
+                from engine_selfcheck import verify_booked_codes as _vbc
+            except Exception as _exc:  # noqa: BLE001 — never block booking
+                print("post-booking verify SKIPPED: engine_selfcheck.py "
+                      f"not importable ({_exc}) — the cron's "
+                      "--verify-codes step is the binding gate")
+            else:
+                _ok, _problems, _detail = _vbc(out_dir, date)
+                print(f"post-booking verify: {_detail.get('slips_checked', 0)} "
+                      f"slip(s), {_detail.get('verdicts', 0)} verdict(s), "
+                      f"{len(_problems)} problem(s)")
+                for _p in _problems:
+                    print(f"  FAIL: {_p}")
+                if not _ok:
+                    print("post-booking verify FAILED — codes minted but "
+                          "unverified against the board")
+                    return 1
         return 0
 
 

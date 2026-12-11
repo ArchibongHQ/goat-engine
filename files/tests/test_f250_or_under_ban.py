@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
 import goat_merge as gm  # noqa: E402
 import goat_scoring as gs  # noqa: E402
-import goat_verifier_rederive as gvr  # noqa: E402
+from engine import goat_verifier_rederive as gvr  # noqa: E402
 import merge_main as mm  # noqa: E402
 import validate_board as vb  # noqa: E402
 
