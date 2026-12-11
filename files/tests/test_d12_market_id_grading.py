@@ -223,13 +223,17 @@ class TestTaglessOverUnderGrades(unittest.TestCase):
         self.assertEqual(
             grading.grade_goat_pick(pick, _res(1, 0))["outcome"], "L")
 
-    def test_tagless_half_over_under_still_raises(self):
-        # Only the exact full-time market gets the fallback; a
-        # half-scoped tag-less market still fails loudly (D-12).
+    def test_tagless_half_over_under_grades_via_exact_name(self):
+        # Exact-name resolver (11 Dec settlement): tagless half totals
+        # resolve to the halves family and grade; unknown tagless
+        # markets still fail loudly (D-12).
+        graded = grading.grade_goat_pick(
+            _pick(None, "1st Half - Over/Under", "Over 0.5",
+                  specifier="total=0.5"), _res())
+        self.assertIn(graded["outcome"], ("W", "L", "P"))
         with self.assertRaises(grading.NoGradingRuleError):
             grading.grade_goat_pick(
-                _pick(None, "1st Half - Over/Under", "Over 0.5",
-                      specifier="total=0.5"), _res())
+                _pick(None, "Something Else", "Home"), _res())
 
 
 class TestLoudFailure(unittest.TestCase):
