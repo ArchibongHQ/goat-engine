@@ -49,18 +49,17 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     previews) for the top 20, the near-gate fixtures (|raw_edge| <= 3) and
     the thin-data fixtures — the template used to say >=5 with no decision
     behind it (B16).
-  - slip-build checks the category names against the approved 12 (with the
-    known 1 Dec re-run names allowlisted), FAILs on banned category names,
-    verifies the legs are ranked by combined score (corrected_score when the
-    slip was ranked by it) — except the Tier 1 "3 odds" slip, whose legs
-    are ranked by c_hat, the band-discounted calibrated P(Over 1.5), per
-    the Peter-approved Tier 1 spec (slip-ranking ruling, 7 Dec 2026: the
-    builder accumulates in c_hat order and a Tier 1 leg's combined_score
-    is borrowed from the verdict's totals family, not the Over 1.5 line;
-    the delivered leg carries c_hat as its confidence field — the
-    builder defines Tier 1 confidence as c_hat and the report
-    projection carries confidence, not c_hat) — and combines the cap/dup
-    evidence with the R19 evidence instead of overwriting it (B19, C16).
+  - slip-build checks the category names against the approved 13,
+    FAILs on banned category names, and verifies each slip's legs are
+    ranked by the category's effective rank_key from slips_config.json
+    (Phase 4: edge / story_conviction / calibrated_p c_hat; flag OFF:
+    rank_key_legacy), with slip_builder's exact tuple/tie handling.
+    an-checklist reads the canonical family register from goat_merge.py
+    (WHITELIST_FAMILIES + CUT_FAMILIES), never a hardcoded copy.
+    wa-deliver PASSes only on WhatsApp jobs created for THIS board
+    (after booking, or carrying this board's codes), so a replacement
+    board cannot close on the morning jobs. The OddsPapi spend cap
+    WARNs on rep-calib; spend control never withholds a board.
   - A booking file without a 'slips' dict fails every book item (the flat
     booking_v5.json shape passed vacuously before) (C2). book-verify FAILs
     when a slip has an error, no code, or no totalOdds; when the ticket
@@ -103,6 +102,7 @@ Fail-closed fixes from the focused review (1 Dec 2026, findings 1/2/5/6/8):
     the checklist checks it directly, so the item cannot pass on a
     validator WARN.
 """
+import ast
 import hashlib
 import html
 import json
@@ -121,18 +121,49 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
 VALIDATOR = os.path.join(HERE, "validate_board.py")
 VERIFY_FIXTURES = os.path.join(HERE, "verify_fixtures_file.py")
-CANONICAL = {"1x2", "double_chance", "draw_no_bet", "asian_handicap", "handicap_3way",
-             "totals", "asian_totals", "team_totals", "btts", "both_halves", "halves",
-             "second_half_goals", "result_and_totals", "goal_bounds",
-             "excluded_number_of_goals", "to_qualify", "corners",
-             "clean_sheet", "cards_shots_fouls_offsides"}
-# F-215 (6 Dec 2026): the 18-key union — 16 canonical keys (incl.
-# second_half_goals + excluded_number_of_goals, per Peter's taxonomy
-# ruling) + the 2 cut families (asian_totals, cards_shots_fouls_offsides),
-# which batches 1-3 record as evaluated-not-selected. The old 16-key set
-# lacked the two canonical keys, so `extra` below FAILed an-checklist on
-# every post-fix board.
-# D-27 (10 Dec 2026): 19 keys — clean_sheet joins the canonical set.
+def _family_register():
+    """The canonical family register, read from its single source:
+    goat_merge.py's WHITELIST_FAMILIES + CUT_FAMILIES (Phase 1 register,
+    21 whitelist + 1 cut = 22 keys). Parsed with ast, never imported —
+    importing goat_merge would drag the merge engine (and its side
+    effects) into the checklist, and a hardcoded copy here is exactly
+    what staled: the old 19-key literal lacked anytime_goalscorer,
+    draw_or_btts and shots_on_target, so an-checklist FAILed every
+    Phase-1 board by construction (11 Dec 2026). Returns None when the
+    register cannot be read; an-checklist then FAILs loudly instead of
+    guessing a family set."""
+    path = os.path.join(HERE, "goat_merge.py")
+    try:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=path)
+    except (OSError, SyntaxError):
+        return None
+    found = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        target = node.targets[0]
+        if not isinstance(target, ast.Name):
+            continue
+        if target.id not in ("WHITELIST_FAMILIES", "CUT_FAMILIES"):
+            continue
+        call = node.value
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                and call.func.id in ("frozenset", "set") and len(call.args) == 1
+                and isinstance(call.args[0], (ast.Set, ast.List, ast.Tuple))):
+            return None
+        keys = set()
+        for elt in call.args[0].elts:
+            if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+                return None
+            keys.add(elt.value)
+        found[target.id] = keys
+    if set(found) != {"WHITELIST_FAMILIES", "CUT_FAMILIES"} or not found["WHITELIST_FAMILIES"]:
+        return None
+    return frozenset(found["WHITELIST_FAMILIES"] | found["CUT_FAMILIES"])
+
+
+CANONICAL = _family_register()
 BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
          "PENDING": "#57606a", "N/A": "#57606a"}
 # The approved 13 slip categories (plan §14, 2 Dec 2026 slip structure
@@ -199,6 +230,104 @@ def slip_legs_for(slip_legs, name):
     return []
 
 
+def _env_flag(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+def load_slip_categories():
+    """{normalized name: category} from slips_config.json beside this
+    script — the source of truth for slip definitions, rank keys
+    included. Returns (categories, error). A hardcoded rank table here
+    is what staled: Phase 4 slips rank by edge / story_conviction /
+    calibrated_p, and the old combined-score-only check FAILed a
+    correctly built thousand_odds by construction (11 Dec 2026)."""
+    path = os.path.join(HERE, "slips_config.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, f"slips_config.json unreadable: {e}"
+    cats = {}
+    for cat in cfg.get("categories") or []:
+        if isinstance(cat, dict) and cat.get("name"):
+            cats[cat["name"]] = cat
+    if not cats:
+        return None, "slips_config.json has no categories"
+    return cats, None
+
+
+def effective_rank_key(cat):
+    """The rank key a category builds with under the current flags,
+    mirroring slip_builder._effective_rank_key: Phase 4 flag ON reads
+    rank_key; OFF reads rank_key_legacy (the old combined_score) when
+    the category names one, else rank_key."""
+    if _env_flag("GOAT_PHASE4_PRICE_BLIND_RANKING"):
+        return cat.get("rank_key") or "combined_score"
+    return cat.get("rank_key_legacy") or cat.get("rank_key") or "combined_score"
+
+
+def _rank_num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def leg_rank_key(rank_key, leg, verdict=None):
+    """The ascending sort key slip_builder ranks this leg by, or None
+    when the leg does not carry the fields to verify it (the caller
+    WARNs — unverifiable is never a silent pass, and a non-numeric
+    field must never crash the gate). Leg fields win; the verdict
+    fills gaps the slips projection drops (score_breakdown, value_edge,
+    c_hat). Tie handling mirrors slip_builder's RANKERS exactly,
+    including the Phase 7 tie-break change and the story-conviction
+    fallback for legs without a conviction."""
+    if not isinstance(leg, dict):
+        return None
+    x = dict(verdict) if isinstance(verdict, dict) else {}
+    x.update(leg)
+    kickoff = x.get("kickoff_wat") or ""
+    if not isinstance(kickoff, str):
+        kickoff = str(kickoff)
+    combined = _rank_num(x.get("combined_score"))
+    raw_prob = _rank_num(x.get("raw_prob"))
+    if rank_key == "combined_score":
+        if combined is None:
+            return None
+        return (-combined, -(raw_prob or 0.0), kickoff)
+    if rank_key == "corrected_score":
+        corrected = _rank_num(x.get("corrected_score"))
+        if corrected is None:
+            return None
+        return (-corrected, -(raw_prob or 0.0), kickoff)
+    if rank_key in ("edge", "edge_winsorized"):
+        sb = x.get("score_breakdown") if isinstance(x.get("score_breakdown"), dict) else {}
+        edge = _rank_num(sb.get("edge"))
+        if edge is None:
+            edge = _rank_num(x.get("value_edge"))
+        if edge is None:
+            return None
+        if _env_flag("GOAT_PHASE7_OBJECTIVE"):
+            return (-edge, -(raw_prob or 0.0), kickoff)
+        return (-edge, -(combined or 0.0), kickoff)
+    if rank_key == "calibrated_p":
+        # c_hat; the delivered Tier 1 leg carries c_hat as confidence.
+        c_hat = _rank_num(x.get("c_hat"))
+        if c_hat is None and x.get("sourced_from") == "tier1_calibrated_pool":
+            c_hat = _rank_num(x.get("confidence"))
+        if c_hat is None:
+            return None
+        return (-c_hat, kickoff)
+    if rank_key == "story_conviction":
+        conv = x.get("story_conviction")
+        if (isinstance(conv, (list, tuple)) and len(conv) == 4
+                and all(_rank_num(c) is not None for c in conv)):
+            return (0, -float(conv[0]), -float(conv[1]), -float(conv[2]),
+                    -float(conv[3]), kickoff)
+        if _env_flag("GOAT_PHASE7_OBJECTIVE"):
+            return (1, 0.0, 0.0, 0.0, 0.0, -(raw_prob or 0.0), kickoff)
+        return (1, 0.0, 0.0, 0.0, 0.0, -(combined or 0.0),
+                -(raw_prob or 0.0), kickoff)
+    return None
+
+
 def load(path, default=None):
     """Read a JSON file. Returns the default ONLY when the file is absent;
     a corrupt file raises ValueError (a corrupt file must never be treated
@@ -263,6 +392,16 @@ def market_families(name):
         fams.add("1x2")
     if "GG/NG" in n or "BTTS" in n or "Both Teams Score" in n or "Both Teams To Score" in n:
         fams.add("btts")
+    # Phase 1 families (10 Dec 2026). Draw-or-BTTS is the "Draw Or
+    # GG/NG" market (draw OR both teams score) — it also files under
+    # btts above, which is fine: combos belong to several families.
+    if "draw or gg/ng" in nl or "draw or both teams" in nl or "draw or btts" in nl:
+        fams.add("draw_or_btts")
+    # Team/match Shots on Target (player SoT returned empty above).
+    if "shots on target" in nl:
+        fams.add("shots_on_target")
+    if "anytime goalscorer" in nl or "anytime goal scorer" in nl:
+        fams.add("anytime_goalscorer")
     # D-27: Clean Sheet / Win to Nil shapes file under the new family.
     if "Clean Sheet" in n or "Win to Nil" in n or "Win To Nil" in n:
         fams.add("clean_sheet")
@@ -775,7 +914,7 @@ def main():
                 # item, never crash the gate.
                 bad_shape.append(x.get("eventId"))
             else:
-                extra = set(ef) - CANONICAL
+                extra = set(ef) - CANONICAL if CANONICAL else set()
                 if extra:
                     bad_fam.append((x.get("eventId"), sorted(extra)))
                 e = ev_by_id.get(x.get("eventId")) or {}
@@ -785,7 +924,11 @@ def main():
                 gap = offered - set(ef)
                 if gap:
                     missing_cov.append((x.get("eventId"), sorted(gap)))
-        if bad_shape:
+        if CANONICAL is None:
+            set_("an-checklist", "FAIL",
+                 "family register unreadable (goat_merge.py WHITELIST_FAMILIES/"
+                 "CUT_FAMILIES) — cannot verify evaluated_families keys")
+        elif bad_shape:
             set_("an-checklist", "FAIL",
                  f"evaluated_families is not a dict of canonical keys on {len(bad_shape)} "
                  f"verdict(s): {bad_shape[:3]} (list-form families from the batch must be "
@@ -987,47 +1130,48 @@ def main():
         unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
         if unknown:
             fail_problems.append(f"category names not in the approved 12: {unknown}")
+        # Ranking: each category's effective rank_key from
+        # slips_config.json (source of truth), verified with the exact
+        # tuple/tie handling slip_builder ranks by (leg_rank_key).
+        # Phase 4: edge for top-N, story_conviction for odds-target,
+        # calibrated_p (c_hat) for three_odds — the D-05 exemption is
+        # config-driven now, not a special case. Flag OFF reads
+        # rank_key_legacy. Re-run categories (not in the config) keep
+        # the corrected_score / combined_score check.
+        categories, cfg_err = load_slip_categories()
+        if cfg_err:
+            fail_problems.append(f"cannot verify slip ranking: {cfg_err}")
+            categories = {}
+        verdict_by_id = {x.get("eventId"): x for x in vs if isinstance(x, dict)}
         rank_keys = {}
         for n, legs in slip_legs.items():
-            key = None
-            key_label = None
-            if legs and all(isinstance(x, dict) for x in legs):
-                if (slip_canonical(n) == "three_odds"
-                        and all(x.get("sourced_from") == "tier1_calibrated_pool"
-                                for x in legs)
-                        and all(x.get("confidence") is not None for x in legs)):
-                    # Tier 1 (3 odds) ranks by c_hat, not combined_score
-                    # (slip-ranking ruling, 7 Dec 2026): the builder
-                    # accumulates the calibrated pool in c_hat order, and
-                    # a Tier 1 leg's combined_score is borrowed from the
-                    # verdict's totals family, not the Over 1.5 line —
-                    # ranking the slip by it ranks by another market's
-                    # score. The delivered leg carries c_hat as its
-                    # confidence field (slip_builder._tier1_synthetic_leg
-                    # defines Tier 1 confidence as c_hat; the report
-                    # projection carries confidence, not c_hat), so the
-                    # check reads confidence here and reports it as
-                    # c_hat. Legs that are not Tier 1 synthetic legs
-                    # fall through to the combined-score check below, so
-                    # pre-calibrated re-run boards keep their verdict.
-                    key = "confidence"
-                    key_label = "c_hat (confidence)"
-                elif all(x.get("corrected_score") is not None for x in legs):
-                    key = "corrected_score"
-                elif all(x.get("combined_score") is not None for x in legs):
+            if not legs or not all(isinstance(x, dict) for x in legs):
+                continue
+            cat = categories.get(slip_canonical(n))
+            if cat is not None:
+                key = effective_rank_key(cat)
+                if (key == "calibrated_p"
+                        and not any(x.get("sourced_from") == "tier1_calibrated_pool"
+                                    or x.get("c_hat") is not None for x in legs)):
+                    # Pre-calibrated re-run board: no Tier 1 synthetic
+                    # legs, so the combined-score check is the verdict
+                    # those boards were built under.
                     key = "combined_score"
-            rank_keys[n] = key_label or key
-            if key:
-                scores = [x[key] for x in legs]
-                if all(isinstance(s, (int, float)) and not isinstance(s, bool) for s in scores):
-                    if scores != sorted(scores, reverse=True):
-                        fail_problems.append(f"slip {n} is not ranked by {key_label or key} descending")
-                else:
-                    # Finding 2, same class as the an-previews sort: a
-                    # non-numeric score must not crash the ranking check.
-                    warn_problems.append(f"slip {n}: non-numeric {key_label or key} values, ranking cannot be verified")
-            elif legs and all(isinstance(x, dict) for x in legs):
-                warn_problems.append(f"slip {n}: cannot verify ranking (legs lack {key or 'combined_score'})")
+            elif all(x.get("corrected_score") is not None for x in legs):
+                key = "corrected_score"
+            else:
+                key = "combined_score"
+            label = "calibrated_p (c_hat)" if key == "calibrated_p" else key
+            rank_keys[n] = label
+            keys = [leg_rank_key(key, x, verdict_by_id.get(x.get("eventId")))
+                    for x in legs]
+            if any(k is None for k in keys):
+                warn_problems.append(
+                    f"slip {n}: cannot verify ranking by {label} "
+                    f"(legs have missing or non-numeric {key} fields)")
+            elif keys != sorted(keys):
+                fail_problems.append(
+                    f"slip {n} is not ranked by {label} descending")
         st19, ev19 = val_status("R19")
         if fail_problems:
             ev = "; ".join(fail_problems)
@@ -1039,9 +1183,8 @@ def main():
         elif warn_problems:
             set_("slip-build", "WARN", "; ".join(warn_problems))
         else:
-            rank_note = "ranked by combined score"
-            if "c_hat (confidence)" in rank_keys.values():
-                rank_note = "ranked by combined score (3 odds by c_hat)"
+            rank_note = "ranked by " + ", ".join(
+                f"{n}={k}" for n, k in rank_keys.items())
             set_("slip-build", "PASS",
                  f"{len(slip_legs)} slip(s), max {max(len(l) for l in slip_legs.values())} legs, "
                  f"one leg per match, {rank_note}; categories match the approved list")
@@ -1446,28 +1589,83 @@ def main():
                [os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "..", "crons", "runonce"),
                 os.path.expanduser("~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")])
-    wa_names = []
-    for _d in wa_dirs:
-        try:
-            wa_names.extend(os.listdir(_d))
-        except OSError:
-            pass
-    wa_board = [n for n in wa_names
-                if n.startswith(f"goat-board-whatsapp-{run_date}__runonce@")]
-    wa_fx = [n for n in wa_names
-             if n.startswith(f"goat-all-fixtures-whatsapp-{run_date}__runonce@")]
+    # Bind PASS to jobs created for THIS board (11 Dec 2026): on a
+    # replacement-board day the morning jobs exist already, so mere
+    # existence PASSed a replacement that forgot WhatsApp. A job
+    # counts only when it was created at/after this board was booked
+    # (codes file mtime, else slips mtime; 120s tolerance), or — board
+    # job only — its content carries one of this board's codes.
+    # Supersession-named jobs (goat-replacement-*-whatsapp-<date>)
+    # count too. With no codes/slips anchor on disk, existence is the
+    # only evidence available and the old behaviour stands.
+    wa_anchor = None
+    for _anchor_name in (opt["codes"], opt["slips"]):
+        _anchor_path = p(_anchor_name)
+        if _anchor_path and os.path.exists(_anchor_path):
+            wa_anchor = os.path.getmtime(_anchor_path)
+            break
+    wa_codes = set()
+    if isinstance(codes, dict):
+        for _entry in codes.get("slips") or []:
+            if isinstance(_entry, dict) and _entry.get("code"):
+                wa_codes.add(str(_entry["code"]))
+        for _code in (codes.get("codes") or {}).values():
+            if isinstance(_code, str) and _code:
+                wa_codes.add(_code)
+
+    def wa_jobs_for(prefixes, check_codes=False):
+        found, stale = [], []
+        for _d in wa_dirs:
+            try:
+                names = os.listdir(_d)
+            except OSError:
+                continue
+            for n in names:
+                if not any(n.startswith(f"{pre}-{run_date}__runonce@")
+                           for pre in prefixes):
+                    continue
+                path = os.path.join(_d, n)
+                if wa_anchor is None:
+                    found.append(n)
+                    continue
+                try:
+                    fresh = os.path.getmtime(path) >= wa_anchor - 120
+                except OSError:
+                    fresh = False
+                if not fresh and check_codes and wa_codes:
+                    try:
+                        with open(path, encoding="utf-8", errors="replace") as f:
+                            body = f.read()
+                        fresh = any(code in body for code in wa_codes)
+                    except OSError:
+                        fresh = False
+                (found if fresh else stale).append(n)
+        return found, stale
+
+    wa_board, wa_board_stale = wa_jobs_for(
+        ("goat-board-whatsapp", "goat-replacement-board-whatsapp"),
+        check_codes=True)
+    wa_fx, wa_fx_stale = wa_jobs_for(
+        ("goat-all-fixtures-whatsapp",
+         "goat-replacement-all-fixtures-whatsapp"))
     if wa_board and wa_fx:
         set_("wa-deliver", "PASS",
-             f"WhatsApp runonce jobs exist for {run_date}: {wa_board[0]}, {wa_fx[0]}")
+             f"WhatsApp runonce jobs for this board ({run_date}): "
+             f"{wa_board[0]}, {wa_fx[0]}")
     elif opt["delivered"]:
         missing = [n for n, g in (("board", wa_board), ("all-fixtures", wa_fx)) if not g]
+        stale = wa_board_stale + wa_fx_stale
         set_("wa-deliver", "FAIL",
-             f"delivery close re-run but WhatsApp job(s) missing for {run_date}: "
-             f"{', '.join(missing)} — create goat-board-whatsapp-<date> and "
+             f"delivery close re-run but WhatsApp job(s) for THIS board "
+             f"missing for {run_date}: {', '.join(missing)}"
+             + (f" (only stale job(s) from an earlier board exist: "
+                f"{', '.join(stale)})" if stale else "")
+             + " — create goat-board-whatsapp-<date> and "
              "goat-all-fixtures-whatsapp-<date> runonce jobs before closing")
     else:
         set_("wa-deliver", "PENDING",
-             "WhatsApp runonce jobs not yet created (created immediately after Telegram delivery)")
+             "WhatsApp runonce jobs for this board not yet created "
+             "(created immediately after Telegram delivery)")
 
     # --- B1 story items (st-story-rules / st-shadow / st-promotion /
     # st-story-line) — rebased at landing: the staged diff did not match
@@ -1557,11 +1755,13 @@ def main():
     # Manifest (ORACLE import item 2): the machine-readable contract of
     # this run, written beside checklist.json, never instead of it.
     # Placed BEFORE out_items is built (not after the atomic writes, as
-    # first drafted) so a cap-breach FAIL on rep-calib is counted in the
-    # summary and lands in checklist.json. A manifest failure must never
-    # break the checklist itself: only a cap breach FAILs, anything else
-    # WARNs. (rep-calib is blocking from the 2 Dec run, so a cap FAIL
-    # stops a --final run.)
+    # first drafted) so the cap state is counted in the summary and
+    # lands in checklist.json. A manifest failure must never break the
+    # checklist itself. OddsPapi spend is NOT board correctness
+    # (11 Dec 2026, Peter: nothing blocking the daily board): a cap
+    # breach WARNs, never FAILs — December quota is exhausted and a
+    # projected-spend cap must not withhold a correct board. The
+    # results.json PASS/N/A above stands; the cap note is appended.
     # The cost feed is the per-run cost.json the OddsPapi counting feed
     # maintains (contract: builds/holistic/A2/
     # oddspapi_counting_feed_contract.md — E2's job to write, A2's job
@@ -1575,8 +1775,10 @@ def main():
             with open(cost_path, encoding="utf-8") as f:
                 cost = json.load(f)
         except Exception as e:
+            _prev = items.get("rep-calib", {}).get("evidence", "")
             set_("rep-calib", "WARN",
-                 f"cost.json unreadable ({e}); cost block not_available")
+                 (_prev + "; " if _prev else "")
+                 + f"cost.json unreadable ({e}); cost block not_available")
     try:
         manifest = build_manifest(
             run, vdata, sdata, booking,
@@ -1585,18 +1787,26 @@ def main():
             on_cap_breach="record")
         write_manifest_atomic(os.path.join(run, "manifest.json"), manifest)
         if manifest["cost"]["oddspapi"]["status"] == "over_cap":
-            set_("rep-calib", "FAIL",
-                 "OddsPapi cap: "
+            _prev = items.get("rep-calib", {}).get("evidence", "")
+            set_("rep-calib", "WARN",
+                 (_prev + "; " if _prev else "")
+                 + "OddsPapi cap breach (non-blocking spend control, "
+                 "not board correctness): "
                  f"{manifest['cost']['oddspapi']['projected_month_total']} "
                  f"projected > {manifest['cost']['oddspapi']['monthly_cap']} "
                  "cap; manifest.json records the breach")
     except CostCapExceededError as e:
         # Unreachable with on_cap_breach="record"; kept as a belt under
-        # the braces so a future caller change cannot silently pass a
-        # breach.
-        set_("rep-calib", "FAIL", f"OddsPapi cap: {e}")
+        # the braces so a breach is always recorded — as a WARN: spend
+        # control never withholds the board.
+        _prev = items.get("rep-calib", {}).get("evidence", "")
+        set_("rep-calib", "WARN",
+             (_prev + "; " if _prev else "")
+             + f"OddsPapi cap breach (non-blocking): {e}")
     except Exception as e:
-        set_("rep-calib", "WARN", f"manifest not written: {e}")
+        _prev = items.get("rep-calib", {}).get("evidence", "")
+        set_("rep-calib", "WARN",
+             (_prev + "; " if _prev else "") + f"manifest not written: {e}")
 
     # OD9/OD10: report-only by default. The template marks an-verifier
     # blocking, but until --verifier-blocking is passed it must not stop
