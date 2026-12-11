@@ -287,14 +287,14 @@ class DecidePickGatedTests(unittest.TestCase):
                "outcome": "Over 2.5"}]
         d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5",
                                            story_markets=sm))
-        # F-327 story gate: non-story max-EDGE pick does not ship.
+        # F-328 story gate: non-story max-EDGE pick does not ship.
         self.assertIsNone(d["pick"])
         self.assertEqual(d["no_bet_reason_code"], "story_value_conflict")
         self.assertFalse(d["story_candidate_found"])
         self.assertEqual(d["story_fallthrough"][0]["reason"],
                          "no eligible candidate for this market")
         # Genuine disagreement, truthful: story market had no value
-        # and no non-story pick may stand in its place (F-327).
+        # and no non-story pick may stand in its place (F-328).
         self.assertTrue(d["story_disagrees"])
 
     def test_no_bet_when_nothing_passes(self):
@@ -332,7 +332,7 @@ class DecidePickGatedTests(unittest.TestCase):
         # never wins over it.
         cands.append(_cand("Double Chance", "Home or Draw", 2.0))
         d = gs.decide_pick(cands, _verdict("1X2", "Home"))
-        # F-327: story market 1X2 Home is ineligible; the gated
+        # F-328: story market 1X2 Home is ineligible; the gated
         # non-story DC pick must not ship in its place.
         self.assertIsNone(d["pick"])
         self.assertEqual(d["no_bet_reason_code"], "story_value_conflict")
