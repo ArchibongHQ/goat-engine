@@ -19,7 +19,7 @@ No entry may omit `combined_score`, and it must be a number, never null.
 
 Use the rule-22 combined score you already compute for the pick (v4):
 
-- `combined = 0.30 × Edge + 0.30 × Confidence + 0.15 × Data + 0.15 × LowVar + 0.10 × News`
+- `combined = 0.40 × Edge + 0.20 × Confidence + 0.15 × Data + 0.00 × LowVar + 0.10 × News` (Phase 7, 10 Dec 2026 — the 0.30/0.30 weights in the original draft were superseded by F-212 on 5 Dec 2026, and LowVar went to 0.00 on 10 Dec 2026). The LowVar number is still recorded in the breakdown (useful information) but weighs 0.00 and no longer moves the score. The combined score is reporting-only: it stays on the verdict and the board as a number and decides nothing — not the pick, not the slip order, not eligibility (plan §6 rule 22).
 - Edge uses the **calibrated** edge: band-discounted confidence minus the
   margin-removed implied probability, clipped to [0, 20] and scaled ×5.
   For refund markets (DNB, DC, AH push lines, whole-number totals) the

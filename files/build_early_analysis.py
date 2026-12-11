@@ -769,9 +769,11 @@ def pick_meta_from_label(eid, label):
 
 
 # FIX (F8, 5 Dec 2026): the pick is gs.decide_pick — max CALIBRATED
-# value edge among raw_prob >= 50% — not max combined score. The
-# combined score plays no part here (kept for reporting / slip
-# ranking only), matching batches 4/5/6.
+# value edge among the eligible pool (raw_prob >= 50% with the Phase 7
+# flag OFF; floor-free with it ON) — not max combined score. The
+# combined score plays no part here (kept for reporting only under
+# Phase 7; with the flag OFF it keeps its old role in the slip order),
+# matching batches 4/5/6.
 #
 # Eligibility, VERIFIED by reading every candidate this driver builds:
 # NO Under-direction candidate exists in this driver — Under lines are
@@ -964,14 +966,17 @@ for eid, cands in ALL.items():
         raw_for_conf = c.get("not_lose") if c["ev"] else None
         s = score_cand(eid, c, raw_for_conf=raw_for_conf)
         c["score"] = s
-        # F8: decide_pick eligibility (raw_prob >= 50%; see the
-        # decide_pick call below for why the Under/OR parts are
-        # vacuous in this driver). raw_prob is not_lose*100 for EV
+        # F8: decide_pick eligibility (raw_prob >= 50% with the Phase 7
+        # flag OFF; see the decide_pick call below for why the
+        # Under/OR parts are vacuous in this driver). Phase 7 (10 Dec
+        # 2026, GOAT_PHASE7_OBJECTIVE=ON): the 50% floor is gone, so
+        # every candidate is eligible here (the Phase 3 edge gate
+        # replaces the floor). raw_prob is not_lose*100 for EV
         # candidates, raw*100 otherwise — the same probability
         # score_cand used for the LowVar band and confidence.
         raw_prob = (c.get("not_lose") if c["ev"] else c["raw"]) * 100
         c["raw_prob"] = raw_prob
-        elig = raw_prob >= 50.0
+        elig = gs.phase7_objective() or raw_prob >= 50.0
         c["eligible"] = elig
         scored.append(c)
         print(f"  {'ELIG' if elig else '    '} {c['label']:42s} raw={c['raw']*100:5.1f}% odds={c['odds']:<5} "
@@ -1789,12 +1794,16 @@ for v in verdicts:
     if v["market"] in ("Draw No Bet", "Double Chance") and ("p_win" not in v or "p_draw" not in v):
         errs.append(f"{eid}: DNB/DC verdict missing p_win/p_draw")
     # F8: the selection rule is decide_pick's — raw_prob >= 50%
-    # (the eligible pool). The old 65% bar and 1.55 odds ceiling are
-    # gone: no odds ceiling under decide_pick, matching batches 4/5/6.
+    # (the eligible pool) with the Phase 7 flag OFF; floor-free with
+    # it ON (a sub-50% pick is legal then — the Phase 3 edge gate,
+    # not the floor, is the bar). The old 65% bar and 1.55 odds
+    # ceiling are gone: no odds ceiling under decide_pick, matching
+    # batches 4/5/6.
     # A rule-21 fallback pick may sit below 50% by construction.
     b = PICKS[eid]
     raw = b.get("not_lose", b["raw"]) * 100 if b["ev"] else b["raw"] * 100
-    if not DECISIONS[eid].get("fallback_used") and raw < 50:
+    if (not gs.phase7_objective()
+            and not DECISIONS[eid].get("fallback_used") and raw < 50):
         errs.append(f"{eid}: selection raw {raw:.1f}% < 50% (decide_pick floor)")
     # R19: raw_prob must be recorded on the verdict and match the computed raw
     if v.get("raw_prob") is None:

@@ -288,10 +288,29 @@ def main():
             try:
                 # F-212 (5 Dec 2026): C1 weights — 0.40 Edge / 0.20
                 # Confidence (Peter-approved); the old 0.30/0.30 Rule 22
-                # weights are superseded (cf. validate_board.py:490-494).
-                recomputed = (0.40 * float(bd.get('edge', 0)) + 0.20 * float(bd.get('confidence', 0))
-                              + 0.15 * float(bd.get('data', 0)) + 0.15 * float(bd.get('lowvar', 0))
-                              + 0.10 * float(bd.get('news', 0)))
+                # weights are superseded (cf. validate_board.py R22).
+                # Phase 7 (10 Dec 2026): the weights come from the
+                # single home (goat_scoring.combined_weights) —
+                # LowVar 0.15 with the flag OFF, 0.00 with it ON.
+                # Never a local copy: a hardcoded copy here would
+                # "correct" a flag-ON board back to flag-OFF weights.
+                # Defensive getattr: in the staged worktree layout
+                # this module resolves goat_merge/goat_scoring from
+                # the LIVE dir (see the path loop above), whose
+                # pre-Phase-7 goat_scoring has no combined_weights —
+                # fall back to the pre-Phase-7 weights there (the
+                # live module's own truth). In the live layout
+                # post-sync both resolve to the new files.
+                _gs = globals().get("gs")
+                _w = getattr(_gs, "combined_weights", None) \
+                    if _gs is not None else None
+                if _w is not None:
+                    w_e, w_c, w_d, w_l, w_n = _w()
+                else:  # goat_scoring unavailable or pre-Phase-7.
+                    w_e, w_c, w_d, w_l, w_n = 0.40, 0.20, 0.15, 0.15, 0.10
+                recomputed = (w_e * float(bd.get('edge', 0)) + w_c * float(bd.get('confidence', 0))
+                              + w_d * float(bd.get('data', 0)) + w_l * float(bd.get('lowvar', 0))
+                              + w_n * float(bd.get('news', 0)))
             except Exception:
                 problems.append(f'{eid}: score_breakdown not numeric: {bd}')
                 continue

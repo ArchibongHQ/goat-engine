@@ -12,7 +12,7 @@ Maintained by Peter Archibong (ArchibongHQ).
 
 ## The Short Version
 
-Every morning at 06:00 WAT, G.O.A.T. delivers a standalone HTML board of football selections: it takes every fixture a bookmaker in Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates every market family on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more. Its governing objective is accuracy first: for each fixture, select the market most likely to win at honest odds, and be measured on it honestly — hit rate against claimed confidence first, closing-line value second.
+Every morning at 06:00 WAT, G.O.A.T. delivers a standalone HTML board of football selections: it takes every fixture a bookmaker in Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates every market family on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more. Its governing objective is story-first: for each fixture, the story is the pick — the market whose line best matches the story's central estimate, among allowed markets with positive calibrated edge — and it is measured on it honestly — hit rate against claimed confidence first, closing-line value second, return third.
 
 ## Current Status
 
@@ -47,7 +47,7 @@ Open item (8 Dec): the corrected 8 Dec board's Telegram re-delivery.
 
 A daily agentic workflow that acquires every daily fixture, enriches it with cross-verified data, evaluates every market family, books slip codes, and delivers a standalone HTML board at 06:00 WAT (Africa/Lagos).
 
-Governing objective — **accuracy first**: produce the most accurate possible assessment of every fixture and select, for each fixture, the market most likely to win at honest odds. Success is measured first by hit rate against claimed confidence (calibration), second by closing-line value; expected value is a ranking input, never a filter.
+Governing objective — **story-first**: for each fixture, the story is the pick — the market whose line best matches the story's central estimate, among allowed markets with positive calibrated edge. Success is measured first by hit rate against claimed confidence (calibration), second by closing-line value, third by return; the combined score is reporting-only (LowVar weighs 0.00) and decides nothing.
 
 ## What This Is Not
 

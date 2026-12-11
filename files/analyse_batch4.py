@@ -1508,9 +1508,13 @@ def build_families(eid, md, cands, pick):
     # records 0.0 (numeric, never top). No score is recomputed here —
     # values are copied from c["score"]["total"], which score_cand()
     # set via score().
+    # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the 50%
+    # raw-probability floor is gone — the pool is the floor-free
+    # eligible set (non-OR-"No", non-"Or Under" only). Flag OFF:
+    # the 0.50 term applies exactly as before.
     def _pick_pool(fam):
         return [c for c in by_fam.get(fam, [])
-                if c["not_lose"] >= 0.50
+                if (gs.phase7_objective() or c["not_lose"] >= 0.50)
                 and not (" Or " in (c.get("market_name") or "")
                          and c.get("outcome") == "No")
                 and " Or Under " not in (c.get("market_name") or "")]
@@ -1524,9 +1528,14 @@ def build_families(eid, md, cands, pick):
             # and max() alone would pick whichever came first in
             # pricing order, which the candidate dump (sorted by
             # combined) cannot reproduce. (edge, combined) is
-            # order-independent.
+            # order-independent. Phase 7 (10 Dec 2026): the combined
+            # score is reporting-only, so with GOAT_PHASE7_OBJECTIVE=ON
+            # the tie-break is raw probability (not_lose) instead —
+            # still order-independent, never the combined score.
             d["combined_score"] = (round(max(cs, key=lambda c: (c["score"]["value_edge"],
-                                                              c["score"]["total"]))["score"]["total"], 2)
+                                                              (c["not_lose"]
+                                                               if gs.phase7_objective() else
+                                                               c["score"]["total"])))["score"]["total"], 2)
                                    if cs else 0.0)
         # NE25: the family's best line — the max-EDGE eligible line
         # (the line whose score the family records; for the pick's
@@ -1536,7 +1545,9 @@ def build_families(eid, md, cands, pick):
         elig = _pick_pool(fam)
         d["best_line"] = (best_line_dict(
             eid, max(elig, key=lambda c: (c["score"]["value_edge"],
-                                          c["score"]["total"])))
+                                          (c["not_lose"]
+                                           if gs.phase7_objective() else
+                                           c["score"]["total"]))))
             if elig else None)
     return fams
 
@@ -1612,7 +1623,12 @@ for eid in IDS:
         # candidates; true for pure Under lines, false for "Home/Away
         # Team Or Under X.5" / Yes, which the 9 Dec board picked five
         # times.) NE31's 65% bar stays removed.
-        elig = (c["not_lose"] >= 0.50
+        # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the 50%
+        # raw-probability floor is gone — eligible is non-OR-"No"
+        # and non-"Or Under" only (the Phase 3 edge gate replaces
+        # the floor). Flag OFF: the 0.50 term applies exactly as
+        # before.
+        elig = ((gs.phase7_objective() or c["not_lose"] >= 0.50)
                 and not (" Or " in (c.get("market_name") or "")
                          and c.get("outcome") == "No")
                 and " Or Under " not in (c.get("market_name") or ""))
@@ -1681,7 +1697,14 @@ for eid in IDS:
                 for c in scored
                 if c["family"] == "asian_handicap" and c["outcome"] == dom]
             if ah:
-                ah.sort(key=lambda c: c["score"]["total"], reverse=True)
+                # Phase 7 (10 Dec 2026): the combined score is
+                # reporting-only — the pivot target is the
+                # max-calibrated-edge AH line. Flag OFF: as before.
+                ah.sort(key=lambda c: ((c["score"]["value_edge"],
+                                        c["not_lose"])
+                                       if gs.phase7_objective() else
+                                       c["score"]["total"]),
+                        reverse=True)
                 pick = ah[0]
                 pivoted = True
             else:
@@ -1698,10 +1721,11 @@ for eid in IDS:
                 # another market outscored it.
                 # FIX (review F2, 5 Dec 2026): in_set is a label now,
                 # not eligibility (§2(e)) — the fallback pool is the
-                # pick-eligible pool (raw_prob >= 50%, the same floor
+                # pick-eligible pool (raw_prob >= 50% with the Phase 7
+                # flag OFF; floor-free with it ON — the same floor
                 # decide_pick uses), not the low-variance set.
                 alt = [c for c in scored
-                       if c["not_lose"] >= 0.50
+                       if (gs.phase7_objective() or c["not_lose"] >= 0.50)
                        and c["family"] != "asian_handicap"
                        and " Or Under " not in (c.get("market_name") or "")]
                 # FIX (review G1a, 5 Dec 2026): the fallback landing
@@ -1719,7 +1743,14 @@ for eid in IDS:
                           if c["score"]["value_edge"]
                           >= gs.PIVOT_FALLBACK_VALUE_FLOOR]
                 if alt_ok:
-                    alt_ok.sort(key=lambda c: c["score"]["total"], reverse=True)
+                    # Phase 7 (10 Dec 2026): reporting-only —
+                    # the fallback landing is the max-calibrated-edge
+                    # line. Flag OFF: as before.
+                    alt_ok.sort(key=lambda c: ((c["score"]["value_edge"],
+                                                c["not_lose"])
+                                               if gs.phase7_objective() else
+                                               c["score"]["total"]),
+                                reverse=True)
                     pick = alt_ok[0]
                     pivoted = True
                 elif alt:
@@ -1727,7 +1758,10 @@ for eid in IDS:
                     # the blocked attempt (best blocked candidate by
                     # combined score) on the verdict via pivot_record;
                     # pivoted stays False.
-                    _blocked = max(alt, key=lambda c: c["score"]["total"])
+                    _blocked = max(alt, key=lambda c: ((c["score"]["value_edge"],
+                                                         c["not_lose"])
+                                                        if gs.phase7_objective() else
+                                                        c["score"]["total"]))
                     pivot_record = {
                         "original_under_market": orig_under,
                         "dominant_team": dom,

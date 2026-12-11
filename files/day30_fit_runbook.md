@@ -4,14 +4,14 @@
 writing this runbook. The fit runs only when every prerequisite in §1 is
 met, and only by the steps below, in order.
 
-**Governing objective (approved by Peter 1 Dec 2026 ~19:39 WAT, Option 1,
-accuracy first):** G.O.A.T. exists to produce, every morning, the most
-accurate possible assessment of every Bookie Nigeria fixture — and to
-select, for each fixture, the market most likely to win at honest odds.
+**Governing objective (Phase 7, 10 Dec 2026 — the story-first objective,
+replacing the 1 Dec 2026 accuracy-first objective):** for each fixture,
+the story is the pick — the market whose line best matches the story's
+central estimate, among allowed markets with positive calibrated edge.
 Success is measured first by hit rate against claimed confidence
-(calibration), second by closing-line value, with expected value as a
-ranking input, never a filter. The fitted model exists to serve
-calibration. NO-FLIP is a legitimate outcome, not a failure.
+(calibration), second by closing-line value, third by return. The fitted
+model exists to serve calibration. NO-FLIP is a legitimate outcome, not
+a failure.
 
 **Time gate (absolute):** the fit runs **only after 30 scored days** of
 G.O.A.T.'s own picks exist. It is never run on the 1-day archive, never

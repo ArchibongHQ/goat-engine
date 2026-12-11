@@ -1390,7 +1390,12 @@ for eid in ORDER:
     # is deleted — in_set is a label now, not eligibility (§2(e)); the
     # fallback pool is built inline at the pivot from the pick-eligible
     # pool, raw >= 50%, non-Under.)
-    best_overall = max(cands, key=lambda x: x['combined']) if cands else None
+    # Phase 7 (10 Dec 2026): the combined score is reporting-only —
+    # the strongest market overall is the max-calibrated-edge one, not
+    # the max-combined-score one. Flag OFF: as before.
+    best_overall = max(cands, key=lambda x: ((x['value_edge'], x['raw'])
+                                             if gs.phase7_objective() else
+                                             x['combined'])) if cands else None
     pivoted = False; orig_under = None; pivot_record = None
     # FIX 5 Dec 2026 (§2(b)+(e), D-c/C1 + A1): the final decision —
     # max calibrated Edge among raw_prob >= 50% and non-Under, with
@@ -1400,7 +1405,13 @@ for eid in ORDER:
     # decision["pick"] is the driver's own candidate dict (via ref).
     decision = gs.decide_pick(
         [dict(key=i, edge=c['value_edge'], raw_prob=c['raw'],
-              eligible=(c['raw'] >= 50.0 and not c['under']
+              # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the
+              # 50% raw-probability floor is gone — eligible is
+              # non-Under and not-OR-"No" only (the Phase 3 edge gate
+              # replaces the floor). Flag OFF: the 50.0 term applies
+              # exactly as before.
+              eligible=((gs.phase7_objective() or c['raw'] >= 50.0)
+                        and not c['under']
                         and not (' Or ' in (c.get('market') or '')
                                  and c.get('outcome') == 'No')),
               market=c.get('market'), outcome=c.get('outcome'),
@@ -1423,16 +1434,23 @@ for eid in ORDER:
         if ah:
             # D4 fix (3 Dec 2026): the AH pivot target is chosen by
             # COMBINED SCORE, not raw probability (the old max-raw
-            # picked the shortest AH line).
-            pick = max(ah, key=lambda x: x['combined'])
+            # picked the shortest AH line). Phase 7 (10 Dec 2026):
+            # the combined score is reporting-only — with
+            # GOAT_PHASE7_OBJECTIVE=ON the target is the
+            # max-calibrated-edge AH line. Flag OFF: as before.
+            pick = max(ah, key=lambda x: ((x['value_edge'], x['raw'])
+                                          if gs.phase7_objective() else
+                                          x['combined']))
             pivoted = True; orig_under = f"{best_overall['market']} {best_overall['outcome']}"
         else:
             # FIX (review F2, 5 Dec 2026): in_set is a label now, not
             # eligibility (§2(e)) — the fallback pool is the
-            # pick-eligible pool (raw_prob >= 50%, non-Under, not an
-            # OR-market "No"), the same eligibility decide_pick uses.
+            # pick-eligible pool (raw_prob >= 50% with the Phase 7
+            # flag OFF; floor-free with it ON — the same floor
+            # decide_pick uses), non-Under, not an OR-market "No".
             _fb = [c for c in cands
-                   if not c['under'] and c['raw'] >= 50.0
+                   if not c['under']
+                   and (gs.phase7_objective() or c['raw'] >= 50.0)
                    and not (' Or ' in (c.get('market') or '')
                             and c.get('outcome') == 'No')]
             # FIX (review G1a, 5 Dec 2026): the fallback landing must
@@ -1448,14 +1466,21 @@ for eid in ORDER:
             _fb_ok = [c for c in _fb
                       if c['value_edge'] >= gs.PIVOT_FALLBACK_VALUE_FLOOR]
             if _fb_ok:
-                pick = max(_fb_ok, key=lambda x: x['combined'])
+                # Phase 7 (10 Dec 2026): reporting-only — the
+                # fallback landing is the max-calibrated-edge line.
+                # Flag OFF: as before.
+                pick = max(_fb_ok, key=lambda x: ((x['value_edge'], x['raw'])
+                                                  if gs.phase7_objective() else
+                                                  x['combined']))
                 pivoted = True; orig_under = f"{best_overall['market']} {best_overall['outcome']}"
             elif _fb:
                 # Nothing clears the floor: do NOT pivot. Record the
                 # blocked attempt (best blocked candidate by combined
                 # score) on the verdict via pivot_record; pivoted
                 # stays False.
-                _blocked = max(_fb, key=lambda x: x['combined'])
+                _blocked = max(_fb, key=lambda x: ((x['value_edge'], x['raw'])
+                                                        if gs.phase7_objective() else
+                                                        x['combined']))
                 pivot_record = {
                     "original_under_market":
                         f"{best_overall['market']} {best_overall['outcome']}",
@@ -1547,16 +1572,28 @@ for eid in ORDER:
             # "Win Either Half Yes"); Under lines are still priced and
             # recorded, never selected.
             sel = pick is not None and pick['family'] == f
-            elig = [c for c in fc if c['raw'] >= 50.0 and not c['under']
+            # Phase 7 (10 Dec 2026): the 50% floor is gone with
+            # GOAT_PHASE7_OBJECTIVE=ON — the rep pool is the
+            # floor-free eligible set. Flag OFF: as before.
+            elig = [c for c in fc
+                    if (gs.phase7_objective() or c['raw'] >= 50.0)
+                    and not c['under']
                     and not (' Or ' in (c.get('market') or '')
                              and c.get('outcome') == 'No')]
-            rep = max(elig, key=lambda x: (x['value_edge'], x['combined'])) if elig else None
+            # Phase 7 (10 Dec 2026): the combined-score tie-break
+            # is raw probability under the flag — still
+            # order-independent, never the combined score.
+            rep = max(elig, key=lambda x: (x['value_edge'],
+                                           (x['raw'] if gs.phase7_objective() else
+                                            x['combined']))) if elig else None
             fam_score = round(rep['combined'], 2) if rep else 0.0
             # NE25: the family's best line is the max-EDGE eligible
             # line (the line whose combined score the family records).
             bl = best_line_dict(rep)
             bc = max([c for c in fc if not c['under']],
-                     key=lambda x: x['combined'], default=None)
+                     key=lambda x: ((x['value_edge'], x['raw'])
+                                    if gs.phase7_objective() else
+                                    x['combined']), default=None)
             if sel:
                 fams[f] = {'selected': True, 'combined_score': round(pick['combined'], 2),
                            'reason': f"Selected: {pick['market']} {pick['outcome']} @ {pick['odds']} (raw {pick['raw']:.1f}%, edge {pick['edge']:+.1f}pp, score {pick['combined']:.1f})",

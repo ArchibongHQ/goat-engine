@@ -223,8 +223,13 @@ def load_verdicts(path):
 def rebaseline_c1_weights(path):
     """Recompute every SELECTION verdict's combined_score in a verdicts
     file from its own score_breakdown using the D-c/C1 weights
-    (0.40 Edge / 0.20 Confidence / 0.15 Data / 0.15 LowVar / 0.10 News),
-    exactly the formula validate_board.py R22 uses (F-212, 5 Dec 2026).
+    (0.40 Edge / 0.20 Confidence / 0.15 Data / LowVar / 0.10 News —
+    LowVar 0.15 with the Phase 7 flag OFF, 0.00 with it ON),
+    exactly the formula validate_board.py R22 uses (F-212, 5 Dec 2026;
+    Phase 7, 10 Dec 2026). The weights come from the single home
+    (goat_scoring.combined_weights) when it imports; without it the
+    pre-Phase-7 weights apply, so a stale layout still re-baselines
+    to the flag-OFF formula.
 
     The frozen 1 Dec corrected board was built with the old Rule 22
     weights (0.30/0.30), so under the C1 validator it fails R22 on
@@ -233,6 +238,15 @@ def rebaseline_c1_weights(path):
     the frozen file itself) restores a clean C1 board so those rules
     are tested in isolation. Returns the number of verdicts updated.
     """
+    try:
+        import goat_scoring as _gs
+        _w = getattr(_gs, "combined_weights", None)
+        if _w is not None:
+            w_e, w_c, w_d, w_l, w_n = _w()
+        else:  # pre-Phase-7 goat_scoring: pre-Phase-7 weights.
+            w_e, w_c, w_d, w_l, w_n = 0.40, 0.20, 0.15, 0.15, 0.10
+    except ImportError:
+        w_e, w_c, w_d, w_l, w_n = 0.40, 0.20, 0.15, 0.15, 0.10
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     if isinstance(data, dict) and isinstance(data.get("verdicts"), list):
@@ -249,9 +263,9 @@ def rebaseline_c1_weights(path):
         if not isinstance(bd, dict):
             continue
         x["combined_score"] = round(
-            0.40 * bd.get("edge", 0) + 0.20 * bd.get("confidence", 0)
-            + 0.15 * bd.get("data", 0) + 0.15 * bd.get("lowvar", 0)
-            + 0.10 * bd.get("news", 0), 2)
+            w_e * bd.get("edge", 0) + w_c * bd.get("confidence", 0)
+            + w_d * bd.get("data", 0) + w_l * bd.get("lowvar", 0)
+            + w_n * bd.get("news", 0), 2)
         n += 1
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)

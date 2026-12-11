@@ -210,6 +210,16 @@ SCORE_WEIGHTS = (0.30, 0.30, 0.15, 0.15, 0.10)
 # before the fix and boards built after it both audit clean.
 SCORE_WEIGHTS_NEW = (0.40, 0.20, 0.15, 0.15, 0.10)
 
+# Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE): LowVar weighs 0.00 —
+# the LowVar number is still recorded but no longer moves the score.
+# The total check below accepts a total matching ANY of the three
+# weight sets, so boards from every era audit clean: pre-5-Dec
+# (0.30/0.30), 5–10 Dec (0.40/0.20/0.15 LowVar), post-flip
+# (0.40/0.20/0.00 LowVar). SCORE_WEIGHTS stays ONLY as that
+# historical tolerance for pre-5-Dec boards — it is not the current
+# weight, and no new code may treat it as one.
+SCORE_WEIGHTS_PHASE7 = (0.40, 0.20, 0.15, 0.00, 0.10)
+
 # NE31 (2 Dec 2026): the rule-19 low-variance floor for 1X2 picks
 # (RULE19_FLOOR = 65.0) is REMOVED ENTIRELY with the 65% bar — a
 # sub-65% 1X2 pick is no longer flagged or downgraded on that basis.
@@ -2768,19 +2778,23 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
         if all(k in sb for k in ("edge", "confidence", "data", "lowvar", "news", "total")):
             # FIX 5 Dec 2026 (D-c/C1): the rule-22 weights changed.
             # Definition-tolerant, like the Edge check above: a total
-            # matches if it equals the weighted sum under EITHER the
-            # old weights (0.30/0.30) or the new ones (0.40/0.20).
+            # matches if it equals the weighted sum under ANY of the
+            # three weight eras — old (0.30/0.30, pre-5-Dec), C1
+            # (0.40/0.20, LowVar 0.15), or Phase 7 (0.40/0.20, LowVar
+            # 0.00). Phase 7 (10 Dec 2026).
             def _weighted(w):
                 return (w[0] * float(sb["edge"]) + w[1] * float(sb["confidence"])
                         + w[2] * float(sb["data"]) + w[3] * float(sb["lowvar"])
                         + w[4] * float(sb["news"]))
             total_old = _weighted(SCORE_WEIGHTS)
             total_new = _weighted(SCORE_WEIGHTS_NEW)
+            total_p7 = _weighted(SCORE_WEIGHTS_PHASE7)
             if (abs(float(sb["total"]) - total_old) > ARITH_TOL
-                    and abs(float(sb["total"]) - total_new) > ARITH_TOL):
+                    and abs(float(sb["total"]) - total_new) > ARITH_TOL
+                    and abs(float(sb["total"]) - total_p7) > ARITH_TOL):
                 flags.append("SCORE_TOTAL_MISMATCH")
-                notes.append("score total %.2f vs weighted sum %.2f (old) / %.2f (new) (+%.2f)"
-                             % (sb["total"], total_old, total_new,
+                notes.append("score total %.2f vs weighted sum %.2f (old) / %.2f (new) / %.2f (phase7) (+%.2f)"
+                             % (sb["total"], total_old, total_new, total_p7,
                                 float(sb["total"]) - total_old))
 
     # Rule-25 EV stated in the family reason vs recomputed EV.

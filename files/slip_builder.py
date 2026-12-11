@@ -898,6 +898,17 @@ def split_by_kickoff(items, regen_time_wat):
 
 # ---------------------------------------------------------------- ranking
 
+def _phase7_on():
+    """True when the Phase 7 flag (GOAT_PHASE7_OBJECTIVE) is ON.
+    Reads the sibling goat_scoring by path (never sys.path, so a
+    staging run cannot pick up the live pre-Phase-7 module). A
+    missing sibling or a pre-Phase-7 module (no phase7_objective)
+    means OFF — the old behaviour, never a crash."""
+    gs = _goat_scoring_sibling()
+    fn = getattr(gs, "phase7_objective", None) if gs is not None else None
+    return bool(fn and fn())
+
+
 def _rank_combined(legs):
     return sorted(legs, key=lambda x: (-(x.get("combined_score") or 0),
                                         -(x.get("raw_prob") or 0),
@@ -912,6 +923,14 @@ def _edge_of(v):
 
 
 def _rank_edge(legs):
+    # Phase 7 (10 Dec 2026): with the flag ON the combined-score
+    # tie-break is gone — equal-edge legs break the tie on raw
+    # probability, then kickoff. The score decides nothing about
+    # slip order. Flag OFF keeps the old tie-break byte-identically.
+    if _phase7_on():
+        return sorted(legs, key=lambda x: (-_edge_of(x),
+                                            -(x.get("raw_prob") or 0),
+                                            x["kickoff_wat"]))
     return sorted(legs, key=lambda x: (-_edge_of(x),
                                         -(x.get("combined_score") or 0),
                                         x["kickoff_wat"]))
@@ -1156,11 +1175,20 @@ def _rank_story_conviction(legs):
     """D-23 rank key: rank by story conviction descending
     (data tier, story strength, stats chance, edge), kickoff as the
     final tiebreak. Legs without a conviction sort AFTER every
-    convicted leg, ordered among themselves by combined score —
-    the fallback is visible in the slip notes, never silent."""
+    convicted leg, ordered among themselves by combined score with
+    the flag OFF and by raw probability with the flag ON (Phase 7,
+    10 Dec 2026) — the fallback is visible in the slip notes, never
+    silent."""
     def key(x):
         conv = _story_conviction_key(x)
         if conv is None:
+            # Phase 7 (10 Dec 2026): with the flag ON the fallback
+            # order of unconvicted legs is raw probability, then
+            # kickoff — the combined score decides nothing about
+            # slip order. Flag OFF keeps the old fallback.
+            if _phase7_on():
+                return (1, 0.0, 0.0, 0.0, 0.0,
+                        -(x.get("raw_prob") or 0), x["kickoff_wat"])
             return (1, 0.0, 0.0, 0.0, 0.0,
                     -(x.get("combined_score") or 0),
                     -(x.get("raw_prob") or 0), x["kickoff_wat"])
