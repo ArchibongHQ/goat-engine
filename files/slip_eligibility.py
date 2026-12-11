@@ -161,7 +161,7 @@ def eligibility_v2(v, cfg):
     # F-305 (11 Dec): base eligibility already implements scoped
     # flags (model labels eligible, hard M1 excluded); v2 adds the
     # hard D-code exclusion and the Batch B reason vocabulary.
-    # F-324: evidence recomputation contradicting the claimed
+    # F-325: evidence recomputation contradicting the claimed
     # probability by >5 pts blocks slip eligibility (board-only,
     # labelled); >10 already blocked the selection at board gate.
     if coherence_gate is not None:
@@ -350,6 +350,11 @@ def format_eligibility_report(report):
         lines.append("%s: %d eligible, %d excluded%s"
                      % (name, entry["eligible"], entry["excluded"],
                         (" (%s)" % top) if top else ""))
+    for entry in report.get("selection_exclusions") or []:
+        lines.append("Selection excluded: %s [%s: %s] — %s"
+                     % (entry["match"], entry.get("market"),
+                        entry.get("outcome"),
+                        entry["exclusion_reason"]))
     for entry in report.get("data_rich_route") or []:
         if entry.get("routed_to"):
             lines.append(
@@ -476,6 +481,47 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
     return entries
 
 
+def selection_exclusions(built, verdicts, cfg, regen_time=None,
+                         exclude_event_ids=None):
+    """F-324: written reason for EVERY selection on no slip.
+
+    Ineligible selections carry their eligibility reason; eligible
+    ones ranked below every category cut say so with edge/confidence
+    (audit A3: three selections vanished with no reason anywhere).
+    """
+    on_slip = set()
+    for slip in (built or {}).values():
+        for leg in slip.get("legs") or []:
+            on_slip.add(leg.get("eventId"))
+    eligible, ineligible = eligible_legs_v2(
+        verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude_event_ids)
+    elig_ids = {v.get("eventId") for v in eligible}
+    inelig = {v.get("eventId"): r for v, r in ineligible}
+    out = []
+    for v in verdicts:
+        if v.get("verdict") != "SELECTION":
+            continue
+        eid = v.get("eventId")
+        if eid in on_slip:
+            continue
+        if eid in inelig:
+            reason = "ineligible: %s" % inelig[eid]
+        elif eid in elig_ids:
+            reason = ("eligible but ranked below every slip cut "
+                      "(value_edge %s, confidence %s%%)"
+                      % (_num(v.get("value_edge")),
+                         _num(v.get("confidence"))))
+        else:
+            reason = "ineligible: unrecorded (F-324 guard)"
+        out.append({"eventId": eid,
+                    "match": "%s v %s" % (v.get("home"), v.get("away")),
+                    "market": v.get("market"),
+                    "outcome": v.get("outcome"),
+                    "exclusion_reason": reason})
+    return out
+
+
 def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
     """Build slips with scoped flags + data-rich route.
 
@@ -507,6 +553,9 @@ def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
                                 exclude_event_ids=exclude)
     report["data_rich_route"] = apply_data_rich_route(
         built, verdicts, cfg, eligible=eligible)
+    report["selection_exclusions"] = selection_exclusions(
+        built, verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude)
     report["summary_lines"] = format_eligibility_report(report)
     return built, report
 

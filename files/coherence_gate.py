@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Coherence gate (F-324, fresh-board audit 11 Dec 2026, audits 03/04).
+"""Coherence gate (F-325, fresh-board audit 11 Dec 2026, audits 03/04).
 
 One probability, one edge, one EV. The fresh board shipped picks whose
 printed numbers told different stories: confidence carried a template

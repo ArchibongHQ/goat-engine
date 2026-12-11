@@ -112,7 +112,7 @@ RUN = "/home/hatch/workspace/daily-runs/2026-12-04"  # default; see --run-dir
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 E2 = "https://www.sportybet.com/api/ng/factsCenter/event"
 E3 = "https://www.sportybet.com/api/ng/orders/share"
-KICKOFF_BUFFER_MIN = 10
+KICKOFF_BUFFER_MIN = 30  # F-324
 # F-198 (4 Dec 2026): Bookie rate-limits the E2 event endpoint with
 # bizCode 19411 after ~30-40 rapid requests. The 4 Dec morning run paced
 # binds at 0.15s and dropped 116 legs on it (morning board booked 45 of
@@ -886,6 +886,17 @@ def bind_live(x, event_cache):
         now = datetime.now(timezone.utc)
         if (kickoff - now).total_seconds() < KICKOFF_BUFFER_MIN * 60:
             return None, "kickoff_too_close"
+    elif x.get("kickoff_wat"):
+        try:
+            ko = datetime.fromisoformat(
+                str(x["kickoff_wat"]).replace("Z", "+00:00"))
+            if ko.tzinfo is None:
+                ko = ko.replace(tzinfo=timezone.utc)
+            if (ko - datetime.now(timezone.utc)).total_seconds() \
+                    < KICKOFF_BUFFER_MIN * 60:
+                return None, "kickoff_too_close"
+        except Exception:
+            return None, "kickoff_too_close"
     if str(data.get("matchStatus", "")).lower() not in ("not start", "not started", ""):
         if data.get("matchStatus") not in (None, "Not start"):
             return None, f"already_started:{data.get('matchStatus')}"
@@ -913,8 +924,24 @@ def bind_live(x, event_cache):
                     "_market": str(m.get("name")),
                     "_outcome": str(o.get("desc")),
                     "_analysed_odds": x["odds"],
+                    "_kickoff_wat": x.get("kickoff_wat"),
                 }, None
     return None, "BOOK_AS_NOT_OFFERED"
+
+
+def kickoff_recheck(sel, now=None):
+    """F-324 mint-time per-leg buffer re-check (legacy booker)."""
+    raw = sel.get("_kickoff_wat") or sel.get("kickoff_wat")
+    if not raw:
+        return True  # bind checked live estimateStartTime
+    try:
+        ko = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except Exception:
+        return False
+    if ko.tzinfo is None:
+        ko = ko.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return (ko - now).total_seconds() >= KICKOFF_BUFFER_MIN * 60
 
 
 def create_code(selections):
@@ -1354,6 +1381,21 @@ def main():
                                       "error": f"SHADOW_GUARD: {_e}"}
                 print(f"{name}: REFUSED — shadow leg in slip ({_e})")
                 return
+        kept = [s for s in sels if kickoff_recheck(s)]
+        for s in sels:
+            if s not in kept:
+                unmatched.append({"eventId": s["eventId"],
+                                  "match": s["_match"],
+                                  "reason": "kickoff_too_close"})
+        sels = kept
+        if not sels:
+            log["slips"][name] = {"code": None, "requested": len(legs),
+                                  "booked": 0, "totalOdds": None,
+                                  "display_name": _display_name_for(name, None),
+                                  "booked_legs": [],
+                                  "unmatched": unmatched, "error": None,
+                                  "note": "kickoff buffer at mint — no code"}
+            return
         try:
             code_info, resp = create_code(sels)
         except Exception as e:

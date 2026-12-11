@@ -1,4 +1,4 @@
-"""F-324 coherence gate tests (fresh-board audit 03/04)."""
+"""F-325 coherence gate tests (fresh-board audit 03/04)."""
 import os
 import sys
 import unittest

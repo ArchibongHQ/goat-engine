@@ -194,7 +194,7 @@ def selection_violations(v):
         out.append("below_confidence_floor")
     if story_against(v) and not has_override_reason(v):
         out.append("story_against_without_reason")
-    # F-324 coherence: one calibrated basis; uplift/raw<=0/negative
+    # F-325 coherence: one calibrated basis; uplift/raw<=0/negative
     # EV/evidence-delta>10/odds-implied-only never ship.
     if coherence_gate is not None:
         for viol in coherence_gate.coherence_violations(v):
@@ -279,7 +279,7 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
         if c["raw_edge"] is not None and c["raw_edge"] > RAW_EDGE_CAP:
             continue
         if c["raw_edge"] is not None and c["raw_edge"] <= 0:
-            continue  # F-324: uplift-manufactured value never ships
+            continue  # F-325: uplift-manufactured value never ships
         _ev = _num(raw_c.get("ev_value"))
         if _ev is not None and _ev < 0:
             continue
@@ -591,7 +591,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                             "odds_implied_only")):
                         counts["coherence_blocked"] = counts.get(
                             "coherence_blocked", 0) + 1
-                        rule = ("coherence gate (F-324): %s -- value "
+                        rule = ("coherence gate (F-325): %s -- value "
                                 "judged on calibrated c_hat %s%%, raw "
                                 "edge %s pts, EV %s pts; uplift-only, "
                                 "negative-EV and evidence-contradicted "
