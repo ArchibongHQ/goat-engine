@@ -76,7 +76,10 @@ def _passing_verdict():
                                 "lowvar": 70, "news": 70},
             "evaluated_families": {
                 "1x2": "Margin-removed 1X2: H 45.0 / D 25.0 / A 30.0"},
-            "pivoted": False}
+            "pivoted": False,
+            # R29 story gate: clean selection is story-directed.
+            "story_pick": {"market": "Over/Under", "outcome": "Over 1.5"},
+            "story_disagrees": False}
 
 
 def _run_validator(verdicts_path):

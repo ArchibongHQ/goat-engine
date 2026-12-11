@@ -4100,7 +4100,19 @@
 - Fix: single published data score = lower of verdict/story (both preserved), published <40 or story-thin gates to NO_BET; divergence >=20 recorded/labelled (sanity replay: rubrics differ by construction, verdict median 85 vs story 55, divergence alone blocked 40/51 fresh-odds selections — double-counting the stricter rubric; fresh-odds replay ships 45/51, 6 thin blocked); story_disagrees truthful exact market+outcome, unaligned disagreement gated, aligned fall-through recorded; odds_check re-derived exact shipped market from inventory retrieved within 2h or gated; xG basis printed (Not publicly available when none); news capped 40 with zero verified rows; board rates published in verdicts doc and report.
 - Verifier: `files/tests/test_batch_c_data_honesty.py` (8 tests).
 
-### F-331 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration
+### F-331 — Story gate: selections story-directed only, no non-story fallback
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/goat_scoring.py` (`_decide_pick_gated`), `files/story_gate.py`, `files/validate_board.py` R29.
+- Claim: fresh-board audit 03: story exact match 4/51 against story selection, self-check agree 0/51, story_disagrees=False 51/51. Root cause: when no story market cleared the Phase 3 edge gate, decide_pick let the max-edge non-story gated pick stand.
+- Evidence: `files/story_gate.py` replay on 11 Dec fresh verdicts: aligned 47/51, 4 violating selections caught (story_unaligned/no_story_pick + untruthful flag); audit `board-audit-fresh-2026-12-11/03-data-backing.md`.
+- Status: fixed
+- Fix: story present but no story-aligned gated market returns pick None, no_bet_reason_code story_value_conflict, story_disagrees True; board gate converts any surviving disagreeing pick to NO_BET; validator R29 recomputes exact/fall-through alignment, blocks odds-implied-only and untruthful story_disagrees, prints exact/aligned/agree rates. Early pass no-story gap unchanged (shadow F-323; story binds at merge).
+- Research: odds-implied probability recovers the book's belief after margin removal, not independent information (Shin 1993); value audit 5 Dec: edge needs information the close lacks.
+- Verifier: `files/tests/test_story_gate.py` (8 tests) plus updated Phase 3 tests.
+
+### F-332 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration
 
 - Date: 2026-12-11
 - Severity: HIGH
@@ -4109,4 +4121,4 @@
 - Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/01-integrity.md`, `02-methodology.md`, `05-slips.md`; family audit on scored history (5-6 Dec excluded): halves gap +2.0pts roi/pick -0.094, both_halves gap +15.5pts roi -0.289 (n=32), corners gap +25.4pts roi -0.301 claimed_edge_inflated, AH/DC/goal_bounds underconfident — halves concentration is not supported by realised family returns.
 - Status: fixed
 - Fix: regen verifier iterates codes.json itself (renamed slips included) and requires the honesty section; checklist rep-build asserts honesty section + every booked code present; completeness takes board_generated_at freshness (stale sends named STALE_BEFORE_BOARD) and expected channel kinds (absent channel named), pipeline health derives board time from codes.json; halves super-family 35% cap on generic slips swap-or-drop, never negative pad, board-face concentration warning incl. super-family share; honest_counts splits contradicted hard vs model-only with board explanation; family_edge_audit.py claimed-vs-realised/CLV per family, never pooled.
-- Verifier: `files/tests/test_f331_batch_e.py` (11 tests).
+- Verifier: `files/tests/test_f332_batch_e.py` (11 tests).

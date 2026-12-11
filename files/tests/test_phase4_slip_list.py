@@ -107,7 +107,7 @@ def expected_top_n(eligible, n, cfg=None):
     legs belong elsewhere, and cut-family legs are out), replicated
     here from the public predicates so the ranking itself — not the
     pool membership — is what the comparison proves."""
-    # F-331: builder ranks haircut copies (family calibration +
+    # F-332: builder ranks haircut copies (family calibration +
     # raw-edge demotion); re-derive on the same copies.
     pool = [slip_builder.haircut_copy(v) for v in eligible]
     if cfg is not None:
@@ -329,7 +329,7 @@ class TestNoCapNoQuota(unittest.TestCase):
             if _keep and _prod * float(_by_id[_eid]["odds"]) > 1000.0:
                 break
             _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
-        # F-331 halves guard may swap excess halves legs after the
+        # F-332 halves guard may swap excess halves legs after the
         # cap prefix: same length, cap held, halves share capped,
         # every leg eligible.
         _def = out["defensible_10"]["legs"]
@@ -372,7 +372,7 @@ class TestNoCapNoQuota(unittest.TestCase):
             if _keep and _prod * float(_by_id[_eid]["odds"]) > 1000.0:
                 break
             _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
-        # F-331 halves guard may swap excess halves legs after the
+        # F-332 halves guard may swap excess halves legs after the
         # cap prefix: same length, cap held, halves share capped,
         # every leg eligible.
         _def = out["defensible_10"]["legs"]

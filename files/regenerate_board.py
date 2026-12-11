@@ -305,7 +305,7 @@ def verify_report_codes(run_dir, codes_path, report_path, cfg):
     if STALE_WORDING in html_text:
         problems.append("report still contains the stale placeholder "
                         f"wording {STALE_WORDING!r}")
-    # F-331: the honesty/eligibility section must render on the regen
+    # F-332: the honesty/eligibility section must render on the regen
     # path too (11 Dec fresh board shipped without it — the regen
     # report bypassed the wiring the pipeline path had proven).
     if "Board honesty, eligibility and coverage" not in html_text:
@@ -319,7 +319,7 @@ def verify_report_codes(run_dir, codes_path, report_path, cfg):
         dm = re.search(r"<td>\s*\d+\.\s*([^<]*)", body)
         if dm:
             rows[html.unescape(dm.group(1)).strip()] = body
-    # F-331: iterate codes.json itself, not the config display names.
+    # F-332: iterate codes.json itself, not the config display names.
     # Band slips booked below band are honestly renamed at booking
     # ("100 odds" -> "9.59 odds"); the config-name lookup never saw
     # those codes, so the 11 Dec fresh report shipped missing three

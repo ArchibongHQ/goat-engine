@@ -35,6 +35,11 @@ def verdict(**kw):
                                 "cards_shots_fouls_offsides": "x"},
          "pivoted": False}
     v.update(kw)
+    # R29 story gate: clean selection is story-directed by default.
+    if "story_pick" not in kw:
+        v["story_pick"] = {"market": v["market"], "outcome": v["outcome"]}
+    if "story_disagrees" not in kw:
+        v["story_disagrees"] = False
     return v
 
 
