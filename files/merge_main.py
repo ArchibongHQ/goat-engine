@@ -535,7 +535,7 @@ def main():
                 _cands_by_id.update(_batch)
         board_gate_report = apply_board_gate(
             verdicts, _cands_by_id,
-            events_by_id=locals().get("_ev") or {})
+            events_by_id=events or locals().get("_ev") or {})
         corrections.append(('board_gate', 'Batch A gate applied',
                             board_gate_report["counts"]))
         print("board_gate: %s buckets=%s"
