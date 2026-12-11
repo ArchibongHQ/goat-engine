@@ -122,6 +122,12 @@ HISTORY_RATE_LIMIT_SECONDS = 5.0
 # Live sampling budget: 7 fixtures/day of the 250/month quota.
 LIVE_SAMPLES_PER_DAY = 7
 MONTHLY_QUOTA = 250
+# January 2027 quota budget split (Batch F2): discovery is capped so it
+# can never starve closing pulls, the December failure mode. Recorded in
+# oddspapi_quota_budget.json beside this file; these constants mirror it.
+QUOTA_BUDGET_MONTH = "2027-01"
+DISCOVERY_BUDGET = 50
+CLOSING_RESERVE = 200
 # Quota already spent in December 2026 by the verification agent.
 QUOTA_SPENT_DECEMBER = 8
 
@@ -1229,18 +1235,37 @@ class SharpQuotaTracker:
         self._save()
         return True
 
+    def discovery_remaining(self, month_iso):
+        """Discovery calls left before the closing reserve is touched."""
+        used = self.state.get("discovery_calls", {}).get(month_iso, 0)
+        return max(0, DISCOVERY_BUDGET - used)
+
+    def allow_discovery(self, month_iso):
+        """True while discovery stays inside its budget slice. Discovery
+        never borrows from the closing reserve (Batch F2)."""
+        return self.discovery_remaining(month_iso) > 0
+
     def record_discovery(self, month_iso):
-        """Record one fixture-discovery call (informational monthly ledger)."""
+        """Record one fixture-discovery call. Returns False (and records
+        nothing) when the month's discovery budget is exhausted, so the
+        closing reserve stays intact."""
+        if month_iso >= QUOTA_BUDGET_MONTH and not self.allow_discovery(month_iso):
+            return False
         calls = self.state.setdefault("discovery_calls", {})
         calls[month_iso] = calls.get(month_iso, 0) + 1
         self._save()
+        return True
 
     def monthly_summary(self, month_iso):
         discovery = self.state.get("discovery_calls", {}).get(month_iso, 0)
         return {"monthly_quota": MONTHLY_QUOTA,
                 "already_spent_december": QUOTA_SPENT_DECEMBER,
                 "discovery_calls_this_month": discovery,
-                "remaining_december": MONTHLY_QUOTA - QUOTA_SPENT_DECEMBER - discovery}
+                "remaining_december": MONTHLY_QUOTA - QUOTA_SPENT_DECEMBER - discovery,
+                "budget_month": QUOTA_BUDGET_MONTH,
+                "discovery_budget": DISCOVERY_BUDGET,
+                "closing_reserve": CLOSING_RESERVE,
+                "discovery_remaining": self.discovery_remaining(month_iso)}
 
 
 # ------------------------------------------------------- The Odds API (fallback only)
