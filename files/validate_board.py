@@ -102,7 +102,7 @@ Checks:
        never ship. Selections without an odds_check field (legacy /
        other paths) do not fail on this clause.
 
-  R28  corners line-exact (F-324): a shipped corners Over leg carrying
+  R28  corners line-exact (F-326): a shipped corners Over leg carrying
        model_mu recomputes at its exact line within 1.5 pts -- a
        probability carried from another line hard-fails.
 Exit 0 = PASS (board may be booked). Exit 1 = FAIL (do not book).
@@ -523,7 +523,7 @@ def main():
         fail("R27 board_gate.py unavailable — Batch A gate cannot be "
              "verified, do not book")
 
-    # R28 corners line-exact (F-324)
+    # R28 corners line-exact (F-326)
     try:
         import corners_pricing as _cp
         _sels = [v for v in vs if isinstance(v, dict)

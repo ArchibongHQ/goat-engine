@@ -1,4 +1,4 @@
-"""Corners coverage SHADOW log (record-only, F-324, 11 Dec 2026).
+"""Corners coverage SHADOW log (record-only, F-326, 11 Dec 2026).
 
 Audit 6: corner selections were only team Over 3.5 -- total lines,
 corner handicaps, 1X2, ranges and team 2.5/5.5 were offered but never

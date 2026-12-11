@@ -4019,7 +4019,7 @@
 - Fix: record-only `early_story_shadow.py` (no driver imports it, test-enforced; fail-open, never blocks booking) logs early pick vs story pick vs simulated binding per fixture. Cron mirror note added; live cron body application is the parent step after tonight's 22:00 run so tonight is undisturbed. Promotion bar: >=7 shadow nights, simulated median claimed edge materially below max-edge median and gate-pass rate at least equal, then bind in merge_early behind a flag, Batch A gate unchanged.
 - Verifier: `files/tests/test_early_story_shadow.py` (5 tests).
 
-### F-324 — Corner selections only team Over 3.5; most corner markets never priced
+### F-326 — Corner selections only team Over 3.5; most corner markets never priced
 
 - Date: 2026-12-11
 - Severity: HIGH

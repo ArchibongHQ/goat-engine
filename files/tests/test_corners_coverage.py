@@ -1,4 +1,4 @@
-"""F-324 corners coverage: indexing, all-market shadow pricing,
+"""F-326 corners coverage: indexing, all-market shadow pricing,
 line-exact validator, coverage table, record-only contract."""
 import os
 import sys

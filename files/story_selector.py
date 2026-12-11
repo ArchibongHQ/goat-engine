@@ -3061,7 +3061,7 @@ def index_inventory(event):
                         idx["weh"][_side] = {"Yes": clean[_side],
                                              "No": None}
         elif "corner" in lname:
-            # F-324 (11 Dec 2026 audit 6): corner markets matched BEFORE
+            # F-326 (11 Dec 2026 audit 6): corner markets matched BEFORE
             # handicap/halves buckets. Corner Handicap was filed into
             # ah_euro and every 1H corner market into halves, so they
             # were never priced as corners and polluted those pools;
