@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Goal Verifier CLI (goat_verify) — NE8, 2 Dec 2026.
 
-Run:  TMPDIR=$HOME/workspace/scratch/neural-engine/ne8-jarvis-cli \
+Run:  TMPDIR=$HOME/workspace/scratch/neural-engine/ne8-agent-cli \
       python3 -m unittest discover -s tests -v   (from the staging dir)
 
 The tests run the CLI against a STUB goat_verifier.py (same stub as
@@ -47,7 +47,7 @@ LIVE_RUN_DIR = "/home/hatch/workspace/daily-runs/2026-12-02"
 LIVE_VERIFIER_DIR = "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files"
 FIXED_TS = "2026-12-02T04:30:00+01:00"
 SCRATCH = os.path.expanduser(
-    "~/workspace/scratch/neural-engine/ne8-jarvis-cli")
+    "~/workspace/scratch/neural-engine/ne8-agent-cli")
 
 # A "rogue agent": signs off a board whose swap log carries a swap that
 # FAILS the deterministic checks, without re-checking it. The CLI's

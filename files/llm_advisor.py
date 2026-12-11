@@ -173,3 +173,49 @@ def trust_verdict(edge_delta, clv_delta, taken_modifies):
         return "insufficient_data"
     return "trusted" if edge_delta > 0 and clv_delta > 0 \
         else "not_trusted"
+
+
+SHADOW_ENV = "GOAT_PHASE6_SHADOW"  # 1 = record-only shadow week
+
+
+def shadow_enabled(env=None):
+    env = os.environ if env is None else env
+    return str(env.get(SHADOW_ENV, "")).strip().lower() in ("1", "true", "yes")
+
+
+def run_shadow(verdicts, advisor, candidates_by_event, out_path,
+               run_date=None):
+    """Phase 6 shadow week (Peter approve-all 11 Dec 2026): run the
+    advisor on deep copies, log record-only rows, NEVER mutate the
+    shipped verdicts. Evidence bar for any later flip: >=7 shadow
+    days, trust gate (edge delta AND CLV delta positive, computable)
+    on taken modifies. Fail-open: caller catches."""
+    import copy
+    from llm_check import FLAG_ENV, run_llm_checks
+    copies = copy.deepcopy(verdicts)
+    before = json.dumps(verdicts, sort_keys=True, default=str)
+    old = os.environ.get(FLAG_ENV)
+    os.environ[FLAG_ENV] = "1"
+    try:
+        summary = run_llm_checks(
+            copies, advisor=advisor,
+            candidates_by_event=candidates_by_event)
+    finally:
+        if old is None:
+            os.environ.pop(FLAG_ENV, None)
+        else:
+            os.environ[FLAG_ENV] = old
+    assert json.dumps(verdicts, sort_keys=True, default=str) == before
+    rows = []
+    for v in copies:
+        rec = v.get("llm_check")
+        if rec:
+            rows.append({"record_only": True, "run_date": run_date,
+                         "eventId": v.get("eventId"),
+                         "market": v.get("market"),
+                         "outcome": v.get("outcome"),
+                         "llm_check": rec})
+    with open(out_path, "a", encoding="utf-8") as fh:
+        for row in rows:
+            fh.write(json.dumps(row, sort_keys=True) + "\n")
+    return {"rows": len(rows), "summary": summary, "record_only": True}

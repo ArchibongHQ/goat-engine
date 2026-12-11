@@ -372,7 +372,7 @@ class TestReplay(unittest.TestCase):
         expected_counts = {"three_odds": 0, "hundred_odds": 6,  # band floor 100
                            "thousand_odds": 7, "lottery_ticket": 25,
                            "twenty_thousand_odds": 14,
-                           "defensible_10": 10, "match_result_10": 4,
+                           "defensible_10": 6,  # 1000 combined cap, Peter 11 Dec "match_result_10": 4,
                            "halves_10": 5, "corners_10": 5,
                            "xg_10": 0, "overnight": 0}
         for name, want in expected_counts.items():
