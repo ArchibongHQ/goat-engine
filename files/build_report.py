@@ -30,6 +30,22 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
 try:
+    import slip_eligibility  # Batch B: scoped flags + eligibility report
+except ImportError:
+    slip_eligibility = None
+try:
+    import board_honesty  # Batch D: coherence/odds-age/data-line/contents
+except ImportError:
+    board_honesty = None
+try:
+    import market_coverage  # Batch C: per-family pricing coverage
+except ImportError:
+    market_coverage = None
+
+# Batch B eligibility summary_lines from the last build_slips() call,
+# rendered by main(); empty when the v2 path did not run.
+LAST_ELIGIBILITY_LINES = []
+try:
     import calibration_freeze  # D-19: frozen calibration map + board line
 except ImportError:  # run folder without the module synced yet — the
     calibration_freeze = None  # board falls back to reading the file directly
@@ -2201,6 +2217,65 @@ def market_diversity_section(verdicts, events=None):
         % (offered_txt, d["priced_families"], rows, flag_html))
 
 
+
+def ad_wiring_section(verdicts, slips, events):
+    """Batches B/C/D board sections: slip eligibility summary_lines,
+    board honesty (coherence, odds age, category contents), market
+    pricing coverage table, and selection family distribution.
+    Every block fail-open with a plain unavailable line."""
+    parts = ["<h2 id='board-honesty'>Board honesty, eligibility and coverage</h2>"]
+    if LAST_ELIGIBILITY_LINES:
+        parts.append("<h3>Slip eligibility</h3><ul>" + "".join(
+            f"<li>{esc(line)}</li>" for line in LAST_ELIGIBILITY_LINES)
+            + "</ul>")
+    else:
+        parts.append("<p class='note'>Slip eligibility summary unavailable "
+                     "for this board.</p>")
+    if board_honesty is not None:
+        try:
+            retrieved = None
+            for ev in events or []:
+                retrieved = ((ev.get("odds") or {}).get("retrieved_at")
+                             or retrieved)
+                if retrieved:
+                    break
+            report = board_honesty.board_honesty_report(
+                verdicts, slips=slips, odds_retrieved_at=retrieved,
+                delivered_at=datetime.now(timezone.utc).isoformat())
+            parts.append("<h3>Board honesty</h3><pre>"
+                         + esc(board_honesty.render_text(report)) + "</pre>")
+            comp = report.get("data_completeness") or {}
+            parts.append(
+                f"<p>Data lines: {comp.get('with_data_score')}/"
+                f"{comp.get('fixtures')} fixtures with data score, "
+                f"{comp.get('with_previews')} with preview count, "
+                f"xG basis {esc(str(comp.get('xg_basis_counts')))}, "
+                f"thin-data {comp.get('thin_data')}.</p>")
+        except Exception as exc:
+            parts.append(f"<p class='note'>Board honesty unavailable: "
+                         f"{esc(str(exc))}</p>")
+    if market_coverage is not None:
+        try:
+            ev_by_id = {e["eventId"]: e for e in events or []}
+            fixtures = []
+            for v in verdicts:
+                ev = ev_by_id.get(v.get("eventId")) or {}
+                markets = (ev.get("odds") or {}).get("markets") or []
+                fixtures.append({
+                    "markets_offered": [m.get("name") for m in markets
+                                        if m.get("status") == 0],
+                    "evaluated_families": v.get("evaluated_families") or {},
+                })
+            table = market_coverage.render_coverage_table(
+                market_coverage.board_coverage(fixtures))
+            parts.append("<h3>Market pricing coverage</h3><pre>"
+                         + esc(table) + "</pre>")
+        except Exception as exc:
+            parts.append(f"<p class='note'>Market coverage unavailable: "
+                         f"{esc(str(exc))}</p>")
+    return "\n".join(parts)
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -2532,6 +2607,7 @@ def main(argv=None):
     # D-19 (10 Dec 2026): publish the frozen calibration (fit sample
     # size + Brier score) in the board header.
     calibration_html = _calibration_line_html(BASE)
+    ad_html = ad_wiring_section(verdicts_sorted, slips, events)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -2572,6 +2648,7 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
 <h2 id="codes">Slip codes</h2>
 {slip_table(slips, codes, display)}
+{ad_html}
 
 {market_diversity_section(verdicts, events)}
 
