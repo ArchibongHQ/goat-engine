@@ -484,10 +484,15 @@ def _call_with_timeout(fn, timeout_s):
             box.put((False, exc))
 
     thread = threading.Thread(target=_run, daemon=True)
+    started = time.monotonic()
     thread.start()
     try:
         ok, value = box.get(timeout=timeout_s)
     except queue.Empty:
+        return False, None
+    # Deadline is wall-clock: under load this thread may wake after
+    # the advisor finished late; a late result is still a timeout.
+    if time.monotonic() - started > timeout_s:
         return False, None
     if not ok:
         raise value

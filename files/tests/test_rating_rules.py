@@ -44,18 +44,20 @@ EXPECTED_LIVE_HITS = {
     "learning.py": [],
     "engine/goat_verifier_rederive.py": [],  # moved under engine/ (Phase 5)
     "verify_board.py": [],
-    "analyse_batch4.py": [(540, "ppg"), (541, "league_position")],  # live file reads
-                        # ppg/league_position at 540/541 (verified by grep + scan).
+    "analyse_batch4.py": [(541, "ppg"), (542, "league_position")],  # live file reads
+                        # ppg/league_position at 541/542 (verified by grep + scan;
+                        # +1 line shift 11 Dec 2026, same two reads).
                         # Re-pinned 11 Dec 2026 (replacement-board live sync):
                         # analyse_batch4.py live-synced from repo main 5d753de,
-                        # so live and repo agree at 540/541. The temporary
+                        # so live and repo agreed at 540/541 then. The temporary
                         # 510/511 live pin is retired.
                         # F9 (9 Dec 2026): the added `import draw_rule` line moved
                         # the reads 459/460 -> 460/461. Same two reads, no new use,
                         # verified by grep + scan.
-    "build_batch5.py": [(602, "ppg"),
-                        (603, "league_position")],  # live file reads
-                        # ppg/league_position at 602/603 (verified by grep + scan).
+    "build_batch5.py": [(603, "ppg"),
+                        (604, "league_position")],  # live file reads
+                        # ppg/league_position at 603/604 (verified by grep + scan;
+                        # +1 line shift 11 Dec 2026, same two reads).
                         # Repo and live agree here (both 602/603). The F-264 pin of
                         # 535/536 was superseded by the D-77 / Phase 4 merges adding
                         # lines above the reads. Same two reads, no new use,

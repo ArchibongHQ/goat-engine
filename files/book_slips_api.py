@@ -387,6 +387,15 @@ def fetch_listing():
     while True:
         url = LISTING.format(page=page)
         resp = get_json(url)
+        # SportyBet rate limit (bizCode 19411) is transient: retry the
+        # same page with backoff instead of aborting the whole booking
+        # (full-suite regen e2e hit it on page 4, 11 Dec 2026).
+        for attempt in range(4):
+            if isinstance(resp, dict) and resp.get("bizCode") == 19411:
+                time.sleep(3.0 * (attempt + 1))
+                resp = get_json(url)
+            else:
+                break
         if not isinstance(resp, dict) or resp.get("bizCode") != 10000:
             raise RuntimeError(
                 f"listing fetch failed page {page}: "

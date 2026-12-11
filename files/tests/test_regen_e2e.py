@@ -306,10 +306,18 @@ class TestRegenEndToEnd(unittest.TestCase):
         with open(os.path.join(run_dir, "slips.json"),
                   encoding="utf-8") as fh:
             slips = json.load(fh)["slips"]
+        # Methodology re-pin (11 Dec 2026): every category returns legs
+        # or a counted empty reason; widened pools fill Match/Halves/
+        # Corners/Defensible/Lottery and the band slips land in band
+        # (3 @3.05, 100 @104, 1000 @1105, 20,000 @20297 on this board);
+        # xG and Overnight ship empty with written reasons. Top 5 is
+        # Phase-4-only and absent with flags unset.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["2.28 odds", "5.88 odds", "3 odds",
-                    "Halves 10", "Match result 10", "NONSENIOR"]))
+            sorted(["100 odds", "1000 odds", "20,000 odds", "3 odds",
+                    "Corners 10", "Defensible 10", "Halves 10",
+                    "Lottery ticket", "Match result 10", "NONSENIOR",
+                    "Overnight", "xG 10"]))
         # The checklist step ran and recorded the verifier outcome
         # (even though it then failed the run on pre-existing FAILs).
         with open(os.path.join(run_dir, "checklist.json"),

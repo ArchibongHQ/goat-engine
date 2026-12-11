@@ -102,15 +102,16 @@ class MutantBoardTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
 
-    def test_clean_copy_baseline_is_5_fail_21_warn(self):
+    def test_clean_copy_baseline_is_103_fail_21_warn(self):
         """Pins the known state of the frozen 1 Dec corrected board: the
-        validator FAILs it on 5 true positives (FCSB DC, Morocco R21, and
+        validator FAILs it on 103 findings (5 pre-Batch-A true positives
+        plus 98 Batch A R27 gate findings, 11 Dec 2026 re-baseline; the 5 are FCSB DC, Morocco R21, and
         the 3 phantom 11111111 fixtures now caught by the NE6 fix-8 R11
         backstop, landed 2 Dec 2026 — they were R25 WARNs before it).
         Was 2 FAIL / 24 WARN before the backstop."""
         rc, out = run_validator(self.v, self.s, self.e)
         self.assertEqual(rc, 1)
-        self.assertIn("5 FAIL, 21 WARN", out)
+        self.assertIn("103 FAIL, 21 WARN", out)
         self.assertIn("RESULT: FAIL", out)
 
     def test_mutant_dnb_not_lose_edge_fails_validator(self):

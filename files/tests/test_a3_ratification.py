@@ -68,7 +68,7 @@ REGISTER = os.path.join(GATE_DIR, "findings_register.md")
 # F-305–F-309, claimed in flight by the empty-slip-categories branch.
 KNOWN_UNASSIGNED_IDS = {
     "F-081", "F-082", "F-083", "F-084",
-    "F-305", "F-306", "F-307", "F-308", "F-309",
+    # F-305..F-309 assigned 11 Dec 2026 (empty-slips/methodology fix).
 }
 
 
@@ -233,7 +233,8 @@ class MutantV2Test(unittest.TestCase):
         shutil.rmtree(self.td, ignore_errors=True)
 
     def test_r11_duplicate_eventid_is_killed(self):
-        """5 FAIL -> 7 FAIL; the new FAILs are R11 on the duplicated id
+        """103 FAIL -> 106 FAIL (Batch A R27 re-baseline 11 Dec 2026:
+        frozen board baseline 5 -> 103 FAIL, 98 R27 gate findings); the new FAILs are R11 on the duplicated id
         (x1) plus the duplicated id's own phantom R11 (x2 — the duplicated
         verdict is itself a phantom 11111111 fixture). Baseline is 5 FAIL
         since the NE6 fix-8 backstop (3 phantom R11s + FCSB R25 + Morocco
@@ -250,11 +251,11 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R11", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("7 FAIL", out)
+        self.assertIn("106 FAIL", out)
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
-        used: 5 FAIL -> 8 FAIL with a new R21 FAIL (plus 2 R26 slip FAILs).
+        used: 103 FAIL -> 107 FAIL (Batch A R27 re-baseline) with a new R21 FAIL (plus 2 R26 slip FAILs).
         Baseline is 5 FAIL since the NE6 fix-8 backstop (3 phantom R11s +
         FCSB R25 + Morocco R21); it was 2 FAIL before the backstop landed
         2 Dec 2026."""
@@ -270,7 +271,7 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("8 FAIL", out)
+        self.assertIn("107 FAIL", out)
 
     def test_r21_strip_variant_prefers_coded_nobet(self):
         """Unit-level: with a coded NO_BET present, the strip variant is
