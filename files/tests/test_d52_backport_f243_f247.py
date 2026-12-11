@@ -94,12 +94,19 @@ class F247ConfidenceClipCase(unittest.TestCase):
 # ---------------------------------------------------------------- F-243
 class F243Tier1ExemptionPresentCase(unittest.TestCase):
     def test_repo_checklist_carries_the_tier1_exemption(self):
-        # No port was needed: the repo already exempts Tier 1 (3 odds)
-        # from combined-score order and checks confidence as c_hat.
-        # (Behaviourally covered by test_run_checklist.py's Tier 1 tests.)
+        # The Tier 1 (3 odds) c_hat exemption is config now
+        # (11 Dec 2026): slips_config.json ranks three_odds by
+        # calibrated_p and the checklist reads each category's
+        # effective rank_key, subsuming the old hardcoded exemption.
+        # Pin both halves so the exemption cannot silently vanish.
+        # (Behaviourally covered by test_run_checklist.py.)
+        cfg = json.load(open(os.path.join(FILES, "slips_config.json")))
+        three = [c for c in cfg["categories"]
+                 if c["name"] == "three_odds"]
+        self.assertEqual(len(three), 1)
+        self.assertEqual(three[0]["rank_key"], "calibrated_p")
         src = open(os.path.join(FILES, "run_checklist.py")).read()
-        self.assertIn('slip_canonical(n) == "three_odds"', src)
-        self.assertIn('key_label = "c_hat (confidence)"', src)
+        self.assertIn('"calibrated_p (c_hat)"', src)
 
 
 # ---------------------------------------------------------------- F-244/F-245

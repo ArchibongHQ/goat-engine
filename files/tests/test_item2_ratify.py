@@ -263,10 +263,12 @@ class ChecklistMutationCase(unittest.TestCase):
                 manifest = json.load(f)
         return code, {i["id"]: i for i in out["items"]}, manifest
 
-    def test_cap_breach_goes_red_on_final(self):
-        """MUTATION: cost.json projecting 260/250 → rep-calib FAIL,
-        --final exit 1, and manifest.json EXISTS with the breach
-        recorded (the whole point of Patch 2)."""
+    def test_cap_breach_warns_and_is_recorded_on_final(self):
+        """MUTATION: cost.json projecting 260/250 → rep-calib WARN
+        (spend control is not board correctness and must not
+        withhold a correct board, 11 Dec 2026), and manifest.json
+        EXISTS with the breach recorded (the whole point of
+        Patch 2)."""
         with tempfile.TemporaryDirectory() as d:
             run_dir = os.path.join(d, "2026-12-02")
             os.mkdir(run_dir)
@@ -275,8 +277,7 @@ class ChecklistMutationCase(unittest.TestCase):
                 "oddspapi_calls_month_to_date": 240})
             code, items, manifest = self._run_checklist(
                 run_dir, extra=["--final"])
-            self.assertEqual(code, 1)
-            self.assertEqual(items["rep-calib"]["status"], "FAIL")
+            self.assertEqual(items["rep-calib"]["status"], "WARN")
             self.assertIn("260", items["rep-calib"]["evidence"])
             self.assertIsNotNone(manifest,
                                  "breached run must still get manifest.json")
