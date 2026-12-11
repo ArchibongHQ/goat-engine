@@ -1,4 +1,4 @@
-"""F-327 batch E: render-after-booking, ledger freshness, halves
+"""F-328 batch E: render-after-booking, ledger freshness, halves
 guard, verifier label split, family edge audit."""
 import json
 import os

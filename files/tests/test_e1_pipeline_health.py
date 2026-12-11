@@ -170,7 +170,7 @@ class TestHealthCheck(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("ALERT", out.getvalue())
             health.record_stage(run, "deliver", "ok")
-            # F-327: complete = all three channels in the ledger.
+            # F-328: complete = all three channels in the ledger.
             entries = {}
             for art, chat in [
                     ("codes_text", "999"), ("report.html", "999"),

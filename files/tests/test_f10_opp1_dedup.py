@@ -437,7 +437,7 @@ class TestReplay(unittest.TestCase):
         # pools (11 Dec 2026), measured on the rebuilt board: the
         # widened pool fills lottery to 40 and 20,000 odds reaches
         # target distinct from it; nothing dedup-empties.
-        # F-327 family haircut + raw-edge ranking demotion reorders
+        # F-328 family haircut + raw-edge ranking demotion reorders
         # the pool: thousand reaches band in 13, 20,000 in 17.
         expected_counts = {"three_odds": 0, "thousand_odds": 13,  # band floor 1000
                            "lottery_ticket": 40,
