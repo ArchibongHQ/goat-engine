@@ -3988,6 +3988,16 @@
 - Fix: `record_channel_delivery` + `record-delivery` CLI record WhatsApp/main sends from evidence only (cron run verified / read-back), append-only, identical evidence deduplicates, corrected board creates attempt-N. Completeness expectations are channel-aware: WhatsApp board+all_fixtures+feeling_lucky, main codes/report/all_fixtures, Telegram unchanged. Pipeline cron instructs recording after verification/presentation; never record without evidence, never resend. 11 Dec backfilled from run-log cron-run evidence.
 - Note: filed live as F-319 concurrently with the early-edge F-319 (PR #177); renumbered F-320 on live sync to avoid collision — repo port must use F-320.
 
+### F-321 — Fresh-board checklist 5 FAILs were verifier/projection mismatches
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/run_checklist.py`, `files/build_report.py`, `files/verify_fixtures_file.py`, `files/story_validator.py`, `files/engine_selfcheck.py`, `files/acquire.py`.
+- Claim: fresh board checklist exit 1 with acq-count, an-scored-share, slip-build, rep-fixtures, st-story-rules FAIL; all-fixtures 7/9; booker post-verify 64 problems. Each traced to a verifier/projection mismatch, not a board defect: non-board empty inventories, D-20 flag treated as gate, leg value_edge/c_hat dropped by the slips projection, empty-inventory unavailable set, corners Phase 2 exemption not mirrored in the validator, codes resolved by display name instead of category and alternative-market legs compared to the final selection.
+- Evidence: `~/workspace/scratch/fresh-board-2026-12-11/checklist_fresh.log` plus `~/workspace/daily-runs/2026-12-11/checklist.json`; fixed checklist on the same board: acq-count WARN, an-scored-share WARN, rep-fixtures PASS, st-story-rules WARN, booker verify 0 problems.
+- Status: fixed
+- Fix: classify empty inventory by board membership (board fixture still FAILs), scored-share below floor WARN per D-20, leg projection carries value_edge/c_hat/bookAs/level/score_breakdown, accumulated legs presented rank-ordered, fixtures verifier unavailable set includes empty inventory, story validator mirrors corners exemption as WARN, booker verify resolves codes by category and checks alternative-market legs against their source, acquire retries empty detail once when listing priced the fixture and records the empty-inventory error.
+
 ### F-322 — Early pick has no story input; story runs at 22:00 but never binds
 
 - Date: 2026-12-11 (F-319 follow-up)
@@ -3999,12 +4009,3 @@
 - Fix: record-only `early_story_shadow.py` (no driver imports it, test-enforced; fail-open, never blocks booking) logs early pick vs story pick vs simulated binding per fixture. Cron mirror note added; live cron body application is the parent step after tonight's 22:00 run so tonight is undisturbed. Promotion bar: >=7 shadow nights, simulated median claimed edge materially below max-edge median and gate-pass rate at least equal, then bind in merge_early behind a flag, Batch A gate unchanged.
 - Verifier: `files/tests/test_early_story_shadow.py` (5 tests).
 
-### F-321 — Fresh-board checklist 5 FAILs were verifier/projection mismatches
-
-- Date: 2026-12-11
-- Severity: HIGH
-- Source: `files/run_checklist.py`, `files/build_report.py`, `files/verify_fixtures_file.py`, `files/story_validator.py`, `files/engine_selfcheck.py`, `files/acquire.py`.
-- Claim: fresh board checklist exit 1 with acq-count, an-scored-share, slip-build, rep-fixtures, st-story-rules FAIL; all-fixtures 7/9; booker post-verify 64 problems. Each traced to a verifier/projection mismatch, not a board defect: non-board empty inventories, D-20 flag treated as gate, leg value_edge/c_hat dropped by the slips projection, empty-inventory unavailable set, corners Phase 2 exemption not mirrored in the validator, codes resolved by display name instead of category and alternative-market legs compared to the final selection.
-- Evidence: `~/workspace/scratch/fresh-board-2026-12-11/checklist_fresh.log` plus `~/workspace/daily-runs/2026-12-11/checklist.json`; fixed checklist on the same board: acq-count WARN, an-scored-share WARN, rep-fixtures PASS, st-story-rules WARN, booker verify 0 problems.
-- Status: fixed
-- Fix: classify empty inventory by board membership (board fixture still FAILs), scored-share below floor WARN per D-20, leg projection carries value_edge/c_hat/bookAs/level/score_breakdown, accumulated legs presented rank-ordered, fixtures verifier unavailable set includes empty inventory, story validator mirrors corners exemption as WARN, booker verify resolves codes by category and checks alternative-market legs against their source, acquire retries empty detail once when listing priced the fixture and records the empty-inventory error.
