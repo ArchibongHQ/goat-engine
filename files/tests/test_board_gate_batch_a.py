@@ -11,6 +11,7 @@ import copy
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import board_gate as bg  # noqa: E402
@@ -22,7 +23,10 @@ def verdict(**kw):
          "market": "1X2", "market_family": "1x2", "outcome": "Home",
          "odds": 1.90, "specifier": "", "confidence": 55.0,
          "value_edge": 3.0, "raw_edge": 2.0, "implied_prob": 52.6,
-         "thin_data": False, "rationale": "Model lambda H 1.60 / A 1.00.",
+         "thin_data": False, "story_data_100": 75,
+         "story_thin_data": False, "news_rows_verified": 2,
+         "odds_check": {"book_odds": 1.90},
+         "odds_retrieved_at": datetime.now(timezone.utc).isoformat(), "rationale": "Model lambda H 1.60 / A 1.00.",
          "score_breakdown": {"data": 80, "confidence": 55, "edge": 55,
                              "lowvar": 50, "news": 70, "total": 60},
          "evaluated_families": {

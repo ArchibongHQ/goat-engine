@@ -4089,7 +4089,18 @@
 - Verifier: `files/tests/test_f329_verifier_supported_split.py` (7 tests) plus recorded-board replay above.
 - Note: Batch E's parallel `honest_counts` split (PR #187) is superseded by this entry's `honest_counts`/`leg_outcome`; Batch E must rebase and drop its duplicate split, keeping render/ledger/family work.
 
-### F-330 — Story gate: selections story-directed only, no non-story fallback
+### F-330 — Two data scores, story-thin ships, false story agreement
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/data_honesty.py`, `files/board_gate.py`, `files/goat_merge.py`, `files/merge_main.py`, `files/build_report.py`.
+- Claim: fresh board verdict vs story data scores diverged >=20 pts on 41/51 selections with slips/report using the higher; 6 story-thin (data_100=39) selections shipped thin_data=False; story_disagrees=False on 51/51 while exact story match was 4/51 and self-check agree 0/51; odds_check on 11/51, rationale odds ~18h stale; engine xG none 51/51 while rationale mentioned preview xG 49/51; news 100 with zero verified rows.
+- Evidence: `board-audit-fresh-2026-12-11/03-data-backing.md` audit 03 (51 selections checked); `files/tests/test_batch_c_data_honesty.py` replay through new gate: 51 selections -> 0 ship (40 data-honesty blocked, 11 odds-check blocked on stale recorded odds), rates exact-match 4/51, self-check agree 0/51.
+- Status: fixed
+- Fix: single published data score = lower of verdict/story (both preserved), published <40 or story-thin gates to NO_BET; divergence >=20 recorded/labelled (sanity replay: rubrics differ by construction, verdict median 85 vs story 55, divergence alone blocked 40/51 fresh-odds selections — double-counting the stricter rubric; fresh-odds replay ships 45/51, 6 thin blocked); story_disagrees truthful exact market+outcome, unaligned disagreement gated, aligned fall-through recorded; odds_check re-derived exact shipped market from inventory retrieved within 2h or gated; xG basis printed (Not publicly available when none); news capped 40 with zero verified rows; board rates published in verdicts doc and report.
+- Verifier: `files/tests/test_batch_c_data_honesty.py` (8 tests).
+
+### F-331 — Story gate: selections story-directed only, no non-story fallback
 
 - Date: 2026-12-11
 - Severity: HIGH

@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
 
 def _usable_tmpdir():
@@ -45,7 +46,9 @@ from goat_merge import (  # noqa: E402
 
 
 def _event_1x2(home=2.00, draw=3.50, away=4.00):
-    return {"eventId": "sr:match:1", "odds": {"markets": [
+    return {"eventId": "sr:match:1", "odds": {
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        "markets": [
         {"name": "1X2", "outcomes": {"Home": home, "Draw": draw, "Away": away}},
         {"name": "Over/Under", "outcomes": {"Over 2.5": 2.10, "Under 2.5": 1.75}},
         {"name": "Draw No Bet", "outcomes": {"Home": 1.50, "Away": 2.60}},
@@ -80,7 +83,8 @@ def _verdict(**kw):
                              "lowvar": 50, "news": 50},
          "combined_score": 53.0, "p_win": 0.55, "p_draw": 0.25,
          "pivoted": False, "thin_data": False, "previews_found": 3,
-         "level": "Senior", "market_family": "1x2"}
+         "level": "Senior", "market_family": "1x2",
+         "story_data_100": 55, "news_rows_verified": 1}
     v.update(kw)
     # R29 story gate: clean selection is story-directed by default.
     if "story_pick" not in kw:
