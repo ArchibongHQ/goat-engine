@@ -47,6 +47,10 @@ from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVE_DIR = "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files"
+# Snapshot before this module imports anything: modules already in
+# sys.modules belong to earlier-collected tests (or the runner) and
+# must never be evicted below (F-293).
+_PREEXISTING_MODULES = set(sys.modules)
 sys.path.insert(0, LIVE_DIR)
 sys.path.insert(0, HERE)  # merged modules shadow the live originals
 
@@ -70,10 +74,27 @@ from call_counter import CallCounter, QuotaExceededError
 # missing for the eviction.
 while LIVE_DIR in sys.path:
     sys.path.remove(LIVE_DIR)
+# F-293: evict ONLY modules this import newly pulled in from LIVE_DIR.
+# The old blanket eviction deleted every LIVE_DIR module, which when
+# the suite runs live includes (a) this test module itself
+# (LIVE_DIR/tests/test_e2_real_shape.py) — pytest then dies at
+# collection with KeyError: 'test_e2_real_shape' — and (b) code
+# modules earlier tests already imported (closing_snapshot_driver,
+# fotmob_xg_refresh, ...). Those tests keep references to the evicted
+# objects while a later `import closing_odds` / `import xg_prep`
+# inside a test creates a SECOND module object, so mock.patch on the
+# new object never reaches the driver holding the old one
+# (test_closing_odds_h3 checkpoint mismatch, test_d26_fotmob_refresh
+# exit 2). Pre-existing modules and anything under tests/ stay.
+_LIVE_PREFIX = os.path.abspath(LIVE_DIR) + os.sep
+_TESTS_PREFIX = os.path.join(_LIVE_PREFIX, "tests") + os.sep
 for _name in [n for n, m in list(sys.modules.items())
-              if getattr(m, "__file__", "")
-              and os.path.abspath(m.__file__).startswith(
-                  os.path.abspath(LIVE_DIR) + os.sep)]:
+              if n not in _PREEXISTING_MODULES
+              and n != __name__
+              and getattr(m, "__file__", "")
+              and os.path.abspath(m.__file__).startswith(_LIVE_PREFIX)
+              and not os.path.abspath(m.__file__).startswith(
+                  _TESTS_PREFIX)]:
     del sys.modules[_name]
 
 
@@ -85,6 +106,14 @@ def _branch_modules():
     code, so they resolve the worktree modules here (LIVE_DIR was
     evicted from sys.path and sys.modules above, so a fresh import
     re-resolves from the worktree files/ dir)."""
+    # The tree under test is HERE's parent (repo files/ in a worktree,
+    # live files/ live). In a full suite another test module has
+    # usually put it on sys.path already; standalone from tests/ it
+    # has not, and the eviction above removed LIVE_DIR — without this
+    # the re-import dies with ModuleNotFoundError (F-293).
+    _files_dir = os.path.dirname(HERE)
+    if _files_dir not in sys.path:
+        sys.path.insert(0, _files_dir)
     import sharp_closing as branch_sharp
     import capture_fixture_ids as branch_capture
     import sharp_history_pull as branch_pull
