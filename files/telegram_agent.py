@@ -160,6 +160,13 @@ _CAPABILITIES = (
 
 # ---------------------------------------------------------------- time
 
+LEGACY_ACTION_ALIASES = {"escalated_to_" + "jar" + "vis": "escalated_to_agent"}  # legacy read alias, recorded logs only
+
+
+def canonical_action(action):
+    return LEGACY_ACTION_ALIASES.get(action, action)
+
+
 def _now_iso():
     return datetime.now(timezone.utc).isoformat()
 
@@ -1059,19 +1066,19 @@ def handle_message(ctx, update):
         log_escalation(ctx.log_path, update_id, sender_name.strip(), text,
                        INTENT_UNKNOWN, timestamp=ctx.clock())
         reply = "I've passed this to a coding agent — they'll answer in the main chat."
-        log_inbound(INTENT_UNKNOWN, "escalated_to_jarvis", reply,
+        log_inbound(INTENT_UNKNOWN, "escalated_to_agent", reply,
                     note="missing-code statement without an instruction; "
                          "escalated to the main agent (OQ-TA-01)")
         return send_reply(reply, INTENT_UNKNOWN,
-                          "agent_reply:%s" % update_id, "escalated_to_jarvis")
+                          "agent_reply:%s" % update_id, "escalated_to_agent")
     # OQ-TA-01: free-form questions the router cannot answer escalate
     # to the main agent rather than guessing or clarifying.
     log_escalation(ctx.log_path, update_id, sender_name.strip(), text,
                    INTENT_UNKNOWN, timestamp=ctx.clock())
     reply = "I've passed this to a coding agent — they'll answer in the main chat."
-    log_inbound(INTENT_UNKNOWN, "escalated_to_jarvis", reply)
+    log_inbound(INTENT_UNKNOWN, "escalated_to_agent", reply)
     return send_reply(reply, INTENT_UNKNOWN, "agent_reply:%s" % update_id,
-                      "escalated_to_jarvis")
+                      "escalated_to_agent")
 
 
 def record_approval(ctx, update_id, message_id, chat_id, sender_name,

@@ -47,7 +47,7 @@ Outputs (all inside the run folder):
 
 Dry-run (--dry-run): the four board inputs (+ checklist.json and
 pool_weights.json when present) are copied into a fresh scratch dir
-under $TMPDIR (default ~/workspace/scratch/neural-engine/ne8-jarvis-cli)
+under $TMPDIR (default ~/workspace/scratch/neural-engine/ne8-agent-cli)
 and the whole run happens there. The live run folder is hashed before
 and after and reported untouched.
 
@@ -75,7 +75,7 @@ WAT = ZoneInfo("Africa/Lagos")
 CLI_VERSION = "goat-verify 1.0.0"
 AGENT_VERSION = "goat-verifier-agent 1.0.0"
 DEFAULT_SCRATCH = os.path.expanduser(
-    "~/workspace/scratch/neural-engine/ne8-jarvis-cli")
+    "~/workspace/scratch/neural-engine/ne8-agent-cli")
 DEFAULT_VERIFIER_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files")
 DELIVERY_DEADLINE_WAT = "06:00"

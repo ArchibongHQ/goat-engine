@@ -126,6 +126,12 @@ def main():
     ev_map = {e["eventId"]: e for e in events}
     fx_ids = [f["eventId"] for f in fixtures]
     missing_ids = [i for i in fx_ids if i not in ev_map]
+    # Builder renders "Acquisition record unavailable" for a fixture
+    # with no market inventory, whether absent from events.json or
+    # present with an empty markets list (kicked-off re-acquire).
+    unavailable_ids = [i for i in fx_ids
+                       if i not in ev_map
+                       or not ((ev_map[i].get("odds") or {}).get("markets"))]
     expected_order = [f["eventId"] for f in
                       sorted(fixtures, key=lambda f: (f.get("ko") or "", f.get("eventId") or ""))]
 
@@ -152,7 +158,7 @@ def main():
                         if "Acquisition record unavailable" in blk]
     c1 = (len(blocks) == len(fixtures) and not dupes and not missing_in_html
           and not extra_in_html and html_order == expected_order
-          and sorted(no_record_blocks) == sorted(missing_ids))
+          and sorted(no_record_blocks) == sorted(unavailable_ids))
     record(1, "Fixture presence", c1, [
         "fixtures.json count: %d; <section> blocks in HTML: %d" % (len(fixtures), len(blocks)),
         "duplicate eventIds in HTML: %s" % (dupes or "none"),
@@ -161,7 +167,7 @@ def main():
         "HTML order == fixtures sorted by (ko, eventId): %s" % (html_order == expected_order),
         "fixtures missing from events.json: %d %s" % (len(missing_ids), missing_ids),
         "'Acquisition record unavailable' blocks: %d, ids match missing set: %s"
-        % (len(no_record_blocks), sorted(no_record_blocks) == sorted(missing_ids)),
+        % (len(no_record_blocks), sorted(no_record_blocks) == sorted(unavailable_ids)),
         "dashboard printed count: see builder stdout (184 rendered, 125 with verdict, 59 without)",
     ])
 

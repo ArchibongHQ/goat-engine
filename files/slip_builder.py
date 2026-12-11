@@ -2010,6 +2010,26 @@ def _family_candidates(cat, eligible, verdicts, cfg):
 
 
 
+def _apply_combined_odds_cap(cat, legs, cfg, notes):
+    """Peter 11 Dec 2026: cap Match/non-lottery top_n slips at ~1000
+    combined (config global.combined_odds_cap). Band slips and the
+    Lottery quota are exempt. Drops lowest-ranked legs, counted."""
+    spec = ((cfg or {}).get("global") or {}).get("combined_odds_cap") or {}
+    cap = spec.get("cap")
+    if not cap or cat.get("name") in (spec.get("exempt") or []):
+        return legs
+    if (cat.get("build") or {}).get("quota"):
+        return legs
+    legs = list(legs); dropped = 0
+    while len(legs) > 1 and combined_odds(legs) > float(cap):
+        legs.pop(); dropped += 1
+    if dropped:
+        notes.append(
+            f"combined-odds cap {float(cap):g}: dropped {dropped} "
+            f"lowest-ranked leg(s); combined {combined_odds(legs):.2f}")
+    return legs
+
+
 def _build_top_n(cat, eligible, cfg, verdicts=None):
     build = cat["build"]
     if _family_sources(cat):
@@ -2030,6 +2050,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         notes = ["family pool: %s candidate(s) from evaluated "
                  "best lines + final selections, ranked by calibrated "
                  "edge" % len(pool)]
+        legs = _apply_combined_odds_cap(cat, legs, cfg, notes)
         return legs, len(pool), shortfall, notes
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
@@ -2060,6 +2081,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                      + (" (early fixtures kicked off)" if build["pool"] ==
                         "eligible_early" else ""))
     notes = []
+    legs = _apply_combined_odds_cap(cat, legs, cfg, notes)
     return legs, qualified, shortfall, notes
 
 
@@ -2261,6 +2283,9 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
                     "identical to Lottery ticket leg set and no distinct "
                     "candidate exists — duplicate dedup will empty it")
     qualified = len(pool)
+    # Rank-order presentation (see Tier 1 note): band-fit swaps may
+    # disturb accumulation order; the slip contract is rank order.
+    legs = RANKERS[_effective_rank_key(cat)](legs)
     shortfall = _accumulate_shortfall(
         legs, prod, target, cap, qualified,
         "empty: no eligible leg in the pool",
@@ -2488,6 +2513,9 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
     legs, prod, stopped, nxt = _accumulate_take(
         ranked, target, cap, build.get("ceiling"))
     qualified = len(pool)
+    # Rank-order presentation (see Tier 1 note): band-fit swaps may
+    # disturb accumulation order; the slip contract is rank order.
+    legs = RANKERS[_effective_rank_key(cat)](legs)
     shortfall = _accumulate_shortfall(
         legs, prod, target, cap, qualified,
         "empty: no evaluated Over 1.5 line in the pool",
@@ -3341,6 +3369,11 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         shortfall = ("no slip: book test failed — "
                      + "; ".join(acc["failed_tests"]) + "; " + acc_txt)
         return [], qualified, shortfall, notes
+    # Present in c_hat rank order: ceiling-fit accumulation may take
+    # a later leg before an earlier one, but slips.json legs are
+    # rank-ordered by contract (checklist slip-build verifies it).
+    would_be = sorted(would_be, key=lambda r: (-(r.get("c_hat") or 0),
+                                               r.get("kickoff_wat") or ""))
     legs = [_tier1_synthetic_leg(verdict_by_id[r["eventId"]], r,
                                  sharp_closes=sharp_closes,
                                  sharp_missing_reason=sharp_missing_reason,
@@ -4231,7 +4264,7 @@ LEG_FIELDS = (
     "kickoff_wat", "league", "level", "market", "market_family",
     "market_id", "odds", "outcome", "p_model_pct", "pivoted",
     "raw_edge", "raw_prob", "score_breakdown", "sourced_from",
-    "specifier", "thin_data", "value_edge",
+    "specifier", "thin_data", "value_edge", "c_hat",
 )
 
 
