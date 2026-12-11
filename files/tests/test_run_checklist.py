@@ -980,5 +980,197 @@ class TestXgFresh(ChecklistCase):
         self.assertIn("never ran", items["acq-xg-fresh"]["evidence"])
 
 
+class TestPhase1Families(ChecklistCase):
+    # 11 Dec 2026: the hardcoded 19-key canonical set lacked the three
+    # Phase 1 families, FAILing an-checklist on every Phase-1 board.
+    # The register now derives from goat_merge.py (22 keys).
+    def test_register_is_phase1_22_keys(self):
+        self.assertEqual(len(rc.CANONICAL), 22)
+        for key in ("anytime_goalscorer", "draw_or_btts", "shots_on_target"):
+            self.assertIn(key, rc.CANONICAL)
+
+    def test_phase1_board_passes_an_checklist(self):
+        ef = {k: "x" for k in rc.CANONICAL}
+        self.vs = [verdict(evaluated_families=ef)]
+        self.ev = [event(odds={"markets": [
+            {"name": "1X2"}, {"name": "Over/Under"},
+            {"name": "Draw Or GG/NG"}, {"name": "Anytime Goalscorer"},
+            {"name": "Shots on Target Over/Under"},
+            {"name": "Home Team Shots on Target O/U"}]})]
+        _code, items = self.check()
+        self.assertEqual(items["an-checklist"]["status"], "PASS",
+                         items["an-checklist"]["evidence"])
+
+    def test_non_canonical_key_still_fails(self):
+        ef = {k: "x" for k in rc.CANONICAL}
+        ef["mystery_family"] = "x"
+        self.vs = [verdict(evaluated_families=ef)]
+        _code, items = self.check()
+        self.assertEqual(items["an-checklist"]["status"], "FAIL")
+        self.assertIn("mystery_family", items["an-checklist"]["evidence"])
+
+    def test_market_families_maps_phase1_markets(self):
+        self.assertIn("draw_or_btts", rc.market_families("Draw Or GG/NG"))
+        self.assertIn("anytime_goalscorer",
+                      rc.market_families("Anytime Goalscorer"))
+        self.assertIn("shots_on_target",
+                      rc.market_families("Shots on Target Over/Under"))
+        self.assertIn("shots_on_target",
+                      rc.market_families("Home Team Shots on Target O/U"))
+        self.assertEqual(rc.market_families("Player 1st half shots on target"),
+                         set())
+        self.assertNotIn("anytime_goalscorer",
+                         rc.market_families("Last Goalscorer"))
+
+
+class TestPhase4SlipRanking(ChecklistCase):
+    # 11 Dec 2026: slip-build knew only combined_score, FAILing a
+    # correctly built story_conviction thousand_odds. Ranking now
+    # reads each category's rank_key from slips_config.json.
+    def setUp(self):
+        super().setUp()
+        self._old_env = {k: os.environ.get(k) for k in
+                         ("GOAT_PHASE4_PRICE_BLIND_RANKING",
+                          "GOAT_PHASE7_OBJECTIVE")}
+        os.environ["GOAT_PHASE4_PRICE_BLIND_RANKING"] = "1"
+        os.environ["GOAT_PHASE7_OBJECTIVE"] = "1"
+
+    def tearDown(self):
+        for k, v in self._old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def _leg(self, event_id, **kw):
+        leg = dict(self.vs[0], eventId=event_id, home="Home " + event_id[-3:])
+        leg.update(kw)
+        return leg
+
+    def test_edge_ranked_top5_passes_despite_combined_order(self):
+        legs = [self._leg("sr:match:401", combined_score=50,
+                          score_breakdown={"edge": 9.0}),
+                self._leg("sr:match:402", combined_score=90,
+                          score_breakdown={"edge": 4.0})]
+        self.slips = {"top_5": {"legs": legs}}
+        _code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "PASS",
+                         items["slip-build"]["evidence"])
+        self.assertIn("top_5=edge", items["slip-build"]["evidence"])
+
+    def test_misordered_edge_slip_fails(self):
+        legs = [self._leg("sr:match:401", score_breakdown={"edge": 4.0}),
+                self._leg("sr:match:402", score_breakdown={"edge": 9.0})]
+        self.slips = {"top_5": {"legs": legs}}
+        _code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "FAIL")
+        self.assertIn("edge", items["slip-build"]["evidence"])
+
+    def test_story_conviction_tuple_order_passes(self):
+        legs = [self._leg("sr:match:401", combined_score=50,
+                          story_conviction=[80, 5, 0.7, 3.0]),
+                self._leg("sr:match:402", combined_score=90,
+                          story_conviction=[80, 5, 0.7, 1.0]),
+                self._leg("sr:match:403", combined_score=99,
+                          story_conviction=None, raw_prob=95)]
+        self.slips = {"thousand_odds": {"legs": legs}}
+        _code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "PASS",
+                         items["slip-build"]["evidence"])
+
+    def test_misordered_story_conviction_slip_fails(self):
+        legs = [self._leg("sr:match:401",
+                          story_conviction=[60, 5, 0.7, 3.0]),
+                self._leg("sr:match:402",
+                          story_conviction=[80, 5, 0.7, 1.0])]
+        self.slips = {"hundred_odds": {"legs": legs}}
+        _code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "FAIL")
+        self.assertIn("story_conviction", items["slip-build"]["evidence"])
+
+    def test_flag_off_reads_legacy_combined_score(self):
+        os.environ.pop("GOAT_PHASE4_PRICE_BLIND_RANKING", None)
+        legs = [self._leg("sr:match:401", combined_score=90,
+                          score_breakdown={"edge": 1.0}),
+                self._leg("sr:match:402", combined_score=50,
+                          score_breakdown={"edge": 9.0})]
+        self.slips = {"defensible_10": {"legs": legs}}
+        _code, items = self.check()
+        self.assertEqual(items["slip-build"]["status"], "PASS",
+                         items["slip-build"]["evidence"])
+
+
+class TestWaDeliverBoardBinding(ChecklistCase):
+    # 11 Dec 2026: morning WhatsApp jobs satisfied wa-deliver for a
+    # replacement board that never created its own. PASS now binds to
+    # jobs created for THIS board.
+    def setUp(self):
+        super().setUp()
+        self.crons = tempfile.mkdtemp()
+        self._old_wa_dir = os.environ.get("GOAT_WA_CRONS_DIR")
+        os.environ["GOAT_WA_CRONS_DIR"] = self.crons
+        self.run_date = os.path.basename(self.dir)
+        self.codes = {"slips": [{"category": "top_5", "code": "NEW123",
+                                 "legs": 1, "requested": 1,
+                                 "totalOdds": 1.30, "error": None}]}
+
+    def tearDown(self):
+        if self._old_wa_dir is None:
+            os.environ.pop("GOAT_WA_CRONS_DIR", None)
+        else:
+            os.environ["GOAT_WA_CRONS_DIR"] = self._old_wa_dir
+
+    def _job(self, kind, body, age_seconds):
+        path = os.path.join(
+            self.crons,
+            f"goat-{kind}-whatsapp-{self.run_date}"
+            "__runonce@2026-12-11T06:10:00.md")
+        with open(path, "w") as f:
+            f.write(body)
+        import time
+        old = time.time() - age_seconds
+        os.utime(path, (old, old))
+        return path
+
+    def test_stale_morning_jobs_do_not_pass_replacement(self):
+        self._job("board", "old board OLD999", 7200)
+        self._job("all-fixtures", "old fixtures", 7200)
+        _code, items = self.check(extra=["--delivered", "delivered"])
+        self.assertEqual(items["wa-deliver"]["status"], "FAIL",
+                         items["wa-deliver"]["evidence"])
+        self.assertIn("stale", items["wa-deliver"]["evidence"])
+
+    def test_fresh_jobs_pass(self):
+        self._job("board", "new board NEW123", 0)
+        self._job("all-fixtures", "new fixtures", 0)
+        _code, items = self.check(extra=["--delivered", "delivered"])
+        self.assertEqual(items["wa-deliver"]["status"], "PASS",
+                         items["wa-deliver"]["evidence"])
+
+    def test_board_job_carrying_current_code_passes_when_old(self):
+        self._job("board", "replacement NEW123", 7200)
+        self._job("all-fixtures", "new fixtures", 0)
+        _code, items = self.check(extra=["--delivered", "delivered"])
+        self.assertEqual(items["wa-deliver"]["status"], "PASS",
+                         items["wa-deliver"]["evidence"])
+
+
+class TestRepCalibCapWarn(ChecklistCase):
+    # 11 Dec 2026: OddsPapi projected-spend cap FAILed rep-calib
+    # (blocking). Spend control is not board correctness: WARN only.
+    def test_cap_breach_warns_not_fails(self):
+        # Dated run folder: the manifest refuses a non-date folder.
+        self.dir = os.path.join(self.dir, "2026-12-11")
+        os.makedirs(self.dir)
+        with open(os.path.join(self.dir, "cost.json"), "w") as f:
+            json.dump({"oddspapi_calls": 100000,
+                       "oddspapi_calls_month_to_date": 100000}, f)
+        _code, items = self.check()
+        self.assertEqual(items["rep-calib"]["status"], "WARN",
+                         items["rep-calib"]["evidence"])
+        self.assertIn("non-blocking", items["rep-calib"]["evidence"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
