@@ -3953,3 +3953,13 @@
 - Status: fixed
 - Fix: `delivery_completeness` checks absence per channel: once any board family (codes/report/all-fixtures, canonicalised across sender label variants) is SENT, every family must be SENT; never-attempted and INTENDED/AMBIGUOUS/NOT_SENT-only families are named. Withheld-only day is complete. Wired into `pipeline_health.py check` past 06:00 WAT (06:05 cron): partial board or unreadable ledger alerts exit 2 same morning. Scope: ledger-recorded channels (Telegram); WhatsApp/main-chat sends are not in this ledger and remain unverified by this guard.
 - Verifier: `files/tests/test_f317_delivery_completeness.py` (9 tests) + live-ledger runs above.
+
+### F-318 — WhatsApp/main-chat sends unverifiable by completeness guard
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/delivery_ledger.py`, pipeline cron mirror.
+- Claim: F-317 guard covered Telegram only; WhatsApp board/all-fixtures/Feeling Lucky and main-chat delivery had no ledger entries, so a missing send on those channels could not alert.
+- Evidence: 11 Dec WhatsApp landing verified only in run log (cron runs board/all-fixtures/Feeling Lucky succeeded); no ledger entries existed.
+- Status: fixed
+- Fix: `record_channel_delivery` + `record-delivery` CLI record WhatsApp/main sends from evidence only (cron run verified / read-back), append-only, identical evidence deduplicates, corrected board creates attempt-N. Completeness expectations are channel-aware: WhatsApp board+all_fixtures+feeling_lucky, main codes/report/all_fixtures, Telegram unchanged. Pipeline cron instructs recording after verification/presentation; never record without evidence, never resend. 11 Dec backfilled from run-log cron-run evidence.
