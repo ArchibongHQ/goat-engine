@@ -150,7 +150,7 @@ class TestLabelToBook(unittest.TestCase):
         "1H Over 1.5": ("1st Half - Over/Under", "total=1.5", "Over 1.5"),
         "2H Over 0.5": ("2nd Half - Total", "total=0.5", "Over 0.5"),
         "2H Over 1.5": ("2nd Half - Total", "total=1.5", "Over 1.5"),
-        "Both Halves Under 1.5 - No": ("Both Halves Under X.5", "", "No"),
+        "Both Halves Under 1.5 - No": ("Both Halves Under X.5", "total=1.5", "No"),
         "Win Either Half Home": ("Home To Win Either Half", "", "Yes"),
         "Win Either Half Away": ("Away To Win Either Half", "", "Yes"),
         "Goal Bounds 1-3": ("Goal Bounds", "", "1-3"),
