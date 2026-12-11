@@ -30,16 +30,12 @@ Fix (slip_builder.py): apply_exact_duplicate_dedup(), called at the
 end of build_slips() so every downstream consumer (slips.json, the
 booker, the report) sees the same board.
 
-Phase 4 (adopted slip list, Peter 10 Dec 2026 19:50 WAT): the dedup
-is REMOVED. Identical leg sets across slips are the expected outcome
-— slips are cuts of the same top-best pool — so with the Phase 4 flag
-ON the dedup does not run and both slips keep their legs. The
-function itself stays: it IS the flag-OFF path. The unit tests and
-the replays below pin the OFF behaviour (unchanged); the new
-TestPhase4DedupRemoved class pins the ON behaviour (identical sets
-survive). The flag is patched in those tests via
-slip_builder._phase4_enabled — the helper lives in goat_scoring.py
-(worker A) and no test here depends on its env var name.
+Re-affirmed 11 Dec 2026 (D-21): the dedup runs flag ON and OFF.
+The 11 Dec second board's twenty-thousand pool was identical to
+Lottery and minted the same code, removed by hand; the builder now
+emits one slip plus a recorded reason, never a duplicate code.
+TestIdenticalSlipGuard pins both flag states. The flag is patched
+via slip_builder._phase4_enabled.
 
 Run from files/tests: python3 -m unittest test_f10_opp1_dedup -v
 """
@@ -194,10 +190,9 @@ class Phase4On:
         return self._patch.__exit__(*exc)
 
 
-class TestPhase4DedupRemoved(unittest.TestCase):
-    """Phase 4: the Opp-1 dedup is removed. Identical leg sets
-    survive with the flag ON; the old behaviour is preserved with
-    the flag OFF (pinned by TestDedupUnit and TestReplay above)."""
+class TestIdenticalSlipGuard(unittest.TestCase):
+    """Identical leg sets emit one slip + recorded reason, flag
+    ON and OFF (11 Dec 2026 twenty-thousand/Lottery duplicate)."""
 
     def setUp(self):
         self._saved_pin = pin_booker_context(slip_builder)
@@ -205,27 +200,20 @@ class TestPhase4DedupRemoved(unittest.TestCase):
     def tearDown(self):
         unpin_booker_context(slip_builder, self._saved_pin)
 
-    def test_board_keeps_identical_slips_flag_on(self):
-        # Full board, flag ON: no slip is emptied as a duplicate of
-        # another, even when two slips hold the same leg set.
-        # Self-contained: the bundled triple fixture, not the live
-        # run folder (which does not exist in CI).
+    def test_board_dedups_identical_slips_flag_on(self):
+        # Full board, flag ON: later duplicates are emptied and
+        # marked, first in board order keeps its legs.
         verdicts, cfg, league_table = load_fixture_triple()
         with Phase4On(True):
             built = slip_builder.build_slips(verdicts, None, cfg,
                                              league_table=league_table)
-        for name, slip in built.items():
-            self.assertNotIn("duplicate_of", slip, name)
-            self.assertNotIn("duplicate_legs", slip, name)
-        # The old 2 Dec triple is still a triple — all three slips
-        # hold the same legs — but all three keep them now.
-        triple = [built[n]["legs"] for n in
-                  ("thousand_odds", "lottery_ticket",
-                   "twenty_thousand_odds")]
-        self.assertTrue(all(len(legs) > 0 for legs in triple))
-        sets = [{v["eventId"] for v in legs} for legs in triple]
-        self.assertEqual(sets[0], sets[1])
-        self.assertEqual(sets[1], sets[2])
+        self.assertEqual(len(built["thousand_odds"]["legs"]), 15)
+        for dup in ("lottery_ticket", "twenty_thousand_odds"):
+            self.assertEqual(built[dup]["legs"], [], dup)
+            self.assertEqual(built[dup]["duplicate_of"],
+                             "thousand_odds", dup)
+            self.assertTrue(any("Identical to thousand_odds" in n
+                                for n in built[dup]["notes"]), dup)
 
     def test_board_still_dedups_flag_off(self):
         # Same board, flag OFF: the old behaviour — the later

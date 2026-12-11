@@ -1332,8 +1332,11 @@ def _goat_scoring_sibling():
 #     14 scored days; keep if it wins as a slip at least twice or its
 #     legs hit at least 75%; retire otherwise. The verdict comes at
 #     the weekly review.
-#   - Opp-1 exact-duplicate dedup is REMOVED: identical leg sets
-#     across slips survive (they are cuts of the same top-best pool).
+#   - Opp-1 exact-duplicate dedup STAYS (re-affirmed 11 Dec 2026):
+#     identical leg sets across slips emit one slip; later duplicates
+#     are emptied with a recorded reason (D-21, one code per product).
+#     The 11 Dec second board's twenty-thousand pool was identical to
+#     Lottery and minted the same code, removed by hand.
 #   - 1000-odds cap is 40 (the config already said 40; the stale "25"
 #     note was fixed earlier — see _build_composite).
 #   - Overnight is uncapped: all supported early selections (n=40,
@@ -3250,12 +3253,10 @@ def _slip_leg_set(legs):
 def apply_exact_duplicate_dedup(built):
     """Drop exact-duplicate slips from a built board (Opp-1, option b).
 
-    Phase 4 (adopted slip list, Peter 10 Dec 2026): this dedup is
-    REMOVED — identical leg sets across slips survive, because slips
-    are cuts of the same top-best pool. The function remains only for
-    the flag-OFF path: build_slips() calls it only while the Phase 4
-    flag is OFF. Do not delete it (and do not call it unconditionally)
-    — the OFF board depends on it, and its unit tests pin it.
+    Runs unconditionally (re-affirmed 11 Dec 2026, D-21): identical
+    leg sets across categories emit one slip plus a recorded reason,
+    never a duplicate code — the 11 Dec twenty-thousand/Lottery pair
+    minted the same code and had to be removed by hand.
 
     ``built`` is the ordered dict build_slips() returns (name ->
     {"legs": [...], ...}), in board order. When two slips hold the
@@ -3682,16 +3683,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         f"slip list {list(out)} != approved {approved}")
     assert not (set(out) & retired), (
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
-    # Opp-1 (5 Dec 2026, option b): exact-duplicate slips book once.
-    # Runs here so every downstream consumer (slips.json, the booker,
-    # the report) sees the same board. Phase 4 REMOVES it (adopted
-    # slip list, Peter 10 Dec 2026): identical leg sets across slips
-    # are the expected outcome — slips are cuts of the same top-best
-    # pool — so flag ON the dedup does not run and both slips keep
-    # their legs. The function stays: it IS the flag-OFF path, and
-    # its unit tests pin that path.
-    if not _phase4_enabled():
-        apply_exact_duplicate_dedup(out)
+    # Opp-1 (5 Dec 2026, option b; re-affirmed 11 Dec 2026, D-21):
+    # exact-duplicate slips book once, flag ON or OFF. Runs here so
+    # every downstream consumer (slips.json, the booker, the report)
+    # sees the same board; later duplicates are emptied with the
+    # recorded reason, so no duplicate code can be minted.
+    apply_exact_duplicate_dedup(out)
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)

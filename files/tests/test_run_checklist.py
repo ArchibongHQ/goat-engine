@@ -253,6 +253,18 @@ class TestBookVerify(ChecklistCase):
         code, items = self.check()
         self.assertEqual(items["slip-merge"]["status"], "PASS", items["slip-merge"]["evidence"])
 
+    def test_display_keyed_booking_passes_slip_merge(self):
+        # 11 Dec 2026 second board: slips.json keys by normalized
+        # category, booking file keys by DISPLAY name. slip-merge
+        # must resolve normalized -> display, not report missing.
+        leg = dict(self.vs[0])
+        self.slips = {"hundred_odds": {"legs": [leg]}}
+        self.booking = self.booking_for([leg])
+        self.booking["slips"] = {"100 odds": self.booking["slips"]["top_10"]}
+        code, items = self.check()
+        self.assertEqual(items["slip-merge"]["status"], "PASS",
+                         items["slip-merge"]["evidence"])
+
     def test_unaccounted_shortfall_fails_slip_merge(self):
         # A slip leg that is neither booked nor unmatched is a merge failure:
         # the booking does not account for the board's slip.

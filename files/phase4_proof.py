@@ -47,8 +47,9 @@ What it checks (each item PASS / FAIL / SKIP with the reason):
       VALID_RANK_KEYS.
   S1  Top 5 builds 5 / ships short, never pads (SKIP while the
       Top 5 slip is not in the config -- worker B).
-  S2  Opp-1 dedup gone: a 10-leg board's Lottery ticket and
-      Defensible 10 hold the same 10 legs, both non-empty.
+  S2  Opp-1 dedup stays (re-affirmed 11 Dec 2026, D-21): a
+      10-leg board's Lottery ticket keeps the 10 legs and the
+      identical Defensible 10 is emptied as its duplicate.
   S3  1000-odds cap note reads 40 (build.cap and max_legs 40).
   S4  Overnight has no n=6 (uncapped: no n, or n >= the 40-leg
       pipeline ceiling).
@@ -481,8 +482,10 @@ def _check_slip_list(results):
                           "shortfall %r) -- worker B"
                           % (len(legs), qualified,
                              top5.get("shortfall")))
-    # S2: Opp-1 dedup gone -- a 10-leg board's Lottery ticket and
-    # Defensible 10 hold the same 10 legs, both non-empty.
+    # S2: Opp-1 dedup stays (re-affirmed 11 Dec 2026, D-21) -- a
+    # 10-leg board's Lottery ticket and Defensible 10 would hold
+    # the same 10 legs; the later duplicate is emptied with a
+    # recorded reason so no duplicate code can be minted.
     vs = [_make_verdict(i, combined=100.0 - 8.0 * i)
           for i in range(1, 11)]
     _set_flag(True)
@@ -493,18 +496,22 @@ def _check_slip_list(results):
     finally:
         _set_flag(False)
     lot = (built.get("lottery_ticket") or {}).get("legs") or []
-    def10 = (built.get("defensible_10") or {}).get("legs") or []
-    if len(lot) == 10 and len(def10) == 10 and \
-            [v["eventId"] for v in lot] == [v["eventId"] for v in def10]:
+    def10_slip = built.get("defensible_10") or {}
+    def10 = def10_slip.get("legs") or []
+    if len(lot) == 10 and def10 == [] and \
+            def10_slip.get("duplicate_of") == "lottery_ticket":
         results.check("S2", "PASS",
-                      "Lottery ticket and Defensible 10 both hold the "
-                      "same 10 legs (Opp-1 dedup gone)")
+                      "Lottery ticket keeps the 10 legs; identical "
+                      "Defensible 10 emptied as its duplicate "
+                      "(Opp-1 dedup, D-21)")
     else:
         results.check("S2", "FAIL",
-                      "identical leg sets do not both survive "
-                      "(lottery %d legs, defensible %d legs) -- "
-                      "apply_exact_duplicate_dedup still runs, worker B"
-                      % (len(lot), len(def10)))
+                      "identical leg sets not deduped "
+                      "(lottery %d legs, defensible %d legs, "
+                      "duplicate_of %r) -- "
+                      "apply_exact_duplicate_dedup must run flag ON"
+                      % (len(lot), len(def10),
+                         def10_slip.get("duplicate_of")))
     # S3: 1000-odds cap note reads 40.
     thou = cats.get("thousand_odds") or {}
     build = thou.get("build") or {}

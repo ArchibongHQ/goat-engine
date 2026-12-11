@@ -657,9 +657,14 @@ def _main(argv=None):
             # driver dropped pre-regen-time verdicts before the report
             # step rebuilt it); the booker's live kickoff check at bind
             # is the remaining guard.
-            book_cmd = ["python3",
-                        os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                     "book_slips_api.py"),
+            _here = os.path.dirname(os.path.abspath(__file__))
+            _booker = os.path.join(_here, "book_slips_api.py")
+            if not os.path.isfile(_booker):
+                # Run-folder layout: driver staged under run-folder/,
+                # booker lives in the parent files dir.
+                _booker = os.path.join(os.path.dirname(_here),
+                                       "book_slips_api.py")
+            book_cmd = ["python3", _booker,
                         "--config", cfg_path, "--run-dir", run_dir,
                         "--journal", regen_journal,
                         "--out-dir", regen_dir]
