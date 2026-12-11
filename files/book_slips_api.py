@@ -42,8 +42,10 @@ marketId so a later audit can verify it.
 Rules (runbook + pipeline AGENTS.md):
 - Codes only — never log in, never stake money. No browser needed.
 - Book slips SEQUENTIALLY (one POST per slip), never in parallel.
-- 10-minute kickoff buffer: drop any leg whose kickoff is inside
-  10 min (kickoff_too_close). Never disable this gate.
+- 30-minute kickoff buffer (F-324): drop any leg whose kickoff is
+  inside 30 min (kickoff_too_close), re-checked per leg at bind AND
+  immediately before each share POST (check-then-act gap booked a
+  leg 26s after kickoff, 11 Dec). Never disable this gate.
 - Book at live price (no EV gate, no odds band, no engine veto).
   F5c exception (8 Dec 2026): at bind time each leg is re-priced
   against the morning price and the Pinnacle fair close when F5a
@@ -156,7 +158,7 @@ LISTING = ("https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents"
            "&pageSize=100&pageNum={page}&todayGames=false&timeline=24")
 EVENT = "https://www.sportybet.com/api/ng/factsCenter/event"
 SHARE = "https://www.sportybet.com/api/ng/orders/share"
-KICKOFF_BUFFER_MIN = 10
+KICKOFF_BUFFER_MIN = 30  # F-324 delivered-board buffer
 PACE = 2.0            # seconds between E2 event fetches (F-198)
 LISTING_PACE = 2.0    # seconds between listing pages — 0.5s triggered
                       # bizCode 19411 rate limits on pages 2+ (6 Dec 2026);
@@ -553,7 +555,7 @@ def _specifier_matches(want, market, outcome_desc=None):
 
 
 # --- binding: slip leg -> live selection (by marketId) ---
-def _kickoff_ok(leg, data):
+def _kickoff_ok(leg, data, now=None):
     """(ok, reason). Uses the live estimateStartTime; falls back to
     the slip's kickoff_wat when the live value is absent."""
     est = (data or {}).get("estimateStartTime")
@@ -572,7 +574,29 @@ def _kickoff_ok(leg, data):
             kickoff = None
     if kickoff is None:
         return True, None  # no kickoff known: fail open, the market check decides
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    if kickoff.tzinfo is None:
+        kickoff = kickoff.replace(tzinfo=timezone.utc)
+    if (kickoff - now).total_seconds() < KICKOFF_BUFFER_MIN * 60:
+        return False, "kickoff_too_close"
+    return True, None
+
+
+def kickoff_recheck(leg, now=None):
+    """F-324 per-leg re-check at mint time from the leg's own
+    kickoff_wat (bound selections carry _kickoff_wat). Unknown
+    kickoff passes: bind already checked live estimateStartTime;
+    a known kickoff inside the buffer always drops."""
+    raw = leg.get("kickoff_wat") or leg.get("_kickoff_wat")
+    if not raw:
+        return True, None
+    try:
+        kickoff = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except Exception:
+        return False, "kickoff_too_close"
+    if kickoff.tzinfo is None:
+        kickoff = kickoff.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
     if (kickoff - now).total_seconds() < KICKOFF_BUFFER_MIN * 60:
         return False, "kickoff_too_close"
     return True, None
@@ -722,6 +746,7 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
         "_outcome": want_out,
         "_market_id": want_mid,
         "_analysed_odds": leg.get("odds"),
+        "_kickoff_wat": leg.get("kickoff_wat"),
     }
     if reprice_record is not None:
         selection["_reprice"] = reprice_record
@@ -1766,6 +1791,33 @@ def main():
                                       "note": "no picks could be mapped — "
                                               "slip dropped, no code"}
                 print(f"{name}: NO CODE (0/{len(legs)} bound)")
+                return
+            # F-324: re-check every leg immediately before minting;
+            # binding happened earlier and kickoff may have arrived.
+            kept = []
+            for s in sels:
+                ok, reason = kickoff_recheck(s)
+                if ok:
+                    kept.append(s)
+                else:
+                    unmatched.append(
+                        {"eventId": s["eventId"], "match": s["_match"],
+                         "market": s["_market"],
+                         "outcome": s["_outcome"],
+                         "market_id": s["_market_id"],
+                         "reason": reason, "reprice": s.get("_reprice")})
+                    print(f"  mint-time drop: {s['_match']} — {reason}")
+            sels = kept
+            if not sels:
+                log["slips"][name] = {"code": None,
+                                      "requested": len(legs),
+                                      "booked": 0, "totalOdds": None,
+                                      "booked_legs": [],
+                                      "unmatched": unmatched,
+                                      "error": None,
+                                      "note": "all legs inside kickoff "
+                                              "buffer at mint — no code"}
+                print(f"{name}: NO CODE (kickoff buffer at mint)")
                 return
             # Split above the 50-leg site cap into sequential parts.
             parts = [sels[i:i + MAX_LEGS_PER_SLIP]
