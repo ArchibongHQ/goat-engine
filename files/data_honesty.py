@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""data_honesty.py — Batch C data/story honesty (audit 03, F-329).
+"""data_honesty.py — Batch C data/story honesty (audit 03, F-330).
 
 Peter's standing rule (11 Dec 2026 21:26 WAT): every selection is
 data-backed and directed by the story selector; no selection ships on
