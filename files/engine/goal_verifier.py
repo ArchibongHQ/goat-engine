@@ -1976,7 +1976,7 @@ def run_goal_verifier(args, params, timestamp):
                 p2["swap_id"] = label_rec.get("swap_id")
                 p2["verifier_label"] = LABEL_VERIFIER_FLAG
                 verdict["verifier_label"] = LABEL_VERIFIER_FLAG
-                # F-325 label split: VERIFIER_FLAG alone diluted to
+                # F-326 label split: VERIFIER_FLAG alone diluted to
                 # the majority state (58/127 slip legs, 11 Dec).
                 # Scope says whether the flag is hard integrity
                 # (excluded from slips) or model disagreement

@@ -1948,7 +1948,7 @@ APPROVED_CATEGORIES = {
     "20,000 odds", "Defensible 10", "Match result 10", "Halves 10",
     "Corners 10", "xG 10", "NONSENIOR", "Overnight",
 }
-# D12 ranking (F-325): each slip ranks by its slips_config rank_key,
+# D12 ranking (F-326): each slip ranks by its slips_config rank_key,
 # not by combined score. Demanding combined-score order flagged
 # every slip on the 11 Dec fresh board. Map display name -> the
 # verdict/leg fields carrying that rank key, best first. A slip
