@@ -102,6 +102,12 @@ def market_grade_key(pick):
     fam = pick.get("market_family")
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
+    if not fam and market == "1X2":
+        return "1x2"
+    if not fam and market in ("1st Half - Total", "2nd Half - Total"):
+        return "halves:totals:fh" if market.startswith("1st") else "halves:totals:sh"
+    if fam == "excluded_goals":
+        fam = "excluded_number_of_goals"
     if not fam and market == "Over/Under":
         # D-12 fallback: Tier 1 calibrated-pool legs can be tag-less,
         # but the exact full-time Over/Under market is unambiguously

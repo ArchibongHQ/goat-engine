@@ -52,6 +52,7 @@ import argparse
 import json
 import math
 import os
+import gzip
 import re
 import sys
 from datetime import datetime, timezone
@@ -72,7 +73,8 @@ SETTLED = ("W", "L", "P", "V", "U")
 
 # ---------------------------------------------------------------- helpers
 def load_verdicts(path):
-    with open(path) as f:
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt") as f:
         doc = json.load(f)
     if isinstance(doc, dict):
         return doc.get("verdicts") or doc.get("selections") or []
@@ -834,6 +836,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     verdicts_path = args.verdicts or os.path.join(args.run_dir, "verdicts.json")
+    if not os.path.isabs(verdicts_path):
+        verdicts_path = os.path.join(args.run_dir, verdicts_path)
     results_path = args.results or os.path.join(args.run_dir, "results.json")
     out_path = args.out or os.path.join(args.run_dir, "scores.json")
     out_dir = os.path.dirname(os.path.abspath(out_path))

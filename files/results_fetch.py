@@ -66,6 +66,7 @@ stay no_result forever.
 """
 
 import argparse
+import gzip
 import html as _html
 import json
 import os
@@ -813,7 +814,10 @@ def fetch_all(events, run_dir, date, workers=8, limit=None, use_cache=True,
 
 def _load_event_list(path):
     """Load an event list file (bare list, or a dict with events/fixtures)."""
-    with open(path) as f:
+    if not os.path.exists(path) and os.path.exists(path + ".gz"):
+        path = path + ".gz"
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt") as f:
         doc = json.load(f)
     if isinstance(doc, dict):
         return doc.get("events") or doc.get("fixtures") or []
