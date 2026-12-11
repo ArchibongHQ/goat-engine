@@ -70,10 +70,10 @@ sys.path.insert(0, HERE)  # tests/: test_story_merge_time helpers
 
 import goat_merge as gm
 import goat_scoring as gs
-import goal_verifier as gv
+from engine import goal_verifier as gv
 import merge_main as mm
 import validate_board as vb
-from goat_verifier_rederive import is_under_direction as gvr_is_under
+from engine.goat_verifier_rederive import is_under_direction as gvr_is_under
 import test_story_merge_time as tmt
 
 FLAG2 = "GOAT_PHASE2_STORY_FIRST"
