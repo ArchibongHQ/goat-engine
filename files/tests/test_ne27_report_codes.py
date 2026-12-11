@@ -235,13 +235,15 @@ class MainEndToEndCase(unittest.TestCase):
                             for s in written))
 
 
-def _table_html(rows):
+def _table_html(rows):  # F-325: honesty section required
     """Minimal slip-codes table: rows is a list of (display, legs, code_html)."""
     body = "".join(
         f"<tr><td>{i}. {d}</td><td class='num'>{n}</td>"
         f"<td class='num'>1.00</td><td class='num'>—</td><td>{c}</td></tr>"
         for i, (d, n, c) in enumerate(rows, 1))
-    return ("<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
+    return ("<h2 id='board-honesty'>Board honesty, eligibility and "
+            "coverage</h2>"
+            "<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
             "<th>Est. hit rate</th><th>Code</th></tr>" + body + "</table>")
 
 

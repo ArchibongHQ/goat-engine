@@ -346,11 +346,26 @@ def honest_counts(leg_results):
     "verified_share": float} — verified means SUPPORTED only.
     """
     counts = {"supported": 0, "contradicted": 0, "unverified": 0}
+    # F-325 label split: supported=0 on the 11 Dec fresh board was
+    # structural — any D4/D5/D6 model disagreement makes the leg
+    # MISMATCH, and their union covered all 46 contradicted legs.
+    # Split contradicted into hard-integrity (D2/D3/D7/D8 disagree)
+    # vs model-disagreement-only so the label means something.
+    counts["contradicted_hard"] = 0
+    counts["contradicted_model_only"] = 0
     for leg in leg_results or []:
         if not isinstance(leg, dict):
             continue
-        counts[tri_state(leg.get("verdict")).lower()] += 1
-    total = sum(counts.values())
+        state = tri_state(leg.get("verdict")).lower()
+        counts[state] += 1
+        if state == "contradicted":
+            checks = leg.get("checks") or {}
+            hard = any((checks.get(c) or {}).get("status") == "DISAGREE"
+                       for c in HARD_ARITHMETIC_CODES)
+            counts["contradicted_hard" if hard
+                   else "contradicted_model_only"] += 1
+    total = (counts["supported"] + counts["contradicted"]
+             + counts["unverified"])
     counts["verified_share"] = (counts["supported"] / total) if total else 0.0
     return counts
 

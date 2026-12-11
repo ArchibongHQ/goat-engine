@@ -4052,3 +4052,14 @@
 - Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/03-data-backing.md`, `04-coherence.md`; replay of fresh verdicts through gated board: 51 -> 28 selections, 21 coherence-blocked, 0 negative-EV/raw<=0 shipped, remaining violations none.
 - Status: fixed
 - Fix: c_hat = raw - band discount capped at raw (discount credited, uplift never); confidence/value/raw/EV recomputed on single calibrated push-adjusted basis; hard-block raw<=0, value<=0, EV<0, evidence delta >10 selection / >5 slips, odds-implied-only; Both Halves Beta shrinkage toward evidence recomputation or 0.65 prior (weight 10); DC/DNB printed p_win_dc/p_push/dc_basis; fall-through story-directed only. Research: Efron-Morris shrinkage, Brown 2008, Guo et al. 2017 calibration.
+
+### F-327 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration, verifier label dilution
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/regenerate_board.py`, `files/run_checklist.py`, `files/delivery_ledger.py`, `files/pipeline_health.py`, `files/slip_eligibility.py`, `files/build_report.py`, `files/engine/phase5_checks.py`, `files/family_edge_audit.py`.
+- Claim: 11 Dec fresh board report missed 3 renamed band codes (QCNNDL/XULNZS/LAZPQ2) and the honesty/eligibility section; completeness passed on second-board WhatsApp/main entries; halves+both_halves 70.6% of selections, Top 5 5/5; self-check supported=0 with contradicted 46/51 diluting the label.
+- Evidence: audits 01/02/05 in `~/workspace/scratch/board-audit-fresh-2026-12-11/`; family audit on scored history (5-6 Dec excluded): halves gap +2.0pts roi/pick -0.094, both_halves gap +15.5pts roi -0.289 (n=32), corners gap +25.4pts roi -0.301 claimed_edge_inflated, AH/DC/goal_bounds underconfident — halves concentration is not supported by realised family returns.
+- Status: fixed
+- Fix: regen verifier iterates codes.json itself (renamed slips included) and requires the honesty section; checklist rep-build asserts honesty section + every booked code present; completeness takes board_generated_at freshness (stale sends named STALE_BEFORE_BOARD) and expected channel kinds (absent channel named), pipeline health derives board time from codes.json; halves super-family 35% cap on generic slips swap-or-drop, never negative pad, board-face concentration warning incl. super-family share; honest_counts splits contradicted hard vs model-only with board explanation; family_edge_audit.py claimed-vs-realised/CLV per family, never pooled.
+- Verifier: `files/tests/test_f327_batch_e.py` (11 tests).

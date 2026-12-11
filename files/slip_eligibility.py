@@ -344,6 +344,13 @@ def format_eligibility_report(report):
         % (report.get("eligible_total", 0),
            report.get("ineligible_total", 0),
            fs.get("hard", 0), fs.get("model_disagreement", 0)))
+    if fs.get("model_disagreement"):
+        lines.append(
+            "Verifier labels split (F-325): hard-integrity flags "
+            "exclude; model-disagreement labels (D4/D5/D6) ship "
+            "labelled. Self-check SUPPORTED requires zero model "
+            "disagreement, so supported=0 alone is not a hard fail "
+            "— read the split, not the headline.")
     for name, entry in (report.get("categories") or {}).items():
         top = ", ".join("%s %d" % (r, n) for r, n in
                         list(entry["exclusion_reasons"].items())[:4])
@@ -521,6 +528,88 @@ def selection_exclusions(built, verdicts, cfg, regen_time=None,
                     "exclusion_reason": reason})
     return out
 
+# F-325: halves super-family concentration guard. Fresh board 11 Dec:
+# halves+both_halves 36/51 selections (70.6%), Top 5 5/5, Defensible
+# 9/10. Correlated-theme exposure: many legs driven by one model
+# basis behave as one oversized position when that basis is wrong.
+# Interim cap 35% on generic slips (family-specific Halves slip and
+# the labelled Lottery exempt; band composites inherit Lottery).
+# Excess halves legs swap for the best eligible non-halves leg with
+# non-negative value, else drop — never pad with negative value and
+# never force a diversity quota into selections themselves.
+HALVES_SUPERFAMILY = ("halves", "both_halves")
+HALVES_MAX_SHARE = 0.35
+HALVES_GUARD_CATEGORIES = ("top_5", "defensible_10",
+                           "twenty_thousand_odds", "xg_10")
+
+
+def _is_halves_leg(leg):
+    return (leg.get("market_family") in HALVES_SUPERFAMILY
+            or leg.get("family") in HALVES_SUPERFAMILY)
+
+
+def halves_share(legs):
+    legs = legs or []
+    if not legs:
+        return 0.0
+    return sum(1 for l in legs if _is_halves_leg(l)) / len(legs)
+
+
+def apply_halves_guard(built, eligible, cfg=None):
+    """Cap halves+both_halves at HALVES_MAX_SHARE on generic slips.
+    Mutates built; returns action/warning lines for the board face."""
+    lines = []
+    pool = sorted(
+        [v for v in eligible or []
+         if not _is_halves_leg(v)
+         and (_num(v.get("value_edge")) or 0) >= 0],
+        key=lambda v: -(_num(v.get("value_edge")) or 0))
+    for name in HALVES_GUARD_CATEGORIES:
+        slip = built.get(name)
+        if not slip or not slip.get("legs"):
+            continue
+        legs = slip["legs"]
+        cap = max(1, int(HALVES_MAX_SHARE * len(legs)))
+        halves = [l for l in legs if _is_halves_leg(l)]
+        if len(halves) <= cap:
+            continue
+        excess = sorted(halves,
+                        key=lambda l: (_num(l.get("value_edge")) or 0))
+        excess = excess[:len(halves) - cap]
+        on_ids = {l.get("eventId") for l in legs}
+        swapped = dropped = 0
+        for leg in excess:
+            repl = next((v for v in pool
+                         if v.get("eventId") not in on_ids), None)
+            idx = legs.index(leg)
+            if repl is not None:
+                legs[idx] = repl
+                on_ids.discard(leg.get("eventId"))
+                on_ids.add(repl.get("eventId"))
+                swapped += 1
+            else:
+                legs.pop(idx)
+                on_ids.discard(leg.get("eventId"))
+                dropped += 1
+        slip["combined_odds"] = slip_builder.combined_odds(legs)
+        note = ("halves guard (F-325): %s halves+both_halves capped "
+                "at %.0f%% (%d swapped for non-halves, %d dropped, "
+                "no negative-value pad)"
+                % (name, 100 * HALVES_MAX_SHARE, swapped, dropped))
+        slip.setdefault("notes", []).append(note)
+        lines.append(note)
+    for name, slip in built.items():
+        legs = (slip or {}).get("legs") or []
+        if len(legs) >= 4 and halves_share(legs) > HALVES_MAX_SHARE:
+            lines.append(
+                "Concentration warning: %s is %.0f%% halves+both_halves "
+                "(%d/%d legs), over the %.0f%% guard — one model basis "
+                "drives this slip" % (name, 100 * halves_share(legs),
+                                      sum(1 for l in legs
+                                          if _is_halves_leg(l)),
+                                      len(legs), 100 * HALVES_MAX_SHARE))
+    return lines
+
 
 def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
     """Build slips with scoped flags + data-rich route.
@@ -553,10 +642,12 @@ def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
                                 exclude_event_ids=exclude)
     report["data_rich_route"] = apply_data_rich_route(
         built, verdicts, cfg, eligible=eligible)
+    report["halves_guard"] = apply_halves_guard(built, eligible, cfg)
     report["selection_exclusions"] = selection_exclusions(
         built, verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude)
-    report["summary_lines"] = format_eligibility_report(report)
+    report["summary_lines"] = (format_eligibility_report(report)
+                               + report["halves_guard"])
     return built, report
 
 
