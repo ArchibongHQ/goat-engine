@@ -45,12 +45,14 @@ from goat_merge import (MergeValidationError, apply_d42_exclusion,  # noqa: E402
 try:
     from goat_merge import (apply_story_at_merge,  # noqa: E402
                             load_batch_candidates, load_story_verdicts,
-                            propagate_odds_check)
+                            propagate_odds_check,
+                            propagate_story_data)
 except ImportError:
     apply_story_at_merge = None
     load_batch_candidates = None
     load_story_verdicts = None
     propagate_odds_check = None
+    propagate_story_data = None
 # Story at merge time (Option A, 8 Dec 2026): decide_pick /
 # final_story_flags are injected into goat_merge.apply_story_at_merge
 # (goat_merge stays stdlib-only). Same NE13 path order as the batch
@@ -78,7 +80,7 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 # here drifted — it accepted the retired keys excluded_goals /
 # halves_double_chance and rejected the canonical
 # second_half_goals — so it is deleted, not synced.
-# F-330: single source of truth in no_bet_codes.py (the literal copy
+# F-331: single source of truth in no_bet_codes.py (the literal copy
 # here missed board_gate's "coherence_gate", F-326).
 from no_bet_codes import NO_BET_CODES as PERMITTED_NB_CODES  # noqa: E402
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
@@ -501,6 +503,22 @@ def main():
     # settled picks, before verdicts.json is written. A gate failure is
     # a merge problem (fail closed): a board the gate could not judge
     # must not ship ungated.
+    # Batch C (F-331): story data + odds_check on every verdict
+    # before the gate, so divergence/thin/stale-odds can gate.
+    try:
+        if propagate_story_data is not None:
+            _sd = propagate_story_data(
+                verdicts, locals().get('story_by_eid') or {},
+                events_by_id=events, enrichment_by_id=enrichment)
+            corrections.append(('story_data', 'propagated', _sd))
+        if propagate_odds_check is not None:
+            _oc = propagate_odds_check(
+                verdicts, locals().get('story_by_eid') or {})
+            corrections.append(('odds_check_all', 'propagated', _oc))
+    except Exception as _sd_e:  # noqa: BLE001
+        problems.append("story data propagation failed (%s) — "
+                        "data-honesty gate cannot judge, do not book"
+                        % type(_sd_e).__name__)
     board_gate_report = {"counts": {}, "longshot_watch": [],
                          "quarantined": []}
     try:
@@ -511,7 +529,7 @@ def main():
                 _cands_by_id.update(_batch)
         board_gate_report = apply_board_gate(
             verdicts, _cands_by_id,
-            events_by_id=locals().get("_ev") or {})
+            events_by_id=events or locals().get("_ev") or {})
         corrections.append(('board_gate', 'Batch A gate applied',
                             board_gate_report["counts"]))
         print("board_gate: %s buckets=%s"
@@ -537,6 +555,11 @@ def main():
            # are NO_BET); quarantined maths errors stay visible.
            "longshot_watch": board_gate_report.get("longshot_watch", []),
            "quarantined": board_gate_report.get("quarantined", [])}
+    try:
+        from data_honesty import board_rates as _board_rates
+        out["board_rates"] = _board_rates(verdicts)
+    except Exception:
+        out["board_rates"] = None
     # Ranked slip lists for build_report.py / book_main_slips.py (combined
     # score; longshot cap: implied_prob < 30 can never anchor a slip).
     main_sels = [v for v in sels if not v.get('early_pass_done')]

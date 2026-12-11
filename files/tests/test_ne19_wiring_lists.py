@@ -272,11 +272,13 @@ class TestFix2RederiveD12(unittest.TestCase):
         findings = rd.check_slip_arithmetic("3 odds", legs41, by_id)
         self.assertTrue(any("exceeds the 40-leg cap" in f
                             for f in findings))
-        v = {"sr:match:a": {"combined_score": 80.0},
-             "sr:match:b": {"combined_score": 90.0}}
+        # F-329: 3 odds ranks by calibrated_p, not combined score;
+        # misranked calibrated_p is still a D12 finding.
+        v = {"sr:match:a": {"calibrated_p": 80.0},
+             "sr:match:b": {"calibrated_p": 90.0}}
         findings = rd.check_slip_arithmetic(
             "3 odds", ["sr:match:a", "sr:match:b"], v)
-        self.assertTrue(any("not ranked by combined score" in f
+        self.assertTrue(any("not ranked by calibrated_p" in f
                             for f in findings))
 
 

@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import board_gate
@@ -14,7 +15,15 @@ def sel(**kw):
          "outcome": "Over 2.5", "market_family": "totals",
          "odds": 1.8, "raw_prob": 65.0, "implied_prob": 52.0,
          "confidence": 68.0, "value_edge": 16.0, "raw_edge": 13.0,
-         "level": "Senior"}
+         "level": "Senior",
+         # F-330 mandatory honesty fields: fresh odds_check + scores
+         "score_breakdown": {"data": 85, "news": 100},
+         "story_data_100": 75, "story_thin_data": False,
+         "story_pick": {"market": "Over/Under", "outcome": "Over 2.5"},
+         "odds_check": {"book_odds": 1.8},
+         "odds_retrieved_at": (datetime.now(timezone.utc)
+                               - timedelta(minutes=30)).isoformat(),
+         "news_rows_verified": 3, "xg_kind": "none"}
     v.update(kw)
     return v
 

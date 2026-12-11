@@ -125,7 +125,7 @@ except ImportError:  # layout without goat_scoring.py alongside:
     # and reports it (see _r22_weights) instead of failing silently.
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
-# F-330: the NO_BET enum lives in no_bet_codes.py only. The hand-copied
+# F-331: the NO_BET enum lives in no_bet_codes.py only. The hand-copied
 # literal that used to sit here missed board_gate's "coherence_gate"
 # (F-326), so coherence-blocked NO_BETs failed R21 permanently.
 from no_bet_codes import NO_BET_CODES  # noqa: E402

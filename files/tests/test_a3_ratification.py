@@ -233,8 +233,8 @@ class MutantV2Test(unittest.TestCase):
         shutil.rmtree(self.td, ignore_errors=True)
 
     def test_r11_duplicate_eventid_is_killed(self):
-        """118 FAIL -> 122 FAIL (F-326 coherence gate re-baseline 11 Dec 2026; Batch A R27 was 103 -> 106:
-        frozen board baseline 5 -> 118 FAIL, 98 R27 + 15 coherence findings); the new FAILs are R11 on the duplicated id
+        """119 FAIL -> 122 FAIL (coherence R27 re-baseline 11 Dec 2026; Batch A was 103 -> 106:
+        frozen board baseline 5 -> 103 FAIL, 98 R27 gate findings); the new FAILs are R11 on the duplicated id
         (x1) plus the duplicated id's own phantom R11 (x2 — the duplicated
         verdict is itself a phantom 11111111 fixture). Baseline is 5 FAIL
         since the NE6 fix-8 backstop (3 phantom R11s + FCSB R25 + Morocco
@@ -255,7 +255,7 @@ class MutantV2Test(unittest.TestCase):
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
-        used: 118 FAIL -> 122 FAIL (F-326 coherence gate re-baseline) with a new R21 FAIL (plus 2 R26 slip FAILs).
+        used: 119 FAIL -> 122 FAIL (coherence R27 re-baseline) with a new R21 FAIL (plus 2 R26 slip FAILs).
         Baseline is 5 FAIL since the NE6 fix-8 backstop (3 phantom R11s +
         FCSB R25 + Morocco R21); it was 2 FAIL before the backstop landed
         2 Dec 2026."""

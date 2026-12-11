@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import board_gate as bg  # noqa: E402
@@ -24,7 +25,9 @@ def verdict(**kw):
          "market": "1X2", "market_family": "1x2", "outcome": "Home",
          "odds": 1.90, "specifier": "", "confidence": 55.0,
          "value_edge": 3.0, "raw_edge": 2.0, "implied_prob": 52.6,
-         "early_pass_done": True,
+         "early_pass_done": True, "story_data_100": 75,
+         "odds_check": {"book_odds": 1.90},
+         "odds_retrieved_at": datetime.now(timezone.utc).isoformat(),
          "rationale": "Model lambda H 1.60 / A 1.00.",
          "score_breakdown": {"data": 80},
          "evaluated_families": {
@@ -78,13 +81,13 @@ def story(**kw):
 
 class TestOddsCheckPropagation(unittest.TestCase):
     def test_matching_pick_inherits_check(self):
-        v = verdict()
+        v = verdict(); del v["odds_check"]
         counts = gm.propagate_odds_check([v], {"sr:match:1": story()})
         self.assertEqual(counts["propagated"], 1)
         self.assertIsNone(v["odds_check"]["book_odds"])  # R27 fires
 
     def test_mismatched_pick_does_not_inherit(self):
-        v = verdict(market="Over/Under", outcome="Over 2.5")
+        v = verdict(market="Over/Under", outcome="Over 2.5"); del v["odds_check"]
         counts = gm.propagate_odds_check([v], {"sr:match:1": story()})
         self.assertEqual(counts["mismatch"], 1)
         self.assertNotIn("odds_check", v)
@@ -92,7 +95,7 @@ class TestOddsCheckPropagation(unittest.TestCase):
 
     def test_existing_check_untouched_and_no_bet_skipped(self):
         v = verdict(odds_check={"book_odds": 1.90})
-        nb = verdict(eventId="sr:match:9", verdict="NO_BET")
+        nb = verdict(eventId="sr:match:9", verdict="NO_BET"); del nb["odds_check"]
         counts = gm.propagate_odds_check(
             [v, nb], {"sr:match:1": story(), "sr:match:9": story()})
         self.assertEqual(counts["already_present"], 1)
