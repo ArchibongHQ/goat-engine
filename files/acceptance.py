@@ -22,7 +22,15 @@ Usage:
 Exact printed sequence (each step prints PASS / FAIL / SKIP with its evidence):
   1. presence        — required run artifacts exist (verdicts, slips,
                        events.json); optional ones reported.
-  2. suite           — regression suite (tests/run_tests.py) exits 0.
+  2. suite           — regression suite result, REUSED from the recorded
+                       result keyed by board+code hash when it matches
+                       (Batch I2, 11 Dec 2026: re-running the whole suite
+                       inside acceptance duplicated the signal and timed
+                       out at its cap, recorded as a timeout, not a
+                       verdict); otherwise the suite runs once and its
+                       result is recorded under that hash. A timeout is
+                       a real FAIL with the named cause "suite timeout",
+                       never a neutral record. --force-suite re-runs.
   3. validator-real — validate_board.py on the run's own verdicts + slips +
                        events; PASS iff exit 0 (a shippable board).
   4. mutant-red      — the prove-it-can-go-red step (ORACLE F-04): a mutant
@@ -70,6 +78,7 @@ written into the run folder.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -471,6 +480,74 @@ def parse_suite_result(combined):
     return (ran[0] if ran else None), (res[0] if res else None)
 
 
+
+# ------------------------------------------------- recorded suite result
+# Batch I2 (11 Dec 2026): acceptance reuses the recorded suite result
+# keyed by board+code hash instead of re-running the suite. The hash
+# covers the board artifacts and the gate code + tests, so any change
+# to either invalidates the record and the suite runs again.
+def board_code_hash(run_dir, gate_dir, board_files):
+    """SHA-256 over board artifacts + gate code/tests (names + bytes)."""
+    h = hashlib.sha256()
+    paths = [os.path.join(run_dir, name) for name in board_files]
+    for root, dirs, files in os.walk(gate_dir):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        # Only code: the gate dir also holds data/fixtures that do not
+        # change suite behaviour and would churn the hash daily.
+        rel_root = os.path.relpath(root, gate_dir)
+        if rel_root not in (".", "tests"):
+            dirs[:] = []
+            continue
+        for name in sorted(files):
+            if name.endswith(".py"):
+                paths.append(os.path.join(root, name))
+    for path in sorted(set(paths)):
+        if not os.path.exists(path):
+            continue
+        h.update(os.path.basename(path).encode("utf-8"))
+        h.update(b"\0")
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def load_recorded_suite_result(path, expected_hash):
+    """Recorded suite result for this exact board+code hash, or None.
+
+    A missing, corrupt, or hash-mismatched record is not evidence:
+    None means the suite must run. Never raises.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:
+        return None
+    if not isinstance(rec, dict) or rec.get("board_code_hash") != expected_hash:
+        return None
+    if rec.get("status") not in ("PASS", "FAIL"):
+        return None
+    return rec
+
+
+def record_suite_result(path, board_hash, status, exit_code, cause=None,
+                        ran_line=None, result_line=None):
+    """Atomically record a suite result under its board+code hash."""
+    rec = {"board_code_hash": board_hash, "status": status,
+           "exit_code": exit_code, "cause": cause,
+           "ran_line": ran_line, "result_line": result_line,
+           "recorded_at_utc": datetime.datetime.now(
+               datetime.timezone.utc).isoformat()}
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+    return rec
+
 # ---------------------------------------------------------------- steps
 def step(name, status, evidence_lines):
     print(f"\nSTEP {name}: {status}")
@@ -488,6 +565,13 @@ def main():
     ap.add_argument("--booking", default="booking.json")
     ap.add_argument("--codes", default="codes.json")
     ap.add_argument("--register", default=None)
+    ap.add_argument("--suite-result", default=None,
+                    help="recorded suite result file, keyed by "
+                         "board+code hash (default: "
+                         "<gate-dir>/suite_result.json)")
+    ap.add_argument("--force-suite", action="store_true",
+                    help="re-run the suite even when a recorded result "
+                         "matches the board+code hash")
     args = ap.parse_args()
 
     run = os.path.abspath(args.run_dir)
@@ -519,20 +603,53 @@ def main():
             ok = False
     results["presence"] = step("1/7 presence", "PASS" if ok else "FAIL", ev)
 
-    # 2. regression suite
-    if os.path.exists(suite):
+    # 2. regression suite -- recorded result reused by board+code hash
+    # (Batch I2); a timeout is a real FAIL with a named cause.
+    suite_result_path = args.suite_result or os.path.join(
+        gate, "suite_result.json")
+    board_hash = board_code_hash(
+        run, gate, [args.verdicts, args.slips, args.booking, args.codes])
+    recorded = None if args.force_suite else load_recorded_suite_result(
+        suite_result_path, board_hash)
+    if recorded is not None:
+        ev = [f"reused recorded suite result: {suite_result_path}",
+              f"board+code hash: {board_hash}",
+              f"recorded at: {recorded.get('recorded_at_utc')}",
+              f"exit: {recorded.get('exit_code')}",
+              f"observed: {recorded.get('ran_line') or '(no Ran line)'}",
+              f"result line: {recorded.get('result_line') or '(none)'}"]
+        if recorded.get("cause"):
+            ev.append(f"cause: {recorded['cause']}")
+        results["suite"] = step("2/7 suite", recorded["status"], ev)
+    elif os.path.exists(suite):
         rc, out, err = run_cmd([sys.executable, suite],
                                timeout=SUITE_TIMEOUT_S)
-        # unittest's TextTestRunner writes its progress to stderr, so the
-        # "Ran N tests" and OK/FAILED lines are searched in both streams.
         combined = out + "\n" + err
         ran_line, res_line = parse_suite_result(combined)
+        cause = None
+        if rc == 124:
+            cause = (f"suite timeout after {SUITE_TIMEOUT_S}s -- the "
+                     "suite did not finish; this is a failure, not a "
+                     "neutral record (re-run with --force-suite once "
+                     "the cause is fixed)")
+        status = "PASS" if rc == 0 else "FAIL"
+        try:
+            record_suite_result(suite_result_path, board_hash, status, rc,
+                                cause=cause, ran_line=ran_line,
+                                result_line=res_line)
+            recorded_note = f"result recorded: {suite_result_path}"
+        except Exception as e:
+            recorded_note = f"could not record suite result: {e}"
         ev = [f"command: {sys.executable} {suite}",
+              f"board+code hash: {board_hash}",
+              recorded_note,
               f"exit: {rc}",
               f"expected: exit 0 and an OK result line",
               f"observed: {(ran_line if ran_line else '(no Ran line)')}",
               f"result line: {(res_line if res_line else '(none)')}",]
-        results["suite"] = step("2/7 suite", "PASS" if rc == 0 else "FAIL", ev)
+        if cause:
+            ev.append(f"cause: {cause}")
+        results["suite"] = step("2/7 suite", status, ev)
     else:
         results["suite"] = step("2/7 suite", "FAIL",
                                 [f"suite not found: {suite}"])
