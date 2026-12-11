@@ -207,7 +207,11 @@ class TestRegenDriverWiring(unittest.TestCase):
             self.regen_dir, "booking_2026-12-02_regen_journal.json")
         self.assertFalse(os.path.exists(os.path.join(
             self.tmp, "booking_2026-12-02_journal.json")))
-        # The book step carries the regen journal/out-dir/regen-time.
+        # The book step carries the regen journal/out-dir. D-77: the
+        # booker is book_slips_api.py, which has no --regen-time
+        # argument (it reads slips.json directly; the driver already
+        # dropped pre-regen-time verdicts), so the driver must NOT
+        # pass --regen-time — assert its absence.
         book_calls = [cmd for name, cmd in calls if name == "book"]
         self.assertEqual(len(book_calls), 1)
         cmd = book_calls[0]
@@ -215,7 +219,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--journal") + 1], regen_journal)
         self.assertIn("--out-dir", cmd)
         self.assertEqual(cmd[cmd.index("--out-dir") + 1], self.regen_dir)
-        self.assertIn("--regen-time", cmd)
+        self.assertNotIn("--regen-time", cmd)
         # The manifest is under the regen folder and the pool lists were
         # written into the regen verdicts file.
         self.assertTrue(os.path.exists(os.path.join(

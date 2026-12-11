@@ -174,7 +174,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # unknown — the existing FATAL still fires when a never_rebook
         # slip WITH legs needs its standing code.
         os.unlink(os.path.join(self.tmp, "early_codes.json"))
-        argv = ["book_main_slips.py", "--book", "--run-dir", self.tmp,
+        argv = ["book_main_slips.py", "--book", "--fallback", "--run-dir", self.tmp,
                 "--config", os.path.join(STAGE, "slips_config.json"),
                 "--regen-time", REGEN_TIME,
                 "--journal", self.journal,
@@ -195,7 +195,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         self.assertIn("pool empty", overnight["error"])
 
     def test_book_skips_empty_overnight_and_uses_regen_journal(self):
-        argv = ["book_main_slips.py", "--book", "--run-dir", self.tmp,
+        argv = ["book_main_slips.py", "--book", "--fallback", "--run-dir", self.tmp,
                 "--config", os.path.join(STAGE, "slips_config.json"),
                 "--regen-time", REGEN_TIME,
                 "--journal", self.journal,
@@ -361,7 +361,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 events=self._events())
             journal = os.path.join(tmp, "journal.json")
             out_dir = os.path.join(tmp, "out")
-            argv = ["book_main_slips.py", "--book", "--run-dir", tmp,
+            argv = ["book_main_slips.py", "--book", "--fallback", "--run-dir", tmp,
                     "--config", os.path.join(STAGE, "slips_config.json"),
                     "--regen-time", REGEN_TIME,
                     "--journal", journal, "--out-dir", out_dir]

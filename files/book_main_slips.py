@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """Book the 4 Dec 2026 main-run slips on Bookie Nigeria via E3.
 
+D-77 (10 Dec 2026): this is NOT the pipeline booker — book_slips_api.py
+is (pipeline step 8). This file stays only as a gated fallback: --book
+refuses unless invoked with an explicit --fallback flag, and the flag's
+use is logged. The gate exists because the 9 Dec wrong-program run
+used this file as the booker by mistake (it minted the same 8 codes
+without bound ids, and its snake_case journal keys defeated the
+journal guard). --dry-run is not gated: it mints nothing.
+
 NE14 (staged): builds the APPROVED 12-slip structure (slips_config.json
 v2.3 next to this script) via the NE14 slip_builder. The booking driver
 gains --journal / --out-dir / --regen-time so a regeneration run writes
@@ -11,7 +19,7 @@ the run — the delivered Overnight code stands.
 
 Usage:
     python3 book_main_slips.py --dry-run   # verify slips.json match + merge plan; writes nothing
-    python3 book_main_slips.py --book      # re-read live odds, bind, create codes
+    python3 book_main_slips.py --book --fallback  # D-77: --book refuses without --fallback
 
 Reads slips.json (verified board — membership is authoritative),
 verdicts.json (merged board, leg details) + early_codes.json (early
@@ -60,8 +68,9 @@ name when an odds-target slip fell short, not the target name; the
 "slips" array carries "category" = internal name plus
 "display_name", existing Overnight entry preserved) in the run folder.
 """
-# CANONICAL (rescued 4 Dec 2026, F-198): this is the live copy of the
-# booker. It did not exist in the live files dir before 4 Dec — the
+# LEGACY FALLBACK (D-77, 10 Dec 2026): this is NOT the pipeline booker —
+# book_slips_api.py is. It stays only as a gated fallback (--book refuses
+# without an explicit --fallback flag). Rescued 4 Dec 2026, F-198: the
 # operative copy lived only in the run folders (GitHub migration §3
 # rescue gap). Source: ~/workspace/daily-runs/2026-12-04/book_main_slips.py
 # (md5 eb2680736944cb2d9f8ebdbbbd5aa714) + the F-198 pacing fix below.
@@ -327,7 +336,67 @@ def _load_existing_json(primary_path, fallback_path=None):
         raise SystemExit(2)
 
 
-def merge_booking_log(log, date, out_dir, run_dir, never_rebook):
+def _canonical_slip_key(key, internal_by_name):
+    """One identity for a slip across its two name forms (D-77, F-251).
+
+    Port of book_slips_api.py's helper: the display name ("3 odds")
+    resolves through internal_by_name (display -> internal), an
+    internal snake_case name ("three_odds") stands as-is. Split parts
+    ("<base>_partN") keep their suffix. The 9 Dec wrong-program run
+    proved an exact-key lookup misses across the forms.
+    """
+    base, _, part = str(key or "").partition("_part")
+    canon = (internal_by_name or {}).get(base, base)
+    return f"{canon}_part{part}" if part else canon
+
+
+def _lookup_by_canonical(entries, name, internal_by_name):
+    """(key, entry) for one slip, matching either name form.
+
+    Exact key first; otherwise the entry whose canonical key matches
+    the wanted name's canonical key. (None, None) when no form
+    matches.
+    """
+    if name in entries:
+        return name, entries[name]
+    want = _canonical_slip_key(name, internal_by_name)
+    for key, entry in entries.items():
+        if _canonical_slip_key(key, internal_by_name) == want:
+            return key, entry
+    return None, None
+
+
+def _drop_superseded_aliases(existing, new_names, internal_by_name,
+                             protected_canons=()):
+    """Drop stale alias entries for slips a re-book covers (D-77, F-252).
+
+    Port of book_slips_api.py's helper: an existing entry whose
+    canonical key matches a new entry's canonical key but whose key
+    DIFFERS from the new entry's key is a superseded alias (on 9 Dec:
+    "three_odds" beside the re-booked "3 odds") and is dropped, so the
+    merged file holds exactly one entry per slip. Entries whose canon
+    is in protected_canons are never dropped (the caller passes its
+    never_rebook canons: this booker's Overnight log entry can be the
+    thin pool-empty entry and must never displace the good early-pass
+    record). Returns a new dict.
+    """
+    new_by_canon = {}
+    for name in new_names:
+        new_by_canon.setdefault(
+            _canonical_slip_key(name, internal_by_name), name)
+    protected = set(protected_canons or ())
+    kept = {}
+    for key, entry in existing.items():
+        canon = _canonical_slip_key(key, internal_by_name)
+        new_key = new_by_canon.get(canon)
+        if new_key is not None and key != new_key and canon not in protected:
+            continue  # superseded alias for a re-booked slip
+        kept[key] = entry
+    return kept
+
+
+def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
+                      internal_by_name=None):
     """Merge this run's slips into the existing booking file (if any).
 
     The existing file's slips are kept verbatim; new slips are added.
@@ -336,7 +405,11 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook):
     by the thin standing-code entry the loop builds. Top-level keys
     from the existing file are preserved (except date/booked_at_utc);
     when merging, "run" becomes "<existing>+main" so the merged file
-    says what it covers.
+    says what it covers. D-77 (F-252): when internal_by_name is given,
+    a re-book REPLACES the old entries for the same slips — including
+    entries keyed under the other name form (a display-name entry
+    beside this run's internal-name key, or vice versa) — so the
+    9 Dec 20-entry merge cannot recur.
     """
     booking_path = os.path.join(out_dir, f"booking_{date}.json")
     existing = _load_existing_json(
@@ -344,15 +417,33 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook):
     merged = {"date": date,
               "booked_at_utc": datetime.now(timezone.utc).isoformat(),
               "slips": {}}
+    # D-77: never_rebook canons are protected in the drop AND in the
+    # loop below — this booker's Overnight log entry can be the thin
+    # pool-empty entry, and it must never displace (or delete) the
+    # good early-pass record, whichever key form that record is under.
+    _protected = set()
+    if internal_by_name is not None:
+        _protected = {_canonical_slip_key(n, internal_by_name)
+                      for n in never_rebook}
     if existing:
         for k, v in existing.items():
             if k not in ("date", "booked_at_utc", "slips"):
                 merged[k] = v
         merged["slips"].update(existing.get("slips") or {})
+        if internal_by_name is not None:
+            merged["slips"] = _drop_superseded_aliases(
+                merged["slips"], log["slips"], internal_by_name,
+                protected_canons=_protected)
         if "run" in existing:
             merged["run"] = f"{existing['run']}+main"
     for name, entry in log["slips"].items():
-        if name in never_rebook and name in merged["slips"]:
+        if internal_by_name is not None:
+            _canon = _canonical_slip_key(name, internal_by_name)
+            if _canon in _protected and any(
+                    _canonical_slip_key(k, internal_by_name) == _canon
+                    for k in merged["slips"]):
+                continue  # keep the existing (early-pass) record verbatim
+        elif name in never_rebook and name in merged["slips"]:
             continue  # keep the existing (early-pass) record verbatim
         merged["slips"][name] = entry
     return merged, booking_path, bool(existing)
@@ -813,6 +904,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--book", action="store_true")
+    ap.add_argument("--fallback", action="store_true",
+                    help="D-77: explicit opt-in to run this LEGACY booker "
+                    "as the booker. Required for --book: without it the "
+                    "run refuses, so the file can never be used as the "
+                    "booker by mistake again (9 Dec 2026 wrong-program "
+                    "run). The flag's use is logged.")
     ap.add_argument("--force", action="store_true",
                     help="re-book slips that already have a journaled code")
     ap.add_argument("--config", default=None,
@@ -834,6 +931,22 @@ def main():
                     help="WAT ISO time; fixtures kicking off at or before "
                     "it are excluded from every slip")
     args = ap.parse_args()
+    # D-77 gate: this file is a fallback, never the booker. --book
+    # without --fallback refuses BEFORE any board work (no E3 call, no
+    # journal write, no booking file). --dry-run is not gated: it mints
+    # nothing and is the safe way to verify the board.
+    if args.book and not args.fallback:
+        print("REFUSED: book_main_slips.py is NOT the pipeline booker — "
+              "book_slips_api.py is. This legacy booker runs as the "
+              "booker only with an explicit --fallback flag (D-77, "
+              "9 Dec 2026 wrong-program run). Re-run with --fallback "
+              "only if the API booker has failed outright; "
+              "--dry-run needs no flag.")
+        return 2
+    if args.book and args.fallback:
+        print("WARNING: --fallback: running the LEGACY booker "
+              "book_main_slips.py as the booker (D-77 gate) — the "
+              "pipeline booker is book_slips_api.py.")
     RUN = args.run_dir
     # The run date comes from the run folder name, never a hardcoded
     # value (merge_main.py does the same). All outputs/journal/log
@@ -853,6 +966,9 @@ def main():
     cfg = slip_builder.load_config(cfg_path)
     _, MAX_LEGS_PER_SLIP = slip_builder.global_caps(cfg)
     display = slip_builder.display_map(cfg)
+    # D-77: display -> internal map for canonical slip keys (the journal
+    # guard and the booking-file merge match either name form).
+    internal_by_name = {disp: name for name, disp in display.items()}
     never_rebook = set(slip_builder.never_rebook_categories(cfg))
     print(f"slips config: {cfg_path} "
           f"({len(cfg['categories'])} categories, "
@@ -987,10 +1103,18 @@ def main():
             os.path.join(OUT_DIR, f"booking_{DATE}.json"),
             os.path.join(RUN, f"booking_{DATE}.json"))
         if _existing_booking:
-            _kept = sorted((_existing_booking.get("slips") or {}).keys())
+            _existing_slips = _existing_booking.get("slips") or {}
+            _after_drop = _drop_superseded_aliases(
+                _existing_slips, cats, internal_by_name,
+                protected_canons={_canonical_slip_key(n, internal_by_name)
+                                  for n in never_rebook})
+            _dropped = sorted(set(_existing_slips) - set(_after_drop))
+            _kept = sorted(_after_drop.keys())
             print(f"  merge: existing booking file found — keeping "
                   f"{_kept} verbatim, adding "
-                  f"{sorted(set(cats) - set(_kept))}")
+                  f"{sorted(set(cats) - set(_kept))}"
+                  + (f", dropping superseded aliases {_dropped}"
+                     if _dropped else ""))
             _ov = (_existing_booking.get("slips") or {}).get("overnight") or {}
             print(f"  Overnight preserved: code {_ov.get('code')}, "
                   f"booked {_ov.get('booked')} @ {_ov.get('totalOdds')}")
@@ -1061,6 +1185,14 @@ def main():
         return disp
 
     def journal_code(name, code_info, n_legs, total, disp_name):
+        # D-77: a re-book under the canonical name drops any alias
+        # entry for the same slip, so the journal never holds two keys
+        # for one slip again.
+        for _k in list(journal["slips"]):
+            if _k != name and _canonical_slip_key(
+                    _k, internal_by_name) == _canonical_slip_key(
+                    name, internal_by_name):
+                del journal["slips"][_k]
         journal["slips"][name] = {
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
             "booked": n_legs, "totalOdds": total,
@@ -1079,9 +1211,19 @@ def main():
         _book_one(name, legs)
 
     def _book_one(name, legs):
-        if name in journal["slips"] and not args.force:
-            j = journal["slips"][name]
-            prev = _existing_slips.get(name) or {}
+        # D-77 (F-251): the journal guard matches EITHER name form.
+        # The 9 Dec run was defeated by an exact-key lookup: the
+        # journal held "3 odds" and this booker asked for
+        # "three_odds". The existing booking legs resolve the same
+        # way, so a skip keeps the recorded booking verbatim whichever
+        # form the file was keyed under.
+        _jkey, _j = _lookup_by_canonical(
+            journal["slips"], name, internal_by_name)
+        if _jkey is not None and not args.force:
+            j = _j
+            _ekey, _prev = _lookup_by_canonical(
+                _existing_slips, name, internal_by_name)
+            prev = _prev or {}
             prev_legs = prev.get("booked_legs") or []
             prev_unmatched = prev.get("unmatched") or []
             if prev_legs:
@@ -1307,7 +1449,8 @@ def main():
     # verbatim and the 9 morning slips are added. Likewise codes.json
     # preserves the existing Overnight entry and "slips" array.
     merged_log, booking_path, had_booking = merge_booking_log(
-        log, DATE, OUT_DIR, RUN, never_rebook)
+        log, DATE, OUT_DIR, RUN, never_rebook,
+        internal_by_name=internal_by_name)
     atomic_write_json(booking_path, merged_log)
     # codes.json in display-name map form (what build_report.py reads).
     codes, codes_path, had_codes = merge_codes_doc(

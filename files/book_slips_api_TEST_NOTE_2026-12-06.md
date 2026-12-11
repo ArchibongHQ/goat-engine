@@ -2,7 +2,7 @@
 
 Built 6 Dec 2026 ~14:00 WAT by agent 0916742f (parent: main agent).
 Script: `~/workspace/goals/daily-oracle-report-pipeline/files/book_slips_api.py`
-(does NOT overwrite `book_main_slips.py` — that file stays as the fallback).
+(does NOT overwrite `book_main_slips.py` — that file stays as a gated fallback: it refuses to book unless invoked with an explicit `--fallback` flag (D-77)).
 
 ## What was tested (dry-run only — NO live code was minted)
 
@@ -161,4 +161,4 @@ Z0XWKG 3, N766LE 8, USHXJP 8, NKE3Y8 19.
   (`targeted_bind_test.py`, `targeted_bind_results.json`,
   `targeted_bind_output.txt`, `verify_codes3.txt`, `lock_holder.txt`)
 - Runbook read: `~/workspace/user/files/BOOKING_RUNBOOK.pdf`
-- Existing booker read: `files/book_main_slips.py` (kept as fallback)
+- Existing booker read: `files/book_main_slips.py` (kept as a gated fallback behind `--fallback`, D-77)
