@@ -17,7 +17,7 @@ path, not here.
 | D-02 — Ranking philosophy | Decided — story/pattern-first (Phases 2 and 4). |
 | D-03 — Verifier as publication blocker | Reframed — the engine's self-check is the blocker (Phase 5). |
 | D-04 — Drop-a-leg power | Answered NO — swaps, corrections and labels only, never removal (Phase 5). |
-| D-05 — Tier 1 verifier bypass | Re-examined — the exemption is two named checks (below); whether it survives the fold is still Peter's call. |
+| D-05 — Tier 1 verifier bypass | DECIDED 11 Dec 2026 ~07:14 WAT — Tier 1 "3 odds" legs keep ranking by confidence (c_hat), not pattern score. |
 
 Notes:
 
@@ -63,7 +63,14 @@ Q1+Q2-eligible list, so Tier 1 legs never pass through `eligible_legs()` /
 model, not the verdict's selection — there is no verdict audit block to judge
 it by, so `eligibility()` would fail every Tier 1 leg on `no_goal_verifier`.
 
-**What survives the fold — open question for Peter.** Check 1 does not survive
+**What survives the fold — DECIDED 11 Dec 2026 ~07:14 WAT.** Peter chose
+"Keep ranking by confidence": Tier 1 "3 odds" legs keep ranking by
+confidence (c_hat), not pattern score. Follow-up owed at decision time:
+teach the checklist slip-build ranking check and the verifier eligibility
+to handle confidence-ranked 3-odds legs instead of skipping them. The
+original open-question text follows for the record.
+
+**Original open question (superseded 11 Dec 2026).** Check 1 does not survive
 in its current form: its host rule (combined-score order) goes away in Phase 7
 (combined score becomes reporting-only) and Phase 4 (pattern ranking). Check 2
 survives in substance: its reason is structural — a synthetic leg still carries
@@ -90,7 +97,12 @@ corrected state. Headline corrections, verified on disk:
   OFF; live sync not done.
 
 Tally after the pack is applied (by hand, in the browser — the tally is
-browser-only): **77 total, 76 decided, 1 open (D-05)**.
+browser-only): **77 total, 76 decided, 1 open (D-05)** at 10 Dec.
+
+**Reconciled 11 Dec 2026 (Batch H1): D-05 was decided 11 Dec ~07:14 WAT
+(above), so the tally is now 77 total, 77 decided, 0 open.** The earlier
+"77 decided vs 76" discrepancy was this one item: the decisions artifact
+counted D-05 decided before the Phase 9 record did.
 
 ## Walkthrough status
 
@@ -98,7 +110,7 @@ Plan §11 step 3 assumed the walkthrough resumes at D-06 with about 70 items
 remaining. That premise is stale: all 77 items were decided on 10 Dec 2026
 (Batch 1 ~16:47, Batch 2 ~17:12, Batch 4 ~17:55, Batch 3 by delegation ~20:21).
 The walkthrough is complete; what remains is implementation of the decided
-items and the D-05 call above. D-06 is prepared in `D06-BRIEF.md` (same format
+items. The D-05 call was made 11 Dec 2026 ~07:14 WAT (above). D-06 is prepared in `D06-BRIEF.md` (same format
 as D-01): decided ("Branch then decide push"), branch built, review CLEAN,
 push BLOCKED on a deploy key Peter must add to ORACLE-Agent. D-09 stays gated
 on that push.

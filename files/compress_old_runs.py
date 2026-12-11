@@ -70,6 +70,11 @@ DEFAULT_MANIFEST = (
 DEFAULT_LOG = DEFAULT_MANIFEST.parent / "compression.log"
 
 KEEP_DAYS = 2
+# Hard floor (Batch G2, 11 Dec 2026): today + yesterday are NEVER
+# compressed, whatever --keep-days says. The 11 Dec incident (9 Dec
+# verdicts gzipped mid-suite) is why the floor is enforced in code,
+# not left to the caller's flag.
+MIN_KEEP_DAYS = 2
 MIN_SIZE = 1024 * 1024  # 1 MiB
 GZIP_LEVEL = 6
 CHUNK = 1024 * 1024
@@ -139,7 +144,11 @@ def is_candidate(path):
 
 
 def eligible_folders(root, today, keep_days):
-    """Date folders strictly older than keep_days (today + yesterday raw)."""
+    """Date folders strictly older than keep_days (today + yesterday raw).
+
+    keep_days is floored at MIN_KEEP_DAYS: no caller can make today or
+    yesterday eligible (Batch G2)."""
+    keep_days = max(keep_days, MIN_KEEP_DAYS)
     cutoff = today - timedelta(days=keep_days)
     out = []
     for child in sorted(root.iterdir()):
@@ -166,6 +175,7 @@ def compress_one(path, log_fh):
         log("SKIP %s: %s already exists" % (path, gz_final.name), log_fh)
         return True, None, None, None, None
     try:
+        before = path.stat()
         h_orig = hashlib.sha256()
         orig_size = 0
         with open(path, "rb") as fin, gzip.GzipFile(
@@ -197,7 +207,30 @@ def compress_one(path, log_fh):
         gz_size = gz_tmp.stat().st_size
         with open(gz_tmp, "rb") as fh:
             sha_gz = sha256_stream(fh)[0]
+        # Atomic publish (Batch G2): fsync the temp file, rename over
+        # the final name, fsync the directory -- a crash never leaves
+        # a half-written .gz under the final name.
+        fd = os.open(gz_tmp, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        # If the original changed while we compressed it (a late writer
+        # in an old folder), keep BOTH: the .gz would silently lose the
+        # new bytes when the original is unlinked.
+        after = path.stat()
+        if (after.st_size, after.st_mtime_ns) != \
+                (before.st_size, before.st_mtime_ns):
+            raise ValueError(
+                "original changed during compression (%d -> %d bytes); "
+                "keeping original, discarding .gz"
+                % (before.st_size, after.st_size))
         os.replace(gz_tmp, gz_final)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
         os.unlink(path)
         return True, orig_size, gz_size, sha_orig, sha_gz
     except Exception as exc:  # noqa: BLE001 - keep original, report, continue
@@ -299,6 +332,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     MIN_SIZE = args.min_size
+    if args.keep_days < MIN_KEEP_DAYS:
+        print("ERROR: --keep-days %d below floor %d (today + yesterday "
+              "are never compressed)" % (args.keep_days, MIN_KEEP_DAYS),
+              file=sys.stderr)
+        return 2
 
     root = Path(args.root)
     manifest_path = Path(args.manifest)

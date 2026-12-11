@@ -1,4 +1,7 @@
 # Daily ORACLE Replacement — Plan for Approval
+
+> **Superseded in part — stamped 11 Dec 2026 (Batch H1).** Family counts and slip definitions in this plan predate the Phase 1–5 changes. Current truth is generated from code/config in `docs/generated-tables.md` (22-key family register, 13 slips, leading-digit odds bands [3,4) [100,200) [1000,2000) [20000,30000)); where this plan and that table disagree, the table wins. Regenerate the table after parallel batches land.
+
 **Date:** 1 December 2026 · **Prepared by:** J.A.R.V.I.S for Peter
 **Status:** AWAITING APPROVAL — nothing in this plan is built or scheduled yet.
 

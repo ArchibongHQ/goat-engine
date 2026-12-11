@@ -1,5 +1,8 @@
 # G.O.A.T. Analysis Plan v3 — Proposal for Approval
 
+> **Superseded in part — stamped 11 Dec 2026 (Batch H1).** Family counts and slip definitions in this plan predate the Phase 1–5 changes. Current truth is generated from code/config in `docs/generated-tables.md` (22-key family register, 13 slips, leading-digit odds bands [3,4) [100,200) [1000,2000) [20000,30000)); where this plan and that table disagree, the table wins. Regenerate the table after parallel batches land.
+
+
 **Date:** 1 December 2026
 **Status:** PROPOSAL — not implemented. The plan file (`daily-oracle-plan-final-2026-12-01.md`) is untouched. Peter approves first.
 **What it is:** a probe of how fixtures were analysed on the two boards so far (30 Nov ORACLE, 1 Dec G.O.A.T. v2–v5), and a proposed improved, optimised and enhanced analysis plan, with proof for each material change.
