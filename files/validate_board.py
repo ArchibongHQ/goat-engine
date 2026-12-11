@@ -520,7 +520,7 @@ def main():
         fail("R27 board_gate.py unavailable — Batch A gate cannot be "
              "verified, do not book")
 
-    # R29 story gate (F-325): every shipped SELECTION is story-directed
+    # R29 story gate (F-326): every shipped SELECTION is story-directed
     # (exact story pick or chosen+matched story fall-through), never
     # odds-implied-only, and story_disagrees is truthful when recomputed.
     try:
@@ -528,7 +528,7 @@ def main():
         for _v in vs:
             for _viol in _story_gate.violations(_v):
                 fail("R29 %s v %s (%s): %s — %s %s is not story-directed "
-                     "and data-backed (F-325)"
+                     "and data-backed (F-326)"
                      % (_v.get("home"), _v.get("away"), _v.get("eventId"),
                         _viol, _v.get("market"), _v.get("outcome")))
         _rates = _story_gate.board_rates(vs)

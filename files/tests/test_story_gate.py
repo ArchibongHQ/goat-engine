@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F-325 story gate tests."""
+"""F-326 story gate tests."""
 import os
 import sys
 import unittest
