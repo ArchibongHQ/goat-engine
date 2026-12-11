@@ -1054,7 +1054,17 @@ def artifact_family(artifact):
     return None
 
 
-def delivery_completeness(ledger_or_path, run_date):
+def _entry_time(entry):
+    for key in ("updated_at_utc", "created_at_utc"):
+        val = entry.get(key)
+        if val:
+            return str(val)
+    return None
+
+
+def delivery_completeness(ledger_or_path, run_date,
+                          board_generated_at=None,
+                          expected_channel_kinds=None):
     """Same-day completeness verdict for one run date. Read-only.
 
     Per channel (chat_id in the entry key): if any board family was
@@ -1066,6 +1076,15 @@ def delivery_completeness(ledger_or_path, run_date):
     A channel whose only send is a withheld notice is complete.
     A date with no sends at all is ``ok`` here -- absence of the
     whole board is the pipeline dead-man's switch, not this guard.
+
+    F-332 board-time freshness: when ``board_generated_at`` (ISO UTC)
+    is given, only SENT entries recorded at/after it satisfy a
+    family, and every channel that has any board-family entry that
+    day (even a stale one from a superseded board) must show fresh
+    sends. ``expected_channel_kinds`` (e.g. telegram/whatsapp/main)
+    makes a wholly absent channel a named gap instead of vacuous
+    ok — the 11 Dec fresh board passed completeness on second-board
+    WhatsApp/main entries.
     """
     ledger = (load_ledger(ledger_or_path)
               if isinstance(ledger_or_path, (str, os.PathLike))
@@ -1081,6 +1100,7 @@ def delivery_completeness(ledger_or_path, run_date):
             chat_id = str(entry.get("chat_id") or "unknown")
         chan = channels.setdefault(chat_id, {"sent": set(),
                                              "statuses": {},
+                                             "stale_sent": set(),
                                              "withheld_sent": False})
         family = artifact_family(entry.get("artifact"))
         if str(entry.get("artifact") or "").startswith("withheld") \
@@ -1091,26 +1111,51 @@ def delivery_completeness(ledger_or_path, run_date):
         chan["statuses"].setdefault(family, []).append(
             entry.get("status"))
         if entry.get("status") == SENT:
-            chan["sent"].add(family)
+            fresh = True
+            if board_generated_at:
+                when = _entry_time(entry)
+                fresh = bool(when and when >= str(board_generated_at))
+            if fresh:
+                chan["sent"].add(family)
+            else:
+                chan["stale_sent"].add(family)
     missing, detail = [], {}
     for chat_id in sorted(channels):
         chan = channels[chat_id]
         detail[chat_id] = {
             "sent": sorted(chan["sent"]),
+            "stale_sent": sorted(chan["stale_sent"]),
             "withheld_sent": chan["withheld_sent"],
             "statuses": {f: sorted(set(v))
                          for f, v in sorted(chan["statuses"].items())},
         }
-        if not chan["sent"]:
-            continue  # withheld-only or nothing sent: not partial
+        # With freshness, a channel with only stale sends is partial
+        # for THIS board, not complete. Without it, withheld-only or
+        # nothing-sent stays non-partial as before.
+        if not chan["sent"] and not (board_generated_at
+                                     and chan["statuses"]):
+            continue
+        if chan["withheld_sent"] and not chan["sent"] \
+                and not board_generated_at:
+            continue
         for family in expected_families(chat_id):
             if family not in chan["sent"]:
                 seen = sorted(set(chan["statuses"].get(family, [])))
+                status = seen[-1] if seen else "NEVER_ATTEMPTED"
+                if family in chan["stale_sent"]:
+                    status = "STALE_BEFORE_BOARD"
                 missing.append({
                     "channel": chat_id, "family": family,
-                    "status": seen[-1] if seen else "NEVER_ATTEMPTED",
+                    "status": status,
                     "statuses_seen": seen})
+    for kind in expected_channel_kinds or ():
+        if not any(channel_kind(c) == kind for c in channels):
+            for family in CHANNEL_EXPECTED_FAMILIES[kind]:
+                missing.append({"channel": kind, "family": family,
+                                "status": "NEVER_ATTEMPTED",
+                                "statuses_seen": []})
     return {"ok": not missing, "run_date": run_date,
+            "board_generated_at": board_generated_at,
             "expected_families": list(EXPECTED_FAMILIES),
             "channel_expected_families": {
                 k: list(v) for k, v in CHANNEL_EXPECTED_FAMILIES.items()},
@@ -1303,7 +1348,10 @@ def _cli_integrity(args):
 
 
 def _cli_completeness(args):
-    report = delivery_completeness(args.ledger, args.run_date)
+    report = delivery_completeness(
+        args.ledger, args.run_date,
+        board_generated_at=getattr(args, "board_generated_at", None),
+        expected_channel_kinds=getattr(args, "expect_channel", None))
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["ok"] else 2
 
@@ -1384,6 +1432,12 @@ def main(argv):
                        "artifact family SENT per channel once any "
                        "board artifact went out; exit 2 naming gaps")
     p.add_argument("--run-date", required=True)
+    p.add_argument("--board-generated-at", default=None,
+                   help="ISO UTC board generation time; only sends "
+                        "recorded at/after it satisfy (F-332)")
+    p.add_argument("--expect-channel", action="append", default=None,
+                   choices=["telegram", "whatsapp", "main"],
+                   help="channel kind that must appear; repeatable")
     p.set_defaults(func=_cli_completeness)
 
     p = sub.add_parser("record-delivery", help="record a WhatsApp/"

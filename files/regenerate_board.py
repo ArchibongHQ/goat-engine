@@ -305,6 +305,12 @@ def verify_report_codes(run_dir, codes_path, report_path, cfg):
     if STALE_WORDING in html_text:
         problems.append("report still contains the stale placeholder "
                         f"wording {STALE_WORDING!r}")
+    # F-332: the honesty/eligibility section must render on the regen
+    # path too (11 Dec fresh board shipped without it — the regen
+    # report bypassed the wiring the pipeline path had proven).
+    if "Board honesty, eligibility and coverage" not in html_text:
+        problems.append("report is missing the 'Board honesty, "
+                        "eligibility and coverage' section")
     # Row lookup: the slip table's rows start with "<td>{n}. {display}"
     # (the display name is the text up to the next "<").
     rows = {}
@@ -313,18 +319,26 @@ def verify_report_codes(run_dir, codes_path, report_path, cfg):
         dm = re.search(r"<td>\s*\d+\.\s*([^<]*)", body)
         if dm:
             rows[html.unescape(dm.group(1)).strip()] = body
-    display_names = [c.get("display") for c in cfg["categories"]]
-    booked = [(d, codes.get(d) or "") for d in display_names]
-    if not any(code for _, code in booked):
+    # F-332: iterate codes.json itself, not the config display names.
+    # Band slips booked below band are honestly renamed at booking
+    # ("100 odds" -> "9.59 odds"); the config-name lookup never saw
+    # those codes, so the 11 Dec fresh report shipped missing three
+    # renamed codes and this check still passed. Early-pass extras
+    # stay exempt by name pattern.
+    booked = [(d, c) for d, c in codes.items()
+              if c and not str(d).startswith(("Strongest early",
+                                              "Early single"))]
+    if not booked:
         problems.append("codes.json books no slip of this board — refusing "
                         "to deliver a codeless report as the board")
     for display, code in booked:
-        if not code:
-            continue
         row = rows.get(display)
         if row is None:
-            problems.append(f"slip {display!r} has code {code} but no row "
-                            "in the report's slip table")
+            # Renamed slip: its row may carry the config name with the
+            # achieved odds; the code itself must still be present.
+            if code not in html_text:
+                problems.append(f"slip {display!r} has code {code} but "
+                                "no row in the report shows it")
             continue
         if code not in row:
             problems.append(f"slip {display!r} code {code} is not shown in "

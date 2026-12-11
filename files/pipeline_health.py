@@ -156,7 +156,16 @@ def board_present(run_dir):
     return False
 
 
-def _delivery_completeness(ledger_path, date):
+def _board_generated_at(run_dir):
+    """codes.json generated_at_utc — the current board's birth time.
+    Sends recorded before it belong to a superseded board (F-332)."""
+    doc = _load_json(os.path.join(run_dir, "codes.json"))
+    if isinstance(doc, dict):
+        return doc.get("generated_at_utc")
+    return None
+
+
+def _delivery_completeness(ledger_path, date, run_dir=None):
     """F-317 guard via delivery_ledger (sibling module). Returns the
     completeness doc, or None when the ledger cannot be read -- the
     caller alerts on unverifiable rather than staying silent."""
@@ -170,7 +179,13 @@ def _delivery_completeness(ledger_path, date):
             "_goat_delivery_ledger", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.delivery_completeness(ledger_path, date)
+        return mod.delivery_completeness(
+            ledger_path, date,
+            board_generated_at=(_board_generated_at(run_dir)
+                                if run_dir else None),
+            expected_channel_kinds=(["telegram", "whatsapp", "main"]
+                                    if run_dir and board_present(run_dir)
+                                    else None))
     except Exception:  # noqa: BLE001 - caller turns this into an alert
         return None
 
@@ -252,7 +267,8 @@ def evaluate_health(runs_root, date, now=None, ledger_path=None):
                             BOARD_DEADLINE_HHMM[0], BOARD_DEADLINE_HHMM[1],
                             tzinfo=WAT)
         if now_wat >= deadline:
-            completeness = _delivery_completeness(ledger_path, date)
+            completeness = _delivery_completeness(ledger_path, date,
+                                                  run_dir=run_dir)
             if completeness is None:
                 reasons.append(
                     f"delivery completeness unverifiable for {date}: "

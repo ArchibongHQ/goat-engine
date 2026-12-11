@@ -1587,6 +1587,23 @@ def main():
             rep_problems.append(f"report shows {n_sel_badges} Selection badges but the board has {n_sel} selections")
         if vs and n_nobet_badges != n_nobet:
             rep_problems.append(f"report shows {n_nobet_badges} No-bet badges but the board has {n_nobet} no-bets")
+        # F-332: honesty/eligibility section + every booked code must
+        # be in the rendered report (render-after-booking). The 11 Dec
+        # fresh report missed both and no checklist item noticed.
+        if "Board honesty, eligibility and coverage" not in html_text:
+            rep_problems.append("report is missing the 'Board honesty, "
+                                "eligibility and coverage' section")
+        _codes_path = p(opt.get("codes"))
+        if _codes_path and os.path.exists(_codes_path):
+            try:
+                _codes = (json.load(open(_codes_path, encoding="utf-8"))
+                          .get("codes") or {})
+            except Exception:
+                _codes = {}
+            for _name, _code in sorted(_codes.items()):
+                if _code and _code not in html_text:
+                    rep_problems.append(
+                        f"booked code {_code} ({_name}) absent from report")
         if rep_problems:
             set_("rep-build", "FAIL", "; ".join(rep_problems))
         else:
