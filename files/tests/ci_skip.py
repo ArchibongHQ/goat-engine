@@ -23,6 +23,10 @@ Rules for using these helpers:
   * A guard checks the fixture the test actually reads, by path.
 """
 
+import functools
+import gzip
+import inspect
+import json
 import os
 import unittest
 
@@ -117,6 +121,9 @@ def has_path(path):
     path = os.path.expanduser(path)
     if os.path.isfile(path):
         return True
+    if path.endswith(".json") and os.path.isfile(path + ".gz"):
+        # Archived run folders gzip delivered JSON in place.
+        return True
     if os.path.isdir(path):
         try:
             return bool(os.listdir(path))
@@ -125,20 +132,49 @@ def has_path(path):
     return False
 
 
+def _runtime_guard(check, items):
+    """Decorator factory: re-check fixture presence when the test RUNS.
+
+    The old skipUnless form evaluated presence at import/collection
+    time. Archival can gzip a run folder mid-suite (9 Dec 2026
+    verdicts.json -> .gz at 09:57 during a run), so a guard that was
+    true at collection must not send the test at a vanished plain
+    path, and a fixture removed mid-suite must skip with a clear
+    reason instead of erroring. Method-level use gets a wrapper that
+    checks at call time; class-level use keeps skipUnless (a wrapper
+    function would replace the class and break discovery).
+    """
+    def decorate(obj):
+        if inspect.isclass(obj):
+            missing = [i for i in items if not check(i)]
+            return unittest.skipUnless(
+                not missing,
+                "VM-only fixture absent: %s" % ", ".join(missing))(obj)
+
+        @functools.wraps(obj)
+        def wrapper(*args, **kwargs):
+            missing = [i for i in items if not check(i)]
+            if missing:
+                raise unittest.SkipTest(
+                    "VM-only fixture absent: %s" % ", ".join(missing))
+            return obj(*args, **kwargs)
+
+        return wrapper
+
+    return decorate
+
+
 def requires_fixture(*names):
-    """Decorator: skip the test unless every named fixture exists."""
-    missing = [n for n in names if not has_fixture(n)]
-    return unittest.skipUnless(
-        not missing,
-        "VM-only fixture absent: %s" % ", ".join(missing))
+    """Decorator: skip the test unless every named fixture exists
+    when the test runs."""
+    return _runtime_guard(has_fixture, names)
 
 
 def requires_path(*paths):
-    """Decorator: skip the test unless every given path exists."""
-    missing = [p for p in paths if not has_path(p)]
-    return unittest.skipUnless(
-        not missing,
-        "VM-only fixture absent: %s" % ", ".join(missing))
+    """Decorator: skip the test unless every given path exists when
+    the test runs. A ``.json`` path counts present when only its
+    archived ``.json.gz`` sibling remains (see has_path)."""
+    return _runtime_guard(has_path, paths)
 
 
 def require_fixture_or_skip(*names):
@@ -175,3 +211,21 @@ def require_any_fixture_or_skip(*names):
     if not any(has_fixture(n) for n in names):
         raise unittest.SkipTest(
             "VM-only fixture absent: none of %s" % ", ".join(names))
+
+
+def load_json_file(path):
+    """json.load a fixture that may exist only as ``path + ".gz"``.
+
+    Archived run folders gzip delivered JSON in place (9 Dec 2026
+    verdicts/story/events exist only gzipped), so tests reading a
+    recorded day must resolve the .gz sibling instead of erroring.
+    """
+    path = os.path.expanduser(path)
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    if os.path.isfile(path + ".gz"):
+        with gzip.open(path + ".gz", "rt", encoding="utf-8") as f:
+            return json.load(f)
+    raise FileNotFoundError(
+        "fixture absent in both plain and archived form: %s[.gz]" % path)

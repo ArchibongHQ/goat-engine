@@ -26,7 +26,7 @@ import sys
 import unittest
 from unittest import mock
 
-from ci_skip import requires_path
+from ci_skip import load_json_file, requires_path
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNS = "/home/hatch/workspace/daily-runs"
@@ -91,9 +91,8 @@ def load_day(day):
     """(verdicts, cfg, league_table) for one recorded day, read-only.
     events.json is NOT loaded: three_odds builds empty with
     events=None, the builder's documented degraded behaviour."""
-    with open(os.path.join(RUNS, day, "verdicts.json"),
-              encoding="utf-8") as f:
-        verdicts = json.load(f)["verdicts"]
+    verdicts = load_json_file(
+        os.path.join(RUNS, day, "verdicts.json"))["verdicts"]
     with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
         league_table = json.load(f)
     return verdicts, load_cfg(), league_table
