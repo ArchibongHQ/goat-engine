@@ -3988,13 +3988,13 @@
 - Fix: `record_channel_delivery` + `record-delivery` CLI record WhatsApp/main sends from evidence only (cron run verified / read-back), append-only, identical evidence deduplicates, corrected board creates attempt-N. Completeness expectations are channel-aware: WhatsApp board+all_fixtures+feeling_lucky, main codes/report/all_fixtures, Telegram unchanged. Pipeline cron instructs recording after verification/presentation; never record without evidence, never resend. 11 Dec backfilled from run-log cron-run evidence.
 - Note: filed live as F-319 concurrently with the early-edge F-319 (PR #177); renumbered F-320 on live sync to avoid collision — repo port must use F-320.
 
-### F-321 — Early pick has no story input; story runs at 22:00 but never binds
+### F-322 — Early pick has no story input; story runs at 22:00 but never binds
 
 - Date: 2026-12-11 (F-319 follow-up)
 - Severity: MEDIUM
 - Source: `files/build_early_analysis.py`, `files/early_story_shadow.py`, early-pass cron mirror.
 - Claim: The story selector already runs LIVE at 22:00 before the verifier, but only feeds the verifier; the early pick stays max calibrated edge with no story input (claimed median value edge ~13 vs main ~3.4 after F-319). `build_early_analysis` reads `early_story/story_verdicts.json`, a path nothing writes (cron writes `<run>/story_verdicts.json`).
 - Evidence: `files/early_story_shadow.py` dry-run on recorded early boards 6-11 Dec (8-9 Dec story file missing, counted): direct story-pick binding fails the unchanged Batch A gate 0/49 (story calibrated edge median -7 to -9; band-discounted confidence below de-vigged implied), so binding must use main-style story-aligned fall-through over gated candidates (`gs.decide_pick`, Phase 2/3/7), simulated in shadow. Recorded candidates predate F-319 recalibration, so simulated claimed edges stay inflated (median 12.6-31.3) — shadow from tonight measures the true effect on recalibrated candidates.
-- Status: shadow
+- Status: open (shadow logging live; binding pending promotion bar)
 - Fix: record-only `early_story_shadow.py` (no driver imports it, test-enforced; fail-open, never blocks booking) logs early pick vs story pick vs simulated binding per fixture. Cron mirror note added; live cron body application is the parent step after tonight's 22:00 run so tonight is undisturbed. Promotion bar: >=7 shadow nights, simulated median claimed edge materially below max-edge median and gate-pass rate at least equal, then bind in merge_early behind a flag, Batch A gate unchanged.
 - Verifier: `files/tests/test_early_story_shadow.py` (5 tests).
