@@ -3947,7 +3947,7 @@
 - Severity: HIGH
 - Source: `files/board_gate.py`, `files/merge_early.py`, `files/goat_merge.py`, `files/merge_main.py`, `files/story_selector.py`.
 - Claim: Early-pass selections were the worst cohort (-66.1% ROI) and exempt post-booking (`board_gate_early_exempt` recorded, never gated); story `odds_check` never reached final verdicts, so R27 unverified-story-odds FAIL could not fire.
-- Evidence: Dry-run gate on recorded early boards 2-11 Dec: 106 selections -> 39 after gate (30 quarantined raw edge >25, 37 negative value edge); 11 Dec early 4 -> 0, all quarantined (raw edges 26.5-35.8). odds_check propagation dry-run: 11 Dec 19 propagated / 134 mismatch / 0 R27-would-fail; 10 Dec 28 / 68 / 0.
+- Evidence: `files/tests/test_early_gating_odds_check.py` plus dry-run gate on recorded early boards 2-11 Dec: 106 selections -> 39 after gate (30 quarantined raw edge >25, 37 negative value edge); 11 Dec early 4 -> 0, all quarantined (raw edges 26.5-35.8). odds_check propagation dry-run: 11 Dec 19 propagated / 134 mismatch / 0 R27-would-fail; 10 Dec 28 / 68 / 0.
 - Status: fixed
 - Fix: `gate_early_verdicts` (Batch A, no early exemption) runs in `merge_early.py` merge + rebuild modes before slips/booking, fail-closed if gate unavailable, early candidates wired for fall-through; main merge keeps exemption for already-booked picks. `odds_check` emitted in story handoff, carried by `load_story_verdicts` from recorded outer records, propagated merge-owned only when final pick matches story market+outcome (mismatch recorded, never inherited), including early verdicts appended in `merge_main.py`.
 - Verifier: `files/tests/test_early_gating_odds_check.py` (9 tests); dry-run numbers above, read-only.
