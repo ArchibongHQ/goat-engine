@@ -3812,7 +3812,8 @@ HALVES_SUPERFAMILY = ("halves", "both_halves", "second_half_goals")
 HALVES_MAX_SHARE = 0.35
 # Every non-lottery slip except the family-specific Halves slip
 # itself (100% halves by definition, named as such).
-HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10", "overnight")
+HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10", "overnight",
+                       "xg_10", "corners_10", "match_result_10")
 RAW_EDGE_QUARANTINE_PTS = 10.0
 # Family calibration haircuts (pts), partial pooling gap*n/(n+100)
 # from the 11 Dec family audit (comparable sample, raw-hit gap):
