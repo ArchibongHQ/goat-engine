@@ -130,12 +130,22 @@ def verify_booked_codes(run_dir, date):
             by_id[v["eventId"]] = v
     detail["slips_checked"] = len(slips)
     detail["verdicts"] = len(by_id)
+    # codes.json carries both a display-name map (renamed categories
+    # like "9.59 odds") and slips[] with stable category -> code.
+    # Resolve by category first; display/name map is the fallback.
+    code_by_category = {}
+    for centry in codes_doc.get("slips") or []:
+        if isinstance(centry, dict) and centry.get("category") and centry.get("code"):
+            code_by_category[centry["category"]] = centry["code"]
     for entry in slips:
         if not isinstance(entry, dict):
             problems.append("slips[] entry is not an object")
             continue
-        name = entry.get("display_name") or entry.get("category")
-        code = codes_map.get(name) if name else None
+        name = entry.get("category") or entry.get("display_name") or entry.get("name")
+        code = (code_by_category.get(entry.get("category"))
+                or codes_map.get(entry.get("display_name"))
+                or codes_map.get(entry.get("name"))
+                or codes_map.get(name))
         if name is None:
             problems.append("slips[] entry has no category/display_name")
         elif code is None:
@@ -155,6 +165,29 @@ def verify_booked_codes(run_dir, date):
                     "slip %r: leg %s is not on the board (dropped leg)"
                     % (name, eid))
                 continue
+            # Alternative-market legs (family best-line, Tier 1
+            # synthetic Over 1.5) deliberately differ from the
+            # verdict's final selection — verify them against their
+            # recorded source, not the final market.
+            sourced = str(leg.get("sourced_from") or "")
+            if sourced.startswith("family_best_line:"):
+                fam = sourced.split(":", 1)[1]
+                line = ((verdict.get("evaluated_families") or {})
+                        .get(fam) or {}).get("best_line") or {}
+                for key in ("market", "outcome"):
+                    want, got = leg.get(key), line.get(key)
+                    if want is not None and got is not None and want != got:
+                        problems.append(
+                            "slip %r: leg %s %s mismatch (code says %r, "
+                            "best_line says %r)" % (name, eid, key, want, got))
+                continue
+            if sourced == "tier1_calibrated_pool":
+                if leg.get("market") != "Over/Under" or leg.get("outcome") != "Over 1.5":
+                    problems.append(
+                        "slip %r: leg %s tier1 leg is not Over/Under "
+                        "Over 1.5 (%r %r)" % (name, eid, leg.get("market"),
+                                              leg.get("outcome")))
+                continue
             for key in ("market", "outcome"):
                 want = leg.get(key)
                 got = verdict.get(key)
@@ -169,6 +202,11 @@ def verify_booked_codes(run_dir, date):
                 mapped_names.add(entry["display_name"])
             if entry.get("category"):
                 mapped_names.add(entry["category"])
+            if entry.get("name"):
+                mapped_names.add(entry["name"])
+    for centry in codes_doc.get("slips") or []:
+        if isinstance(centry, dict) and centry.get("display_name"):
+            mapped_names.add(centry["display_name"])
     for name in codes_map:
         if name not in mapped_names:
             problems.append("codes.json entry %r has no slips[] entry "
