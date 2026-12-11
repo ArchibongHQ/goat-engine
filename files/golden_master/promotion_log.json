@@ -98,5 +98,25 @@
    "safety_withheld": 0,
    "unverifiable": 3
   }
+ },
+ {
+  "approved_by": "Peter Archibong (11 Dec 2026 order: fix all gate issues permanently; Batch A board gate F-310; power de-vig approved 3 Dec 2026)",
+  "at_utc": "2026-12-11T14:03:14.119166+00:00",
+  "from_version": "v6",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "Two reviewed gate changes since v6, re-pinned together on the unchanged frozen 1 Dec board (board_hash 926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7 unchanged, manifest corpus hashes intact before promotion). (1) Batch A board gate (F-310, merged PR #151) added validator rule R27: shipped selections violating the board gate now FAIL. Sole validate diff vs v6 is +98 R27 FAILs (92 negative_value_edge, 4 below_confidence_floor, 2 raw_edge_quarantine): validate 120 FAIL / 21 WARN -> 218 FAIL / 21 WARN, exit 1 unchanged. The later R27 unverified-story-odds clause (PR #164) adds no FAILs on this board. (2) verify_board.py power de-vig (dead9e8, D2 live method Peter-approved 3 Dec 2026, re-pinned 6 Dec Option A; synced live 11 Dec 2026) replaces proportional de-vig for DNB re-derivation: DNB legs' rederived p_win/p_draw, gap and edge move by fractions of a point; verify summary unchanged (ENGINE_MISMATCH 24 AGREE / 13 MISMATCH / 3 UNVERIFIABLE / 0 SAFETY_WITHHELD, exit 1). Legitimate approved behaviour changes, not regressions.",
+  "to_version": "v7",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
  }
 ]
