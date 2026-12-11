@@ -161,6 +161,8 @@ def market_grade_key(pick):
                "shots_on_target", "draw_or_btts", "anytime_goalscorer"):
         return fam
     if fam == "halves":
+        if "Win Both Halves" in market:
+            return "halves:wbh"
         if "Win Either Half" in market:
             return "halves:weh"
         if "Double Chance" in market:
@@ -553,6 +555,17 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "halves":
+            if "Win Both Halves" in market:
+                side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
+                if side is None or outcome not in ("Yes", "No"):
+                    return _not_gradeable(f"unparseable Win Both Halves market: {market!r}")
+                graded = _grade_via_leg(f"wbh_{side}", mr, odds)
+                if outcome == "No" and graded.get("outcome") in ("W", "L"):
+                    won = graded["outcome"] == "L"
+                    graded = {**graded, "outcome": "W" if won else "L",
+                              "profit_fraction": (odds - 1) if won and odds else (-1 if not won else None),
+                              "profit_units": (odds - 1) if won and odds else (-1 if not won else None)}
+                return graded
             if "Win Either Half" in market:
                 side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
                 if side is None:
