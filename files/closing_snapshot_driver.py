@@ -405,7 +405,8 @@ def _load_fixtures_file(path):
 
 def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         fetch=None, deadline=None, checkpoint_every=CHECKPOINT_EVERY_N,
-        breaker=None, out_path=None, fixtures_paths=None, tick_summary=None):
+        breaker=None, out_path=None, fixtures_paths=None, tick_summary=None,
+        pace_seconds=0.0, sleep=None):
     """One snapshot tick. Returns (prices_doc, n_events, n_entries,
     n_absorbed).
 
@@ -494,9 +495,12 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                 by_event[eid][2].append((v, ko, mins))
             else:
                 by_event[eid] = (ko, mins, [(v, ko, mins)])
-    # Most-urgent first: minutes-to-kickoff ascending; eventId is the
-    # secondary key so equal-mins events order deterministically.
-    ordered = sorted(by_event.items(), key=lambda kv: (kv[1][1], kv[0]))
+    # E3 (11 Dec 2026): fixtures with a shipped SELECTION first
+    # (most-urgent first within each group), then the rest -- under
+    # rate limiting the closes feeding headline CLV are captured
+    # before no-verdict fixtures. pace_seconds staggers fetches.
+    ordered = sorted(by_event.items(),
+                     key=lambda kv: (0 if kv[1][2] else 1, kv[1][1], kv[0]))
     breaker_passed = breaker is not None
     if breaker is None:
         # C1: per-tick state -- a fresh breaker per run() call, so a
@@ -565,7 +569,9 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
 
     deadline_hit = False
     captured_events = set()
-    for event_id, (ko, mins, picks) in ordered:
+    if sleep is None:
+        sleep = time.sleep
+    for idx, (event_id, (ko, mins, picks)) in enumerate(ordered):
         if deadline is not None and time.monotonic() >= deadline:
             deadline_hit = True
             # H3: deadline break -- checkpoint anything captured since
@@ -574,6 +580,18 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                 _checkpoint_or_warn("on deadline break after %d events"
                                     % n_attempted)
             break
+        if idx and pace_seconds and pace_seconds > 0:
+            wait = pace_seconds
+            if deadline is not None:
+                wait = min(wait, max(0.0, deadline - time.monotonic()))
+            if wait > 0:
+                sleep(wait)
+            if deadline is not None and time.monotonic() >= deadline:
+                deadline_hit = True
+                if n_entries > last_checkpoint_n:
+                    _checkpoint_or_warn("on deadline break after %d events"
+                                        % n_attempted)
+                break
         n_attempted += 1
         entries = snapshot_event(event_id, picks, now, fetch=fetch, ko=ko)
         if entries:
@@ -618,6 +636,9 @@ def main(argv=None):
     ap.add_argument("--now", default=None, help="ISO UTC now (default: real now)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--out", default=None, help="closing_prices.json path (default <run-dir>/closing_prices.json)")
+    ap.add_argument("--pace-seconds", type=float, default=0.0,
+                    help="stagger fetches by this many seconds (E3 client-side "
+                         "pacing; 0 = unpaced, the old behaviour)")
     args = ap.parse_args(argv)
     # F1: the tick clock starts here; the fetch loop shares one deadline
     # (start + 240s, closing_odds.TICK_DEADLINE_S) so a sustained 19411
@@ -664,7 +685,8 @@ def main(argv=None):
             deadline=tick_start + co_mod.TICK_DEADLINE_S,
             breaker=breaker, out_path=out_path,
             fixtures_paths=fixtures_paths if fixtures_paths else None,
-            tick_summary=tick_summary)
+            tick_summary=tick_summary,
+            **({"pace_seconds": args.pace_seconds} if args.pace_seconds else {}))
         summary = (f"snapshot driver: {n_entries} entries for {n_events} events "
                    f"(window T-{args.window_min:.0f}..{args.window_max:.0f}m, now {now.isoformat()})")
         if n_absorbed:

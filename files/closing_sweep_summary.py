@@ -286,6 +286,8 @@ def compute_summary(run_dir, now=None):
                             if ko is not None else None),
             "market": v.get("market"),
             "outcome": v.get("outcome"),
+            "home": v.get("home"),
+            "away": v.get("away"),
             "_ko": ko,
         })
     acquired = {}
@@ -339,6 +341,16 @@ def compute_summary(run_dir, now=None):
         eid for eid in scored
         if eid in passed and eid not in with_close)
     scored_with_close = sorted(eid for eid in scored if eid in with_close)
+    # E3 (11 Dec 2026): coverage is measured over scored candidates
+    # whose kickoff has passed (the due set) -- a fixture still to
+    # kick off is not yet coverable, and counting it would understate
+    # coverage mid-day. Low coverage means CLV is measured on a
+    # biased subset (fixtures that survived rate limiting), so the
+    # percentage and the missed list are printed, never buried.
+    scored_due = sorted(eid for eid in scored if eid in passed)
+    due_with_close = [eid for eid in scored_due if eid in with_close]
+    coverage_pct = (round(100.0 * len(due_with_close) / len(scored_due), 1)
+                    if scored_due else None)
     no_verdict = sorted(set(acquired) - set(scored))
     no_verdict_with_close = sorted(eid for eid in no_verdict if eid in with_close)
 
@@ -353,9 +365,13 @@ def compute_summary(run_dir, now=None):
         "final": final,
         "scored_candidates": len(scored),
         "scored_with_close": len(scored_with_close),
+        "scored_due": len(scored_due),
+        "scored_due_with_close": len(due_with_close),
+        "coverage_pct": coverage_pct,
         "scored_missing": len(scored_missing),
         "scored_missing_events": [
-            {k: scored[eid][k] for k in ("eventId", "kickoff_utc", "market", "outcome")}
+            {k: scored[eid][k] for k in ("eventId", "kickoff_utc", "market",
+                                         "outcome", "home", "away")}
             for eid in scored_missing
         ],
         "acquired_fixtures": len(acquired),
@@ -461,6 +477,35 @@ def maybe_finalize(run_dir, now=None):
     return finalize(run_dir, now=now)
 
 
+def format_summary_lines(summary):
+    """Human-readable coverage block (E3): coverage % over due scored
+    candidates plus the missed-fixture list, for the scorecard /
+    summary print. Missing fixtures are named, never just counted."""
+    pct = summary.get("coverage_pct")
+    pct_text = f"{pct:.1f}%" if pct is not None else "n/a (none due yet)"
+    lines = [
+        f"closing coverage: {pct_text} "
+        f"({summary.get('scored_due_with_close', 0)}/"
+        f"{summary.get('scored_due', 0)} due scored candidates with a close; "
+        f"{summary.get('scored_with_close', 0)}/"
+        f"{summary.get('scored_candidates', 0)} scored candidates overall)",
+    ]
+    missing = summary.get("scored_missing_events") or []
+    if missing:
+        lines.append(f"missed closing fixtures ({len(missing)}):")
+        for m in missing:
+            fixture = ""
+            if m.get("home") or m.get("away"):
+                fixture = f" {m.get('home')} v {m.get('away')}"
+            lines.append(
+                f"  - {m.get('eventId')}{fixture} "
+                f"ko={m.get('kickoff_utc')} market={m.get('market')} "
+                f"outcome={m.get('outcome')}")
+    else:
+        lines.append("missed closing fixtures: none")
+    return lines
+
+
 def main(argv=None):
     """Standalone: python3 closing_sweep_summary.py --run-dir <run folder>
     [--now 2026-12-09T23:00:00Z] [--print-only]. Writes
@@ -476,7 +521,10 @@ def main(argv=None):
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     if args.print_only:
-        print(json.dumps(compute_summary(args.run_dir, now=now), indent=1))
+        summary = compute_summary(args.run_dir, now=now)
+        print(json.dumps(summary, indent=1))
+        for line in format_summary_lines(summary):
+            print(line)
         return 0
     summary = finalize(args.run_dir, now=now)
     if summary is None:
@@ -485,6 +533,8 @@ def main(argv=None):
     print(f"sweep summary: {summary['scored_with_close']}/{summary['scored_candidates']} "
           f"scored candidates with a close; missing {summary['scored_missing']} "
           f"(final={summary['final']}) -> {os.path.join(args.run_dir, SUMMARY_FILENAME)}")
+    for line in format_summary_lines(summary):
+        print(line)
     return 0
 
 

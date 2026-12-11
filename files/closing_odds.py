@@ -866,7 +866,8 @@ def resolve_market_id(market_id, market_name, spec, picks):
 
 def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                 deadline=None, on_event_rows=None, breaker=None,
-                fixtures=None, attempted_out=None):
+                fixtures=None, attempted_out=None,
+                pace_seconds=0.0, sleep=None):
     """Capture closing rows for due verdicts. Returns list of row dicts.
 
     fixtures (D-14): when given, the due universe is the fixture
@@ -950,11 +951,19 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
         # may pass its own in instead, so the tick summary can report
         # how many events the breaker skipped.
         breaker = RateLimitBreaker()
-    # Most-urgent first: every pick for one event shares its kickoff,
-    # so picks[0][2] (minutes-to-ko) orders the event. eventId is the
-    # secondary key so equal-mins events order deterministically
-    # (sorted() is stable, but file order alone is arbitrary).
-    ordered = sorted(by_event.items(), key=lambda kv: (kv[1][0][2], kv[0]))
+    # E3 (11 Dec 2026): fixtures with a shipped SELECTION are fetched
+    # first (most-urgent first within each group), then the rest of
+    # the due universe. Under SportyBet rate limiting the tick may
+    # not reach every due fixture; the closes that feed headline CLV
+    # must not be the ones lost. pace_seconds staggers requests
+    # between fetches (client-side pacing against the shared rate
+    # limit); 0 keeps the old unpaced behaviour.
+    def _shipped(picks):
+        return any(isinstance(v, dict) and v.get("verdict") == "SELECTION"
+                   for v, _ko, _mins in picks)
+    ordered = sorted(by_event.items(),
+                     key=lambda kv: (0 if _shipped(kv[1]) else 1,
+                                     kv[1][0][2], kv[0]))
     effective_fetch = fetch
     if fetch is fetch_event:
         # Bind the deadline AND the breaker into the real fetch. A
@@ -978,9 +987,20 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
             print(f"capture_due: breaker passed but fetch is not "
                   f"fetch_event ({type(fetch).__name__}); the breaker "
                   f"is not consulted", file=sys.stderr)
-    for event_id, picks in ordered:
+    if sleep is None:
+        sleep = time.sleep
+    for idx, (event_id, picks) in enumerate(ordered):
         if deadline is not None and time.monotonic() >= deadline:
             break
+        if idx and pace_seconds and pace_seconds > 0:
+            # Stagger requests; never pace past the tick deadline.
+            wait = pace_seconds
+            if deadline is not None:
+                wait = min(wait, max(0.0, deadline - time.monotonic()))
+            if wait > 0:
+                sleep(wait)
+            if deadline is not None and time.monotonic() >= deadline:
+                break
         if attempted_out is not None:
             attempted_out.append(event_id)
         payload = effective_fetch(event_id)
@@ -1142,6 +1162,10 @@ def main(argv=None):
                          "fixtures the sweep otherwise never sees, so their CLV "
                          "would fall back to the football-data consensus only")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--pace-seconds", type=float, default=0.0,
+                    help="stagger fetches by this many seconds (E3 client-side "
+                         "pacing against the shared SportyBet rate limit; "
+                         "0 = unpaced, the old behaviour)")
     args = ap.parse_args(argv)
     # F1: the tick clock starts here; the fetch loop shares one deadline
     # (start + 240s) so a sustained 19411 cannot eat the 300s window.
@@ -1295,17 +1319,19 @@ def main(argv=None):
         return 0
     try:
         attempted = []
+        pace_kw = ({"pace_seconds": args.pace_seconds}
+                   if args.pace_seconds else {})
         if args.dry_run:
             rows = capture_due(verdicts, now, window_min=args.window_min,
                                deadline=deadline, breaker=breaker,
                                fixtures=fixtures if fixtures else None,
-                               attempted_out=attempted)
+                               attempted_out=attempted, **pace_kw)
             display_rows = [r for r in rows if _row_key(r) not in seen]
         else:
             rows = capture_due(verdicts, now, window_min=args.window_min,
                                deadline=deadline, breaker=breaker,
                                fixtures=fixtures if fixtures else None,
-                               attempted_out=attempted,
+                               attempted_out=attempted, **pace_kw,
                                on_event_rows=_append_event_rows)
             # Safety net: the callback above is what makes the write
             # incremental (kill-safe), but the returned rows are still

@@ -98,6 +98,49 @@ FD_HONEST_LIMIT = ("NO Pinnacle columns exist in the 2026/27 files -- "
                    "prices (AvgC/MaxC/BFEC), not a sharp closing line.")
 
 
+# E3 (11 Dec 2026): closing source quality tiers. A recovered close
+# from a softer source is a different measurement from the shipped
+# book's own close or a sharp close; pooling tiers in one headline
+# CLV mixes instruments and hides coverage bias. Every pick row
+# records its tier, mean_clv reports by_source_tier, and the headline
+# mean is the SportyBet tier only (the book the picks were taken at).
+TIER_SHARP = "sharp"
+TIER_SOFT = "soft"
+TIER_SPORTYBET = "sportybet"
+TIER_UNKNOWN = "unknown"
+HEADLINE_TIER = TIER_SPORTYBET
+
+
+def closing_source_tier(entry):
+    """Classify a closing entry (or CLV row) into sharp/soft/sportybet.
+
+    sharp: Pinnacle / sharp-tier reference. soft: consensus/average
+    closing prices (football-data AvgC/MaxC/BFEC and similar).
+    sportybet: the shipped book's own close (bookie_close /
+    bookie:close) -- also the default for a row with no reference,
+    which is how legacy bookie rows were written. Anything else is
+    unknown and is never pooled into the headline."""
+    entry = entry or {}
+    tier = entry.get("closing_source_tier")
+    if tier in (TIER_SHARP, TIER_SOFT, TIER_SPORTYBET, TIER_UNKNOWN):
+        return tier
+    reference = str(entry.get("reference") or "").lower()
+    source = str(entry.get("source") or entry.get("closing_source")
+                 or "").lower()
+    bookmaker = str(entry.get("bookmaker") or "").lower()
+    text = " ".join((reference, source, bookmaker))
+    if "pinnacle" in text or "sharp" in text:
+        return TIER_SHARP
+    if ("football" in text or "consensus" in text or "average" in text
+            or "avgc" in text or "exchange" in text):
+        return TIER_SOFT
+    if not reference and not source:
+        return TIER_SPORTYBET
+    if "bookie" in text or "sportybet" in text:
+        return TIER_SPORTYBET
+    return TIER_UNKNOWN
+
+
 def match_closing_price(closing_prices, pick):
     """Find the closing price for one pick.
 
@@ -167,6 +210,7 @@ def clv_for_pick(pick, closing_entry):
         "analysis_odds": float(analysis_odds),
         "closing_odds": float(closing_odds),
         "closing_source": closing_entry.get("source"),
+        "closing_source_tier": closing_source_tier(closing_entry),
         "closing_retrieved_at": closing_entry.get("retrieved_at"),
         "clv_log": round(log, 4),
         "clv_linear": round(linear, 4) if linear is not None else None,
@@ -228,6 +272,7 @@ def sharp_clv_for_pick(pick, sharp_close):
     return {
         "sharp_clv": "available",
         "reference": "sharp_pinnacle",
+        "closing_source_tier": TIER_SHARP,
         "provider": sharp_close.get("provider"),
         "bookmaker": sharp_close.get("bookmaker", "pinnacle"),
         "clvSourceQuality": sharp.QUALITY_KICKOFF_PROXY,
@@ -417,9 +462,14 @@ def mean_clv(clv_rows):
     """Mean CLV over rows that have a usable price, ORACLE log form.
 
     Reports n (measurable) beside rows (considered) and splits by
-    reference so a Bookie re-read close and a football-data consensus
-    close are never silently pooled. Unusable (uncorroborated) rows are
-    excluded from the mean and counted as a gap, per oracle_clv.mean_clv.
+    reference and by closing source tier (E3). The headline
+    mean_clv_log / mean_clv_pct is the SportyBet tier ONLY: sharp and
+    soft closes are reported in by_source_tier and never pooled into
+    the headline. When no SportyBet-tier close exists the headline is
+    None (missing is never substituted with another tier). Coverage
+    fields count every usable close; headline_n / headline_coverage
+    count the headline tier. Unusable (uncorroborated) rows are
+    excluded from the means and counted as a gap, per oracle_clv.mean_clv.
     """
     available = [r for r in clv_rows
                  if r.get("clv") == "available" and r.get("usable", True)
@@ -435,7 +485,6 @@ def mean_clv(clv_rows):
         if r.get("clv") == "available" and not r.get("usable", True)
         and r.get("clv_log") is not None)
     n = len(clv_rows)
-    logs = [r["clv_log"] for r in available]
     by_reference = {}
     for ref in sorted({r.get("reference", "bookie_close") for r in available}):
         vals = [r["clv_log"] for r in available
@@ -445,19 +494,41 @@ def mean_clv(clv_rows):
             "mean_clv_log": round(sum(vals) / len(vals), 4) if vals else None,
             "mean_clv_pct": round(100.0 * sum(vals) / len(vals), 2) if vals else None,
         }
+    by_source_tier = {}
+    for tier in sorted({closing_source_tier(r) for r in available}):
+        vals = [r["clv_log"] for r in available
+                if closing_source_tier(r) == tier]
+        by_source_tier[tier] = {
+            "n": len(vals),
+            "coverage": round(len(vals) / n, 4) if n else 0.0,
+            "mean_clv_log": round(sum(vals) / len(vals), 4) if vals else None,
+            "mean_clv_pct": round(100.0 * sum(vals) / len(vals), 2) if vals else None,
+        }
+    headline = [r for r in available
+                if closing_source_tier(r) == HEADLINE_TIER]
+    logs = [r["clv_log"] for r in headline]
     mean_log = (sum(logs) / len(logs)) if logs else None
     return {
         "n_picks": n,
         "n_with_closing_price": len(available),
         "n_available_but_unusable": n_available_but_unusable,
         "closing_price_coverage": round(len(available) / n, 4) if n else 0.0,
+        "headline_tier": HEADLINE_TIER,
+        "headline_n": len(headline),
+        "headline_coverage": round(len(headline) / n, 4) if n else 0.0,
         "mean_clv_log": round(mean_log, 4) if mean_log is not None else None,
         "mean_clv_pct": round(100.0 * mean_log, 2) if mean_log is not None else None,
-        # Back-compat alias: the old pp-difference mean (secondary only).
-        "mean_clv_pp": round(sum(r["clv_pp"] for r in available
-                                 if r.get("clv_pp") is not None) / len(available), 2)
-        if available else None,
+        # Back-compat alias: the old pp-difference mean (secondary only),
+        # headline tier only, like the headline above.
+        "mean_clv_pp": round(sum(r["clv_pp"] for r in headline
+                                 if r.get("clv_pp") is not None) / len(headline), 2)
+        if headline and any(r.get("clv_pp") is not None for r in headline)
+        else None,
         "by_reference": by_reference,
+        "by_source_tier": by_source_tier,
+        "note": ("Headline CLV is the SportyBet closing tier only; "
+                 "sharp/soft tiers are in by_source_tier and are never "
+                 "pooled into the headline."),
     }
 
 
