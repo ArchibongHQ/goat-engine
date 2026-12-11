@@ -4053,16 +4053,6 @@
 - Status: fixed
 - Fix: c_hat = raw - band discount capped at raw (discount credited, uplift never); confidence/value/raw/EV recomputed on single calibrated push-adjusted basis; hard-block raw<=0, value<=0, EV<0, evidence delta >10 selection / >5 slips, odds-implied-only; Both Halves Beta shrinkage toward evidence recomputation or 0.65 prior (weight 10); DC/DNB printed p_win_dc/p_push/dc_basis; fall-through story-directed only. Research: Efron-Morris shrinkage, Brown 2008, Guo et al. 2017 calibration.
 
-### F-328 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration, verifier label dilution
-
-- Date: 2026-12-11
-- Severity: HIGH
-- Source: `files/regenerate_board.py`, `files/run_checklist.py`, `files/delivery_ledger.py`, `files/pipeline_health.py`, `files/slip_eligibility.py`, `files/build_report.py`, `files/engine/phase5_checks.py`, `files/family_edge_audit.py`.
-- Claim: 11 Dec fresh board report missed 3 renamed band codes (QCNNDL/XULNZS/LAZPQ2) and the honesty/eligibility section; completeness passed on second-board WhatsApp/main entries; halves+both_halves 70.6% of selections, Top 5 5/5; self-check supported=0 with contradicted 46/51 diluting the label.
-- Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/01-integrity.md`, `02-methodology.md`, `05-slips.md`; family audit on scored history (5-6 Dec excluded): halves gap +2.0pts roi/pick -0.094, both_halves gap +15.5pts roi -0.289 (n=32), corners gap +25.4pts roi -0.301 claimed_edge_inflated, AH/DC/goal_bounds underconfident — halves concentration is not supported by realised family returns.
-- Status: fixed
-- Fix: regen verifier iterates codes.json itself (renamed slips included) and requires the honesty section; checklist rep-build asserts honesty section + every booked code present; completeness takes board_generated_at freshness (stale sends named STALE_BEFORE_BOARD) and expected channel kinds (absent channel named), pipeline health derives board time from codes.json; halves super-family 35% cap on generic slips swap-or-drop, never negative pad, board-face concentration warning incl. super-family share; honest_counts splits contradicted hard vs model-only with board explanation; family_edge_audit.py claimed-vs-realised/CLV per family, never pooled.
-- Verifier: `files/tests/test_f328_batch_e.py` (11 tests).
 ### F-327 — Market register/story pool covered 17 of 316 offered market types
 
 - Date: 2026-12-11
@@ -4074,3 +4064,14 @@
 - Fix: `market_register.classify_market` maps every name to family+stage (selectable/shadow/record-only with named reason, unknown counted unmapped); story arms added from the one score grid: AH by desc, handicap 3-way, team totals all offered lines with real pair devig, clean sheet shadow (eligible=False, proof pending), draw-or-BTTS, excluded goals, goal bounds 1-2..3-5, result+totals lines 0.5-4.5, double-chance & total; corners extended types shadow in register (Batch D owns corners pricing; existing total/team Over path unchanged); coverage table offered/priced/selectable + register denominator. Player/bookings/exact/timing record-only counted, never selectable without a data basis.
 - Research: Dixon & Coles 1997 score grid -- one joint distribution prices all groupings coherently (predictionengine.app/learn/dixon-coles-soccer-model; sekin.in Dixon-Coles write-up, checked 11 Dec); unproven families shadow until proof, apparent edge from uncalibrated model is usually model error (footinsights.com "Can you beat the bookmaker with maths?"); coverage denominators published (dev.to coverage-gate audit).
 - Verifier: `files/tests/test_market_register_expand.py` (7 tests) plus neighbouring story/corners-coverage suites.
+
+### F-328 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration, verifier label dilution
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/regenerate_board.py`, `files/run_checklist.py`, `files/delivery_ledger.py`, `files/pipeline_health.py`, `files/slip_eligibility.py`, `files/build_report.py`, `files/engine/phase5_checks.py`, `files/family_edge_audit.py`.
+- Claim: 11 Dec fresh board report missed 3 renamed band codes (QCNNDL/XULNZS/LAZPQ2) and the honesty/eligibility section; completeness passed on second-board WhatsApp/main entries; halves+both_halves 70.6% of selections, Top 5 5/5; self-check supported=0 with contradicted 46/51 diluting the label.
+- Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/01-integrity.md`, `02-methodology.md`, `05-slips.md`; family audit on scored history (5-6 Dec excluded): halves gap +2.0pts roi/pick -0.094, both_halves gap +15.5pts roi -0.289 (n=32), corners gap +25.4pts roi -0.301 claimed_edge_inflated, AH/DC/goal_bounds underconfident — halves concentration is not supported by realised family returns.
+- Status: fixed
+- Fix: regen verifier iterates codes.json itself (renamed slips included) and requires the honesty section; checklist rep-build asserts honesty section + every booked code present; completeness takes board_generated_at freshness (stale sends named STALE_BEFORE_BOARD) and expected channel kinds (absent channel named), pipeline health derives board time from codes.json; halves super-family 35% cap on generic slips swap-or-drop, never negative pad, board-face concentration warning incl. super-family share; honest_counts splits contradicted hard vs model-only with board explanation; family_edge_audit.py claimed-vs-realised/CLV per family, never pooled.
+- Verifier: `files/tests/test_f328_batch_e.py` (11 tests).
