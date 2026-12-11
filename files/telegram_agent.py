@@ -99,7 +99,12 @@ import safety_gates as gates
 # ---------------------------------------------------------------- constants
 
 POLL_TIMEOUT = 30        # server-side long-poll hold, seconds (Bot API: >0)
-POLL_CLIENT_TIMEOUT = 40  # curl timeout, must exceed POLL_TIMEOUT
+# Curl timeout: must exceed POLL_TIMEOUT by enough to absorb connection
+# setup through the egress proxy, where TLS alone has been measured at
+# 13.5 s (11 Dec 2026). At 40 the 10 s slack was eaten by slow setups
+# and quiet polls died with curl rc=28. 55 keeps the worst-case window
+# overrun (240 + 55) inside the 300 s cron cadence.
+POLL_CLIENT_TIMEOUT = 55
 POLL_LIMIT = 100         # Bot API max per getUpdates call
 POLL_WINDOW_SECONDS = 240  # bounded window per cron invocation (< 300 s cadence)
 MAX_TEXT = 4096          # Bot API sendMessage limit (UTF-16 units)
