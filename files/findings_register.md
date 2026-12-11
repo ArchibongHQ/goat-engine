@@ -3964,3 +3964,26 @@
 - Fix: `gate_early_verdicts` (Batch A, no early exemption) runs in `merge_early.py` merge + rebuild modes before slips/booking, fail-closed if gate unavailable, early candidates wired for fall-through; main merge keeps exemption for already-booked picks. `odds_check` emitted in story handoff, carried by `load_story_verdicts` from recorded outer records, propagated merge-owned only when final pick matches story market+outcome (mismatch recorded, never inherited), including early verdicts appended in `merge_main.py`.
 - Verifier: `files/tests/test_early_gating_odds_check.py` (9 tests); dry-run numbers above, read-only.
 - Follow-up: early driver edge basis is inflated vs main board (quarantine rate proves it); recalibrating early confidence/edge is separate work, cap not weakened.
+
+### F-319 — Early-pass edge basis inflated vs main board: unanchored agent model
+
+- Date: 2026-12-11 (F-318 follow-up)
+- Severity: HIGH
+- Source: `files/build_early_analysis.py`, `files/goat_scoring.py`.
+- Claim: The early driver priced from an agent-written model file whose 1X2 triple was never anchored to the book (median max |model - de-vigged book| 15-22 pts, 6-11 Dec), and half for-rates were unshrunk empiricals incoherent with match lambdas (11 Dec Sporting away halves summed 1.87 vs la 1.11). Main drivers fit lambdas to the book 1X2/total and blend 60/40 toward de-vigged implied. Same edge formula, different basis: early claimed raw edges median ~25 pts vs main-board 1.5-6, so the Batch A 25-pt cap quarantined 28/59 recorded early selections 6-11 Dec (11 Dec 4/4).
+- Evidence: `files/tests/test_early_edge_main_basis.py` plus recorded early verdicts vs model files 6-11 Dec; re-proof rerunning the driver on recorded early boards 6-11 Dec after recalibration: picks raw-edge median 8.7, quarantined ~5/60, 11 Dec claimed value edges 26.5-35.8 -> 10.9-21.4 with 0 quarantined. Research: selecting max claimed edge with no story constraint is a winner's-curse machine (largest market disagreement is usually the model's largest error; blending toward the market is the standard shrinkage fix — FootInsights "Can you beat the bookmaker with maths?"; betting-forum blending test: model alone worse than market on log-loss, blend better than both).
+- Status: fixed
+- Fix: `gs.main_basis_early_model` recalibrates the agent model onto the main basis before pricing, treating agent lambdas as preview xG: total 50/50 with book-implied total, split 60/40 toward book-fitted split, 1X2 triple 60% Poisson / 40% de-vigged book, half for-rates rescaled coherent with recalibrated lambdas. Measured half rates (D-18) and corners untouched. Original agent values preserved under `agent_model`. The 25-pt cap is NOT weakened (pinned by test).
+- Verifier: `files/tests/test_early_edge_main_basis.py` (5 tests); recorded-board re-proof above, scratch only.
+- Follow-up: max-edge selection with no story input still claims median value edge ~13 vs main ~3.4; story selector at 22:00 remains the structural fix.
+
+### F-320 — WhatsApp/main-chat sends unverifiable by completeness guard
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/delivery_ledger.py`, pipeline cron mirror.
+- Claim: F-317 guard covered Telegram only; WhatsApp board/all-fixtures/Feeling Lucky and main-chat delivery had no ledger entries, so a missing send on those channels could not alert.
+- Evidence: `files/delivery_ledger.py` plus `~/workspace/daily-runs/2026-12-11/run_log_2026-12-11.md` WhatsApp landing verified from cron run history; `python3 files/delivery_ledger.py completeness --run-date 2026-12-11` showed no WhatsApp/main channel before backfill.
+- Status: fixed
+- Fix: `record_channel_delivery` + `record-delivery` CLI record WhatsApp/main sends from evidence only (cron run verified / read-back), append-only, identical evidence deduplicates, corrected board creates attempt-N. Completeness expectations are channel-aware: WhatsApp board+all_fixtures+feeling_lucky, main codes/report/all_fixtures, Telegram unchanged. Pipeline cron instructs recording after verification/presentation; never record without evidence, never resend. 11 Dec backfilled from run-log cron-run evidence.
+- Note: filed live as F-319 concurrently with the early-edge F-319 (PR #177); renumbered F-320 on live sync to avoid collision — repo port must use F-320.

@@ -310,7 +310,7 @@ class TestOutcomeMapping(unittest.TestCase):
             ({"market": "Both Halves Under 1.5 - No", "line": None},
              ("Both Halves Under X.5", "No")),
             ({"market": "Total Corners", "line": 9.5},
-             ("Total Corners", "Over 9.5")),
+             ("Corners - Over/Under", "Over 9.5")),
             ({"market": "Team Home Corners", "line": 3.5},
              ("Home Team Total Corners", "Over 3.5")),
         ]
