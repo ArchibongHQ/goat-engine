@@ -4059,7 +4059,7 @@
 - Severity: HIGH
 - Source: `files/goat_scoring.py` (`_decide_pick_gated`), `files/story_gate.py`, `files/validate_board.py` R29.
 - Claim: fresh-board audit 03: story exact match 4/51 against story selection, self-check agree 0/51, story_disagrees=False 51/51. Root cause: when no story market cleared the Phase 3 edge gate, decide_pick let the max-edge non-story gated pick stand.
-- Evidence: replay of story_gate on 11 Dec fresh verdicts: aligned 47/51, 4 violating selections caught (story_unaligned/no_story_pick + untruthful flag).
+- Evidence: `files/story_gate.py` replay on 11 Dec fresh verdicts: aligned 47/51, 4 violating selections caught (story_unaligned/no_story_pick + untruthful flag); audit `board-audit-fresh-2026-12-11/03-data-backing.md`.
 - Status: fixed
 - Fix: story present but no story-aligned gated market returns pick None, no_bet_reason_code story_value_conflict, story_disagrees True; board gate converts any surviving disagreeing pick to NO_BET; validator R29 recomputes exact/fall-through alignment, blocks odds-implied-only and untruthful story_disagrees, prints exact/aligned/agree rates. Early pass no-story gap unchanged (shadow F-323; story binds at merge).
 - Research: odds-implied probability recovers the book's belief after margin removal, not independent information (Shin 1993); value audit 5 Dec: edge needs information the close lacks.
