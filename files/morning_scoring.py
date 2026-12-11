@@ -72,6 +72,11 @@ TRACKER_JSON = os.path.join(GOAL, "hidden_files/calibration_tracker.json")
 TRACKER_DOC = os.path.join(FILES, "calibration_tracker.html")
 TARGET_DAYS = 30
 
+try:
+    import calibration_sample as _cs
+except Exception:  # pragma: no cover - module ships beside this file
+    _cs = None
+
 # Same design family as build_scorecard.py (same CSS, fonts, cards, badges)
 # so the tracker and the strip look like the boards they belong to.
 CSS = """
@@ -461,6 +466,13 @@ def build_day_record(date_iso, run_dir, scores, results_doc, fetch_note,
                      "postmortem_%s.html" % date_iso):
             if name not in record["files"]:
                 record["files"].append(name)
+    if _cs is not None:
+        record = _cs.annotate_day(record)
+        # CLV here is SportyBet-close only until a sharp close returns;
+        # never present it as sharp CLV (Batch F2).
+        record["clv"]["basis"] = "SportyBet-close only"
+        if record["clv"].get("note"):
+            record["clv"]["note"] += " (SportyBet-close only; no sharp close)"
     return record
 
 
@@ -483,6 +495,8 @@ def upsert_tracker_day(tracker_path, day_record):
     else:
         days.append(day_record)
     days.sort(key=lambda d: d.get("date") or "")
+    if _cs is not None:
+        days = [_cs.annotate_day(d) for d in days]
     tracker["days"] = days
     backup = tracker_path + ".bak-" + day_record["date"]
     if os.path.exists(tracker_path):
@@ -704,6 +718,8 @@ def aggregate_bands(runs_root, days):
     agg = {}
     missing = []
     for day in days:
+        if _cs is not None and not _cs.annotate_day(day)["calibration_eligible"]:
+            continue  # non-comparable rows never enter the sample (F1)
         date_iso = day.get("date")
         scores = load_json(os.path.join(runs_root, date_iso, "scores.json"))
         if scores is None:
@@ -746,6 +762,8 @@ def aggregate_families(runs_root, days):
     agg = {}
     missing = []
     for day in days:
+        if _cs is not None and not _cs.annotate_day(day)["calibration_eligible"]:
+            continue
         date_iso = day.get("date")
         scores = load_json(os.path.join(runs_root, date_iso, "scores.json"))
         if scores is None:
@@ -796,7 +814,13 @@ def aggregate_families(runs_root, days):
 
 def tracker_doc_html(tracker, runs_root, latest_strip, generated_at):
     """The user-visible 30-day calibration tracker document."""
-    days = list(tracker.get("days") or [])
+    all_days = list(tracker.get("days") or [])
+    if _cs is not None:
+        counts = _cs.sample_counts(all_days)
+        brier_skill = _cs.brier_skill_vs_market(all_days)
+        days = _cs.eligible_days(all_days)
+    else:
+        counts, brier_skill, days = None, {}, all_days
     n_days = len(days)
     tot_sel = sum((d.get("picks") or {}).get("selections") or 0 for d in days)
     tot_graded = sum((d.get("picks") or {}).get("graded") or 0 for d in days)
@@ -845,14 +869,25 @@ fitted model, and no weight moves on a single day alone.</p></div>
 <div class="stat"><b>{fmt_pct(brier_market, 3) if brier_market is not None else '—'}</b>Brier, market</div>
 </div>
 <p>Brier is the mean squared error of the stated chance against the outcome —
-lower is better. Ours is below the market's when the model is ahead.</p>
+lower is better. Ours is below the market's when the model is ahead.
+Brier skill vs market: <b>{brier_skill.get('brier_skill_vs_market') if brier_skill.get('brier_skill_vs_market') is None else round(brier_skill['brier_skill_vs_market'], 4)}</b>
+(1 - ours/market over {brier_skill.get('n_decisive', 0)} decisive legs on comparable
+delivered boards; positive beats the de-vigged market). CLV below is
+<b>SportyBet-close only</b> until a sharp close returns.</p>
+<p>Calibration sample: {counts['before']['days'] if counts else n_days} tracker days /
+{counts['before']['graded'] if counts else tot_graded} graded before cleanup;
+{counts['after']['days'] if counts else n_days} comparable delivered-board days /
+{counts['after']['graded'] if counts else tot_graded} graded after. Excluded as
+non-comparable: {esc(', '.join(counts['excluded_dates'])) if counts and counts['excluded_dates'] else 'none'}.
+Fitted calibration uses only comparable delivered-board rows, judged on held-out days.</p>
 """]
     out.append("<h2>Claimed confidence vs settled hit rate, by band</h2>")
-    out.append("<p>Accumulated across every scored day. Gap is hit rate minus claimed "
-               "confidence. A band 10 points or more below its claim is over-confident; "
-               "10 points or more above it under-claimed.</p>")
+    out.append("<p>Accumulated across comparable delivered boards only. Gap is hit rate "
+               "minus claimed confidence; overconfidence gap is claimed minus hit rate "
+               "(positive = claimed more than landed). A band 10 points or more below "
+               "its claim is over-confident.</p>")
     out.append("<div class=\"scroll\"><table><tr><th>Band</th><th>Claimed</th><th>Hit rate</th>"
-               "<th>Gap</th><th>Legs settled</th><th>Days</th></tr>")
+               "<th>Gap</th><th>Overconfidence gap</th><th>Legs settled</th><th>Days</th></tr>")
     for b in bands:
         gap = b.get("gap")
         gap_txt = f"{gap:+.1%}" if isinstance(gap, (int, float)) else "—"
@@ -862,6 +897,7 @@ lower is better. Ours is below the market's when the model is ahead.</p>
         out.append(f"<tr><td>{esc(b['band'])}</td><td class=\"num\">{fmt_pct(b.get('claimed'))}</td>"
                    f"<td class=\"num\">{fmt_pct(b.get('hit_rate'))}</td>"
                    f"<td class=\"num {cls}\">{gap_txt}{flag}</td>"
+                   f"<td class=\"num {cls}\">{f'{-gap:+.1%}' if isinstance(gap, (int, float)) else '—'}</td>"
                    f"<td class=\"num\">{b['n_graded']}</td><td class=\"num\">{b['days']}</td></tr>")
     out.append("</table></div>")
     if band_missing:
@@ -888,8 +924,8 @@ lower is better. Ours is below the market's when the model is ahead.</p>
     out.append("<h2>Day by day</h2>")
     out.append("<div class=\"scroll\"><table><tr><th>Date</th><th>Legs</th><th>Settled</th>"
                "<th>Won</th><th>Lost</th><th>Push</th><th>Hit rate</th><th>Profit</th>"
-               "<th>Return</th><th>Brier ours / market</th><th>CLV</th></tr>")
-    for d in days:
+               "<th>Return</th><th>Brier ours / market</th><th>CLV (SportyBet-close only)</th></tr>")
+    for d in all_days:
         p = d.get("picks") or {}
         bp = d.get("brier_primary") or {}
         clv = d.get("clv") or {}
@@ -897,7 +933,8 @@ lower is better. Ours is below the market's when the model is ahead.</p>
                      if bp.get("model") is not None and bp.get("market") is not None else "—")
         clv_txt = (f"{clv.get('mean_log'):+.4f} ({clv.get('n_with_closing')} legs)"
                    if clv.get("mean_log") is not None else "—")
-        out.append(f"<tr><td>{esc(d.get('date'))}</td>"
+        label = "" if (_cs is None or _cs.annotate_day(d)["comparable"]) else " (non-comparable, excluded)"
+        out.append(f"<tr><td>{esc(d.get('date'))}{esc(label)}</td>"
                    f"<td class=\"num\">{p.get('selections') or '—'}</td>"
                    f"<td class=\"num\">{p.get('graded') or '—'}</td>"
                    f"<td class=\"num\">{p.get('win') or '—'}</td>"
