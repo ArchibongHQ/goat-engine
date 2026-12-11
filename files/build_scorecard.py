@@ -1454,12 +1454,12 @@ def section_s7(data):
         return "\n".join(html_out) + "\n"
     html_out.append(
         "<p>Claimed is what the board said it expected to win. Actual is what "
-        "really happened. Gap is actual minus claimed. A negative gap means "
-        "the board was too sure of itself in that band. Legs are the legs picked in "
-        "each band; Pending are the ones still waiting on a result.</p>")
+        "really happened. Gap is actual minus claimed; overconfidence gap is "
+        "claimed minus actual (positive = claimed more than landed). Legs are "
+        "the legs picked in each band; Pending are still waiting on a result.</p>")
     html_out.append(
         "<table><tr><th>Confidence band</th><th>Legs</th><th>Pending</th><th>Claimed</th>"
-        "<th>Actual hit rate</th><th>Gap</th></tr>")
+        "<th>Actual hit rate</th><th>Gap</th><th>Overconfidence gap</th></tr>")
     for row in bands:
         gap = row.get("gap")
         gap_cls = "neg" if (gap or 0) < 0 else ("pos" if (gap or 0) > 0 else "")
@@ -1471,13 +1471,30 @@ def section_s7(data):
             f"<td class=\"num\">{num_cell(pending)}</td>"
             f"<td class=\"num\">{fmt_pct(row.get('claimed'))}</td>"
             f"<td class=\"num\">{fmt_pct(row.get('hit_rate'))}</td>"
-            f"<td class=\"num {gap_cls}\">{gap_text}</td></tr>")
+            f"<td class=\"num {gap_cls}\">{gap_text}</td>"
+            f"<td class=\"num {gap_cls}\">{'—' if gap is None else f'{-gap * 100:+.1f} pts'}</td></tr>")
     html_out.append("</table>")
+    calibration = ((data.get("scores") or {}).get("summary") or {}).get("calibration") or {}
+    skill = calibration.get("brier_skill")
+    if skill is None and calibration.get("brier_oracle") is not None \
+            and calibration.get("brier_market"):
+        skill = 1.0 - calibration["brier_oracle"] / calibration["brier_market"]
+    if skill is not None:
+        html_out.append(
+            f"<p>Brier skill vs market: <b>{skill:+.4f}</b> "
+            f"(ours {calibration.get('brier_oracle')}, de-vigged market "
+            f"{calibration.get('brier_market')}, n={calibration.get('n')} decisive; "
+            "positive beats the market, negative means the market was better).</p>")
+    else:
+        html_out.append("<p>Brier skill vs market: not available for this day.</p>")
     return "\n".join(html_out) + "\n"
 
 
 def section_s8(data, clv):
-    html_out = ["<h2 id=\"clv\">Closing-line value — did the picks beat the market?</h2>"]
+    sharp = (((data.get("scores") or {}).get("summary") or {}).get("sharp_clv") or {})
+    sharp_n = sharp.get("n_with_sharp_price") or 0
+    basis = "sharp close" if sharp_n else "SportyBet-close only"
+    html_out = [f"<h2 id=\"clv\">Closing-line value ({basis}) — did the picks beat the market?</h2>"]
     if not data.get("has_scores"):
         html_out.append(unavailable("the closing-line value numbers"))
         return "\n".join(html_out) + "\n"
@@ -1490,7 +1507,10 @@ def section_s8(data, clv):
         "<p>Closing-line value is the skill measure: it compares the price "
         "taken with the price just before kickoff. Beating the close means "
         "the price was good even when the bet lost. Only legs with a usable "
-        "closing price count in the average.</p>")
+        "closing price count in the average. "
+        + ("A sharp close is present for this day.</p>" if sharp_n else
+           "No sharp close is available, so this CLV is SportyBet-close only "
+           "and must not be read as sharp CLV.</p>"))
     html_out.append("<div class=\"statgrid\">")
     html_out.append(
         f"<div class=\"stat\"><b>{fmt_clv_pct(mean_pct)}</b>Day mean CLV</div>")

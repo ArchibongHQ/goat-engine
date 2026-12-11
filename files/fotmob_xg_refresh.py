@@ -41,11 +41,12 @@ Rules carried over from the prep:
   ``DISCOVERY_BUDGET``); a team that cannot be discovered is skipped
   and recorded.
 
-Exit codes: 0 = refreshed (partial coverage is reported, not fatal;
-nothing-to-do is also 0); 2 = refused (every chunk refused —
-no rows file written, nothing stale can be joined); 1 = unexpected
-failure (fixtures/manifest/rows unreadable, CLI crash). A refused /
-failed refresh never writes a rows file for today.
+Exit codes: 0 = refreshed and verified (rows re-read from disk;
+partial coverage is reported, not fatal; nothing-to-do is also 0);
+2 = refused (every chunk refused — no rows file written, nothing
+stale can be joined); 1 = failure, including a 401 from FotMob or a
+refresh that fetched teams but landed no rows. Success means data
+landed, never merely that the job ran (Batch F2).
 
 Free tier only. No purchase, no subscription, ever.
 """
@@ -330,6 +331,26 @@ def merge_rows(existing, new):
     return merged, added
 
 
+def verify_rows_landed(rows_path, team_names):
+    """Re-read the rows file and count requested teams with rows on disk.
+
+    Returns (landed_teams, total_rows). A refresh is only a success
+    when the rows it fetched are actually in the file the join reads."""
+    try:
+        with open(rows_path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return 0, 0
+    rows = doc.get("rows") or []
+    present = {xf.norm_name(r.get("team") or "") for r in rows if r.get("team")}
+    landed = sum(1 for t in team_names if xf.norm_name(t) in present)
+    return landed, len(rows)
+
+
+def _has_401(*values):
+    return any("401" in str(v) for v in values if v is not None)
+
+
 def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         cache_dir=None, n=5, budget=DEFAULT_BUDGET,
         max_teams=DEFAULT_MAX_TEAMS, discover=True, cli_path=None,
@@ -472,13 +493,17 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
             refused_chunks += 1
             chunk_errors.append(
                 f"chunk {ci}: CLI exit {code} with no output "
-                f"({err.strip()[:120]})")
+                f"({err.strip()[:120]})"
+                + (" FotMob 401 (unauthorised)" if _has_401(err) else ""))
             continue
         if credit_before is None:
             credit_before = output.get("credit_before")
         credit_after = output.get("credit_after")
         if output.get("stopped_early") is not None:
             stopped_early = output.get("stopped_early")
+        if _has_401(err, output.get("stopped_early"),
+                    output.get("error"), output.get("status")):
+            chunk_errors.append(f"chunk {ci}: FotMob 401 (unauthorised)")
         all_rows.extend(output.get("rows", []))
         all_dropped.extend(output.get("dropped", []))
         all_merged.extend(output.get("merged", []))
@@ -550,14 +575,35 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
     with open(manifest_path, "w") as f:
         json.dump(manifest, f, indent=1)
 
-    heartbeat["status"] = "partial" if refused_chunks else "ok"
+    landed_teams, total_rows = verify_rows_landed(
+        rows_path, [t["name"] for t in teams])
     heartbeat["rows_added"] = added
     heartbeat["rows_fetched"] = len(all_rows)
     heartbeat["teams"] = [t["name"] for t in teams]
+    heartbeat["verified"] = {
+        "landed_teams": landed_teams,
+        "requested_teams": len(teams),
+        "total_rows_on_disk": total_rows,
+    }
+    alerts = []
+    if _has_401(chunk_errors, stopped_early):
+        alerts.append("FotMob returned 401 (unauthorised); "
+                      "refresh data may be stale")
+    if teams and landed_teams == 0:
+        alerts.append("no requested team has rows on disk after refresh")
+    if alerts:
+        heartbeat["alert"] = "; ".join(alerts)
+        heartbeat["status"] = "failed"
+        with open(heartbeat_path, "w") as f:
+            json.dump(heartbeat, f, indent=1)
+        print("FOTMOB_XG_REFRESH ALERT: %s" % heartbeat["alert"])
+        return 1, heartbeat
+    heartbeat["status"] = "partial" if refused_chunks else "ok"
     with open(heartbeat_path, "w") as f:
         json.dump(heartbeat, f, indent=1)
     print(f"FOTMOB_XG_REFRESH {heartbeat['status']}: {added} rows added "
-          f"({len(all_rows)} fetched, {len(without_url)} teams without "
+          f"({len(all_rows)} fetched, {landed_teams}/{len(teams)} teams "
+          f"verified on disk, {len(without_url)} teams without "
           f"URL); stopped_early={stopped_early!r}")
     print(f"wrote {rows_path}, {manifest_path} and {heartbeat_path}")
     return 0, heartbeat
