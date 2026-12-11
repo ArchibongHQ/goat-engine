@@ -1,0 +1,98 @@
+"""F-326 coherence gate tests (fresh-board audit 03/04)."""
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import board_gate
+import coherence_gate
+
+
+def sel(**kw):
+    v = {"verdict": "SELECTION", "home": "A", "away": "B",
+         "eventId": "sr:match:1", "market": "Over/Under",
+         "outcome": "Over 2.5", "market_family": "totals",
+         "odds": 1.8, "raw_prob": 65.0, "implied_prob": 52.0,
+         "confidence": 68.0, "value_edge": 16.0, "raw_edge": 13.0,
+         "level": "Senior",
+         # F-327 mandatory honesty fields: fresh odds_check + scores
+         "score_breakdown": {"data": 85, "news": 100},
+         "story_data_100": 75, "story_thin_data": False,
+         "story_pick": {"market": "Over/Under", "outcome": "Over 2.5"},
+         "odds_check": {"book_odds": 1.8},
+         "odds_retrieved_at": (datetime.now(timezone.utc)
+                               - timedelta(minutes=30)).isoformat(),
+         "news_rows_verified": 3, "xg_kind": "none"}
+    v.update(kw)
+    return v
+
+
+class TestCoherence(unittest.TestCase):
+    def test_uplift_never_credited(self):
+        v = sel()
+        coherence_gate.normalise(v)
+        self.assertLessEqual(v["c_hat"], v["raw_prob"])
+        self.assertEqual(v["confidence"], v["c_hat"])
+        self.assertAlmostEqual(v["value_edge"],
+                               v["c_hat"] - v["implied_prob"], places=1)
+        self.assertEqual(v["edge_basis"], "calibrated_ev")
+
+    def test_raw_nonpositive_blocked(self):
+        v = sel(raw_prob=50.0, confidence=55.0, value_edge=3.0)
+        board_gate.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertIn("coherence", v["no_bet_reason"])
+
+    def test_negative_ev_blocked(self):
+        # c_hat 65 at odds 1.4 -> EV negative despite positive edge pts
+        v = sel(odds=1.4)
+        coherence_gate.normalise(v)
+        self.assertLess(v["ev_value"], 0)
+        self.assertIn("negative_ev",
+                      coherence_gate.coherence_violations(v))
+
+    def test_both_halves_shrunk(self):
+        v = sel(market_family="both_halves", market="Both Halves Under X.5",
+                outcome="No", raw_prob=90.0, both_halves_rate=0.90,
+                both_halves_n_home=10, both_halves_n_away=10,
+                implied_prob=69.0, odds=1.33)
+        coherence_gate.normalise(v)
+        self.assertLess(v["raw_prob"], 90.0)  # toward 0.65 prior
+        self.assertEqual(v["raw_prob_unshrunk"], 90.0)
+
+    def test_evidence_delta_blocks(self):
+        v = sel(goal_verifier={"evidence_audit": {"delta_pts": 12.0}})
+        self.assertIn("evidence_delta_gt_10",
+                      coherence_gate.coherence_violations(v))
+        board_gate.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+
+    def test_dc_single_basis_printed(self):
+        v = sel(market_family="double_chance",
+                market="2nd Half - Double Chance",
+                outcome="Home or Draw", raw_prob=75.0,
+                implied_prob=70.0, odds=1.35, edge_basis="implied")
+        coherence_gate.normalise(v)
+        self.assertEqual(v["edge_basis"], "calibrated_ev")
+        self.assertEqual(v["p_push"], 0.0)
+        self.assertIn("P(win)=75.0%", v["dc_basis"])
+
+    def test_odds_implied_only_blocked(self):
+        v = sel(lambda_source="odds-implied")
+        self.assertIn("odds_implied_only",
+                      coherence_gate.coherence_violations(v))
+
+    def test_fallthrough_story_directed_only(self):
+        v = sel(raw_prob=50.0)  # violating pick, no story pick
+        cand = {"cands": [{"market": "BTTS", "outcome": "Yes",
+                           "family": "btts", "odds": 1.9,
+                           "confidence": 60.0, "value_edge": 8.0,
+                           "edge": 9.0, "imp": 50.0}]}
+        self.assertIsNone(board_gate.fallthrough_candidate(v, cand))
+        cand["cands"][0]["story_aligned"] = True
+        self.assertIsNotNone(board_gate.fallthrough_candidate(v, cand))
+
+
+if __name__ == "__main__":
+    unittest.main()
