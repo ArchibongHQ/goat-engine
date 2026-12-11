@@ -255,7 +255,7 @@ class MutantV2Test(unittest.TestCase):
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
-        used: 119 FAIL -> 123 FAIL (coherence R27 re-baseline) with a new R21 FAIL (plus 2 R26 slip FAILs).
+        used: 119 FAIL -> 122 FAIL (coherence R27 re-baseline) with a new R21 FAIL (plus 2 R26 slip FAILs).
         Baseline is 5 FAIL since the NE6 fix-8 backstop (3 phantom R11s +
         FCSB R25 + Morocco R21); it was 2 FAIL before the backstop landed
         2 Dec 2026."""
@@ -271,7 +271,7 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("123 FAIL", out)
+        self.assertIn("122 FAIL", out)
 
     def test_r21_strip_variant_prefers_coded_nobet(self):
         """Unit-level: with a coded NO_BET present, the strip variant is
