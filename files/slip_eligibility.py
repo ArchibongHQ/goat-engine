@@ -161,7 +161,7 @@ def eligibility_v2(v, cfg):
     # F-305 (11 Dec): base eligibility already implements scoped
     # flags (model labels eligible, hard M1 excluded); v2 adds the
     # hard D-code exclusion and the Batch B reason vocabulary.
-    # F-325: evidence recomputation contradicting the claimed
+    # F-326: evidence recomputation contradicting the claimed
     # probability by >5 pts blocks slip eligibility (board-only,
     # labelled); >10 already blocked the selection at board gate.
     if coherence_gate is not None:
