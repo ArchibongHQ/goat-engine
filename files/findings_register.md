@@ -4054,7 +4054,7 @@
 - Research: rate evidence in-repo — prep_snapshot_odds 1s pace on 599 fixtures hit bizCode 19411 ~30%, 3s cleared it; widening is a capped tail pass (<=80 calls) after Stage 1's one-call-per-fixture, so 1s pace plus 19411 rejection is proportionate, pace env raised on big days. No invented markets: widening only re-reads the book's own detail endpoint.
 - Verifier: `files/tests/test_inventory_widening.py` (6 tests) plus dry-run proof on recorded 11 Dec run folder.
 
-### F-328 — Confidence uplift, dual EV basis, unshrunk halves rates shipped
+### F-326 — Confidence uplift, dual EV basis, unshrunk halves rates shipped
 
 - Date: 2026-12-11
 - Severity: HIGH
