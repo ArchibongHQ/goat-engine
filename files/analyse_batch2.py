@@ -5,6 +5,7 @@ import json, math, os, re, sys
 # back to the live pipeline dir (NE1 lands goat_scoring.py there).
 sys.path.insert(0, "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corners_pricing as _cp  # Batch C F-313 (flag-gated)
 import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
 import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
@@ -979,8 +980,19 @@ def build_cands(eid, md):
                                   specifier="", outcome=k, raw=p, odds=ex[k], imp=ex_imp[k],
                                   edge=(p - ex_imp[k]) * 100, ev=False, conf_extra=0, in_set=True,
                                   not_lose=p, market_name="Excluded Goals"))
-    # Corners
-    if md["corners"]:
+    # Corners. Batch C (F-313): flag ON prices every offered Over
+    # line with the NB model (corners_pricing); flag OFF keeps the
+    # Poisson fixed-line block below byte-identical.
+    if _cp.enabled():
+        _ngr = (ENR.get(eid) or {}).get("non_goal_rates") or {}
+        _mkts = {nm: get_markets(eid, nm) for nm in
+                 ("Home Team Total Corners", "Away Team Total Corners",
+                  "Corners - Over/Under")}
+        for _c in _cp.price_corners(_mkts, _ngr, thin=md["thin"]):
+            _c.pop("confidence"); _c.pop("calibrated_edge")
+            _c.pop("model_mu"); _c.pop("p_win"); _c.pop("p_push")
+            cands.append(_c)
+    elif md["corners"]:
         hcl, acl, tcl, cn = md["corners"]
         for mname, lam_c, side in (("Home Team Total Corners", hcl, "Home"),
                                    ("Away Team Total Corners", acl, "Away")):
