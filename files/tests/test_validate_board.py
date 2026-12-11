@@ -209,10 +209,15 @@ class TestR17(unittest.TestCase):
 class TestR25DNB(unittest.TestCase):
     def _dnb(self, pw=0.60, pd=0.20, odds=1.98, raw_edge=None):
         # EV edge = 0.60 * (1.98 - (1-0.20)/0.60) * 100 = 0.60 * (1.98-1.333) * 100 = 38.8
+        # NE6: the EV edge lives in ev_value; raw_edge follows the single
+        # confidence/raw definition and stays under the Batch A 25-point
+        # sanity cap (F-310), so the fixture records both separately.
+        ev = round(0.60 * (odds - (1 - 0.20) / 0.60) * 100, 1)
         if raw_edge is None:
-            raw_edge = round(0.60 * (odds - (1 - 0.20) / 0.60) * 100, 1)
+            raw_edge = 5.0
         return verdict(market="Draw No Bet", market_family="draw_no_bet", outcome="Home",
-                       odds=odds, p_win=pw, p_draw=pd, raw_edge=raw_edge)
+                       odds=odds, p_win=pw, p_draw=pd, raw_edge=raw_edge,
+                       ev_value=ev if raw_edge == 5.0 else raw_edge)
 
     def test_dnb_correct_ev_edge_passes(self):
         code, out = run_validator([self._dnb()])
@@ -559,7 +564,10 @@ class TestR21(unittest.TestCase):
         return v
 
     def test_invalid_code_fails(self):
-        v = self._nobet(no_bet_reason_code="no_value", no_bet_reason="no value")
+        # "no_value" became a valid Batch A bucket code (F-310); a code
+        # outside the enum must still fail.
+        v = self._nobet(no_bet_reason_code="not_a_code",
+                        no_bet_reason="no value", confidence=None)
         code, out = run_validator([v])
         self.assertEqual(code, 1, out)
         self.assertIn("R21", out)
@@ -814,7 +822,8 @@ class TestR19R26Tier1CalibratedPool(unittest.TestCase):
         # well-formed Tier 1 leg. The verdict itself carries a valid
         # no-bet reason code, so no other rule fails it.
         v = self._v(verdict="NO_BET", no_bet_reason_code="no_markets",
-                    no_bet_reason="no markets offered")
+                    no_bet_reason="no markets offered", market=None,
+                    confidence=None)
         code, out = run_validator([v], {"three_odds": {"legs": [self._leg()]}})
         self.assertEqual(code, 0, out)
         self.assertIn("RESULT: PASS", out)

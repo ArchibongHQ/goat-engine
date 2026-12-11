@@ -123,7 +123,11 @@ NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void",
                 "no_positive_edge",
                 # D-42 (10 Dec 2026): non-senior / no-story exclusion
                 # (flag-gated, default OFF) — see goat_merge.py.
-                "d42_non_senior", "d42_no_story"}
+                "d42_non_senior", "d42_no_story",
+                # Batch A board gate (11 Dec 2026, F-310): five
+                # no-bet buckets plus longshot/quarantine labels.
+                "no_data", "no_value", "story_value_conflict",
+                "nonsenior_thin", "longshot_watch", "edge_quarantine"}
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds
@@ -477,6 +481,20 @@ def main():
                     slip_ids.add(eid)
 
     data_voids = []
+
+    # R27 Batch A board gate (11 Dec 2026, F-310), structural: no shipped
+    # selection below the 40% confidence floor, with negative value edge,
+    # with raw edge over the 25-point sanity cap, or against the story
+    # lean without a written data-backed reason; reason text names the
+    # shipped market/outcome; NO_BET records carry no market/confidence
+    # and always carry a written reason. Single home: board_gate.py.
+    try:
+        import board_gate as _board_gate
+        for _msg in _board_gate.reason_mismatches(vs):
+            fail("R27 " + _msg)
+    except ImportError:
+        fail("R27 board_gate.py unavailable — Batch A gate cannot be "
+             "verified, do not book")
 
     def report(msg, in_slip):
         (fails if in_slip else warns).append(msg)
