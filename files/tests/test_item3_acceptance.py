@@ -48,7 +48,6 @@ REGISTER = os.path.join(ITEM3, "findings_register.md")
 # from the set as its entry lands, or the count check fails.
 KNOWN_UNASSIGNED_IDS = {
     "F-081", "F-082", "F-083", "F-084",
-    "F-305", "F-306", "F-307", "F-308", "F-309",
 }
 # D-14 (10 Dec 2026): no extension needed — F-271–F-278 were claimed by
 # parallel decisions branches at filing time, but all eight merged before

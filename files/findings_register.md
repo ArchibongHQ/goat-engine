@@ -3800,6 +3800,63 @@
 - Fix: stage-2 atomic checkpoint `events_checkpoint.json` before stage 3; weather progress every 30 fixtures; stage-3c budget `GOAT_STAGE3_WEATHER_BUDGET_S` (default 600s) after which remaining fixtures record the skip as their weather error and acquire proceeds. Live + repo PR (second-board close-out). Repo register port of F-302/F-303/F-304 still owed.
 - Verifier: `files/tests/test_second_board_closeout.py` pins checkpoint-before-stage-3, budget and progress; acquire not re-run against live board state.
 
+### F-305 — Slip eligibility still implemented the pre-Phase-5 contract, starving every slip pool (11 Dec second board)
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/slip_builder.py` `eligibility()` (KEEP_LABELLED never eligible; WEAKLY_SUPPORTED/UNVERIFIABLE audit ineligible; blanket VERIFIER_FLAG gate; self-check CONTRADICTED KEEP ineligible) vs the Phase 5 redesign principle (hard integrity excludes/labels, model disagreement labels only and ships).
+- Claim: On the 11 Dec 2026 second board (172 fixtures, 139 selections) eligibility starved the pool to 31/139: 85 KEEP_LABELLED excluded (76 GOAL_STORY model disagreement + 9 M1 hard), 19 self-check-contradicted KEEP excluded, 4 WEAKLY/UNVERIFIABLE audit excluded. Match result, Corners, NONSENIOR and 20,000 odds shipped empty/removed although the underlying selections existed; the morning board (pre-labels) had filled them.
+- Evidence: Parent-verified counts on the 11 Dec verdicts; fail-before tests in `files/tests/test_empty_slip_categories.py` (9 failures + 2 errors on unmodified code). Dry-run after the fix on the same verdicts: 130/139 eligible (only the 9 M1 hard legs excluded), every category fills except xG (0/172 fixtures with xG values — genuine data gap) and Overnight (4 early fixtures, 0 early selections on the main board, no standing code).
+- Status: fixed
+- Fix: branch `fix/empty-slip-categories` (stacked on `fix/second-board-closeout`): eligibility excludes only hard integrity — M1/hard trigger, NOT_SUPPORTED audit or swap target, calibrated edge below -5, cut family, Under-direction, missing verifier/swap-target audit. GOAL_STORY/GOAL_BOTH, WEAKLY_SUPPORTED/UNVERIFIABLE, self-check CONTRADICTED without a hard trigger, unresolved story disagreement and VERIFIER_FLAG on a non-hard leg are labelled-but-eligible, flag ON or OFF. `slips_config.json` eligibility notes updated to match.
+- Verifier: `test_empty_slip_categories` eligibility + board tests; dry-run table on 11 Dec verdicts (scratch, board/codes untouched).
+- Register note: Filed as F-305 — F-302–F-304 are assigned in the live register / in flight (F-304 in the stacked second-board closeout) but not yet ported into this repo register, so they are reserved in `KNOWN_UNASSIGNED_IDS` until ported.
+
+### F-306 — Family category pools only saw each fixture's final pick, so Corners/Match result/Halves could almost never fill
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/slip_builder.py` `_filtered_pool()` family filter over eligible final selections only.
+- Claim: Corners had 0 final selections on 11 Dec while 19 fixtures carried an evaluated corners best_line (16 positive edge); match-result final selections were 38 1X2 + 10 DNB + 2 DC yet only 1 eligible family leg survived; halves had 11 final selections and 1 eligible leg, with 99 halves best_lines (97 positive edge) invisible to the pool.
+- Evidence: Parent-verified best_line counts on the 11 Dec verdicts (`verdicts.json` evaluated_families); fail-before family-pool tests in `files/tests/test_empty_slip_categories.py`. Dry-run after the fix: Corners 10 legs from 15 candidates, Match result 10 from 104, Halves 10 from 82.
+- Status: fixed
+- Fix: family categories draw candidate legs from `evaluated_families` best_line per eligible senior fixture (corners; 1x2+draw_no_bet+double_chance; halves+both_halves — config `build.best_line_families`), positive calibrated edge only, odds > 1, no Under-direction, hard fixtures excluded, plus the final selection when in family; one leg per fixture (higher edge wins), ranked by calibrated edge, cap 10, thin books short with counts. Candidate legs carry the exact bookAs triple and `sourced_from="family_best_line:<family>"`; the validator checks them against the recorded best_line and the verifier never rewrites them on a swap.
+- Verifier: `test_empty_slip_categories` family tests (fill, no-Under, hard excluded, final-selection dedupe, bookAs triple).
+- Register note: Filed as F-306, next after F-305; F-302–F-304 reserved as live-only (see F-305 note).
+
+### F-307 — 20,000 odds exhausted the starved pool below target and duplicated the Lottery ticket; empty categories rendered a generic reason
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/slip_builder.py` `_build_accumulate()` (20,000 odds) and the empty-category rendering in `build_report.py` / `build_telegram_codes_message.py`.
+- Claim: With a 31-leg pool the 20,000-odds accumulation exhausted at the Lottery product (3,042.90) with an identical leg set, so dedup removed it; xG and Overnight empties rendered as generic "no qualifying selections" although the real causes (0/172 xG values; 4 early fixtures, empty early slip, no standing code) were known.
+- Evidence: 11 Dec second board `codes.json` / report; fail-before 20k-identical and telegram-reason tests in `files/tests/test_empty_slip_categories.py`. Dry-run after the fix: 20,000 odds 24 legs @ 20,225.74, distinct from Lottery (40 legs); xG/Overnight carry counted empty reasons.
+- Status: fixed
+- Fix: 20,000 odds accumulates eligible edge-ranked legs to target/cap 40, extends into remaining positive-edge selections (edge, then odds; hard legs never resurrected) or swaps in higher-odds remaining legs when cap-bound, and never holds a Lottery-identical set (lowest-odds leg swapped for the next distinct candidate, noted). `build_slips` returns every category with legs or `empty_reason` + `pool_counts`; slips.json, the report table and the Telegram message render the real reason, generic text only as fallback.
+- Verifier: `test_empty_slip_categories` 20k distinct/target, identical-swap, empty-reason and telegram tests; 11 Dec dry-run.
+- Register note: Filed as F-307, next after F-306; F-302–F-304 reserved as live-only (see F-305 note).
+### F-308 — "Or Over" composites dominated selections and slips: story order beat edge, slip pool starved, no diversity evidence
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/goat_scoring.py` `_decide_pick_gated()` (Phase 3 story walk), `files/slip_builder.py` eligibility (F-305), `files/build_report.py` (no diversity section).
+- Claim: result_and_totals ("Draw/Home/Away Or Over X.5") was 37/139 selections (26.6%) and 28/31 Lottery legs on 11 Dec although the median fixture had 89 offered markets and 18 families were priced. Three causes: (1) the Phase 3 walk stopped at the FIRST gated story market in arbitration order, not the max calibrated edge among story-aligned gated markets — chosen pick was within 0.05 points of the best evaluated best-line edge on only 14/139 fixtures, median best-vs-chosen gap 5.8 points; (2) slip eligibility starvation left 28 of 31 eligible legs result_and_totals (F-305), so edge-ranked slips inherited the concentration; (3) calibrated edge itself favours high-probability composites: the F7 band map fitted on 1X2 argmax picks gives a -3.8 point discount (i.e. +3.8 confidence) at 70%+ implied, so Or-Over best lines carried median +3.8 band inflation vs +1.0 for 1X2 — noted, not changed here; refitting per family is a calibration decision, not a slip fix.
+- Evidence: 11 Dec `verdicts.json` / `story_verdicts.json` / `events.json` / `slips.json` (median 89 offered markets/fixture, max 1,292 mostly player props, 316 distinct market names, 18 families with best lines); fail-before max-edge test in `files/tests/test_market_diversity_f308.py`. Dry-run simulation on 11 Dec best lines (story-aligned max edge): result_and_totals 37 -> 8, halves 11 -> 47, both_halves 7 -> 29, 1x2 38 -> 14; median edge gain +4.3 points. No artificial diversity forced.
+- Status: fixed
+- Fix: `_decide_pick_gated` evaluates every story entry and picks the max calibrated edge among story-aligned gated candidates (story order breaks exact ties only; every entry recorded, winner flagged chosen). Report gains a Market diversity section: family counts/shares, priced coverage, median offered markets, catalogue-only statement (player props and other markets with no model/data remain unpriced — an invented edge is worse than no price), and a guard flagging any family over 35% of selections (basis: largest historical share 31.0% halves on 10 Dec; 2 Dec 20.8%, 11 Dec 27.3%) with the reason required in the report.
+- Verifier: `test_market_diversity_f308` (max-edge story-aligned, tie-break, no unaligned hijack, diversity counts/flag/no-flag) + `test_phase3_edge_gate`; 11 Dec dry-run simulation.
+- Register note: Filed as F-308, next after F-307; F-302–F-304 reserved as live-only (see F-305 note).
+### F-309 — Peter's 39 ground-truth selections: 0/39 exact match; corners-total story leg could never match engine; slip odds bands
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/story_selector.py` `ENGINE_MARKET_FOR_STORY`, `files/slip_builder.py` band accumulation, `files/slips_config.json`.
+- Claim: Against Peter's 39 top-40 selections (corners x4, AH x5, DC Home-or-Away x7, team totals x4, Goal Bounds x2, Over 3 x5, DNB x2, Both Halves No x2, Or-Over x4) the board matched 0/39 exact markets and chose Or-Over on 15/39. Peter's family was priced (best_line present) on 37/39, but: story "Total Corners" mapped to engine market "Total Corners" while engine candidates carry the book name "Corners - Over/Under", so a corners-total story leg could never match; DC Home-or-Away best lines priced exact but at edge <= 0 on the replay fixtures (gate-rejected); AH/corners best_line is the max-edge line (team corners / other handicap lines), not Peter's exact line; 2 fixtures D-42 excluded (Talleres Women thin data; Inter Santa Tecla league "Primera Division, Reserves" development marker, Data 0 — level Senior but reserve competition, not a level misclassification). Slip odds also ignored Peter's band rule (3 odds shipped 2.44).
+- Evidence: replay table `~/workspace/scratch/empty-slips-2026-12-11/replay/replay.md` (39 rows, cause classified per fixture); 11 Dec verdicts/story verdicts/events.
+- Status: fixed
+- Fix: "Total Corners" maps to "Corners - Over/Under" (F-308 max-edge story-aligned pick already lets corners/AH/DC/team-totals/goal-bounds win when their calibrated edge is highest; no artificial quotas). Leading-digit odds bands (Peter 11 Dec 13:45 WAT): 3 odds [3,4), 100 [100,200), 1000 [1000,2000), 20,000 [20000,30000) — accumulate into band, skip legs breaching the exclusive ceiling and try later legs that fit, band-fit swaps when safest-first stalls below the floor, never reach the ceiling, closest below floor ships with the band reason and achieved odds in the name/report. Dry-run 11 Dec: 3 odds 5@3.23 (was 2.44 shipped / 2.33 dry), 100 odds 21@113.49, 1000 odds 29@1,123.96, 20,000 24@20,225.74 — all inside band.
+- Verifier: `test_market_diversity_f308` band + corners-mapping tests; `test_empty_slip_categories` 20k band re-pin; 11 Dec dry-run.
+- Register note: Filed as F-309, next after F-308; F-302–F-304 reserved as live-only (see F-305 note).
 ### F-310 — Board shipped longshots against the bookmaker, negative-edge and maths-error picks, and no-bets with no written reason (Batch A, board audit 11 Dec 2026)
 
 - Date: 2026-12-11 (board audit of both 11 Dec boards; fix approved same day)
@@ -3883,3 +3940,5 @@
 - Fix: `data_line` per fixture (Data score, previews, xG basis real/proxy/mirrored/none, odds age; thin-data labelled with `slip_eligible_default=False`), `data_line_completeness`, and `category_contents` (legs/target/short_by/reason_if_short, using eligible-pool counts when supplied).
 - Verifier: data-line/category tests in `files/tests/test_board_honesty.py`; dry-run above.
 - Register note: see F-314.
+
+

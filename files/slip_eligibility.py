@@ -153,9 +153,19 @@ def eligibility_v2(v, cfg):
     no longer excludes: the leg must still pass the audit gate and
     every post-audit veto. A hard-integrity flag excludes with
     reason ``verifier_flag_hard:<codes|M1>``."""
+    # F-305 (11 Dec): base eligibility already implements scoped
+    # flags (model labels eligible, hard M1 excluded); v2 adds the
+    # hard D-code exclusion and the Batch B reason vocabulary.
+    info = classify_flag(v)
+    if info["hard_codes"]:
+        return False, "verifier_flag_hard:%s" % ",".join(info["hard_codes"])
     ok, reason = slip_builder.eligibility(v, cfg)
     if ok:
+        if info["scope"] == "model_disagreement":
+            return True, "eligible_model_label"
         return ok, reason
+    if reason.startswith("hard_trigger:"):
+        return False, "verifier_flag_hard:%s" % reason.split(":", 1)[1]
     if reason in _LABEL_REASONS or reason.startswith("keep_labelled:"):
         info = classify_flag(v)
         if info["scope"] == "hard_integrity":

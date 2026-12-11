@@ -299,8 +299,12 @@ class DisplayNameHelpersCase(unittest.TestCase):
         self.assertEqual(
             BSA._display_name_for("100 odds", 56.99, CFG, by_name),
             "56.99 odds")
+        # Leading-digit band [100,200): 88.77 renames.
         self.assertEqual(
             BSA._display_name_for("100 odds", 88.77, CFG, by_name),
+            "88.77 odds")
+        self.assertEqual(
+            BSA._display_name_for("100 odds", 113.49, CFG, by_name),
             "100 odds")
         self.assertEqual(
             BSA._display_name_for("3 odds", None, CFG, by_name),

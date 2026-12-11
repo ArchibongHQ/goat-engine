@@ -299,7 +299,12 @@ def leg_rank_key(rank_key, leg, verdict=None):
         return (-corrected, -(raw_prob or 0.0), kickoff)
     if rank_key in ("edge", "edge_winsorized"):
         sb = x.get("score_breakdown") if isinstance(x.get("score_breakdown"), dict) else {}
-        edge = _rank_num(sb.get("edge"))
+        # Family best-line / final-selection legs rank by calibrated
+        # edge (value_edge) in slip_builder — verify that order.
+        if str(x.get("sourced_from") or "").startswith("family_"):
+            edge = _rank_num(x.get("value_edge"))
+        else:
+            edge = _rank_num(sb.get("edge"))
         if edge is None:
             edge = _rank_num(x.get("value_edge"))
         if edge is None:

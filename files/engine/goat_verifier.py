@@ -1091,8 +1091,7 @@ def _update_slip_leg(slips_raw, event_id, swapped):
             continue
         for leg in entry.get("legs") or []:
             if isinstance(leg, dict) and leg.get("eventId") == event_id:
-                if leg.get("sourced_from") in ("totals_best_line",
-                                               "tier1_calibrated_pool"):
+                if leg.get("sourced_from") in ("totals_best_line", "tier1_calibrated_pool") or str(leg.get("sourced_from") or "").startswith("family_best_line:"):
                     continue
                 leg["market_id"] = swapped["market_id"]
                 leg["specifier"] = swapped["specifier"]
@@ -1170,8 +1169,7 @@ def _restore_slip_leg(slips_out, slips_raw, event_id):
             # so it is skipped identically. (The Over 2.5 edge-pool
             # leg retired with the W pool.)
             if isinstance(leg, dict) and leg.get("eventId") == event_id:
-                if leg.get("sourced_from") in ("totals_best_line",
-                                               "tier1_calibrated_pool"):
+                if leg.get("sourced_from") in ("totals_best_line", "tier1_calibrated_pool") or str(leg.get("sourced_from") or "").startswith("family_best_line:"):
                     continue
                 orig = leg
                 break
@@ -1190,8 +1188,7 @@ def _restore_slip_leg(slips_out, slips_raw, event_id):
             # calibrated-pool leg is the same kind of synthetic leg, so
             # it is skipped identically. (The Over 2.5 edge-pool leg
             # retired with the W pool.)
-            if leg.get("sourced_from") in ("totals_best_line",
-                                           "tier1_calibrated_pool"):
+            if leg.get("sourced_from") in ("totals_best_line", "tier1_calibrated_pool") or str(leg.get("sourced_from") or "").startswith("family_best_line:"):
                 continue
             for key in ("market_id", "specifier", "outcome", "odds"):
                 if key in orig:

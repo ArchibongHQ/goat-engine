@@ -292,7 +292,7 @@ class TestEligibilityVeto(unittest.TestCase):
         return slip_builder.load_config(
             os.path.join(FILES, "slips_config.json"))
 
-    def test_contradicted_keep_is_ineligible(self):
+    def test_contradicted_keep_is_eligible_without_hard_trigger(self):
         v = _verdict()
         v["goal_verifier"] = {"action": "KEEP",
                               "evidence_audit": {"verdict": "SUPPORTED"}}
@@ -300,9 +300,12 @@ class TestEligibilityVeto(unittest.TestCase):
                                  "missing_inputs": [],
                                  "m1_trigger": {"fired": True},
                                  "c2_disagreement": False}
+        # F-305: self-check CONTRADICTED without a hard (M1)
+        # goal_verifier trigger is labelled-but-eligible; the
+        # m1_trigger flag alone is model disagreement (11 Dec:
+        # GOAL_STORY legs carried it and shipped labelled).
         eligible, reason = slip_builder.eligibility(v, self._cfg())
-        self.assertFalse(eligible)
-        self.assertEqual(reason, "selfcheck_contradicted")
+        self.assertTrue(eligible, reason)
 
     def test_contradicted_swap_is_not_vetoed_by_this_rule(self):
         # A swapped leg's self-check outcome judges the ORIGINAL pick;

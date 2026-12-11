@@ -130,18 +130,27 @@ class BuildSlipsStandingCodeCase(unittest.TestCase):
         self.assertIsNone(row["hit_rate"])
         self.assertIn("Standing code", row["note"])
         # The legged slips are untouched by the standing logic.
-        self.assertGreater(len(by_name["3 odds"]["legs"]), 0)
+        # (three_odds ships below its [3,4) band floor here and is
+        # renamed to achieved odds, so key by category.)
+        by_cat = {s["category"]: s for s in slips}
+        self.assertGreater(len(by_cat["three_odds"]["legs"]), 0)
 
     def test_empty_pool_without_code_produces_no_row(self):
+        # 11 Dec 2026: an empty category renders a row carrying its
+        # real empty reason, never silently dropped.
         codes = {k: v for k, v in REGEN_CODES.items() if k != "Overnight"}
         slips = br.build_slips(self.verdicts, self.data, codes=codes,
                                events=events_for(self.verdicts))
-        self.assertNotIn("Overnight", {s["name"] for s in slips})
+        row = {s["name"]: s for s in slips}["Overnight"]
+        self.assertEqual(row["legs"], [])
+        self.assertTrue(row["empty_reason"])
 
     def test_no_codes_arg_preserves_old_behaviour(self):
         slips = br.build_slips(self.verdicts, self.data,
                                events=events_for(self.verdicts))
-        self.assertNotIn("Overnight", {s["name"] for s in slips})
+        row = {s["name"]: s for s in slips}["Overnight"]
+        self.assertEqual(row["legs"], [])
+        self.assertTrue(row["empty_reason"])
 
 
 class SlipTableCodeCellCase(unittest.TestCase):
@@ -217,11 +226,13 @@ class MainEndToEndCase(unittest.TestCase):
         self.assertNotIn("L5ZH56", html_out)
         self.assertNotIn(STALE_WORDING, html_out)
         self.assertIn("Standing code", html_out)
-        # slips.json (verifier/checklist input) must not gain a 0-leg slip.
+        # slips.json carries empty categories with their empty
+        # reason (11 Dec 2026); standing-code rows stay out.
         with open(os.path.join(self.dir, "slips.json")) as f:
             written = json.load(f)["slips"]
         self.assertNotIn("Overnight", [s["name"] for s in written])
-        self.assertTrue(all(s["legs"] for s in written))
+        self.assertTrue(all(s["legs"] or s.get("empty_reason")
+                            for s in written))
 
 
 def _table_html(rows):

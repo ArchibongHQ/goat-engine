@@ -4905,7 +4905,10 @@ ENGINE_MARKET_FOR_STORY = {
     "Win Either Half": None,  # home -> "Home To Win Either Half", etc.
     "H2 Over 0.5": "2nd Half - Total",
     "Both Halves Under 1.5 - No": "Both Halves Under X.5",
-    "Total Corners": "Total Corners",
+    # F-309: engine candidates carry the book name "Corners -
+    # Over/Under"; mapping to "Total Corners" meant a story
+    # corners-total leg could never match an engine candidate.
+    "Total Corners": "Corners - Over/Under",
     "Team Home Corners": "Home Team Total Corners",
     "Team Away Corners": "Away Team Total Corners",
     "Double Chance": "Double Chance",

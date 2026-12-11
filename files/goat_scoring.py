@@ -1581,12 +1581,18 @@ def _decide_pick_gated(cands, story_verdict):
     """decide_pick with the Phase 3 flag ON (see decide_pick).
 
     The pool is gated FIRST at calibrated edge > 0 across all
-    acquired markets; the story then picks from the survivors. The
-    walk tries the story markets in story order (best leg per story
-    first): the first entry whose market is a gated candidate wins.
-    Each failed entry is recorded with WHY it failed (its market's
-    edge at or below 0, or no eligible candidate for it), so the
-    fall-through is auditable. If no story market is gated, the
+    acquired markets; the story then picks from the survivors.
+    F-308 (11 Dec 2026): among the story-aligned gated candidates
+    the MAX calibrated edge wins — the walk no longer stops at the
+    first story-order entry. The fixed arbitration sequence let
+    whichever family the story order tried first (on 11 Dec the
+    "Or Over" composites, 37/139 selections) win over higher-edge
+    story-aligned markets priced for the same fixture (median
+    best-vs-chosen edge gap 5.8 points). Story order now only
+    breaks exact edge/raw-probability ties. Every story entry is
+    recorded: matched entries with their edge (the winner flagged
+    chosen), failed entries with WHY they failed (edge at or below
+    0, or no eligible candidate), so the choice is auditable. If no story market is gated, the
     max-EDGE gated pick stands — the story had no gated market, so
     there is nothing to fall through to. If the gated pool is empty
     there is no pick at all: the rule-21 fallback must NOT rescue an
@@ -1650,16 +1656,21 @@ def _decide_pick_gated(cands, story_verdict):
     story_market_used = None
     fallthrough = []
     if story_verdict:
-        for entry in _story_markets_in_order(story_verdict):
+        # F-308: evaluate EVERY story entry, then take the max-edge
+        # gated match (story order breaks ties only).
+        _matches = []
+        for _idx, entry in enumerate(_story_markets_in_order(story_verdict)):
             hit = next((c for c in gated
                         if _candidate_matches_market(
                             c, entry["market"], entry["outcome"])), None)
             if hit is not None:
-                story_candidate = hit
-                story_market_used = entry
-                fallthrough.append(dict(entry, matched=True,
-                                        edge=round(float(hit["edge"]), 1)))
-                break
+                rec = dict(entry, matched=True,
+                           edge=round(float(hit["edge"]), 1))
+                fallthrough.append(rec)
+                _matches.append((float(hit["edge"]),
+                                 float(hit.get("raw_prob") or 0.0),
+                                 -_idx, hit, entry, rec))
+                continue
             blocked = next((c for c in ungated
                             if _candidate_matches_market(
                                 c, entry["market"], entry["outcome"])), None)
@@ -1672,6 +1683,11 @@ def _decide_pick_gated(cands, story_verdict):
                 fallthrough.append(dict(
                     entry, matched=False,
                     reason="no eligible candidate for this market"))
+        if _matches:
+            _best = max(_matches, key=lambda t: (t[0], t[1], t[2]))
+            story_candidate = _best[3]
+            story_market_used = _best[4]
+            _best[5]["chosen"] = True
     story_applied = False
     if story_candidate is not None:
         pick = story_candidate
@@ -1697,8 +1713,8 @@ def _decide_pick_gated(cands, story_verdict):
         story_abstains = False
     if story_candidate is not None and story_applied:
         reason = ("story market %s %s wins (Phase 3: %s story; edge "
-                  "%+.1f vs max-EDGE gated %+.1f; %d story market(s) "
-                  "tried)" % (story_market_used["market"],
+                  "%+.1f vs max-EDGE gated %+.1f; max edge among "
+                  "%d story market(s) evaluated, F-308)" % (story_market_used["market"],
                               story_market_used["outcome"],
                               story_market_used["story"],
                               float(pick["edge"]), float(pre["edge"]),
