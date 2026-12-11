@@ -4031,3 +4031,15 @@
 - Fix: 30-minute delivered-board kickoff buffer in both bookers and Tier 1 pool; per-leg `kickoff_recheck` immediately before each share POST (unknown kickoff relies on bind live check; known inside buffer drops named `kickoff_too_close` in unmatched); Tier 1 pool excludes NO_BET/longshot_watch verdicts with counted reasons; family/totals best-lines require confidence >= 40 (missing fails closed); `selection_exclusions` writes a reason for every selection on no slip, rendered in eligibility summary lines.
 - Research: TOCTOU guidance — re-validate at point of use, never trust a stale check (tacnode.io/glossary/race-condition; nhimg.org TOCTOU explainer); closing line is the last pre-kickoff price, so a post-kickoff leg has no valid pre-match price basis (fasthorseswin.com/calculator/closing-line-value; polycoolapp.com/learn/live-betting on in-play repricing/suspension). Parameter note: 30 min is Peter's approved delivered-board buffer, wider than the prior 10, absorbing bind-to-mint delay observed 11 Dec.
 - Verifier: `files/tests/test_f324_audit_batch_a.py` (4 checks) plus neighbouring slip-eligibility/empty-category tests.
+
+### F-325 — Story gate: selections story-directed only, no non-story fallback
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/goat_scoring.py` (`_decide_pick_gated`), `files/story_gate.py`, `files/validate_board.py` R29.
+- Claim: fresh-board audit 03: story exact match 4/51 against story selection, self-check agree 0/51, story_disagrees=False 51/51. Root cause: when no story market cleared the Phase 3 edge gate, decide_pick let the max-edge non-story gated pick stand.
+- Evidence: replay of story_gate on 11 Dec fresh verdicts: aligned 47/51, 4 violating selections caught (story_unaligned/no_story_pick + untruthful flag).
+- Status: fixed
+- Fix: story present but no story-aligned gated market returns pick None, no_bet_reason_code story_value_conflict, story_disagrees True; board gate converts any surviving disagreeing pick to NO_BET; validator R29 recomputes exact/fall-through alignment, blocks odds-implied-only and untruthful story_disagrees, prints exact/aligned/agree rates. Early pass no-story gap unchanged (shadow F-323; story binds at merge).
+- Research: odds-implied probability recovers the book's belief after margin removal, not independent information (Shin 1993); value audit 5 Dec: edge needs information the close lacks.
+- Verifier: `files/tests/test_story_gate.py` (8 tests) plus updated Phase 3 tests.

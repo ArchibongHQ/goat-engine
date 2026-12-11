@@ -1695,8 +1695,10 @@ def _decide_pick_gated(cands, story_verdict):
     recorded: matched entries with their edge (the winner flagged
     chosen), failed entries with WHY they failed (edge at or below
     0, or no eligible candidate), so the choice is auditable. If no story market is gated, the
-    max-EDGE gated pick stands — the story had no gated market, so
-    there is nothing to fall through to. If the gated pool is empty
+    NO pick ships (F-325 story gate) — the story had no gated
+    market, so there is nothing story-aligned to fall through to,
+    and a non-story max-EDGE pick must not stand in its place.
+    If the gated pool is empty
     there is no pick at all: the rule-21 fallback must NOT rescue an
     ungated pick while the flag is ON. The 50% raw-probability floor
     does NOT apply here while GOAT_PHASE7_OBJECTIVE is ON (Phase 7
@@ -1790,6 +1792,26 @@ def _decide_pick_gated(cands, story_verdict):
             story_candidate = _best[3]
             story_market_used = _best[4]
             _best[5]["chosen"] = True
+    if story_verdict and story_candidate is None:
+        # F-325 story gate (Peter 11 Dec 21:26 WAT): selections are
+        # story-directed only. No story-aligned market cleared the
+        # edge gate, so NO pick ships — the old max-EDGE non-story
+        # fallback is gone. Honest No bet, disagreement truthful.
+        return {"pick": None, "pre_story_pick": pre,
+                "pre_story_edge": round(float(pre["edge"]), 1),
+                "final_edge": None,
+                "story_applied": False,
+                "story_candidate_found": False,
+                "story_disagrees": True, "story_abstains": False,
+                "fallback_used": False,
+                "reason": ("story gate: no story-aligned market with "
+                           "positive edge (%d story market(s) tried); "
+                           "non-story max-EDGE pick does not ship "
+                           "(F-325)" % len(fallthrough)),
+                "story_fallthrough": fallthrough,
+                "story_market_used": None,
+                "gated_pool_size": len(gated),
+                "no_bet_reason_code": "story_value_conflict"}
     story_applied = False
     if story_candidate is not None:
         pick = story_candidate

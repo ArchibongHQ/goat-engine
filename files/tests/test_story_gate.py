@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""F-325 story gate tests."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import goat_scoring as gs  # noqa: E402
+import story_gate  # noqa: E402
+
+
+def cand(market, outcome, edge, raw=60.0):
+    return {"market": market, "outcome": outcome, "label": outcome,
+            "edge": edge, "raw_prob": raw, "eligible": True}
+
+
+class DecidePickStoryGate(unittest.TestCase):
+    def setUp(self):
+        self._old = os.environ.get("GOAT_PHASE3_EDGE_GATE")
+        os.environ["GOAT_PHASE3_EDGE_GATE"] = "1"
+
+    def tearDown(self):
+        if self._old is None:
+            os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
+        else:
+            os.environ["GOAT_PHASE3_EDGE_GATE"] = self._old
+
+    def test_no_story_market_gated_no_pick(self):
+        cands = [cand("1X2", "Home", 8.0),
+                 cand("Both Teams To Score", "Yes", -2.0)]
+        story = {"market": "Both Teams To Score", "outcome": "Yes",
+                 "story": "goals"}
+        d = gs.decide_pick(cands, story)
+        self.assertIsNone(d["pick"])
+        self.assertEqual(d["no_bet_reason_code"], "story_value_conflict")
+        self.assertTrue(d["story_disagrees"])
+
+    def test_story_aligned_fallthrough_ships(self):
+        cands = [cand("1X2", "Home", 9.0),
+                 cand("Double Chance", "Home or Draw", 4.0)]
+        story = {"market": "Double Chance", "outcome": "Home or Draw",
+                 "story": "home"}
+        d = gs.decide_pick(cands, story)
+        self.assertIsNotNone(d["pick"])
+        self.assertEqual(d["pick"]["market"], "Double Chance")
+        self.assertFalse(d["story_disagrees"])
+
+
+class StoryGateViolations(unittest.TestCase):
+    def sel(self, **kw):
+        v = {"verdict": "SELECTION", "market": "1X2", "outcome": "Home",
+             "story_pick": {"market": "1X2", "outcome": "Home"},
+             "story_disagrees": False}
+        v.update(kw)
+        return v
+
+    def test_exact_ok(self):
+        self.assertEqual(story_gate.violations(self.sel()), [])
+
+    def test_unaligned_and_untruthful(self):
+        v = self.sel(market="Corners", outcome="Over 3.5")
+        self.assertIn("story_unaligned", story_gate.violations(v))
+        self.assertIn("story_disagrees_untruthful",
+                      story_gate.violations(v))
+
+    def test_aligned_fallthrough_ok(self):
+        v = self.sel(market="Double Chance", outcome="Home or Draw",
+                     story_fallthrough=[{
+                         "market": "Double Chance",
+                         "outcome": "Home or Draw",
+                         "chosen": True, "matched": True}])
+        self.assertEqual(story_gate.violations(v), [])
+
+    def test_no_story_pick(self):
+        v = self.sel(story_pick=None)
+        self.assertIn("no_story_pick", story_gate.violations(v))
+
+    def test_odds_implied_only(self):
+        v = self.sel(lambda_source="odds-implied")
+        self.assertIn("odds_implied_only", story_gate.violations(v))
+
+    def test_rates(self):
+        r = story_gate.board_rates([self.sel(), self.sel(
+            market="Corners", outcome="Over 3.5")])
+        self.assertEqual(r["story_exact_match"], 1)
+        self.assertEqual(r["selections"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -280,22 +280,21 @@ class DecidePickGatedTests(unittest.TestCase):
         self.assertEqual(len(d["story_fallthrough"]), 2)
         self.assertIn("edge -1.0", d["story_fallthrough"][0]["reason"])
 
-    def test_no_story_market_gated_max_edge_gated_pick_stands(self):
+    def test_no_story_market_gated_no_pick_ships_f325(self):
         cands = [_cand("1X2", "Home", 7.0),
                  _cand("Double Chance", "Home or Draw", 3.0)]
         sm = [{"story": "GOALS", "market": "Over/Under",
                "outcome": "Over 2.5"}]
         d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5",
                                            story_markets=sm))
-        self.assertIs(d["pick"], cands[0])
+        # F-325 story gate: non-story max-EDGE pick does not ship.
+        self.assertIsNone(d["pick"])
+        self.assertEqual(d["no_bet_reason_code"], "story_value_conflict")
         self.assertFalse(d["story_candidate_found"])
         self.assertEqual(d["story_fallthrough"][0]["reason"],
                          "no eligible candidate for this market")
-        # Genuine disagreement: the story's market had no value, so
-        # the engine's gated pick stands and disagrees with the
-        # story. The merge records this as engine_stands (it is not
-        # a fall-through pick, so there is no effective story to
-        # agree with).
+        # Genuine disagreement, truthful: story market had no value
+        # and no non-story pick may stand in its place (F-325).
         self.assertTrue(d["story_disagrees"])
 
     def test_no_bet_when_nothing_passes(self):
@@ -333,7 +332,10 @@ class DecidePickGatedTests(unittest.TestCase):
         # never wins over it.
         cands.append(_cand("Double Chance", "Home or Draw", 2.0))
         d = gs.decide_pick(cands, _verdict("1X2", "Home"))
-        self.assertIs(d["pick"], cands[2])
+        # F-325: story market 1X2 Home is ineligible; the gated
+        # non-story DC pick must not ship in its place.
+        self.assertIsNone(d["pick"])
+        self.assertEqual(d["no_bet_reason_code"], "story_value_conflict")
 
     def test_old_verdict_without_story_markets_falls_back_to_top(self):
         cands = [_cand("Over/Under", "Over 2.5", 3.0),
@@ -533,7 +535,7 @@ class MergePhase3Tests(unittest.TestCase):
         self.assertEqual((v["market"], v["outcome"]),
                          ("Double Chance", "Home or Draw"))
         self.assertTrue(v["story_disagrees"])
-        self.assertIn("no story market is a gated candidate",
+        self.assertIn("story gate: no story-aligned market",
                       v["story_resolution_reason"])
 
     def test_no_gated_pool_no_swap_engine_stands(self):
