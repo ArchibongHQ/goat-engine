@@ -213,6 +213,12 @@ def eligible_legs_v2(verdicts, cfg, regen_time=None,
             ineligible.append((v, "kicked_off"))
             continue
         ok, reason = eligibility_v2(v, cfg)
+        # F-325 dose-response: claimed raw edge >10pts quarantined
+        # from slip ranking (15pts+ halves ROI -31.2%, non-halves
+        # -36.2%); selection itself untouched, slip pool only.
+        if ok and (_num(v.get("raw_edge")) or 0) > 10.0:
+            ineligible.append((v, "raw_edge_quarantine_gt10"))
+            continue
         if ok:
             eligible.append(
                 _normalised_copy(v)
@@ -537,15 +543,63 @@ def selection_exclusions(built, verdicts, cfg, regen_time=None,
 # Excess halves legs swap for the best eligible non-halves leg with
 # non-negative value, else drop — never pad with negative value and
 # never force a diversity quota into selections themselves.
-HALVES_SUPERFAMILY = ("halves", "both_halves")
+HALVES_SUPERFAMILY = ("halves", "both_halves", "second_half_goals")
 HALVES_MAX_SHARE = 0.35
-HALVES_GUARD_CATEGORIES = ("top_5", "defensible_10",
-                           "twenty_thousand_odds", "xg_10")
+# Every non-lottery slip except the family-specific Halves slip
+# itself (100% halves by definition, named as such).
+HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10")
+RAW_EDGE_QUARANTINE_PTS = 10.0
+# Family calibration haircuts (pts), partial pooling gap*n/(n+100)
+# from the 11 Dec family audit (comparable sample, raw-hit gap):
+# halves_super 8.5*253/353, corners 32.9*62/162, team_totals
+# 8.8*139/239, totals 4.3*95/195, asian_handicap 4.0*81/181,
+# 1x2 5.0*44/144, btts 4.2*33/133, draw_no_bet 7.5*22/122,
+# double_chance 0.9*145/245. Negative gaps floor at 0 (no bonus).
+# Relax bar: >=7 scored days halves ROI>=0, realised edge>=0,
+# usable CLV>=0 on n>=100, Brier<=market; recompute nightly.
+FAMILY_HAIRCUT_PTS = {
+    "halves": 6.1, "both_halves": 6.1, "second_half_goals": 6.1,
+    "corners": 12.6, "team_totals": 5.1, "totals": 2.1,
+    "asian_handicap": 1.8, "1x2": 1.5, "btts": 1.0,
+    "draw_no_bet": 1.4, "double_chance": 0.5,
+}
+
+
+def family_haircut_pts(v):
+    fam = v.get("market_family") or v.get("family")
+    if fam in FAMILY_HAIRCUT_PTS:
+        return FAMILY_HAIRCUT_PTS[fam]
+    if _is_halves_leg(v):
+        return FAMILY_HAIRCUT_PTS["halves"]
+    return 0.0
+
+
+def haircut_copy(v):
+    """Copy with family haircut applied to ranking/gate edges.
+    Originals preserved under family_haircut; verdict untouched."""
+    h = family_haircut_pts(v)
+    if not h:
+        return v
+    c = copy.deepcopy(v)
+    c["family_haircut"] = {"pts": h,
+                           "value_edge_before": _num(v.get("value_edge")),
+                           "raw_prob_before": _num(v.get("raw_prob"))}
+    if _num(c.get("value_edge")) is not None:
+        c["value_edge"] = round(c["value_edge"] - h, 2)
+    if _num(c.get("raw_prob")) is not None:
+        c["raw_prob"] = round(c["raw_prob"] - h, 2)
+    sb = c.get("score_breakdown")
+    if isinstance(sb, dict) and _num(sb.get("edge")) is not None:
+        sb["edge"] = round(sb["edge"] - h, 2)
+    return c
 
 
 def _is_halves_leg(leg):
-    return (leg.get("market_family") in HALVES_SUPERFAMILY
-            or leg.get("family") in HALVES_SUPERFAMILY)
+    if (leg.get("market_family") in HALVES_SUPERFAMILY
+            or leg.get("family") in HALVES_SUPERFAMILY):
+        return True
+    market = str(leg.get("market") or "")
+    return ("Half" in market or "Halves" in market)
 
 
 def halves_share(legs):
@@ -560,16 +614,38 @@ def apply_halves_guard(built, eligible, cfg=None):
     Mutates built; returns action/warning lines for the board face."""
     lines = []
     pool = sorted(
-        [v for v in eligible or []
+        [haircut_copy(v) for v in eligible or []
          if not _is_halves_leg(v)
-         and (_num(v.get("value_edge")) or 0) >= 0],
+         and (_num(v.get("raw_edge")) or 0) <= RAW_EDGE_QUARANTINE_PTS
+         and (_num(haircut_copy(v).get("value_edge")) or 0) >= 0],
         key=lambda v: -(_num(v.get("value_edge")) or 0))
-    for name in HALVES_GUARD_CATEGORIES:
+    # Raw-edge quarantine also for legs that reached a slip via
+    # family/Tier-1 pools bypassing eligible_legs_v2.
+    for name in [n for n in built if n != "lottery_ticket"]:
+        slip = built.get(name)
+        if not slip or not slip.get("legs"):
+            continue
+        bad = [l for l in slip["legs"]
+               if (_num(l.get("raw_edge")) or 0)
+               > RAW_EDGE_QUARANTINE_PTS]
+        for leg in bad:
+            slip["legs"].remove(leg)
+        if bad:
+            slip["combined_odds"] = slip_builder.combined_odds(
+                slip["legs"])
+            note = ("raw-edge quarantine (F-325): %s dropped %d "
+                    "leg(s) with claimed raw edge >%.0fpts, ships "
+                    "short with counted reason"
+                    % (name, len(bad), RAW_EDGE_QUARANTINE_PTS))
+            slip.setdefault("notes", []).append(note)
+            lines.append(note)
+    for name in [n for n in built if n not in HALVES_GUARD_EXEMPT]:
         slip = built.get(name)
         if not slip or not slip.get("legs"):
             continue
         legs = slip["legs"]
-        cap = max(1, int(HALVES_MAX_SHARE * len(legs)))
+        import math as _math
+        cap = max(1, _math.ceil(HALVES_MAX_SHARE * len(legs)))
         halves = [l for l in legs if _is_halves_leg(l)]
         if len(halves) <= cap:
             continue
@@ -634,7 +710,9 @@ def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
     for v in verdicts:
         if (v.get("eventId") in elig_ids
                 and classify_flag(v)["scope"] == "model_disagreement"):
-            feed.append(_normalised_copy(v))
+            feed.append(haircut_copy(_normalised_copy(v)))
+        elif v.get("eventId") in elig_ids:
+            feed.append(haircut_copy(v))
         else:
             feed.append(v)
     built = slip_builder.build_slips(feed, board_lists, cfg, **kwargs)

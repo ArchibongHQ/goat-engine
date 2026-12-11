@@ -103,7 +103,7 @@ class HalvesGuardTest(unittest.TestCase):
         pool = [self._leg(100 + i, "1x2", 3.0) for i in range(5)]
         lines = se.apply_halves_guard(built, pool)
         out = built["top_5"]["legs"]
-        self.assertLessEqual(se.halves_share(out), 0.35 + 1e-9)
+        self.assertLessEqual(sum(1 for l in out if se._is_halves_leg(l)), 2)  # ceil(35% of 5)
         self.assertEqual(len(out), 5)
         self.assertTrue(any("halves guard" in l for l in lines))
 
@@ -160,3 +160,28 @@ class FamilyAuditTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HaircutQuarantineTest(unittest.TestCase):
+    def test_family_haircut_partial_pooling(self):
+        v = {"market_family": "halves", "value_edge": 8.0,
+             "raw_prob": 75.0, "score_breakdown": {"edge": 8.0}}
+        c = se.haircut_copy(v)
+        self.assertAlmostEqual(c["value_edge"], 1.9)
+        self.assertEqual(v["value_edge"], 8.0)  # original untouched
+        self.assertEqual(c["family_haircut"]["pts"], 6.1)
+        corners = se.haircut_copy({"market_family": "corners",
+                                   "value_edge": 12.0})
+        self.assertLess(corners["value_edge"], 0)
+
+    def test_raw_edge_quarantine_drops_from_slip(self):
+        legs = [{"eventId": "sr:match:1", "market_family": "1x2",
+                 "value_edge": 5, "raw_edge": 16.0, "odds": 2.0},
+                {"eventId": "sr:match:2", "market_family": "1x2",
+                 "value_edge": 5, "raw_edge": 3.0, "odds": 2.0}]
+        built = {"top_5": {"legs": list(legs)},
+                 "lottery_ticket": {"legs": list(legs)}}
+        lines = se.apply_halves_guard(built, [])
+        self.assertEqual(len(built["top_5"]["legs"]), 1)
+        self.assertEqual(len(built["lottery_ticket"]["legs"]), 2)
+        self.assertTrue(any("raw-edge quarantine" in l for l in lines))
