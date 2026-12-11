@@ -150,6 +150,9 @@ class TestLabelToBook(unittest.TestCase):
         "1H Over 1.5": ("1st Half - Over/Under", "total=1.5", "Over 1.5"),
         "2H Over 0.5": ("2nd Half - Total", "total=0.5", "Over 0.5"),
         "2H Over 1.5": ("2nd Half - Total", "total=1.5", "Over 1.5"),
+        # F-216 (6 Dec 2026): specifier is total=1.5, not "" — the live
+        # market is line-specific (proven by the 7 Dec early-pass ticket:
+        # marketId 59, specifier total=1.5). The old pin encoded the bug.
         "Both Halves Under 1.5 - No": ("Both Halves Under X.5", "total=1.5", "No"),
         "Win Either Half Home": ("Home To Win Either Half", "", "Yes"),
         "Win Either Half Away": ("Away To Win Either Half", "", "Yes"),

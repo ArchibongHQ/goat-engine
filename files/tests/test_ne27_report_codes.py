@@ -32,6 +32,7 @@ import unittest
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
 sys.path.insert(0, STAGE)
+sys.path.insert(0, os.path.join(STAGE, "run-folder"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import slip_builder  # noqa: E402

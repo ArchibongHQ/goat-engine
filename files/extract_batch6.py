@@ -2,9 +2,10 @@
 """Extract compact packets for batch 6 (28 fixtures) from the 2 Dec run files."""
 import json, os, re
 
-# NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
-# runs); default is the 6 Dec run this extractor was built for.
-BASE = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
+# F-242: GOAT_RUN_DIR-aware (was a hardcoded 2026-12-06 BASE, which the
+# 9 Dec sync reintroduced and broke batch 6 until the run-folder copy
+# was patched). Default is the current run date.
+BASE = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-09")
 BATCH = json.load(open(os.path.join(BASE, "analysis_batches/batch_6.json")))
 IDS = BATCH["eventIds"]
 

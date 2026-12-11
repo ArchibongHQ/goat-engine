@@ -195,12 +195,41 @@ class TestMarketGradeKey(unittest.TestCase):
         self.assertIsNone(grading.market_grade_key(_pick(
             "result_and_totals", "Result & Total Goals", "Garbage")))
 
+    def test_tagless_full_time_over_under_is_totals(self):
+        # Tier 1 calibrated-pool slip legs carry market_family=None;
+        # the full-time Over/Under market is unambiguously totals
+        # (10 Dec 2026: the "3 odds" slip's 5 legs blocked scoring).
+        self.assertEqual(
+            grading.market_grade_key(_pick(
+                None, "Over/Under", "Over 1.5", specifier="total=1.5")),
+            "totals")
+        # Anything else tag-less still has no rule.
+        self.assertIsNone(grading.market_grade_key(_pick(
+            None, "Something Else", "Home")))
+
     def test_unknown_family_has_no_key(self):
         # shots_on_target used to be the live example here; Phase 1
         # landed its rule (see test_phase1_grading_rules), so the
         # unknown example is now a family nobody has wired in.
         self.assertIsNone(grading.market_grade_key(_pick(
             "brand_new_family", "Something", "Home")))
+
+
+class TestTaglessOverUnderGrades(unittest.TestCase):
+    def test_tagless_over_1_5_grades_from_the_scoreline(self):
+        pick = _pick(None, "Over/Under", "Over 1.5", specifier="total=1.5")
+        self.assertEqual(
+            grading.grade_goat_pick(pick, _res(2, 1))["outcome"], "W")
+        self.assertEqual(
+            grading.grade_goat_pick(pick, _res(1, 0))["outcome"], "L")
+
+    def test_tagless_half_over_under_still_raises(self):
+        # Only the exact full-time market gets the fallback; a
+        # half-scoped tag-less market still fails loudly (D-12).
+        with self.assertRaises(grading.NoGradingRuleError):
+            grading.grade_goat_pick(
+                _pick(None, "1st Half - Over/Under", "Over 0.5",
+                      specifier="total=0.5"), _res())
 
 
 class TestLoudFailure(unittest.TestCase):

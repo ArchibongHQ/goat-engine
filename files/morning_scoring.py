@@ -1060,7 +1060,7 @@ def main(argv=None):
 
     verdicts_file = None
     verdicts_source = None
-    for name in ("verdicts.json", "early_verdicts.json"):
+    for name in ("verdicts.json", "verdicts.json.gz", "early_verdicts.json"):
         if os.path.exists(os.path.join(run_dir, name)):
             verdicts_file = name
             verdicts_source = name
@@ -1112,7 +1112,7 @@ def main(argv=None):
             score_cmd += ["--sharp-provider", "oddspapi", "--pinnacle-confirmed",
                           "--sharp-history", sharp_path]
         if verdicts_file != "verdicts.json":
-            score_cmd += ["--verdicts", verdicts_file]
+            score_cmd += ["--verdicts", os.path.join(run_dir, verdicts_file)]
         rc, _tail = run_cmd(score_cmd, cwd=FILES, timeout=900, label="scoring")
         if rc != 0:
             print(f"scoring failed for {date_iso} — nothing written to the tracker.",
