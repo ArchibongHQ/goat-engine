@@ -128,6 +128,18 @@ except ImportError:
     except ImportError:
         _slip_builder_mod = None
 
+# F-311 (board audit Finding 3): one retry for a fetch-failed leg +
+# named booking-drop notes for the delivered board. Guarded like the
+# modules above: if absent, booking proceeds exactly as before.
+try:
+    import slip_eligibility as _slip_eligibility_mod
+except ImportError:
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import slip_eligibility as _slip_eligibility_mod
+    except ImportError:
+        _slip_eligibility_mod = None
+
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 # Non-negotiable headers (runbook §2): without the full Chrome UA +
 # Accept + Origin + Referer, Bookie answers 403.
@@ -1532,9 +1544,46 @@ def main():
                     order.append((key, leg))
         print(f"unique legs to bind: {len(order)}")
         for key, leg in order:
-            sel, reason, audit = bind_leg(leg, event_cache, listing,
-                                          reprice_ctx)
+            if _slip_eligibility_mod is not None:
+                # F-311: a fetch-failed leg gets ONE retry (the cached
+                # failure is evicted first, so the retry is a real
+                # re-fetch); other drops are decisions, never retried.
+                _attempts = [0]
+
+                def _bind_once(leg=leg, _attempts=_attempts):
+                    _attempts[0] += 1
+                    if _attempts[0] > 1:
+                        event_cache.pop(
+                            str(leg.get("eventId") or ""), None)
+                        time.sleep(PACE)
+                    return bind_leg(leg, event_cache, listing,
+                                    reprice_ctx)
+
+                sel, reason, audit = (
+                    _slip_eligibility_mod.bind_with_one_retry(
+                        _bind_once))
+            else:
+                sel, reason, audit = bind_leg(leg, event_cache,
+                                              listing, reprice_ctx)
             bound[key] = (sel, reason, audit, leg)
+        # F-311: named drop notes for the delivered board — every leg
+        # dropped at booking is named with its slip(s), reason, and
+        # whether the fetch retry was attempted.
+        booking_drop_notes = []
+        if _slip_eligibility_mod is not None:
+            _slip_names = {}
+            for slip in slips:
+                for leg in slip.get("legs") or []:
+                    _slip_names.setdefault(_leg_key(leg), []).append(
+                        slip.get("name") or "?")
+            for key, (sel, reason, audit, leg) in bound.items():
+                if sel is None:
+                    booking_drop_notes.append(
+                        _slip_eligibility_mod.booking_drop_note(
+                            leg, reason, audit,
+                            slips=_slip_names.get(key, [])))
+            for _note in booking_drop_notes:
+                print("  " + _note["note"])
         n_bound = sum(1 for s, _, _, _ in bound.values() if s is not None)
         print(f"bound: {n_bound}/{len(bound)}; "
               f"dropped: {len(bound) - n_bound}")
@@ -1562,6 +1611,7 @@ def main():
         _audit_mode = "book" if args.book else "dry-run"
         _audit = build_bind_audit(bound, event_cache, slips, date,
                                   "book_slips_api.py", _audit_mode)
+        _audit["booking_drop_notes"] = booking_drop_notes
         _audit_path = write_bind_audit(out_dir, date, _audit_mode, _audit)
         print(f"bind audit: {_audit_path}")
         if args.dry_run:
@@ -1608,6 +1658,7 @@ def main():
         log = {"date": date,
                "booked_at_utc": datetime.now(timezone.utc).isoformat(),
                "booker": "book_slips_api.py",
+               "booking_drop_notes": booking_drop_notes,
                "slips": {}}
 
         def journal_code(name, code_info, n_legs, total):
