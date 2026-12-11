@@ -452,6 +452,32 @@ def build_slips_file(run_dir, env_extra=None):
              run_dir, env_extra)
 
 
+def apply_post_verify_gate(run_dir, env_extra=None):
+    """Board-gate the promoted board before report/book (F-322).
+
+    The merge-time gate runs in the analyse step; the self-check's
+    swaps then promote picks that gate had cut (11 Dec 2026 fresh
+    board: booked, validator R27 27 FAIL, gate re-applied by hand).
+    engine_selfcheck --promote now gates on promotion, and this
+    step gates again in the driver so a --verifier-cmd override
+    that promoted without the self-check cannot bypass it. The
+    gate is idempotent on an already-gated board. Fail-closed:
+    any gate failure aborts the regen before slips/report/book;
+    slips.json is then rebuilt from the gated board so the booker
+    books exactly what was gated."""
+    _gate = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "board_gate.py")
+    if not os.path.isfile(_gate):
+        _gate = os.path.join(LIVE_FILES, "board_gate.py")
+    gate_cmd = ["python3", _gate,
+                os.path.join(run_dir, "verdicts.json"),
+                "--run-dir", run_dir,
+                "--out", os.path.join(run_dir, "verdicts.json")]
+    run_step("board gate (post-self-check swaps)", gate_cmd, run_dir,
+             env_extra)
+    build_slips_file(run_dir, env_extra)
+
+
 def default_verifier_cmd(run_dir, verdicts, slips, date):
     """Engine self-check driver (PIPELINE_WIRING.md §1c, Phase 5):
     engine_selfcheck.py with --consensus and --story-verdicts,
@@ -630,9 +656,13 @@ def _main(argv=None):
             # B1: the verify command promotes the swapped board (the
             # --promote flag in default_verifier_cmd), so verdicts.json
             # / slips.json now carry the swaps and the goal_verifier
-            # blocks. NE14: pool lists for the report dashboard
+            # blocks. F-322: gate the promoted board and rebuild
+            # slips before report/book — swaps must never reintroduce
+            # a pick the merge-time gate cut. Fail-closed.
+            apply_post_verify_gate(run_dir, env_extra)
+            # NE14: pool lists for the report dashboard
             # (best-effort — skipped when the verdicts carry no
-            # goal_verifier blocks).
+            # goal_verifier blocks), from the gated board.
             write_pool_lists(run_dir, cfg, regen_time)
             continue
         if name == "checklist":

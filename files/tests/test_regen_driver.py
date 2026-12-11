@@ -237,17 +237,23 @@ class TestRegenDriverWiring(unittest.TestCase):
         # NE15: the full step-6 order ran — story (live) and consensus
         # before the Goal Verifier, checklist last as the final gate.
         # M4: the slip-build step runs after the post-merge gate
-        # (analyse) and before verify.
+        # (analyse) and before verify. F-322: after verify promotes
+        # the swapped board, the board gate re-runs and slips are
+        # rebuilt from the gated board before report/book.
         names = [name for name, _ in calls]
         self.assertEqual(names, ["acquire", "enrich", "analyse",
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
                                  "story (story engine --live)", "consensus",
-                                 "verify (engine self-check)", "report", "book",
+                                 "verify (engine self-check)",
+                                 "board gate (post-self-check swaps)",
+                                 "slips (rebuild slips.json from the new "
+                                 "builder)",
+                                 "report", "book",
                                  "checklist (final gate)"])
         slips_calls = [cmd for name, cmd in calls
                        if name.startswith("slips")]
-        self.assertEqual(len(slips_calls), 1)
+        self.assertEqual(len(slips_calls), 2)
         self.assertIn("build_report.py", " ".join(slips_calls[0]))
         self.assertIn("--slips-only", slips_calls[0])
         story_cmd = [cmd for name, cmd in calls

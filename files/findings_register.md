@@ -3987,3 +3987,15 @@
 - Status: fixed
 - Fix: `record_channel_delivery` + `record-delivery` CLI record WhatsApp/main sends from evidence only (cron run verified / read-back), append-only, identical evidence deduplicates, corrected board creates attempt-N. Completeness expectations are channel-aware: WhatsApp board+all_fixtures+feeling_lucky, main codes/report/all_fixtures, Telegram unchanged. Pipeline cron instructs recording after verification/presentation; never record without evidence, never resend. 11 Dec backfilled from run-log cron-run evidence.
 - Note: filed live as F-319 concurrently with the early-edge F-319 (PR #177); renumbered F-320 on live sync to avoid collision — repo port must use F-320.
+
+### F-322 — Self-check swaps reintroduced gated picks; gate ran only at merge
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/board_gate.py`, `files/engine_selfcheck.py`, `files/regenerate_board.py`.
+- Claim: The Batch A board gate ran at merge time (merge_main.py) but not after the engine self-check promoted its swapped board. Swaps reintroduced picks the gate had cut: the 11 Dec 2026 fresh board booked 11 codes, then validator R27 failed 27 times (below-floor story-against longshots conf 6-28, raw-edge quarantine 25.7, NO_BET stale pick text). The gate was re-applied by hand (57 -> 51 selections), slips rebuilt and re-booked.
+- Evidence: `files/tests/test_selfcheck_swap_gate.py` plus `~/workspace/scratch/fresh-board-2026-12-11/validator_fresh.log` (27 FAIL), `board_gate_post.log` (manual gate counts), `validator_fresh2.log` (PASS after manual gate); replay of the recorded pre-gate board through `board_gate.gate_board_file` reproduces the manual counts exactly (61 verdicts, 57 -> 51, 5 fallthroughs, 5 longshot_watch, 1 quarantined) and is idempotent.
+- Status: fixed
+- Fix: `board_gate.gate_board_file` gates a verdicts file in place, fail-closed on any remaining R27-shape violation, and reports whether selections changed. `engine_selfcheck --promote` (both Phase 5 flag paths) now promotes, gates, and rebuilds slips.json from the gated board before report/book; gate or rebuild failure quarantines slips.json and exits non-zero. The regen driver gates again after verify (covering --verifier-cmd overrides) and rebuilds slips before report/book. Board-gate CLI exits non-zero when violations remain after gating.
+- Verifier: `files/tests/test_selfcheck_swap_gate.py` (8 tests) plus recorded-board replay above.
+- Register note: F-321 is assigned in the live register (fresh-board checklist fixes) but not yet ported into this repo register; reserved in `KNOWN_UNASSIGNED_IDS` until ported.

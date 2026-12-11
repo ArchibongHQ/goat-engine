@@ -11,9 +11,13 @@ Nothing is left calling a deleted verifier file.
 Flag: GOAT_PHASE5_VERIFIER_FOLDIN (default OFF).
 
 - OFF: this CLI delegates to the moved ``engine.goal_verifier``
-  entry point, unchanged — byte-identical to the base code on the
-  recorded 9 and 10 Dec boards (proved by the dump comparison in
-  files/phase5_proof.py).
+  entry point, unchanged apart from --promote (below).
+- --promote (both flag paths, F-322): promotion is owned here.
+  After a PASSING run only, the swapped board is promoted, then
+  board-gated (board_gate.gate_board_file) and slips.json rebuilt
+  from the gated board before report/book can consume it. A gate
+  or rebuild failure quarantines slips.json and exits non-zero —
+  swaps must never reintroduce a pick the merge-time gate cut.
 - ON: the folded-in engine self-check runs (``args["phase5"]``):
   re-derivation from raw inputs only (F-229 order, no fallback to
   the engine's cited lambda pair), the rebuilt D10 evidence trail
@@ -51,6 +55,7 @@ Usage (same CLI as the old goal_verifier.py, plus --verify-codes):
 
 import json
 import os
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -177,6 +182,68 @@ def verify_booked_codes(run_dir, date):
     return (not problems), problems, detail
 
 
+def _quarantine_stale_slips(run_dir):
+    """Move slips.json aside so nothing can book a stale board."""
+    slips = os.path.join(run_dir, "slips.json")
+    if os.path.exists(slips):
+        os.replace(slips, slips + ".pre-gate-stale")
+
+
+def promote_and_gate(run_dir, date):
+    """Promote the swapped board, then board-gate it (F-322).
+
+    The merge-time gate runs before this self-check, so its swaps
+    promoted picks the gate had already cut (11 Dec 2026 fresh
+    board: first booking, then validator R27 27 FAIL, gate
+    re-applied by hand, slips rebuilt, re-booked). Promotion now
+    always re-gates verdicts.json before anything downstream sees
+    it, and rebuilds slips.json from the gated board when gating
+    changed a selection. Fail-closed: a gate error or a failed
+    slips rebuild quarantines slips.json and raises, so no caller
+    can book the ungated swapped board."""
+    from engine import goal_verifier as _gv
+    result = _gv.promote_swapped_board(run_dir, date)
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    try:
+        import board_gate
+        report = board_gate.gate_board_file(
+            verdicts_path, run_dir=run_dir,
+            report_path=os.path.join(
+                run_dir, "board_gate_post_selfcheck.json"))
+    except Exception as exc:
+        _quarantine_stale_slips(run_dir)
+        raise RuntimeError(
+            "post-self-check board gate failed (%s) — promoted board "
+            "must not reach slips or booking" % exc)
+    print("engine_selfcheck: post-self-check board gate: %s"
+          % report["counts"])
+    if report.get("changed"):
+        builder = os.path.join(run_dir, "build_report.py")
+        if not os.path.isfile(builder):
+            builder = os.path.join(HERE, "build_report.py")
+        proc = subprocess.run(
+            [sys.executable, builder, "--slips-only"],
+            cwd=run_dir, capture_output=True, text=True)
+        if proc.returncode != 0:
+            _quarantine_stale_slips(run_dir)
+            raise RuntimeError(
+                "slips rebuild after post-self-check board gate "
+                "failed (exit %s): %s — stale slips quarantined, "
+                "board must not be booked"
+                % (proc.returncode,
+                   (proc.stdout + proc.stderr)[-1000:]))
+        print("engine_selfcheck: slips.json rebuilt from the gated "
+              "board")
+    return result
+
+
+def _arg_value(argv, name):
+    for i, token in enumerate(argv):
+        if token == name and i + 1 < len(argv):
+            return argv[i + 1]
+    return None
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--verify-codes" in argv:
@@ -206,52 +273,60 @@ def main(argv=None):
         print("RESULT: %s" % ("PASS" if ok else "FAIL"))
         return 0 if ok else 1
     from engine import goal_verifier as _gv
-    if not phase5_verifier_foldin():
-        # Flag OFF: the moved verifier, unchanged.
-        return _gv.main(argv)
-    # Flag ON: the folded-in engine self-check.
-    args = _gv.parse_args(argv)
-    if args is None:
+    # --promote is owned here on BOTH flag paths (F-322): the swapped
+    # board is promoted only after a PASSING run, then board-gated
+    # and slips rebuilt before any downstream step can book it. The
+    # flag is stripped before delegating so the verifier itself
+    # never promotes an ungated board.
+    promote = "--promote" in argv
+    run_dir = _arg_value(argv, "--run-dir")
+    date = _arg_value(argv, "--date")
+    if promote and (not run_dir or not date):
+        print("engine_selfcheck: --promote needs --run-dir and --date")
         return 2
-    if args.get("stage") == "p3":
+    inner = [a for a in argv if a != "--promote"] if promote else argv
+    if not phase5_verifier_foldin():
+        # Flag OFF: the moved verifier, unchanged apart from promote.
+        rc = _gv.main(inner)
+    else:
+        # Flag ON: the folded-in engine self-check.
+        args = _gv.parse_args(inner)
+        if args is None:
+            return 2
+        if args.get("stage") == "p3":
+            try:
+                params = _gv.load_params(args["verifier_params"])
+            except ValueError as exc:
+                print("engine_selfcheck: %s" % exc)
+                return 2
+            return _gv.run_p3(args, params,
+                              _gv._now_iso(args["fixed_timestamp"]))
+        if not args["date"] or not args["run_dir"] \
+                or not args["verdicts"] or not args["slips"] \
+                or not args["events"] or not args["enrichment"]:
+            # Same usage failure as the old entry point.
+            return _gv.main(inner)
+        args["phase5"] = True
         try:
             params = _gv.load_params(args["verifier_params"])
         except ValueError as exc:
             print("engine_selfcheck: %s" % exc)
             return 2
-        return _gv.run_p3(args, params,
-                          _gv._now_iso(args["fixed_timestamp"]))
-    if not args["date"] or not args["run_dir"] or not args["verdicts"] \
-            or not args["slips"] or not args["events"] \
-            or not args["enrichment"]:
-        # Same usage failure as the old entry point.
-        return _gv.main(argv)
-    args["phase5"] = True
-    try:
-        params = _gv.load_params(args["verifier_params"])
-    except ValueError as exc:
-        print("engine_selfcheck: %s" % exc)
-        return 2
-    rc = _gv.run_goal_verifier(
-        args, params, _gv._now_iso(args["fixed_timestamp"]))
-    if not args.get("promote"):
+        rc = _gv.run_goal_verifier(
+            args, params, _gv._now_iso(args["fixed_timestamp"]))
+    if not promote:
         return rc
-    # --promote: promote the swapped board into verdicts.json /
-    # slips.json, after a PASSING run only — same rule as the old
-    # entry point. A WITHHELD run refuses with no copy.
     if rc != 0:
         print("engine_selfcheck: --promote refused: engine self-check "
-              "did not pass (exit %s) — verdicts.json / slips.json "
+              "did not pass (exit %s) \u2014 verdicts.json / slips.json "
               "untouched" % rc)
         return rc
     try:
-        _gv.promote_swapped_board(args["run_dir"], args["date"])
+        promote_and_gate(run_dir, date)
     except Exception as exc:
-        print("engine_selfcheck: --promote FAILED: %s — verdicts.json / "
-              "slips.json untouched" % exc)
+        print("engine_selfcheck: --promote FAILED: %s" % exc)
         return 2
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -48,6 +48,9 @@ REGISTER = os.path.join(ITEM3, "findings_register.md")
 # from the set as its entry lands, or the count check fails.
 KNOWN_UNASSIGNED_IDS = {
     "F-081", "F-082", "F-083", "F-084",
+    # F-321 assigned in the live register (11 Dec fresh-board
+    # checklist fixes), not yet ported here; F-322 files after it.
+    "F-321",
 }
 # D-14 (10 Dec 2026): no extension needed — F-271–F-278 were claimed by
 # parallel decisions branches at filing time, but all eight merged before
