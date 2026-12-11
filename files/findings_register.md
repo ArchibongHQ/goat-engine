@@ -3692,7 +3692,7 @@
 - Verifier: `files/tests/test_board_honesty.py` coherence tests (fail-before import error, pass-after green); dry-run numbers above, read-only, today's board untouched.
 - Register note: F-313..F-315 reserved for Batch D (11 Dec board audit); F-305..F-312 left for the other audit batches.
 
-### F-314 — Replacement/midday boards shipped with no diff against the previous board and no odds age; kicked-off fixtures silently dropped (Batch D, Finding 7)
+### F-315 — Replacement/midday boards shipped with no diff against the previous board and no odds age; kicked-off fixtures silently dropped (Batch D, Finding 7)
 
 - Date: 2026-12-11 (board audit)
 - Severity: MEDIUM
@@ -3704,7 +3704,7 @@
 - Verifier: diff/odds-age tests in `files/tests/test_board_honesty.py`; dry-run above.
 - Register note: see F-313.
 
-### F-315 — Per-fixture data gaps and short slip categories were invisible on the board (Batch D, Finding 8 + category contents)
+### F-316 — Per-fixture data gaps and short slip categories were invisible on the board (Batch D, Finding 8 + category contents)
 
 - Date: 2026-12-11 (board audit)
 - Severity: MEDIUM
@@ -3714,4 +3714,4 @@
 - Status: fixed (structures + labelling)
 - Fix: `data_line` per fixture (Data score, previews, xG basis real/proxy/mirrored/none, odds age; thin-data labelled with `slip_eligible_default=False`), `data_line_completeness`, and `category_contents` (legs/target/short_by/reason_if_short, using eligible-pool counts when supplied).
 - Verifier: data-line/category tests in `files/tests/test_board_honesty.py`; dry-run above.
-- Register note: see F-313.
+- Register note: see F-314.

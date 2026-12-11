@@ -1,4 +1,4 @@
-"""Board honesty structures (Batch D: Findings 4+7+8, F-313..F-315).
+"""Board honesty structures (Batch D: Findings 4+7+8, F-314..F-316).
 
 Pure, read-only helpers that produce plain dicts a report can render:
 
