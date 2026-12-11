@@ -8,7 +8,7 @@ Covers the three NE19 fixes against the STAGED copies in this directory:
      build_features reads. These tests pin the evidence so the block
      cannot be silently "fixed" by an unwrap-only patch.
   2. D12 STALE "APPROVED 22" LISTS (verify_board.py +
-     goat_verifier_rederive.py): the approved 13 slip names (incl. Top 5, F-329), the old 22
+     goat_verifier_rederive.py): the approved 13 slip names (incl. Top 5, F-328), the old 22
      retired, "approved 22" wording gone, D12 arithmetic untouched.
   3. V-N1 STALE SENIOR-SLIP NAMES (story_validator.py): the small
      high-conviction slip is Tier 1 "3 odds".

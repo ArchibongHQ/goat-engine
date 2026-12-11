@@ -4065,7 +4065,7 @@
 - Research: Dixon & Coles 1997 score grid -- one joint distribution prices all groupings coherently (predictionengine.app/learn/dixon-coles-soccer-model; sekin.in Dixon-Coles write-up, checked 11 Dec); unproven families shadow until proof, apparent edge from uncalibrated model is usually model error (footinsights.com "Can you beat the bookmaker with maths?"); coverage denominators published (dev.to coverage-gate audit).
 - Verifier: `files/tests/test_market_register_expand.py` (7 tests) plus neighbouring story/corners-coverage suites.
 
-### F-329 — Verifier supported=0/51: integrity and model opinion folded into one outcome; D12 stale
+### F-328 — Verifier supported=0/51: integrity and model opinion folded into one outcome; D12 stale
 
 - Date: 2026-12-11
 - Severity: HIGH
@@ -4074,5 +4074,5 @@
 - Evidence: audit 04-coherence.md; replay of recorded `engine_selfcheck_result_2026-12-11.json` through the fix: supported 44, contradicted 7 (the hard D7/D8 legs, none on slips), unverified 0, model disagreement 44/51 reported separately.
 - Status: fixed
 - Fix: `leg_outcome` splits integrity (hard D2/D3/D7/D8 only) from model codes/outcome; `honest_counts` excludes NO_BET/SKIPPED and reports model disagreement count/share beside verified share; verdicts carry `verifier_label_scope` hard_integrity vs model_disagreement (label string kept for existing readers, eligibility unchanged); D12 approved 13 incl. Top 5 and checks each slip against its config rank field (value_edge, story_conviction tuple, calibrated_p/p_model_pct), skipping order judgement when the rank field is absent.
-- Verifier: `files/tests/test_f329_verifier_supported_split.py` (7 tests) plus recorded-board replay above.
+- Verifier: `files/tests/test_f328_verifier_supported_split.py` (7 tests) plus recorded-board replay above.
 - Note: Batch E's parallel `honest_counts` split (PR #187) is superseded by this entry's `honest_counts`/`leg_outcome`; Batch E must rebase and drop its duplicate split, keeping render/ledger/family work.
