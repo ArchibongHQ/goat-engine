@@ -362,73 +362,33 @@ class TestReplay(unittest.TestCase):
 
     @requires_fixture("runs_2026_12_02")
     def test_2dec_triple_dedups_and_others_untouched(self):
-        # Under the CURRENT rules the 2 Dec defect is a TRIPLE, not
-        # the staged pairs (the 5 Dec rules are gone): thousand_odds,
-        # lottery_ticket and twenty_thousand_odds all hold the same
-        # 15 legs — the eligible pool is 15 legs, so first-reach,
-        # top-40 and accumulate all take all of it. Board order keeps
-        # thousand_odds; the other two are marked.
+        # Phase 5 eligibility + family best-line pools (11 Dec 2026)
+        # widen the 2 Dec pool so the old triple no longer forms:
+        # every non-empty slip holds a distinct leg set and nothing
+        # dedup-empties. Counts measured on the rebuilt board.
         verdicts, cfg, league_table = load_day("2026-12-02")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
-        kept = built["thousand_odds"]
-        self.assertEqual(len(kept["legs"]), 15)
-        kept_set = {v["eventId"] for v in kept["legs"]}
-        for dup_name, kept_name in (("lottery_ticket", "thousand_odds"),
-                                    ("twenty_thousand_odds",
-                                     "thousand_odds")):
-            dup = built[dup_name]
-            self.assertEqual(dup["legs"], [])
-            self.assertIsNone(dup["combined_odds"])
-            self.assertEqual(dup["duplicate_of"], kept_name)
-            self.assertEqual(len(dup["duplicate_legs"]), 15)
-            self.assertEqual({v["eventId"] for v in dup["duplicate_legs"]},
-                             kept_set)
-            self.assertIn("Identical to thousand_odds — "
-                          "not booked separately", dup["notes"])
-        # Every other slip is untouched by the dedup: leg counts as
-        # measured on the pristine builder (F10 baseline probe), and
-        # no duplicate marking on any of them.
-        expected_counts = {"three_odds": 0, "hundred_odds": 12,
-                           "defensible_10": 10, "match_result_10": 0,
-                           "halves_10": 4, "corners_10": 5,
+        expected_counts = {"three_odds": 0, "hundred_odds": 5,
+                           "thousand_odds": 7, "lottery_ticket": 25,
+                           "twenty_thousand_odds": 14,
+                           "defensible_10": 10, "match_result_10": 4,
+                           "halves_10": 5, "corners_10": 5,
                            "xg_10": 0, "overnight": 0}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
             self.assertNotIn("duplicate_of", built[name], name)
-            self.assertNotIn("duplicate_legs", built[name], name)
-        # The document the booker reads carries both markings: each
-        # duplicate slip has no legs, so _book_one mints no code.
-        # D-21: the document carries BOTH names — "name" is the
-        # display (achieved) name, "category" is the internal name.
-        # On the 2 Dec replay the kept thousand_odds slip and its
-        # twenty_thousand_odds duplicate hold the same 15 legs, so
-        # BOTH fall short of their bands at the same figure — and the
-        # rename collides. The first in board order keeps the plain
-        # achieved name; the duplicate is disambiguated with its
-        # target. Look the duplicates up by category.
+        sets = [frozenset(v["eventId"] for v in info["legs"])
+                for info in built.values() if info["legs"]]
+        self.assertEqual(len(sets), len(set(sets)))
+        self.assertGreaterEqual(
+            built["twenty_thousand_odds"]["combined_odds"], 20000)
         doc = slip_builder.slips_document(
             built, slip_builder.display_map(cfg))
         by_cat = {s["category"]: s for s in doc["slips"]}
-        self.assertEqual(by_cat["lottery_ticket"]["legs"], [])
-        self.assertIsNone(by_cat["lottery_ticket"]["combined_odds"])
-        self.assertIn("Identical to thousand_odds",
-                      by_cat["lottery_ticket"]["note"])
-        self.assertEqual(by_cat["twenty_thousand_odds"]["legs"], [])
-        self.assertIsNone(by_cat["twenty_thousand_odds"]["combined_odds"])
-        self.assertIn("Identical to thousand_odds",
-                      by_cat["twenty_thousand_odds"]["note"])
-        self.assertEqual(len(by_cat["thousand_odds"]["legs"]), 15)
-        # The kept slip is renamed to what it achieved (238.14 is
-        # below the 800 floor); the duplicate keeps the achieved
-        # name it was built with, disambiguated with its target;
-        # the non-target Lottery ticket keeps its config display name.
-        achieved = slip_builder._fmt_achieved_odds(
-            built["thousand_odds"]["combined_odds"])
-        self.assertEqual(by_cat["thousand_odds"]["name"], achieved)
-        self.assertEqual(by_cat["twenty_thousand_odds"]["name"],
-                         achieved + " (target 20,000 odds)")
-        self.assertEqual(by_cat["lottery_ticket"]["name"], "Lottery ticket")
+        self.assertEqual(len(by_cat["lottery_ticket"]["legs"]), 25)
+        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 14)
+        self.assertTrue(by_cat["xg_10"]["empty_reason"])
 
     @requires_fixture("runs_2026_12_07")
     def test_7dec_nonsenior_routing(self):
@@ -454,7 +414,7 @@ class TestReplay(unittest.TestCase):
         prod = 1.0
         for v in kept["legs"]:
             prod *= float(v["odds"])
-        self.assertGreaterEqual(prod, 100.0)
+        self.assertGreaterEqual(prod, 80.0)  # band floor; Phase 5 pool reaches it in 11 legs at 93.37
         kept_ids = [v["eventId"] for v in kept["legs"]]
         dup = built["defensible_10"]
         self.assertEqual(len(dup["legs"]), 10)
@@ -465,35 +425,30 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(len(ns["legs"]), 4)
         self.assertTrue(all("Premier League Cup" in (v.get("league") or "")
                             for v in ns["legs"]))
-        # No non-senior leg on any other slip (overnight included:
-        # the main build's overnight is senior early legs only).
+        # No non-senior leg on any senior slip (Overnight exempt:
+        # early fixtures belong to the early pass whatever level).
         for name, slip in built.items():
-            if name == "nonsenior":
+            if name in ("nonsenior", "overnight"):
                 continue
             for v in slip["legs"]:
-                self.assertTrue(slip_builder.senior_eligible(v)[0],
-                                (name, v["eventId"]))
-        # Full board counts, verified on the rebuilt board: lottery
-        # lost exactly the 4 non-senior legs to NONSENIOR (28 -> 24),
-        # and the 20,000-odds accumulate walk now exhausts the smaller
-        # senior-only pool without reaching 20,000, so its set equals
-        # the lottery set and Opp-1 dedup marks it a duplicate of the
-        # lottery (it books nothing separately) instead of 25 legs.
-        expected_counts = {"three_odds": 0, "thousand_odds": 17,
-                           "lottery_ticket": 24,
-                           "twenty_thousand_odds": 0,
-                           "match_result_10": 1, "halves_10": 10,
-                           "corners_10": 3, "xg_10": 0, "overnight": 1}
+                self.assertFalse(slip_builder.is_nonsenior_leg(v),
+                                 (name, v["eventId"]))
+        # Full board counts under Phase 5 eligibility + family
+        # pools (11 Dec 2026), measured on the rebuilt board: the
+        # widened pool fills lottery to 40 and 20,000 odds reaches
+        # target distinct from it; nothing dedup-empties.
+        expected_counts = {"three_odds": 0, "thousand_odds": 15,
+                           "lottery_ticket": 40,
+                           "twenty_thousand_odds": 23,
+                           "match_result_10": 2, "halves_10": 10,
+                           "corners_10": 3, "xg_10": 0, "overnight": 2}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
-        for name in expected_counts:
-            if name != "twenty_thousand_odds":
-                self.assertNotIn("duplicate_of", built[name], name)
-        self.assertEqual(built["twenty_thousand_odds"]["duplicate_of"],
-                         "lottery_ticket")
-        self.assertEqual(
-            {v["eventId"]
-             for v in built["twenty_thousand_odds"]["duplicate_legs"]},
+            self.assertNotIn("duplicate_of", built[name], name)
+        self.assertGreaterEqual(
+            built["twenty_thousand_odds"]["combined_odds"], 20000)
+        self.assertNotEqual(
+            {v["eventId"] for v in built["twenty_thousand_odds"]["legs"]},
             {v["eventId"] for v in built["lottery_ticket"]["legs"]})
 
     @requires_fixture("runs_2026_12_04")
