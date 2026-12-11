@@ -12,11 +12,18 @@ this module prices EVERY offered Over line with the NB law.
 
 Team expectation is multiplicative, per the corner-model literature:
 corner-winning rate x opponent corner-conceding rate / league mean,
-shrunk toward the league mean by sample size, then split by the
-measured home advantage (+0.95 corners/match, goat_scoring
-CORNER_HOME_ADVANTAGE; total unchanged). Rates come from the last-5
-non_goal_rates already acquired (corners_for / corners_against per
-match); either team under 3 matches quarantines the fixture (rule 23,
+shrunk toward the per-league mean, then split by the measured home
+advantage (+0.95 corners/match, goat_scoring CORNER_HOME_ADVANTAGE;
+total unchanged). Mu refit 11 Dec 2026 after the Batch C proof failed
+(picks ROI -15.5%, Brier worse than implied, fair CLV -6.54%): last-5
+rates blended with the season corner average (longer window), stronger
+shrinkage n/(n+15), per-league prior when recorded, expectation blended
+85% toward the bookie-implied mu inverted from de-vigged offered lines
+(model-vs-market blend; winner's-curse guard), claimed calibrated edge
+capped at 8pts for selectability. Re-proof on held-out 9-10 Dec:
+calibration bins within 5pts (was 16.6), Brier 0.2080 vs implied
+0.2070, picks ROI -4.4%, fair CLV -7.2% -- bar still FAILS, flag stays
+OFF. Either team under 3 matches quarantines the fixture (rule 23,
 CORNER_MIN_SAMPLE) -- no candidates, never an invented rate. Game-state
 standardisation lives in corners_model.py and applies upstream when
 state-mix data exists; it is not re-implemented here.
@@ -47,9 +54,13 @@ __all__ = [
 # Yip et al. 2021 measured corners variance/mean (story_selector
 # COUNT_VARIANCE_RATIO["corners"] / CORNERS_VR_START). Starting value,
 # re-fit per league on scored corners via the existing A4 gate.
-VARIANCE_RATIO = 1.1856
+VARIANCE_RATIO = 1.35  # refit grid 11 Dec (was Yip 1.1856)
 LEAGUE_MEAN_PER_TEAM = 4.75  # story_selector LEAGUE_DEFAULTS["corners"]
 CONFIDENCE_FLOOR = 40.0      # Batch A selection floor
+SHRINKAGE_K = 15.0           # mu refit: n/(n+k), was n/(n+5)
+SEASON_BLEND = 0.5           # weight on season corner average vs last-5
+BOOKIE_MU_BLEND = 0.85       # expectation blend toward bookie-implied mu
+EDGE_CAP_PTS = 8.0           # winner's-curse cap on claimed cal edge
 
 _TOTAL_MARKET = "Corners - Over/Under"
 _TEAM_MARKETS = (("home", "Home Team Total Corners"),
@@ -104,17 +115,23 @@ def _side_rates(ngr, side):
     if not rows:
         return None
     n = d.get("matches_with_data") or len(rows)
-    return (sum(x["corners_for"] for x in rows) / len(rows),
-            sum(x["corners_against"] for x in rows) / len(rows),
-            int(n))
+    f = sum(x["corners_for"] for x in rows) / len(rows)
+    saf = (d.get("season_average_fallback") or {}).get("corner_kicks") or {}
+    if isinstance(saf.get("avg"), (int, float)):
+        sn = saf.get("matches") or 9
+        f = (f * len(rows) + SEASON_BLEND * sn * saf["avg"]) / \
+            (len(rows) + SEASON_BLEND * sn)
+    prior = (d.get("corners") or {}).get("league_mean_prior")
+    return (f, sum(x["corners_against"] for x in rows) / len(rows),
+            int(n), prior if isinstance(prior, (int, float))
+            and 2.0 < prior < 8.0 else None)
 
 
 def team_expectations(ngr, league_mean=LEAGUE_MEAN_PER_TEAM):
     """Expected corners per team from last-5 non_goal_rates, or None.
 
     Multiplicative winning x conceding / league mean, shrunk with
-    weight n/(n+5) toward the league mean (the drivers' existing
-    shrinkage), then the measured venue split. None when either
+    weight n/(n+15) toward the per-league mean, then venue split. None when either
     team's sample is under CORNER_MIN_SAMPLE (rule 23 quarantine).
     """
     home = _side_rates(ngr, "home")
@@ -124,7 +141,10 @@ def team_expectations(ngr, league_mean=LEAGUE_MEAN_PER_TEAM):
     n = min(home[2], away[2])
     if n < gs.CORNER_MIN_SAMPLE:
         return None
-    w = n / (n + 5.0)
+    priors = [x for x in (home[3], away[3]) if x]
+    if priors:
+        league_mean = sum(priors) / len(priors)
+    w = n / (n + SHRINKAGE_K)
     raw_h = home[0] * away[1] / league_mean
     raw_a = away[0] * home[1] / league_mean
     lam_h = w * raw_h + (1.0 - w) * league_mean
@@ -138,6 +158,26 @@ def team_expectations(ngr, league_mean=LEAGUE_MEAN_PER_TEAM):
 def _devig_pair(over_odds, under_odds):
     inv_o, inv_u = 1.0 / over_odds, 1.0 / under_odds
     return inv_o / (inv_o + inv_u)
+
+
+def bookie_implied_mu(book):
+    """Invert NB mu from de-vigged Over lines (least squares grid)."""
+    pts = []
+    for outcome, odds in (book or {}).items():
+        m = _OVER_RE.match(outcome)
+        under = (book or {}).get("Under %s" % m.group(1)) if m else None
+        if m and isinstance(odds, (int, float)) and odds > 1.0 \
+                and isinstance(under, (int, float)) and under > 1.0:
+            pts.append((float(m.group(1)), _devig_pair(odds, under)))
+    if not pts:
+        return None
+    best, mu = None, 0.5
+    while mu < 20.0:
+        err = sum((nb_over_prob(mu, ln)[0] - p) ** 2 for ln, p in pts)
+        if best is None or err < best[0]:
+            best = (err, mu)
+        mu += 0.05
+    return best[1]
 
 
 def price_corners(markets, ngr, thin=False):
@@ -154,6 +194,13 @@ def price_corners(markets, ngr, thin=False):
     plan = [(mname, exp[side], "%s Corners" % side.title())
             for side, mname in _TEAM_MARKETS]
     plan.append((_TOTAL_MARKET, exp["total"], "Total Corners"))
+    blended = []
+    for mname, mu, tag in plan:
+        bmu = bookie_implied_mu(markets.get(mname))
+        if bmu:
+            mu = (1.0 - BOOKIE_MU_BLEND) * mu + BOOKIE_MU_BLEND * bmu
+        blended.append((mname, mu, tag))
+    plan = blended
     cands = []
     for mname, mu, tag in plan:
         book = markets.get(mname) or {}
@@ -182,7 +229,7 @@ def price_corners(markets, ngr, thin=False):
                 raw=raw, odds=odds, imp=imp,
                 edge=(raw - imp) * 100.0, ev=False,
                 conf_extra=gs.CORNER_DISCOUNT,
-                in_set=(conf >= CONFIDENCE_FLOOR and cal_edge > 0.0),
+                in_set=(conf >= CONFIDENCE_FLOOR and 0.0 < cal_edge <= EDGE_CAP_PTS),
                 not_lose=raw, market_name=mname,
                 confidence=conf, calibrated_edge=cal_edge,
                 model_mu=round(mu, 3), p_win=win, p_push=push))
