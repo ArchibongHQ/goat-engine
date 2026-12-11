@@ -219,7 +219,26 @@ def run(run_dir, run_date, source="footystats", n=5):
     else:
         verdicts, wrap = [], None
 
+    # D-73 quarantine: wrong-team rows (team matches neither side,
+    # e.g. the 11 Dec Persiku Kudus / Odense row) never join. They
+    # are counted and named in coverage, not silently dropped, and
+    # provenance for surviving rows is untouched (real/proxy/
+    # mirrored/none exactly as fetched).
+    quarantined = []
+    clean_rows = []
+    for r in rows:
+        reason = xf.row_team_quarantine(r)
+        if reason:
+            quarantined.append({"team": r.get("team"),
+                                "home": r.get("home"),
+                                "away": r.get("away"),
+                                "source": r.get("source"),
+                                "reason": reason})
+        else:
+            clean_rows.append(r)
+    rows = clean_rows
     coverage = join_xg(verdicts, rows, source=source, n=n)
+    coverage["quarantined_rows"] = quarantined
     # D-26: second source, own field, never mixed. FotMob rows appended
     # by the 02:00 fotmob_xg_refresh run join under "xg_fotmob"; the
     # FootyStats field above is untouched. The block is always present
