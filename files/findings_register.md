@@ -3680,3 +3680,38 @@
 - Fix: branch `fix/audit-batch-c-corners-coverage`: new `files/corners_pricing.py` — NB Over pricing (variance ratio 1.1856, whole-line push), multiplicative winning x conceding / league-mean expectations shrunk n/(n+5) with the measured +0.95 venue split, rule-23 n>=3 quarantine, Over only (corners Under is Under-direction, rule 17 — existing rule, unchanged), selectable only at confidence >= 40% (Batch A floor) with positive calibrated edge. Drivers hook flag-gated GOAT_BATCHC_CORNERS_NB (default off, old block byte-identical): analyse_batch1-4 price every offered Over line via the module; build_batch5/analyze_batch6 swap Poisson for NB in their corners blocks. Game-state standardisation stays in corners_model.py (no state-mix data today, rates unchanged and flagged).
 - Verifier: `files/tests/test_audit_batch_c_corners_coverage.py` NbModelTest + PriceCornersTest (8 tests, fail-before on base, pass after); py_compile on all six drivers; dry-run above. Flag flip is a separate approval after proof.
 - Register note: See F-312 note on reserved F-302–F-311.
+### F-314 — Board confidence, raw probability, implied probability and edge could disagree with each other and ship unflagged (Batch D, Finding 4)
+
+- Date: 2026-12-11 (board audit, both boards)
+- Severity: MEDIUM
+- Source: `files/board_honesty.py` (new) vs the 11 Dec 2026 verdicts.
+- Claim: Confidence, raw probability, calibrated edge and EV are computed on different bases and printed side by side with no coherence check. Second board: 41/139 selections raw edge at or below zero, 11 negative-EV, 3 confidence/raw gaps over 20 pts, 9 round-integer template confidences.
+- Evidence: Dry-run of the new check on the recorded 11 Dec `verdicts.json` (153 selections incl. early-pass rows): 53 flagged — raw_edge_nonpositive 45, negative_ev 11, conf_raw_gap 3, edge_arithmetic_mismatch 17, edge_sanity 3; 34 template confidences labelled.
+- Status: fixed
+- Fix: branch `fix/audit-batch-d-board-honesty`: `coherence_check`/`coherence_summary` flag each incoherent selection with code, reason and values. Tolerances grounded in research (value-audit brief; pooled calibration classification n=1,279, mean raw 77.6% vs claimed 63.8% — hence conf/raw flag at 20 pts, beyond the systematic discount; arithmetic identities at the validator's 1.5 pts; edge sanity 25 pts). Round-integer confidences labelled `template_confidence`.
+- Verifier: `files/tests/test_board_honesty.py` coherence tests (fail-before import error, pass-after green); dry-run numbers above, read-only, today's board untouched.
+- Register note: F-314..F-316 for Batch D (11 Dec board audit); F-305..F-312 left for the other audit batches.
+
+### F-315 — Replacement/midday boards shipped with no diff against the previous board and no odds age; kicked-off fixtures silently dropped (Batch D, Finding 7)
+
+- Date: 2026-12-11 (board audit)
+- Severity: MEDIUM
+- Source: `files/board_honesty.py` (new).
+- Claim: Only 16/172 fixtures kept the same pick morning-to-second board (audit count); 21 became no-bets purely because the re-run happened at 12:44 WAT; odds retrieved 08:36 WAT with no age stated at delivery.
+- Evidence: Dry-run diff of recorded 11 Dec `verdicts.json` vs morning backup `verdicts.json.pre-gv-main-2026-12-11` (same market+outcome+specifier = kept): kept 9, changed 130, became no-bet 33 (21 kicked_off, 9 no_positive_edge, 3 d42_non_senior), 17 new early fixtures. Odds age 08:36→13:15 WAT = 4h 39m.
+- Status: fixed
+- Fix: `board_diff` returns kept/changed/became-no-bet/became-selection with reasons; kicked-off-in-the-rerun-window entries are `protected` with the earlier pick in `standing_pick` and the label "earlier pick stands (kicked off in the re-run window)". `odds_age` returns retrieval timestamp, age at delivery and a stale label; a missing retrieval time is reported as not recorded, never invented.
+- Verifier: diff/odds-age tests in `files/tests/test_board_honesty.py`; dry-run above.
+- Register note: see F-314.
+
+### F-316 — Per-fixture data gaps and short slip categories were invisible on the board (Batch D, Finding 8 + category contents)
+
+- Date: 2026-12-11 (board audit)
+- Severity: MEDIUM
+- Source: `files/board_honesty.py` (new).
+- Claim: Data score, previews found and xG provenance were recorded in files but not surfaced per fixture; thin-data picks were not labelled or kept out of slips by default; category labels ("Halves 10" shipping 1 leg) described intention, not contents.
+- Evidence: `files/board_honesty.py` dry-run on 11 Dec verdicts.json: Data score present 185/189, previews 189/189, xG basis `none` on 189/189 (sources named, home/away values null — no xG actually used), thin-data 31/189. Categories: Halves 10 shipped 1/10 legs.
+- Status: fixed
+- Fix: `data_line` per fixture (Data score, previews, xG basis real/proxy/mirrored/none, odds age; thin-data labelled with `slip_eligible_default=False`), `data_line_completeness`, and `category_contents` (legs/target/short_by/reason_if_short, using eligible-pool counts when supplied).
+- Verifier: data-line/category tests in `files/tests/test_board_honesty.py`; dry-run above.
+- Register note: see F-314.
