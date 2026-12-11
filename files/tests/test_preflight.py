@@ -21,7 +21,11 @@ def _copy_manifest_set(src_dir, dst_dir):
     manifest = pf.load_json(os.path.join(FILES, "gate_modules_manifest.json"))
     names = list(manifest["modules"]) + list(manifest["import_closure"])
     for name in names:
-        shutil.copy2(os.path.join(FILES, name), os.path.join(dst_dir, name))
+        dst = os.path.join(dst_dir, name)
+        # Phase 5: the verifier family lives under engine/ — the
+        # manifest carries engine/ paths, so create the subdir.
+        os.makedirs(os.path.dirname(dst) or dst_dir, exist_ok=True)
+        shutil.copy2(os.path.join(FILES, name), dst)
 
 
 class PreflightCase(unittest.TestCase):
