@@ -139,6 +139,7 @@ tier1_stakes.label_board output, or the board is labelled here from
 neither, the stakes gates fail open and the notes say so.
 """
 import json
+import copy
 import math
 import os
 import re
@@ -1622,6 +1623,8 @@ def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
             ineligible.append((v, "kicked_off"))
             continue
         ok, reason = eligibility(v, cfg)
+        if ok and (_num(v.get("raw_edge")) or 0) > RAW_EDGE_QUARANTINE_PTS:
+            ok, reason = False, "raw_edge_quarantine_gt10"
         (eligible if ok else ineligible).append(
             v if ok else (v, reason))
     return eligible, ineligible
@@ -3793,6 +3796,163 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
             % len(eligible)), counts
 
 
+# F-325: halves super-family concentration guard. Fresh board 11 Dec:
+# halves+both_halves 36/51 selections (70.6%), Top 5 5/5, Defensible
+# 9/10. Correlated-theme exposure: many legs driven by one model
+# basis behave as one oversized position when that basis is wrong.
+# Interim cap 35% on generic slips (family-specific Halves slip and
+# the labelled Lottery exempt; band composites inherit Lottery).
+# Excess halves legs swap for the best eligible non-halves leg with
+# non-negative value, else drop — never pad with negative value and
+# never force a diversity quota into selections themselves.
+HALVES_SUPERFAMILY = ("halves", "both_halves", "second_half_goals")
+HALVES_MAX_SHARE = 0.35
+# Every non-lottery slip except the family-specific Halves slip
+# itself (100% halves by definition, named as such).
+HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10")
+RAW_EDGE_QUARANTINE_PTS = 10.0
+# Family calibration haircuts (pts), partial pooling gap*n/(n+100)
+# from the 11 Dec family audit (comparable sample, raw-hit gap):
+# halves_super 8.5*253/353, corners 32.9*62/162, team_totals
+# 8.8*139/239, totals 4.3*95/195, asian_handicap 4.0*81/181,
+# 1x2 5.0*44/144, btts 4.2*33/133, draw_no_bet 7.5*22/122,
+# double_chance 0.9*145/245. Negative gaps floor at 0 (no bonus).
+# Relax bar: >=7 scored days halves ROI>=0, realised edge>=0,
+# usable CLV>=0 on n>=100, Brier<=market; recompute nightly.
+FAMILY_HAIRCUT_PTS = {
+    "halves": 6.1, "both_halves": 6.1, "second_half_goals": 6.1,
+    "corners": 12.6, "team_totals": 5.1, "totals": 2.1,
+    "asian_handicap": 1.8, "1x2": 1.5, "btts": 1.0,
+    "draw_no_bet": 1.4, "double_chance": 0.5,
+}
+
+
+def family_haircut_pts(v):
+    fam = v.get("market_family") or v.get("family")
+    if fam in FAMILY_HAIRCUT_PTS:
+        return FAMILY_HAIRCUT_PTS[fam]
+    if _is_halves_leg(v):
+        return FAMILY_HAIRCUT_PTS["halves"]
+    return 0.0
+
+
+def haircut_copy(v):
+    """Copy with family haircut applied to ranking/gate edges.
+    Originals preserved under family_haircut; verdict untouched."""
+    h = family_haircut_pts(v)
+    if not h:
+        return v
+    c = copy.deepcopy(v)
+    c["family_haircut"] = {"pts": h,
+                           "value_edge_before": _num(v.get("value_edge")),
+                           "raw_prob_before": _num(v.get("raw_prob"))}
+    if _num(c.get("value_edge")) is not None:
+        c["value_edge"] = round(c["value_edge"] - h, 2)
+    if _num(c.get("raw_prob")) is not None:
+        c["raw_prob"] = round(c["raw_prob"] - h, 2)
+    sb = c.get("score_breakdown")
+    if isinstance(sb, dict) and _num(sb.get("edge")) is not None:
+        sb["edge"] = round(sb["edge"] - h, 2)
+    return c
+
+
+def _is_halves_leg(leg):
+    if (leg.get("market_family") in HALVES_SUPERFAMILY
+            or leg.get("family") in HALVES_SUPERFAMILY):
+        return True
+    market = str(leg.get("market") or "")
+    return ("Half" in market or "Halves" in market)
+
+
+def halves_share(legs):
+    legs = legs or []
+    if not legs:
+        return 0.0
+    return sum(1 for l in legs if _is_halves_leg(l)) / len(legs)
+
+
+def apply_halves_guard(built, eligible, cfg=None):
+    """Cap halves+both_halves at HALVES_MAX_SHARE on generic slips.
+    Mutates built; returns action/warning lines for the board face."""
+    lines = []
+    pool = sorted(
+        [haircut_copy(v) for v in eligible or []
+         if not _is_halves_leg(v)
+         and (_num(v.get("raw_edge")) or 0) <= RAW_EDGE_QUARANTINE_PTS
+         and (_num(haircut_copy(v).get("value_edge")) or 0) >= 0],
+        key=lambda v: (v.get("story_conviction") is None,
+                       -(_num(v.get("value_edge")) or 0)))
+    # Raw-edge quarantine also for legs that reached a slip via
+    # family/Tier-1 pools bypassing eligible_legs_v2.
+    for name in [n for n in built if n != "lottery_ticket"]:
+        slip = built.get(name)
+        if not slip or not slip.get("legs"):
+            continue
+        bad = [l for l in slip["legs"]
+               if (_num(l.get("raw_edge")) or 0)
+               > RAW_EDGE_QUARANTINE_PTS]
+        for leg in bad:
+            slip["legs"].remove(leg)
+        if bad:
+            slip["combined_odds"] = combined_odds(
+                slip["legs"])
+            note = ("raw-edge quarantine (F-325): %s dropped %d "
+                    "leg(s) with claimed raw edge >%.0fpts, ships "
+                    "short with counted reason"
+                    % (name, len(bad), RAW_EDGE_QUARANTINE_PTS))
+            slip.setdefault("notes", []).append(note)
+            lines.append(note)
+    for name in [n for n in built if n not in HALVES_GUARD_EXEMPT]:
+        slip = built.get(name)
+        if not slip or not slip.get("legs"):
+            continue
+        legs = slip["legs"]
+        cap = max(1, math.ceil(HALVES_MAX_SHARE * len(legs)))
+        halves = [l for l in legs if _is_halves_leg(l)]
+        if len(halves) <= cap:
+            continue
+        excess = sorted(halves,
+                        key=lambda l: (_num(l.get("value_edge")) or 0))
+        excess = excess[:len(halves) - cap]
+        on_ids = {l.get("eventId") for l in legs}
+        swapped = dropped = 0
+        for leg in excess:
+            repl = next((v for v in pool
+                         if v.get("eventId") not in on_ids), None)
+            idx = legs.index(leg)
+            if repl is not None:
+                legs[idx] = repl
+                on_ids.discard(leg.get("eventId"))
+                on_ids.add(repl.get("eventId"))
+                swapped += 1
+            else:
+                legs.pop(idx)
+                on_ids.discard(leg.get("eventId"))
+                dropped += 1
+        if any(l.get("story_conviction") for l in legs):
+            legs.sort(key=lambda l: tuple(l.get("story_conviction")
+                                          or ()), reverse=True)
+        slip["combined_odds"] = combined_odds(legs)
+        note = ("halves guard (F-325): %s halves+both_halves capped "
+                "at %.0f%% (%d swapped for non-halves, %d dropped, "
+                "no negative-value pad)"
+                % (name, 100 * HALVES_MAX_SHARE, swapped, dropped))
+        slip.setdefault("notes", []).append(note)
+        lines.append(note)
+    for name, slip in built.items():
+        legs = (slip or {}).get("legs") or []
+        if len(legs) >= 4 and halves_share(legs) > HALVES_MAX_SHARE:
+            lines.append(
+                "Concentration warning: %s is %.0f%% halves+both_halves "
+                "(%d/%d legs), over the %.0f%% guard — one model basis "
+                "drives this slip" % (name, 100 * halves_share(legs),
+                                      sum(1 for l in legs
+                                          if _is_halves_leg(l)),
+                                      len(legs), 100 * HALVES_MAX_SHARE))
+    return lines
+
+
+
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
@@ -3884,6 +4044,11 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         cfg = load_config()
     elif isinstance(cfg, str):
         cfg = load_config(cfg)
+    # F-325 family haircut on copies: ranking/gate edges shrunk by
+    # partial-pooling family gap; original verdicts untouched. Runs
+    # here so report and booker build identical slips.
+    verdicts = [haircut_copy(v) if isinstance(v, dict) else v
+                for v in verdicts]
     # Phase 4: flag ON builds all 13 approved slips; flag OFF builds
     # the base 12 (phase4_only categories — top_5 — are dropped).
     approved = _effective_approved(cfg)
@@ -4151,6 +4316,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # every downstream consumer (slips.json, the booker, the report)
     # sees the same board; later duplicates are emptied with the
     # recorded reason, so no duplicate code can be minted.
+    apply_halves_guard(out, eligible, cfg)
+    for _name, _info in out.items():
+        if not _info.get("legs") and not _info.get("empty_reason"):
+            _info["empty_reason"] = (
+                "no qualifying selections after family haircut / "
+                "raw-edge quarantine / halves guard (F-325)")
     apply_exact_duplicate_dedup(out)
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).

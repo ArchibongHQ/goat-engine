@@ -89,9 +89,9 @@ def family_board(n=14):
         fams = {
             "corners": {"best_line": line(
                 "Corners - Over/Under", "900100", "Over 8.5",
-                odds=1.60, edge=20.0 - i, specifier="total=8.5")},
+                odds=1.60, edge=9.5 - i * 0.1, specifier="total=8.5")},
             "1x2": {"best_line": line("1X2", "1", "Home", odds=1.80,
-                                      edge=18.0 - i)},
+                                      edge=9.0 - i * 0.1)},
             "draw_no_bet": {"best_line": line(
                 "Draw No Bet", "11", "Home", odds=1.40, edge=2.0)},
             "double_chance": {"best_line": line(
@@ -99,7 +99,7 @@ def family_board(n=14):
                 edge=1.0)},
             "halves": {"best_line": line(
                 "2nd Half - Double Chance", "85", "Home or Draw",
-                odds=1.45, edge=16.0 - i)},
+                odds=1.45, edge=8.5 - i * 0.1)},
             "both_halves": {"best_line": line(
                 "Both Halves Under X.5", "59", "No", odds=1.55,
                 edge=3.0, specifier="total=1.5")},
