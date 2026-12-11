@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Family-level edge calibration audit (F-328).
+"""Family-level edge calibration audit (F-330).
 
 Claimed vs realised by market family on scored history: does a
 family's claimed confidence/edge survive contact with results and

@@ -1,4 +1,4 @@
-"""F-328 batch E: render-after-booking, ledger freshness, halves
+"""F-330 batch E: render-after-booking, ledger freshness, halves
 guard, verifier label split, family edge audit."""
 import json
 import os
@@ -123,22 +123,6 @@ class HalvesGuardTest(unittest.TestCase):
         self.assertEqual(len(built["halves_10"]["legs"]), 10)
         self.assertTrue(any("Concentration warning" in l
                             for l in lines))
-
-
-class LabelSplitTest(unittest.TestCase):
-    def test_honest_counts_split(self):
-        legs = [
-            {"verdict": "MISMATCH",
-             "checks": {"D6": {"status": "DISAGREE"}}},
-            {"verdict": "MISMATCH",
-             "checks": {"D7": {"status": "DISAGREE"}}},
-            {"verdict": "AGREE", "checks": {}},
-            {"verdict": "UNVERIFIABLE", "checks": {}},
-        ]
-        c = phase5_checks.honest_counts(legs)
-        self.assertEqual(c["contradicted_hard"], 1)
-        self.assertEqual(c["contradicted_model_only"], 1)
-        self.assertEqual(c["supported"], 1)
 
 
 class FamilyAuditTest(unittest.TestCase):

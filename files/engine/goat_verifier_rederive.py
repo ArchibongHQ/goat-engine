@@ -1944,10 +1944,22 @@ def _parse_kickoff(text):
 # 10 Dec 2026), replacing the retired 22.
 # Display names, as they appear in slips.json.
 APPROVED_CATEGORIES = {
-    "3 odds", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",
-    "Defensible 10", "Match result 10", "Halves 10", "Corners 10",
-    "xG 10", "NONSENIOR", "Overnight",
+    "3 odds", "Top 5", "100 odds", "1000 odds", "Lottery ticket",
+    "20,000 odds", "Defensible 10", "Match result 10", "Halves 10",
+    "Corners 10", "xG 10", "NONSENIOR", "Overnight",
 }
+# D12 ranking (F-329): each slip ranks by its slips_config rank_key,
+# not by combined score. Demanding combined-score order flagged
+# every slip on the 11 Dec fresh board. Map display name -> the
+# verdict/leg fields carrying that rank key, best first. A slip
+# whose rank field is absent on any leg cannot be judged on order
+# and is skipped, never flagged.
+RANK_FIELDS = {
+    "3 odds": ("calibrated_p", "p_model_pct"),
+    "100 odds": ("story_conviction",),
+    "1000 odds": ("story_conviction",),
+}
+_DEFAULT_RANK_FIELDS = ("value_edge", "raw_edge")
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 
 
@@ -1957,19 +1969,33 @@ def check_slip_arithmetic(slip_name, legs, verdicts_by_id, booking_totals=None):
     total is supplied). Returns a list of finding strings (empty = AGREE)."""
     findings = []
     if slip_name not in APPROVED_CATEGORIES and slip_name not in RERUN_CATEGORIES:
-        findings.append("D12 %s: category %r is not in the approved 12" % (slip_name, slip_name))
+        findings.append("D12 %s: category %r is not in the approved 13" % (slip_name, slip_name))
     if len(legs) > 40:
         findings.append("D12 %s: %d legs exceeds the 40-leg cap" % (slip_name, len(legs)))
+    fields = RANK_FIELDS.get(slip_name, _DEFAULT_RANK_FIELDS)
     scores = []
     for leg in legs:
         eid = leg if isinstance(leg, str) else (leg or {}).get("eventId")
         v = verdicts_by_id.get(eid) or {}
-        score = _num(v.get("combined_score"))
-        if isinstance(leg, dict):
-            score = _num(leg.get("corrected_score")) or _num(leg.get("combined_score")) or score
+        score = None
+        for field in fields:
+            for source in (leg if isinstance(leg, dict) else {}, v):
+                value = source.get(field)
+                if isinstance(value, (list, tuple)):
+                    value = tuple(value)
+                    score = value
+                    break
+                score = _num(value)
+                if score is not None:
+                    break
+            if score is not None:
+                break
         scores.append(score)
-    if all(s is not None for s in scores) and scores != sorted(scores, reverse=True):
-        findings.append("D12 %s: legs are not ranked by combined score descending" % slip_name)
+    if scores and all(s is not None for s in scores) \
+            and scores != sorted(scores, reverse=True):
+        findings.append(
+            "D12 %s: legs are not ranked by %s descending"
+            % (slip_name, fields[0]))
     if booking_totals is not None and slip_name in booking_totals:
         prod = 1.0
         ok = True

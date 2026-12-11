@@ -469,6 +469,14 @@ for ev in today:
         ev["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                       "market_count": len(flat), "markets": flat,
                       "market_names": [m["name"] for m in flat],
+                      # F-328: corners offered on 23/189 fixtures
+                      # 11 Dec; record per fixture so the inventory
+                      # constraint is visible daily (detail fetch
+                      # already runs per fixture; widening is
+                      # book-side, shadow log tracks the count).
+                      "corners_market_count": sum(
+                          1 for m in flat
+                          if "corner" in (m.get("name") or "").lower()),
                       "lastOddsChangeTime": _latest_odds_change(flat)}
         if not flat:
             ev["odds"]["error"] = (

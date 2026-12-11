@@ -1077,7 +1077,7 @@ def delivery_completeness(ledger_or_path, run_date,
     A date with no sends at all is ``ok`` here -- absence of the
     whole board is the pipeline dead-man's switch, not this guard.
 
-    F-328 board-time freshness: when ``board_generated_at`` (ISO UTC)
+    F-330 board-time freshness: when ``board_generated_at`` (ISO UTC)
     is given, only SENT entries recorded at/after it satisfy a
     family, and every channel that has any board-family entry that
     day (even a stale one from a superseded board) must show fresh
@@ -1434,7 +1434,7 @@ def main(argv):
     p.add_argument("--run-date", required=True)
     p.add_argument("--board-generated-at", default=None,
                    help="ISO UTC board generation time; only sends "
-                        "recorded at/after it satisfy (F-328)")
+                        "recorded at/after it satisfy (F-330)")
     p.add_argument("--expect-channel", action="append", default=None,
                    choices=["telegram", "whatsapp", "main"],
                    help="channel kind that must appear; repeatable")

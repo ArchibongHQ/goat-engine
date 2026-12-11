@@ -288,11 +288,61 @@ def m1_gap(verdict, rederived):
     return fired, detail, prob_gap, edge_gap, hard
 
 
-def tri_state(leg_verdict):
-    """Map a re-derivation leg verdict onto SUPPORTED / CONTRADICTED /
-    UNVERIFIED (Fix 2). AGREE -> SUPPORTED; MISMATCH -> CONTRADICTED;
-    UNVERIFIABLE / NO_BET / SKIPPED -> UNVERIFIED (not judged: a leg
-    the check could not judge is flagged, never passed)."""
+def leg_outcome(leg):
+    """Split outcome for one leg (F-329): integrity vs model opinion.
+
+    Root cause of supported=0/51 on the 11 Dec fresh board: the old
+    tri-state required AGREE, and AGREE required every D-check to
+    agree -- including model-disagreement checks D4/D5/D6, which
+    penalise the claimed edge by construction (D6 disagreed 38/51,
+    D5 35/51). SUPPORTED was therefore unreachable, and the 5 legs
+    whose hard checks all agreed but D4 could not derive counted
+    UNVERIFIED. The permanent contract (11 Dec redesign) already
+    separates hard integrity from model opinion for blocking; the
+    outcome now does the same:
+
+    - integrity: CONTRADICTED only on a hard D2/D3/D7/D8 DISAGREE;
+      UNVERIFIED when a hard check cannot derive (or no checks ran);
+      SUPPORTED when every hard check agrees.
+    - model_codes / model_outcome: model-disagreement codes are
+      reported separately as labels, never folded into integrity.
+    """
+    checks = _leg_checks(leg)
+    hard_bad = sorted(c for c in HARD_INTEGRITY_CODES
+                      if (checks.get(c) or {}).get("status") == "DISAGREE")
+    hard_unknown = sorted(
+        c for c in HARD_INTEGRITY_CODES
+        if (checks.get(c) or {}).get("status") not in ("AGREE", "DISAGREE"))
+    model_codes = sorted(
+        c for c in MODEL_LABEL_CODES
+        if (checks.get(c) or {}).get("status") == "DISAGREE")
+    model_unknown = sorted(
+        c for c in MODEL_LABEL_CODES
+        if (checks.get(c) or {}).get("status") == "CANNOT_DERIVE")
+    if hard_bad:
+        integrity = "CONTRADICTED"
+    elif hard_unknown or not checks:
+        integrity = "UNVERIFIED"
+    else:
+        integrity = "SUPPORTED"
+    return {
+        "integrity": integrity,
+        "hard_codes": hard_bad,
+        "hard_unknown": hard_unknown,
+        "model_codes": model_codes,
+        "model_unknown": model_unknown,
+        "model_outcome": ("DISAGREE" if model_codes else
+                          "UNVERIFIED" if model_unknown else "AGREE"),
+    }
+
+
+def tri_state(leg_verdict, leg=None):
+    """Integrity tri-state. With the leg supplied, SUPPORTED means
+    every hard-integrity check agrees (model disagreement is a
+    separate label, see leg_outcome). Without it, the legacy
+    verdict-string mapping is kept for old callers."""
+    if isinstance(leg, dict) and leg.get("checks"):
+        return leg_outcome(leg)["integrity"]
     if leg_verdict == "AGREE":
         return "SUPPORTED"
     if leg_verdict == "MISMATCH":
@@ -346,26 +396,23 @@ def honest_counts(leg_results):
     "verified_share": float} — verified means SUPPORTED only.
     """
     counts = {"supported": 0, "contradicted": 0, "unverified": 0}
-    # F-328 label split: supported=0 on the 11 Dec fresh board was
-    # structural — any D4/D5/D6 model disagreement makes the leg
-    # MISMATCH, and their union covered all 46 contradicted legs.
-    # Split contradicted into hard-integrity (D2/D3/D7/D8 disagree)
-    # vs model-disagreement-only so the label means something.
-    counts["contradicted_hard"] = 0
-    counts["contradicted_model_only"] = 0
+    model_disagree = 0
     for leg in leg_results or []:
         if not isinstance(leg, dict):
             continue
-        state = tri_state(leg.get("verdict")).lower()
-        counts[state] += 1
-        if state == "contradicted":
-            checks = leg.get("checks") or {}
-            hard = any((checks.get(c) or {}).get("status") == "DISAGREE"
-                       for c in HARD_ARITHMETIC_CODES)
-            counts["contradicted_hard" if hard
-                   else "contradicted_model_only"] += 1
-    total = (counts["supported"] + counts["contradicted"]
-             + counts["unverified"])
+        # No-bets are not judged and must not dilute the denominator
+        # (11 Dec: 10 no-bets inflated unverified 5 -> 15).
+        if leg.get("verdict") in ("NO_BET", "SKIPPED"):
+            continue
+        outcome = leg_outcome(leg)
+        counts[outcome["integrity"].lower()] += 1
+        if outcome["model_codes"]:
+            model_disagree += 1
+    total = sum(counts.values())
+    counts["selections"] = total
+    counts["model_disagreement"] = model_disagree
+    counts["model_disagreement_share"] = (
+        model_disagree / total) if total else 0.0
     counts["verified_share"] = (counts["supported"] / total) if total else 0.0
     return counts
 

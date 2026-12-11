@@ -4065,7 +4065,31 @@
 - Research: Dixon & Coles 1997 score grid -- one joint distribution prices all groupings coherently (predictionengine.app/learn/dixon-coles-soccer-model; sekin.in Dixon-Coles write-up, checked 11 Dec); unproven families shadow until proof, apparent edge from uncalibrated model is usually model error (footinsights.com "Can you beat the bookmaker with maths?"); coverage denominators published (dev.to coverage-gate audit).
 - Verifier: `files/tests/test_market_register_expand.py` (7 tests) plus neighbouring story/corners-coverage suites.
 
-### F-328 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration, verifier label dilution
+### F-328 — Corner selections only team Over 3.5; most corner markets never priced
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/story_selector.py`, `files/corners_pricing.py`, `files/corners_coverage_shadow.py`, `files/market_coverage.py`, `files/validate_board.py`, `files/acquire.py`.
+- Claim: Fresh-board corner selections were 3x team Over 3.5 + 1x Home Over 4.5 carrying the 3.5 probability; booked Corners legs all team Over 3.5. No total line, corner handicap, 1X2, range or team 2.5/5.5 ever selected. Four layers: corners offered 23/189 fixtures; `index_inventory` filed Corner Handicap into ah_euro and all 1H corners into halves, dropped 1X2/range; live drivers hardcode team {3.5,4.5}/total {7.5,8.5,9.5} Poisson (NB flag OFF, proof failed); distance rule made only the line below mu selectable.
+- Evidence: audit 6 `scratch/board-audit-fresh-2026-12-11/06-corners-coverage.md`; shadow dry-run 11 Dec recorded board: 1,281 rows, 23 fixtures, corners offered 23/189, every offered market priced or named not-priced. Research: Yip et al. compound-Poisson corners (20,190 matches, variance/mean 1.1856); SmartBet/FootInsights practitioner NB models — one overdispersed distribution per team prices totals/team/handicap/range coherently, Poisson misprices tail lines most.
+- Status: fixed
+- Promotion: selectable promotion open (shadow until NB proof passes)
+- Fix: corner markets indexed before handicap/halves buckets (1H separate counts, regression test); `price_all_corner_markets` prices every offered full-time corner market from the two team NB distributions (total/team all lines, handicap difference distribution with push, 1X2, ranges, odd/even; 1H named not-priced, no measured share); rung above mu competes in would_select with anti-trivial floor kept; NEW markets record-only via `corners_coverage_shadow.py` (no driver imports, test-enforced; existing selectable path unchanged) until NB proof passes January retest; validator R28 line-exact hard-fail; corners coverage table on board face; acquire records corners_market_count (detail fetch already per fixture — widening is book-side, shadow header tracks offered count daily).
+- Verifier: `files/tests/test_corners_coverage.py` (8 tests) plus shadow dry-run above.
+
+### F-329 — Verifier supported=0/51: integrity and model opinion folded into one outcome; D12 stale
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/engine/phase5_checks.py`, `files/engine/goal_verifier.py`, `files/engine/goat_verifier_rederive.py`.
+- Claim: fresh-board self-check contradicted 46/51, supported 0, unverified 15. Root cause structural, not board quality: SUPPORTED required AGREE, AGREE required every D-check to agree, including model-disagreement D4/D5/D6 which penalise the claimed edge by construction (D6 38/51, D5 35/51, D4 22/51). The 5 legs with all hard checks agreeing but D4 CANNOT_DERIVE counted UNVERIFIED, and 10 NO_BET legs diluted unverified 5 -> 15. VERIFIER_FLAG carried no scope, so hard and model flags were indistinguishable on the board (58/127 slip legs). D12 still approved 12 categories (Top 5 missing) and demanded combined-score order on slips ranked by calibrated edge / story conviction / calibrated_p, flagging every slip.
+- Evidence: audit 04-coherence.md; replay of recorded `engine_selfcheck_result_2026-12-11.json` through the fix: supported 44, contradicted 7 (the hard D7/D8 legs, none on slips), unverified 0, model disagreement 44/51 reported separately.
+- Status: fixed
+- Fix: `leg_outcome` splits integrity (hard D2/D3/D7/D8 only) from model codes/outcome; `honest_counts` excludes NO_BET/SKIPPED and reports model disagreement count/share beside verified share; verdicts carry `verifier_label_scope` hard_integrity vs model_disagreement (label string kept for existing readers, eligibility unchanged); D12 approved 13 incl. Top 5 and checks each slip against its config rank field (value_edge, story_conviction tuple, calibrated_p/p_model_pct), skipping order judgement when the rank field is absent.
+- Verifier: `files/tests/test_f329_verifier_supported_split.py` (7 tests) plus recorded-board replay above.
+- Note: Batch E's parallel `honest_counts` split (PR #187) is superseded by this entry's `honest_counts`/`leg_outcome`; Batch E must rebase and drop its duplicate split, keeping render/ledger/family work.
+
+### F-330 — Fresh-board audit batch E: renamed codes unchecked, ledger vacuous, halves concentration
 
 - Date: 2026-12-11
 - Severity: HIGH
@@ -4074,4 +4098,4 @@
 - Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/01-integrity.md`, `02-methodology.md`, `05-slips.md`; family audit on scored history (5-6 Dec excluded): halves gap +2.0pts roi/pick -0.094, both_halves gap +15.5pts roi -0.289 (n=32), corners gap +25.4pts roi -0.301 claimed_edge_inflated, AH/DC/goal_bounds underconfident — halves concentration is not supported by realised family returns.
 - Status: fixed
 - Fix: regen verifier iterates codes.json itself (renamed slips included) and requires the honesty section; checklist rep-build asserts honesty section + every booked code present; completeness takes board_generated_at freshness (stale sends named STALE_BEFORE_BOARD) and expected channel kinds (absent channel named), pipeline health derives board time from codes.json; halves super-family 35% cap on generic slips swap-or-drop, never negative pad, board-face concentration warning incl. super-family share; honest_counts splits contradicted hard vs model-only with board explanation; family_edge_audit.py claimed-vs-realised/CLV per family, never pooled.
-- Verifier: `files/tests/test_f328_batch_e.py` (11 tests).
+- Verifier: `files/tests/test_f330_batch_e.py` (11 tests).
