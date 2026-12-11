@@ -193,11 +193,16 @@ from .goat_verifier_swap import (  # noqa: E402
 # so no cycle): the raw-only re-derivation inputs, the rebuilt D10,
 # the M1 mismatch trigger, the tri-state outcomes and the C2 surfacing.
 from .phase5_checks import (  # noqa: E402
-    BLOCK_DISAGREEMENT_SHARE,
+    DISAGREEMENT_REPORTING_SHARE,
+    HARD_INTEGRITY_CAP_SHARE,
+    HARD_INTEGRITY_CODES,
     MISMATCH_BAR_PTS,
+    MODEL_LABEL_ALERT_SHARES,
     assert_no_drop,
+    board_integrity_summary,
     c2_for_pair,
     d10_evidence_trail,
+    hard_block_decision,
     honest_counts,
     leg_inputs,
     m1_gap,
@@ -1149,8 +1154,10 @@ def _write_early_canonical(result, results, swap_records, phase5,
             "phase5_foldin": True,
             "flag": "GOAT_PHASE5_VERIFIER_FOLDIN",
             "mismatch_bar_pts": MISMATCH_BAR_PTS,
-            "block_disagreement_share": BLOCK_DISAGREEMENT_SHARE,
-            "blocking": "always-on (no --blocking opt-in)",
+            "hard_integrity_cap_share": HARD_INTEGRITY_CAP_SHARE,
+            "blocking": ("hard-integrity only (D2/D3/D7/D8 systemic "
+                         "or shipping unlabelled); model disagreement "
+                         "labels, never withholds"),
             "honest_counts": honest_counts(results),
             "m1_swaps": sum(1 for r in swap_records
                             if r.get("trigger") == SWAP_TRIGGER_M1
@@ -1850,6 +1857,22 @@ def run_goal_verifier(args, params, timestamp):
                 verdict, audit, story_pick, candidates, event=event, ctx=ctx,
                 s6_evaluation=s6_evaluation, independence=independence,
                 m1_fired=m1_fired, m1_detail=m1_detail)
+            if phase5 and action == "KEEP":
+                # Hard-integrity contract (11 Dec 2026 redesign): a
+                # leg failing D2/D3/D7/D8 never ships plain. If no
+                # swap repaired it, it is labelled VERIFIER_FLAG,
+                # which slip eligibility excludes from every slip.
+                _hard_codes = sorted(
+                    code for code in HARD_INTEGRITY_CODES
+                    if ((p2.get("checks") or {}).get(code) or {}
+                        ).get("status") == "DISAGREE")
+                if _hard_codes:
+                    action = "KEEP_LABELLED"
+                    trigger = SWAP_TRIGGER_M1
+                    reason = ("hard-integrity failure on %s — leg "
+                              "labelled VERIFIER_FLAG and excluded "
+                              "from slips, board ships"
+                              % ", ".join(_hard_codes))
             if phase5 and m1_fired:
                 p2["m1_trigger"] = {"fired": True, "detail": m1_detail,
                                     "bar_pts": MISMATCH_BAR_PTS}
@@ -2012,6 +2035,7 @@ def run_goal_verifier(args, params, timestamp):
     result_prefix = ("early_"
                      if os.path.basename(args["verdicts"] or "")
                      .startswith("early_") else "")
+    phase5 = bool(args.get("phase5"))
     # --- coverage + cannot-derive cap (probability-based; see module docstring) ---
     legs_reviewed = len(results)
     legs_total = len(verdicts)
@@ -2035,7 +2059,14 @@ def run_goal_verifier(args, params, timestamp):
     hard = []
     if unreviewed or legs_reviewed != legs_total:
         hard.append("VERIFIER_COVERAGE")
-    if cannot_share > params["cannot_derive_cap_share"] or top10_cannot:
+    # 11 Dec 2026 redesign: under the fold-in the cannot-derive cap
+    # is a label, not a withhold — verifier blindness on some legs
+    # must not block a board whose judged legs are sound (it
+    # withheld the recorded 8 Dec board at 23 unjudged legs). The
+    # counts still ship in the result summary. Flag OFF keeps the
+    # historical cap exactly.
+    if not phase5 and (cannot_share > params["cannot_derive_cap_share"]
+                       or top10_cannot):
         hard.append("CANNOT_DERIVE_CAP")
     if timed_out():
         hard.append("VERIFIER_TIMEOUT")
@@ -2154,32 +2185,44 @@ def run_goal_verifier(args, params, timestamp):
     n_keep = sum(1 for r in results
                  if isinstance(r.get("goal_verifier"), dict)
                  and r["goal_verifier"].get("action") == "KEEP")
-    engine_mismatch = bool(disagree_share is not None
-                           and disagree_share > params["disagreement_share"])
+    # 11 Dec 2026 redesign: disagreement is REPORTING only under
+    # the fold-in. engine_mismatch keeps its legacy meaning for the
+    # flag-OFF path (params disagreement_share, --blocking opt-in);
+    # under Phase 5 the label threshold is the fitted reporting
+    # share on the selections denominator, and it never withholds.
+    # The only Phase 5 board block is systemic / shipping
+    # hard-integrity failure (D2/D3/D7/D8) — see phase5_checks.
+    phase5 = bool(args.get("phase5"))
+    selection_ids = [v.get("eventId") for v in verdicts
+                     if isinstance(v, dict)
+                     and v.get("verdict") == "SELECTION"]
+    integrity = board_integrity_summary(results, selection_ids)
+    reporting_share = params.get("disagreement_reporting_share",
+                                 DISAGREEMENT_REPORTING_SHARE)
+    hard_cap = params.get("hard_integrity_cap_share",
+                          HARD_INTEGRITY_CAP_SHARE)
+    hard_withhold, hard_reason = hard_block_decision(integrity, hard_cap)
+    if phase5:
+        engine_mismatch = bool(
+            integrity["disagreement_share_selections"] > reporting_share)
+    else:
+        engine_mismatch = bool(disagree_share is not None
+                               and disagree_share
+                               > params["disagreement_share"])
     if engine_mismatch:
         verdict_word = "PASS_LABELLED"
         label = "ENGINE_MISMATCH"
     elif n_swaps or n_corrections:
         verdict_word = "PASS_WITH_SWAPS"
         label = None
-    elif n_labels:
+    elif n_labels or integrity["unrepaired_hard_legs"]:
         verdict_word = "PASS_LABELLED"
         label = "METHOD_DISAGREEMENT"
     else:
         verdict_word = "PASS"
         label = None
-    # Phase 5 (step 1): the publication blocker moved inside the
-    # engine. The old code blocked only when the caller passed
-    # --blocking — the crons never did, so engine_mismatch=True
-    # boards shipped anyway (8/9 Dec: disagreement 90–93% with
-    # would_block False, exit 0). The folded-in engine always
-    # blocks on engine_mismatch: disagreement share above the
-    # 0.25 bar from verifier_params.json withholds the board.
-    # D-05 (Tier 1 bypass) is NOT decided here — Phase 9 re-examines
-    # it. D-03 is this blocker: the engine's self-check.
-    phase5 = bool(args.get("phase5"))
     if phase5:
-        would_block = bool(engine_mismatch)
+        would_block = bool(hard_withhold)
     else:
         would_block = bool(engine_mismatch and args["blocking"])
     # Phase 5 (step 10): C2 surfacing on the FINAL board picks
@@ -2272,8 +2315,14 @@ def run_goal_verifier(args, params, timestamp):
             "phase5_foldin": True,
             "flag": "GOAT_PHASE5_VERIFIER_FOLDIN",
             "mismatch_bar_pts": MISMATCH_BAR_PTS,
-            "block_disagreement_share": BLOCK_DISAGREEMENT_SHARE,
-            "blocking": "always-on (no --blocking opt-in)",
+            "hard_integrity_cap_share": hard_cap,
+            "disagreement_reporting_share": reporting_share,
+            "model_label_alert_shares": params.get(
+                "model_label_alert_shares", MODEL_LABEL_ALERT_SHARES),
+            "blocking": ("hard-integrity only (D2/D3/D7/D8 systemic "
+                         "or shipping unlabelled); model disagreement "
+                         "labels, never withholds"),
+            "integrity": integrity,
             "honest_counts": honest_counts(results),
             "m1_swaps": sum(
                 1 for r in swap_records
@@ -2302,28 +2351,25 @@ def run_goal_verifier(args, params, timestamp):
     }
     verdict_path = os.path.join(
         out_dir, "%sverifier_result_%s.json" % (result_prefix, date))
-    # Phase 5 (step 1): the folded-in blocker. A board whose
-    # self-check disagrees on more than a quarter of its legs is
-    # WITHHELD, not shipped with a PASS_LABELLED stamp: the result
-    # file still exists (so the checklist reads a WITHHELD verdict
-    # and fails loudly instead of failing on a missing file), the
+    # Phase 5 blocker (redesigned 11 Dec 2026): only systemic or
+    # shipping hard-integrity failure withholds. The result file
+    # still exists (so the checklist reads a WITHHELD verdict and
+    # fails loudly instead of failing on a missing file), the
     # WITHHELD page is emitted, and the exit code is 2. No fallback
-    # board is ever delivered (D-15).
-    if phase5 and engine_mismatch:
+    # board is ever delivered (D-15). Model disagreement ships
+    # labelled — it is the engine disagreeing with the market on
+    # purpose, not an integrity failure.
+    if phase5 and hard_withhold:
         withheld = _goal_withheld(
-            args, params, date, run_id, ["ENGINE_MISMATCH"],
-            "engine self-check: disagreement share %.1f%% exceeds "
-            "the %.0f%% block bar (%d/%d legs MISMATCH); the board "
-            "is withheld, not shipped"
-            % ((disagree_share or 0.0) * 100,
-               BLOCK_DISAGREEMENT_SHARE * 100,
-               len(mismatch), legs_total),
+            args, params, date, run_id, ["HARD_INTEGRITY_SYSTEMIC"],
+            "engine self-check: %s" % hard_reason,
             timestamp,
             extra={"board_hash": digest, "scope": "all",
                    "coverage": {"legs_total": legs_total,
                                 "legs_reviewed": legs_reviewed,
                                 "unreviewed": unreviewed},
                    "disagreement_share": disagree_share,
+                   "integrity": integrity,
                    "engine_selfcheck": result.get("engine_selfcheck")})
         withheld["verdict"] = "WITHHELD"
         withheld["exit_code"] = 2
@@ -2343,10 +2389,8 @@ def run_goal_verifier(args, params, timestamp):
             print("goal_verifier: WITHHELD result unwritable (%s) — "
                   "still withholding" % exc)
         _emit_withheld(args, withheld, out_dir, date, run_id, timestamp)
-        print("RESULT: WITHHELD — ENGINE_MISMATCH "
-              "(disagreement %.1f%% > %.0f%% bar)"
-              % ((disagree_share or 0.0) * 100,
-                 BLOCK_DISAGREEMENT_SHARE * 100))
+        print("RESULT: WITHHELD — HARD_INTEGRITY_SYSTEMIC (%s)"
+              % hard_reason)
         return 2
     try:
         atomic_write_json(verdict_path, result)

@@ -68,18 +68,43 @@ codebase already used for "material difference"
 (STORY_NEAR_TIE_PTS = 5.0). A tighter bar would fire on rounding;
 a looser one would miss the median real disagreement.
 
-The board-level block bar is NOT set here: it is the existing
-``disagreement_share`` = 0.25 from verifier_params.json — the bar
-the old verifier already carried but never enforced, because
-blocking needed an opt-in ``--blocking`` flag the crons never
-passed. The folded-in engine enforces it always: a board whose
-re-derivation disagrees on more than a quarter of its legs is
-WITHHELD, and the failure is named. On the recorded boards that
-means 8 Dec (139/154 = 90.3%), 9 Dec (113/122 = 92.6%) and 10 Dec
-(94/99 = 94.9%) all withhold — the mismatch is systemic, not
-specific to 8/9 Dec, and the 10 Dec board shipped only because
-blocking was off. That is the truth coming out, not a regression
-(proposal §4).
+Board-level blocking (redesigned 11 Dec 2026, Peter's order: fix
+permanently, nothing withholding the daily board). The original
+bar — disagreement share above the unfitted 0.25 in
+verifier_params.json — withheld every board by construction:
+disagreement (any of D1-D10 DISAGREE) ran 79-97% on every recorded
+board, because model-disagreement checks (D4/D5/D6) penalise the
+story-claimed edge the engine exists to claim. The permanent
+contract separates integrity from opinion:
+
+- HARD INTEGRITY checks D2/D3 (DNB/DC arithmetic from the live
+  1X2), D7 (market absent / kickoff), D8 (price verbatim in the
+  payload) — plus the M1 hard codes, which are the same set. A leg
+  failing one is swapped/corrected where possible, else
+  KEEP_LABELLED with VERIFIER_FLAG, which slip eligibility
+  excludes from every slip: a bad leg never books. The BOARD
+  withholds only when unrepaired hard failures are systemic —
+  share of selections above the fitted cap in verifier_params.json
+  (``hard_integrity_cap_share``) — or a hard-failing leg would
+  still ship unlabelled. Evidence for the systemic form: every
+  recorded board carries isolated hard failures (8 Dec 9 legs,
+  9 Dec 20, 10 Dec 10, 11 Dec 49 incl. 39 from the D8 binder bug),
+  so "any hard failure withholds the board" withholds every board
+  forever; per-leg exclusion plus a systemic cap is the form that
+  both protects booking and lets the daily board ship.
+- MODEL-DISAGREEMENT checks D1/D4/D5/D6/D10 (and D9) are labels
+  only, never a withhold, reported as counts/shares on the
+  selections denominator against fitted reporting thresholds
+  (verifier_params.json, fitted 11 Dec 2026 on the 8/9/10/11 Dec
+  boards). D1 is model-based, not integrity: it re-derives Win
+  Either Half probabilities from estimated half lambdas with an
+  assumed 0.25 half-draw rate and a one-sided lower-bound formula
+  the code itself calls loose — opinion, so label.
+- The cannot-derive cap is likewise label-only under the fold-in:
+  verifier blindness on some legs must not withhold a board whose
+  judged legs are sound (it withheld the recorded 8 Dec board).
+  Coverage, timeout, crash, no-drop and swap-log integrity still
+  withhold: those mean the check itself did not run.
 """
 
 import os
@@ -89,7 +114,20 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # --- the bars (see the module docstring for the reasoning) -----------
 MISMATCH_BAR_PTS = 5.0
-BLOCK_DISAGREEMENT_SHARE = 0.25
+# Fitted 11 Dec 2026 on the recorded 8/9/10/11 Dec boards
+# (verifier_params.json carries the provenance; these constants are
+# the fallback when params omit the keys). The systemic hard cap
+# sits above the worst recorded board (11 Dec: 49/149 = 32.9%,
+# inflated by the D8 binder bug; ex-bug worst is 9 Dec 20/142 =
+# 14.1%) so no recorded board withholds, while a catastrophic
+# payload/verifier failure still does. Reporting thresholds are
+# the recorded maxima rounded up with headroom; they label, never
+# withhold.
+HARD_INTEGRITY_CAP_SHARE = 0.40
+DISAGREEMENT_REPORTING_SHARE = 0.97
+MODEL_LABEL_ALERT_SHARES = {
+    "D1": 0.10, "D4": 0.45, "D5": 0.50, "D6": 0.70, "D10": 0.55,
+}
 
 # Engine-written claim fields. These are COMPARISON TARGETS or claims,
 # never re-derivation inputs: the folded-in check strips them before
@@ -101,9 +139,17 @@ ENGINE_WRITTEN_CLAIM_FIELDS = (
     "web_fact_confirmed",
 )
 
-# D-check codes whose DISAGREE is a hard arithmetic contradiction
-# (not a model disagreement): they fire M1 on their own.
+# D-check codes whose DISAGREE is a hard integrity contradiction
+# (not a model disagreement): they fire M1 on their own, the leg
+# is swapped/corrected or labelled-and-excluded from slips, and
+# systemic unrepaired failures withhold the board.
 HARD_ARITHMETIC_CODES = ("D2", "D3", "D7", "D8")
+HARD_INTEGRITY_CODES = HARD_ARITHMETIC_CODES
+# Model-disagreement / evidence codes: labels only, never a
+# withhold (D1 halves model, D4 combined-score gap, D5 market-model
+# probability gap, D6 market-model EV, D9 phantom scan, D10
+# evidence trail).
+MODEL_LABEL_CODES = ("D1", "D4", "D5", "D6", "D9", "D10")
 
 
 def _num(value):
@@ -387,6 +433,106 @@ def surface_c2_disagreements(board_verdicts, story_doc):
                 "story": "%s %s" % (story[0] or "", story[1] or ""),
             })
     return disagreements
+
+
+def _leg_checks(leg):
+    checks = (leg or {}).get("checks")
+    return checks if isinstance(checks, dict) else {}
+
+
+def _leg_action(leg):
+    gv = (leg or {}).get("goal_verifier") or {}
+    return gv.get("action")
+
+
+def board_integrity_summary(results, selection_ids):
+    """Hard-integrity vs model-label accounting for one board.
+
+    results: per-leg result dicts (checks + goal_verifier action).
+    selection_ids: eventIds of SELECTION verdicts — the denominator
+    for every share (no-bets cannot disagree and must not dilute).
+    A hard failure is "unrepaired" when the leg was not swapped
+    (KEEP / KEEP_LABELLED keep the original pick; KEEP_LABELLED is
+    excluded from slips, plain KEEP would ship — the caller forces
+    KEEP_LABELLED, and ``shipping_hard_legs`` catches any miss).
+    """
+    sel = set(selection_ids or [])
+    denom = len(sel)
+    code_counts = {}
+    hard_legs, unrepaired, shipping = [], [], []
+    mismatch = 0
+    for leg in results or []:
+        if not isinstance(leg, dict) or leg.get("eventId") not in sel:
+            continue
+        if leg.get("verdict") == "MISMATCH":
+            mismatch += 1
+        checks = _leg_checks(leg)
+        disagree = sorted(
+            code for code, c in checks.items()
+            if isinstance(c, dict) and c.get("status") == "DISAGREE")
+        for code in disagree:
+            code_counts[code] = code_counts.get(code, 0) + 1
+        hard = [c for c in disagree if c in HARD_INTEGRITY_CODES]
+        if hard:
+            entry = {"eventId": leg.get("eventId"),
+                     "fixture": leg.get("fixture"),
+                     "market": leg.get("market"),
+                     "outcome": leg.get("outcome"),
+                     "codes": hard,
+                     "action": _leg_action(leg)}
+            hard_legs.append(entry)
+            if entry["action"] != "SWAP":
+                unrepaired.append(entry)
+                if entry["action"] == "KEEP":
+                    shipping.append(entry)
+    def share(n):
+        return (n / denom) if denom else 0.0
+    return {
+        "selections": denom,
+        "mismatch_legs": mismatch,
+        "disagreement_share_selections": share(mismatch),
+        "code_counts": code_counts,
+        "code_shares": {k: share(v) for k, v in code_counts.items()},
+        "model_label_counts": {c: code_counts.get(c, 0)
+                               for c in MODEL_LABEL_CODES},
+        "hard_legs": hard_legs,
+        "unrepaired_hard_legs": unrepaired,
+        "shipping_hard_legs": shipping,
+        "unrepaired_hard_share": share(len(unrepaired)),
+    }
+
+
+def hard_block_decision(summary, cap_share=None):
+    """(withhold, reason) for the folded-in board gate.
+
+    Withholds only on systemic unrepaired hard-integrity failure
+    (share of selections above the fitted cap) or a hard-failing
+    leg that would ship unlabelled. Isolated hard legs are already
+    labelled and excluded from slips; model disagreement never
+    reaches this function.
+    """
+    cap = HARD_INTEGRITY_CAP_SHARE if cap_share is None else cap_share
+    shipping = summary.get("shipping_hard_legs") or []
+    if shipping:
+        return True, ("%d hard-integrity leg(s) would ship unlabelled "
+                      "(%s) — the board is withheld, not shipped"
+                      % (len(shipping),
+                         ", ".join("%s %s" % (e["eventId"],
+                                              "/".join(e["codes"]))
+                                   for e in shipping[:5])))
+    share = summary.get("unrepaired_hard_share") or 0.0
+    if share > cap:
+        legs = summary.get("unrepaired_hard_legs") or []
+        return True, ("systemic hard-integrity failure: %d/%d selections "
+                      "(%.1f%%) carry unrepaired D2/D3/D7/D8 failures, "
+                      "above the fitted %.0f%% cap (%s) — the board is "
+                      "withheld, not shipped"
+                      % (len(legs), summary.get("selections") or 0,
+                         share * 100, cap * 100,
+                         ", ".join("%s %s" % (e["eventId"],
+                                              "/".join(e["codes"]))
+                                   for e in legs[:5])))
+    return False, ""
 
 
 def assert_no_drop(before_ids, after_ids, what="board"):
