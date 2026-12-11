@@ -130,7 +130,6 @@ class TestTier1Grading9Dec(unittest.TestCase):
                  "specifier": "", "outcome": "Home", "odds": 1.30},
                 _results_by_id()["sr:match:74166082"])
 
-
 class TestTier1SlipTallies9Dec(unittest.TestCase):
     def test_three_odds_4w_1l_verdict_L(self):
         legs = [_as_written_leg(eid, h, a) for eid, h, a, _, _, _ in TIER1]
