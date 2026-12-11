@@ -135,3 +135,31 @@ class CoverageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MuRefitTest(unittest.TestCase):
+    def test_refit_constants(self):
+        self.assertEqual(cp.SHRINKAGE_K, 15.0)
+        self.assertEqual(cp.BOOKIE_MU_BLEND, 0.85)
+        self.assertEqual(cp.EDGE_CAP_PTS, 8.0)
+
+    def test_bookie_mu_inversion_and_blend(self):
+        book = {"Over 8.5": 1.40, "Under 8.5": 2.90,
+                "Over 9.5": 1.75, "Under 9.5": 2.05}
+        mu = cp.bookie_implied_mu(book)
+        self.assertGreater(mu, 9.0)
+        self.assertLess(mu, 11.0)
+        cands = cp.price_corners({"Corners - Over/Under": book},
+                                 ngr(9, 2, 9, 2))
+        for c in cands:  # blended mu pulled toward bookie, edge capped
+            self.assertLess(c["model_mu"], 12.0)
+            if c["in_set"]:
+                self.assertLessEqual(c["calibrated_edge"], 8.0)
+
+    def test_season_blend_longer_window(self):
+        base = ngr(8, 4, 5, 6)
+        with_season = ngr(8, 4, 5, 6)
+        with_season["home"]["season_average_fallback"] = {
+            "corner_kicks": {"avg": 3.0, "matches": 15}}
+        self.assertLess(cp.team_expectations(with_season)["home"],
+                        cp.team_expectations(base)["home"])
