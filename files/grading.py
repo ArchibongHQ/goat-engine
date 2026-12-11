@@ -105,6 +105,8 @@ def _resolve_family(pick):
     fam = pick.get("market_family")
     if fam == "excluded_goals":
         return "excluded_number_of_goals"
+    if fam in ("halves_double_chance", "half_double_chance"):
+        return "halves"
     if fam:
         return fam
     market = str(pick.get("market") or "")
