@@ -158,7 +158,7 @@ def board_present(run_dir):
 
 def _board_generated_at(run_dir):
     """codes.json generated_at_utc — the current board's birth time.
-    Sends recorded before it belong to a superseded board (F-332)."""
+    Sends recorded before it belong to a superseded board (F-333)."""
     doc = _load_json(os.path.join(run_dir, "codes.json"))
     if isinstance(doc, dict):
         return doc.get("generated_at_utc")

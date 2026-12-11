@@ -458,7 +458,7 @@ class TestRealData10Dec(unittest.TestCase):
             slip_builder.attach_story_conviction(
                 [v for v in _vs if v.get("verdict") == "SELECTION"],
                 os.path.join(RUN_10DEC, "story_verdicts.json"))
-            eligible, _ = slip_builder.eligible_legs(_vs, cfg)  # F-332
+            eligible, _ = slip_builder.eligible_legs(_vs, cfg)  # F-333
             n_with = sum(
                 1 for v in eligible
                 if slip_builder._story_conviction_key(v) is not None)

@@ -2196,7 +2196,7 @@ def market_diversity(verdicts, events=None):
     flagged = sorted(((f, shares[f]) for f in counts
                       if shares[f] > DIVERSITY_SHARE_FLAG),
                      key=lambda t: -t[1])
-    # F-332: halves+both_halves are one super-family (one model
+    # F-333: halves+both_halves are one super-family (one model
     # basis); 43.1% + 27.5% = 70.6% on the 11 Dec fresh board hid
     # behind two family names.
     halves_n = counts.get("halves", 0) + counts.get("both_halves", 0)

@@ -80,15 +80,9 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 # here drifted — it accepted the retired keys excluded_goals /
 # halves_double_chance and rejected the canonical
 # second_half_goals — so it is deleted, not synced.
-PERMITTED_NB_CODES = {'kicked_off', 'buffer', 'no_markets', 'srl', 'data_void',
-                      # D-42 (10 Dec 2026): non-senior / no-story
-                      # exclusion (flag-gated, default OFF).
-                      'd42_non_senior', 'd42_no_story',
-                      # Batch A board gate (11 Dec 2026, F-310): the
-                      # five no-bet buckets plus its two labels.
-                      'no_data', 'no_value', 'story_value_conflict',
-                      'nonsenior_thin', 'longshot_watch',
-                      'edge_quarantine', 'no_positive_edge'}
+# F-332: single source of truth in no_bet_codes.py (the literal copy
+# here missed board_gate's "coherence_gate", F-326).
+from no_bet_codes import NO_BET_CODES as PERMITTED_NB_CODES  # noqa: E402
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
             "market", "specifier", "outcome", "odds", "confidence",
             "implied_prob", "value_edge", "edge_basis", "rationale",

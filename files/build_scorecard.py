@@ -176,12 +176,27 @@ FAMILY_NAMES = {
     "corners": "Corners", "cards_shots_fouls_offsides": "Cards, shots and fouls",
 }
 
+# F-332: one plain reason per code in no_bet_codes.NO_BET_CODES;
+# tests/test_no_bet_codes_enum.py fails if this map drifts.
 NO_BET_REASONS = {
     "kicked_off": "It had already kicked off.",
     "buffer": "Kickoff was too close to book safely.",
     "no_markets": "No markets were offered for it.",
     "srl": "It was a simulated match, which is never picked.",
     "data_void": "No usable odds data came back for it.",
+    "no_positive_edge": "No story-aligned market had positive value.",
+    "d42_non_senior": "Non-senior fixture with thin data.",
+    "d42_no_story": "No story for this fixture and thin data.",
+    "no_data": "Thin or absent data: no market could be priced honestly.",
+    "no_value": "No story-aligned market had positive value.",
+    "story_value_conflict": "The story and the value pointed different ways.",
+    "nonsenior_thin": "Non-senior fixture with thin data.",
+    "longshot_watch": "Below the confidence floor; watch only, never a pick.",
+    "edge_quarantine": "Claimed edge was implausibly large and quarantined.",
+    "coherence_gate": "The pick failed the coherence gate: value did not "
+                      "survive calibrated pricing.",
+    "data_honesty_gate": "Data was thin or the data scores disagreed.",
+    "odds_check_gate": "No fresh odds check on the shipped market.",
 }
 
 
