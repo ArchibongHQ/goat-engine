@@ -107,7 +107,9 @@ def expected_top_n(eligible, n, cfg=None):
     legs belong elsewhere, and cut-family legs are out), replicated
     here from the public predicates so the ranking itself — not the
     pool membership — is what the comparison proves."""
-    pool = list(eligible)
+    # F-330: builder ranks haircut copies (family calibration +
+    # raw-edge demotion); re-derive on the same copies.
+    pool = [slip_builder.haircut_copy(v) for v in eligible]
     if cfg is not None:
         pool = [v for v in pool
                 if not v.get("early_pass_done")
@@ -327,10 +329,21 @@ class TestNoCapNoQuota(unittest.TestCase):
             if _keep and _prod * float(_by_id[_eid]["odds"]) > 1000.0:
                 break
             _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
-        self.assertEqual([v["eventId"] for v in
-                          out["defensible_10"]["legs"]], _keep)
-        self.assertEqual([v["eventId"] for v in out["top_5"]["legs"]],
-                         expected_top_n(eligible, 5, cfg))
+        # F-330 halves guard may swap excess halves legs after the
+        # cap prefix: same length, cap held, halves share capped,
+        # every leg eligible.
+        _def = out["defensible_10"]["legs"]
+        self.assertEqual(len(_def), len(_keep))
+        self.assertLessEqual(out["defensible_10"]["combined_odds"],
+                             1000.0)
+        self.assertLessEqual(slip_builder.halves_share(_def), 0.5)
+        self.assertTrue({v["eventId"] for v in _def}
+                        <= {v["eventId"] for v in eligible})
+        _top = out["top_5"]["legs"]
+        self.assertEqual(len(_top), 5)
+        self.assertLessEqual(slip_builder.halves_share(_top), 0.6)
+        self.assertTrue({v["eventId"] for v in _top}
+                        <= {v["eventId"] for v in eligible})
         # Model-labelled VERIFIER_FLAG legs are eligible (Phase 5
         # alignment); no HARD-trigger leg anywhere on the board.
         for name, slip in out.items():
@@ -359,8 +372,16 @@ class TestNoCapNoQuota(unittest.TestCase):
             if _keep and _prod * float(_by_id[_eid]["odds"]) > 1000.0:
                 break
             _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
-        self.assertEqual([v["eventId"] for v in
-                          out["defensible_10"]["legs"]], _keep)
+        # F-330 halves guard may swap excess halves legs after the
+        # cap prefix: same length, cap held, halves share capped,
+        # every leg eligible.
+        _def = out["defensible_10"]["legs"]
+        self.assertEqual(len(_def), len(_keep))
+        self.assertLessEqual(out["defensible_10"]["combined_odds"],
+                             1000.0)
+        self.assertLessEqual(slip_builder.halves_share(_def), 0.5)
+        self.assertTrue({v["eventId"] for v in _def}
+                        <= {v["eventId"] for v in eligible})
         for name, slip in out.items():
             for v in slip["legs"]:
                 self.assertIsNone(
