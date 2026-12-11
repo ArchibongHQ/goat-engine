@@ -4008,3 +4008,13 @@
 - Status: fixed
 - Fix: `board_gate.gate_board_file` gates a verdicts file in place, fail-closed on any remaining R27-shape violation, and reports whether selections changed. `engine_selfcheck --promote` (both Phase 5 flag paths) now promotes, gates, and rebuilds slips.json from the gated board before report/book; gate or rebuild failure quarantines slips.json and exits non-zero. The regen driver gates again after verify (covering --verifier-cmd overrides) and rebuilds slips before report/book. Board-gate CLI exits non-zero when violations remain after gating.
 - Verifier: `files/tests/test_selfcheck_swap_gate.py` (8 tests) plus recorded-board replay above.
+
+### F-324 — Confidence uplift, dual EV basis, unshrunk halves rates shipped
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/coherence_gate.py`, `files/board_gate.py`, `files/slip_eligibility.py`.
+- Claim: fresh-board audits 03/04: confidence >= raw_prob on 43/51 (template uplift, no calibration discount credited), 9 negative-EV picks shipped claiming positive value, 5 raw_edge <= 0, Both Halves raw = unshrunk last-10 rate, 15 evidence-delta > 5 pts, DC edge_basis split EV/implied.
+- Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/03-data-backing.md`, `04-coherence.md`; replay of fresh verdicts through gated board: 51 -> 28 selections, 21 coherence-blocked, 0 negative-EV/raw<=0 shipped, remaining violations none.
+- Status: fixed
+- Fix: c_hat = raw - band discount capped at raw (discount credited, uplift never); confidence/value/raw/EV recomputed on single calibrated push-adjusted basis; hard-block raw<=0, value<=0, EV<0, evidence delta >10 selection / >5 slips, odds-implied-only; Both Halves Beta shrinkage toward evidence recomputation or 0.65 prior (weight 10); DC/DNB printed p_win_dc/p_push/dc_basis; fall-through story-directed only. Research: Efron-Morris shrinkage, Brown 2008, Guo et al. 2017 calibration.
