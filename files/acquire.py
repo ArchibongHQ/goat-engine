@@ -578,6 +578,18 @@ for i, ev in enumerate(today):
     if (i + 1) % 30 == 0:
         print(f"  gismo {i+1}/{len(today)} (season cache: {len(season_cache)})", flush=True)
 
+# Checkpoint (11 Dec 2026): stages 1-2 are the expensive, irreplaceable
+# part (bookie odds + gismo). Stage 3 is best-effort enrichment fetched
+# sequentially; a service restart there used to lose the whole acquire
+# because events.json is only written after stage 3. Persist the
+# stage-2 state atomically so a restart can reuse it.
+try:
+    atomic_write(os.path.join(WORK, "events_checkpoint.json"),
+                 {"stage": 2, "run_date": RUN_DATE, "events": today})
+    print("  checkpoint: events_checkpoint.json (stage 2) written", flush=True)
+except Exception as e:
+    note("checkpoint", f"stage-2 checkpoint failed: {e}")
+
 # ---------------------------------------------------------------- stage 3a: FotMob
 print("STAGE 3: external enrichment (FotMob, beyondELO, Open-Meteo, FootyMetrics)", flush=True)
 # Fix 5 (fetch part, 5 Dec 2026): the FotMob date was hardcoded 20261202 —
@@ -694,12 +706,25 @@ def geocode(city, country):
     return res
 
 weather_cache = {}
-for ev in today:
+# Stage-3c budget (11 Dec 2026): geocode+forecast is sequential, up to
+# two 25s-timeout fetches per fixture with no progress output — a slow
+# Open-Meteo looks exactly like a hang and a restart loses stage 3.
+# Cap the weather pass; fixtures past the budget record the skip as
+# their weather error (never invented data) and acquire proceeds.
+_weather_budget_s = float(os.environ.get("GOAT_STAGE3_WEATHER_BUDGET_S", "600"))
+_weather_started = time.time()
+for _wx_i, ev in enumerate(today):
+    if (_wx_i + 1) % 30 == 0:
+        print(f"  weather {_wx_i+1}/{len(today)}", flush=True)
     stt = (ev.get("stats") or {}).get("stadium") or {}
     city, country = stt.get("city"), stt.get("country")
     ko = ev.get("ko", "")
     wx = {"source": "open-meteo", "retrieved_at": TS(), "value": None, "error": None}
-    if city:
+    if time.time() - _weather_started > _weather_budget_s:
+        wx["error"] = (f"weather skipped: stage-3 budget "
+                       f"{_weather_budget_s:g}s exceeded")
+        note("open-meteo", wx["error"])
+    elif city:
         g = geocode(city, country)
         if g and g.get("latitude") is not None:
             wkey = (round(g["latitude"], 2), round(g["longitude"], 2), ko[:13])
