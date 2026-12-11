@@ -149,19 +149,18 @@ def check_template_config(repo_dir, live_dir):
             by_name = {cat["name"]: cat.get("display") or cat["name"]
                        for cat in config.get("categories", [])
                        if isinstance(cat, dict) and "name" in cat}
-            # Phase 4 (10 Dec 2026): phase4_only categories (top_5)
-            # are dropped by the builder while the Phase 4 flag is OFF,
-            # so the code's APPROVED_CATEGORIES legitimately omits
-            # them — compare against the flag-OFF effective list, not
-            # the full approved list (same rule as
-            # test_f257_checklist_template). The excluded names are
-            # named in the note below so a silently-dropped slip
-            # cannot hide here.
-            phase4_only = {cat["name"] for cat in config.get("categories", [])
-                           if isinstance(cat, dict)
-                           and cat.get("phase4_only")}
+            # F-257 (11 Dec 2026, rebase onto the Phase 4 v2.5 config):
+            # APPROVED_CATEGORIES is the FULL approved set (13 slips,
+            # including phase4_only top_5) — the checklist must accept
+            # every approved slip name, flag ON or OFF. The flag-OFF
+            # distinction belongs to the builder (which slips get
+            # built), not to the checklist's category validation; a
+            # Top 5 slip built with the flag ON must not read as
+            # unknown. So compare against the full approved list
+            # (same rule as test_f257_checklist_template), not the
+            # flag-OFF effective list.
             want = {by_name[n] for n in config.get("approved_slips", [])
-                    if n in by_name and n not in phase4_only}
+                    if n in by_name}
             if approved != want:
                 c.fail(f"{label}: run_checklist.py APPROVED_CATEGORIES "
                        f"{sorted(approved)} != slips_config.json display "
