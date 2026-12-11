@@ -10,6 +10,7 @@ import json, math, os, re, sys
 # back to the live pipeline dir (NE1 lands goat_scoring.py there).
 sys.path.insert(0, "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corners_pricing as _cp  # Batch C F-313 (flag-gated)
 import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
 import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
@@ -1337,7 +1338,7 @@ def build_cands(eid, M):
                     if oc_key not in cm: continue
                     other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
                     if other not in cm: continue
-                    po, _ = p_over(lam, line)
+                    po, _ = (_cp.nb_over_prob(lam, line) if _cp.enabled() else p_over(lam, line))
                     raw = po if dirc == "Over" else 1 - po
                     imp = ti([float(cm[oc_key]), float(cm[other])])[0][0]
                     add(cand("corners", mname, f"total={line:g}", oc_key, cm[oc_key], raw, imp, False,
@@ -1348,7 +1349,7 @@ def build_cands(eid, M):
                 if oc_key not in tcm: continue
                 other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
                 if other not in tcm: continue
-                po, _ = p_over(M["ch"] + M["ca"], line)
+                po, _ = (_cp.nb_over_prob(M["ch"] + M["ca"], line) if _cp.enabled() else p_over(M["ch"] + M["ca"], line))
                 raw = po if dirc == "Over" else 1 - po
                 imp = ti([float(tcm[oc_key]), float(tcm[other])])[0][0]
                 # F2: total corners in-set for Over lines (Under stays

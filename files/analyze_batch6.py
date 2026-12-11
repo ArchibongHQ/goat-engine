@@ -9,6 +9,7 @@ import json, math, re, os, sys
 # back to the live pipeline dir (NE1 lands goat_scoring.py there).
 sys.path.insert(0, "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corners_pricing as _cp  # Batch C F-313 (flag-gated)
 import goat_scoring as gs  # v4 (NE1): the single home for gate/score math
 import goat_pricing as gp  # D25/A-fix (3 Dec 2026): halves_rate_shrunk is the
 # single home for halves-rate shrinkage — the builders must call it, never
@@ -1326,7 +1327,7 @@ for eid in ORDER:
                     # Dead-odds guard (5 Dec 2026).
                     if not _is_live(m['outcomes'][oc]): continue
                     line = float(mm.group(2)); over = mm.group(1) == 'Over'
-                    win, push = p_over(lamx, line)
+                    win, push = (_cp.nb_over_prob(lamx, line) if _cp.enabled() else p_over(lamx, line))
                     val = win + 0.5*push if over else (1 - win - push) + 0.5*push
                     inset = over and line in (3.5, 4.5)
                     add('corners', m, oc, val, (val - margin_removed(m['outcomes'])[0][oc])*100,
@@ -1338,7 +1339,7 @@ for eid in ORDER:
                 # Dead-odds guard (5 Dec 2026).
                 if not _is_live(m['outcomes'][oc]): continue
                 line = float(mm.group(2)); over = mm.group(1) == 'Over'
-                win, push = p_over(corn['total'], line)
+                win, push = (_cp.nb_over_prob(corn['total'], line) if _cp.enabled() else p_over(corn['total'], line))
                 val = win + 0.5*push if over else (1 - win - push) + 0.5*push
                 # F2: total corners in-set for Over lines (Under stays
                 # out, rule 17 — same pattern as the team-total lines).
