@@ -130,7 +130,10 @@ class BuildSlipsStandingCodeCase(unittest.TestCase):
         self.assertIsNone(row["hit_rate"])
         self.assertIn("Standing code", row["note"])
         # The legged slips are untouched by the standing logic.
-        self.assertGreater(len(by_name["3 odds"]["legs"]), 0)
+        # (three_odds ships below its [3,4) band floor here and is
+        # renamed to achieved odds, so key by category.)
+        by_cat = {s["category"]: s for s in slips}
+        self.assertGreater(len(by_cat["three_odds"]["legs"]), 0)
 
     def test_empty_pool_without_code_produces_no_row(self):
         # 11 Dec 2026: an empty category renders a row carrying its

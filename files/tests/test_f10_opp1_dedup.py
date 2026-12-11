@@ -369,7 +369,7 @@ class TestReplay(unittest.TestCase):
         verdicts, cfg, league_table = load_day("2026-12-02")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
-        expected_counts = {"three_odds": 0, "hundred_odds": 5,
+        expected_counts = {"three_odds": 0, "hundred_odds": 6,  # band floor 100
                            "thousand_odds": 7, "lottery_ticket": 25,
                            "twenty_thousand_odds": 14,
                            "defensible_10": 10, "match_result_10": 4,
@@ -396,8 +396,8 @@ class TestReplay(unittest.TestCase):
         # non-senior legs (Premier League Cup / U21 / U23), and the
         # hundred_odds first-reach walk stopped at 10 legs — the same
         # 10 legs defensible_10 holds, so the pair deduped. With the
-        # non-senior legs routed to NONSENIOR, the walk takes 11 legs
-        # to reach 100 odds, so hundred_odds (11) and defensible_10
+        # non-senior legs routed to NONSENIOR, the walk takes 12 legs
+        # to reach the [100,200) band, so hundred_odds (12) and defensible_10
         # (10) are different sets and no longer dedup. The pair is
         # gone; what this test pins is the new shape: the 11 hundred
         # legs are all senior, defensible_10 is their top-10 prefix,
@@ -410,11 +410,11 @@ class TestReplay(unittest.TestCase):
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
         kept = built["hundred_odds"]
-        self.assertEqual(len(kept["legs"]), 11)
+        self.assertEqual(len(kept["legs"]), 12)  # band floor 100 (was 80)
         prod = 1.0
         for v in kept["legs"]:
             prod *= float(v["odds"])
-        self.assertGreaterEqual(prod, 80.0)  # band floor; Phase 5 pool reaches it in 11 legs at 93.37
+        self.assertGreaterEqual(prod, 100.0)  # leading-digit band floor; 12 legs at 145.65
         kept_ids = [v["eventId"] for v in kept["legs"]]
         dup = built["defensible_10"]
         self.assertEqual(len(dup["legs"]), 10)
@@ -437,9 +437,9 @@ class TestReplay(unittest.TestCase):
         # pools (11 Dec 2026), measured on the rebuilt board: the
         # widened pool fills lottery to 40 and 20,000 odds reaches
         # target distinct from it; nothing dedup-empties.
-        expected_counts = {"three_odds": 0, "thousand_odds": 15,
+        expected_counts = {"three_odds": 0, "thousand_odds": 16,  # band floor 1000
                            "lottery_ticket": 40,
-                           "twenty_thousand_odds": 23,
+                           "twenty_thousand_odds": 24,
                            "match_result_10": 2, "halves_10": 10,
                            "corners_10": 3, "xg_10": 0, "overnight": 2}
         for name, want in expected_counts.items():

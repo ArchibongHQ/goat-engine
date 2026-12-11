@@ -3206,8 +3206,17 @@ def _tier1_accumulate(ranked, build):
     failed = []
     if len(legs) < 3:
         failed.append("legs %d < 3" % len(legs))
-    if prod < product_floor:
-        failed.append("product %.2f < %.2f" % (prod, product_floor))
+    # Band rule (Peter 11 Dec): aim into [target, ceiling); if the
+    # band is unreachable ship closest below the floor with the
+    # reason (renamed to achieved odds) instead of emptying the
+    # slip. The hard book minimum stays the legacy 2.00.
+    if prod < min(product_floor, 2.00):
+        failed.append("product %.2f < %.2f" % (prod, min(product_floor, 2.00)))
+    elif prod < product_floor:
+        acc_notes.append(
+            "band floor %.2f not reached: product %.2f ships closest "
+            "below the floor, renamed to achieved odds"
+            % (product_floor, prod))
     if joint is None:
         failed.append("joint unavailable (a leg lacks %s)" % joint_key)
     elif joint < joint_floor:
