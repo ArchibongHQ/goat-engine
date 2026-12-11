@@ -279,18 +279,20 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
             allowed, _, _ = dl.check_before_send(ledger, run_date,
                                                  artifact, chat_id)
             self.assertFalse(allowed, "SENT key %s must refuse" % key)
-        # The 8 Dec codes send is still AMBIGUOUS with 0 attempts and
-        # its note intact.
+        # The 8 Dec codes send was AMBIGUOUS until the 11 Dec
+        # read-back resolved it NOT_SENT (F-317: it was never
+        # attempted). Resolution is append-only: attempts recorded,
+        # original note intact, fresh intent now allowed.
         ambiguous_key = "2026-12-08|codes_text|1115144531"
         entry = ledger["entries"].get(ambiguous_key)
         self.assertIsNotNone(entry, "8 Dec codes entry missing")
-        self.assertEqual(entry.get("status"), dl.AMBIGUOUS)
-        self.assertEqual(len(entry.get("attempts", [])), 0)
+        self.assertEqual(entry.get("status"), dl.NOT_SENT)
+        self.assertGreaterEqual(len(entry.get("attempts", [])), 1)
         self.assertIn("AMBIGUOUS", entry.get("note", ""))
         allowed, _, existing = dl.check_before_send(
             ledger, "2026-12-08", "codes_text", "1115144531")
-        self.assertFalse(allowed)
-        self.assertEqual(existing, dl.AMBIGUOUS)
+        self.assertTrue(allowed)
+        self.assertEqual(existing, dl.NOT_SENT)
 
 
 if __name__ == "__main__":
