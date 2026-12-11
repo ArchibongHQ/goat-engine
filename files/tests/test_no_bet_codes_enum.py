@@ -13,6 +13,7 @@ no_bet_codes.py in the same change that emits it.
 Run: python3 -m unittest tests.test_no_bet_codes_enum -v (from files/)
 """
 import ast
+import datetime
 import os
 import sys
 import unittest
@@ -162,7 +163,11 @@ class EnumCompletenessTests(unittest.TestCase):
              "market_family": "1x2", "confidence": 80.0,
              "raw_prob": 60.0, "implied_prob": 66.7,
              "value_edge": 13.3, "raw_edge": -6.7,
-             "thin_data": False, "data_score": 90}
+             "thin_data": False, "data_score": 90,
+             "odds_check": {"market": "1X2", "outcome": "Home",
+                            "book_odds": 1.50},
+             "odds_retrieved_at": datetime.datetime.now(
+                 datetime.timezone.utc).isoformat()}
         board_gate.apply_board_gate([v])
         self.assertEqual(v["verdict"], "NO_BET")
         self.assertEqual(v["no_bet_reason_code"], "coherence_gate")

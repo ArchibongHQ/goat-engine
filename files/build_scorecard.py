@@ -195,6 +195,8 @@ NO_BET_REASONS = {
     "edge_quarantine": "Claimed edge was implausibly large and quarantined.",
     "coherence_gate": "The pick failed the coherence gate: value did not "
                       "survive calibrated pricing.",
+    "data_honesty_gate": "Data was thin or the data scores disagreed.",
+    "odds_check_gate": "No fresh odds check on the shipped market.",
 }
 
 
