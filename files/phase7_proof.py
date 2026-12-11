@@ -425,7 +425,7 @@ def _doc_search():
             "dated v3 proposal (1 Dec 2026)",
         "docs/plans/karpathy-loop-implementation-plan-2026-12-03.md":
             "dated plan (3 Dec 2026), out of scope",
-        "files/goal_verifier_evidence.py":
+        "files/engine/goal_verifier_evidence.py":
             "SCORE_WEIGHTS historical tolerance for pre-5-Dec boards "
             "(F-212 blessed)",
         "files/tests/test_goal_verifier_evidence.py":
@@ -438,7 +438,7 @@ def _doc_search():
         "files/tests/test_p8.py":
             "synthetic verdicts under the old weights (Dec 1-era "
             "fixtures)",
-        "files/goat_verifier_rederive.py":
+        "files/engine/goat_verifier_rederive.py":
             "0.30 delta factors — a damped first-order approximation "
             "on edge POINTS, not Rule 22 weights (F-185/F-212 "
             "deferred; Phase 5 owns the verifier)",
