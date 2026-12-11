@@ -33,6 +33,18 @@ builds/multiuser/D1/quota_ledger_2026-12.jsonl (seed) and the per-run
 call_log_<date>.json files. This script NEVER calls /v4/account (the
 connector doc forbids it: the body returns the API key) and makes NO
 OddsPapi API call at all. No key is printed or logged anywhere.
+
+D-55 grade corrections (11 Dec 2026): the loader DELETEs + re-inserts
+pick_grades from the DELIVERED scores.json, so a grade correction written
+straight into the DB is erased on the next 6-hourly refresh (10 Dec 23:32
+WAT wiped the whole 51-row D-55 rewrite). The corrections therefore live
+in grade_corrections.json (next to this file) and are re-applied by
+apply_grade_corrections() right after load_day_scores() on every refresh,
+so the corrected grades survive. The file is the verified D-55 correction
+(52 entries, 7 Dec, main board); the function is idempotent and never
+touches any other row. If the file is absent or unreadable, the loader
+logs it and continues with delivered grades — a correction-file problem
+must never lose a day's load.
 """
 import csv
 import fcntl
@@ -49,6 +61,9 @@ HOME = os.path.expanduser("~")
 STAGING = os.path.join(HOME, "workspace/scratch/karpathy-loop-phase1-2026-12-03")
 DB_PATH = os.path.join(HOME, "workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db")
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema.sql")
+# D-55 grade corrections (11 Dec 2026): grade_corrections.json sits next to
+# this file (a loader input, like schema.sql — never in scratch/ or builds/).
+GRADE_CORRECTIONS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "grade_corrections.json")
 RUNS = os.path.join(HOME, "workspace/daily-runs")
 DATABASES = os.path.join(RUNS, "databases")
 GOAL = os.path.join(HOME, "workspace/goals/daily-oracle-report-pipeline")
@@ -1117,6 +1132,97 @@ def load_day_scores(cur, day):
     return n, legs_n
 
 
+def apply_grade_corrections(cur, day):
+    """Re-apply the D-55 grade corrections after a pick_grades reload.
+
+    The loader reloads pick_grades from the DELIVERED scores.json, so a
+    grade correction written straight into the DB is erased on the next
+    refresh (10 Dec 23:32 WAT wiped the whole 51-row D-55 rewrite).
+    grade_corrections.json (next to this file) holds the verified
+    correction as full row values (52 entries, 7 Dec, main board) and this
+    function re-applies it after load_day_scores() in the same transaction,
+    so the corrected grades survive every refresh.
+
+    Idempotent: each UPDATE is guarded by the expected DELIVERED grade, so
+    a row already corrected does not match and is left untouched; a second
+    run applies 0 rows. The match key (fixture_id + run_date +
+    board_version + market + outcome + delivered grade) never touches any
+    other row. A row is `applied` when the guarded UPDATE matched exactly
+    one row; `already_applied` when it already holds the corrected grade;
+    `mismatch` when it exists but holds neither the delivered nor the
+    corrected grade (left untouched); `missing` when no pick_grades row
+    exists for the entry's key. A per-entry error is counted as a mismatch
+    so one bad entry cannot kill a day's load. If the file is absent or
+    unreadable, the loader logs it and continues with delivered grades.
+
+    Returns dict(applied, already_applied, mismatch, missing, error).
+    Only entries for `day` are considered; other days are no-ops.
+    """
+    result = {"applied": 0, "already_applied": 0, "mismatch": 0,
+              "missing": 0, "error": None}
+    try:
+        with open(GRADE_CORRECTIONS_PATH, encoding="utf-8") as f:
+            corrections = json.load(f)
+    except (OSError, ValueError) as exc:
+        result["error"] = "grade_corrections.json unreadable: %s" % exc
+        log_ingest(cur, "grade_corrections", day, "pick_grades", 0, 0,
+                   {"correction_file_error": str(exc)[:300]},
+                   GRADE_CORRECTIONS_PATH,
+                   "correction file unreadable — delivered grades kept this run")
+        return result
+    for e in corrections:
+        if e.get("run_date") != day:
+            continue
+        try:
+            cur.execute(
+                "UPDATE pick_grades SET grade=?, grade_word=?, profit_units=?, "
+                "profit_fraction=?, result_txt=?, ht_result_txt=?, "
+                "not_gradeable_reason=? "
+                "WHERE fixture_id=? AND run_date=? AND board_version=? "
+                "AND market=? AND outcome=? AND grade=?",
+                (e["grade"], e["grade_word"], e["profit_units"],
+                 e["profit_fraction"], e["result_txt"], e["ht_result_txt"],
+                 e["not_gradeable_reason"], e["fixture_id"], e["run_date"],
+                 e["board_version"], e["market"], e["outcome"],
+                 e["delivered_grade"]))
+        except Exception as exc:  # noqa: BLE001 — one bad entry must not kill the day
+            result["mismatch"] += 1
+            result.setdefault("errors", []).append(
+                "%s: %s" % (e.get("fixture_id"), str(exc)[:200]))
+            continue
+        if cur.rowcount == 1:
+            result["applied"] += 1
+            continue
+        # 0 rows: already corrected, mismatched, or missing — tell them apart.
+        row = cur.execute(
+            "SELECT grade FROM pick_grades WHERE fixture_id=? AND run_date=? "
+            "AND board_version=? AND market=? AND outcome=?",
+            (e["fixture_id"], e["run_date"], e["board_version"],
+             e["market"], e["outcome"])).fetchone()
+        if row is None:
+            result["missing"] += 1
+        elif row[0] == e["grade"]:
+            result["already_applied"] += 1
+        else:
+            result["mismatch"] += 1
+    if (result["applied"] or result["already_applied"] or result["mismatch"]
+            or result["missing"]):
+        reasons = {"already_applied": result["already_applied"],
+                   "mismatch": result["mismatch"],
+                   "missing": result["missing"]}
+        if result.get("errors"):
+            reasons["errors"] = result["errors"]
+        log_ingest(cur, "grade_corrections", day, "pick_grades",
+                   result["applied"], result["mismatch"] + result["missing"],
+                   {k: v for k, v in reasons.items() if v},
+                   GRADE_CORRECTIONS_PATH,
+                   "D-55 corrections for %s: applied=%d, already_applied=%d, "
+                   "mismatch=%d, missing=%d" % (
+                       day, result["applied"], result["already_applied"],
+                       result["mismatch"], result["missing"]))
+    return result
+
+
 def load_day_outcome_rows(cur, day):
     run = os.path.join(RUNS, day)
     op = os.path.join(run, "outcome_rows.json")
@@ -2124,6 +2230,7 @@ def main():
             print("  slips:", load_day_slips(cur, day))
             print("  results:", load_day_results(cur, day))
             print("  scores:", load_day_scores(cur, day))
+            print("  grade_corrections:", apply_grade_corrections(cur, day))
             print("  outcome_rows:", load_day_outcome_rows(cur, day))
             print("  closing:", load_day_closing(cur, day))
             print("  enrichment:", load_day_enrichment(cur, day))
