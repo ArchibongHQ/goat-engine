@@ -24,9 +24,42 @@ import os
 import sys
 
 import corners_pricing as cp
-from corners_pressure_shadow import _corners_markets, _load_json
 
 LOG_NAME = "corners_coverage_shadow.jsonl"
+
+
+def _corners_markets(event):
+    """{market name: {outcome: odds}} for corners markets only."""
+    out = {}
+    for market in ((event.get("odds") or {}).get("markets")) or []:
+        name = market.get("name") or ""
+        if "Corner" not in name:
+            continue
+        book = out.setdefault(name, {})
+        outcomes = market.get("outcomes") or {}
+        if isinstance(outcomes, dict):
+            for desc, odds in outcomes.items():
+                if isinstance(odds, (int, float)):
+                    book[desc] = odds
+        else:
+            for outcome in outcomes:
+                if isinstance(outcome, dict):
+                    desc = outcome.get("desc") or outcome.get("name")
+                    odds = outcome.get("odds")
+                    if desc and isinstance(odds, (int, float)):
+                        book[desc] = odds
+    return out
+
+
+def _load_json(path):
+    if os.path.exists(path):
+        with open(path) as fh:
+            return json.load(fh)
+    if os.path.exists(path + ".gz"):
+        import gzip
+        with gzip.open(path + ".gz", "rt") as fh:
+            return json.load(fh)
+    return None
 
 
 def shadow_rows(event_id, markets, ngr):
