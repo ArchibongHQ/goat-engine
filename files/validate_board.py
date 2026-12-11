@@ -125,17 +125,10 @@ except ImportError:  # layout without goat_scoring.py alongside:
     # and reports it (see _r22_weights) instead of failing silently.
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
-NO_BET_CODES = {"kicked_off", "buffer", "no_markets", "srl", "data_void",
-                # Phase 3 (10 Dec 2026): the edge gate's No bet — no
-                # story-aligned market with positive calibrated edge.
-                "no_positive_edge",
-                # D-42 (10 Dec 2026): non-senior / no-story exclusion
-                # (flag-gated, default OFF) — see goat_merge.py.
-                "d42_non_senior", "d42_no_story",
-                # Batch A board gate (11 Dec 2026, F-310): five
-                # no-bet buckets plus longshot/quarantine labels.
-                "no_data", "no_value", "story_value_conflict",
-                "nonsenior_thin", "longshot_watch", "edge_quarantine"}
+# F-329: the NO_BET enum lives in no_bet_codes.py only. The hand-copied
+# literal that used to sit here missed board_gate's "coherence_gate"
+# (F-326), so coherence-blocked NO_BETs failed R21 permanently.
+from no_bet_codes import NO_BET_CODES  # noqa: E402
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds
