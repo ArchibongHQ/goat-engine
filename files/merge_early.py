@@ -29,6 +29,41 @@ Modes:
 import json, math, os, sys
 from datetime import datetime, timezone
 
+# D-63 (11 Dec 2026): early-pass selections are gated at early-merge
+# time, before booking, with the same Batch A rules as the main
+# board. The cohort audit found early picks the worst cohort
+# (-66.1% ROI) because they shipped exempt and were only recorded
+# post-booking. board_gate is stdlib-only; a missing gate fails
+# closed (no ungated early board may be booked).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from board_gate import gate_early_verdicts
+except ImportError as _bg_err:  # pragma: no cover - staged layout
+    gate_early_verdicts = None
+    _BOARD_GATE_ERR = _bg_err
+else:
+    _BOARD_GATE_ERR = None
+
+
+def _gate_early_or_die(verdicts):
+    if gate_early_verdicts is None:
+        raise SystemExit(
+            "board_gate unavailable (%s) -- early board not gated, "
+            "do not book" % _BOARD_GATE_ERR)
+    # Early candidates (when the driver persisted them) let a
+    # violating pick fall through to the next story-aligned market
+    # instead of only becoming a no-bet. Missing file = no pool.
+    candidates = {}
+    cand_path = os.path.join(RUN, "early_candidates.json")
+    if os.path.exists(cand_path):
+        try:
+            doc = load(cand_path)
+            if isinstance(doc, dict):
+                candidates = doc
+        except Exception:
+            candidates = {}
+    return gate_early_verdicts(verdicts, candidates)
+
 RUN = "/home/hatch/workspace/daily-runs/2026-12-06"
 DATE = "2026-12-06"
 
@@ -243,23 +278,30 @@ def main():
             verdicts.extend(vs)
         ids = [v["eventId"] for v in verdicts]
         assert len(ids) == len(set(ids)), "duplicate eventIds across slices"
-        assert len(verdicts) == 26, f"expected 26 verdicts, got {len(verdicts)}"
         for v in verdicts:
-            assert v.get("verdict") == "SELECTION", v["eventId"]
+            assert v.get("verdict") in ("SELECTION", "NO_BET"), v["eventId"]
             keys = list((v.get("evaluated_families") or {}).keys())
             assert keys == FAMILIES, f"{v['eventId']}: family keys {keys}"
             for k in FAMILIES:
                 assert (v["evaluated_families"][k].get("combined_score") is not None), \
                     f"{v['eventId']}: family {k} has no combined_score"
-            assert v.get("specifier") is not None, v["eventId"]
-            assert v.get("bookAs", {}).get("specifier") is not None, v["eventId"]
+            if v.get("verdict") == "SELECTION":
+                assert v.get("specifier") is not None, v["eventId"]
+                assert v.get("bookAs", {}).get("specifier") is not None, v["eventId"]
         verdicts.sort(key=lambda v: v["kickoff_wat"])
+        # D-63: gate BEFORE slips are built or anything is booked.
+        gate_report = _gate_early_or_die(verdicts)
+        print(f"board_gate (early): {gate_report['counts']}")
+        selections = [v for v in verdicts if v.get("verdict") == "SELECTION"]
         VERDICTS_BY_ID = {v["eventId"]: v for v in verdicts}
         atomic_write(os.path.join(RUN, "early_verdicts.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
-                      "verdicts": verdicts})
-        legs = [leg(v) for v in sorted(verdicts, key=lambda v: v["combined_score"], reverse=True)]
-        senior_v, nonsenior_v = split_nonsenior(verdicts)
+                      "verdicts": verdicts,
+                      "longshot_watch": gate_report.get("longshot_watch", []),
+                      "quarantined": gate_report.get("quarantined", []),
+                      "board_gate": gate_report})
+        legs = [leg(v) for v in sorted(selections, key=lambda v: v["combined_score"], reverse=True)]
+        senior_v, nonsenior_v = split_nonsenior(selections)
         senior_legs = [leg(v) for v in sorted(senior_v, key=lambda v: v["combined_score"], reverse=True)]
         nonsenior_legs = [leg(v) for v in sorted(nonsenior_v, key=lambda v: v["combined_score"], reverse=True)][:NONSENIOR_MAX_LEGS]
         s = slip_doc("Overnight", "Overnight", senior_legs,
@@ -284,6 +326,10 @@ def main():
     if mode == "rebuild":
         doc = load(os.path.join(RUN, "early_verdicts.json"))
         verdicts = doc["verdicts"]
+        # D-63 second line: post-self-check swaps are re-gated before
+        # the supported-only rebuild that booking consumes.
+        gate_report = _gate_early_or_die(verdicts)
+        print(f"board_gate (early rebuild): {gate_report['counts']}")
         VERDICTS_BY_ID = {v["eventId"]: v for v in verdicts}
         elig, inelig = [], []
         for v in verdicts:
@@ -306,6 +352,7 @@ def main():
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
         report = {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+                  "board_gate": gate_report,
                   "eligible": [{"eventId": v["eventId"], "match": f"{v['home']} v {v['away']}",
                                 "market": (v.get("bookAs") or {}).get("market_name") or v.get("market"),
                                 "outcome": (v.get("bookAs") or {}).get("selection_desc") or v.get("outcome"),
