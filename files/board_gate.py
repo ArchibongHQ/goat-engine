@@ -53,6 +53,11 @@ as an error, not value. See the PR description for sources.
 """
 import json
 import os
+
+try:
+    import coherence_gate
+except Exception:  # pragma: no cover
+    coherence_gate = None
 import re
 import sys
 
@@ -189,6 +194,12 @@ def selection_violations(v):
         out.append("below_confidence_floor")
     if story_against(v) and not has_override_reason(v):
         out.append("story_against_without_reason")
+    # F-326 coherence: one calibrated basis; uplift/raw<=0/negative
+    # EV/evidence-delta>10/odds-implied-only never ship.
+    if coherence_gate is not None:
+        for viol in coherence_gate.coherence_violations(v):
+            if viol not in out:
+                out.append(viol)
     return out
 
 
@@ -224,7 +235,10 @@ def _aligned(c, v):
         return False
     sp = v.get("story_pick") or {}
     if not sp:
-        return True  # no story pick recorded: eligible pool is the pool
+        # Peter 21:26: fall-through is story-directed only. With no
+        # story pick recorded, only an explicitly story-aligned
+        # candidate may replace the shipped pick.
+        return c["story_aligned"] is True
     if sp.get("market") and c["market"] == sp.get("market"):
         return True
     if sp.get("family") and c["family"] == sp.get("family"):
@@ -263,6 +277,11 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
         if c["value_edge"] is None or c["value_edge"] <= 0:
             continue
         if c["raw_edge"] is not None and c["raw_edge"] > RAW_EDGE_CAP:
+            continue
+        if c["raw_edge"] is not None and c["raw_edge"] <= 0:
+            continue  # F-326: uplift-manufactured value never ships
+        _ev = _num(raw_c.get("ev_value"))
+        if _ev is not None and _ev < 0:
             continue
         if min_odds is not None and (c["odds"] is None
                                      or c["odds"] <= min_odds):
@@ -506,6 +525,9 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             counts["equal_lambda_flagged"] += 1
         if v.get("verdict") == "SELECTION":
             counts["selections_before"] += 1
+            if coherence_gate is not None and not (
+                    early_exempt and v.get("early_pass_done")):
+                coherence_gate.normalise(v)
             violations = selection_violations(v)
             if violations and early_exempt and v.get("early_pass_done"):
                 # Already booked in the overnight early pass: the merge
@@ -563,6 +585,22 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                    RAW_EDGE_CAP))
                         bucket = "no_value"
                         code = "edge_quarantine"
+                    elif any(x in violations for x in (
+                            "raw_edge_nonpositive", "negative_ev",
+                            "evidence_delta_gt_10",
+                            "odds_implied_only")):
+                        counts["coherence_blocked"] = counts.get(
+                            "coherence_blocked", 0) + 1
+                        rule = ("coherence gate (F-326): %s -- value "
+                                "judged on calibrated c_hat %s%%, raw "
+                                "edge %s pts, EV %s pts; uplift-only, "
+                                "negative-EV and evidence-contradicted "
+                                "picks never ship"
+                                % (", ".join(violations),
+                                   _fmt(_num(v.get("c_hat"))),
+                                   _fmt(_num(v.get("raw_edge"))),
+                                   _fmt(_num(v.get("ev_value")))))
+                        bucket, code = "no_value", "coherence_gate"
                     elif "negative_value_edge" in violations:
                         counts["negative_edge_blocked"] += 1
                         rule = ("negative value edge (%s pts) never "

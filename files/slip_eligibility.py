@@ -55,6 +55,11 @@ from collections import Counter
 
 import slip_builder
 
+try:
+    import coherence_gate
+except Exception:  # pragma: no cover
+    coherence_gate = None
+
 HARD_CODES = ("D2", "D3", "D7", "D8")  # Phase 5 HARD_ARITHMETIC_CODES
 DATA_RICH_MIN = 80
 HIGH_CONF_MIN = 75.0
@@ -156,6 +161,19 @@ def eligibility_v2(v, cfg):
     # F-305 (11 Dec): base eligibility already implements scoped
     # flags (model labels eligible, hard M1 excluded); v2 adds the
     # hard D-code exclusion and the Batch B reason vocabulary.
+    # F-326: evidence recomputation contradicting the claimed
+    # probability by >5 pts blocks slip eligibility (board-only,
+    # labelled); >10 already blocked the selection at board gate.
+    if coherence_gate is not None:
+        _delta = coherence_gate.evidence_delta(v)
+        if _delta is not None and _delta > coherence_gate.EVIDENCE_SLIP_MAX:
+            return False, "evidence_delta_gt_5:%.1f" % _delta
+        _ev = _num(v.get("ev_value"))
+        if _ev is not None and _ev < 0:
+            return False, "negative_ev"
+        _raw = _num(v.get("raw_edge"))
+        if _raw is not None and _raw <= 0:
+            return False, "raw_edge_nonpositive"
     info = classify_flag(v)
     if info["hard_codes"]:
         return False, "verifier_flag_hard:%s" % ",".join(info["hard_codes"])

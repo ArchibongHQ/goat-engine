@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Story gate (F-326): selections data-backed, story-directed only.
+"""Story gate (F-327): selections data-backed, story-directed only.
 
 Peter's standing rule (11 Dec 2026 21:26 WAT): every selection is
 data-backed and directed by the story selector; fall-through only

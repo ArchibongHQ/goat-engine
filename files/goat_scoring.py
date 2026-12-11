@@ -1695,7 +1695,7 @@ def _decide_pick_gated(cands, story_verdict):
     recorded: matched entries with their edge (the winner flagged
     chosen), failed entries with WHY they failed (edge at or below
     0, or no eligible candidate), so the choice is auditable. If no story market is gated, the
-    NO pick ships (F-326 story gate) — the story had no gated
+    NO pick ships (F-327 story gate) — the story had no gated
     market, so there is nothing story-aligned to fall through to,
     and a non-story max-EDGE pick must not stand in its place.
     If the gated pool is empty
@@ -1793,7 +1793,7 @@ def _decide_pick_gated(cands, story_verdict):
             story_market_used = _best[4]
             _best[5]["chosen"] = True
     if story_verdict and story_candidate is None:
-        # F-326 story gate (Peter 11 Dec 21:26 WAT): selections are
+        # F-327 story gate (Peter 11 Dec 21:26 WAT): selections are
         # story-directed only. No story-aligned market cleared the
         # edge gate, so NO pick ships — the old max-EDGE non-story
         # fallback is gone. Honest No bet, disagreement truthful.
@@ -1807,7 +1807,7 @@ def _decide_pick_gated(cands, story_verdict):
                 "reason": ("story gate: no story-aligned market with "
                            "positive edge (%d story market(s) tried); "
                            "non-story max-EDGE pick does not ship "
-                           "(F-326)" % len(fallthrough)),
+                           "(F-327)" % len(fallthrough)),
                 "story_fallthrough": fallthrough,
                 "story_market_used": None,
                 "gated_pool_size": len(gated),

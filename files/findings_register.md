@@ -4019,7 +4019,6 @@
 - Fix: record-only `early_story_shadow.py` (no driver imports it, test-enforced; fail-open, never blocks booking) logs early pick vs story pick vs simulated binding per fixture. Cron mirror note added; live cron body application is the parent step after tonight's 22:00 run so tonight is undisturbed. Promotion bar: >=7 shadow nights, simulated median claimed edge materially below max-edge median and gate-pass rate at least equal, then bind in merge_early behind a flag, Batch A gate unchanged.
 - Verifier: `files/tests/test_early_story_shadow.py` (5 tests).
 
-
 ### F-324 — Fresh-board audit Batch A: kicked-off leg, Tier 1 NO_BET, best-line floor, silent exclusions
 
 - Date: 2026-12-11
@@ -4044,7 +4043,17 @@
 - Research: rate evidence in-repo — prep_snapshot_odds 1s pace on 599 fixtures hit bizCode 19411 ~30%, 3s cleared it; widening is a capped tail pass (<=80 calls) after Stage 1's one-call-per-fixture, so 1s pace plus 19411 rejection is proportionate, pace env raised on big days. No invented markets: widening only re-reads the book's own detail endpoint.
 - Verifier: `files/tests/test_inventory_widening.py` (6 tests) plus dry-run proof on recorded 11 Dec run folder.
 
-### F-326 — Story gate: selections story-directed only, no non-story fallback
+### F-326 — Confidence uplift, dual EV basis, unshrunk halves rates shipped
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/coherence_gate.py`, `files/board_gate.py`, `files/slip_eligibility.py`.
+- Claim: fresh-board audits 03/04: confidence >= raw_prob on 43/51 (template uplift, no calibration discount credited), 9 negative-EV picks shipped claiming positive value, 5 raw_edge <= 0, Both Halves raw = unshrunk last-10 rate, 15 evidence-delta > 5 pts, DC edge_basis split EV/implied.
+- Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/03-data-backing.md`, `04-coherence.md`; replay of fresh verdicts through gated board: 51 -> 28 selections, 21 coherence-blocked, 0 negative-EV/raw<=0 shipped, remaining violations none.
+- Status: fixed
+- Fix: c_hat = raw - band discount capped at raw (discount credited, uplift never); confidence/value/raw/EV recomputed on single calibrated push-adjusted basis; hard-block raw<=0, value<=0, EV<0, evidence delta >10 selection / >5 slips, odds-implied-only; Both Halves Beta shrinkage toward evidence recomputation or 0.65 prior (weight 10); DC/DNB printed p_win_dc/p_push/dc_basis; fall-through story-directed only. Research: Efron-Morris shrinkage, Brown 2008, Guo et al. 2017 calibration.
+
+### F-327 — Story gate: selections story-directed only, no non-story fallback
 
 - Date: 2026-12-11
 - Severity: HIGH
