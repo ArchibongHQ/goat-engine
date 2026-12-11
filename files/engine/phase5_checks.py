@@ -289,7 +289,7 @@ def m1_gap(verdict, rederived):
 
 
 def leg_outcome(leg):
-    """Split outcome for one leg (F-328): integrity vs model opinion.
+    """Split outcome for one leg (F-329): integrity vs model opinion.
 
     Root cause of supported=0/51 on the 11 Dec fresh board: the old
     tri-state required AGREE, and AGREE required every D-check to

@@ -2962,7 +2962,8 @@ def index_inventory(event):
            "clean_sheet": {}, "draw_or_btts": None, "excluded": None,
            "dc_total": None,
            "rtg": None, "or_markets": [], "h2dc": None,
-           "counts": {f.lower(): [] for f in COUNT_STORIES}}
+           "counts": {**{f.lower(): [] for f in COUNT_STORIES}, "corners_1h": []},
+           "corners_markets": []}
     for mk in markets:
         if not isinstance(mk, dict):
             continue
@@ -3052,7 +3053,14 @@ def index_inventory(event):
             # must never fall into the goals-handicap or halves
             # buckets. Extended corner types are shadow/recorded via
             # market_register; total/team Over lines still reach the
-            # count pool below.
+            # count pool below. F-328: every offered corner market
+            # indexed in corners_markets; 1H lines separate counts,
+            # never pooled with full-time.
+            idx["corners_markets"].append(
+                {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+                 "outcomes": clean})
+            _fam = "corners_1h" if ("1st half" in lname
+                                    or "first half" in lname) else "corners"
             for label, o in clean.items():
                 line = _parse_line_from_label(label)
                 if line is None:
@@ -3060,7 +3068,7 @@ def index_inventory(event):
                 side = "over" if label.strip().lower().startswith("over") else (
                     "under" if label.strip().lower().startswith("under") else None)
                 if side:
-                    idx["counts"]["corners"].append((line, side, o, name))
+                    idx["counts"][_fam].append((line, side, o, name))
         elif " or over " in lname or " or under " in lname:
             # §3(a) arm: result-or-goals OR markets ("Home Team Or Over
             # X.5", "Away Team Or Over X.5", "Draw Or Over X.5"). The
