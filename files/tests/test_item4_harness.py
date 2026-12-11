@@ -27,6 +27,11 @@ from football_data_loader import (
 )
 
 
+# Class-level guard: setUp copies the 1 Dec run files, and unittest
+# runs setUp before any method-level guard wrapper, so a method guard
+# errors in setUp on machines without the run folder (CI) instead of
+# skipping. Every test in this class needs the fixture.
+@requires_fixture("runs_2026_12_01")
 class TestReplaySnapshot(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="goat_item4_")
@@ -42,7 +47,6 @@ class TestReplaySnapshot(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    @requires_fixture("runs_2026_12_01")
     def test_unscored_replay_reproduces_ranking_no_roi(self):
         # One-day archive, no results file: ranking only, no ROI claimed.
         out = replay_snapshot(self.tmp)
@@ -60,7 +64,6 @@ class TestReplaySnapshot(unittest.TestCase):
         self.assertEqual(out["top_40"][0], ranked[0]["eventId"])
         self.assertEqual(out["top_40"][-1], ranked[39]["eventId"])
 
-    @requires_fixture("runs_2026_12_01")
     def test_scored_replay_reproduces_known_totals(self):
         # SYNTHETIC results: every selection WINS at its own odds.
         # Known totals: hit rate 1.0; ROI = mean(odds) - 1.
@@ -80,7 +83,6 @@ class TestReplaySnapshot(unittest.TestCase):
         band_n = sum(b["n"] for b in out["by_odds_band"].values())
         self.assertEqual(band_n, len(self.selections))
 
-    @requires_fixture("runs_2026_12_01")
     def test_scored_replay_mixed_outcomes_and_pushes(self):
         rows = []
         for i, v in enumerate(self.selections):
@@ -107,7 +109,6 @@ class TestReplaySnapshot(unittest.TestCase):
                         - len(self.selections)) / len(self.selections)
         self.assertAlmostEqual(out["overall"]["roi"], round(expected_roi, 4))
 
-    @requires_fixture("runs_2026_12_01")
     def test_sharp_close_optional_passthrough(self):
         # SYNTHETIC results + an optional sharp-closing map: scored rows
         # carry it, the totals are unchanged, and without it sharp_rows=0.

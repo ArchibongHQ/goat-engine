@@ -270,12 +270,25 @@ class TestD27RegisterAndMaps(unittest.TestCase):
         # NOTE: convert_families.py is deliberately NOT here — it is
         # the frozen 2 Dec migration script and stays at 18 keys
         # (Phase 1 ruling, test_convert_canonical_stays_eighteen).
-        for name, pattern in (
-                ("tests/golden_check.py", r"CANONICAL = \[(.*?)\]"),
-                ("run_checklist.py", r"CANONICAL = \{(.*?)\}")):
-            src = _read(name)
-            self.assertIn("clean_sheet",
-                          _keys_list(src, pattern), name)
+        src = _read("tests/golden_check.py")
+        self.assertIn("clean_sheet",
+                      _keys_list(src, r"CANONICAL = \[(.*?)\]"),
+                      "tests/golden_check.py")
+        # run_checklist.py no longer hardcodes a CANONICAL literal
+        # (11 Dec 2026): it derives the register from goat_merge.py
+        # WHITELIST_FAMILIES + CUT_FAMILIES, the single source. Pin
+        # that source instead of a copy that can stale.
+        checklist = _read("run_checklist.py")
+        self.assertIn("CANONICAL = _family_register()", checklist)
+        merge_src = _read("goat_merge.py")
+        register = []
+        for var in ("WHITELIST_FAMILIES", "CUT_FAMILIES"):
+            register += _keys_list(
+                merge_src, var + r" = frozenset\(\{(.*?)\}\)")
+        self.assertIn("clean_sheet", register, "goat_merge register")
+        for fam in ("anytime_goalscorer", "shots_on_target",
+                    "draw_or_btts"):
+            self.assertIn(fam, register, "goat_merge register")
         src = _read("merge_early.py")
         self.assertIn("clean_sheet",
                       _keys_list(src, r"FAMILIES = \[(.*?)\]"))
