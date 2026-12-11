@@ -251,7 +251,14 @@ def check_cost_cap(cost):
 
 
 def build_cost_block(cost):
-    """The manifest cost block. Unknown figures are 'not_available'."""
+    """The manifest cost block. Unknown figures are 'not_available'.
+
+    Batch G2 (11 Dec 2026): cost.json is required by close-out OR the
+    manifest must say so explicitly. The block therefore always carries
+    a top-level status: "recorded" when a cost feed was supplied,
+    "not_tracked" (with the reason) when it was absent/empty -- never
+    a silent gap and never an invented zero."""
+    recorded = isinstance(cost, dict) and bool(cost)
     cost = cost if isinstance(cost, dict) else {}
     calls = cost.get("oddspapi_calls")
     mtd = cost.get("oddspapi_calls_month_to_date")
@@ -278,6 +285,10 @@ def build_cost_block(cost):
             "status": "not_available",
         }
     return {
+        "status": "recorded" if recorded else "not_tracked",
+        "not_tracked_reason": (None if recorded else
+                               "cost.json absent or empty at close-out; "
+                               "per-run cost explicitly not tracked"),
         "oddspapi": oddspapi,
         "bookie_calls": cost.get("bookie_calls")
         if isinstance(cost.get("bookie_calls"), (int, float)) else None,
