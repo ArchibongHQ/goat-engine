@@ -56,14 +56,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.expanduser("~/workspace/daily-runs")
 DAY9 = os.path.join(RUNS, "2026-12-09")
 DAY10 = os.path.join(RUNS, "2026-12-10")
+
+
+def _json_present(path):
+    # Archived run folders gzip delivered JSON in place.
+    return os.path.isfile(path) or os.path.isfile(path + ".gz")
+
+
 DAY9_MISSING = not (
     os.path.isdir(DAY9)
-    and os.path.isfile(os.path.join(DAY9, "verdicts.json"))
-    and os.path.isfile(os.path.join(DAY9, "story_verdicts.json")))
+    and _json_present(os.path.join(DAY9, "verdicts.json"))
+    and _json_present(os.path.join(DAY9, "story_verdicts.json")))
 DAY10_MISSING = not (
     os.path.isdir(DAY10)
-    and os.path.isfile(os.path.join(DAY10, "verdicts.json"))
-    and os.path.isfile(os.path.join(DAY10, "story_verdicts.json")))
+    and _json_present(os.path.join(DAY10, "verdicts.json"))
+    and _json_present(os.path.join(DAY10, "story_verdicts.json")))
 
 sys.path.insert(0, os.path.dirname(HERE))  # files/
 sys.path.insert(0, HERE)  # tests/: test_story_merge_time helpers
@@ -114,6 +121,15 @@ def flags(p2, p3):
 
 
 def load_day(run_dir):
+    # Runtime guard (the DAY*_MISSING skipIf flags are import-time):
+    # archival may gzip the folder mid-suite — plain or .gz both load
+    # via gm.load_json — but a folder removed outright must skip with
+    # a clear reason, never error.
+    for _name in ("verdicts.json", "story_verdicts.json", "events.json"):
+        if not _json_present(os.path.join(run_dir, _name)):
+            raise unittest.SkipTest(
+                "recorded day fixture absent: %s" % os.path.join(
+                    run_dir, _name))
     stories, _ = gm.load_story_verdicts(
         os.path.join(run_dir, "story_verdicts.json"))
     cands = {}
@@ -121,9 +137,9 @@ def load_day(run_dir):
         doc, _ = gm.load_batch_candidates(
             os.path.join(run_dir, "analysis_results"), n)
         cands[n] = doc
-    doc = json.load(open(os.path.join(run_dir, "verdicts.json")))
-    with open(os.path.join(run_dir, "events.json")) as f:
-        ev = gm.events_by_id(json.load(f))
+    doc = gm.load_json(os.path.join(run_dir, "verdicts.json"))
+    ev = gm.events_by_id(
+        gm.load_json(os.path.join(run_dir, "events.json")))
     return stories, cands, doc["verdicts"], ev
 
 

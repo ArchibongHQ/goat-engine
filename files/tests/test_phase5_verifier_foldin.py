@@ -34,7 +34,7 @@ FILES = os.path.dirname(HERE)
 REPO = os.path.dirname(FILES)
 sys.path.insert(0, FILES)
 
-from ci_skip import requires_path  # noqa: E402
+from ci_skip import load_json_file, requires_path  # noqa: E402
 
 from engine import phase5_checks as p5  # noqa: E402
 from engine.goal_verifier_evidence import resolve_lambdas  # noqa: E402
@@ -341,17 +341,19 @@ class TestWiring(unittest.TestCase):
 class TestC2Surfacing(unittest.TestCase):
     """(g) the four 9 Dec fixtures surface even unapplied."""
 
-    @requires_path(RUNS_9DEC)
+    @requires_path(os.path.join(RUNS_9DEC, "verdicts.json"),
+                   os.path.join(RUNS_9DEC, "story_verdicts.json"),
+                   os.path.join(RUNS_9DEC, "events.json"))
     def test_four_unapplied_fixtures_surface(self):
         from engine.phase5_checks import surface_c2_disagreements
-        with open(os.path.join(RUNS_9DEC, "verdicts.json")) as f:
-            board = json.load(f)["verdicts"]
-        with open(os.path.join(RUNS_9DEC, "story_verdicts.json")) as f:
-            story_doc = json.load(f)
+        board = load_json_file(
+            os.path.join(RUNS_9DEC, "verdicts.json"))["verdicts"]
+        story_doc = load_json_file(
+            os.path.join(RUNS_9DEC, "story_verdicts.json"))
         found = surface_c2_disagreements(board, story_doc)
         found_ids = {d["eventId"] for d in found}
-        with open(os.path.join(RUNS_9DEC, "events.json")) as f:
-            events_doc = json.load(f)
+        events_doc = load_json_file(
+            os.path.join(RUNS_9DEC, "events.json"))
         events_list = (events_doc if isinstance(events_doc, list)
                        else list(events_doc.values()))
         for home, away in C2_FIXTURES_9DEC:

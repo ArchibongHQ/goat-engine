@@ -124,6 +124,7 @@ confidence / raw_prob) is a problem, not a silent pass.
 """
 
 import copy
+import gzip
 import json
 import math
 import os
@@ -1350,6 +1351,15 @@ def normalise_board(verdicts, events_by_id=None, enrichment_by_id=None,
 
 
 def load_json(path):
+    # Archived run folders gzip delivered JSON in place; a plain
+    # path resolves to its .gz sibling when only that remains.
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    gz = path + ".gz"
+    if os.path.isfile(gz):
+        with gzip.open(gz, "rt", encoding="utf-8") as f:
+            return json.load(f)
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
@@ -1473,7 +1483,7 @@ def load_story_verdicts(path):
     A missing/unparseable file is a fail-open no-op upstream, never an
     exception here.
     """
-    if not os.path.exists(path):
+    if not os.path.exists(path) and not os.path.exists(path + ".gz"):
         return {}, "no_story_file"
     try:
         doc = load_json(path)
@@ -1512,7 +1522,7 @@ def load_batch_candidates(candidates_dir, batch_no):
     fail-open per fixture upstream (the pick stands, counted).
     """
     path = os.path.join(candidates_dir, "batch_%d_candidates.json" % batch_no)
-    if not os.path.exists(path):
+    if not os.path.exists(path) and not os.path.exists(path + ".gz"):
         return {}, "missing"
     try:
         doc = load_json(path)
