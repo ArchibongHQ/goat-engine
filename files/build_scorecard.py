@@ -176,7 +176,7 @@ FAMILY_NAMES = {
     "corners": "Corners", "cards_shots_fouls_offsides": "Cards, shots and fouls",
 }
 
-# F-329: one plain reason per code in no_bet_codes.NO_BET_CODES;
+# F-330: one plain reason per code in no_bet_codes.NO_BET_CODES;
 # tests/test_no_bet_codes_enum.py fails if this map drifts.
 NO_BET_REASONS = {
     "kicked_off": "It had already kicked off.",

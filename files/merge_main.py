@@ -78,7 +78,7 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 # here drifted — it accepted the retired keys excluded_goals /
 # halves_double_chance and rejected the canonical
 # second_half_goals — so it is deleted, not synced.
-# F-329: single source of truth in no_bet_codes.py (the literal copy
+# F-330: single source of truth in no_bet_codes.py (the literal copy
 # here missed board_gate's "coherence_gate", F-326).
 from no_bet_codes import NO_BET_CODES as PERMITTED_NB_CODES  # noqa: E402
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
