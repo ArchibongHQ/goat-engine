@@ -44,11 +44,13 @@ from goat_merge import (MergeValidationError, apply_d42_exclusion,  # noqa: E402
 # functions above stay hard imports: without them there is no merge.
 try:
     from goat_merge import (apply_story_at_merge,  # noqa: E402
-                            load_batch_candidates, load_story_verdicts)
+                            load_batch_candidates, load_story_verdicts,
+                            propagate_odds_check)
 except ImportError:
     apply_story_at_merge = None
     load_batch_candidates = None
     load_story_verdicts = None
+    propagate_odds_check = None
 # Story at merge time (Option A, 8 Dec 2026): decide_pick /
 # final_story_flags are injected into goat_merge.apply_story_at_merge
 # (goat_merge stays stdlib-only). Same NE13 path order as the batch
@@ -379,6 +381,17 @@ def main():
             problems.append(f"early eventId already in main batches: {v['eventId']}")
         seen.add(v['eventId'])
         verdicts.append(v)
+
+    # D-63: early verdicts were appended after apply_story_at_merge,
+    # so propagate their story odds_check here (merge-owned). R27
+    # then fails closed on any shipped early pick whose story price
+    # was never verified against the book.
+    if propagate_odds_check is not None:
+        _oc_counts = propagate_odds_check(
+            [v for v in verdicts if v.get('early_pass_done')],
+            locals().get('story_by_eid') or {})
+        corrections.append(('odds_check_early', 'propagated',
+                            _oc_counts))
 
     # NE6: canonical merge normalisation (adjudication fixes 2/5/6/7/9/12/15).
     # Runs over the full board (main batches + early verdicts). Correctable

@@ -1472,6 +1472,70 @@ STORY_NEAR_TIE_PTS = 5.0
 _STORY_MARKET_ALIASES = {"btts": "gg/ng"}
 
 
+def _with_odds_check(sv, rec):
+    """Story handoff with its odds_check attached (D-63).
+
+    Recorded story files carry odds_check on the outer record, not
+    inside story_verdict; newer emits carry it in both. Merge-owned
+    propagation needs it on the handoff either way. Returns a copy
+    when attaching, never mutates the loaded record."""
+    if not isinstance(sv, dict) or sv.get("odds_check") is not None:
+        return sv
+    oc = (rec or {}).get("odds_check")
+    if oc is None:
+        return sv
+    out = dict(sv)
+    out["odds_check"] = oc
+    return out
+
+
+def _norm_pick_text(x):
+    return " ".join(str(x or "").strip().lower().split())
+
+
+def propagate_odds_check(verdicts, story_by_eid):
+    """Copy story odds_check onto final verdicts (merge-owned, D-63).
+
+    R27 fails a shipped selection whose odds_check book_odds is None,
+    but only once the field is present -- and until now the merge
+    dropped it, so unverified story odds shipped unlabelled. The
+    check describes the STORY pick, so it propagates only when the
+    final shipped pick is that same market+outcome; on a mismatch
+    the verdict records odds_check_story_mismatch instead of
+    inheriting a check that describes a different leg. Verdicts
+    already carrying odds_check are left alone. Returns counts."""
+    counts = {"propagated": 0, "mismatch": 0, "already_present": 0,
+              "no_story_odds_check": 0}
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        if v.get("odds_check") is not None:
+            counts["already_present"] += 1
+            continue
+        sv = (story_by_eid or {}).get(v.get("eventId")) or {}
+        oc = sv.get("odds_check")
+        if oc is None:
+            counts["no_story_odds_check"] += 1
+            continue
+        book_as = v.get("bookAs") or {}
+        final_market = v.get("market") or book_as.get("market_name")
+        final_outcome = v.get("outcome") or book_as.get("selection_desc")
+        if (_norm_pick_text(final_market)
+                == _norm_pick_text(sv.get("market"))
+                and _norm_pick_text(final_outcome)
+                == _norm_pick_text(sv.get("outcome"))):
+            v["odds_check"] = copy.deepcopy(oc)
+            counts["propagated"] += 1
+        else:
+            v["odds_check_story_mismatch"] = {
+                "story_market": sv.get("market"),
+                "story_outcome": sv.get("outcome"),
+                "final_market": final_market,
+                "final_outcome": final_outcome}
+            counts["mismatch"] += 1
+    return counts
+
+
 def load_story_verdicts(path):
     """story_verdicts.json -> ({eventId: story_verdict dict}, status).
 
@@ -1500,7 +1564,8 @@ def load_story_verdicts(path):
             if not isinstance(rec, dict):
                 continue
             sv = rec.get("story_verdict")
-            by_eid[eid] = sv if isinstance(sv, dict) else rec
+            by_eid[eid] = _with_odds_check(
+                sv if isinstance(sv, dict) else rec, rec)
         return by_eid, "ok"
     else:
         return {}, "unparseable"
@@ -1511,7 +1576,8 @@ def load_story_verdicts(path):
         eid = rec.get("eventId") or (sv or {}).get("eventId")
         if not eid:
             continue
-        by_eid[eid] = sv if isinstance(sv, dict) else rec
+        by_eid[eid] = _with_odds_check(
+            sv if isinstance(sv, dict) else rec, rec)
     return by_eid, "ok"
 
 
@@ -2965,9 +3031,15 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
               "counts": counts}
     if decide_pick is None or final_story_flags is None:
         report["status"] = "no_decide_pick"
+        # odds_check propagation is merge-owned and does not depend
+        # on the story application running (D-63).
+        counts["odds_check"] = propagate_odds_check(
+            verdicts, story_by_eid)
         return report
     if not story_by_eid:
         report["status"] = "no_story_verdicts"
+        counts["odds_check"] = propagate_odds_check(
+            verdicts, story_by_eid)
         return report
     events_by_id = events_by_id or {}
     cand_by_eid = {}
@@ -2997,5 +3069,10 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
         _apply_story_to_verdict(v, story_verdict, dp_list, model,
                                 events_by_id.get(eid), decide_pick,
                                 final_story_flags, counts)
+    # Final picks are settled: propagate the story odds verification
+    # onto matching final verdicts so R27 can fail closed on
+    # unverified story odds (D-63). Early verdicts appended later in
+    # merge_main get the same call there.
+    counts["odds_check"] = propagate_odds_check(verdicts, story_by_eid)
     return report
 

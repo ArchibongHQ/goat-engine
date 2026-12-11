@@ -440,10 +440,15 @@ def _swap_to(v, c, violations, reason=None):
         v["implied_prob"] = c["implied_prob"]
     if c["market_id"] is not None:
         v["market_id"] = c["market_id"]
-        v["bookAs"] = {"market_id": str(c["market_id"]),
-                       "market_name": c["market"],
-                       "selection_desc": c["outcome"],
-                       "specifier": c["specifier"]}
+    # bookAs must always name the shipped leg (early slips book from
+    # it); preserve a known market_id when the candidate lacks one.
+    _ba = v.get("bookAs") or {}
+    v["bookAs"] = {"market_id": str(c["market_id"])
+                   if c["market_id"] is not None
+                   else _ba.get("market_id"),
+                   "market_name": c["market"],
+                   "selection_desc": c["outcome"],
+                   "specifier": c["specifier"]}
     v["board_gate_fallthrough"] = {"from": old, "violations": violations,
                                    "reason": reason or ", ".join(violations),
                                    "to": "%s %s conf %s"
@@ -456,8 +461,16 @@ def _swap_to(v, c, violations, reason=None):
                        c["outcome"], c["confidence"], c["value_edge"]))
 
 
-def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None):
-    """Apply Batch A in place; return the gate report."""
+def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
+                     early_exempt=True):
+    """Apply Batch A in place; return the gate report.
+
+    early_exempt=True (main merge): early-pass picks already booked
+    overnight are recorded, never rewritten. early_exempt=False
+    (early merge, before booking): early-pass selections are gated
+    exactly like main-board selections -- the D-63 cohort audit found
+    early picks the worst cohort (-66.1% ROI) precisely because they
+    shipped exempt."""
     candidates_by_id = candidates_by_id or {}
     events_by_id = events_by_id or {}
     report = {"counts": {"verdicts": len(verdicts), "selections_before": 0,
@@ -491,7 +504,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None):
         if v.get("verdict") == "SELECTION":
             counts["selections_before"] += 1
             violations = selection_violations(v)
-            if violations and v.get("early_pass_done"):
+            if violations and early_exempt and v.get("early_pass_done"):
                 # Already booked in the overnight early pass: the merge
                 # must not rewrite a booked pick. Recorded, not gated.
                 v["board_gate_early_exempt"] = violations
@@ -579,7 +592,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None):
                                         event, keep_prefix=False)
                     counts["no_bet_reasons_written"] += 1
             if v.get("verdict") == "SELECTION" \
-                    and not v.get("early_pass_done"):
+                    and not (early_exempt and v.get("early_pass_done")):
                 # D-63 C1 short-odds preference (not a floor): swap a
                 # <=1.10 pick only to a story-aligned candidate priced
                 # above 1.10 with positive value edge at >=40%
@@ -635,6 +648,19 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None):
                 report["buckets"].get(v["no_bet_bucket"], 0) + 1
         reconcile_reasons(v)
     return report
+
+
+def gate_early_verdicts(verdicts, candidates_by_id=None,
+                        events_by_id=None):
+    """Gate early-pass verdicts at early-merge time, before booking.
+
+    Same Batch A rules as the main board (40% floor, story agreement,
+    raw-edge cap, negative-edge hard gate) with no early exemption:
+    at this point nothing is booked yet, so a violating pick falls
+    through or becomes a labelled longshot_watch / NO_BET and never
+    reaches an early slip. Returns the gate report."""
+    return apply_board_gate(verdicts, candidates_by_id, events_by_id,
+                            early_exempt=False)
 
 
 def _load_candidates(run_dir):

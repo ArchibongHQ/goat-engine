@@ -5429,6 +5429,7 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
                 "final_p": None, "eventId": verdict.get("eventId"),
                 "odds": None, "book_odds": oc.get("book_odds"),
                 "odds_source": oc.get("odds_source"),
+                "odds_check": oc,
                 # Phase 3 (10 Dec 2026): no selection, so no markets
                 # to fall through to — the engine No-bets on the
                 # story side as well.
@@ -5458,6 +5459,7 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
             "eventId": verdict.get("eventId"), "odds": sel.get("odds"),
             "book_odds": oc.get("book_odds"),
             "odds_source": oc.get("odds_source"),
+            "odds_check": oc,
             # Phase 3 (10 Dec 2026): ordered story markets for the
             # engine's fall-through — same-story next line, then the
             # next story in arbitration order.
