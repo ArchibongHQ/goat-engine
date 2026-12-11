@@ -122,6 +122,9 @@ _OVER_UNDER_OUTCOME_RE = re.compile(r"^(Over|Under)\s+(-?\d+(?:\.\d+)?)$")
 _HCP_PAREN_OUTCOME_RE = re.compile(r"^(Home|Away)\s*\(\s*([+-]?\d+(?:\.\d+)?)\s*\)$")
 _HCP_BARE_OUTCOME_RE = re.compile(r"^(Home|Away)\s+([+-]\d+(?:\.\d+)?)$")
 _ASIAN_HCP_DESC_RE = re.compile(r"Asian Handicap\s+([+-]?\d+(?:\.\d+)?)")
+_EURO_HCP_SPEC_RE = re.compile(r"^hcp\s*=\s*(\d+)\s*:\s*(\d+)$")
+_EURO_HCP_OUTCOME_RE = re.compile(r"^(?:Home|Draw|Away)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)$")
+_EURO_HCP_DESC_RE = re.compile(r"^Handicap\s+(\d+)\s*:\s*(\d+)$")
 _TOTAL_DESC_RE = re.compile(r"(?:Over|Under)\s+(-?\d+(?:\.\d+)?)")
 
 
@@ -139,6 +142,12 @@ def parse_specifier_line(specifier):
     text = str(specifier).strip()
     if not text:
         return None, None
+    m = _EURO_HCP_SPEC_RE.match(text)
+    if m:
+        # European handicap starting score, home-relative difference.
+        # The exact outcome ("Home (1:0)") is checked by callers, so
+        # 1:0 cannot bind a 2:1 entry offering a different outcome.
+        return "hcp", float(int(m.group(1)) - int(m.group(2)))
     m = _SPEC_KV_RE.match(text)
     if m:
         return ("total" if m.group(1) in ("total", "line") else "hcp",
@@ -156,9 +165,10 @@ def _entry_line_from_outcome(outcome):
     "Away (-1.5)" and "Home -1.5" / "Away +1.5" -> ("hcp", home-
     relative value): an Away outcome's signed number is negated,
     because the verdict's hcp= specifier is home-relative (hcp=-2
-    is "Away (+2.0)"). Deliberately narrow: "1-4" (Goal Bounds),
-    "0:1" (European handicap) and "2+" (GG/NG) carry no line under
-    these shapes and return (None, None)."""
+    is "Away (+2.0)"). European handicap outcomes carry the starting
+    score ("Home (1:0)" -> hcp +1). Deliberately narrow: "1-4"
+    (Goal Bounds) and "2+" (GG/NG) carry no line under these shapes
+    and return (None, None)."""
     if outcome is None:
         return None, None
     text = str(outcome).strip()
@@ -173,6 +183,9 @@ def _entry_line_from_outcome(outcome):
     if m:
         value = float(m.group(2))
         return "hcp", value if m.group(1) == "Home" else -value
+    m = _EURO_HCP_OUTCOME_RE.match(text)
+    if m:
+        return "hcp", float(int(m.group(1)) - int(m.group(2)))
     return None, None
 
 
@@ -226,6 +239,9 @@ def entry_specifier_line(market, outcome=None):
         m = _ASIAN_HCP_DESC_RE.search(str(text))
         if m:
             return "hcp", float(m.group(1))
+        m = _EURO_HCP_DESC_RE.match(str(text).strip())
+        if m:
+            return "hcp", float(int(m.group(1)) - int(m.group(2)))
         m = _TOTAL_DESC_RE.search(str(text))
         if m:
             return "total", float(m.group(1))
@@ -1798,6 +1814,12 @@ def _bind_by_name(event, family, market, outcome, specifier, market_id=None):
         "btts": ("GG/NG", "BTTS", "Both Teams"), "corners": ("Corner",),
         "halves": ("Win Either Half",), "both_halves": ("Both Halves",),
         "goal_bounds": ("Goal Bounds",),
+        # Or-Over combo entries carry no specifier field; their desc
+        # carries the line ("Away or Over 2.5"), which
+        # specifier_matches reads. Without this family entry D8 fell
+        # through to the loose name scan below and could bind an
+        # unrelated empty-name market.
+        "result_and_totals": ("Or Over", "Result & Total"),
     }
     names = fams.get(family or "")
     if not names:
@@ -1855,12 +1877,33 @@ def _odds_in_payload(event, family, market, outcome, specifier, odds, market_id=
     market, not a same-named sibling (NE12)."""
     bound = _bind_by_name(event, family, market, outcome, specifier, market_id)
     if bound is None:
-        # Fall back: any market whose name contains the verdict's market.
+        # Fall back only to a named market that also agrees on the
+        # recorded market_id (when present), specifier line and
+        # outcome. The old substring scan treated an empty entry name
+        # as contained in every verdict market ("" in market), so D8
+        # read an unrelated Yes price for Or-Over legs and reported
+        # verbatim prices as absent.
         markets = ((event or {}).get("odds") or {}).get("markets") or []
         for m in markets:
-            if isinstance(m, dict) and (market or "") and (market in (m.get("name") or "") or (m.get("name") or "") in market):
-                bound = m
-                break
+            if not isinstance(m, dict):
+                continue
+            name = m.get("name") or ""
+            if not name or not market:
+                continue
+            if market_id is not None and str(m.get("id")) != str(market_id):
+                continue
+            if name != market and market not in name and name not in market:
+                continue
+            if not specifier_matches(specifier, m, outcome):
+                continue
+            outcomes = m.get("outcomes") or {}
+            if isinstance(outcomes, dict) and outcome not in outcomes:
+                continue
+            if isinstance(outcomes, list) and outcome not in [
+                    o.get("name") for o in outcomes if isinstance(o, dict)]:
+                continue
+            bound = m
+            break
     if bound is None:
         return None
     outcomes = bound.get("outcomes") or {}

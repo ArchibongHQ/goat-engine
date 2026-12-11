@@ -1606,14 +1606,37 @@ class TestFullBoardDec2(unittest.TestCase):
         # recorded confidence, so the fitted audit flags
         # CONF_FORMULA_MISMATCH on all of them. Agree 3 / mismatch
         # 174 / unverifiable 1 / skipped 6 are unchanged.
+        # Event-threading re-pin (11 Dec 2026): swaps 4 -> 5,
+        # labels 49 -> 51, keep 131 -> 128. Bringing the live-ahead
+        # event packet into audit_pick/audit_swap_target makes Goal
+        # Bounds audits use the book exact-total partition instead
+        # of Poisson. Exactly three actions move, all Goal Bounds
+        # legs whose claimed raw probability the partition refutes:
+        # (1) sr:match:68380682 (PFK Mash AL Mubarek v FK Neftchi
+        # Fargona, Goal Bounds - Away 2-3+ @1.31) KEEP -> SWAP,
+        # trigger GOAL_AUDIT, claimed 82.7 vs partition 68.9
+        # (delta 13.8, NOT_SUPPORTED); target 1X2 - 2UP Away @1.17
+        # audits SUPPORTED (83.1, delta 1.6), ĉ gain +14.3 pts.
+        # (2) sr:match:72045848 (FK Vardar Skopje v KF Bashkimi
+        # Kumanovo 1947, Goal Bounds 1-4 @1.50) KEEP ->
+        # KEEP_LABELLED, claimed 75.0 vs partition 62.8 (delta
+        # 12.2); proposed 1X2 Home @1.13 target audits
+        # NOT_SUPPORTED, so the swap is reverted and the leg ships
+        # labelled. (3) sr:match:73753210 (Bylis Ballsh v KF
+        # Oriku, Goal Bounds 1-3 @1.53) KEEP -> KEEP_LABELLED,
+        # claimed 71.3 vs partition 58.8 (delta 12.5); proposed
+        # 1X2 Home @1.19 target audits NOT_SUPPORTED, likewise
+        # reverted to a label. Verified by running this board at
+        # the parent and at the event-threading commit: those are
+        # the only action changes.
         self.assertEqual(result["verdict"], "PASS_LABELLED")
         self.assertEqual(result["summary"]["agree"], 3)
         self.assertEqual(result["summary"]["mismatch"], 174)
         self.assertEqual(result["summary"]["unverifiable"], 1)
         self.assertEqual(result["summary"]["skipped"], 6)
-        self.assertEqual(result["summary"]["swaps"], 4)
-        self.assertEqual(result["summary"]["labels"], 49)
-        self.assertEqual(result["summary"]["keep"], 131)
+        self.assertEqual(result["summary"]["swaps"], 5)
+        self.assertEqual(result["summary"]["labels"], 51)
+        self.assertEqual(result["summary"]["keep"], 128)
         self.assertEqual(result.get("reverted_swaps"), [])
         # NE21: the frozen-clock leg — Sporting CP v Uniao de Leiria,
         # Goal Bounds 3-5+ @1.38, kickoff 12:00 WAT. At the frozen
@@ -1735,8 +1758,13 @@ class TestFullBoardDec2(unittest.TestCase):
         # are interim-era, so the fitted audit flags
         # CONF_FORMULA_MISMATCH on every one. NOT_SUPPORTED is
         # unchanged at 15.
-        self.assertEqual(audits, {"WEAKLY_SUPPORTED": 163,
-                                  "NOT_SUPPORTED": 15})
+        # Event-threading re-pin (11 Dec 2026): WEAKLY 163 -> 160,
+        # NOT_SUPPORTED 15 -> 18 — the same three Goal Bounds legs
+        # named in the summary re-pin above (68380682, 72045848,
+        # 73753210), whose partition audits refute their claimed
+        # raw probabilities by 12.2–13.8 pts.
+        self.assertEqual(audits, {"WEAKLY_SUPPORTED": 160,
+                                  "NOT_SUPPORTED": 18})
         # S6 ran on every MISMATCH leg (leg-level s6_evaluation) and
         # found no outlier on this board. D2 power re-pin (6 Dec
         # 2026): no_outlier 163 -> 162 — sr:match:73160512 is now
