@@ -30,6 +30,11 @@ __all__ = [
     "corners_coverage_table",
 ]
 
+try:  # F-327 expanded register; coverage degrades honestly without it
+    from market_register import classify_market, register_summary
+except Exception:  # pragma: no cover
+    classify_market = register_summary = None
+
 # Book market names per evaluated family (the build_batch5 FAM_MARKETS
 # register, completed for the families that driver files elsewhere).
 FAMILY_MARKETS = {
@@ -60,13 +65,25 @@ FAMILY_MARKETS = {
                                  "Excluded Number of Goals"],
     "to_qualify": ["To Qualify"],
     "corners": ["Home Team Total Corners", "Away Team Total Corners",
-                "Corners - Over/Under", "Corner Handicap",
-                "Corners 1X2", "Corner Range"],
+                "Corners - Over/Under", "Corners 1X2", "Corner Handicap",
+                "Corner Range", "Home Team Corner Range",
+                "Away Team Corner Range", "Odd/Even Corners",
+                "1st Half - Total Corners", "1st Half - Corner 1X2",
+                "1st Half - Corner Handicap",
+                "1st Half - Home Total Corners",
+                "1st Half - Away Total Corners",
+                "1st Half - Home Exact Corners",
+                "1st Half - Away Exact Corners",
+                "1st Half - Corner Range",
+                "1st Half - Odd/Even Corners", "Xth Corner",
+                "Last Corner", "1st Half - Xth Corner",
+                "1st Half - Last Corner"],
     "anytime_goalscorer": ["Anytime Goalscorer"],
     "shots_on_target": ["Home Team Shots on Target O/U",
                         "Away Team Shots on Target O/U",
                         "Shots on Target Over/Under"],
     "draw_or_btts": ["Draw Or GG/NG"],
+    "double_chance_total": ["Double Chance & Total"],
     "clean_sheet": ["Home Team Clean Sheet", "Away Team Clean Sheet",
                     "Home Team Win To Nil", "Away Team Win To Nil",
                     "Home Or Any Clean Sheet", "Draw Or Any Clean Sheet",
@@ -88,14 +105,15 @@ FAMILY_STAGE = {
     "totals": "priced", "btts": "priced", "goal_bounds": "priced",
     "excluded_number_of_goals": "priced", "result_and_totals": "priced",
     "both_halves": "priced", "halves": "priced",
-    "second_half_goals": "partial", "draw_or_btts": "partial",
+    "second_half_goals": "partial", "draw_or_btts": "priced",
+    "double_chance_total": "priced",
     "to_qualify": "partial",
     "corners": "partial",        # NB Over lines selectable-path (F-313); all markets shadow-priced record-only (F-328)
     "team_totals": "partial",    # some half/team variants unpriced
     "asian_handicap": "partial", "handicap_3way": "partial",
     "asian_totals": "partial",   # distinct market rarely offered
     "shots_on_target": "partial",
-    "clean_sheet": "partial",    # D-27 flag-gated
+    "clean_sheet": "partial",    # shadow-priced F-327, proof pending
     "anytime_goalscorer": "not priced",   # no player-level model
     "cards_shots_fouls_offsides": "not priced",  # cut family (F-226)
 }
@@ -163,10 +181,25 @@ def board_coverage(fixtures):
             row["priced"] += 1 if c["priced"] else 0
             row["offered_not_priced"] += 1 if c["status"] == "not priced" else 0
             row["not_offered"] += 1 if c["status"] == "not offered" else 0
+    # F-327: selectable = priced AND register stage selectable;
+    # register summary over every offered name (denominator published).
+    all_names = []
+    for fx in fixtures:
+        all_names.extend(fx.get("markets_offered") or [])
+    reg = register_summary(all_names) if register_summary else None
+    for fam, row in fams.items():
+        stage = None
+        if classify_market:
+            names = FAMILY_MARKETS.get(fam) or []
+            if names:
+                stage = classify_market(names[0])["stage"]
+        row["register_stage"] = stage
+        row["selectable"] = row["priced"] if stage == "selectable" else 0
+        row["shadow_priced"] = row["priced"] if stage == "shadow" else 0
     return {"fixtures": len(fixtures),
             "median_markets_offered": (statistics.median(counts)
                                        if counts else 0),
-            "families": fams}
+            "families": fams, "register": reg}
 
 
 def render_coverage_table(board):
@@ -177,8 +210,8 @@ def render_coverage_table(board):
         "%d families evaluated" % (n, board["median_markets_offered"],
                                    len(board["families"])),
         "",
-        "| family | stage | offered | priced | offered, not priced | not offered |",
-        "|---|---|---:|---:|---:|---:|",
+        "| family | stage | offered | priced | selectable | offered, not priced | not offered |",
+        "|---|---|---:|---:|---:|---:|---:|",
     ]
     for fam in sorted(board["families"],
                       key=lambda f: -board["families"][f]["offered_not_priced"]):

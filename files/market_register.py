@@ -1,0 +1,240 @@
+"""Expanded market register (F-327, 11 Dec 2026 audit).
+
+Peter's rule: every market a fixture comes with is analysed and
+considered. The 11 Dec inventory carried 316 distinct market names;
+only 30.7% of rows mapped to the 22-family register and the story
+pool priced 17 market types. This module classifies EVERY book
+market name into a family with an honest stage:
+
+- "selectable": priced from a data-backed basis (the Dixon-Coles
+  score grid / measured rates) and allowed to ship, subject to the
+  normal gates. One grid prices all its groupings coherently --
+  1X2, totals, team totals, handicaps, BTTS, clean sheet and goal
+  bounds are cell sums of the same distribution, so they cannot
+  contradict each other (Dixon & Coles 1997; grid-derivation
+  practice summarised at predictionengine.app/learn/dixon-coles-
+  soccer-model and sekin.in Dixon-Coles write-up, checked 11 Dec).
+- "shadow": priced/recorded for proof accumulation, never ships
+  until its family proof bar passes (corners extended types while
+  the corners NB proof fails; clean sheet; exact-goals variants).
+  An unproven market widened straight into selection repeats the
+  halves mistake: apparent edge from an uncalibrated model is
+  usually model error (footinsights.com, "Can you beat the
+  bookmaker with maths?", checked 11 Dec).
+- "record_only": counted in coverage with a named reason, not
+  priced -- no data basis exists (player props without a player
+  model, bookings/cards cut family, timing/specials). Coverage
+  denominators are published, never silently dropped (coverage-
+  gate auditing practice, dev.to 19.66% coverage audit, checked
+  11 Dec).
+
+Unknown names classify record_only/"unmapped" -- counted, never
+silent. Classification is name-based and ordered: corners and
+player markets are matched before generic handicap/half buckets
+(the audit-06 misfiling: Corner Handicap landed in the goals-
+handicap bucket, 1H corners in halves).
+"""
+
+__all__ = ["classify_market", "register_summary", "STAGES",
+           "SELECTABLE_FAMILIES", "SHADOW_FAMILIES"]
+
+STAGES = ("selectable", "shadow", "record_only")
+
+# family -> (stage, reason)
+_FAMILY_STAGE = {
+    "1x2": ("selectable", "score grid"),
+    "double_chance": ("selectable", "score grid union"),
+    "draw_no_bet": ("selectable", "score grid, push-adjusted"),
+    "asian_handicap": ("selectable", "score grid margin"),
+    "handicap_3way": ("selectable", "score grid margin"),
+    "totals": ("selectable", "score grid"),
+    "asian_totals": ("selectable", "score grid, push-adjusted"),
+    "team_totals": ("selectable", "score grid team margin"),
+    "btts": ("selectable", "score grid"),
+    "both_halves": ("selectable", "measured rate only (D-18)"),
+    "halves": ("selectable", "half tensor / measured rates"),
+    "second_half_goals": ("selectable", "half tensor"),
+    "result_and_totals": ("selectable", "score grid joint"),
+    "goal_bounds": ("selectable", "score grid exact totals"),
+    "excluded_number_of_goals": ("selectable", "score grid exact totals"),
+    "draw_or_btts": ("selectable", "score grid union"),
+    "to_qualify": ("selectable", "derived, labelled cup_tie_derived"),
+    "corners": ("shadow", "NB proof bar not met; existing total/team "
+                          "Over path unchanged, extended types shadow"),
+    "clean_sheet": ("shadow", "grid-priced, no family proof yet"),
+    "win_to_nil": ("shadow", "grid-priced, no family proof yet"),
+    "exact_goals": ("shadow", "grid-priced, no family proof yet"),
+    "winning_margin": ("shadow", "grid-priced, no family proof yet"),
+    "odd_even": ("shadow", "grid-priced, no family proof yet"),
+    "which_team_to_score": ("shadow", "grid-priced, no family proof yet"),
+    "shots_on_target": ("shadow", "partial basis, no family proof yet"),
+    "combos": ("shadow", "joint grid variants, no family proof yet"),
+    "correct_score": ("record_only", "signal only, never a leg"),
+    "ht_ft": ("record_only", "no half-joint proof basis"),
+    "player_props": ("record_only", "no player-level model"),
+    "anytime_goalscorer": ("record_only", "no player-level model"),
+    "cards_shots_fouls_offsides": ("record_only",
+                                   "cut family (F-226), no basis"),
+    "bookings": ("record_only", "cut family, no basis"),
+    "timing": ("record_only", "no timing model"),
+    "specials": ("record_only", "no data basis"),
+    "early_up": ("record_only", "path-dependent, no basis"),
+    "unmapped": ("record_only", "unmapped name, counted not priced"),
+}
+
+SELECTABLE_FAMILIES = frozenset(
+    f for f, (s, _) in _FAMILY_STAGE.items() if s == "selectable")
+SHADOW_FAMILIES = frozenset(
+    f for f, (s, _) in _FAMILY_STAGE.items() if s == "shadow")
+
+
+def _family_for(name, desc=""):
+    n = (name or "").strip()
+    lname = n.lower()
+    ldesc = (desc or "").lower()
+    if not n:
+        return "specials" if desc else "unmapped"
+    # Player / pre-canned first: outcomes name players, no model.
+    if (lname.startswith("player") or lname.startswith("h2h")
+            or "pre-canned" in lname or "smart combo" in lname
+            or "goalscorer" in lname or "first to score" in lname
+            or "team assists" in lname or "to score" in lname
+            and "team" not in lname):
+        if "anytime goalscorer" in lname:
+            return "anytime_goalscorer"
+        return "player_props"
+    # Corners before handicap/half buckets (audit 06 misfiling).
+    if "corner" in lname:
+        return "corners"
+    if "booking" in lname or "card" in lname or "sending off" in lname:
+        return "bookings"
+    if any(k in lname for k in ("foul", "offside", "throw-in",
+                                "goal kick", "tackle", "save",
+                                "posts and crossbars", "substitution")):
+        return "cards_shots_fouls_offsides"
+    if "shots on target" in lname or "shot" in lname:
+        return "shots_on_target"
+    if "clean sheet" in lname:
+        return "clean_sheet"
+    if "win to nil" in lname or "win to nil" in ldesc:
+        return "win_to_nil"
+    if "correct score" in lname or "multiscore" in lname:
+        return "correct_score"
+    if "halftime/fulltime" in lname or "ht/ft" in lname:
+        return "ht_ft"
+    if lname in ("1x2 - 1up", "1x2 - 2up", "1x2 - never down",
+                 "double chance - 1up") or "lead by" in lname:
+        return "early_up"
+    if any(k in lname for k in ("next goal", "last goal", "xth goal",
+                                "goal scored", "early goals",
+                                "penalty", "overtime", "p. s.")):
+        return "timing" if "goal" in lname else "specials"
+    if "handicap" in lname:
+        if "asian" in lname or "asian" in ldesc:
+            return "asian_handicap"
+        return "handicap_3way"
+    if n in ("Home O/U", "Away O/U", "1st Half - Home O/U",
+             "1st Half - Away O/U", "2nd Half - Home Team Total",
+             "2nd Half - Away Team Total") or "team total" in lname:
+        return "team_totals"
+    if n == "Draw Or GG/NG":
+        return "draw_or_btts"
+    if "or over" in lname or "or under" in lname or "or gg" in lname \
+            or "or any clean sheet" in lname:
+        return "result_and_totals"
+    if "&" in n:
+        return "result_and_totals" if "over/under" in lname \
+            or "total" in lname else "combos"
+    if "goal bounds" in lname:
+        return "goal_bounds"
+    if "excluded" in lname:
+        return "excluded_number_of_goals"
+    if "exact goals" in lname or "multigoals" in lname \
+            or "goal range" in lname:
+        return "exact_goals"
+    if "winning margin" in lname:
+        return "winning_margin"
+    if "odd/even" in lname:
+        return "odd_even"
+    if "which team to score" in lname:
+        return "which_team_to_score"
+    if n == "1X2":
+        return "1x2"
+    if n == "Double Chance":
+        return "double_chance"
+    if n == "Draw No Bet":
+        return "draw_no_bet"
+    if n == "Over/Under":
+        return "totals"
+    if "asian total" in lname:
+        return "asian_totals"
+    if n in ("GG/NG", "BTTS", "Both Teams To Score") \
+            or "gg/ng" in lname or "both teams to score" in lname:
+        return "btts"
+    if "both halves" in lname or "score in both halves" in lname \
+            or "win both halves" in lname or "win either half" in lname \
+            or "highest scoring half" in lname:
+        return "both_halves" if "both halves" in lname else "halves"
+    if "2nd half - total" in lname:
+        return "second_half_goals"
+    if "ht dc" in lname:
+        return "result_and_totals"
+    if "half" in lname or "1st h res" in lname:
+        return "halves"
+    if n == "To Qualify":
+        return "to_qualify"
+    if "home no bet" in lname or "away no bet" in lname:
+        return "double_chance"
+    return "unmapped"
+
+
+def classify_market(name, desc=""):
+    """{family, stage, reason, analysable} for one book market name."""
+    fam = _family_for(name, desc)
+    stage, reason = _FAMILY_STAGE[fam]
+    return {"family": fam, "stage": stage, "reason": reason,
+            "analysable": stage in ("selectable", "shadow")}
+
+
+def register_summary(market_names):
+    """Coverage counts over an iterable of (name, desc) or names.
+
+    Returns rows/names by stage and family, plus the unmapped names
+    counted explicitly -- the denominator is always published.
+    """
+    by_stage = {s: {"rows": 0, "names": set()} for s in STAGES}
+    by_family = {}
+    unmapped = set()
+    total = 0
+    for item in market_names or []:
+        if isinstance(item, (tuple, list)):
+            name = item[0] if item else ""
+            desc = item[1] if len(item) > 1 else ""
+        else:
+            name, desc = item, ""
+        name = name or ""
+        total += 1
+        c = classify_market(name, desc)
+        by_stage[c["stage"]]["rows"] += 1
+        by_stage[c["stage"]]["names"].add(name)
+        fam = by_family.setdefault(
+            c["family"], {"rows": 0, "names": set(),
+                          "stage": c["stage"], "reason": c["reason"]})
+        fam["rows"] += 1
+        fam["names"].add(name)
+        if c["family"] == "unmapped":
+            unmapped.add(name)
+    return {
+        "rows": total,
+        "distinct_names": len(set(
+            ((i[0] if isinstance(i, (tuple, list)) else i) or "")
+            for i in (market_names or []))),
+        "by_stage": {s: {"rows": v["rows"],
+                         "distinct_names": len(v["names"])}
+                     for s, v in by_stage.items()},
+        "by_family": {f: {"rows": v["rows"],
+                          "distinct_names": len(v["names"]),
+                          "stage": v["stage"], "reason": v["reason"]}
+                      for f, v in sorted(by_family.items())},
+        "unmapped_names": sorted(unmapped),
+    }
