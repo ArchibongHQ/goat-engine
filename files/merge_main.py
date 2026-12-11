@@ -79,7 +79,12 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 PERMITTED_NB_CODES = {'kicked_off', 'buffer', 'no_markets', 'srl', 'data_void',
                       # D-42 (10 Dec 2026): non-senior / no-story
                       # exclusion (flag-gated, default OFF).
-                      'd42_non_senior', 'd42_no_story'}
+                      'd42_non_senior', 'd42_no_story',
+                      # Batch A board gate (11 Dec 2026, F-310): the
+                      # five no-bet buckets plus its two labels.
+                      'no_data', 'no_value', 'story_value_conflict',
+                      'nonsenior_thin', 'longshot_watch',
+                      'edge_quarantine', 'no_positive_edge'}
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
             "market", "specifier", "outcome", "odds", "confidence",
             "implied_prob", "value_edge", "edge_basis", "rationale",
@@ -462,6 +467,33 @@ def main():
                             % type(_llm_e).__name__,
                             "picks stand"))
 
+    # Batch A board gate (11 Dec 2026, F-310): confidence floor with
+    # story-aligned fall-through, story-agreement, raw-edge sanity cap,
+    # negative-edge hard gate, written no-bet reasons with buckets,
+    # reserve reclassification, reason reconciliation. Runs last, on the
+    # settled picks, before verdicts.json is written. A gate failure is
+    # a merge problem (fail closed): a board the gate could not judge
+    # must not ship ungated.
+    board_gate_report = {"counts": {}, "longshot_watch": [],
+                         "quarantined": []}
+    try:
+        from board_gate import apply_board_gate  # noqa: E402
+        _cands_by_id = {}
+        for _batch in (locals().get("candidates_by_batch") or {}).values():
+            if isinstance(_batch, dict):
+                _cands_by_id.update(_batch)
+        board_gate_report = apply_board_gate(
+            verdicts, _cands_by_id,
+            events_by_id=locals().get("_ev") or {})
+        corrections.append(('board_gate', 'Batch A gate applied',
+                            board_gate_report["counts"]))
+        print("board_gate: %s buckets=%s"
+              % (board_gate_report["counts"],
+                 board_gate_report.get("buckets")))
+    except Exception as _bg_e:  # noqa: BLE001
+        problems.append("board_gate failed (%s: %s) — board not gated, "
+                        "do not book" % (type(_bg_e).__name__, _bg_e))
+
     verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
     sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']
     nbs = [v for v in verdicts if v.get('verdict') != 'SELECTION']
@@ -473,7 +505,11 @@ def main():
     run_date = os.path.basename(os.path.normpath(RUN))
     out = {"date": run_date, "run": "main",
            "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-           "verdicts": verdicts}
+           "verdicts": verdicts,
+           # Batch A (F-310): labelled, never slip legs (their verdicts
+           # are NO_BET); quarantined maths errors stay visible.
+           "longshot_watch": board_gate_report.get("longshot_watch", []),
+           "quarantined": board_gate_report.get("quarantined", [])}
     # Ranked slip lists for build_report.py / book_main_slips.py (combined
     # score; longshot cap: implied_prob < 30 can never anchor a slip).
     main_sels = [v for v in sels if not v.get('early_pass_done')]
@@ -522,6 +558,7 @@ def main():
     json.dump({"problems": problems, "corrections": corrections,
                "ne6": nrep["counts"],
                "story": story_report,
+               "board_gate": board_gate_report,
                "counts": {"verdicts": len(verdicts), "selections": len(sels),
                           "no_bets": len(nbs), "pivoted": sum(1 for v in sels if v.get('pivoted')),
                           "thin_data": sum(1 for v in sels if v.get('thin_data')),
