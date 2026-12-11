@@ -3997,7 +3997,6 @@
 - Evidence: `~/workspace/scratch/fresh-board-2026-12-11/checklist_fresh.log` plus `~/workspace/daily-runs/2026-12-11/checklist.json`; fixed checklist on the same board: acq-count WARN, an-scored-share WARN, rep-fixtures PASS, st-story-rules WARN, booker verify 0 problems.
 - Status: fixed
 - Fix: classify empty inventory by board membership (board fixture still FAILs), scored-share below floor WARN per D-20, leg projection carries value_edge/c_hat/bookAs/level/score_breakdown, accumulated legs presented rank-ordered, fixtures verifier unavailable set includes empty inventory, story validator mirrors corners exemption as WARN, booker verify resolves codes by category and checks alternative-market legs against their source, acquire retries empty detail once when listing priced the fixture and records the empty-inventory error.
-
 ### F-322 — Self-check swaps reintroduced gated picks; gate ran only at merge
 
 - Date: 2026-12-11
@@ -4008,6 +4007,17 @@
 - Status: fixed
 - Fix: `board_gate.gate_board_file` gates a verdicts file in place, fail-closed on any remaining R27-shape violation, and reports whether selections changed. `engine_selfcheck --promote` (both Phase 5 flag paths) now promotes, gates, and rebuilds slips.json from the gated board before report/book; gate or rebuild failure quarantines slips.json and exits non-zero. The regen driver gates again after verify (covering --verifier-cmd overrides) and rebuilds slips before report/book. Board-gate CLI exits non-zero when violations remain after gating.
 - Verifier: `files/tests/test_selfcheck_swap_gate.py` (8 tests) plus recorded-board replay above.
+
+### F-323 — Early pick has no story input; story runs at 22:00 but never binds
+
+- Date: 2026-12-11 (F-319 follow-up)
+- Severity: MEDIUM
+- Source: `files/build_early_analysis.py`, `files/early_story_shadow.py`, early-pass cron mirror.
+- Claim: The story selector already runs LIVE at 22:00 before the verifier, but only feeds the verifier; the early pick stays max calibrated edge with no story input (claimed median value edge ~13 vs main ~3.4 after F-319). `build_early_analysis` reads `early_story/story_verdicts.json`, a path nothing writes (cron writes `<run>/story_verdicts.json`).
+- Evidence: `files/early_story_shadow.py` dry-run on recorded early boards 6-11 Dec (8-9 Dec story file missing, counted): direct story-pick binding fails the unchanged Batch A gate 0/49 (story calibrated edge median -7 to -9; band-discounted confidence below de-vigged implied), so binding must use main-style story-aligned fall-through over gated candidates (`gs.decide_pick`, Phase 2/3/7), simulated in shadow. Recorded candidates predate F-319 recalibration, so simulated claimed edges stay inflated (median 12.6-31.3) — shadow from tonight measures the true effect on recalibrated candidates.
+- Status: open
+- Fix: record-only `early_story_shadow.py` (no driver imports it, test-enforced; fail-open, never blocks booking) logs early pick vs story pick vs simulated binding per fixture. Cron mirror note added; live cron body application is the parent step after tonight's 22:00 run so tonight is undisturbed. Promotion bar: >=7 shadow nights, simulated median claimed edge materially below max-edge median and gate-pass rate at least equal, then bind in merge_early behind a flag, Batch A gate unchanged.
+- Verifier: `files/tests/test_early_story_shadow.py` (5 tests).
 
 ### F-324 — Confidence uplift, dual EV basis, unshrunk halves rates shipped
 
