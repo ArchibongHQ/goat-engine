@@ -26,6 +26,7 @@ import copy
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 
@@ -127,7 +128,10 @@ class _FakeAdvisors:
 
     @staticmethod
     def slow(payload, timeout_s):
-        time.sleep(0.6)
+        # Event.wait, not time.sleep: earlier suite files assign
+        # module.time.sleep = lambda s: None, mutating stdlib time
+        # process-wide; the fake must really block regardless.
+        threading.Event().wait(0.6)
         return {"verdict": "keep", "facts": []}
 
     @staticmethod
