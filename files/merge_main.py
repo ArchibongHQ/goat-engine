@@ -418,6 +418,31 @@ def main():
             corrections.append((_v.get('eventId'), 'flagged for review',
                                 '; '.join(_v.get('flag_reasons') or [])))
 
+    # Phase 6 (story-first rebuild, 10 Dec 2026) — LLM check (Q5 layer 2).
+    # Advisory only, flag-gated (GOAT_PHASE6_LLM_CHECK, default OFF):
+    # flag OFF = run_llm_checks returns immediately and the verdicts
+    # are byte-identical. Flag ON with no advisor registered = every
+    # short-listed pick records "LLM check did not run". The real
+    # advisor is NOT wired here — see files/llm_check.py and
+    # docs/phase6-llm-check-design.md. The step runs here, after the
+    # final pick is settled and before verdicts.json is written, so
+    # the record persists on the verdict and build_report can render
+    # it. Fail-open like the story application above: the check must
+    # never fail the merge — an exception is counted, picks stand.
+    # Only the exception TYPE is recorded, never its message (which
+    # could carry a credential).
+    try:
+        from llm_check import run_llm_checks  # noqa: E402
+        run_llm_checks(verdicts,
+                       story_verdicts=locals().get("story_by_eid"))
+    except Exception as _llm_e:  # noqa: BLE001
+        print("WARNING: LLM check step failed (%s) — picks stand"
+              % type(_llm_e).__name__)
+        corrections.append(("llm_check",
+                            "LLM check step failed (%s)"
+                            % type(_llm_e).__name__,
+                            "picks stand"))
+
     verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
     sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']
     nbs = [v for v in verdicts if v.get('verdict') != 'SELECTION']
