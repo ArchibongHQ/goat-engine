@@ -455,10 +455,19 @@ def main():
     # never fail the merge — an exception is counted, picks stand.
     # Only the exception TYPE is recorded, never its message (which
     # could carry a credential).
+    # Advisor: Muse Spark via Muse tokens ($0), file bridge,
+    # only when GOAT_PHASE6_ADVISOR=filebridge; priced pool wired
+    # from batch candidates so a modify can be taken on engine
+    # numbers only. Flag stays OFF until trial + Peter flip.
     try:
         from llm_check import run_llm_checks  # noqa: E402
-        run_llm_checks(verdicts,
-                       story_verdicts=locals().get("story_by_eid"))
+        from llm_advisor import (make_advisor_from_env,  # noqa: E402
+                                 priced_pool_from_candidates)
+        run_llm_checks(
+            verdicts, story_verdicts=locals().get("story_by_eid"),
+            advisor=make_advisor_from_env(),
+            candidates_by_event=priced_pool_from_candidates(
+                locals().get("candidates_by_batch") or {}))
     except Exception as _llm_e:  # noqa: BLE001
         print("WARNING: LLM check step failed (%s) — picks stand"
               % type(_llm_e).__name__)
