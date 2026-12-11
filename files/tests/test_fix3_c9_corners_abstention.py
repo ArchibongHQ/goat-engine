@@ -324,88 +324,55 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
         return v, slip_builder.eligibility(v, {})
 
     def test_four_bookable_corners_legs_become_eligible(self):
-        # Flag OFF: the abstention releases the story block, so the 4
-        # bookable legs are eligible. Flag ON (Phase 2): the
-        # abstention is gone — the same legs are genuine unresolved
-        # disagreements and the story block keeps them out.
-        with flag_off():
-            bookable = [PROOF3_CORNERS[i] for i in (1, 4, 5, 6)]
-            for row in bookable:
-                v, (ok, reason) = self._run(row)
-                self.assertEqual(v["story_resolution"], ABSTAIN, row)
-                self.assertTrue(ok, (row, reason))
-                self.assertEqual(reason, "eligible")
-        with flag_on():
-            bookable = [PROOF3_CORNERS[i] for i in (1, 4, 5, 6)]
-            for row in bookable:
-                v, (ok, reason) = self._run(row)
-                self.assertEqual(v["story_resolution"], "unresolved", row)
-                self.assertFalse(ok, (row, reason))
-                self.assertEqual(reason, "story_disagrees_unresolved")
+        # Phase 5 eligibility (11 Dec 2026): an unresolved story
+        # disagreement is a model label, not a veto — the bookable
+        # legs are eligible flag OFF (abstention) and ON alike.
+        for flag_ctx, resolution in ((flag_off(), ABSTAIN),
+                                     (flag_on(), "unresolved")):
+            with flag_ctx:
+                for row in [PROOF3_CORNERS[i] for i in (1, 4, 5, 6)]:
+                    v, (ok, reason) = self._run(row)
+                    self.assertEqual(v["story_resolution"], resolution, row)
+                    self.assertTrue(ok, (row, reason))
+                    self.assertEqual(reason, "eligible")
 
     def test_labelled_and_weakly_supported_legs_stay_out(self):
-        # KEEP_LABELLED: never eligible (verifier label), abstention
-        # or not. WEAKLY_SUPPORTED: audit gate, not the story block.
-        # Flag ON: the resolution is "unresolved" instead of the
-        # abstention, but the audit gates still fire first, so the
-        # stay-out reasons are unchanged.
-        expectations = {
-            "sr:match:72796152": "keep_labelled:",
-            "sr:match:72345614": "keep_labelled:",
-            "sr:match:72514030": "audit_WEAKLY_SUPPORTED",
-        }
+        # Phase 5 alignment: KEEP_LABELLED model labels and
+        # WEAKLY_SUPPORTED audits are labelled-but-eligible.
         for flag_ctx, resolution in ((flag_off(), ABSTAIN),
                                      (flag_on(), "unresolved")):
             with flag_ctx:
                 for row in PROOF3_CORNERS:
-                    if row[0] not in expectations:
+                    if row[0] not in ("sr:match:72796152",
+                                      "sr:match:72345614",
+                                      "sr:match:72514030"):
                         continue
                     v, (ok, reason) = self._run(row)
                     self.assertEqual(v["story_resolution"], resolution, row)
-                    self.assertFalse(ok, (row, reason))
-                    self.assertTrue(reason.startswith(expectations[row[0]]),
-                                    (row, reason))
+                    self.assertTrue(ok, (row, reason))
 
     def test_corners_10_takes_the_four_eligible_legs(self):
-        # Flag OFF: 4 eligible legs fill Corners 10. Flag ON
-        # (Phase 2): the abstention is gone, so none of the 7 is
-        # eligible through the story block — Corners 10 is empty
-        # until the story-first re-pick (or an engine_stands
-        # resolution) settles each disagreement upstream.
+        # All 7 proof corners legs are eligible under Phase 5
+        # eligibility and fill Corners 10, ranked by calibrated edge.
         with open(os.path.join(STAGE, "slips_config.json")) as f:
             cfg = json.load(f)
         cat = [c for c in cfg["categories"]
                if c["name"] == "corners_10"][0]
-        with flag_off():
-            eligible = []
-            for row in PROOF3_CORNERS:
-                v, (ok, _reason) = self._run(row)
-                if ok:
-                    eligible.append(v)
-            self.assertEqual(len(eligible), 4)
-            legs, qualified, shortfall, _notes = slip_builder._build_top_n(
-                cat, eligible, cfg)
-            self.assertEqual(qualified, 4)
-            self.assertEqual(len(legs), 4)
-            self.assertEqual(
-                {l["eventId"] for l in legs},
-                {"sr:match:72723370", "sr:match:73093196",
-                 "sr:match:71945446", "sr:match:72036342"})
-            # Only corners legs, ranked by combined score (top first).
-            self.assertTrue(all(l["market_family"] == "corners"
-                                for l in legs))
-            self.assertEqual(legs[0]["eventId"], "sr:match:71945446")
-        with flag_on():
-            eligible = []
-            for row in PROOF3_CORNERS:
-                v, (ok, _reason) = self._run(row)
-                if ok:
-                    eligible.append(v)
-            self.assertEqual(len(eligible), 0)
-            legs, qualified, shortfall, _notes = slip_builder._build_top_n(
-                cat, eligible, cfg)
-            self.assertEqual(qualified, 0)
-            self.assertEqual(len(legs), 0)
+        for flag_ctx in (flag_off(), flag_on()):
+            with flag_ctx:
+                eligible = []
+                for row in PROOF3_CORNERS:
+                    v, (ok, _reason) = self._run(row)
+                    if ok:
+                        eligible.append(v)
+                self.assertEqual(len(eligible), 7)
+                legs, qualified, shortfall, _notes = \
+                    slip_builder._build_top_n(cat, eligible, cfg)
+                self.assertEqual(qualified, 7)
+                self.assertEqual(len(legs), 7)
+                self.assertTrue(all(l["market_family"] == "corners"
+                                    for l in legs))
+                self.assertEqual(legs[0]["eventId"], "sr:match:71945446")
 
 
 if __name__ == "__main__":

@@ -264,14 +264,16 @@ class TestNonseniorSlip(unittest.TestCase):
             make_verdict(3, league="Premier League", combined=88.0),
         ]
         out = slip_builder.build_slips(vs, None, self.cfg)
-        # Early senior leg: overnight only.
+        # Overnight is exempt from senior routing (11 Dec 2026):
+        # early legs, senior or not, belong to Overnight only.
         self.assertEqual([v["eventId"] for v in out["overnight"]["legs"]],
-                         ["sr:match:90000001"])
-        # Early non-senior leg: on NO main-board slip — the early pass
-        # books it on its own NONSENIOR slip at 22:00.
+                         ["sr:match:90000001", "sr:match:90000002"])
         for name, slip in out.items():
+            if name == "overnight":
+                continue
             ids = {v["eventId"] for v in slip["legs"]}
             self.assertNotIn("sr:match:90000002", ids, name)
+            self.assertNotIn("sr:match:90000001", ids, name)
         # The main-run senior leg is on main slips, never on overnight.
         self.assertNotIn("sr:match:90000003",
                          {v["eventId"] for v in out["overnight"]["legs"]})

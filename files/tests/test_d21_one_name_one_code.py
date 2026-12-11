@@ -96,13 +96,17 @@ class TestAchievedDisplayName(unittest.TestCase):
         self.assertIn("20,000 odds", note)
 
     def test_ten_dec_hundred_odds_booked_case(self):
-        # 10 Dec: in-band at analysis (88.77 is inside 80-125, so
-        # the analysis name stays "100 odds") but 56.99 after booking
+        # Leading-digit band [100,200) (Peter 11 Dec): 88.77 is
+        # below the floor and renames; 56.99 after booking
         # (legs dropped at booking) — the BOOKED slip is renamed,
         # because the delivered product is the booked slip. This is
         # why the rename is re-evaluated from the booked odds.
         disp, renamed, _ = slip_builder.achieved_display_name(
             "hundred_odds", 88.77, _cfg())
+        self.assertEqual(disp, "88.77 odds")
+        self.assertTrue(renamed)
+        disp, renamed, _ = slip_builder.achieved_display_name(
+            "hundred_odds", 113.49, _cfg())
         self.assertEqual(disp, "100 odds")
         self.assertFalse(renamed)
         disp, renamed, _ = slip_builder.achieved_display_name(
@@ -113,12 +117,12 @@ class TestAchievedDisplayName(unittest.TestCase):
     def test_band_edges_keep_the_target_name(self):
         cfg = _cfg()
         cases = [
-            ("hundred_odds", 80.00, "100 odds"),
-            ("hundred_odds", 125.00, "100 odds"),
-            ("thousand_odds", 800.00, "1000 odds"),
-            ("thousand_odds", 1250.00, "1000 odds"),
-            ("three_odds", 2.00, "3 odds"),
-            ("three_odds", 3.50, "3 odds"),
+            ("hundred_odds", 100.00, "100 odds"),
+            ("hundred_odds", 199.99, "100 odds"),
+            ("thousand_odds", 1000.00, "1000 odds"),
+            ("thousand_odds", 1999.99, "1000 odds"),
+            ("three_odds", 3.00, "3 odds"),
+            ("three_odds", 3.95, "3 odds"),
             ("twenty_thousand_odds", 20000.00, "20,000 odds"),
         ]
         for internal, odds, want in cases:
@@ -197,16 +201,15 @@ class TestOddsTargetBand(unittest.TestCase):
     def test_bands_come_from_the_config(self):
         cfg = _cfg()
         cats = {c["name"]: c for c in cfg["categories"]}
+        # Leading-digit bands (Peter 11 Dec 13:45 WAT).
         self.assertEqual(slip_builder.odds_target_band(
-            cats["hundred_odds"]), (80.0, 125.0))
+            cats["hundred_odds"]), (100.0, 200.0))
         self.assertEqual(slip_builder.odds_target_band(
-            cats["thousand_odds"]), (800.0, 1250.0))
+            cats["thousand_odds"]), (1000.0, 2000.0))
         self.assertEqual(slip_builder.odds_target_band(
-            cats["three_odds"]), (2.0, 3.5))
-        # 20,000 odds has a target and no floor/ceiling: the floor IS
-        # the target, and there is no ceiling.
+            cats["three_odds"]), (3.0, 4.0))
         self.assertEqual(slip_builder.odds_target_band(
-            cats["twenty_thousand_odds"]), (20000.0, None))
+            cats["twenty_thousand_odds"]), (20000.0, 30000.0))
         self.assertIsNone(slip_builder.odds_target_band(
             cats["defensible_10"]))
         self.assertIsNone(slip_builder.odds_target_band(

@@ -179,6 +179,10 @@ class TestRankKeys(unittest.TestCase):
              "sr:match:91000007", "sr:match:91000006",
              "sr:match:91000005", "sr:match:91000004",
              "sr:match:91000003", "sr:match:91000002"])
+        # F-307: 20,000 odds now reaches its target with a distinct
+        # set instead of duplicating the Lottery ticket, so on this
+        # pool no slip is an exact duplicate and dedup empties
+        # nothing; the Lottery ticket holds all 12 edge-ranked legs.
         self.assertEqual(
             [v["eventId"] for v in out["lottery_ticket"]["legs"]],
             ["sr:match:91000011", "sr:match:91000010",
@@ -314,11 +318,13 @@ class TestNoCapNoQuota(unittest.TestCase):
                          expected_top_n(eligible, 10, cfg))
         self.assertEqual([v["eventId"] for v in out["top_5"]["legs"]],
                          expected_top_n(eligible, 5, cfg))
-        # No VERIFIER_FLAG leg anywhere on the flag-ON board.
+        # Model-labelled VERIFIER_FLAG legs are eligible (Phase 5
+        # alignment); no HARD-trigger leg anywhere on the board.
         for name, slip in out.items():
             for v in slip["legs"]:
-                self.assertNotEqual(v.get("verifier_label"),
-                                    "VERIFIER_FLAG", (name, v["eventId"]))
+                self.assertIsNone(
+                    slip_builder._hard_trigger_of(v, cfg),
+                    (name, v["eventId"]))
 
     @requires_path("/home/hatch/workspace/daily-runs/2026-12-10/verdicts.json")
     def test_no_cap_on_the_10dec_board(self):
@@ -336,8 +342,9 @@ class TestNoCapNoQuota(unittest.TestCase):
                          expected_top_n(eligible, 10, cfg))
         for name, slip in out.items():
             for v in slip["legs"]:
-                self.assertNotEqual(v.get("verifier_label"),
-                                    "VERIFIER_FLAG", (name, v["eventId"]))
+                self.assertIsNone(
+                    slip_builder._hard_trigger_of(v, cfg),
+                    (name, v["eventId"]))
 
 
 class TestThinDay(unittest.TestCase):
@@ -376,20 +383,31 @@ class TestOvernightUncapped(unittest.TestCase):
 
 class TestVerifierFlag(unittest.TestCase):
     def test_flagged_leg_ineligible_when_flag_on(self):
+        # Phase 5 alignment (11 Dec 2026): VERIFIER_FLAG alone never
+        # excludes — only a hard trigger does, flag ON or OFF.
         cfg = load_cfg()
         flagged = mk(1, verifier_label="VERIFIER_FLAG")
+        for on in (True, False):
+            with Phase4On(on):
+                ok, reason = slip_builder.eligibility(flagged, cfg)
+            self.assertTrue(ok, reason)
+        hard = mk(2, verifier_label="VERIFIER_FLAG")
+        hard["goal_verifier"]["action"] = "KEEP_LABELLED"
+        hard["goal_verifier"]["trigger"] = "M1"
+        hard["goal_verifier"]["reason"] = "M1: synthetic hard"
         with Phase4On(True):
-            ok, reason = slip_builder.eligibility(flagged, cfg)
+            ok, reason = slip_builder.eligibility(hard, cfg)
         self.assertFalse(ok)
-        self.assertEqual(reason, "verifier_flag")
-        with Phase4On(False):
-            ok, _reason = slip_builder.eligibility(flagged, cfg)
-        self.assertTrue(ok)
+        self.assertEqual(reason, "hard_trigger:M1")
 
     def test_flagged_leg_never_on_a_flag_on_slip(self):
+        # A hard-flagged leg is on no slip; a model-flagged leg is.
         cfg = load_cfg()
-        vs = [mk(1, verifier_label="VERIFIER_FLAG"),
-              mk(2), mk(3)]
+        hard = mk(1, verifier_label="VERIFIER_FLAG")
+        hard["goal_verifier"]["action"] = "KEEP_LABELLED"
+        hard["goal_verifier"]["trigger"] = "M1"
+        hard["goal_verifier"]["reason"] = "M1: synthetic hard"
+        vs = [hard, mk(2), mk(3)]
         with Phase4On(True):
             out = slip_builder.build_slips(vs, None, cfg)
         for name, slip in out.items():
@@ -397,28 +415,24 @@ class TestVerifierFlag(unittest.TestCase):
             self.assertNotIn("sr:match:91000001", ids, name)
 
 
-class TestIdenticalSlipGuard(unittest.TestCase):
-    def test_identical_sets_dedup_in_both_flag_states(self):
-        # A 5-leg pool: lottery (top 40) and the 20,000-odds
-        # accumulate both take all 5 — identical leg sets. The
-        # Opp-1 dedup runs flag ON and OFF (re-affirmed 11 Dec
-        # 2026, D-21): the first identical slip in board order
-        # keeps its legs, later duplicates are emptied with a
-        # recorded reason, so no duplicate code can be minted.
+class TestDedupRemoved(unittest.TestCase):
+    def test_identical_sets_survive_when_flag_on(self):
+        # D-21 re-affirmed 11 Dec 2026: identical leg sets emit one
+        # slip, flag ON or OFF. On a 5-leg pool hundred_odds is
+        # first in board order among the identical slips and keeps
+        # its legs; lottery and 20,000 odds are marked duplicates.
         cfg = load_cfg()
         vs = [mk(i, edge=float(i), combined=90.0 - i, odds=1.50)
               for i in range(5)]
-        for flag_on, kept in ((True, "top_5"),
-                              (False, "hundred_odds")):
-            with Phase4On(flag_on):
-                out = slip_builder.build_slips(vs, None, cfg)
-            # The kept slip is the first in board order among the
-            # identical slips (top_5 exists only flag ON).
-            self.assertEqual(len(out[kept]["legs"]), 5, flag_on)
-            for dup in ("lottery_ticket", "twenty_thousand_odds"):
-                self.assertEqual(out[dup]["legs"], [], (flag_on, dup))
-                self.assertEqual(out[dup]["duplicate_of"], kept,
-                                 (flag_on, dup))
+        for on, keeper in ((True, "top_5"), (False, "hundred_odds")):
+            with Phase4On(on):
+                out = slip_builder.build_slips(
+                    [dict(v) for v in vs], None, cfg)
+            self.assertEqual(len(out[keeper]["legs"]), 5)
+            self.assertEqual(out["lottery_ticket"]["legs"], [])
+            self.assertEqual(out["twenty_thousand_odds"]["legs"], [])
+            self.assertEqual(
+                out["twenty_thousand_odds"]["duplicate_of"], keeper)
 
 
 class TestNames(unittest.TestCase):

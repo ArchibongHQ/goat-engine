@@ -91,9 +91,9 @@ class TestFlagScope(unittest.TestCase):
     def test_model_disagreement_flag_does_not_exclude(self):
         with Phase4On():
             v = flagged(1)  # GOAL_STORY, SUPPORTED audit
-            self.assertEqual(
-                slip_builder.eligibility(v, self.cfg),
-                (False, "verifier_flag"))  # base behaviour (F-289)
+            # F-305: base eligibility now scopes flags itself.
+            self.assertTrue(
+                slip_builder.eligibility(v, self.cfg)[0])
             ok, reason = se.eligibility_v2(v, self.cfg)
             self.assertTrue(ok, reason)
             self.assertEqual(se.classify_flag(v)["scope"],
@@ -118,20 +118,24 @@ class TestFlagScope(unittest.TestCase):
                              ["D2", "D7"])
 
     def test_model_label_still_faces_audit_gate(self):
+        # F-305 supersedes the WEAKLY gate: WEAKLY_SUPPORTED /
+        # UNVERIFIABLE are labelled-but-eligible; NOT_SUPPORTED
+        # still excludes.
         with Phase4On():
             v = flagged(4, audit="WEAKLY_SUPPORTED")
             ok, reason = se.eligibility_v2(v, self.cfg)
+            self.assertTrue(ok, reason)
+            v = flagged(4, audit="NOT_SUPPORTED")
+            ok, reason = se.eligibility_v2(v, self.cfg)
             self.assertFalse(ok)
-            self.assertEqual(reason, "audit_WEAKLY_SUPPORTED")
 
     def test_selfcheck_contradicted_without_hard_code_labels_only(self):
         with Phase4On():
             v = mk(5)
             v["engine_selfcheck"] = {"outcome": "CONTRADICTED",
                                      "m1_trigger": None}
-            self.assertEqual(
-                slip_builder.eligibility(v, self.cfg),
-                (False, "selfcheck_contradicted"))
+            self.assertTrue(
+                slip_builder.eligibility(v, self.cfg)[0])  # F-305
             ok, reason = se.eligibility_v2(v, self.cfg)
             self.assertTrue(ok, reason)
 
