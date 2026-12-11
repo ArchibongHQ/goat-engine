@@ -302,7 +302,11 @@ def leg_rank_key(rank_key, leg, verdict=None):
         # Family best-line / final-selection legs rank by calibrated
         # edge (value_edge) in slip_builder — verify that order.
         if str(x.get("sourced_from") or "").startswith("family_"):
-            edge = _rank_num(x.get("value_edge"))
+            # Alternative-market leg: only the LEG's own value_edge
+            # ranks it; the verdict's is the final selection's edge.
+            edge = _rank_num(leg.get("value_edge"))
+            if edge is None:
+                return None
         else:
             edge = _rank_num(sb.get("edge"))
         if edge is None:
@@ -849,11 +853,25 @@ def main():
         total = fixtures.get("totalNum") if isinstance(fixtures, dict) else None
         missing = [e for e in events if not (e.get("odds") or {}).get("markets")]
         count_ok = total is None or total == len(events)
-        if missing:
+        # An empty inventory only blocks when the fixture reached the
+        # board (a verdict exists): kicked-off / excluded fixtures
+        # legitimately return no markets on a same-day regeneration
+        # re-acquire (11 Dec fresh board: 8 such, none in verdicts).
+        # Board fixtures without inventory still FAIL at full strength.
+        verdict_ids = {x.get("eventId") for x in vs}
+        missing_board = [e for e in missing if e.get("eventId") in verdict_ids]
+        if missing_board:
             set_("acq-count", "FAIL",
-                 f"{len(missing)} events without a market inventory"
+                 f"{len(missing_board)} board events without a market inventory: "
+                 + ", ".join(str(e.get("eventId")) for e in missing_board[:8])
                  + (f"; sweep totalNum {total} != events.json {len(events)}" if not count_ok else
                     f"; sweep {total or len(events)} = events.json {len(events)}"))
+        elif missing:
+            set_("acq-count", "WARN",
+                 f"{len(missing)} non-board events without a market inventory "
+                 f"(kicked off / excluded before analysis, none in verdicts): "
+                 + ", ".join(str(e.get("eventId")) for e in missing[:8])
+                 + f"; sweep {total or len(events)} = events.json {len(events)}")
         elif not count_ok:
             set_("acq-count", "WARN", f"sweep totalNum {total} != events.json {len(events)}")
         else:
@@ -1133,7 +1151,11 @@ def main():
             if isinstance(_share, (int, float)) and _share >= _floor:
                 set_("an-scored-share", "PASS", _ev)
             else:
-                set_("an-scored-share", "FAIL", _ev)
+                # D-20 design: the floor is a published flag, not a
+                # gate (scored_share.py docstring) — below-floor is a
+                # visible WARN with the residue itemised; only a
+                # missing/unavailable census FAILs (above).
+                set_("an-scored-share", "WARN", _ev + " — below floor, published in board header (D-20 flag, not a gate)")
     else:
         if verdicts_exists:
             # Finding 5: the verdicts file is present but yields no verdicts

@@ -519,6 +519,13 @@ _LEG_FIELDS = (
     "kickoff_wat", "league", "market", "market_family", "market_id",
     "odds", "outcome", "p_model_pct", "pivoted", "raw_edge", "raw_prob",
     "sourced_from", "specifier", "thin_data",
+    # Rank verification fields (11 Dec fresh-board checklist): the
+    # leg's OWN calibrated edge / c_hat / bookAs must ride into
+    # slips.json — family best-line and Tier 1 synthetic legs are
+    # alternative-market legs whose edge differs from the verdict's
+    # final-selection value_edge, so dropping these made slip-build
+    # verify the wrong number and fail a correctly ranked slip.
+    "value_edge", "c_hat", "bookAs", "level", "score_breakdown",
     # F5b: the sharp edge record + the report-only flag ride on the
     # leg into slips.json (absent legs carry None, as every other
     # optional field does).

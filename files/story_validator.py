@@ -34,6 +34,8 @@ Rules (design SS8.1):
 # BTTS/TEAM_GOALS as selectable story arms (Amendment A2: their
 # families, btts/team_totals, are kept families). The old comment here
 # wrongly said Slice 2 still retired BTTS/TEAM_GOALS — it does not.
+import os
+
 SELECTABLE_STORIES = [
     "GOALS", "BTTS", "TEAM_GOALS", "RESULT_HANDICAP", "HALVES",
     "CORNERS", "DOUBLE_CHANCE", "GOAL_BOUNDS", "TO_QUALIFY",
@@ -165,6 +167,13 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
                          "from goal_diff %.2f and line %s (%.3f)"
                          % (eid, cushion, gd, line, recomputed))
         # V-L1: distance from the central estimate (at most one rung).
+        # Phase 2 story-first exempts CORNERS in the selector guard
+        # (_line_rules_selectable) so corners compete on calibrated
+        # edge; the validator mirrors that exemption as a WARN, never
+        # a FAIL for a leg the selector deliberately allowed.
+        _corners_exempt = (sel.get("story") == "CORNERS" and
+                           os.environ.get("GOAT_PHASE2_STORY_FIRST", "")
+                           .strip().lower() in ("1", "true", "yes"))
         ld = sel.get("line_distance")
         ls = sel.get("line_selected")
         if ld is not None and ls is not None and ld != ls:
@@ -174,12 +183,16 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
                               and isinstance(l.get("line"), (int, float))})
             if offered and ld in offered and ls in offered:
                 if offered.index(ls) < offered.index(ld) - 1:
-                    fail("V-L1: %s selected line %s is more than one rung "
-                         "below the distance line %s" % (eid, ls, ld))
+                    (warns.append if _corners_exempt else fail)(
+                        "V-L1: %s selected line %s is more than one rung "
+                        "below the distance line %s%s" % (eid, ls, ld,
+                        " (corners Phase 2 exemption)" if _corners_exempt else ""))
             elif isinstance(ld, (int, float)) and isinstance(ls, (int, float)):
                 if ls < ld - 1.0:
-                    fail("V-L1: %s selected line %s is more than one rung "
-                         "below the distance line %s" % (eid, ls, ld))
+                    (warns.append if _corners_exempt else fail)(
+                        "V-L1: %s selected line %s is more than one rung "
+                        "below the distance line %s%s" % (eid, ls, ld,
+                        " (corners Phase 2 exemption)" if _corners_exempt else ""))
         # V-L2: step-down recorded. NE31: the low-variance-set test
         # (selected line in the low-variance set, pivot escape, lean
         # escape) is gone with the rule-19 odds ceiling / 65% bar.
@@ -187,8 +200,10 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
         # differs from the distance line must record why.
         if ld is not None and ls is not None and ld != ls:
             if not sel.get("step_down_reason"):
-                fail("V-L2: %s line_selected != line_distance with no "
-                     "step-down reason recorded" % eid)
+                (warns.append if _corners_exempt else fail)(
+                    "V-L2: %s line_selected != line_distance with no "
+                    "step-down reason recorded%s" % (eid,
+                    " (corners Phase 2 exemption)" if _corners_exempt else ""))
         # V-T1: thin_data <=> Data component < 40.
         data100 = v.get("data_100")
         thin = bool(v.get("thin_data"))
