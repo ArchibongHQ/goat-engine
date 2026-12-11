@@ -188,7 +188,7 @@ GISMO_BASE = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/"
 # D12 slip arithmetic (handover patch P-A6-01): the approved 13 slip
 # categories (Peter, 2 Dec 2026 ~08:47 WAT, replacing the old 22,
 # plus xg_10, Peter-ordered 5 Dec 2026, plus nonsenior, D-17,
-# Peter, 10 Dec 2026, plus Top 5 trial, F-327 11 Dec 2026),
+# Peter, 10 Dec 2026, plus Top 5 trial, F-329 11 Dec 2026),
 # normalised the same way for the plan names and the file spellings.
 # NE19: the old 22 names moved to RETIRED_SLIP_CATEGORIES below
 # ("defensible10" and "overnight" carry over into the new 12, so they

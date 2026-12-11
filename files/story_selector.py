@@ -2959,6 +2959,8 @@ def index_inventory(event):
            "ah_euro": [], "ah_asian": [], "btts": None, "dnb": None,
            "weh": None, "team_totals": [], "halves": {},
            "dc": None, "goal_bounds": None, "to_qualify": None,
+           "clean_sheet": {}, "draw_or_btts": None, "excluded": None,
+           "dc_total": None,
            "rtg": None, "or_markets": [], "h2dc": None,
            "counts": {f.lower(): [] for f in COUNT_STORIES}}
     for mk in markets:
@@ -3031,6 +3033,34 @@ def index_inventory(event):
             # "2nd half" bucket below — this is a DC market, not a
             # half-total market, and must never land in halves["h2"].
             idx["h2dc"] = clean
+        elif name in ("Home O/U", "Away O/U"):
+            # F-327: the book's team-total names carry no "total goals"
+            # string, so the old substring arm never indexed them and
+            # TEAM_GOALS legs were never built on real inventory.
+            idx["team_totals"].append({"name": name, "outcomes": clean})
+        elif name in ("Home Team Clean Sheet", "Away Team Clean Sheet"):
+            idx["clean_sheet"]["home" if name.startswith("Home")
+                               else "away"] = clean
+        elif name == "Draw Or GG/NG":
+            idx["draw_or_btts"] = clean
+        elif name == "Excluded Goals":
+            idx["excluded"] = clean
+        elif name == "Double Chance & Total":
+            idx["dc_total"] = clean
+        elif "corner" in lname:
+            # F-327/audit-06: corner markets (handicap/1X2/range/1H)
+            # must never fall into the goals-handicap or halves
+            # buckets. Extended corner types are shadow/recorded via
+            # market_register; total/team Over lines still reach the
+            # count pool below.
+            for label, o in clean.items():
+                line = _parse_line_from_label(label)
+                if line is None:
+                    continue
+                side = "over" if label.strip().lower().startswith("over") else (
+                    "under" if label.strip().lower().startswith("under") else None)
+                if side:
+                    idx["counts"]["corners"].append((line, side, o, name))
         elif " or over " in lname or " or under " in lname:
             # §3(a) arm: result-or-goals OR markets ("Home Team Or Over
             # X.5", "Away Team Or Over X.5", "Draw Or Over X.5"). The
@@ -3060,9 +3090,24 @@ def index_inventory(event):
                         idx["weh"][_side] = {"Yes": clean[_side],
                                              "No": None}
         elif "handicap" in lname:
-            # European handicap ("Handicap 0:1") vs Asian ("Asian Handicap").
-            idx["ah_euro" if "asian" not in lname else "ah_asian"].append(
-                {"id": mk.get("id"), "desc": mk.get("desc"), "outcomes": clean})
+            # F-327: full-match Asian Handicap is name "Handicap" with
+            # desc "Asian Handicap -0.5" -- "asian" is in the DESC, not
+            # the name, so every AH row landed in ah_euro and no AH
+            # story leg was ever built. Half handicaps are not
+            # full-match AH and stay out of both pools.
+            _desc = str(mk.get("desc") or "")
+            if "half" in lname:
+                idx["halves"].setdefault(
+                    "h1" if "1st" in lname else "h2", []).append(
+                    {"id": mk.get("id"), "name": name, "outcomes": clean})
+            elif "asian" in lname or "asian" in _desc.lower():
+                idx["ah_asian"].append(
+                    {"id": mk.get("id"), "desc": mk.get("desc"),
+                     "outcomes": clean})
+            else:
+                idx["ah_euro"].append(
+                    {"id": mk.get("id"), "desc": mk.get("desc"),
+                     "outcomes": clean})
         elif "total goals" in lname and ("home" in lname or "away" in lname):
             idx["team_totals"].append({"name": name, "outcomes": clean})
         elif "1st half" in lname or "first half" in lname:
@@ -3513,32 +3558,42 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                         "reason": "Under-direction - banned by rule 17",
                         "p_stats": round(1 - p_yes, 4)})
 
-    # --- TEAM_GOALS: Team Over 0.5 / 1.5 (home or away).
-    # Restored by Amendment A2 — team_totals is a kept family again.
+    # --- TEAM_GOALS: every offered team Over line (F-327; was
+    # 0.5/1.5 only and never indexed on real inventory). Fair price
+    # from the real Over/Under pair when offered -- the synthetic
+    # [o, o*1.5] devig (F-175) is gone.
     for side, mu in (("home", mu_h), ("away", mu_a)):
-        for line in (0.5, 1.5):
-            for tt in idx["team_totals"]:
-                if side not in tt["name"].lower():
+        _tt_lines = {}
+        for tt in idx["team_totals"]:
+            if side not in tt["name"].lower():
+                continue
+            for label, o in tt["outcomes"].items():
+                line = _parse_line_from_label(label)
+                if line is None:
                     continue
-                for label, o in tt["outcomes"].items():
-                    if not label.strip().lower().startswith("over"):
-                        continue
-                    if _parse_line_from_label(label) != line:
-                        continue
-                    p_win, p_push = price_team_total(grid, line, side, "over")
-                    # FOLLOW-UP (integration review 2 Dec 2026; F-175):
-                    # [o, o*1.5] invents the Under counterpart for the
-                    # two-way devig — a synthetic pair, not a measured
-                    # rate. It feeds p_fair for TEAM_GOALS legs (and
-                    # hence combined-score ranking); replace with a
-                    # measured Under price when the book offers one.
-                    fair = devig_market([o, o * 1.5], "two_way",
-                                        devig_hook, devig_method,
-                                        family="team_goals")
-                    legs.append(_mk_leg("TEAM_GOALS", "Team Over", line, o,
-                                        p_win, p_push,
-                                        fair[0] if fair else p_win,
-                                        {"team": side}))
+                _k = "over" if label.strip().lower().startswith("over") else (
+                    "under" if label.strip().lower().startswith("under")
+                    else None)
+                if _k:
+                    _tt_lines.setdefault(line, {})[_k] = o
+        _over = sorted(l for l, v in _tt_lines.items() if "over" in v)
+        _dist = max([l for l in _over if l < mu], default=None)
+        for line in _over:
+            sides = _tt_lines[line]
+            p_win, p_push = price_team_total(grid, line, side, "over")
+            if "under" in sides:
+                fair = devig_market([sides["over"], sides["under"]],
+                                    "two_way", devig_hook, devig_method,
+                                    family="team_goals")
+                p_fair = fair[0] if fair else p_win
+                method = "pair-devig (Over/Under)"
+            else:
+                p_fair, method = p_win, "model-only (no Under price)"
+            leg = _mk_leg("TEAM_GOALS", "Team Over", line, sides["over"],
+                          p_win, p_push, p_fair,
+                          {"team": side, "p_fair_method": method})
+            leg["line_distance"] = _dist if _dist is not None else line
+            legs.append(leg)
 
     # --- RESULT_HANDICAP: 1X2 favourite / DNB / AH lines.
     ph, pd_, pa = price_1x2(grid)
@@ -3889,7 +3944,10 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
             _exact_fair = devig_market(
                 [gb[k] for k in _exact_keys], "multi", devig_hook,
                 devig_method, family="goal_bounds")
-        for _lbl, _rng in (("1-3", (1, 2, 3)), ("2-4", (2, 3, 4))):
+        for _lbl, _rng in (("1-2", (1, 2)), ("1-3", (1, 2, 3)),
+                           ("1-4", (1, 2, 3, 4)), ("2-3", (2, 3)),
+                           ("2-4", (2, 3, 4)), ("2-5", (2, 3, 4, 5)),
+                           ("3-5", (3, 4, 5))):
             if _lbl not in gb:
                 continue
             _p_win = sum(grid[h][a] for h in range(len(grid))
@@ -3944,7 +4002,7 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
     # Under-direction, rule 17 — recorded, never a leg).
     if idx.get("rtg"):
         rt = idx["rtg"]
-        for _line in (1.5, 2.5):
+        for _line in (0.5, 1.5, 2.5, 3.5, 4.5):
             _keys6 = (["%s & Over %s" % (t, _line) for t in
                        ("Home", "Draw", "Away")]
                       + ["%s & Under %s" % (t, _line) for t in
@@ -4035,6 +4093,132 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                  "p_draw": half_probs["p_h2_draw"],
                  "p_fair_method": "dc-overlap-devig (2*q/sum(q))"
                  if _h2_fair else "model-only (H2DC odds incomplete)"}))
+    # --- F-327 expanded arms ---------------------------------------
+    # HANDICAP 3-WAY: "Handicap X:Y" virtual-score markets, priced
+    # from the grid margin. Home (0:1) wins iff home margin >= 2;
+    # Draw (0:1) is margin exactly 1 (recorded, not a leg -- it is
+    # an exact-margin outcome, shadow via register).
+    for _h3 in idx.get("ah_euro") or []:
+        import re as _re3
+        _m3 = _re3.search(r"(\d+)\s*:\s*(\d+)", str(_h3.get("desc") or ""))
+        if not _m3:
+            continue
+        _hx, _ax = int(_m3.group(1)), int(_m3.group(2))
+        _outs3 = _h3.get("outcomes") or {}
+        _keys3 = ["Home (%d:%d)" % (_hx, _ax), "Draw (%d:%d)" % (_hx, _ax),
+                  "Away (%d:%d)" % (_hx, _ax)]
+        if not all(k in _outs3 for k in _keys3):
+            continue
+        _fair3 = devig_market([_outs3[k] for k in _keys3], "three_way",
+                              devig_hook, devig_method,
+                              family="handicap_3way")
+        _p_h3 = sum(grid[h][a] for h in range(len(grid))
+                    for a in range(len(grid[h])) if h + _hx > a + _ax)
+        _p_a3 = sum(grid[h][a] for h in range(len(grid))
+                    for a in range(len(grid[h])) if h + _hx < a + _ax)
+        for _side3, _p3, _k3 in (("home", _p_h3, _keys3[0]),
+                                 ("away", _p_a3, _keys3[2])):
+            legs.append(_mk_leg(
+                "RESULT_HANDICAP", "Handicap", None, _outs3[_k3], _p3,
+                0.0, _fair3[_keys3.index(_k3)] if _fair3 else _p3,
+                {"team": _side3, "outcome": _k3,
+                 "outcome_label": _k3,
+                 "specifier": "hcp=%d:%d" % (_hx, _ax),
+                 "p_fair_method": "three-way-devig"
+                 if _fair3 else "model-only"}))
+    # CLEAN SHEET (shadow): grid-priced P(opponent scores 0), priced
+    # and recorded, eligible=False until family proof passes.
+    for _side_cs, _outs_cs in (idx.get("clean_sheet") or {}).items():
+        if "Yes" not in _outs_cs or "No" not in _outs_cs:
+            continue
+        _p_cs = (sum(grid[h][0] for h in range(len(grid)))
+                 if _side_cs == "home"
+                 else sum(grid[0][a] for a in range(len(grid[0]))))
+        _fair_cs, _fm_cs = _pair_fair(_outs_cs, "Yes", devig_hook,
+                                      devig_method, family="clean_sheet")
+        _leg_cs = _mk_leg("CLEAN_SHEET", "Clean Sheet", None,
+                          _outs_cs["Yes"], _p_cs, 0.0,
+                          _fair_cs if _fair_cs is not None else _p_cs,
+                          {"team": _side_cs, "outcome": "Yes",
+                           "shadow": True,
+                           "shadow_reason": "clean_sheet family proof "
+                                            "not met (F-327)",
+                           "p_fair_method": "pair-devig (Yes/No)"
+                           if _fair_cs is not None else "model-only"})
+        _leg_cs["eligible"] = False
+        legs.append(_leg_cs)
+    # DRAW OR BTTS: P(draw OR both score) from the grid union.
+    if idx.get("draw_or_btts"):
+        _dob = idx["draw_or_btts"]
+        if "Yes" in _dob and "No" in _dob:
+            _p_dob = sum(grid[h][a] for h in range(len(grid))
+                         for a in range(len(grid[h]))
+                         if h == a or (h >= 1 and a >= 1))
+            _fair_dob, _fm_dob = _pair_fair(
+                _dob, "Yes", devig_hook, devig_method,
+                family="draw_or_btts")
+            legs.append(_mk_leg(
+                "DRAW_OR_BTTS", "Draw or BTTS", None, _dob["Yes"],
+                _p_dob, 0.0,
+                _fair_dob if _fair_dob is not None else _p_dob,
+                {"outcome": "Yes",
+                 "p_fair_method": "pair-devig (Yes/No)"
+                 if _fair_dob is not None else "model-only"}))
+    # EXCLUDED GOALS: P(total != k) for offered exact k (k>=1; the
+    # k=0 exclusion is Over 0.5 by another name, already priced).
+    if idx.get("excluded"):
+        _ex = idx["excluded"]
+        _ex_keys = [k for k in ("0", "1", "2", "3", "4", "5+") if k in _ex]
+        _ex_fair = None
+        if len(_ex_keys) == 6:
+            _ex_fair = devig_market([_ex[k] for k in _ex_keys], "multi",
+                                    devig_hook, devig_method,
+                                    family="excluded_number_of_goals")
+        for _k in ("1", "2", "3"):
+            if _k not in _ex:
+                continue
+            _kv = int(_k)
+            _p_ex = 1.0 - sum(grid[h][a] for h in range(len(grid))
+                              for a in range(len(grid[h]))
+                              if h + a == _kv)
+            _pf_ex = None
+            if _ex_fair:
+                _pf_ex = 1.0 - _ex_fair[_ex_keys.index(_k)]
+            legs.append(_mk_leg(
+                "GOAL_BOUNDS", "Excluded Goals", _k, _ex[_k], _p_ex, 0.0,
+                _pf_ex if _pf_ex is not None else _p_ex,
+                {"outcome": _k,
+                 "p_fair_method": "exact-total-partition-devig"
+                 if _pf_ex is not None else "model-only"}))
+    # DOUBLE CHANCE & TOTAL: DC union AND Over line, grid joint.
+    if idx.get("dc_total"):
+        _dct = idx["dc_total"]
+        for _line in (0.5, 1.5, 2.5, 3.5, 4.5):
+            _keys_dct = (["%s & Over %s" % (t, _line) for t in
+                          ("Home/Draw", "Home/Away", "Draw/Away")]
+                         + ["%s & Under %s" % (t, _line) for t in
+                            ("Home/Draw", "Home/Away", "Draw/Away")])
+            if not all(k in _dct for k in _keys_dct):
+                continue
+            _fair_dct = devig_market([_dct[k] for k in _keys_dct],
+                                     "multi", devig_hook, devig_method,
+                                     family="result_and_totals")
+            _dc_test = {"Home/Draw": lambda h, a: h >= a,
+                        "Home/Away": lambda h, a: h != a,
+                        "Draw/Away": lambda h, a: a >= h}
+            for _lbl_dct, _test in _dc_test.items():
+                _k_dct = "%s & Over %s" % (_lbl_dct, _line)
+                _p_dct = sum(grid[h][a] for h in range(len(grid))
+                             for a in range(len(grid[h]))
+                             if _test(h, a) and h + a > _line)
+                legs.append(_mk_leg(
+                    "RESULT_TOTALS", "Double Chance & Total", _line,
+                    _dct[_k_dct], _p_dct, 0.0,
+                    _fair_dct[_keys_dct.index(_k_dct)]
+                    if _fair_dct else _p_dct,
+                    {"outcome": _k_dct,
+                     "p_fair_method": "six-outcome-devig"
+                     if _fair_dct else "model-only"}))
     return legs, ens, notes
 
 # ---------------------------------------------------------------- pivot + step-down
@@ -4920,6 +5104,9 @@ ENGINE_MARKET_FOR_STORY = {
     # handoff CAN express them. The story arms that produce these picks
     # land in Phase 2; the map lands now so coverage is expressible.
     "Draw or BTTS": "Draw Or GG/NG",
+    "Handicap": "Handicap",
+    "Excluded Goals": "Excluded Goals",
+    "Double Chance & Total": "Double Chance & Total",
     "Shots on Target": "Shots on Target Over/Under",
     "Anytime Goalscorer": "Anytime Goalscorer",
     # D-27 (10 Dec 2026): the new families' story labels, so the
