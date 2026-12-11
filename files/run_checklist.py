@@ -1288,7 +1288,8 @@ def main():
                 continue
             # The booking file keys slips by NORMALIZED name while slips.json
             # uses DISPLAY names (NE23): resolve both spellings.
-            b = bslips.get(name) or bslips.get(slip_canonical(name))
+            b = (bslips.get(name) or bslips.get(slip_canonical(name))
+                 or bslips.get(SLIP_NORMALIZED_TO_DISPLAY.get(name, name)))
             if not b:
                 mismatch.append(f"{name}: not in booking file")
                 continue
