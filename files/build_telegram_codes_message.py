@@ -22,7 +22,9 @@ Rules, all deliberate:
     delivered under the current rules.
   * A slip with legs but no code is an ERROR (exit 1) — a missing code is
     never silently dropped and never invented. A slip with no legs and no
-    code is written as "no qualifying selections".
+    code is written as "no qualifying selections". The one exception is
+    an explicitly unbooked slip (F-267): a codes.json entry with status
+    "unbooked" + reason renders as "unbooked — no code (reason)".
   * Lottery flag: a slip whose slips.json hit_rate is below 1% is marked
     "lottery ticket", matching the report's rule.
   * Length is reported in UTF-16 code units (the unit Telegram counts).
@@ -191,6 +193,25 @@ def build(run_dir, date):
         slips_list = codes_raw.get("slips", []) if isinstance(
             codes_raw, dict) else []
         codes = {s.get("category"): s.get("code") for s in slips_list}
+    # F-267: an explicitly unbooked slip — a codes.json entry with
+    # status "unbooked" + reason — is a deliberate record, not a
+    # missing code. It renders as "unbooked — no code (reason)"
+    # instead of refusing the message. The marker lives either in the
+    # "slips" list (status + reason beside category/code) or as a
+    # dict value in the "codes" map. A slip with no code and no marker
+    # still refuses, exactly as before.
+    unbooked = {}
+    codes_slips = codes_raw.get("slips", []) \
+        if isinstance(codes_raw, dict) else []
+    for s in codes_slips:
+        if isinstance(s, dict) and s.get("status") == "unbooked" \
+                and s.get("category"):
+            unbooked[s["category"]] = s.get("reason") \
+                or "no reason recorded"
+    for disp, val in codes.items():
+        if isinstance(val, dict) and val.get("status") == "unbooked":
+            unbooked.setdefault(disp, val.get("reason")
+                                or "no reason recorded")
     slips_raw = load_json(slips_path)
     slips_list = slips_raw.get("slips", []) if isinstance(
         slips_raw, dict) else slips_raw
@@ -250,16 +271,20 @@ def build(run_dir, date):
     # board's name — its code must still survive). The safety check
     # below still requires every code in codes.json to appear.
     present = set(slips_by_name) | {
-        n for n, c in codes.items() if (c or "").strip()}
+        n for n, c in codes.items()
+        if isinstance(c, str) and c.strip()}
     order = [n for n in CATEGORY_ORDER if n in present]
     order += [s["name"] for s in slips_list
               if isinstance(s, dict) and s.get("name")
               and s["name"] not in order]
     order += [n for n in CATEGORY_ORDER if n not in order]
     order += [n for n, c in codes.items()
-              if n not in order and (c or "").strip()]
+              if n not in order and isinstance(c, str) and c.strip()]
+    # An unbooked slip is present even when it has no code string.
+    order += [n for n in unbooked if n not in order]
     for name in order:
-        code = (codes.get(name) or "").strip()
+        raw_code = codes.get(name)
+        code = raw_code.strip() if isinstance(raw_code, str) else ""
         slip = slips_by_name.get(name) or {}
         legs = slip.get("legs", [])
         n_intended = len(legs) if isinstance(legs, list) else 0
@@ -295,7 +320,14 @@ def build(run_dir, date):
         if is_lottery:
             lottery_names.append(name)
         if not code:
-            if n_legs == 0:
+            # F-267: an explicitly unbooked slip renders its reason
+            # instead of refusing — checked before the no-legs branch,
+            # because an unbooked slip HAD qualifying selections; it
+            # was deliberately not booked.
+            if name in unbooked:
+                lines.append("%s — unbooked — no code (%s)"
+                             % (name, unbooked[name]))
+            elif n_legs == 0:
                 lines.append("%s — no qualifying selections" % name)
             else:
                 raise SystemExit(
@@ -334,9 +366,11 @@ def build(run_dir, date):
     text = "\n".join(lines) + "\n"
 
     # Safety: every code in codes.json must survive into the message.
+    # Unbooked markers are dicts, not codes — they carry no code to
+    # survive, so only string codes are checked.
     missing = []
     for name, code in codes.items():
-        if not code:
+        if not isinstance(code, str) or not code:
             continue
         for part in [c.strip() for c in str(code).split(",") if c.strip()]:
             if part not in text:

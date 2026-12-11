@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""create_whatsapp_jobs.py — create the two WhatsApp runonce jobs as part
+of the delivery step itself.
+
+Usage (normal 06:00 delivery):
+  python3 create_whatsapp_jobs.py --run-dir <run folder>
+Usage (corrected / recovery board):
+  python3 create_whatsapp_jobs.py --run-dir <run folder> --corrected
+      --board-at 2026-12-10T10:14:00 --fixtures-at 2026-12-10T10:15:00
+Usage (verify only, no writes):
+  python3 create_whatsapp_jobs.py --run-dir <run folder> --verify-only
+
+Creates, in the goal's crons/runonce/ directory:
+  goat-board-whatsapp-<date>__runonce@<board-at>.md
+      — the display-named report + codes text to the WhatsApp side chat
+  goat-all-fixtures-whatsapp-<date>__runonce@<fixtures-at>.md
+      — the all-fixtures file to the WhatsApp side chat
+
+The job text is built from the run folder's own artifacts (codes.json
+for codes/legs/odds, verdicts.json + fixtures.json for the counts,
+slips_config.json for the board order) — the codes are read, never
+minted, and nothing here books, sends, or touches a ledger. The
+Feeling Lucky code is never included (same rule as the Telegram text).
+
+Why this exists (standing fix, 9 Dec 2026): the 9 Dec corrected board
+reached Telegram + main chat but never WhatsApp, because WhatsApp jobs
+were created by hand in recovery and the recovery path had no WhatsApp
+step. The delivery step now creates both jobs itself, immediately after
+the Telegram send, for EVERY delivery — the normal 06:00 board and any
+corrected / recovery board alike — and verifies both exist afterwards
+(the wa-deliver checklist item). A delivery is not complete until all
+three channels are covered.
+
+Exit codes:
+  0  both jobs created (or already verified, with --verify-only)
+  1  hard failure: missing codes.json/verdicts.json, a job file already
+     exists (refuses to clobber without --force), or verification failed
+  2  partial: the board job was created and verified, but the
+     all-fixtures job was NOT created because all_fixtures_<date>.html
+     does not exist yet in the run folder. The board delivery proceeds
+     (step 9B: the fixtures file never blocks the board); re-run this
+     script once the file exists — it creates just the missing job —
+     then close wa-deliver. Never fabricate a fixtures job for a file
+     that does not exist.
+
+Defaults: --date is the run folder's basename (YYYY-MM-DD); --board-at
+is <date>T06:10:00 and --fixtures-at <date>T07:15:00, the normal
+delivery times; --crons-dir defaults to the goal's crons/runonce/;
+--run-dir defaults to $GOAT_RUN_DIR. An existing job file is never
+overwritten unless --force is passed (a fired job cannot be
+un-delivered by overwriting its file; --force is for a job that was
+created but never fired, e.g. a WITHHELD board's job superseded by
+the corrected board — check it did not fire before forcing).
+"""
+import argparse
+import json
+import os
+import sys
+from datetime import date
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_CRONS_DIR = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")
+WHATSAPP_CHAT_ID = "63900d8c-9e95-41f7-9cae-791f1141a763"
+MAIN_CHAT_ID = "333a271d-42c3-4857-966f-3b789842441b"
+ORIGINATING = ('{"chat_id":"%s","origin_provider":"main","chat_kind":"direct",'
+               '"event_kind":"message","require_mention":false}' % MAIN_CHAT_ID)
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def fmt_odds(value):
+    try:
+        return f"{float(value):,.2f}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def board_order(config, codes_slips, codes_dict):
+    """Slip display names in board order (config board_order first,
+    then any code entry the config does not list, in file order)."""
+    order = []
+    try:
+        order = list((config.get("global") or {}).get("board_order") or [])
+    except AttributeError:
+        order = []
+    names = [s.get("category") for s in codes_slips
+             if isinstance(s, dict) and s.get("category")]
+    for name in list(codes_dict.keys()):
+        if name not in names:
+            names.append(name)
+    ordered = [n for n in order if n in names]
+    ordered += [n for n in names if n not in ordered]
+    return ordered
+
+
+def slip_lines(run_dir, date_str):
+    """The '- <Slip>: <CODE> — N legs @odds' lines, in board order.
+
+    Unbooked slips (empty code in codes.json, or absent from the slips
+    list) are listed as 'unbooked — no code', with the booking error
+    appended when the booking file records one — never silently dropped.
+    """
+    codes_data = load_json(os.path.join(run_dir, "codes.json"))
+    codes = codes_data.get("codes", {}) if isinstance(codes_data, dict) else {}
+    slips = codes_data.get("slips", []) if isinstance(codes_data, dict) else []
+    by_category = {s.get("category"): s for s in slips if isinstance(s, dict)}
+    config = {}
+    config_path = os.path.join(run_dir, "slips_config.json")
+    if os.path.exists(config_path):
+        try:
+            config = load_json(config_path)
+        except ValueError:
+            config = {}
+    else:
+        live_config = os.path.join(HERE, "slips_config.json")
+        if os.path.exists(live_config):
+            config = load_json(live_config)
+    booking = {}
+    booking_path = os.path.join(run_dir, f"booking_{date_str}.json")
+    if os.path.exists(booking_path):
+        try:
+            booking = load_json(booking_path).get("slips", {}) or {}
+        except ValueError:
+            booking = {}
+    lines = []
+    for name in board_order(config, slips, codes):
+        code = codes.get(name) or (by_category.get(name) or {}).get("code") or ""
+        entry = by_category.get(name) or {}
+        if code:
+            legs = entry.get("legs", "?")
+            odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
+            lines.append(f"- {name}: {code} — {legs} legs @{odds}")
+        else:
+            err = ""
+            b = booking.get(name)
+            if isinstance(b, dict) and b.get("error"):
+                err = f" ({b['error']})"
+            lines.append(f"- {name}: unbooked — no code{err}")
+    if not lines:
+        raise ValueError("codes.json carries no slips to list")
+    return lines
+
+
+def counts(run_dir):
+    """(n_fixtures, n_selections, n_no_bets) from the run folder."""
+    verdicts_data = load_json(os.path.join(run_dir, "verdicts.json"))
+    verdicts = (verdicts_data.get("verdicts") if isinstance(verdicts_data, dict)
+                else verdicts_data)
+    if not isinstance(verdicts, list):
+        raise ValueError("verdicts.json has no verdicts list")
+    n_sel = sum(1 for v in verdicts
+                if isinstance(v, dict) and v.get("verdict") == "SELECTION")
+    n_fixtures = len(verdicts)
+    fixtures_path = os.path.join(run_dir, "fixtures.json")
+    if os.path.exists(fixtures_path):
+        try:
+            fx = load_json(fixtures_path)
+            if isinstance(fx, list):
+                n_fixtures = len(fx)
+        except ValueError:
+            pass
+    return n_fixtures, n_sel, len(verdicts) - n_sel
+
+
+def day_label(date_str):
+    y, m, d = map(int, date_str.split("-"))
+    dt = date(y, m, d)
+    return f"{dt.strftime('%A')} {dt.day} {dt.strftime('%b')}"
+
+
+def job_file(crons_dir, job_id, at):
+    return os.path.join(crons_dir, f"{job_id}__runonce@{at}.md")
+
+
+def render_job(job_id, title, at, body):
+    return (
+        "---\n"
+        f"id: {job_id}\n"
+        f"title: {title}\n"
+        "enabled: true\n"
+        "owner: goal:daily-oracle-report-pipeline\n"
+        "mode: task\n"
+        "schedule:\n"
+        "  kind: runonce\n"
+        "  timezone: Africa/Lagos\n"
+        f"  at: {at}\n"
+        "delivery:\n"
+        f"  - chat_id: {WHATSAPP_CHAT_ID}\n"
+        "metadata:\n"
+        "  tags: [cron:exact-time]\n"
+        f"  originating_chat_context_json: '{ORIGINATING}'\n"
+        "  presentation_locale: en-US\n"
+        "---\n"
+        f"{body}\n"
+    )
+
+
+def write_job(crons_dir, job_id, at, title, body, force):
+    path = job_file(crons_dir, job_id, at)
+    if os.path.exists(path) and not force:
+        raise FileExistsError(
+            f"job file already exists (refusing to clobber; pass --force "
+            f"only if it never fired): {path}")
+    os.makedirs(crons_dir, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(render_job(job_id, title, at, body))
+    os.replace(tmp, path)
+    return path
+
+
+def verify_jobs(crons_dir, date_str):
+    """(board_found, fixtures_found): the wa-deliver check, on disk."""
+    try:
+        names = os.listdir(crons_dir)
+    except OSError:
+        return False, False
+    board = any(n.startswith(f"goat-board-whatsapp-{date_str}__runonce@")
+                for n in names)
+    fx = any(n.startswith(f"goat-all-fixtures-whatsapp-{date_str}__runonce@")
+             for n in names)
+    return board, fx
+
+
+def build_board_body(run_dir, date_str, corrected):
+    n_fx, n_sel, n_nb = counts(run_dir)
+    lines = slip_lines(run_dir, date_str)
+    label = day_label(date_str)
+    head = f"{'Corrected board' if corrected else 'Board'} for {label} — " \
+           f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets."
+    if corrected:
+        head += (" This supersedes the WITHHELD page sent earlier — the "
+                 "board is fixed and the codes below are verified.")
+    report_path = os.path.join(run_dir, "report.html")
+    text = (head + "\n\nSlips (load the code — the codes are verified):\n"
+            + "\n".join(lines))
+    return (
+        f"Send the {'corrected ' if corrected else ''}G.O.A.T. board for "
+        f"{label} to this WhatsApp chat as your final reply, with the file "
+        f"{report_path} attached. Send exactly this text and nothing else:\n\n"
+        f"{text}\n\n"
+        "Do not include the Feeling Lucky code. Do nothing else."
+    )
+
+
+def build_fixtures_body(run_dir, date_str):
+    path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
+    return (
+        "Send today's all-fixtures file to this WhatsApp chat as your final "
+        f"reply, with the file {path} attached. Send exactly this text and "
+        "nothing else:\n\n"
+        "Here's today's all-fixtures file — every fixture with its data, "
+        "markets and odds.\n\nDo nothing else."
+    )
+
+
+def create(args):
+    run_dir = args.run_dir
+    date_str = args.date or os.path.basename(os.path.normpath(run_dir))
+    try:
+        y, m, d = map(int, date_str.split("-"))
+        date(y, m, d)
+    except (ValueError, AttributeError):
+        print(f"create_whatsapp_jobs: cannot determine a YYYY-MM-DD date "
+              f"from run dir {run_dir!r} (pass --date)", file=sys.stderr)
+        return 1
+    board_at = args.board_at or f"{date_str}T06:10:00"
+    fx_at = args.fixtures_at or f"{date_str}T07:15:00"
+    board_id = f"goat-board-whatsapp-{date_str}"
+    fx_id = f"goat-all-fixtures-whatsapp-{date_str}"
+    try:
+        board_body = build_board_body(run_dir, date_str, args.corrected)
+    except (OSError, ValueError) as e:
+        print(f"create_whatsapp_jobs: cannot build the board job: {e}",
+              file=sys.stderr)
+        return 1
+    fx_path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
+    fx_missing = not os.path.exists(fx_path)
+    try:
+        board_path = write_job(args.crons_dir, board_id, board_at,
+                               f"G.O.A.T. — Board on WhatsApp, {date_str}",
+                               board_body, args.force)
+    except FileExistsError as e:
+        print(f"create_whatsapp_jobs: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"create_whatsapp_jobs: cannot write the board job: {e}",
+              file=sys.stderr)
+        return 1
+    print(f"create_whatsapp_jobs: wrote {board_path}")
+    if fx_missing:
+        print(f"create_whatsapp_jobs: WARNING — all-fixtures file missing "
+              f"({fx_path}); all-fixtures WhatsApp job NOT created. "
+              f"Re-run this script once the file exists (exit 2).",
+              file=sys.stderr)
+        board_ok, _ = verify_jobs(args.crons_dir, date_str)
+        if not board_ok:
+            print("create_whatsapp_jobs: verification FAILED — board job "
+                  "not found after writing it", file=sys.stderr)
+            return 1
+        return 2
+    try:
+        fx_body = build_fixtures_body(run_dir, date_str)
+        fx_job = write_job(args.crons_dir, fx_id, fx_at,
+                           f"G.O.A.T. — All-fixtures on WhatsApp, {date_str}",
+                           fx_body, args.force)
+    except FileExistsError as e:
+        print(f"create_whatsapp_jobs: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"create_whatsapp_jobs: cannot write the all-fixtures job: {e}",
+              file=sys.stderr)
+        return 1
+    print(f"create_whatsapp_jobs: wrote {fx_job}")
+    board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
+    if board_ok and fx_ok:
+        print(f"create_whatsapp_jobs: verified — both WhatsApp jobs exist "
+              f"for {date_str} (wa-deliver)")
+        return 0
+    print("create_whatsapp_jobs: verification FAILED — "
+          f"board={board_ok} all-fixtures={fx_ok}", file=sys.stderr)
+    return 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--run-dir", default=os.environ.get("GOAT_RUN_DIR"),
+                   help="run folder (default: $GOAT_RUN_DIR)")
+    p.add_argument("--date", default=None,
+                   help="run date YYYY-MM-DD (default: run folder basename)")
+    p.add_argument("--crons-dir", default=DEFAULT_CRONS_DIR)
+    p.add_argument("--board-at", default=None,
+                   help="board job time, e.g. 2026-12-10T06:10:00 (default: <date>T06:10:00)")
+    p.add_argument("--fixtures-at", default=None,
+                   help="all-fixtures job time (default: <date>T07:15:00)")
+    p.add_argument("--corrected", action="store_true",
+                   help="corrected / recovery board (supersedes a WITHHELD page)")
+    p.add_argument("--force", action="store_true",
+                   help="overwrite an existing job file (only if it never fired)")
+    p.add_argument("--verify-only", action="store_true",
+                   help="check both jobs exist, create nothing")
+    args = p.parse_args(argv)
+    if not args.run_dir:
+        print("create_whatsapp_jobs: --run-dir is required (or set GOAT_RUN_DIR)",
+              file=sys.stderr)
+        return 1
+    if args.verify_only:
+        date_str = args.date or os.path.basename(os.path.normpath(args.run_dir))
+        board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
+        if board_ok and fx_ok:
+            print(f"create_whatsapp_jobs: verified — both WhatsApp jobs exist "
+                  f"for {date_str}")
+            return 0
+        missing = [n for n, ok in (("board", board_ok),
+                                   ("all-fixtures", fx_ok)) if not ok]
+        print(f"create_whatsapp_jobs: WhatsApp job(s) missing for {date_str}: "
+              f"{', '.join(missing)}", file=sys.stderr)
+        return 1
+    return create(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

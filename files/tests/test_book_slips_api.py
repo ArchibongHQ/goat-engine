@@ -177,6 +177,261 @@ class BookSlipsApiCase(unittest.TestCase):
                              str(sl["specifier"] or ""))
 
 
+class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
+    """F-244 / F-259: an already-booked slip keeps its recorded legs.
+
+    A journal-skipped slip's legs come from the existing booking file
+    (the journal holds code/odds only); a NEVER_REBOOK (Overnight)
+    slip's legs come from early_booking.json. Both write error None
+    with a note — the booking is faithful, it was simply made earlier.
+    For a carried slip, requested is the early code's leg count, not
+    the slips.json entry's (F-259: 1 requested / 10 booked failed
+    book-verify's shortfall line).
+    """
+
+    def _write(self, name, doc):
+        with open(os.path.join(self.run_dir, name), "w") as f:
+            json.dump(doc, f)
+
+    def _early_leg(self, eid, odds=2.00):
+        return {"eventId": eid, "match": "Early FC v Night FC",
+                "bound_market": "1X2", "bound_market_id": "1",
+                "bound_specifier": "", "bound_outcome": "Home",
+                "bound_outcome_id": "o1", "bound_odds": odds,
+                "analysed_odds": odds, "reprice": None}
+
+    def test_journal_skipped_slip_keeps_recorded_legs(self):
+        # F-244: the slip already has a journaled code; the existing
+        # booking file holds its 2 bound legs. The re-run must not
+        # re-book (no E3 POST) and must not write booked_legs [].
+        self._stub_network()
+        self._write_slips([{"name": "Test slip", "legs": [
+            leg(),
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+        prev_legs = [dict(self._early_leg("sr:match:1", 1.50),
+                          bound_market="Over/Under",
+                          bound_market_id="18",
+                          bound_specifier="total=1.5",
+                          bound_outcome="Over 1.5"),
+                     self._early_leg("sr:match:2", 2.00)]
+        self._write("booking_2026-12-07_journal.json",
+                    {"slips": {"Test slip": {
+                        "code": "JRN001",
+                        "loadUrl": "https://x/JRN001",
+                        "booked": 2, "totalOdds": 3.00}}})
+        self._write("booking_2026-12-07.json",
+                    {"date": "2026-12-07", "slips": {"Test slip": {
+                        "code": "JRN001", "requested": 2, "booked": 2,
+                        "totalOdds": 3.00, "booked_legs": prev_legs,
+                        "unmatched": [], "error": None}}})
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self.assertEqual(self.post_calls["n"], 0)
+        self.assertEqual(entry["code"], "JRN001")
+        self.assertEqual(entry["booked_legs"], prev_legs)
+        self.assertEqual(entry["unmatched"], [])
+        self.assertIsNone(entry["error"])
+        self.assertIn("already journaled", entry["note"])
+
+    def test_overnight_carry_uses_early_legs_and_count(self):
+        # F-244 + F-259: slips.json Overnight has 1 leg (the rest
+        # kicked off) but the early code KHEXJ6 carries 3. requested
+        # must be 3 (the carried slip's legs), not 1, and the booked
+        # legs are the early pass's, copied verbatim.
+        self._stub_network()
+        self._write_slips([{"name": "Overnight", "legs": [
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+        self._write("early_codes.json",
+                    {"slips": [{"category": "Overnight", "code": "KHEXJ6",
+                                "loadUrl": "https://x/KHEXJ6", "legs": 3,
+                                "combined_odds": 8.00}]})
+        early_legs = [self._early_leg("sr:match:9000001"),
+                      self._early_leg("sr:match:9000002"),
+                      self._early_leg("sr:match:9000003")]
+        self._write("early_booking.json",
+                    {"slips": {"Overnight": {"booked_legs": early_legs,
+                                             "unmatched": []}}})
+        booking = self._book()
+        entry = booking["slips"]["Overnight"]
+        self.assertEqual(self.post_calls["n"], 0)
+        self.assertEqual(entry["code"], "KHEXJ6")
+        self.assertEqual(entry["requested"], 3)
+        self.assertEqual(entry["booked"], 3)
+        self.assertEqual(entry["booked_legs"], early_legs)
+        self.assertEqual(entry["totalOdds"], 8.00)
+        self.assertIsNone(entry["error"])
+        self.assertIn("early pass", entry["note"])
+
+    def test_overnight_carry_without_early_booking_keeps_error_shape(self):
+        # F-244 fallback: no early booking record exists, so the entry
+        # keeps the error shape — the checklist must fail honestly
+        # rather than claim legs it never saw.
+        self._stub_network()
+        self._write_slips([{"name": "Overnight", "legs": [
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}])
+        self._write("early_codes.json",
+                    {"slips": [{"category": "Overnight", "code": "KHEXJ6",
+                                "loadUrl": "https://x/KHEXJ6", "legs": 1,
+                                "combined_odds": 2.00}]})
+        booking = self._book()
+        entry = booking["slips"]["Overnight"]
+        self.assertEqual(entry["code"], "KHEXJ6")
+        self.assertEqual(entry["booked_legs"], [])
+        self.assertEqual(entry["error"],
+                         "already booked by early pass — not re-booked")
+
+    def test_unmappable_slip_is_a_faithful_drop(self):
+        # F-245: the slip's only leg is no longer offered, so nothing
+        # binds. The entry is a faithful drop — booked 0, the leg in
+        # unmatched with its allowed reason, no code, no error — not a
+        # booking failure.
+        self._stub_network()
+        self._write_slips([{"name": "Gone slip", "legs": [
+            leg(market="1X2", market_id="1", specifier="",
+                outcome="Home", odds=2.00)]}])
+        booking = self._book()
+        entry = booking["slips"]["Gone slip"]
+        self.assertEqual(self.post_calls["n"], 0)
+        self.assertIsNone(entry["code"])
+        self.assertEqual(entry["requested"], 1)
+        self.assertEqual(entry["booked"], 0)
+        self.assertIsNone(entry["totalOdds"])
+        self.assertEqual(entry["booked_legs"], [])
+        self.assertEqual(len(entry["unmatched"]), 1)
+        self.assertEqual(entry["unmatched"][0]["reason"],
+                         "BOOK_AS_NOT_OFFERED")
+        self.assertIsNone(entry["error"])
+        self.assertIn("dropped", entry["note"])
+
+
+class BookSlipsApiE3FailureCase(BookSlipsApiCase):
+    """F-258: an ambiguous E3 failure is a faithful drop, not a booked slip.
+
+    The submitted chunk was never confirmed, so booked is 0 and the
+    chunk legs go into unmatched with the bind_error reason; the error
+    is kept as the reason for the drop and the POST is never retried.
+    """
+
+    def _two_leg_slip(self):
+        return [{"name": "Test slip", "legs": [
+            leg(),
+            leg(eventId="sr:match:2", home="Other FC", away="Third FC",
+                market="1X2", market_id="1", specifier="", outcome="Home",
+                odds=2.00)]}]
+
+    def _assert_faithful_drop(self, entry):
+        self.assertEqual(self.post_calls["n"], 1)
+        self.assertIsNone(entry["code"])
+        self.assertEqual(entry["requested"], 2)
+        self.assertEqual(entry["booked"], 0)
+        self.assertIsNone(entry["totalOdds"])
+        self.assertEqual(len(entry["unmatched"]), 2)
+        self.assertEqual(
+            {u["eventId"] for u in entry["unmatched"]},
+            {"sr:match:1", "sr:match:2"})
+        for u in entry["unmatched"]:
+            self.assertEqual(
+                u["reason"], "bind_error: E3 POST ambiguous — NOT retried")
+        self.assertEqual(entry["unmatched"][0]["market"], "Over/Under")
+        self.assertEqual(entry["unmatched"][0]["market_id"], "18")
+        self.assertEqual(entry["unmatched"][1]["market"], "1X2")
+        self.assertEqual(entry["unmatched"][1]["market_id"], "1")
+
+    def test_e3_exception_is_a_faithful_drop(self):
+        self._stub_network()
+
+        def post_json(url, payload, timeout=60):
+            self.post_calls["n"] += 1
+            raise RuntimeError(
+                "E3 POST ambiguous: unparseable response — the "
+                "share-code request may have reached the server; "
+                "NOT retried")
+
+        BSA.post_json = post_json
+        self._write_slips(self._two_leg_slip())
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self._assert_faithful_drop(entry)
+        self.assertTrue(entry["error"].startswith(
+            "RuntimeError: E3 POST ambiguous"))
+
+    def test_e3_none_code_is_a_faithful_drop(self):
+        self._stub_network()
+
+        def post_json(url, payload, timeout=60):
+            self.post_calls["n"] += 1
+            return (200, {"bizCode": 19411, "data": {}})
+
+        BSA.post_json = post_json
+        self._write_slips(self._two_leg_slip())
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self._assert_faithful_drop(entry)
+        self.assertIn("19411", entry["error"])
+
+
+class TestMergeBookingSlips(unittest.TestCase):
+    """F-252: a re-booked slip REPLACES its earlier booking entry.
+
+    Proved on synthetic booking files, no network: the 9 Dec merged
+    file held both the 03:06 display-name entry and the re-book's
+    normalized-name entry for the same slip, and the checklist read
+    the stale one first.
+    """
+
+    def _entry(self, code, legs=2):
+        return {"code": code, "requested": legs, "booked": legs,
+                "totalOdds": 3.00, "booked_legs": [],
+                "unmatched": [], "error": None}
+
+    def test_rebook_replaces_stale_entry_in_either_spelling(self):
+        # Existing file: the 03:06 run's entries under BOTH spellings
+        # (the legacy booker's normalized keys + this booker's display
+        # keys). The re-book writes fresh display-keyed entries.
+        existing = {"3 odds": self._entry("OLD001"),
+                    "three_odds": self._entry("OLD001"),
+                    "100 odds": self._entry("OLD100")}
+        new = {"3 odds": self._entry("NEW001"),
+               "100 odds": self._entry("NEW100")}
+        merged = BSA._merge_booking_slips(existing, new, BSA.NEVER_REBOOK)
+        self.assertEqual(sorted(merged), ["100 odds", "3 odds"])
+        self.assertEqual(merged["3 odds"]["code"], "NEW001")
+        self.assertEqual(merged["100 odds"]["code"], "NEW100")
+
+    def test_rebook_replaces_normalized_existing_entry(self):
+        # Existing file keyed normalized only (legacy booker); the
+        # re-book is display-keyed. One entry per slip survives.
+        existing = {"three_odds": self._entry("OLD001")}
+        merged = BSA._merge_booking_slips(
+            existing, {"3 odds": self._entry("NEW001")}, BSA.NEVER_REBOOK)
+        self.assertEqual(list(merged), ["3 odds"])
+        self.assertEqual(merged["3 odds"]["code"], "NEW001")
+
+    def test_never_rebook_existing_entry_stands_verbatim(self):
+        # Overnight's early-pass record is never replaced — in either
+        # spelling of the existing key.
+        for existing_key in ("Overnight", "overnight"):
+            existing = {existing_key: self._entry("KHEXJ6", legs=10)}
+            merged = BSA._merge_booking_slips(
+                existing, {"Overnight": self._entry("OTHER", legs=10)},
+                BSA.NEVER_REBOOK)
+            self.assertEqual(list(merged), [existing_key])
+            self.assertEqual(merged[existing_key]["code"], "KHEXJ6")
+
+    def test_untouched_slips_survive(self):
+        existing = {"3 odds": self._entry("OLD001"),
+                    "100 odds": self._entry("OLD100")}
+        merged = BSA._merge_booking_slips(
+            existing, {"3 odds": self._entry("NEW001")}, BSA.NEVER_REBOOK)
+        self.assertEqual(merged["100 odds"]["code"], "OLD100")
+
+
 class BookSlipsApiRepriceCase(BookSlipsApiCase):
     """F5c: bind_leg re-prices against morning + Pinnacle fair close.
 

@@ -361,11 +361,34 @@ def grade_goat_pick(pick, result_row):
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
     spec = pick.get("specifier") or ""
+    if fam is None:
+        # F-254 (10 Dec 2026): Tier-1 synthetic legs were written with
+        # market_family null (market "Over/Under", market_id 18,
+        # outcome "Over X.5", specifier "total=X.5") — everything needed
+        # to grade them as totals, but the null family fell through to
+        # not_gradeable and the 3-odds slip stayed "pending" on the
+        # 9 Dec board although every result was known. Market 18 IS the
+        # totals market, so a null-family leg on it with an Over/Under
+        # X.5 outcome grades as totals. This also grades already-written
+        # boards; new legs carry market_family "totals" from
+        # _tier1_synthetic_leg. Anything else stays not_gradeable —
+        # the fallback never guesses a family.
+        if (str(pick.get("market_id")) == "18"
+                and re.match(r"^(Over|Under) \d+(\.\d+)?$", outcome)):
+            fam = "totals"
     try:
         # D-12: the market's grade key is resolved FIRST. A market with
         # no rule fails loudly here, before any branch can return it as
-        # silently not_gradeable.
-        key = market_grade_key(pick)
+        # silently not_gradeable. The key is resolved from the
+        # RESOLVED family (fam), not the pick's raw family: the F-254
+        # fallback above sets fam="totals" for a null-family market-18
+        # leg, and D-12 landed after F-254 — resolving from the pick
+        # would see family None, return no key, and raise on a leg
+        # the fallback had just identified. Passing fam through keeps
+        # D-12's loud failure for genuinely rule-less markets (a
+        # null-family leg on any other market still resolves no key)
+        # while the fallback keeps working.
+        key = market_grade_key({**pick, "market_family": fam})
         if key is None:
             _no_rule(pick, key, "market shape matches no grading rule")
         if fam == "1x2":

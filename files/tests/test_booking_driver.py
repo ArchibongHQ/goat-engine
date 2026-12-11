@@ -224,9 +224,11 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         self.assertEqual(overnight["requested"], 0)
         self.assertIn("pool empty", overnight["error"])
         # The regen journal holds the booked slips but NOT overnight.
+        # F-251: journal keys are display names (the spelling the API
+        # booker uses), so the same slip is skipped by either booker.
         journal = json.load(open(self.journal))
-        self.assertNotIn("overnight", journal["slips"])
-        self.assertIn("lottery_ticket", journal["slips"])
+        self.assertNotIn("Overnight", journal["slips"])
+        self.assertIn("Lottery ticket", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
         codes = json.load(open(os.path.join(self.out_dir, "codes.json")))
@@ -393,6 +395,24 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                              "1X2")
             self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
                              "Home")
+            # F-251: every booked leg records the bound ids the
+            # checklist's C9 triple check compares against the slip
+            # leg (market id + specifier + outcome id), plus the
+            # re-price record (None: this booker has no re-price
+            # context). The fake binder binds everything to market
+            # id 5 with outcome id 1; the Tier 1 legs carry
+            # specifier "total=1.5", the 1X2 legs "".
+            for b in log["slips"]["three_odds"]["booked_legs"]:
+                self.assertEqual(b["bound_market_id"], "5")
+                self.assertEqual(b["bound_specifier"], "total=1.5")
+                self.assertEqual(b["bound_outcome_id"], "1")
+                self.assertIsNone(b["reprice"])
+            self.assertEqual(
+                defen["sr:match:90000001"]["bound_specifier"], "")
+            self.assertEqual(
+                defen["sr:match:90000001"]["bound_outcome_id"], "1")
+            # F-245: a slip with no mappable legs is a faithful drop —
+            # booked_legs [] and no error, not the old error shape.
             dup = log["slips"]["defensible_10"]
             # F-245: a slip whose legs all vanished is a faithful drop —
             # booked_legs [], no error, note records why.
@@ -411,6 +431,61 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             self.assertEqual(len(built["defensible_10"]["duplicate_legs"]),
                              3)
             self.assertEqual(len(built["hundred_odds"]["legs"]), 3)
+        finally:
+            shutil.rmtree(parent, ignore_errors=True)
+
+
+class TestMergeBookingLog(unittest.TestCase):
+    """F-252: merge_booking_log replaces a re-booked slip by canonical
+    identity. Proved on synthetic booking files, no network: the 9 Dec
+    merged file held both the 03:06 display-name entry and the
+    re-book's normalized-name entry for the same slip."""
+
+    def _entry(self, code):
+        return {"code": code, "requested": 2, "booked": 2,
+                "totalOdds": 3.00, "booked_legs": [],
+                "unmatched": [], "error": None}
+
+    def test_rebook_replaces_stale_entry_in_either_spelling(self):
+        parent = tempfile.mkdtemp(prefix="f252-merge-")
+        try:
+            out_dir = os.path.join(parent, "out")
+            os.makedirs(out_dir)
+            with open(os.path.join(out_dir, "booking_2026-12-02.json"),
+                      "w") as f:
+                json.dump({"date": "2026-12-02", "slips": {
+                    "3 odds": self._entry("OLD001"),
+                    "three_odds": self._entry("OLD001"),
+                    "100 odds": self._entry("OLD100")}}, f)
+            log = {"slips": {"three_odds": self._entry("NEW001"),
+                             "hundred_odds": self._entry("NEW100")}}
+            merged, _path, had = booker.merge_booking_log(
+                log, "2026-12-02", out_dir, parent, {"overnight"})
+            self.assertTrue(had)
+            self.assertEqual(sorted(merged["slips"]),
+                             ["hundred_odds", "three_odds"])
+            self.assertEqual(merged["slips"]["three_odds"]["code"],
+                             "NEW001")
+            self.assertEqual(merged["slips"]["hundred_odds"]["code"],
+                             "NEW100")
+        finally:
+            shutil.rmtree(parent, ignore_errors=True)
+
+    def test_never_rebook_existing_entry_stands_verbatim(self):
+        parent = tempfile.mkdtemp(prefix="f252-merge-")
+        try:
+            out_dir = os.path.join(parent, "out")
+            os.makedirs(out_dir)
+            with open(os.path.join(out_dir, "booking_2026-12-02.json"),
+                      "w") as f:
+                json.dump({"date": "2026-12-02", "slips": {
+                    "Overnight": self._entry("KHEXJ6")}}, f)
+            log = {"slips": {"overnight": self._entry("OTHER")}}
+            merged, _path, _had = booker.merge_booking_log(
+                log, "2026-12-02", out_dir, parent, {"overnight"})
+            self.assertEqual(list(merged["slips"]), ["Overnight"])
+            self.assertEqual(merged["slips"]["Overnight"]["code"],
+                             "KHEXJ6")
         finally:
             shutil.rmtree(parent, ignore_errors=True)
 

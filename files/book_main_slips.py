@@ -7,10 +7,15 @@ refuses unless invoked with an explicit --fallback flag, and the flag's
 use is logged. The gate exists because the 9 Dec wrong-program run
 used this file as the booker by mistake (it minted the same 8 codes
 without bound ids, and its snake_case journal keys defeated the
-journal guard). --dry-run is not gated: it mints nothing.
+journal guard). --dry-run is not gated: it mints nothing. F-251
+(10 Dec 2026): its entries now record bound ids and journal by
+display name, so any run through it still passes book-verify; do not
+point the pipeline at it again. It is kept for the booking-driver
+tests and because book_feeling_lucky.py imports its bind / journal
+helpers. (The regen driver uses book_slips_api.py, not this file.)
 
-NE14 (staged): builds the APPROVED 12-slip structure (slips_config.json
-v2.3 next to this script) via the NE14 slip_builder. The booking driver
+NE14 (staged): builds the APPROVED 13-slip structure (slips_config.json
+v2.5 next to this script) via the NE14 slip_builder. The booking driver
 gains --journal / --out-dir / --regen-time so a regeneration run writes
 its OWN journal and outputs under a regen folder, never the morning
 run's journal/files; and the never_rebook (Overnight) slip is SKIPPED
@@ -143,7 +148,30 @@ MAX_LEGS_PER_SLIP = 50  # default; replaced from the slips config at runtime
 # via the regen e2e probe (slips rebuilt + verify promoted, hashed at
 # the book step): 19,443 bytes. Do not re-pin to 3e851fd9 — that pin
 # is main's value without the F6 change.
-SLIPS_JSON_MD5 = "5b1886260fc022a54bec0c25bec295a4"
+# Re-pin (10 Dec 2026, WITHHELD-fix branch): the D-26 staging fix in
+# tests/test_regen_e2e.py (stage xg_provenance.py — model_core imports
+# it since D-26, so the staged Tier-1 chain died on ModuleNotFoundError
+# and the report rebuild built three_odds empty) restores the 5-slip
+# rebuild. The new slips.json (18,371 bytes, md5 6798d11d) is the 9 Dec
+# output minus the approved main changes since: D-17 moves the 2
+# non-senior SWAP legs (sr:match:73842754, sr:match:76512772) from
+# '100 odds'/'1000 odds'/'Match result 10' into the new NONSENIOR
+# slip; D-21 renames the shortfalls to their achieved odds ('100 odds'
+# -> '1.95 odds', '1000 odds' -> '5.03 odds'); D-23 reorders by story
+# conviction. Verified leg-for-leg against the 9 Dec pin (live run
+# ne15-e2e-ecp4u21w): '3 odds' identical 5 legs, 'Halves 10' identical
+# 1 leg, the other 7 legs identical sets. Do not re-pin to 5b188626 —
+# that pin is the pre-D-17/pre-D-21/pre-D-23 output.
+# Re-pin (10 Dec 2026, rebase onto main 727d15d — Phase 4): md5
+# 6798d11d -> a62cfdd3, same 5 slips, same legs byte-for-byte
+# (verified against live run ne15-e2e-ecp4u21w; two runs agree on
+# a62cfdd3). Only the per-slip note text changed: Phase 4's v2.5
+# config notes name the calibrated-edge rank key ("ranked by
+# calibrated edge (Phase 4; combined score while the Phase 4 flag is
+# OFF)") on '3 odds', 'Halves 10' and 'NONSENIOR'. The envelope
+# (date, generated_at, note) is unchanged. The flag is OFF here, so
+# the builder still ranks by combined score — the legs did not move.
+SLIPS_JSON_MD5 = "a62cfdd3655f07fd761569d894a5c951"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.
@@ -395,6 +423,30 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
     return kept
 
 
+# Fallback display -> internal name map (F-252). Used only when
+# merge_booking_log is called without internal_by_name (standalone /
+# unit-test calls). Mirrors slips_config.json categories (display /
+# name) and run_checklist.SLIP_DISPLAY_TO_NORMALIZED. The config-derived
+# internal_by_name takes precedence whenever it is given; this map is
+# a fallback so the canonical merge works without it. Keep in sync
+# with the config if a slip is added or renamed.
+_FALLBACK_DISPLAY_TO_INTERNAL = {
+    "3 odds": "three_odds",
+    "Top 5": "top_5",
+    "100 odds": "hundred_odds",
+    "1000 odds": "thousand_odds",
+    "Lottery ticket": "lottery_ticket",
+    "20,000 odds": "twenty_thousand_odds",
+    "Defensible 10": "defensible_10",
+    "Match result 10": "match_result_10",
+    "Halves 10": "halves_10",
+    "Corners 10": "corners_10",
+    "xG 10": "xg_10",
+    "NONSENIOR": "nonsenior",
+    "Overnight": "overnight",
+}
+
+
 def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
                       internal_by_name=None):
     """Merge this run's slips into the existing booking file (if any).
@@ -405,11 +457,12 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
     by the thin standing-code entry the loop builds. Top-level keys
     from the existing file are preserved (except date/booked_at_utc);
     when merging, "run" becomes "<existing>+main" so the merged file
-    says what it covers. D-77 (F-252): when internal_by_name is given,
-    a re-book REPLACES the old entries for the same slips — including
-    entries keyed under the other name form (a display-name entry
-    beside this run's internal-name key, or vice versa) — so the
-    9 Dec 20-entry merge cannot recur.
+    says what it covers. D-77 (F-252): a re-book REPLACES the old
+    entries for the same slips — including entries keyed under the
+    other name form (a display-name entry beside this run's
+    internal-name key, or vice versa) — so the 9 Dec 20-entry merge
+    cannot recur. The canonical map is internal_by_name when given,
+    else the built-in display map above (standalone / test calls).
     """
     booking_path = os.path.join(out_dir, f"booking_{date}.json")
     existing = _load_existing_json(
@@ -417,33 +470,31 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
     merged = {"date": date,
               "booked_at_utc": datetime.now(timezone.utc).isoformat(),
               "slips": {}}
+    # F-252 canonical map: the config-derived map when given, else the
+    # built-in fallback (standalone / test calls pass none).
+    _canon_map = (internal_by_name if internal_by_name is not None
+                  else _FALLBACK_DISPLAY_TO_INTERNAL)
     # D-77: never_rebook canons are protected in the drop AND in the
     # loop below — this booker's Overnight log entry can be the thin
     # pool-empty entry, and it must never displace (or delete) the
     # good early-pass record, whichever key form that record is under.
-    _protected = set()
-    if internal_by_name is not None:
-        _protected = {_canonical_slip_key(n, internal_by_name)
-                      for n in never_rebook}
+    _protected = {_canonical_slip_key(n, _canon_map)
+                  for n in never_rebook}
     if existing:
         for k, v in existing.items():
             if k not in ("date", "booked_at_utc", "slips"):
                 merged[k] = v
         merged["slips"].update(existing.get("slips") or {})
-        if internal_by_name is not None:
-            merged["slips"] = _drop_superseded_aliases(
-                merged["slips"], log["slips"], internal_by_name,
-                protected_canons=_protected)
+        merged["slips"] = _drop_superseded_aliases(
+            merged["slips"], log["slips"], _canon_map,
+            protected_canons=_protected)
         if "run" in existing:
             merged["run"] = f"{existing['run']}+main"
     for name, entry in log["slips"].items():
-        if internal_by_name is not None:
-            _canon = _canonical_slip_key(name, internal_by_name)
-            if _canon in _protected and any(
-                    _canonical_slip_key(k, internal_by_name) == _canon
-                    for k in merged["slips"]):
-                continue  # keep the existing (early-pass) record verbatim
-        elif name in never_rebook and name in merged["slips"]:
+        _canon = _canonical_slip_key(name, _canon_map)
+        if _canon in _protected and any(
+                _canonical_slip_key(k, _canon_map) == _canon
+                for k in merged["slips"]):
             continue  # keep the existing (early-pass) record verbatim
         merged["slips"][name] = entry
     return merged, booking_path, bool(existing)
@@ -636,7 +687,7 @@ def categories(vs, full, cfg, regen_time=None, events=None,
     source of slip definitions). Returns (cats, top10, bookable) in the
     original shape: cats maps internal name -> legs, top10 is the
     ranked top-10 list booked as separate 1-leg codes (empty under the
-    12-slip structure — Top 10 singles is a pool, not separate codes),
+    13-slip structure — Top 10 singles is a pool, not separate codes),
     bookable is the deduplicated union of all slip legs (the legs the
     binder must bind; NE14 replaces the old global bookable rule, which
     no longer exists — slip-eligibility is the Q1+Q2 contract inside
@@ -1079,6 +1130,9 @@ def main():
     # found by its real category, never guessed.
     early = _load_early_codes()
     early_by_cat = {s.get("category"): s for s in early.get("slips") or []}
+    # F-244: the early pass's booking record (early_booking.json) holds
+    # the bound legs for the already-booked Overnight slip; early_codes
+    # holds code/odds only.
     early_booking = _load_early_booking()
     _eb_slips = early_booking.get("slips") or {}
     early_booking_by_cat = _eb_slips if isinstance(_eb_slips, dict) else {}
@@ -1325,7 +1379,15 @@ def main():
         # D-21: the delivered product is the BOOKED slip — its name
         # is re-evaluated from these booked odds.
         disp_name = _display_name_for(name, total)
-        journal_code(name, code_info, len(sels), total, disp_name)
+        # F-251: journal by DISPLAY name (the spelling the API booker
+        # uses — slips.json "name" is the display name), so a slip
+        # booked by either booker is journal-skipped by the other.
+        # Singles codes (top10_01, ...) have no display name and keep
+        # their own name as the key. The D-77 canonical guard above
+        # still matches either form, so old internal-keyed journals
+        # are skipped correctly too.
+        jkey = display.get(name, name)
+        journal_code(jkey, code_info, len(sels), total, disp_name)
         log["slips"][name] = {
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
             "requested": len(legs), "booked": len(sels),
@@ -1336,7 +1398,18 @@ def main():
                              "bound_market": s["_market"],
                              "bound_outcome": s["_outcome"],
                              "bound_odds": s["odds"],
-                             "analysed_odds": s["_analysed_odds"]}
+                             # F-251: record the bound ids on every booked
+                             # leg, mirroring book_slips_api.py — without
+                             # bound_market_id / bound_specifier /
+                             # bound_outcome_id the checklist's C9 triple
+                             # check cannot verify the leg against the
+                             # slip. This booker has no re-price context,
+                             # so reprice is None.
+                             "bound_market_id": s["marketId"],
+                             "bound_specifier": s["specifier"],
+                             "bound_outcome_id": s["outcomeId"],
+                             "analysed_odds": s["_analysed_odds"],
+                             "reprice": None}
                             for s in sels],
             "unmatched": unmatched, "error": None}
         print(f"{name}: {code_info['code']} {len(sels)}/{len(legs)} legs "
@@ -1410,10 +1483,15 @@ def main():
             eb_legs = (eb or {}).get("booked_legs") or []
             eb_unmatched = (eb or {}).get("unmatched") or []
             if eb_legs:
+                # F-259: for a carried slip, requested is the legs of
+                # the slip actually booked (the early code's legs), not
+                # the legs of the rebuilt slip handed in — otherwise
+                # requested != booked and book-verify's shortfall line
+                # fails.
                 log["slips"][name] = {"code": e["code"],
                                       "loadUrl": e.get("loadUrl") or
                                       f"https://www.sportybet.com/ng/?shareCode={e['code']}",
-                                      "requested": len(cats[name]),
+                                      "requested": len(eb_legs),
                                       "booked": len(eb_legs),
                                       "totalOdds": e.get("combined_odds"),
                                       "display_name": _display_name_for(

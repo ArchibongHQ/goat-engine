@@ -175,21 +175,28 @@ slip-build section). The landing checklist Step 3 must copy the merged
 `build_report.py` AND `slips_config.json` into the run folder — the
 report step runs `python3 build_report.py` with cwd = run-dir (B6).
 
-### 1f. Book — `book_slips_api.py` (the booker; D-77)
+### 1f. Book — `book_slips_api.py` (the pipeline booker; D-77)
 
 ```bash
 python3 <pipeline-dir>/book_slips_api.py --run-dir <run-dir> --book
 ```
 
-Books the 10-slip structure (Tier 1–5) from the promoted verdicts.
+Books the approved slip structure from the promoted verdicts.
 `book_slips_api.py` reads `slips.json` directly — it never rebuilds
 slips from verdicts — so it books exactly the verified board the
-report step built. (The regen driver runs the same script with
-`--journal <regen-dir>/booking_<date>_regen_journal.json --out-dir
-<regen-dir>` and `--dry-run` unless `--book` is passed.) The old
+report step built. It binds each leg by the marketId from the slip
+(plus specifier + outcomeId as cross-checks), journals each code
+immediately, reload-verifies every code by share-read, and never
+re-books a journaled slip. (F-251, 10 Dec 2026: the pipeline booker is
+`book_slips_api.py`, not `book_main_slips.py` — the legacy booker
+recorded booked legs without bound ids and keyed its journal by
+internal names, so book-verify failed on its entries; the legacy
+booker now records bound ids and journals by display name.) The old
 booker `book_main_slips.py` is a gated fallback only: it refuses to
 book unless invoked with an explicit `--fallback` flag (D-77), so it
-can never be used as the booker by mistake again.
+can never be used as the booker by mistake again. (The regen driver runs the same script with
+`--journal <regen-dir>/booking_<date>_regen_journal.json --out-dir
+<regen-dir>` and `--dry-run` unless `--book` is passed.)
 
 ### 1g. Checklist (existing step, one flag added)
 

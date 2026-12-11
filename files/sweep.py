@@ -85,16 +85,71 @@ def curl_get(url, out_path, max_attempts=5):
 BASE = ("https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents"
         "?sportId=sr%3Asport%3A1&marketId=1%2C18%2C10%2C29%2C11%2C26%2C36%2C14%2C60100"
         "&pageSize=100&pageNum={N}&todayGames=false&timeline=24")
+
+# F-255 (10 Dec 2026): the listing bizCode guard. A SportyBet listing
+# page is a page ONLY when bizCode is 10000. bizCode 19411 is the
+# rate limit (~1-2 listing calls per few minutes at 01:00 WAT): it
+# is NEVER an empty page, and fixtures.json must never be written
+# from a partial / rate-limited read. On 10 Dec the sweep hit 19411
+# twice and, with no guard, treated the rate-limit pages as empty —
+# attempt 1 wrote an EMPTY fixtures.json (restored from the prep
+# backup), attempt 2 stopped early at 81 fixtures. The same 19411
+# class already has a retry in the odds path (acquire.py); the
+# listing path never got the guard.
+SB_BIZCODE_OK = 10000
+SB_BIZCODE_RATE_LIMIT = 19411
+SWEEP_19411_MAX_RETRIES = int(os.environ.get("SWEEP_19411_MAX_RETRIES", "5"))
+SWEEP_19411_BACKOFF_S = float(os.environ.get("SWEEP_19411_BACKOFF_S", "60"))
+
+
+def fetch_listing_page(n):
+    """Fetch listing page n under the bizCode guard. Returns the
+    parsed page (bizCode 10000). A 19411 page is retried with a
+    growing backoff (base SWEEP_19411_BACKOFF_S seconds, x attempt);
+    any other non-10000 bizCode, or a 19411 that persists past
+    SWEEP_19411_MAX_RETRIES attempts, aborts the sweep LOUDLY
+    (sys.exit(1)) before fixtures.json is written — the run folder
+    keeps whatever fixtures.json it already had (e.g. the prep
+    backup) instead of gaining a partial one. A page with no
+    bizCode key at all is accepted with a warning (unknown shape,
+    fail-open on the field's absence, never on its value)."""
+    path = os.path.join(RAW, f"sweep_p{n}.json")
+    for attempt in range(1, SWEEP_19411_MAX_RETRIES + 1):
+        ok, _ = curl_get(BASE.format(N=n), path)
+        if not ok:
+            log(f"page {n}: FAILED after retries -- aborting sweep")
+            sys.exit(1)
+        page = json.load(open(path, encoding="utf-8"))
+        biz = page.get("bizCode")
+        if biz is None:
+            log(f"page {n}: WARNING: no bizCode on listing page -- "
+                "accepting (unknown shape)")
+            return page
+        if biz == SB_BIZCODE_OK:
+            return page
+        if biz == SB_BIZCODE_RATE_LIMIT:
+            if attempt >= SWEEP_19411_MAX_RETRIES:
+                log(f"page {n}: bizCode 19411 rate limit persists after "
+                    f"{attempt} attempts -- aborting sweep WITHOUT "
+                    "writing fixtures.json (a 19411 page is never an "
+                    "empty page)")
+                sys.exit(1)
+            wait = SWEEP_19411_BACKOFF_S * attempt
+            log(f"page {n}: bizCode 19411 rate limit (attempt "
+                f"{attempt}/{SWEEP_19411_MAX_RETRIES}) -- retrying in "
+                f"{wait:g}s, never treating as an empty page")
+            time.sleep(wait)
+            continue
+        log(f"page {n}: unexpected bizCode {biz} -- aborting sweep "
+            "WITHOUT writing fixtures.json")
+        sys.exit(1)
+
+
 total_num = None
 pages_fetched = 0
 all_events = []
 for n in range(1, 13):
-    path = os.path.join(RAW, f"sweep_p{n}.json")
-    ok, _ = curl_get(BASE.format(N=n), path)
-    if not ok:
-        log(f"page {n}: FAILED after retries -- aborting sweep")
-        sys.exit(1)
-    page = json.load(open(path, encoding="utf-8"))
+    page = fetch_listing_page(n)
     pages_fetched += 1
     data = page.get("data") or {}
     if n == 1:

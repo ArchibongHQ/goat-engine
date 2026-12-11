@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""F-265 (10 Dec 2026): send-document records the ACTUAL filename as
+the ledger artifact instead of hardcoding "report.html", so a WITHHELD
+page send does not masquerade as a report send.
+
+On 10 Dec the early-pass WITHHELD page (withheld.html, message 25)
+was sent through send-document and recorded under report.html, so the
+ledger blocked the main board's report.html send as "already SENT"
+and the delivery needed a --ledger-override. The fix keys the ledger
+entry by os.path.basename(args.file): withheld.html keys
+"withheld.html", report.html still keys "report.html".
+
+The transport is faked (no network, no real token, ledger in a temp
+dir) — the same pattern as test_e4_telegram.py, but importing the REPO
+modules under test, not the live ones.
+
+Run targeted only:
+    cd files && python3 -m unittest tests.test_f265_send_document_artifact -v
+"""
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STAGE = os.path.dirname(HERE)
+sys.path.insert(0, STAGE)
+
+import delivery_ledger as dl
+
+spec = importlib.util.spec_from_file_location(
+    "send_telegram", os.path.join(STAGE, "send_telegram.py"))
+st = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(st)
+
+
+class TestSendDocumentArtifact(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self._real = st.api_post_multipart
+
+        def fake_multipart(method, fields, token_override=None):
+            self.calls.append(method)
+            return {"message_id": 42}
+
+        st.api_post_multipart = fake_multipart
+
+    def tearDown(self):
+        st.api_post_multipart = self._real
+
+    def _send(self, tmp, ledger, filename):
+        path = os.path.join(tmp, filename)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("<html>test</html>")
+        return st.main(["--token", "FAKE-TOKEN-FOR-DRY-RUN",
+                        "send-document", "--file", path,
+                        "--chat-id", "123", "--ledger", ledger,
+                        "--run-date", "2026-12-10"])
+
+    def test_withheld_page_keys_withheld_not_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, "ledger.json")
+            self.assertEqual(self._send(tmp, ledger, "withheld.html"), 0)
+            entries = dl.load_ledger(ledger)["entries"]
+            self.assertIn(dl.make_key("2026-12-10", "withheld.html", "123"),
+                          entries)
+            self.assertEqual(
+                entries[dl.make_key("2026-12-10", "withheld.html", "123")]["status"],
+                dl.SENT)
+            self.assertNotIn(
+                dl.make_key("2026-12-10", dl.ARTIFACT_REPORT, "123"), entries)
+
+    def test_withheld_send_does_not_block_report_send(self):
+        # The 10 Dec failure mode, verbatim: WITHHELD page first, then
+        # the main board's report.html must still send without override.
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, "ledger.json")
+            self.assertEqual(self._send(tmp, ledger, "withheld.html"), 0)
+            self.assertEqual(self._send(tmp, ledger, "report.html"), 0)
+            self.assertEqual(len(self.calls), 2)
+            entries = dl.load_ledger(ledger)["entries"]
+            self.assertEqual(
+                entries[dl.make_key("2026-12-10", dl.ARTIFACT_REPORT, "123")]["status"],
+                dl.SENT)
+
+    def test_same_document_twice_still_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, "ledger.json")
+            self.assertEqual(self._send(tmp, ledger, "report.html"), 0)
+            self.assertEqual(self._send(tmp, ledger, "report.html"), 1)
+            self.assertEqual(len(self.calls), 1,
+                             "second send must not hit the network")

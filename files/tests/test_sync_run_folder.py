@@ -1,0 +1,100 @@
+"""Tests for sync_run_folder.py (F-263 class: gate modules missing from the
+run folder). One test per failure mode; all fixtures are temp dirs — no
+live files, no run folders, no network."""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.dirname(HERE)
+sys.path.insert(0, FILES)
+
+import sync_run_folder as sync_mod  # noqa: E402
+
+
+def _manifest(tmp, names):
+    path = os.path.join(tmp, "manifest.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"modules": names, "import_closure": []}, f)
+    return path
+
+
+class SyncCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.live = os.path.join(self.tmp, "live")
+        self.run = os.path.join(self.tmp, "run")
+        os.makedirs(self.live)
+        os.makedirs(self.run)
+
+    def write_live(self, name, content="x = 1\n"):
+        with open(os.path.join(self.live, name), "w", encoding="utf-8") as f:
+            f.write(content)
+
+    def test_copies_manifest_set_and_verifies_hashes(self):
+        self.write_live("goat_verifier.py", "VERIFIER = True\n")
+        self.write_live("verifier_params.json", "{}\n")
+        m = _manifest(self.tmp, ["goat_verifier.py", "verifier_params.json"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok, failures)
+        self.assertEqual(sorted(copied),
+                         ["goat_verifier.py", "verifier_params.json"])
+        for name in copied:
+            with open(os.path.join(self.live, name), "rb") as a, \
+                    open(os.path.join(self.run, name), "rb") as b:
+                self.assertEqual(hashlib.sha256(a.read()).hexdigest(),
+                                 hashlib.sha256(b.read()).hexdigest())
+
+    def test_missing_source_file_fails_naming_it(self):
+        self.write_live("goat_verifier.py")
+        m = _manifest(self.tmp, ["goat_verifier.py", "xg_fetcher.py"])
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertTrue(any("xg_fetcher.py" in f and "missing source" in f
+                            for f in failures), failures)
+        # The present file is still synced, so one report names every fault.
+        self.assertTrue(os.path.exists(os.path.join(self.run, "goat_verifier.py")))
+
+    def test_check_only_passes_when_in_sync(self):
+        self.write_live("goat_env.py", "TOKEN = 'x'\n")
+        m = _manifest(self.tmp, ["goat_env.py"])
+        ok, _, _ = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok)
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m, check_only=True)
+        self.assertTrue(ok, failures)
+
+    def test_check_only_fails_naming_drifted_file(self):
+        self.write_live("goat_merge.py", "v = 2\n")
+        m = _manifest(self.tmp, ["goat_merge.py"])
+        ok, _, _ = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok)
+        with open(os.path.join(self.run, "goat_merge.py"), "w") as f:
+            f.write("v = 1  # stale live copy\n")
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m, check_only=True)
+        self.assertFalse(ok)
+        self.assertTrue(any("goat_merge.py" in f for f in failures), failures)
+
+    def test_check_only_fails_naming_missing_run_file(self):
+        self.write_live("story_validator.py")
+        m = _manifest(self.tmp, ["story_validator.py"])
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m, check_only=True)
+        self.assertFalse(ok)
+        self.assertTrue(any("story_validator.py" in f for f in failures), failures)
+
+    def test_real_manifest_loads_and_covers_f263_seven(self):
+        names = sync_mod.load_manifest(
+            os.path.join(FILES, "gate_modules_manifest.json"))
+        for required in ("goat_verifier.py", "verifier_params.json",
+                         "xg_fetcher.py", "run_manifest.py", "goat_errors.py",
+                         "story_validator.py", "goat_env.py"):
+            self.assertIn(required, names)
+        for name in names:
+            self.assertTrue(os.path.isfile(os.path.join(FILES, name)),
+                            f"manifest lists {name} but it is not in files/")
+
+
+if __name__ == "__main__":
+    unittest.main()

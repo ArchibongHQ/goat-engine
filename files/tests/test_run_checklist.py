@@ -353,6 +353,53 @@ class TestBookVerify(ChecklistCase):
         for iid in ("slip-merge", "book-live", "book-buffer", "book-verify"):
             self.assertEqual(items[iid]["status"], "FAIL", iid)
 
+    def _faithful_drop_booking(self, error=None, reason="BOOK_AS_NOT_OFFERED"):
+        # The F-245 shape: the slip's only leg vanished at booking —
+        # booked 0, the shortfall fully in unmatched under an allowed
+        # reason, no code, no totalOdds. No codes.json entry either:
+        # a code with zero legs is never created.
+        b = self.booking_for([], requested=1,
+                             unmatched=[{"eventId": "sr:match:100",
+                                         "reason": reason}])
+        b["slips"]["top_10"]["code"] = None
+        b["slips"]["top_10"]["totalOdds"] = None
+        b["slips"]["top_10"]["error"] = error
+        self.booking = b
+        self.codes = {"slips": []}
+
+    def test_faithful_drop_passes(self):
+        # F-245: a faithful drop is the correct record, not a
+        # verification failure — no code, no codes.json entry, no
+        # error, and the shortfall is fully accounted.
+        self._faithful_drop_booking()
+        code, items = self.check()
+        self.assertEqual(items["book-verify"]["status"], "PASS",
+                         items["book-verify"]["evidence"])
+        self.assertEqual(items["slip-merge"]["status"], "PASS",
+                         items["slip-merge"]["evidence"])
+
+    def test_faithful_drop_with_error_passes(self):
+        # F-261: the E3-ambiguous drop (10 Dec xG 10) MUST record its
+        # error — the error is the reason for the drop, recorded
+        # loudly, and nothing is claimed booked. The error problem is
+        # skipped exactly when the slip is a faithful drop.
+        self._faithful_drop_booking(
+            error="RuntimeError: E3 POST ambiguous: unparseable "
+                  "response — NOT retried",
+            reason="bind_error: E3 POST ambiguous — NOT retried")
+        code, items = self.check()
+        self.assertEqual(items["book-verify"]["status"], "PASS",
+                         items["book-verify"]["evidence"])
+
+    def test_faithful_drop_with_unallowed_reason_fails(self):
+        # The exemption is exact: a drop whose unmatched reason is not
+        # in the binder's allowed vocabulary is not a faithful drop,
+        # so the no-code problem still fires.
+        self._faithful_drop_booking(reason="market_gone")
+        code, items = self.check()
+        self.assertEqual(items["book-verify"]["status"], "FAIL")
+        self.assertIn("no booking code", items["book-verify"]["evidence"])
+
 
 class TestDropReasons(ChecklistCase):
     def setUp(self):
@@ -597,6 +644,28 @@ class TestFinalModeCleanBoard(ChecklistCase):
             json.dump({"verdict": "PASS_LABELLED", "exit_code": 0,
                        "legs": [{"eventId": "sr:match:100"}],
                        "summary": {"swaps": 0}}, f)
+        # wa-deliver (port, 10 Dec 2026): a "clean board with delivered"
+        # now means delivered on all three channels, so the fixture
+        # creates both WhatsApp runonce jobs in a temp crons dir and
+        # points the check at it. Without them the --delivered close
+        # FAILs wa-deliver by design (the 9 Dec standing fix) and this
+        # test would — correctly — exit 1.
+        self.crons = tempfile.mkdtemp()
+        self._old_wa_dir = os.environ.get("GOAT_WA_CRONS_DIR")
+        os.environ["GOAT_WA_CRONS_DIR"] = self.crons
+        run_date = os.path.basename(self.dir)
+        for kind in ("board", "all-fixtures"):
+            with open(os.path.join(
+                    self.crons,
+                    f"goat-{kind}-whatsapp-{run_date}"
+                    "__runonce@2026-12-10T06:10:00.md"), "w") as f:
+                f.write(f"---\nid: goat-{kind}-whatsapp-{run_date}\n---\n")
+
+    def tearDown(self):
+        if self._old_wa_dir is None:
+            os.environ.pop("GOAT_WA_CRONS_DIR", None)
+        else:
+            os.environ["GOAT_WA_CRONS_DIR"] = self._old_wa_dir
 
     def check(self, extra=None):
         extra = list(extra or []) + ["--verifier",
@@ -611,6 +680,7 @@ class TestFinalModeCleanBoard(ChecklistCase):
     def test_final_passes_on_clean_board_with_delivered(self):
         code, items = self.check(extra=["--final", "--delivered", "delivered in chat"])
         self.assertEqual(items["rep-deliver"]["status"], "PASS")
+        self.assertEqual(items["wa-deliver"]["status"], "PASS")
         self.assertEqual(code, 0)
 
     def test_final_still_fails_on_another_blocking_pending(self):

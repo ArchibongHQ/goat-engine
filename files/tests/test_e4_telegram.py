@@ -39,6 +39,23 @@ import send_telegram as st
 import build_telegram_codes_message as bcm
 
 
+def _repo_bcm():
+    """The REPO copy of the codes-message builder (F-267).
+
+    The module-level ``bcm`` is the LIVE copy by this file's design —
+    it must not be rebound. F-267 tests load the repo copy explicitly
+    so they exercise the code under change.
+    """
+    import importlib.util
+    path = os.path.normpath(os.path.join(
+        HERE, "..", "build_telegram_codes_message.py"))
+    spec = importlib.util.spec_from_file_location(
+        "build_telegram_codes_message_repo", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def _codes_text(tmp):
     path = os.path.join(tmp, "codes.txt")
     with open(path, "w", encoding="utf-8") as f:
@@ -411,6 +428,58 @@ class TestCodesMessageBuilder(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 bcm.main(["--run-dir", run,
                           "--out", os.path.join(tmp, "msg.txt")])
+
+    def test_unbooked_slip_renders_reason(self):
+        # F-267: the 10 Dec xG 10 case — the slip was deliberately not
+        # booked (E3 ambiguous, never retried), so the message must
+        # render it as unbooked with its reason instead of refusing.
+        # The marker is a codes.json "slips"-list entry with status
+        # "unbooked" + reason; the slip keeps its 5 legs and no code.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _synthetic_run(tmp)
+            codes_path = os.path.join(run, "codes.json")
+            with open(codes_path, encoding="utf-8") as f:
+                codes = json.load(f)
+            codes["codes"]["Best value 5"] = ""
+            codes["slips"] = [
+                {"category": "Best value 5", "code": "",
+                 "status": "unbooked",
+                 "reason": "the booking request failed and was not "
+                           "retried"}]
+            with open(codes_path, "w", encoding="utf-8") as f:
+                json.dump(codes, f)
+            out = os.path.join(tmp, "msg.txt")
+            rbcm = _repo_bcm()
+            self.assertEqual(rbcm.main(["--run-dir", run, "--out", out]), 0)
+            with open(out, encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn(
+                "Best value 5 — unbooked — no code (the booking request "
+                "failed and was not retried)", text)
+            # The other codes still survive.
+            for code in ("AAAAAA", "BBBBBB", "CCCCCC", "DDDDDD", "EEEEEE"):
+                self.assertIn(code, text)
+
+    def test_unbooked_marker_as_codes_dict_value(self):
+        # F-267: the same marker as a dict value in the "codes" map.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _synthetic_run(tmp)
+            codes_path = os.path.join(run, "codes.json")
+            with open(codes_path, encoding="utf-8") as f:
+                codes = json.load(f)
+            codes["codes"]["Best value 5"] = {
+                "status": "unbooked",
+                "reason": "E3 POST ambiguous — NOT retried"}
+            with open(codes_path, "w", encoding="utf-8") as f:
+                json.dump(codes, f)
+            out = os.path.join(tmp, "msg.txt")
+            rbcm = _repo_bcm()
+            self.assertEqual(rbcm.main(["--run-dir", run, "--out", out]), 0)
+            with open(out, encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn(
+                "Best value 5 — unbooked — no code "
+                "(E3 POST ambiguous — NOT retried)", text)
 
     @requires_fixture("runs_2026_12_01")
     def test_builds_from_the_real_1_dec_run_folder(self):

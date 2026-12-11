@@ -1,0 +1,126 @@
+"""Tests for create_whatsapp_jobs.py (standing fix, 9 Dec 2026: the
+WhatsApp jobs are created by the delivery step itself, not by hand in
+recovery). One test per failure mode; all fixtures are temp dirs — no
+live crons, no sends, no booking."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.dirname(HERE)
+sys.path.insert(0, FILES)
+
+import create_whatsapp_jobs as cw  # noqa: E402
+
+DATE = "2026-12-10"
+
+
+class JobsCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.run = os.path.join(self.tmp, DATE)
+        os.makedirs(self.run)
+        self.crons = os.path.join(self.tmp, "runonce")
+        os.makedirs(self.crons)
+        with open(os.path.join(self.run, "codes.json"), "w") as f:
+            json.dump({"date": DATE,
+                       "codes": {"3 odds": "J01G9U", "100 odds": "TH43UT",
+                                 "xG 10": ""},
+                       "slips": [{"category": "3 odds", "code": "J01G9U",
+                                  "status": "booked", "legs": 5,
+                                  "combined_odds": 2.42},
+                                 {"category": "100 odds", "code": "TH43UT",
+                                  "status": "booked", "legs": 11,
+                                  "combined_odds": 56.99}]}, f)
+        with open(os.path.join(self.run, "verdicts.json"), "w") as f:
+            json.dump({"verdicts": [
+                {"eventId": "sr:match:1", "verdict": "SELECTION"},
+                {"eventId": "sr:match:2", "verdict": "SELECTION"},
+                {"eventId": "sr:match:3", "verdict": "NO_BET",
+                 "no_bet_reason_code": "kicked_off"}]}, f)
+        with open(os.path.join(self.run, "fixtures.json"), "w") as f:
+            json.dump([{"eventId": "sr:match:1"}, {"eventId": "sr:match:2"},
+                       {"eventId": "sr:match:3"}], f)
+        with open(os.path.join(self.run, "slips_config.json"), "w") as f:
+            json.dump({"global": {"board_order": ["3 odds", "100 odds", "xG 10"]}},
+                      f)
+        with open(os.path.join(self.run, "booking_2026-12-10.json"), "w") as f:
+            json.dump({"slips": {"xG 10": {"code": None,
+                                           "error": "booking failed, not retried"}}}, f)
+        open(os.path.join(self.run, "report.html"), "w").write("<html/>\n")
+        open(os.path.join(self.run, f"all_fixtures_{DATE}.html"), "w").write("<html/>\n")
+
+    def args(self, *extra):
+        return ["--run-dir", self.run, "--crons-dir", self.crons, *extra]
+
+    def test_creates_both_jobs_with_correct_ids_and_body(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        board = os.path.join(self.crons, f"goat-board-whatsapp-{DATE}"
+                             "__runonce@2026-12-10T06:10:00.md")
+        fx = os.path.join(self.crons, f"goat-all-fixtures-whatsapp-{DATE}"
+                          "__runonce@2026-12-10T07:15:00.md")
+        self.assertTrue(os.path.exists(board))
+        self.assertTrue(os.path.exists(fx))
+        text = open(board, encoding="utf-8").read()
+        self.assertIn(f"id: goat-board-whatsapp-{DATE}", text)
+        self.assertIn("chat_id: 63900d8c-9e95-41f7-9cae-791f1141a763", text)
+        self.assertIn("Board for Thursday 10 Dec — 3 fixtures, 2 selections, 1 no-bets.", text)
+        self.assertIn("- 3 odds: J01G9U — 5 legs @2.42", text)
+        self.assertIn("- 100 odds: TH43UT — 11 legs @56.99", text)
+        self.assertIn("- xG 10: unbooked — no code (booking failed, not retried)", text)
+        self.assertIn("Do not include the Feeling Lucky code.", text)
+        fx_text = open(fx, encoding="utf-8").read()
+        self.assertIn(f"all_fixtures_{DATE}.html", fx_text)
+
+    def test_corrected_board_text_supersedes_withheld(self):
+        self.assertEqual(cw.main(self.args("--corrected")), 0)
+        board = os.path.join(self.crons, f"goat-board-whatsapp-{DATE}"
+                             "__runonce@2026-12-10T06:10:00.md")
+        text = open(board, encoding="utf-8").read()
+        self.assertIn("Corrected board for Thursday 10 Dec", text)
+        self.assertIn("supersedes the WITHHELD page", text)
+
+    def test_refuses_to_overwrite_existing_job(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        board = os.path.join(self.crons, f"goat-board-whatsapp-{DATE}"
+                             "__runonce@2026-12-10T06:10:00.md")
+        before = open(board, encoding="utf-8").read()
+        self.assertEqual(cw.main(self.args()), 1)
+        self.assertEqual(before, open(board, encoding="utf-8").read())
+
+    def test_force_overwrites_unfired_job(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        self.assertEqual(cw.main(self.args("--force", "--corrected")), 0)
+        board = os.path.join(self.crons, f"goat-board-whatsapp-{DATE}"
+                             "__runonce@2026-12-10T06:10:00.md")
+        self.assertIn("Corrected board", open(board, encoding="utf-8").read())
+
+    def test_missing_fixtures_file_partial_exit_2(self):
+        os.unlink(os.path.join(self.run, f"all_fixtures_{DATE}.html"))
+        self.assertEqual(cw.main(self.args()), 2)
+        board = os.path.join(self.crons, f"goat-board-whatsapp-{DATE}"
+                             "__runonce@2026-12-10T06:10:00.md")
+        fx = os.path.join(self.crons, f"goat-all-fixtures-whatsapp-{DATE}"
+                          "__runonce@2026-12-10T07:15:00.md")
+        self.assertTrue(os.path.exists(board))
+        self.assertFalse(os.path.exists(fx))
+        # Re-running once the file lands creates just the missing job.
+        open(os.path.join(self.run, f"all_fixtures_{DATE}.html"), "w").write("<html/>\n")
+        self.assertEqual(cw.main(self.args("--force")), 0)
+        self.assertTrue(os.path.exists(fx))
+
+    def test_verify_only(self):
+        self.assertEqual(cw.main(self.args("--verify-only")), 1)
+        self.assertEqual(cw.main(self.args()), 0)
+        self.assertEqual(cw.main(self.args("--verify-only")), 0)
+
+    def test_missing_codes_json_fails_without_creating_jobs(self):
+        os.unlink(os.path.join(self.run, "codes.json"))
+        self.assertEqual(cw.main(self.args()), 1)
+        self.assertEqual(os.listdir(self.crons), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
