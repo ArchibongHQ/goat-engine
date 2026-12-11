@@ -620,12 +620,32 @@ def main():
     # verdict file. The verifier is the consumer of record for P2
     # re-derivation; this checklist only asserts the gate ran, reviewed
     # 100% of slip legs, and left a complete, schema-valid swap log.
-    # Default is REPORT-ONLY (OD9/OD10): --verifier-blocking opts in to
-    # a WITHHELD / an-verifier FAIL stopping --final.
+    # Semantics (Phase 5 redesign, 11 Dec 2026): the verifier blocks
+    # only on HARD-INTEGRITY failure — a WITHHELD verdict carrying a
+    # hard code (missing inputs, SRL, identity, crash, timeout,
+    # coverage, no-drop, invalid swap log, systemic D2/D3/D7/D8), a
+    # corrupt/schema-invalid result file, incomplete leg coverage, or
+    # an invalid swap log. Model disagreement is a LABEL, never a
+    # withhold: PASS_LABELLED / PASS_WITH_SWAPS, the ENGINE_MISMATCH /
+    # METHOD_DISAGREEMENT reporting labels, and D1/D4/D5/D6/D9/D10
+    # label counts surface as WARN/info on slip-validate and in the
+    # an-verifier evidence — they must not FAIL either item, or a
+    # labelled-but-passing board withholds at the checklist after the
+    # verifier shipped it. verifier_problems therefore holds HARD
+    # problems only; labels go to verifier_label_notes.
     VERIFIER_PASS_RESULTS = ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED")
+    VERIFIER_HARD_CODES = (
+        "MISSING_INPUTS", "EMPTY_BOARD", "SRL_IN_UNIVERSE",
+        "IDENTITY_FAILURE", "VERIFIER_TIMEOUT", "VERIFIER_CRASH",
+        "VERIFIER_COVERAGE", "CANNOT_DERIVE_CAP",
+        "SWAP_LOOP_NONTERMINATION", "VERIFIER_LOG_INVALID",
+        "HARD_INTEGRITY_SYSTEMIC", "VERIFIER_NO_VERDICT",
+        "P3_MISMATCH")
+    VERIFIER_MODEL_LABEL_CODES = ("D1", "D4", "D5", "D6", "D9", "D10")
     verifier, ver_err = (safe_load(p(opt["verifier"])) if opt["verifier"] else (None, None))
     verifier_exit = None
-    verifier_problems = []
+    verifier_problems = []       # hard-integrity problems only (blocking)
+    verifier_label_notes = []    # model-disagreement labels (never blocking)
     verifier_note = ""
     # M2: set in the no-verifier branch below when --final turns the
     # missing verifier into a blocking FAIL; the OD9/OD10 override must
@@ -655,14 +675,62 @@ def main():
             verifier_exit = verifier.get("exit_code")
             # The verdict file's top-level outcome key is "verdict"
             # (PASS / PASS_WITH_SWAPS / PASS_LABELLED / WITHHELD).
+            # Hard codes ride in hard_failures / failing_checks
+            # (_withheld_result); a PASS-family file carrying one is
+            # internally inconsistent and fails closed.
             vresult = verifier.get("verdict")
+            hard_codes = [c for c in (verifier.get("hard_failures")
+                                      or verifier.get("failing_checks") or [])
+                          if isinstance(c, str)]
             if vresult not in VERIFIER_PASS_RESULTS:
-                verifier_problems.append(f"verifier result is {vresult!r} (not a PASS family result)")
+                code_note = (f" [{', '.join(hard_codes)}]" if hard_codes else "")
+                reason = verifier.get("reason")
+                verifier_problems.append(
+                    f"verifier result is {vresult!r} (not a PASS family result)"
+                    f"{code_note}" + (f": {reason}" if reason else ""))
                 # A WITHHELD file legitimately has no legs and no swap
                 # log: it withholds before reviewing. Nothing further
                 # to check — the result itself is the problem.
                 vlegs = None
             else:
+                if hard_codes:
+                    verifier_problems.append(
+                        f"verifier result {vresult} carries hard failure "
+                        f"code(s) {hard_codes} — inconsistent result file")
+                if verifier_exit not in (0, None):
+                    verifier_problems.append(
+                        f"verifier result {vresult} carries exit_code "
+                        f"{verifier_exit!r} — inconsistent result file")
+                # Model-disagreement labels: recorded, never blocking.
+                vlabel = verifier.get("label")
+                if vresult in ("PASS_LABELLED", "PASS_WITH_SWAPS") or vlabel:
+                    verifier_label_notes.append(
+                        f"verifier {vresult}"
+                        + (f" label {vlabel}" if vlabel else "")
+                        + " (model disagreement labelled, not withheld)")
+                integrity = ((verifier.get("engine_selfcheck") or {})
+                             .get("integrity") or {})
+                label_counts = integrity.get("model_label_counts") or {}
+                labelled = {c: label_counts.get(c, 0)
+                            for c in VERIFIER_MODEL_LABEL_CODES
+                            if label_counts.get(c)}
+                if labelled:
+                    verifier_label_notes.append(
+                        "model-label counts " + ", ".join(
+                            f"{c}={n}" for c, n in labelled.items()))
+                shipping_hard = integrity.get("shipping_hard_legs") or []
+                if shipping_hard:
+                    # PR #145 contract: a hard-failing leg that would
+                    # ship unlabelled withholds the board; a PASS file
+                    # recording one is a hard inconsistency.
+                    verifier_problems.append(
+                        f"{len(shipping_hard)} hard-integrity leg(s) would "
+                        f"ship unlabelled: {shipping_hard[:3]}")
+                unrepaired = integrity.get("unrepaired_hard_legs") or []
+                if unrepaired and not shipping_hard:
+                    verifier_label_notes.append(
+                        f"{len(unrepaired)} unrepaired hard-integrity leg(s) "
+                        "labelled and excluded from slips")
                 vlegs = verifier.get("legs")
             if vlegs is None:
                 pass  # WITHHELD: no legs to check (see above)
@@ -707,6 +775,9 @@ def main():
                 verifier_note = (f"Engine self-check {vresult}: {len(vlegs)} legs re-derived, "
                                  f"{len(vswap)} mismatch/swapped, "
                                  f"{n_swaps} swap(s)")
+                n_labels = (verifier.get("summary") or {}).get("labels")
+                if isinstance(n_labels, int) and n_labels:
+                    verifier_label_notes.append(f"{n_labels} label record(s)")
             # Swap log: complete and schema-valid (§7.1). The verdict
             # file carries the log path; the log is {"records": [...]}.
             slog = verifier.get("swap_log")
@@ -1077,10 +1148,12 @@ def main():
     # --- B. Analysis correctness, verifier consumer (C1) ---
     # Stage-B items keep their P1-derived statuses (validate_board.py);
     # the verifier's P2 re-derivation is appended as evidence so a
-    # reader can see both gates agreed. an-verifier is the new blocking
-    # item: gate ran, verdict file produced, 100% of slip legs reviewed,
-    # swap log complete and schema-valid. With --verifier-blocking off
-    # (default, OD9/OD10) it reports but never stops the run.
+    # reader can see both gates agreed. an-verifier FAILs only on
+    # hard-integrity problems (verifier_problems); model-disagreement
+    # labels ride in the evidence of a PASS. The OD9/OD10 demotion
+    # below must not clear a hard FAIL (same exception class as M2):
+    # slip-validate blocks on the same hard set, so the two items
+    # cannot disagree about whether the board ships.
     if opt["verifier"]:
         if verifier_problems:
             set_("an-verifier", "FAIL", "; ".join(verifier_problems)[:400])
@@ -1088,7 +1161,9 @@ def main():
             set_("an-verifier", "FAIL", "verifier file not found: %s" % opt["verifier"])
         else:
             set_("an-verifier", "PASS",
-                 (verifier_note or "verifier ran") + "; swap log schema-valid")
+                 (verifier_note or "verifier ran") + "; swap log schema-valid"
+                 + (("; " + "; ".join(verifier_label_notes))
+                    if verifier_label_notes else ""))
         if verifier_note:
             for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves",
                         "an-halves-data", "an-rule21", "an-score", "an-previews"):
@@ -1242,11 +1317,21 @@ def main():
 
     if vs:
         # C1: slip-validate is a consumer of the verdict file as well as
-        # of validate_board.py — both gates must be clean.
+        # of validate_board.py. It FAILs on validator failure or HARD
+        # verifier problems only; model-disagreement labels WARN with
+        # counts and never withhold a labelled-but-passing board.
         if val_exit == 0 and val_complete and not verifier_problems and opt["verifier"]:
-            set_("slip-validate", "PASS",
-                 f"validate_board.py exit 0; " + (verifier_note or "verifier ran")
-                 + "; " + (val_lines[-1] if val_lines else "no output"))
+            if verifier_label_notes:
+                set_("slip-validate", "WARN",
+                     f"validate_board.py exit 0; "
+                     + (verifier_note or "verifier ran")
+                     + "; labels (non-blocking): "
+                     + "; ".join(verifier_label_notes)
+                     + "; " + (val_lines[-1] if val_lines else "no output"))
+            else:
+                set_("slip-validate", "PASS",
+                     f"validate_board.py exit 0; " + (verifier_note or "verifier ran")
+                     + "; " + (val_lines[-1] if val_lines else "no output"))
         elif val_exit == 0 and val_complete and not opt["verifier"]:
             set_("slip-validate", "PASS",
                  f"validate_board.py exit 0; verifier not wired (pre-C1 run); "
@@ -1808,13 +1893,15 @@ def main():
         set_("rep-calib", "WARN",
              (_prev + "; " if _prev else "") + f"manifest not written: {e}")
 
-    # OD9/OD10: report-only by default. The template marks an-verifier
-    # blocking, but until --verifier-blocking is passed it must not stop
-    # --final (and a WITHHELD result is recorded, not enforced). M2 is
-    # the exception: a missing --verifier in --final mode stays a
-    # blocking FAIL — the wiring failure must stop the run.
+    # OD9/OD10 demotion, narrowed 11 Dec 2026: report-only applies to
+    # a PASS (labels included). A hard-integrity FAIL — WITHHELD
+    # verdict, hard code, corrupt/incomplete result, invalid swap
+    # log — stays blocking whether or not --verifier-blocking was
+    # passed, exactly like the M2 missing---verifier FAIL: the
+    # wiring/integrity failure must stop the run, and slip-validate
+    # blocks on the same hard set.
     if "an-verifier" in items and not verifier_blocking \
-            and not verifier_missing_final:
+            and not verifier_missing_final and not verifier_problems:
         items["an-verifier"]["blocking"] = False
 
     out_items = []

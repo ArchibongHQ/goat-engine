@@ -1172,5 +1172,79 @@ class TestRepCalibCapWarn(ChecklistCase):
 
 
 
+class TestSlipValidateVerifierCoupling(ChecklistCase):
+    # 11 Dec 2026 (Phase 5 redesign): slip-validate blocks only on
+    # hard-integrity verifier withholds. Model-disagreement labels
+    # (PASS_LABELLED, ENGINE_MISMATCH, D1/D4/D5/D6/D9/D10 counts)
+    # WARN with counts and never withhold a labelled-but-passing
+    # board; an-verifier follows the same split.
+    def setUp(self):
+        super().setUp()
+        self.booking = self.booking_for([dict(self.vs[0])])
+        self.codes = self.codes_for()
+
+    def _write_verifier(self, doc):
+        with open(os.path.join(self.dir,
+                               "verifier_result_2026-12-02.json"), "w") as f:
+            json.dump(doc, f)
+
+    def _check(self):
+        return self.check(extra=["--final", "--verifier",
+                                 "verifier_result_2026-12-02.json"])
+
+    def test_labelled_board_warns_not_fails(self):
+        self._write_verifier({
+            "verdict": "PASS_LABELLED", "exit_code": 0,
+            "label": "ENGINE_MISMATCH", "engine_mismatch": True,
+            "hard_failures": [],
+            "legs": [{"eventId": "sr:match:100", "verdict": "MISMATCH"}],
+            "summary": {"swaps": 0, "labels": 7, "mismatch": 1},
+            "engine_selfcheck": {"integrity": {
+                "model_label_counts": {"D1": 0, "D4": 2, "D5": 3,
+                                       "D6": 5, "D9": 0, "D10": 1},
+                "unrepaired_hard_legs": [],
+                "shipping_hard_legs": []}}})
+        code, items = self._check()
+        self.assertEqual(items["slip-validate"]["status"], "WARN",
+                         items["slip-validate"]["evidence"])
+        self.assertIn("ENGINE_MISMATCH",
+                      items["slip-validate"]["evidence"])
+        self.assertIn("D6=5", items["slip-validate"]["evidence"])
+        self.assertEqual(items["an-verifier"]["status"], "PASS",
+                         items["an-verifier"]["evidence"])
+        self.assertEqual(code, 0, json.dumps(items, indent=1))
+
+    def test_hard_withheld_board_fails(self):
+        self._write_verifier({
+            "verdict": "WITHHELD", "exit_code": 2,
+            "hard_failures": ["HARD_INTEGRITY_SYSTEMIC"],
+            "failing_checks": ["HARD_INTEGRITY_SYSTEMIC"],
+            "reason": "systemic hard-integrity failure"})
+        code, items = self._check()
+        self.assertEqual(items["slip-validate"]["status"], "FAIL",
+                         items["slip-validate"]["evidence"])
+        self.assertIn("HARD_INTEGRITY_SYSTEMIC",
+                      items["slip-validate"]["evidence"])
+        self.assertEqual(items["an-verifier"]["status"], "FAIL")
+        # Hard FAIL is not demoted by the OD9/OD10 report-only rule.
+        self.assertTrue(items["an-verifier"]["blocking"])
+        self.assertEqual(code, 1)
+
+    def test_pass_carrying_hard_code_fails_closed(self):
+        self._write_verifier({
+            "verdict": "PASS_LABELLED", "exit_code": 0,
+            "label": "ENGINE_MISMATCH",
+            "hard_failures": ["VERIFIER_COVERAGE"],
+            "legs": [{"eventId": "sr:match:100"}],
+            "summary": {"swaps": 0, "labels": 1}})
+        code, items = self._check()
+        self.assertEqual(items["slip-validate"]["status"], "FAIL",
+                         items["slip-validate"]["evidence"])
+        self.assertIn("VERIFIER_COVERAGE",
+                      items["slip-validate"]["evidence"])
+        self.assertEqual(items["an-verifier"]["status"], "FAIL")
+        self.assertEqual(code, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
