@@ -102,6 +102,12 @@ def market_grade_key(pick):
     fam = pick.get("market_family")
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
+    if not fam and market == "Over/Under":
+        # D-12 fallback: Tier 1 calibrated-pool legs can be tag-less,
+        # but the exact full-time Over/Under market is unambiguously
+        # totals. Half-scoped or otherwise named tag-less markets
+        # still return None below and fail scoring loudly.
+        return "totals"
     if fam == "team_totals":
         # D-27: half-scoped team totals grade from the half's team
         # goals (HT goals for 1H, FT-minus-HT for 2H), never the
@@ -429,7 +435,7 @@ def grade_goat_pick(pick, result_row):
                     "profit_fraction": frac,
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
-        if fam in ("totals", "asian_totals"):
+        if fam in ("totals", "asian_totals") or key == "totals":
             total = _spec_value(spec, "total")
             if total is None:
                 return _not_gradeable(f"totals pick without total specifier: {spec!r}")

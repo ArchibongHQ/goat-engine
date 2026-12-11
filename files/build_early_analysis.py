@@ -825,7 +825,9 @@ def label_to_book(label):
     if s.startswith("2H Over "):
         return ("2nd Half - Total", "total=%s" % s[8:], "Over %s" % s[8:])
     if s == "Both Halves Under 1.5 - No":
-        return ("Both Halves Under X.5", "", "No")
+        # F-216: the live market is line-specific (marketId 59), so
+        # the book identity must carry total=1.5, not a blank specifier.
+        return ("Both Halves Under X.5", "total=1.5", "No")
     if s.startswith("Win Either Half "):
         return ("%s To Win Either Half" % s[16:], "", "Yes")
     if s.startswith("Goal Bounds "):

@@ -155,10 +155,11 @@ class TestSpecifierParsing(unittest.TestCase):
                          ("hcp", 1.5))
         self.assertEqual(rd._entry_line_from_outcome("Away +1.5"),
                          ("hcp", -1.5))
+        # European handicap outcomes carry the starting score.
+        self.assertEqual(rd._entry_line_from_outcome("Home (0:1)"),
+                         ("hcp", -1.0))
         # Shapes that carry no line under the parser.
         self.assertEqual(rd._entry_line_from_outcome("1-4"), (None, None))
-        self.assertEqual(rd._entry_line_from_outcome("Home (0:1)"),
-                         (None, None))
         self.assertEqual(rd._entry_line_from_outcome("No"), (None, None))
 
     def test_entry_line_from_desc(self):
@@ -391,6 +392,27 @@ class TestD7D8(unittest.TestCase):
         # here because the verdict market name matches exactly.
         self.assertTrue(rd._odds_in_payload(
             ev, "goal_bounds", "Goal Bounds - Away", "2-3+", "", 1.31))
+
+    def test_d8_binds_or_over_by_id_despite_empty_name_market(self):
+        # 11 Dec 2026: result_and_totals was absent from the binder's
+        # family map, so D8 fell through to a substring scan. An
+        # empty-name market matched every verdict market ("" in name)
+        # and supplied an unrelated Yes price, falsely rejecting 39
+        # verbatim Or-Over prices. The entry itself carries no
+        # specifier; desc "Away or Over 2.5" carries the line.
+        ev = {"eventId": "sr:match:6", "odds": {"markets": [
+            captured_market("60010", "", {"Yes": 1.73, "No": 2.12},
+                            desc="Any Team To Score 2 or More Goals"),
+            captured_market("858", "Away Team Or Over X.5",
+                            {"Yes": 1.50, "No": 2.35},
+                            desc="Away or Over 2.5"),
+        ]}}
+        self.assertTrue(rd._odds_in_payload(
+            ev, "result_and_totals", "Away Team Or Over X.5", "Yes",
+            "total=2.5", 1.50, market_id="858"))
+        self.assertFalse(rd._odds_in_payload(
+            ev, "result_and_totals", "Away Team Or Over X.5", "Yes",
+            "total=2.5", 1.73, market_id="858"))
 
 
 # ---------------------------------------------------------------------------

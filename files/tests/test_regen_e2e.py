@@ -204,6 +204,13 @@ class TestRegenEndToEnd(unittest.TestCase):
         # The 4 swaps are 76512772, 73842754, 74289560 and 77398818
         # (same four as the ne5 full-board re-pin). The M1 leg
         # (sr:match:72221448) stays KEEP_LABELLED.
+        # Event-threading re-pin (11 Dec 2026): swaps 4 -> 5,
+        # KEEP_LABELLED 49 -> 51 — same three Goal Bounds legs as
+        # the ne5 full-board re-pin (68380682 swaps to 1X2 - 2UP
+        # Away @1.17; 72045848 and 73753210 ship labelled after
+        # their proposed targets audit NOT_SUPPORTED), because the
+        # audit now re-derives Goal Bounds off the book exact-total
+        # partition instead of Poisson.
         with open(os.path.join(run_dir, "verdicts.json"),
                   encoding="utf-8") as fh:
             promoted = json.load(fh)
@@ -216,10 +223,10 @@ class TestRegenEndToEnd(unittest.TestCase):
         actions = {v["goal_verifier"].get("action") for v in gv_blocks}
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "SWAP"), 4)
+                if v["goal_verifier"].get("action") == "SWAP"), 5)
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 49)
+                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 51)
         # The M1 leg is KEEP_LABELLED under NE32 (it swapped under
         # NE31): no target's ĉ beats the engine pick's ĉ (76.0%) by
         # > 2pts, so no swap is proposed; trigger GOAL_AUDIT.
@@ -289,13 +296,20 @@ class TestRegenEndToEnd(unittest.TestCase):
         # (D-17 — the 2 legs 'Match result 10' held on 9 Dec).
         # 'Match result 10' is empty on this board because its only
         # legs were those 2 non-senior ones.
+        # Event-threading re-pin (11 Dec 2026): 6 slips. The fifth
+        # swap leg (68380682, 1X2 - 2UP Away @1.17) is slip-eligible,
+        # so hundred_odds grows 2 -> 3 legs ('1.95 odds' ->
+        # '2.28 odds'), thousand_odds 7 -> 8 ('5.03 odds' ->
+        # '5.88 odds'), and 'Match result 10' builds with that leg
+        # alone. '3 odds' 5, 'Halves 10' 1 and 'NONSENIOR' 2 are
+        # unchanged.
         with open(os.path.join(run_dir, "slips.json"),
                   encoding="utf-8") as fh:
             slips = json.load(fh)["slips"]
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["1.95 odds", "5.03 odds", "3 odds",
-                    "Halves 10", "NONSENIOR"]))
+            sorted(["2.28 odds", "5.88 odds", "3 odds",
+                    "Halves 10", "Match result 10", "NONSENIOR"]))
         # The checklist step ran and recorded the verifier outcome
         # (even though it then failed the run on pre-existing FAILs).
         with open(os.path.join(run_dir, "checklist.json"),
