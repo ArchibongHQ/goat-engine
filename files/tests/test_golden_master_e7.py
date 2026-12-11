@@ -111,12 +111,15 @@ class TestGoldenMasterCorpus(unittest.TestCase):
     def test_manifest_hashes_match(self):
         """(a) Every corpus file hashes to its manifest entry."""
         manifest = load_json(os.path.join(CORPUS, "manifest.json"))
+        # v7: promoted 11 Dec 2026 after the Batch A board gate
+        # (F-310; validator R27 adds 98 FAILs, frozen validate output
+        # 120 FAIL -> 218 FAIL) and the verify_board.py power de-vig
+        # (5 DNB/DC legs' re-derived values move, verify summary
+        # unchanged; see promotion_log.json); the board hash is
+        # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
-        # (validator R22 0.30/0.30 -> 0.40/0.20; frozen validate output
-        # 5 FAIL -> 120 FAIL, verify summary unchanged; see
-        # promotion_log.json); the board hash is unchanged by the
-        # promote.
-        self.assertEqual(manifest["master_version"], "v6")
+        # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
+        self.assertEqual(manifest["master_version"], "v7")
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -131,8 +134,16 @@ class TestGoldenMasterCorpus(unittest.TestCase):
 
     def test_frozen_outputs_pin_known_failures(self):
         """(b) The master pins the corrected board's FAILING outputs (M3):
-        validate 120 FAIL / 21 WARN, verify ENGINE_MISMATCH 24/13/3/0.
+        validate 218 FAIL / 21 WARN, verify ENGINE_MISMATCH 24/13/3/0.
         A master that claimed this board was clean would be a lie.
+        (v7: was 120 FAIL / 21 WARN before the Batch A board gate
+        (F-310, landed 11 Dec 2026) — validator rule R27 now FAILs the
+        98 shipped selections that violate the board gate: 92
+        negative_value_edge, 4 below_confidence_floor, 2
+        raw_edge_quarantine; the 5 known failures below are still
+        present among the 218. The same promotion re-pinned
+        verify_board.py's power de-vig DNB/DC re-derivation on 5 legs;
+        the verify summary below is unchanged.)
         (v6: was 5 FAIL / 21 WARN before the F-212 C1 weight change,
         landed 5 Dec 2026 — the validator's R22 recomputation moved
         from 0.30/0.30 to the Peter-approved 0.40/0.20, so the frozen
@@ -145,10 +156,12 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         backstop, landed 2 Dec 2026.)"""
         validate_txt = read_text(os.path.join(
             CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
-        self.assertIn("124 verdicts checked, 120 FAIL, 21 WARN", validate_txt)
+        self.assertIn("124 verdicts checked, 218 FAIL, 21 WARN", validate_txt)
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
-        self.assertEqual(len(fails), 120, fails)
+        self.assertEqual(len(fails), 218, fails)
+        r27 = [f for f in fails if " FAIL R27 " in f]
+        self.assertEqual(len(r27), 98, r27)
         for known in KNOWN_FAILS:
             self.assertTrue(any(known in f for f in fails),
                             "known failure not pinned: %s" % known)
@@ -309,6 +322,15 @@ class TestAsofPatch(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="goat_golden_patch_") as td:
             patched = os.path.join(td, "validate_board.py")
             shutil.copy(os.path.join(LIVE_FILES, "validate_board.py"), patched)
+            # validate_board.py imports board_gate.py (rule R27) and
+            # goat_scoring.py (rule R22 weights) from its own directory;
+            # without them the patched copy FAILs R27 "board_gate.py
+            # unavailable" on every board, which is a harness artefact,
+            # not the --as-of behaviour under test.
+            for dep in ("board_gate.py", "goat_scoring.py"):
+                dep_src = os.path.join(LIVE_FILES, dep)
+                if os.path.isfile(dep_src):
+                    shutil.copy(dep_src, os.path.join(td, dep))
             r = run(["patch", "-p1", "--dry-run", "-i", PATCH], cwd=td)
             self.assertEqual(r.returncode, 0,
                              "patch dry-run failed:\n%s\n%s" % (r.stdout, r.stderr))
