@@ -250,8 +250,10 @@ class TestR25DNB(unittest.TestCase):
 
 
 class TestR25DC(unittest.TestCase):
-    def _dc(self, outcome, pw=0.70, pd=0.20, odds=1.25, raw_edge=None):
-        # 1X: P = 0.70+0.20 = 0.90, fair = 1.111, EV = 0.90*(1.25-1.111)*100 = 12.5
+    def _dc(self, outcome, pw=0.70, pd=0.20, odds=1.30, raw_edge=None):
+        # F-326 re-pin: odds 1.25 made 12 exactly break-even (raw_edge
+        # 0.0), which the coherence gate now hard-blocks; 1.30 keeps a
+        # genuinely positive edge. 1X: P = 0.90, fair = 1.111.
         p = 0.90 if outcome in ("Home or Draw", "Draw or Away") else 1 - 0.20
         if raw_edge is None:
             raw_edge = round(p * (odds - 1 / p) * 100, 1)
