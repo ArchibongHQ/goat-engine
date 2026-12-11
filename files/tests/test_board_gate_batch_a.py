@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Batch A board gate tests (F-310, board audit 11 Dec 2026).
+
+Fixtures mirror the 11 Dec 2026 second board's failure shapes: the Cluj
+longshot against an away-majority preview lean, the Drobeta negative
+value edge, the Arda +78.6 raw edge, empty no-bet reasons, reserve
+sides labelled Senior, equal lambdas, and reason text naming a
+different pick than the one shipped.
+"""
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import board_gate as bg  # noqa: E402
+
+
+def verdict(**kw):
+    v = {"eventId": "sr:match:1", "home": "Home FC", "away": "Away FC",
+         "league": "League", "level": "Senior", "verdict": "SELECTION",
+         "market": "1X2", "market_family": "1x2", "outcome": "Home",
+         "odds": 1.90, "specifier": "", "confidence": 55.0,
+         "value_edge": 3.0, "raw_edge": 2.0, "implied_prob": 52.6,
+         "thin_data": False, "rationale": "Model lambda H 1.60 / A 1.00.",
+         "score_breakdown": {"data": 80, "confidence": 55, "edge": 55,
+                             "lowvar": 50, "news": 70, "total": 60},
+         "evaluated_families": {
+             "1x2": {"selected": True,
+                     "reason": "Priced. Selected: 1X2 Home."},
+             "totals": {"selected": False,
+                        "reason": "Best line scores below the selected "
+                                  "market"}}}
+    v.update(kw)
+    return v
+
+
+def cand(market, outcome, conf, value, raw=2.0, family="totals",
+         story_aligned=True):
+    return {"market": market, "outcome": outcome, "family": family,
+            "odds": 1.80, "specifier": "", "edge": raw, "imp": 0.55,
+            "story_aligned": story_aligned,
+            "score": {"conf": conf, "value_edge": value}}
+
+
+class TestConfidenceFloor(unittest.TestCase):
+    def test_cluj_longshot_becomes_longshot_watch_not_selection(self):
+        v = verdict(home="Acad Viitorul Cluj", away="FCM Baia Mare",
+                    odds=6.25, confidence=17, value_edge=2.7, raw_edge=1.7,
+                    rationale="Model λ 1.17-2.37. Previews: away "
+                              "majority 3-1-1.")
+        rep = bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["no_bet_bucket"], "longshot_watch")
+        self.assertIsNone(v["market"])
+        self.assertIsNone(v["confidence"])
+        self.assertEqual(len(rep["longshot_watch"]), 1)
+        self.assertEqual(rep["counts"]["selections_after"], 0)
+        self.assertIn("confidence floor", v["no_bet_reason"])
+
+    def test_fallthrough_to_next_story_aligned_market(self):
+        v = verdict(confidence=17, value_edge=2.7)
+        cands = {"sr:match:1": {"cands": [
+            cand("Over/Under", "Over 2.5", 38.0, 9.0),      # below floor
+            cand("Over/Under", "Over 1.5", 62.0, 4.0),      # ships
+            cand("1X2", "Away", 70.0, 12.0, family="1x2",
+                 story_aligned=False)]}}
+        rep = bg.apply_board_gate([v], cands)
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertEqual((v["market"], v["outcome"]),
+                         ("Over/Under", "Over 1.5"))
+        self.assertGreaterEqual(v["confidence"], 40)
+        self.assertEqual(rep["counts"]["fallthroughs"], 1)
+        self.assertEqual(bg.reason_mismatches([v]), [])
+
+    def test_exactly_40_ships(self):
+        v = verdict(confidence=40.0)
+        bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "SELECTION")
+
+
+class TestEdgeGates(unittest.TestCase):
+    def test_negative_value_edge_never_ships(self):
+        v = verdict(home="CS Drobeta", outcome="Away", odds=13.5,
+                    confidence=45.0, value_edge=-2.6, raw_edge=1.4)
+        bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["no_bet_bucket"], "no_value")
+        self.assertIn("negative value edge", v["no_bet_reason"])
+
+    def test_raw_edge_over_cap_quarantined_and_recorded(self):
+        v = verdict(home="FC Arda", market="Draw No Bet",
+                    market_family="draw_no_bet", outcome="Away",
+                    confidence=32.3, value_edge=85.2, raw_edge=78.6)
+        rep = bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(len(rep["quarantined"]), 1)
+        self.assertEqual(v["quarantined_pick"]["raw_edge"], 78.6)
+        self.assertIn("quarantined", v["no_bet_reason"])
+
+    def test_quarantine_recorded_even_when_fallthrough_rescues(self):
+        v = verdict(confidence=32.3, value_edge=85.2, raw_edge=78.6)
+        cands = {"sr:match:1": {"cands": [
+            cand("Handicap", "Away (+1.5)", 80.0, 5.0,
+                 family="asian_handicap")]}}
+        rep = bg.apply_board_gate([v], cands)
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertEqual(len(rep["quarantined"]), 1)
+
+
+class TestStoryAgreement(unittest.TestCase):
+    def test_against_lean_without_reason_blocked(self):
+        v = verdict(confidence=55.0, story_disagrees=True)
+        bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["no_bet_bucket"], "story_value_conflict")
+
+    def test_written_data_backed_reason_ships(self):
+        v = verdict(confidence=55.0, story_disagrees=True,
+                    story_override_reason="Away striker out; home xG "
+                                          "1.9 vs 0.8 last 5.")
+        bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "SELECTION")
+
+    def test_reason_without_numbers_does_not_count(self):
+        v = verdict(confidence=55.0, story_disagrees=True,
+                    story_override_reason="feels right")
+        bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+
+
+class TestNoBetReasonsAndBuckets(unittest.TestCase):
+    def _nb(self, **kw):
+        v = verdict(verdict="NO_BET", market=None, outcome=None,
+                    confidence=None, odds=None, market_family=None,
+                    no_bet_reason_code="no_positive_edge",
+                    no_bet_reason=None)
+        v.update(kw)
+        return v
+
+    def test_empty_reason_gets_numbers(self):
+        v = self._nb(home="FC Dinamo Bucuresti 1948 2",
+                     score_breakdown={"data": 5}, thin_data=True)
+        bg.apply_board_gate([v])
+        self.assertIn("Data score 5", v["no_bet_reason"])
+        self.assertIn("markets offered", v["no_bet_reason"])
+        self.assertIn("best edge", v["no_bet_reason"])
+        self.assertIn("rule:", v["no_bet_reason"])
+
+    def test_five_buckets(self):
+        cases = [
+            (self._nb(thin_data=True,
+                      score_breakdown={"data": 5}), "no_data"),
+            (self._nb(), "no_value"),
+            (self._nb(no_bet_reason_code="story_value_conflict"),
+             "story_value_conflict"),
+            (self._nb(no_bet_reason_code="kicked_off",
+                      no_bet_reason="Fixture already kicked off"),
+             "kicked_off"),
+            (self._nb(level="Women's", thin_data=True,
+                      score_breakdown={"data": 30}), "nonsenior_thin"),
+        ]
+        for v, bucket in cases:
+            bg.apply_board_gate([v])
+            self.assertEqual(v["no_bet_bucket"], bucket, v["no_bet_reason"])
+
+    def test_no_stale_selected_market_text(self):
+        v = self._nb()
+        bg.apply_board_gate([v])
+        for rec in v["evaluated_families"].values():
+            self.assertNotIn("scores below the selected market",
+                             rec["reason"])
+            self.assertFalse(rec["selected"])
+
+    def test_kicked_off_strips_carried_pick(self):
+        v = verdict(verdict="NO_BET", no_bet_reason_code="kicked_off",
+                    no_bet_reason="Fixture already kicked off")
+        bg.apply_board_gate([v])
+        self.assertIsNone(v["market"])
+        self.assertIsNone(v["confidence"])
+        self.assertEqual(v["gated_original_pick"]["market"], "1X2")
+        self.assertIn("kicked off", v["no_bet_reason"])
+
+    def test_equal_lambda_flagged_data_void(self):
+        v = self._nb(home="Excelsior Rotterdam", away="Hera United",
+                     level="Women's", thin_data=True,
+                     score_breakdown={"data": 0},
+                     rationale="Model lambda H 1.55 / A 1.55.")
+        bg.apply_board_gate([v])
+        self.assertTrue(v["data_void_equal_lambda"])
+        self.assertIn("Data-void", v["no_bet_reason"])
+
+
+class TestReserveClassification(unittest.TestCase):
+    def test_reserve_names_not_senior(self):
+        for name in ("FC Dinamo Bucuresti 1948 2", "Fotbal Club FCSB 2",
+                     "SC FC Voluntari II", "CS Universitatea Craiova II",
+                     "ASC Otelul Galati II", "Rapid Wien II",
+                     "Jeugd KAA Gent B", "Hertha BSC II"):
+            self.assertTrue(bg.is_reserve_team(name), name)
+        for name in ("FC Dinamo Bucuresti", "Sporting FC",
+                     "SPVG Frechen 20", "Boca Juniors"):
+            self.assertFalse(bg.is_reserve_team(name), name)
+
+    def test_reclassified_on_board(self):
+        v = verdict(home="Fotbal Club FCSB 2", confidence=55.0)
+        rep = bg.apply_board_gate([v])
+        self.assertEqual(v["level"], "Reserve")
+        self.assertEqual(rep["counts"]["reserve_reclassified"], 1)
+
+
+class TestReasonReconciliation(unittest.TestCase):
+    def test_reason_naming_other_pick_fails_check(self):
+        v = verdict(market="Draw No Bet", market_family="draw_no_bet",
+                    outcome="Away",
+                    evaluated_families={"draw_no_bet": {
+                        "selected": True,
+                        "reason": "EV method. Selected: DNB Home."}})
+        fails = bg.reason_mismatches([v])
+        self.assertTrue(any("reason names" in f for f in fails), fails)
+
+    def test_gate_reconciles_reason_to_shipped_pick(self):
+        v = verdict(market="Draw No Bet", market_family="draw_no_bet",
+                    outcome="Away",
+                    evaluated_families={"draw_no_bet": {
+                        "selected": True,
+                        "reason": "EV method. Selected: DNB Home."}})
+        bg.apply_board_gate([v])
+        self.assertIn("Selected: Draw No Bet Away.",
+                      v["evaluated_families"]["draw_no_bet"]["reason"])
+        self.assertEqual(bg.reason_mismatches([v]), [])
+
+    def test_board_level_no_selection_below_floor_after_gate(self):
+        board = [verdict(eventId="sr:match:%d" % i, confidence=c,
+                         value_edge=3.0)
+                 for i, c in enumerate((6, 17, 25, 39, 40, 55, 80))]
+        before = copy.deepcopy(board)
+        self.assertEqual(sum(1 for v in before
+                             if v["confidence"] < 40), 4)
+        bg.apply_board_gate(board)
+        shipped = [v for v in board if v["verdict"] == "SELECTION"]
+        self.assertTrue(all(v["confidence"] >= 40 for v in shipped))
+        self.assertEqual(bg.reason_mismatches(board), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

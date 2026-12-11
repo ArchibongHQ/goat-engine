@@ -1,0 +1,652 @@
+#!/usr/bin/env python3
+"""board_gate.py — Batch A selection gate (board audit, 11 Dec 2026, F-310).
+
+Runs at merge time, after the story binding and normalisation settle the
+final pick and before verdicts.json is written (merge_main.py), and as a
+structural check in validate_board.py. It stops four classes of pick that
+shipped on the 11 Dec 2026 boards:
+
+1. Confidence floor: a selection under 40% confidence does not ship as a
+   board selection. The gate first falls through to the next story-aligned
+   candidate at >= 40% with positive calibrated (value) edge; failing that
+   the pick is recorded on the labelled longshot_watch list (never a slip
+   leg: the verdict becomes NO_BET) instead of shipping.
+2. Story agreement: a pick against a strong preview/model lean to the
+   other side cannot ship without a written, data-backed reason in
+   ``story_override_reason`` (non-empty and carrying a number).
+3. Edge sanity cap: a claimed raw edge above 25 points is treated as a
+   maths error, quarantined (recorded in the report and on the verdict),
+   never shipped.
+4. Negative value edge never ships (hard gate).
+
+Every NO_BET leaves with a written reason carrying numbers (data score,
+markets offered, best edge found, the rule that stopped it) and one of
+five buckets: no_data, no_value, story_value_conflict, kicked_off,
+nonsenior_thin. (A below-floor longshot is labelled longshot_watch, its
+own list, not a sixth judgement bucket.) Reserve sides (trailing 2 / II /
+III / B / Reserves in a team name) are reclassified out of Senior.
+Equal home/away lambdas (the model knows nothing) are flagged
+data-void, never silently priced. Reason text is reconciled with the
+shipped market/outcome; NO_BET records carry no market/confidence.
+
+Parameters: the 40% floor and 25-point cap are the approved Batch A
+values. Favourite-longshot research (longshots are systematically the
+worst-priced outcomes; margin is loaded onto them) supports a floor well
+above the old implied-30% slip-anchor line, and estimation-error research
+(a few points of probability error erases a typical edge; shrinkage of
+estimated probabilities) supports treating a >25-point claimed raw edge
+as an error, not value. See the PR description for sources.
+"""
+import json
+import os
+import re
+import sys
+
+CONFIDENCE_FLOOR = 40.0
+RAW_EDGE_CAP = 25.0
+BUCKETS = ("no_data", "no_value", "story_value_conflict", "kicked_off",
+           "nonsenior_thin")
+
+_RESERVE_RE = re.compile(r"(?:\s(?:2|3|II|III|B|Reserves?))$",
+                         re.IGNORECASE)
+_STALE_RE = re.compile(r"[^.]*scores below the selected market[^.]*\.?",
+                       re.IGNORECASE)
+_SELECTED_RE = re.compile(r"Selected:.*?(?:\.(?=\s|$)|$)")
+
+
+def _num(x):
+    try:
+        return None if x is None or isinstance(x, bool) else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def is_reserve_team(name):
+    """True for reserve-side team names: trailing 2/3/II/III/B/Reserves."""
+    return bool(name) and bool(_RESERVE_RE.search(str(name).strip()))
+
+
+def data_score(v):
+    bd = v.get("score_breakdown") or {}
+    return _num(bd.get("data")) if isinstance(bd, dict) else None
+
+
+def markets_offered(v, event=None):
+    for src in (v, event or {}):
+        for key in ("markets_offered", "market_count", "markets_count",
+                    "marketCount_listing"):
+            n = _num(src.get(key))
+            if n is not None:
+                return int(n)
+        odds = src.get("odds") or {}
+        if isinstance(odds, dict):
+            n = _num(odds.get("market_count"))
+            if n is not None:
+                return int(n)
+            if isinstance(odds.get("markets"), list) and odds["markets"]:
+                return len(odds["markets"])
+        inv = src.get("markets") or src.get("inventory")
+        if isinstance(inv, (list, dict)) and inv:
+            return len(inv)
+    fams = v.get("evaluated_families") or {}
+    return len(fams) if isinstance(fams, dict) else 0
+
+
+def equal_lambda(v, cand_record=None):
+    """(flag, (lh, la)) — model lambdas equal: the model knows nothing."""
+    pairs = []
+    model = (cand_record or {}).get("model") or {}
+    if isinstance(model, dict):
+        pairs.append((_num(model.get("lh")), _num(model.get("la"))))
+    xg = v.get("xg") or {}
+    if isinstance(xg, dict):
+        pairs.append((_num(xg.get("home")), _num(xg.get("away"))))
+    m = re.search(r"lambda H (\d+(?:\.\d+)?) / A (\d+(?:\.\d+)?)",
+                  v.get("rationale") or "")
+    if m:
+        pairs.append((float(m.group(1)), float(m.group(2))))
+    for lh, la in pairs:
+        if lh is not None and la is not None and abs(lh - la) <= 0.01:
+            return True, (lh, la)
+    return False, None
+
+
+def _side_of(outcome):
+    o = (outcome or "").lower()
+    if "home" in o:
+        return "home"
+    if "away" in o:
+        return "away"
+    if "draw" in o:
+        return "draw"
+    return None
+
+
+def story_against(v):
+    """True when previews/model strongly favour the other side."""
+    if v.get("story_disagrees"):
+        return True
+    lean = _side_of(v.get("preview_majority") or v.get("previews_lean")
+                    or v.get("story_lean") or "")
+    side = _side_of(v.get("outcome"))
+    if lean and side and lean != side:
+        return True
+    # Preview majority recorded in the rationale (Cluj case: "away
+    # majority 3-1-1" while the shipped pick was 1X2 Home).
+    m = re.search(r"\b(home|away) majority\b", v.get("rationale") or "",
+                  re.IGNORECASE)
+    if m and side in ("home", "away") and m.group(1).lower() != side:
+        return True
+    # Model strong other side: lambda gap >= 0.75 goals against the
+    # picked side on a result market. (p_win is the picked side's win
+    # probability, not the home probability, so it cannot be used here.)
+    fam = (v.get("market_family") or "").lower()
+    if fam in ("1x2", "draw_no_bet", "double_chance") \
+            and side in ("home", "away"):
+        txt = v.get("rationale") or ""
+        m = re.search(r"lambda H (\d+(?:\.\d+)?) / A (\d+(?:\.\d+)?)", txt) or \
+            re.search(r"\u03bb\s*(\d+(?:\.\d+)?)\s*[-\u2013]\s*(\d+(?:\.\d+)?)", txt)
+        if m:
+            lh, la = float(m.group(1)), float(m.group(2))
+            gap = (la - lh) if side == "home" else (lh - la)
+            if gap >= 0.75:
+                return True
+    return False
+
+
+def has_override_reason(v):
+    txt = (v.get("story_override_reason")
+           or v.get("against_story_reason") or "").strip()
+    return bool(txt) and bool(re.search(r"\d", txt))
+
+
+def selection_violations(v):
+    """Gate violations on a SELECTION verdict, in gate order."""
+    out = []
+    raw = _num(v.get("raw_edge"))
+    if raw is not None and raw > RAW_EDGE_CAP:
+        out.append("raw_edge_quarantine")
+    val = _num(v.get("value_edge"))
+    if val is not None and val <= 0:
+        out.append("negative_value_edge")
+    conf = _num(v.get("confidence"))
+    if conf is None or conf < CONFIDENCE_FLOOR:
+        out.append("below_confidence_floor")
+    if story_against(v) and not has_override_reason(v):
+        out.append("story_against_without_reason")
+    return out
+
+
+def _cand_fields(c):
+    score = c.get("score") or {}
+    return {
+        "market": c.get("market") or c.get("market_name"),
+        "outcome": c.get("outcome"),
+        "family": c.get("family") or c.get("market_family"),
+        "odds": _num(c.get("odds")),
+        "specifier": c.get("specifier") or "",
+        "confidence": _num(score.get("conf", c.get("confidence"))),
+        "value_edge": _num(score.get("value_edge",
+                                     c.get("value_edge",
+                                           c.get("calibrated_edge")))),
+        "raw_edge": _num(c.get("edge", c.get("raw_edge"))),
+        "implied_prob": (lambda i: i * 100 if i is not None and i <= 1
+                         else i)(_num(c.get("imp",
+                                             c.get("implied_prob")))),
+        "market_id": c.get("market_id"),
+        "eligible": c.get("eligible"),
+        "story_aligned": c.get("story_aligned"),
+        "under": c.get("under") is True
+                 or (c.get("direction") or "") == "under"
+                 or "Or Under" in (c.get("market") or ""),
+    }
+
+
+def _aligned(c, v):
+    if c["story_aligned"] is True:
+        return True
+    if c["story_aligned"] is False:
+        return False
+    sp = v.get("story_pick") or {}
+    if not sp:
+        return True  # no story pick recorded: eligible pool is the pool
+    if sp.get("market") and c["market"] == sp.get("market"):
+        return True
+    if sp.get("family") and c["family"] == sp.get("family"):
+        return True
+    s_side, c_side = _side_of(sp.get("outcome")), _side_of(c["outcome"])
+    return bool(s_side and c_side and s_side == c_side)
+
+
+def fallthrough_candidate(v, cand_record):
+    """Next story-aligned candidate >= floor with positive value edge."""
+    cands = []
+    if isinstance(cand_record, dict):
+        cands = cand_record.get("cands") or cand_record.get("candidates") \
+            or []
+    elif isinstance(cand_record, list):
+        cands = cand_record
+    ok = []
+    for raw_c in cands:
+        if not isinstance(raw_c, dict):
+            continue
+        c = _cand_fields(raw_c)
+        if c["under"] or not c["market"] or not c["outcome"]:
+            continue
+        if (c["market"], c["outcome"]) == (v.get("market"),
+                                           v.get("outcome")):
+            continue
+        if c["confidence"] is None or c["confidence"] < CONFIDENCE_FLOOR:
+            continue
+        if c["value_edge"] is None or c["value_edge"] <= 0:
+            continue
+        if c["raw_edge"] is not None and c["raw_edge"] > RAW_EDGE_CAP:
+            continue
+        if not _aligned(c, v):
+            continue
+        ok.append(c)
+    ok.sort(key=lambda c: (c["value_edge"], c["confidence"]),
+            reverse=True)
+    return ok[0] if ok else None
+
+
+def best_edge(v, cand_record=None):
+    vals = [_num(v.get("value_edge"))]
+    cands = []
+    if isinstance(cand_record, dict):
+        cands = cand_record.get("cands") or []
+    elif isinstance(cand_record, list):
+        cands = cand_record
+    for raw_c in cands:
+        if isinstance(raw_c, dict):
+            vals.append(_cand_fields(raw_c)["value_edge"])
+    vals = [x for x in vals if x is not None]
+    return max(vals) if vals else None
+
+
+def classify_bucket(v, rule=None):
+    code = v.get("no_bet_reason_code") or ""
+    if code in ("kicked_off", "buffer") or rule == "kicked_off":
+        return "kicked_off"
+    data = data_score(v)
+    level = v.get("level") or "Senior"
+    thin = bool(v.get("thin_data")) or (data is not None and data < 40)
+    if code.startswith("d42") or (level != "Senior" and thin):
+        return "nonsenior_thin"
+    hint = ((v.get("no_bet_reason") or "") + " "
+            + (v.get("decision_reason") or "") + " "
+            + (v.get("rationale") or "")).lower()
+    if rule == "story_against_without_reason" or code in (
+            "story_value_conflict",) or (
+            not thin and "story" in hint and "edge" in hint):
+        return "story_value_conflict"
+    if thin or v.get("data_void_equal_lambda") or code == "data_void" \
+            or data is None:
+        return "no_data"
+    return "no_value"
+
+
+def _fmt(x, suffix=""):
+    return "unknown" if x is None else "%g%s" % (round(x, 1), suffix)
+
+
+def write_no_bet_reason(v, bucket, rule, cand_record=None, event=None,
+                        keep_prefix=True):
+    data = data_score(v)
+    offered = markets_offered(v, event)
+    edge = best_edge(v, cand_record)
+    numbers = ("Data score %s, markets offered %d, best edge %s pts; "
+               "rule: %s." % (_fmt(data), offered, _fmt(edge), rule))
+    prefix = ""
+    old = (v.get("no_bet_reason") or "").strip()
+    if keep_prefix and old and "Data score" not in old:
+        prefix = old.rstrip(". ") + ". "
+    if v.get("data_void_equal_lambda"):
+        numbers += (" Data-void: equal expected goals (lambda H %s / "
+                    "A %s) — the model knew nothing on this fixture."
+                    % tuple(_fmt(x) for x in
+                            (v.get("equal_lambda") or (None, None))))
+    v["no_bet_bucket"] = bucket
+    v["no_bet_reason"] = prefix + "No bet (%s): %s" % (bucket, numbers)
+    return v["no_bet_reason"]
+
+
+def _strip_pick(v):
+    """NO_BET shape: no market/confidence carried (kept for audit)."""
+    if v.get("market") is not None or v.get("confidence") is not None:
+        v["gated_original_pick"] = {
+            k: v.get(k) for k in ("market", "outcome", "odds",
+                                  "confidence", "value_edge", "raw_edge",
+                                  "market_family", "bookAs")}
+    for k in ("market", "market_family", "market_id", "outcome", "odds",
+              "confidence", "value_edge", "raw_edge", "implied_prob",
+              "combined_score", "bookAs"):
+        v[k] = None
+    v["specifier"] = ""
+    v["verdict"] = "NO_BET"
+
+
+def reconcile_reasons(v):
+    """Family reason text must name the shipped pick; no stale text."""
+    fams = v.get("evaluated_families") or {}
+    if not isinstance(fams, dict):
+        return
+    shipped = v.get("verdict") == "SELECTION"
+    for fam, rec in fams.items():
+        if not isinstance(rec, dict):
+            continue
+        reason = rec.get("reason") or ""
+        if not shipped:
+            rec["selected"] = False
+            reason = _STALE_RE.sub(
+                "Not selected: no market shipped on this fixture.",
+                reason)
+            reason = _SELECTED_RE.sub(
+                "Not selected: no market shipped on this fixture.",
+                reason)
+        elif fam == v.get("market_family"):
+            rec["selected"] = True
+            want = "Selected: %s %s." % (v.get("market"),
+                                         v.get("outcome"))
+            reason = _SELECTED_RE.sub(want, reason) \
+                if "Selected:" in reason else (reason.rstrip() + " "
+                                               + want).strip()
+        else:
+            rec["selected"] = False
+            reason = _SELECTED_RE.sub(
+                "Not selected: %s %s shipped instead."
+                % (v.get("market"), v.get("outcome")), reason)
+        rec["reason"] = reason
+
+
+def reason_mismatches(verdicts):
+    """Board-level check: reason names shipped market/outcome or fail."""
+    out = []
+    for v in verdicts:
+        tag = "%s v %s (%s)" % (v.get("home"), v.get("away"),
+                                v.get("eventId"))
+        if v.get("verdict") == "NO_BET":
+            if v.get("market") is not None \
+                    or v.get("confidence") is not None:
+                out.append("%s: NO_BET carries market/confidence "
+                           "(%r/%r)" % (tag, v.get("market"),
+                                        v.get("confidence")))
+            if not (v.get("no_bet_reason") or "").strip():
+                out.append("%s: NO_BET with no written reason" % tag)
+            fams = v.get("evaluated_families") or {}
+            for fam, rec in (fams.items() if isinstance(fams, dict)
+                             else []):
+                if isinstance(rec, dict) and "scores below the " \
+                        "selected market" in (rec.get("reason") or ""):
+                    out.append("%s: stale 'scores below the selected "
+                               "market' text in %s with nothing "
+                               "selected" % (tag, fam))
+        elif v.get("verdict") == "SELECTION":
+            for viol in selection_violations(v):
+                out.append("%s: shipped selection violates %s "
+                           "(%s %s conf %s value_edge %s raw_edge %s)"
+                           % (tag, viol, v.get("market"),
+                              v.get("outcome"), v.get("confidence"),
+                              v.get("value_edge"), v.get("raw_edge")))
+            fam = v.get("market_family")
+            fams = v.get("evaluated_families") or {}
+            rec = fams.get(fam) if isinstance(fams, dict) else None
+            reason = rec.get("reason") or "" if isinstance(rec, dict) \
+                else ""
+            m = re.search(r"Selected: (.*?)(?:\.(?=\s|$)|$)", reason)
+            if m and (v.get("market") or "") not in m.group(1):
+                out.append("%s: reason names %r, shipped %s %s"
+                           % (tag, m.group(1), v.get("market"),
+                              v.get("outcome")))
+    return out
+
+
+def _swap_to(v, c, violations):
+    old = "%s %s conf %s" % (v.get("market"), v.get("outcome"),
+                             v.get("confidence"))
+    v["market"], v["outcome"] = c["market"], c["outcome"]
+    v["market_family"], v["odds"] = c["family"], c["odds"]
+    v["specifier"] = c["specifier"]
+    v["confidence"] = c["confidence"]
+    v["value_edge"] = c["value_edge"]
+    v["raw_edge"] = c["raw_edge"]
+    if c["implied_prob"] is not None:
+        v["implied_prob"] = c["implied_prob"]
+    if c["market_id"] is not None:
+        v["market_id"] = c["market_id"]
+        v["bookAs"] = {"market_id": str(c["market_id"]),
+                       "market_name": c["market"],
+                       "selection_desc": c["outcome"],
+                       "specifier": c["specifier"]}
+    v["board_gate_fallthrough"] = {"from": old, "violations": violations,
+                                   "to": "%s %s conf %s"
+                                   % (c["market"], c["outcome"],
+                                      c["confidence"])}
+    v["decision_reason"] = (
+        "board gate fall-through (%s): %s replaced by next "
+        "story-aligned market %s %s at %.1f%% confidence, value edge "
+        "%+.1f pts" % (", ".join(violations), old, c["market"],
+                       c["outcome"], c["confidence"], c["value_edge"]))
+
+
+def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None):
+    """Apply Batch A in place; return the gate report."""
+    candidates_by_id = candidates_by_id or {}
+    events_by_id = events_by_id or {}
+    report = {"counts": {"verdicts": len(verdicts), "selections_before": 0,
+                         "selections_after": 0, "fallthroughs": 0,
+                         "longshot_watch": 0, "quarantined": 0,
+                         "negative_edge_blocked": 0,
+                         "story_against_blocked": 0,
+                         "reserve_reclassified": 0,
+                         "equal_lambda_flagged": 0,
+                         "no_bet_reasons_written": 0},
+              "longshot_watch": [], "quarantined": [], "fallthroughs": [],
+              "buckets": {}}
+    counts = report["counts"]
+    for v in verdicts:
+        if not isinstance(v, dict):
+            continue
+        cand_record = candidates_by_id.get(v.get("eventId"))
+        event = events_by_id.get(v.get("eventId"))
+        # Reserve classification first: it feeds the no-bet bucket.
+        if (v.get("level") or "Senior") == "Senior" and (
+                is_reserve_team(v.get("home"))
+                or is_reserve_team(v.get("away"))):
+            v["original_level"] = v.get("level")
+            v["level"] = "Reserve"
+            counts["reserve_reclassified"] += 1
+        eq, pair = equal_lambda(v, cand_record)
+        if eq:
+            v["data_void_equal_lambda"] = True
+            v["equal_lambda"] = list(pair)
+            counts["equal_lambda_flagged"] += 1
+        if v.get("verdict") == "SELECTION":
+            counts["selections_before"] += 1
+            violations = selection_violations(v)
+            if violations and v.get("early_pass_done"):
+                # Already booked in the overnight early pass: the merge
+                # must not rewrite a booked pick. Recorded, not gated.
+                v["board_gate_early_exempt"] = violations
+                counts["early_exempt"] = counts.get("early_exempt", 0) + 1
+                violations = []
+            if violations:
+                if "raw_edge_quarantine" in violations:
+                    # Quarantined and recorded even when a fall-through
+                    # candidate rescues the fixture: the maths error
+                    # must stay visible, not be silently swapped away.
+                    pick = {"eventId": v.get("eventId"),
+                            "fixture": "%s v %s" % (v.get("home"),
+                                                    v.get("away")),
+                            "market": v.get("market"),
+                            "outcome": v.get("outcome"),
+                            "odds": v.get("odds"),
+                            "confidence": v.get("confidence"),
+                            "value_edge": v.get("value_edge"),
+                            "raw_edge": v.get("raw_edge"),
+                            "violations": violations}
+                    v["quarantined_pick"] = pick
+                    report["quarantined"].append(pick)
+                    counts["quarantined"] += 1
+                cand = fallthrough_candidate(v, cand_record)
+                # A story-against pick only falls through to a candidate
+                # that is itself story-aligned (enforced in the pool).
+                if cand is not None:
+                    _swap_to(v, cand, violations)
+                    counts["fallthroughs"] += 1
+                    report["fallthroughs"].append(
+                        {"eventId": v.get("eventId"),
+                         "fixture": "%s v %s" % (v.get("home"),
+                                                 v.get("away")),
+                         **v["board_gate_fallthrough"]})
+                    violations = selection_violations(v)
+                if violations:
+                    pick = {"eventId": v.get("eventId"),
+                            "fixture": "%s v %s" % (v.get("home"),
+                                                    v.get("away")),
+                            "market": v.get("market"),
+                            "outcome": v.get("outcome"),
+                            "odds": v.get("odds"),
+                            "confidence": v.get("confidence"),
+                            "value_edge": v.get("value_edge"),
+                            "raw_edge": v.get("raw_edge"),
+                            "violations": violations}
+                    if "raw_edge_quarantine" in violations:
+                        rule = ("edge sanity cap: raw edge %s pts > %g "
+                                "is a maths error, quarantined"
+                                % (_fmt(_num(v.get("raw_edge"))),
+                                   RAW_EDGE_CAP))
+                        bucket = "no_value"
+                        code = "edge_quarantine"
+                    elif "negative_value_edge" in violations:
+                        counts["negative_edge_blocked"] += 1
+                        rule = ("negative value edge (%s pts) never "
+                                "ships" % _fmt(_num(v.get("value_edge"))))
+                        bucket, code = "no_value", "no_value"
+                    elif "story_against_without_reason" in violations \
+                            and "below_confidence_floor" not in violations:
+                        counts["story_against_blocked"] += 1
+                        rule = ("pick against the preview/model lean "
+                                "with no written data-backed "
+                                "story_override_reason")
+                        bucket = "story_value_conflict"
+                        code = "story_value_conflict"
+                    else:
+                        v["longshot_watch"] = pick
+                        report["longshot_watch"].append(pick)
+                        counts["longshot_watch"] += 1
+                        if "story_against_without_reason" in violations:
+                            counts["story_against_blocked"] += 1
+                        rule = ("confidence floor: %s%% < %g%% ships "
+                                "only as longshot_watch, never a board "
+                                "selection or slip leg"
+                                % (_fmt(_num(v.get("confidence"))),
+                                   CONFIDENCE_FLOOR))
+                        bucket, code = "longshot_watch", "longshot_watch"
+                    _strip_pick(v)
+                    v["no_bet_reason_code"] = code
+                    v["no_bet_reason"] = None
+                    write_no_bet_reason(v, bucket, rule, cand_record,
+                                        event, keep_prefix=False)
+                    counts["no_bet_reasons_written"] += 1
+            if v.get("verdict") == "SELECTION":
+                counts["selections_after"] += 1
+        if v.get("verdict") == "NO_BET":
+            if not v.get("no_bet_bucket"):
+                bucket = classify_bucket(v)
+                code = v.get("no_bet_reason_code")
+                rule = {"kicked_off": "fixture kicked off before the "
+                        "board was built",
+                        "nonsenior_thin": "non-senior fixture with "
+                        "thin data",
+                        "no_data": "thin/absent data: no market can "
+                        "be priced honestly",
+                        "story_value_conflict": "story and value "
+                        "point different ways; no story-aligned market "
+                        "with positive calibrated edge",
+                        "no_value": "no story-aligned market with "
+                        "positive calibrated edge"}[bucket]
+                write_no_bet_reason(v, bucket, rule, cand_record, event)
+                counts["no_bet_reasons_written"] += 1
+                if code in (None, "no_positive_edge", "data_void",
+                            "d42_non_senior", "d42_no_story"):
+                    v["no_bet_reason_code"] = bucket
+            if v.get("market") is not None \
+                    or v.get("confidence") is not None:
+                _strip_pick(v)
+            report["buckets"][v["no_bet_bucket"]] = \
+                report["buckets"].get(v["no_bet_bucket"], 0) + 1
+        reconcile_reasons(v)
+    return report
+
+
+def _load_candidates(run_dir):
+    out = {}
+    cdir = os.path.join(run_dir, "analysis_results")
+    for n in range(1, 7):
+        path = os.path.join(cdir, "batch_%d_candidates.json" % n)
+        if os.path.exists(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    out.update(json.load(f))
+            except Exception:
+                pass
+    return out
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv:
+        print("usage: board_gate.py verdicts.json [--run-dir DIR] "
+              "[--out FILE]")
+        return 2
+    path = argv[0]
+    run_dir = os.path.dirname(os.path.abspath(path))
+    out_path = None
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--run-dir":
+            run_dir = argv[i + 1]
+            i += 2
+        elif argv[i] == "--out":
+            out_path = argv[i + 1]
+            i += 2
+        else:
+            i += 1
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    verdicts = doc["verdicts"] if isinstance(doc, dict) else doc
+    before = {"below_40": sum(1 for v in verdicts
+                              if v.get("verdict") == "SELECTION"
+                              and (_num(v.get("confidence")) or 0) < 40),
+              "below_50": sum(1 for v in verdicts
+                              if v.get("verdict") == "SELECTION"
+                              and (_num(v.get("confidence")) or 0) < 50)}
+    events_by_id = {}
+    ev_path = os.path.join(run_dir, "events.json")
+    if os.path.exists(ev_path):
+        try:
+            with open(ev_path, encoding="utf-8") as f:
+                ev_doc = json.load(f)
+            ev_list = ev_doc.get("events", []) \
+                if isinstance(ev_doc, dict) else ev_doc
+            events_by_id = {e["eventId"]: e for e in ev_list
+                            if isinstance(e, dict) and e.get("eventId")}
+        except Exception:
+            events_by_id = {}
+    report = apply_board_gate(verdicts, _load_candidates(run_dir),
+                              events_by_id)
+    report["before"] = before
+    report["after_below_floor"] = sum(
+        1 for v in verdicts if v.get("verdict") == "SELECTION"
+        and (_num(v.get("confidence")) or 0) < CONFIDENCE_FLOOR)
+    report["reason_mismatches"] = reason_mismatches(verdicts)
+    print(json.dumps(report, indent=2))
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
