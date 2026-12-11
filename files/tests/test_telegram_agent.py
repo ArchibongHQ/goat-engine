@@ -243,10 +243,10 @@ class TestNoBookingWithoutInstruction(AgentTestCase):
         out = self.handle(101, "the goals code is missing")
         self.assertEqual(self.recodes.calls, [])
         self.assertIn("passed this to a coding agent", out["reply_text"])
-        self.assertEqual(out["action"], "escalated_to_jarvis")
+        self.assertEqual(out["action"], "escalated_to_agent")
         inbound = self.log_entries(kind="inbound")
         self.assertEqual(len(inbound), 1)
-        self.assertEqual(inbound[0]["action"], "escalated_to_jarvis")
+        self.assertEqual(inbound[0]["action"], "escalated_to_agent")
         self.assertIsNone(inbound[0]["instruction_quote"])
         esc_path = os.path.join(self.hidden,
                                 "telegram_agent_escalations.jsonl")
@@ -403,7 +403,7 @@ class TestOffsetHandling(AgentTestCase):
         self.assertEqual(summary, {"updates": 3, "handled": 3,
                                    "duplicates": 0,
                                    "actions": ["answered", "answered",
-                                               "escalated_to_jarvis"]})
+                                               "escalated_to_agent"]})
         state = ta.load_state(self.state_path)
         self.assertEqual(state["next_offset"], 104)
         self.assertEqual(len(self.sender.calls), 3)

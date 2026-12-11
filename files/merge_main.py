@@ -481,6 +481,17 @@ def main():
             advisor=make_advisor_from_env(),
             candidates_by_event=priced_pool_from_candidates(
                 locals().get("candidates_by_batch") or {}))
+        # Phase 6 shadow week (Peter 11 Dec 2026): record-only.
+        from llm_advisor import run_shadow, shadow_enabled
+        from llm_check import phase6_llm_check as _p6_on
+        if shadow_enabled() and not _p6_on():
+            _sh = run_shadow(
+                verdicts, make_advisor_from_env(),
+                priced_pool_from_candidates(
+                    locals().get("candidates_by_batch") or {}),
+                os.path.join(RUN, "phase6_shadow.jsonl"),
+                run_date=os.path.basename(os.path.normpath(RUN)))
+            print("phase6 shadow record-only: %s" % _sh["rows"])
     except Exception as _llm_e:  # noqa: BLE001
         print("WARNING: LLM check step failed (%s) — picks stand"
               % type(_llm_e).__name__)
