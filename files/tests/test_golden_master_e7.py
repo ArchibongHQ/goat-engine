@@ -327,7 +327,8 @@ class TestAsofPatch(unittest.TestCase):
             # without them the patched copy FAILs R27 "board_gate.py
             # unavailable" on every board, which is a harness artefact,
             # not the --as-of behaviour under test.
-            for dep in ("board_gate.py", "goat_scoring.py"):
+            for dep in ("board_gate.py", "goat_scoring.py",
+                        "story_gate.py"):
                 dep_src = os.path.join(LIVE_FILES, dep)
                 if os.path.isfile(dep_src):
                     shutil.copy(dep_src, os.path.join(td, dep))

@@ -82,6 +82,11 @@ def _verdict(**kw):
          "pivoted": False, "thin_data": False, "previews_found": 3,
          "level": "Senior", "market_family": "1x2"}
     v.update(kw)
+    # R29 story gate: clean selection is story-directed by default.
+    if "story_pick" not in kw:
+        v["story_pick"] = {"market": v["market"], "outcome": v["outcome"]}
+    if "story_disagrees" not in kw:
+        v["story_disagrees"] = False
     return v
 
 

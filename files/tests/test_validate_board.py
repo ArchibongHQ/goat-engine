@@ -31,6 +31,13 @@ def verdict(**kw):
          "evaluated_families": {"1x2": "Margin-removed 1X2: H 45.0 / D 25.0 / A 30.0"},
          "pivoted": False}
     v.update(kw)
+    # R29 story gate: a clean selection is story-directed. Default the
+    # story pick to the shipped leg unless a test overrides it, so each
+    # rule test exercises its own rule, not the story gate.
+    if "story_pick" not in kw:
+        v["story_pick"] = {"market": v["market"], "outcome": v["outcome"]}
+    if "story_disagrees" not in kw:
+        v["story_disagrees"] = False
     return v
 
 
