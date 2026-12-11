@@ -3908,19 +3908,31 @@ def apply_halves_guard(built, eligible, cfg=None):
                         key=lambda l: (_num(l.get("value_edge")) or 0))
         excess = excess[:len(halves) - cap]
         on_ids = {l.get("eventId") for l in legs}
-        swapped = dropped = 0
+        swapped = dropped = kept_for_band = 0
+        band_floor = {"three_odds": 3.0, "hundred_odds": 100.0,
+                      "thousand_odds": 1000.0,
+                      "twenty_thousand_odds": 20000.0}.get(name)
         for leg in excess:
             repl = next((v for v in pool
                          if v.get("eventId") not in on_ids), None)
             idx = legs.index(leg)
+            trial = list(legs)
             if repl is not None:
-                legs[idx] = repl
-                on_ids.discard(leg.get("eventId"))
+                trial[idx] = repl
+            else:
+                trial.pop(idx)
+            # Guard never breaks a reached band floor: keep the
+            # leg (concentration warning below still fires).
+            if (band_floor and combined_odds(legs) >= band_floor
+                    and combined_odds(trial) < band_floor):
+                kept_for_band += 1
+                continue
+            legs[:] = trial
+            on_ids.discard(leg.get("eventId"))
+            if repl is not None:
                 on_ids.add(repl.get("eventId"))
                 swapped += 1
             else:
-                legs.pop(idx)
-                on_ids.discard(leg.get("eventId"))
                 dropped += 1
         if any(l.get("story_conviction") for l in legs):
             legs.sort(key=lambda l: tuple(l.get("story_conviction")
@@ -3928,8 +3940,9 @@ def apply_halves_guard(built, eligible, cfg=None):
         slip["combined_odds"] = combined_odds(legs)
         note = ("halves guard (F-328): %s halves+both_halves capped "
                 "at %.0f%% (%d swapped for non-halves, %d dropped, "
-                "no negative-value pad)"
-                % (name, 100 * HALVES_MAX_SHARE, swapped, dropped))
+                "%d kept to hold band floor, no negative-value pad)"
+                % (name, 100 * HALVES_MAX_SHARE, swapped, dropped,
+                   kept_for_band))
         slip.setdefault("notes", []).append(note)
         lines.append(note)
     for name, slip in built.items():
