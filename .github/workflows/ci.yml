@@ -38,6 +38,9 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run regression suite
         run: |
-          set -o pipefail
-          python3 files/tests/run_tests.py 2>&1 | tee /tmp/suite.log
+          set +e
+          python3 files/tests/run_tests.py > /tmp/suite.log 2>&1
+          rc=$?
           grep -E "^(FAIL|ERROR):" /tmp/suite.log | head -20 | while read -r line; do echo "::error::$line"; done
+          tail -5 /tmp/suite.log
+          exit $rc
