@@ -1,0 +1,8468 @@
+{
+ "events": [
+  {
+   "eventId": "sr:match:72478772",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.0,
+       "Yes": 1.81
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.26
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.45,
+       "Yes": 2.7
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72513374",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.25,
+       "Yes": 1.64
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.46
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.55,
+       "Yes": 2.4
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:71945486",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.7,
+       "Yes": 1.47
+      },
+      "status": 0
+     },
+     {
+      "desc": "Away Team to Win Either Half",
+      "name": "Away To Win Either Half",
+      "outcomes": {
+       "Yes": 1.55
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.75,
+       "Yes": 2.05
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72036348",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.68
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.22
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.53,
+       "Yes": 2.45
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72340154",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.46
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.73
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.46,
+       "Yes": 2.65
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72531054",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.79
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.44
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.75
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72514042",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.6,
+       "Yes": 1.46
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.29
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.78,
+       "Yes": 2.0
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72514040",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.99,
+       "Yes": 1.76
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.53
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.45,
+       "Yes": 2.7
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72477670",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.66
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.22
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.51,
+       "Yes": 2.35
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72037490",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.25,
+       "Yes": 1.58
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.47
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.57,
+       "Yes": 2.25
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72037496",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.76,
+       "Yes": 1.95
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.24
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.4,
+       "Yes": 2.75
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72037498",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 2.15
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.91,
+       "Yes": 1.8
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.6
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72037492",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.25,
+       "Yes": 1.58
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.45
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.55,
+       "Yes": 2.3
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72037488",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.32
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.69
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.6
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72723386",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.67
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.53,
+       "Yes": 2.45
+      },
+      "status": 0
+     },
+     {
+      "desc": "Away or Over 2.5",
+      "name": "Away Team Or Over X.5",
+      "outcomes": {
+       "Yes": 1.42
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72897450",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.53
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.55,
+       "Yes": 1.47
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.7,
+       "Yes": 2.04
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72897452",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.63
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.45
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.55,
+       "Yes": 2.3
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72366498",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.3,
+       "Yes": 1.59
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.82
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.68,
+       "Yes": 2.15
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72202760",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.15
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.8,
+       "Yes": 1.9
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.4,
+       "Yes": 2.75
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77437764",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.9,
+       "Yes": 1.34
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.4
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77575742",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.81,
+       "Yes": 1.9
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.37,
+       "Yes": 3.05
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.42
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76638944",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.07
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.3,
+       "Yes": 1.58
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.87,
+       "Yes": 1.83
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76638938",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.87,
+       "Yes": 1.87
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.57,
+       "Yes": 2.25
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.22
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76638934",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.65,
+       "Yes": 1.45
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.3
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.76,
+       "Yes": 1.95
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72388148",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.86,
+       "Yes": 1.84
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.53
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.33
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72176678",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 2.25
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.62
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.61,
+       "Yes": 2.13
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72176674",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.23
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.25,
+       "Yes": 1.56
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.59,
+       "Yes": 2.17
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72302266",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.59
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.27
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.62,
+       "Yes": 2.07
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72302264",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.35,
+       "Yes": 1.49
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.62,
+       "Yes": 2.07
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.24
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044890",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.98
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.8,
+       "Yes": 1.39
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.87,
+       "Yes": 1.83
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044894",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.25,
+       "Yes": 1.56
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.15
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.69,
+       "Yes": 2.05
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044892",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 3.0,
+       "Yes": 1.34
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.61
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.98,
+       "Yes": 1.74
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044896",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.45,
+       "Yes": 1.49
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.92,
+       "Yes": 1.78
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044898",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.75,
+       "Yes": 1.4
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.13
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.79,
+       "Yes": 1.91
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044900",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.55,
+       "Yes": 1.45
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.87,
+       "Yes": 1.83
+      },
+      "status": 0
+     },
+     {
+      "desc": "Home Team or Over 2.5",
+      "name": "Home Team Or Over X.5",
+      "outcomes": {
+       "Yes": 1.25
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044902",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.7,
+       "Yes": 1.41
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.78,
+       "Yes": 1.92
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044904",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.78
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.7,
+       "Yes": 1.42
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.76,
+       "Yes": 1.95
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044906",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.37
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.4,
+       "Yes": 1.51
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.63,
+       "Yes": 2.15
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72044908",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.35,
+       "Yes": 1.53
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.57
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.63,
+       "Yes": 2.15
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73078920",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.52,
+       "Yes": 2.2
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.34
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73078916",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.2
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.49,
+       "Yes": 2.3
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73078922",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.37
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.57,
+       "Yes": 2.1
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73078918",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.4,
+       "Yes": 2.5
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.35
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73078924",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.53,
+       "Yes": 2.2
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.34
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76867438",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.98,
+       "Yes": 1.65
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.26
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76867030",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.04
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.65,
+       "Yes": 1.98
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76867422",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.78,
+       "Yes": 1.83
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.29
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72440050",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.53
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.38
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72735972",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.97,
+       "Yes": 1.72
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.46
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.45,
+       "Yes": 2.5
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77114610",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.45,
+       "Yes": 2.5
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.68
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.21,
+       "Yes": 3.65
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77114612",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.51
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.55,
+       "Yes": 2.25
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.2,
+       "Yes": 3.75
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72345626",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.4,
+       "Yes": 1.5
+      },
+      "status": 0
+     },
+     {
+      "desc": "Away Team to Win Either Half",
+      "name": "Away To Win Either Half",
+      "outcomes": {
+       "Yes": 1.52
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.65,
+       "Yes": 2.2
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72043398",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.3,
+       "Yes": 1.54
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.18
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.57,
+       "Yes": 2.25
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72043390",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.0,
+       "Yes": 1.72
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.57
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.45,
+       "Yes": 2.55
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76880296",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.75,
+       "Yes": 1.86
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 2.35
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.54,
+       "Yes": 2.22
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74735348",
+   "odds": {
+    "markets": [
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.56,
+       "Yes": 2.18
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73018782",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.38
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.93,
+       "Yes": 1.68
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73068284",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.75,
+       "Yes": 1.86
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.35
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.31,
+       "Yes": 2.95
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73068292",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.85,
+       "Yes": 1.76
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.59
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.37,
+       "Yes": 2.7
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73603238",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 3.1,
+       "Yes": 1.29
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.6
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72230926",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.3,
+       "Yes": 1.51
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.34
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.53,
+       "Yes": 2.25
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72230928",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.9,
+       "Yes": 1.74
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.5
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.41,
+       "Yes": 2.55
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72440814",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.58
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.4
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.52,
+       "Yes": 2.32
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72440818",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.13
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.0,
+       "Yes": 1.68
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.57,
+       "Yes": 2.2
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72440816",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.15,
+       "Yes": 1.6
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.94
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.67,
+       "Yes": 2.04
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72440828",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.57
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.62,
+       "Yes": 2.11
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.25
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76192304",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.86,
+       "Yes": 1.77
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 2.15
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.52,
+       "Yes": 2.26
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:75548406",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.12
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.99,
+       "Yes": 1.65
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:75548408",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.58
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw No Bet",
+      "name": "Draw No Bet",
+      "outcomes": {
+       "Home": 1.44
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77608512",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.71,
+       "Yes": 1.9
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.74
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.29,
+       "Yes": 3.1
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72939266",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.79,
+       "Yes": 1.82
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.55
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72346460",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.1
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.73,
+       "Yes": 1.95
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.4,
+       "Yes": 2.6
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77367786",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.85,
+       "Yes": 1.82
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.35,
+       "Yes": 2.8
+      },
+      "status": 0
+     },
+     {
+      "desc": "Away or Over 2.5",
+      "name": "Away Team Or Over X.5",
+      "outcomes": {
+       "Yes": 1.58
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72347068",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.1
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.97,
+       "Yes": 1.66
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72347072",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.19
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.56
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72347078",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.34
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.61
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73086826",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Over/Under",
+      "name": "Over/Under",
+      "outcomes": {
+       "Over 3.5": 1.98
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.83,
+       "Yes": 1.78
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72284230",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.93,
+       "Yes": 1.71
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.16
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.54,
+       "Yes": 2.22
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72284236",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.6
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.5,
+       "Yes": 2.3
+      },
+      "status": 0
+     },
+     {
+      "desc": "Away or Over 2.5",
+      "name": "Away Team Or Over X.5",
+      "outcomes": {
+       "Yes": 1.27
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72284240",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Over/Under",
+      "name": "Over/Under",
+      "outcomes": {
+       "Over 2.5": 1.56
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.35,
+       "Yes": 1.49
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.6,
+       "Yes": 2.1
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72284238",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.87,
+       "Yes": 1.77
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.22
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.43,
+       "Yes": 2.5
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72284232",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.15,
+       "Yes": 1.59
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.59,
+       "Yes": 2.12
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.25
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72225476",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.52
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.99,
+       "Yes": 1.73
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.42,
+       "Yes": 2.6
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74090548",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.64,
+       "Yes": 2.05
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.97
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.37,
+       "Yes": 2.7
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74090550",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.63
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.21
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.46
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72045874",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.54,
+       "Yes": 2.15
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.48
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72680358",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.25,
+       "Yes": 1.58
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.65,
+       "Yes": 2.12
+      },
+      "status": 0
+     },
+     {
+      "desc": "Away or Over 2.5",
+      "name": "Away Team Or Over X.5",
+      "outcomes": {
+       "Yes": 1.38
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74402130",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.15,
+       "Yes": 1.59
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.3
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74672956",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.68,
+       "Yes": 1.95
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.74
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74084648",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.37
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77621034",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.3
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.6
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77468474",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.83,
+       "Yes": 1.81
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 2.05
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.5,
+       "Yes": 2.3
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77468472",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.35,
+       "Yes": 1.48
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 2.2
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.89,
+       "Yes": 1.75
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76937386",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.78,
+       "Yes": 1.86
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.57
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.35,
+       "Yes": 2.8
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76937384",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.63
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Over/Under",
+      "name": "2nd Half - Total",
+      "outcomes": {
+       "Over 0.5": 1.19
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.51,
+       "Yes": 2.28
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77531558",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.31
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.73,
+       "Yes": 1.88
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77467614",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.72
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.52,
+       "Yes": 2.25
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.2,
+       "Yes": 3.75
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74057006",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.6,
+       "Yes": 2.1
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.25,
+       "Yes": 3.33
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw or Over 2.5",
+      "name": "Draw Or Over X.5",
+      "outcomes": {
+       "Yes": 1.51
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74057014",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.33
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.63,
+       "Yes": 2.05
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.26,
+       "Yes": 3.25
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74056998",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.56,
+       "Yes": 2.2
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.34
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.21,
+       "Yes": 3.65
+      },
+      "status": 1
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73961794",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.52
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.52,
+       "Yes": 2.2
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74058186",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.11
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.46,
+       "Yes": 2.35
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74058188",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.31
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.62,
+       "Yes": 2.05
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74058190",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.59,
+       "Yes": 2.1
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.35
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474978",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.27
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.69,
+       "Yes": 1.93
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474970",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.19
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.64,
+       "Yes": 2.0
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474974",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.16
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.65,
+       "Yes": 1.98
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474966",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.14
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.61,
+       "Yes": 2.05
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474972",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.17
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.55,
+       "Yes": 2.15
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474964",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.36
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.63,
+       "Yes": 2.0
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474976",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.59,
+       "Yes": 2.1
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw No Bet",
+      "name": "Draw No Bet",
+      "outcomes": {
+       "Away": 1.43
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73019692",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.67,
+       "Yes": 2.0
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.72
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73019700",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.17
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.73,
+       "Yes": 1.91
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73294910",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.58
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.98,
+       "Yes": 1.68
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.45,
+       "Yes": 2.45
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73294918",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.76
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.15,
+       "Yes": 1.59
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.51,
+       "Yes": 2.28
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77630974",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.24
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.53,
+       "Yes": 2.2
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77630976",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.31
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.4
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76638420",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.65,
+       "Yes": 2.0
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Home or Draw": 2.05
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.37,
+       "Yes": 2.7
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76638422",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.84
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.74,
+       "Yes": 1.91
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.32,
+       "Yes": 2.92
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77611308",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.65,
+       "Yes": 1.98
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.37
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77611310",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.75,
+       "Yes": 1.86
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw No Bet",
+      "name": "Draw No Bet",
+      "outcomes": {
+       "Home": 1.42
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77318310",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Over/Under",
+      "name": "Over/Under",
+      "outcomes": {
+       "Over 3.5": 2.1
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.57
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72697844",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.3,
+       "Yes": 1.48
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.32
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72808184",
+   "odds": {
+    "markets": [
+     {
+      "desc": "1X2",
+      "name": "1X2",
+      "outcomes": {
+       "Away": 1.65
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.59
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73062462",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.1,
+       "Yes": 1.59
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.4
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73062464",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.92,
+       "Yes": 1.7
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.19
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73409370",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.0,
+       "Yes": 1.66
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.46
+      },
+      "status": 0
+     },
+     {
+      "desc": "Away or Over 2.5",
+      "name": "Away Team Or Over X.5",
+      "outcomes": {
+       "Yes": 1.5
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73409368",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.8,
+       "Yes": 1.84
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.4
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.34,
+       "Yes": 2.85
+      },
+      "status": 1
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77510484",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.62
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.46
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77510486",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.83,
+       "Yes": 1.77
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.29
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76224098",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.54
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:75395150",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.14
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.62
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:75395152",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.35,
+       "Yes": 1.49
+      },
+      "status": 0
+     },
+     {
+      "desc": "Both Halves Under 1.5",
+      "name": "Both Halves Under X.5",
+      "outcomes": {
+       "No": 1.3
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73753236",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.83,
+       "Yes": 1.78
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.63
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73753238",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.88,
+       "Yes": 1.73
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.32
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74289580",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.4
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.55
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74289582",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.3,
+       "Yes": 1.5
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Home or Away": 1.38
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74436862",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.12
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.46,
+       "Yes": 2.35
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77531730",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Over/Under",
+      "name": "Over/Under",
+      "outcomes": {
+       "Over 1.5": 1.46
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.64,
+       "Yes": 2.0
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77531732",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.23
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.79,
+       "Yes": 1.82
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77531734",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Over/Under",
+      "name": "Over/Under",
+      "outcomes": {
+       "Over 1.5": 1.31
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.71,
+       "Yes": 1.9
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:76079678",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.4,
+       "Yes": 1.45
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "2-4": 1.54
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72700326",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.99,
+       "Yes": 1.65
+      },
+      "status": 0
+     },
+     {
+      "desc": "Draw No Bet",
+      "name": "Draw No Bet",
+      "outcomes": {
+       "Home": 1.12
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77474910",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.31
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.72,
+       "Yes": 1.93
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72303012",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.23
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.15,
+       "Yes": 1.55
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72961118",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Draw No Bet",
+      "name": "Draw No Bet",
+      "outcomes": {
+       "Home": 1.01
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73928194",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.52
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.48
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73928196",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.43
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.2,
+       "Yes": 1.53
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72406802",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Over/Under",
+      "name": "Over/Under",
+      "outcomes": {
+       "Over 3.5": 1.3
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72406804",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 4.7
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.54,
+       "Yes": 2.15
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:72406806",
+   "odds": {
+    "markets": [
+     {
+      "desc": "1X2",
+      "name": "1X2",
+      "outcomes": {
+       "Home": 55.0
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73346138",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.95,
+       "Yes": 1.68
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.61
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73346144",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.02
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.59,
+       "Yes": 2.1
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77511436",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.44
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.99,
+       "Yes": 1.65
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74089806",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 2.5
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74086624",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.52
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74087472",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 2.06
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74088460",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 3.9
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74086994",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.85
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74089802",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.16
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74089548",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.7
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74085860",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.15
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.0,
+       "Yes": 1.63
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74087864",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.99
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74087860",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.73
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74087858",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.43
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74088466",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.83
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74086626",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 2.1
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77648312",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.18
+      },
+      "status": 0
+     },
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.52,
+       "Yes": 2.2
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:73080604",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.0,
+       "Yes": 1.64
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.56
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:74041618",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 1.74,
+       "Yes": 1.87
+      },
+      "status": 0
+     },
+     {
+      "desc": "Goal Bounds",
+      "name": "Goal Bounds",
+      "outcomes": {
+       "1-3": 1.4
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77653196",
+   "odds": {
+    "markets": [
+     {
+      "desc": "Double Chance",
+      "name": "Double Chance",
+      "outcomes": {
+       "Draw or Away": 1.78
+      },
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "eventId": "sr:match:77321194",
+   "odds": {
+    "markets": [
+     {
+      "desc": "GG/NG",
+      "name": "GG/NG",
+      "outcomes": {
+       "No": 2.05,
+       "Yes": 1.63
+      },
+      "status": 0
+     },
+     {
+      "desc": "2nd Half - Double Chance",
+      "name": "2nd Half - Double Chance",
+      "outcomes": {
+       "Home or Draw": 1.27
+      },
+      "status": 0
+     },
+     {
+      "desc": "No Draw Both Teams To Score Yes/No",
+      "name": "No Draw Both Teams To Score Y/N",
+      "outcomes": {
+       "No": 1.44,
+       "Yes": 2.46
+      },
+      "status": 0
+     }
+    ]
+   }
+  }
+ ],
+ "run_date": "2026-12-11",
+ "source": "Trimmed real board: selections + odds_check from story_verdicts.json; per-event markets limited to the selection book market (selection outcome only) plus GG/NG/BTTS/Both Teams To Score/No Draw variant (Yes/No), from events.json (11 Dec 2026 run).",
+ "verdicts": [
+  {
+   "away": "Sevilla",
+   "eventId": "sr:match:72478772",
+   "home": "Elche CF",
+   "odds_check": {
+    "book_odds": 1.26,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2807959288553739,
+    "story_odds": 1.26
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.26,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Schalke",
+   "eventId": "sr:match:72513374",
+   "home": "Hamburger SV",
+   "odds_check": {
+    "book_odds": 1.46,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5441890166028096,
+    "story_odds": 1.46
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.46,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Frosinone",
+   "eventId": "sr:match:71945486",
+   "home": "Udinese",
+   "odds_check": {
+    "book_odds": 1.55,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.639826387482624,
+    "story_odds": 1.55
+   },
+   "selection": {
+    "line": null,
+    "market": "Win Either Half",
+    "odds": 1.55,
+    "story": "HALVES",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Toulouse",
+   "eventId": "sr:match:72036348",
+   "home": "AJ Auxerre",
+   "odds_check": {
+    "book_odds": 1.22,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2406086593000203,
+    "story_odds": 1.22
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.22,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Wrexham AFC",
+   "eventId": "sr:match:72340154",
+   "home": "Bolton Wanderers",
+   "odds_check": {
+    "book_odds": 1.46,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5421154236943713,
+    "story_odds": 1.46
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.46,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Arouca",
+   "eventId": "sr:match:72531054",
+   "home": "Academico de Viseu FC",
+   "odds_check": {
+    "book_odds": 1.44,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5293510704436337,
+    "story_odds": 1.44
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.44,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "1 FC Nuremberg",
+   "eventId": "sr:match:72514042",
+   "home": "1. FC Magdeburg",
+   "odds_check": {
+    "book_odds": 1.29,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.322359886516701,
+    "story_odds": 1.29
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.29,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "1 FC Kaiserslautern",
+   "eventId": "sr:match:72514040",
+   "home": "Arminia Bielefeld",
+   "odds_check": {
+    "book_odds": 1.53,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.629948411620961,
+    "story_odds": 1.53
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.53,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Albacete Balompie",
+   "eventId": "sr:match:72477670",
+   "home": "Almeria",
+   "odds_check": {
+    "book_odds": 1.22,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3054112554112554,
+    "story_odds": 1.22
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.22,
+    "outcome": "Home or Draw",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Dijon",
+   "eventId": "sr:match:72037490",
+   "home": "EA Guingamp",
+   "odds_check": {
+    "book_odds": 1.47,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5744238156209986,
+    "story_odds": 1.47
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.47,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Clermont Foot",
+   "eventId": "sr:match:72037496",
+   "home": "Nancy-Lorraine",
+   "odds_check": {
+    "book_odds": 1.24,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2773603748668525,
+    "story_odds": 1.24
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.24,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "FC Annecy",
+   "eventId": "sr:match:72037498",
+   "home": "Nantes",
+   "odds_check": {
+    "book_odds": 2.15,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.300707877768433,
+    "story_odds": 2.15
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 2.15,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "USL Dunkerque",
+   "eventId": "sr:match:72037492",
+   "home": "Stade Lavallois MFC",
+   "odds_check": {
+    "book_odds": 1.45,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.551608156401093,
+    "story_odds": 1.45
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.45,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Rodez Aveyron Football",
+   "eventId": "sr:match:72037488",
+   "home": "US Boulogne",
+   "odds_check": {
+    "book_odds": 1.32,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4099378881987576,
+    "story_odds": 1.32
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.32,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Amed Sportif Faaliyetler",
+   "eventId": "sr:match:72723386",
+   "home": "Corum FK",
+   "odds_check": {
+    "book_odds": 1.42,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4839220640161876,
+    "story_odds": 1.42
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Away Team Or Over X.5",
+    "odds": 1.42,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Macarthur FC",
+   "eventId": "sr:match:72897450",
+   "home": "Adelaide United FC",
+   "odds_check": {
+    "book_odds": 1.53,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.629948411620961,
+    "story_odds": 1.53
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.53,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Melbourne City FC",
+   "eventId": "sr:match:72897452",
+   "home": "Perth Glory FC",
+   "odds_check": {
+    "book_odds": 1.45,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4914916616156837,
+    "story_odds": 1.45
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.45,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Oud-Heverlee Leuven",
+   "eventId": "sr:match:72366498",
+   "home": "Genk",
+   "odds_check": {
+    "book_odds": 1.82,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.9274509803921573,
+    "story_odds": 1.82
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.82,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Partick Thistle FC",
+   "eventId": "sr:match:72202760",
+   "home": "Arbroath FC",
+   "odds_check": {
+    "book_odds": 1.15,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2326751117734722,
+    "story_odds": 1.15
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.15,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Dukla Prague",
+   "eventId": "sr:match:77437764",
+   "home": "FC Vlasim",
+   "odds_check": {
+    "book_odds": 1.4,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5227696901829042,
+    "story_odds": 1.4
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.4,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "CD Guadalajara",
+   "eventId": "sr:match:77575742",
+   "home": "CF Cruz Azul",
+   "odds_check": {
+    "book_odds": 1.42,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4973392023275496,
+    "story_odds": 1.42
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.42,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "Al-Fateh SC",
+   "eventId": "sr:match:76638944",
+   "home": "Al Qadsiah",
+   "odds_check": {
+    "book_odds": 1.07,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.1392207792207794,
+    "story_odds": 1.07
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.07,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Al Hilal SFC",
+   "eventId": "sr:match:76638938",
+   "home": "Al-Kholood",
+   "odds_check": {
+    "book_odds": 1.22,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2551003685423758,
+    "story_odds": 1.22
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.22,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "Al Ahli Saudi FC",
+   "eventId": "sr:match:76638934",
+   "home": "Al-Ittihad Club",
+   "odds_check": {
+    "book_odds": 1.3,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3345463493144998,
+    "story_odds": 1.3
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.3,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "CFR Cluj",
+   "eventId": "sr:match:72388148",
+   "home": "FC Universitatea Cluj",
+   "odds_check": {
+    "book_odds": 1.33,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.394000051390058,
+    "story_odds": 1.33
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.33,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "FC Stade Nyonnais",
+   "eventId": "sr:match:72176678",
+   "home": "Etoile Carouge FC",
+   "odds_check": {
+    "book_odds": 2.25,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.4157608695652177,
+    "story_odds": 2.25
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 2.25,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Aarau",
+   "eventId": "sr:match:72176674",
+   "home": "Stade Lausanne Ouchy",
+   "odds_check": {
+    "book_odds": 1.23,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3196519524617998,
+    "story_odds": 1.23
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.23,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Jeugd KAA Gent B",
+   "eventId": "sr:match:72302266",
+   "home": "KAS Eupen",
+   "odds_check": {
+    "book_odds": 1.27,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.32410609251788,
+    "story_odds": 1.27
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.27,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "RFC Liege",
+   "eventId": "sr:match:72302264",
+   "home": "Royal Excelsior Virton",
+   "odds_check": {
+    "book_odds": 1.24,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2904900679428473,
+    "story_odds": 1.24
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.24,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "VVV Venlo",
+   "eventId": "sr:match:72044890",
+   "home": "Almere City FC",
+   "odds_check": {
+    "book_odds": 1.98,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.122950819672131,
+    "story_odds": 1.98
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.98,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Dordrecht",
+   "eventId": "sr:match:72044894",
+   "home": "De Graafschap",
+   "odds_check": {
+    "book_odds": 1.15,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.175480022126599,
+    "story_odds": 1.15
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.15,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Jong PSV Eindhoven",
+   "eventId": "sr:match:72044892",
+   "home": "FC Emmen",
+   "odds_check": {
+    "book_odds": 1.61,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.7199770378874855,
+    "story_odds": 1.61
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.61,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Volendam",
+   "eventId": "sr:match:72044896",
+   "home": "Heracles Almelo",
+   "odds_check": {
+    "book_odds": 1.49,
+    "checked": true,
+    "corrected": true,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.917894450263231,
+    "story_odds": 1.78
+   },
+   "selection": {
+    "line": null,
+    "market": "BTTS",
+    "odds": 1.49,
+    "story": "BTTS"
+   }
+  },
+  {
+   "away": "MVV Maastricht",
+   "eventId": "sr:match:72044898",
+   "home": "Jong Ajax Amsterdam",
+   "odds_check": {
+    "book_odds": 1.13,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.1537413371198542,
+    "story_odds": 1.13
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.13,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "NAC Breda",
+   "eventId": "sr:match:72044900",
+   "home": "Jong AZ Alkmaar",
+   "odds_check": {
+    "book_odds": 1.25,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3032623863061088,
+    "story_odds": 1.25
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Home Team Or Over X.5",
+    "odds": 1.25,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "home"
+   }
+  },
+  {
+   "away": "RKC Waalwijk",
+   "eventId": "sr:match:72044902",
+   "home": "Jong FC Utrecht",
+   "odds_check": {
+    "book_odds": 1.41,
+    "checked": true,
+    "corrected": true,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.0894498814250637,
+    "story_odds": 1.92
+   },
+   "selection": {
+    "line": null,
+    "market": "BTTS",
+    "odds": 1.41,
+    "story": "BTTS"
+   }
+  },
+  {
+   "away": "FC Den Bosch",
+   "eventId": "sr:match:72044904",
+   "home": "Roda JC Kerkrade",
+   "odds_check": {
+    "book_odds": 1.78,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.9073125,
+    "story_odds": 1.78
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.78,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Eindhoven",
+   "eventId": "sr:match:72044906",
+   "home": "TOP Oss",
+   "odds_check": {
+    "book_odds": 1.37,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4687005537974684,
+    "story_odds": 1.37
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.37,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Helmond Sport",
+   "eventId": "sr:match:72044908",
+   "home": "Vitesse Arnhem",
+   "odds_check": {
+    "book_odds": 1.57,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6780294514388487,
+    "story_odds": 1.57
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.57,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "El Dakhleya Sc",
+   "eventId": "sr:match:73078920",
+   "home": "El Sekka El Hadid",
+   "odds_check": {
+    "book_odds": 1.34,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4196095778566968,
+    "story_odds": 1.34
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.34,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Kahrabaa Ismailia",
+   "eventId": "sr:match:73078916",
+   "home": "Ismaily SC",
+   "odds_check": {
+    "book_odds": 1.2,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3058902275769744,
+    "story_odds": 1.2
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.2,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "El Mansurah",
+   "eventId": "sr:match:73078922",
+   "home": "La Viena FC",
+   "odds_check": {
+    "book_odds": 1.37,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.492753623188406,
+    "story_odds": 1.37
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.37,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Baladiyyat AL Mehalla",
+   "eventId": "sr:match:73078918",
+   "home": "Tanta FC",
+   "odds_check": {
+    "book_odds": 1.35,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4328930080111226,
+    "story_odds": 1.35
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.35,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "FC Masar",
+   "eventId": "sr:match:73078924",
+   "home": "We SC",
+   "odds_check": {
+    "book_odds": 1.34,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4198062252439556,
+    "story_odds": 1.34
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.34,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Al-Okhdood Club",
+   "eventId": "sr:match:76867438",
+   "home": "AL Anwar",
+   "odds_check": {
+    "book_odds": 1.26,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3751688211460544,
+    "story_odds": 1.26
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.26,
+    "outcome": "Home or Draw",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AL Jeel",
+   "eventId": "sr:match:76867030",
+   "home": "AL Ula",
+   "odds_check": {
+    "book_odds": 1.04,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.1344226579520695,
+    "story_odds": 1.04
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.04,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Al-Orobah",
+   "eventId": "sr:match:76867422",
+   "home": "Hajer FC",
+   "odds_check": {
+    "book_odds": 1.29,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.40661373051884,
+    "story_odds": 1.29
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.29,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Atalanta BC",
+   "eventId": "sr:match:72440050",
+   "home": "Cagliari Calcio",
+   "odds_check": {
+    "book_odds": 1.38,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4500927453176815,
+    "story_odds": 1.38
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.38,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Manisa Futbol Kulubu",
+   "eventId": "sr:match:72735972",
+   "home": "Antalyaspor",
+   "odds_check": {
+    "book_odds": 1.46,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.54880202364846,
+    "story_odds": 1.46
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.46,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Moghreb Athletic de Tetouan",
+   "eventId": "sr:match:77114610",
+   "home": "Kawkab Athletic Club of Marrakech",
+   "odds_check": {
+    "book_odds": 1.68,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.8033628318584072,
+    "story_odds": 1.68
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.68,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FUS Rabat",
+   "eventId": "sr:match:77114612",
+   "home": "Wydad Temara",
+   "odds_check": {
+    "book_odds": 1.51,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6234373271379579,
+    "story_odds": 1.51
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.51,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "TSV Hartberg",
+   "eventId": "sr:match:72345626",
+   "home": "Austria Lustenau",
+   "odds_check": {
+    "book_odds": 1.52,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.631594607208333,
+    "story_odds": 1.52
+   },
+   "selection": {
+    "line": null,
+    "market": "Win Either Half",
+    "odds": 1.52,
+    "story": "HALVES",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Rakow Czestochowa",
+   "eventId": "sr:match:72043398",
+   "home": "Wisla Plock",
+   "odds_check": {
+    "book_odds": 1.18,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.210550267165265,
+    "story_odds": 1.18
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.18,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Pogon Szczecin",
+   "eventId": "sr:match:72043390",
+   "home": "Legia Warszawa",
+   "odds_check": {
+    "book_odds": 1.57,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6820155650800812,
+    "story_odds": 1.57
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.57,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Trefelin BGC",
+   "eventId": "sr:match:76880296",
+   "home": "Cardiff Metropolitan University FC",
+   "odds_check": {
+    "book_odds": 2.35,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.5612455952198556,
+    "story_odds": 2.35
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 2.35,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "CD Cuenca",
+   "eventId": "sr:match:74735348",
+   "home": "Mushuc Runa SC",
+   "odds_check": {
+    "book_odds": null,
+    "checked": true,
+    "corrected": false,
+    "match": false,
+    "odds_source": "no odds recorded",
+    "ratio": null,
+    "story_fair_odds": 2.4768261615814255,
+    "story_odds": 2.18
+   },
+   "selection": {
+    "line": null,
+    "market": "BTTS",
+    "odds": 2.18,
+    "story": "BTTS"
+   }
+  },
+  {
+   "away": "Cleethorpes Town FC",
+   "eventId": "sr:match:73018782",
+   "home": "Curzon Ashton FC",
+   "odds_check": {
+    "book_odds": 1.38,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5033070866141731,
+    "story_odds": 1.38
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.38,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "SD Huesca",
+   "eventId": "sr:match:73068284",
+   "home": "CF Rayo Majadahonda",
+   "odds_check": {
+    "book_odds": 1.35,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4682873098007072,
+    "story_odds": 1.35
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.35,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AD Alcorcon",
+   "eventId": "sr:match:73068292",
+   "home": "UE Sant Andreu",
+   "odds_check": {
+    "book_odds": 1.59,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.7059198754926486,
+    "story_odds": 1.59
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.59,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Leicester City U21",
+   "eventId": "sr:match:73603238",
+   "home": "Middlesbrough U21",
+   "odds_check": {
+    "book_odds": 1.29,
+    "checked": true,
+    "corrected": true,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.7282433688230816,
+    "story_odds": 1.6
+   },
+   "selection": {
+    "line": null,
+    "market": "BTTS",
+    "odds": 1.29,
+    "story": "BTTS"
+   }
+  },
+  {
+   "away": "Miedz Legnica",
+   "eventId": "sr:match:72230926",
+   "home": "Podbeskidzie Bielsko-Bia\u0142a",
+   "odds_check": {
+    "book_odds": 1.34,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4471028971028972,
+    "story_odds": 1.34
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.34,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Odra Opole",
+   "eventId": "sr:match:72230928",
+   "home": "MKS Arka Gdynia",
+   "odds_check": {
+    "book_odds": 1.5,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5954003420723166,
+    "story_odds": 1.5
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.5,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "FAC Wien",
+   "eventId": "sr:match:72440814",
+   "home": "FC Admira Wacker Modling",
+   "odds_check": {
+    "book_odds": 1.4,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4765027228113587,
+    "story_odds": 1.4
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.4,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Rapid Wien II",
+   "eventId": "sr:match:72440818",
+   "home": "First Vienna FC 1894",
+   "odds_check": {
+    "book_odds": 1.13,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2142302259887008,
+    "story_odds": 1.13
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.13,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Kapfenberger SV",
+   "eventId": "sr:match:72440816",
+   "home": "SKU Amstetten",
+   "odds_check": {
+    "book_odds": 1.94,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.0839362761367406,
+    "story_odds": 1.94
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.94,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Blau-Weiss Linz",
+   "eventId": "sr:match:72440828",
+   "home": "ASK Voitsberg",
+   "odds_check": {
+    "book_odds": 1.25,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3032623863061088,
+    "story_odds": 1.25
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.25,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "FK Hebar Pazardzhik",
+   "eventId": "sr:match:76192304",
+   "home": "FC Arda Kardzhali",
+   "odds_check": {
+    "book_odds": 2.15,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.323729420186113,
+    "story_odds": 2.15
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 2.15,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Dibba Al-Hisn SC",
+   "eventId": "sr:match:75548406",
+   "home": "AL Jazira AL Hamra",
+   "odds_check": {
+    "book_odds": 1.12,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2180545320560061,
+    "story_odds": 1.12
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.12,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Al-Hamriyah",
+   "eventId": "sr:match:75548408",
+   "home": "AL Arabi (UAE)",
+   "odds_check": {
+    "book_odds": 1.44,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.49721626021882,
+    "story_odds": 1.44
+   },
+   "selection": {
+    "line": null,
+    "market": "DNB",
+    "odds": 1.44,
+    "story": "RESULT_HANDICAP",
+    "team": "home"
+   }
+  },
+  {
+   "away": "CD Marathon San Pedro Sula",
+   "eventId": "sr:match:77608512",
+   "home": "FC Motagua Tegucigalpa",
+   "odds_check": {
+    "book_odds": 1.74,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.8829057706912513,
+    "story_odds": 1.74
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.74,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Lusitano GC",
+   "eventId": "sr:match:72939266",
+   "home": "CD Mafra",
+   "odds_check": {
+    "book_odds": 1.55,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6519127623545529,
+    "story_odds": 1.55
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.55,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Linfield FC",
+   "eventId": "sr:match:72346460",
+   "home": "Bangor FC",
+   "odds_check": {
+    "book_odds": 1.1,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.1816851008458038,
+    "story_odds": 1.1
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.1,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "CS Cartagines",
+   "eventId": "sr:match:77367786",
+   "home": "Sporting FC",
+   "odds_check": {
+    "book_odds": 1.58,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6849251603370272,
+    "story_odds": 1.58
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Away Team Or Over X.5",
+    "odds": 1.58,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Rathfriland Rangers",
+   "eventId": "sr:match:72347068",
+   "home": "Institute FC",
+   "odds_check": {
+    "book_odds": 1.1,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.19862772695285,
+    "story_odds": 1.1
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.1,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Moyola Park FC",
+   "eventId": "sr:match:72347072",
+   "home": "Newry City AFC",
+   "odds_check": {
+    "book_odds": 1.19,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2959950734732015,
+    "story_odds": 1.19
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.19,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Ballinamallard United",
+   "eventId": "sr:match:72347078",
+   "home": "Warrenpoint Town FC",
+   "odds_check": {
+    "book_odds": 1.34,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.462751592356688,
+    "story_odds": 1.34
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.34,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Cetate Suceava",
+   "eventId": "sr:match:73086826",
+   "home": "CS Dinamo Bucuresti",
+   "odds_check": {
+    "book_odds": 1.98,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.1823269722319405,
+    "story_odds": 1.98
+   },
+   "selection": {
+    "line": 3.5,
+    "market": "Over/Under",
+    "odds": 1.98,
+    "story": "GOALS"
+   }
+  },
+  {
+   "away": "Hapoel Afula FC",
+   "eventId": "sr:match:72284230",
+   "home": "FC Ashdod",
+   "odds_check": {
+    "book_odds": 1.16,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.1968397257204282,
+    "story_odds": 1.16
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.16,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Hapoel Kfar Shalem FC",
+   "eventId": "sr:match:72284236",
+   "home": "FC Kafr Qasim",
+   "odds_check": {
+    "book_odds": 1.27,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3223366220157122,
+    "story_odds": 1.27
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Away Team Or Over X.5",
+    "odds": 1.27,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Hapoel Rishon Lezion FC",
+   "eventId": "sr:match:72284240",
+   "home": "Hapoel Kfar Saba FC",
+   "odds_check": {
+    "book_odds": 1.56,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.635530985538054,
+    "story_odds": 1.56
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Over/Under",
+    "odds": 1.56,
+    "story": "GOALS"
+   }
+  },
+  {
+   "away": "Hapoel Acre FC",
+   "eventId": "sr:match:72284238",
+   "home": "Maccabi Ironi Kiryat Gat",
+   "odds_check": {
+    "book_odds": 1.22,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.266131823687011,
+    "story_odds": 1.22
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.22,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Maccabi Kabilio Jaffa",
+   "eventId": "sr:match:72284232",
+   "home": "MS Football Hapoel Kiryat Yam",
+   "odds_check": {
+    "book_odds": 1.25,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2981293555539515,
+    "story_odds": 1.25
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.25,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "Ironi Tiberias",
+   "eventId": "sr:match:72225476",
+   "home": "Hapoel Petah Tikva FC",
+   "odds_check": {
+    "book_odds": 1.52,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6230098146128682,
+    "story_odds": 1.52
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.52,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Song Lam Nghe An",
+   "eventId": "sr:match:74090548",
+   "home": "Nam Dinh FC",
+   "odds_check": {
+    "book_odds": 1.97,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.127988891146786,
+    "story_odds": 1.97
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.97,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Hanoi FC",
+   "eventId": "sr:match:74090550",
+   "home": "The Cong - Viettel FC",
+   "odds_check": {
+    "book_odds": 1.21,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2563237581075366,
+    "story_odds": 1.21
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.21,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "KF Shkendija Haracine",
+   "eventId": "sr:match:72045874",
+   "home": "Shkendija Tetovo",
+   "odds_check": {
+    "book_odds": 1.48,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5770276733453417,
+    "story_odds": 1.48
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.48,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Fortuna D",
+   "eventId": "sr:match:72680358",
+   "home": "FC Viktoria Cologne",
+   "odds_check": {
+    "book_odds": 1.38,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4500927453176815,
+    "story_odds": 1.38
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Away Team Or Over X.5",
+    "odds": 1.38,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Shimshon Tel Aviv",
+   "eventId": "sr:match:74402130",
+   "home": "Maccabi Ironi Sderot",
+   "odds_check": {
+    "book_odds": 1.3,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3598161342320816,
+    "story_odds": 1.3
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.3,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "Quang Ninh FC",
+   "eventId": "sr:match:74672956",
+   "home": "DH van Hien",
+   "odds_check": {
+    "book_odds": 1.74,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.8829057706912513,
+    "story_odds": 1.74
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.74,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Ethnikos Achnas FC",
+   "eventId": "sr:match:74084648",
+   "home": "Doxa Katokopias",
+   "odds_check": {
+    "book_odds": 1.37,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5059440559440562,
+    "story_odds": 1.37
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.37,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "KF Drenica Skenderaj",
+   "eventId": "sr:match:77621034",
+   "home": "KF Feronikeli",
+   "odds_check": {
+    "book_odds": 1.3,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4166175314465408,
+    "story_odds": 1.3
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.3,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Blooming Santa Cruz",
+   "eventId": "sr:match:77468474",
+   "home": "Club Aurora",
+   "odds_check": {
+    "book_odds": 2.05,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.211884961884962,
+    "story_odds": 2.05
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 2.05,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Guabira Montero",
+   "eventId": "sr:match:77468472",
+   "home": "The Strongest",
+   "odds_check": {
+    "book_odds": 2.2,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.376451800232288,
+    "story_odds": 2.2
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 2.2,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Al-Ahli SC Manama",
+   "eventId": "sr:match:76937386",
+   "home": "Aali",
+   "odds_check": {
+    "book_odds": 1.57,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6783092735124912,
+    "story_odds": 1.57
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.57,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Al Ittifaq BHR",
+   "eventId": "sr:match:76937384",
+   "home": "Al-Najma Manama",
+   "odds_check": {
+    "book_odds": 1.19,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2318077234709912,
+    "story_odds": 1.19
+   },
+   "selection": {
+    "line": 0.5,
+    "market": "H2 Over 0.5",
+    "odds": 1.19,
+    "source_market": "2nd Half - Total",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Canon Sportif Yaounde",
+   "eventId": "sr:match:77531558",
+   "home": "Stade Renard",
+   "odds_check": {
+    "book_odds": 1.31,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4299869556492073,
+    "story_odds": 1.31
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.31,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "MC Oran",
+   "eventId": "sr:match:77467614",
+   "home": "USM Alger",
+   "odds_check": {
+    "book_odds": 1.72,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.859726112667289,
+    "story_odds": 1.72
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.72,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Kakamega Homeboyz",
+   "eventId": "sr:match:74057006",
+   "home": "Posta Rangers FC",
+   "odds_check": {
+    "book_odds": 1.51,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6021685299328885,
+    "story_odds": 1.51
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Draw Or Over X.5",
+    "odds": 1.51,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "draw"
+   }
+  },
+  {
+   "away": "3K FC",
+   "eventId": "sr:match:74057014",
+   "home": "Mombasa United FC",
+   "odds_check": {
+    "book_odds": 1.33,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4389013174248073,
+    "story_odds": 1.33
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.33,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Tusker Football Club",
+   "eventId": "sr:match:74056998",
+   "home": "Kenya Police FC",
+   "odds_check": {
+    "book_odds": 1.34,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4126967433528765,
+    "story_odds": 1.34
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.34,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Kitara FC",
+   "eventId": "sr:match:73961794",
+   "home": "Entebbe UPPC FC",
+   "odds_check": {
+    "book_odds": 1.52,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6563114659261828,
+    "story_odds": 1.52
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.52,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Leicesterford City",
+   "eventId": "sr:match:74058186",
+   "home": "Hungry Lion",
+   "odds_check": {
+    "book_odds": 1.11,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2130575676706064,
+    "story_odds": 1.11
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.11,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Midlands Wanderers FC",
+   "eventId": "sr:match:74058188",
+   "home": "Orbit College FC",
+   "odds_check": {
+    "book_odds": 1.31,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.424782500621427,
+    "story_odds": 1.31
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.31,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Highbury FC",
+   "eventId": "sr:match:74058190",
+   "home": "Cape Town City FC",
+   "odds_check": {
+    "book_odds": 1.35,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4304224006093411,
+    "story_odds": 1.35
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.35,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "RC Arbaa",
+   "eventId": "sr:match:77474978",
+   "home": "El Bayadh",
+   "odds_check": {
+    "book_odds": 1.27,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3855192047867209,
+    "story_odds": 1.27
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.27,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Wa Mostaganem",
+   "eventId": "sr:match:77474970",
+   "home": "ESM Kolea",
+   "odds_check": {
+    "book_odds": 1.19,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.295509972998868,
+    "story_odds": 1.19
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.19,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "ASM Oran",
+   "eventId": "sr:match:77474974",
+   "home": "GC Mascara",
+   "odds_check": {
+    "book_odds": 1.16,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.265203551683699,
+    "story_odds": 1.16
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.16,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "JSM Tiaret",
+   "eventId": "sr:match:77474966",
+   "home": "Irb Sidi M Hamed Benali",
+   "odds_check": {
+    "book_odds": 1.14,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2438787878787878,
+    "story_odds": 1.14
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.14,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "MC Saida",
+   "eventId": "sr:match:77474972",
+   "home": "NA Hussein Dey",
+   "odds_check": {
+    "book_odds": 1.17,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.273247466216216,
+    "story_odds": 1.17
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.17,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "RC Kouba",
+   "eventId": "sr:match:77474964",
+   "home": "USM Blida",
+   "odds_check": {
+    "book_odds": 1.36,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.483500417710944,
+    "story_odds": 1.36
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.36,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "USM EL Harrach",
+   "eventId": "sr:match:77474976",
+   "home": "WA Tlemcen",
+   "odds_check": {
+    "book_odds": 1.43,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4804476470843984,
+    "story_odds": 1.43
+   },
+   "selection": {
+    "line": null,
+    "market": "DNB",
+    "odds": 1.43,
+    "story": "RESULT_HANDICAP",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Kagera Sugar",
+   "eventId": "sr:match:73019692",
+   "home": "Pamba Jiji SC",
+   "odds_check": {
+    "book_odds": 1.72,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.8608353535709328,
+    "story_odds": 1.72
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.72,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Young Africans SC",
+   "eventId": "sr:match:73019700",
+   "home": "Singida Black Stars FC",
+   "odds_check": {
+    "book_odds": 1.17,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2621763130124197,
+    "story_odds": 1.17
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.17,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Scafatese Calcio 1922",
+   "eventId": "sr:match:73294910",
+   "home": "FC Crotone",
+   "odds_check": {
+    "book_odds": 1.58,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.7107457428068114,
+    "story_odds": 1.58
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.58,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Audace Cerignola",
+   "eventId": "sr:match:73294918",
+   "home": "Salernitana",
+   "odds_check": {
+    "book_odds": 1.76,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.8976176971072036,
+    "story_odds": 1.76
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.76,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Halaba Ketema",
+   "eventId": "sr:match:77630974",
+   "home": "Ethiopia Nigd Bank",
+   "odds_check": {
+    "book_odds": 1.24,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3499906419614447,
+    "story_odds": 1.24
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.24,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Ethio Electric",
+   "eventId": "sr:match:77630976",
+   "home": "Hawassa Kenema SC",
+   "odds_check": {
+    "book_odds": 1.31,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4258991008991009,
+    "story_odds": 1.31
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.31,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Al Hussein Irbid",
+   "eventId": "sr:match:76638420",
+   "home": "Al Baqaa",
+   "odds_check": {
+    "book_odds": 2.05,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.208333333333333,
+    "story_odds": 2.05
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 2.05,
+    "outcome": "Home or Draw",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AL Salt",
+   "eventId": "sr:match:76638422",
+   "home": "Al Wehdat",
+   "odds_check": {
+    "book_odds": 1.84,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.9862875382711227,
+    "story_odds": 1.84
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.84,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AL Nasr SC (OMA)",
+   "eventId": "sr:match:77611308",
+   "home": "Saham",
+   "odds_check": {
+    "book_odds": 1.37,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4488340021122572,
+    "story_odds": 1.37
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.37,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Sohar",
+   "eventId": "sr:match:77611310",
+   "home": "Oman Club",
+   "odds_check": {
+    "book_odds": 1.42,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.481361878694089,
+    "story_odds": 1.42
+   },
+   "selection": {
+    "line": null,
+    "market": "DNB",
+    "odds": 1.42,
+    "story": "RESULT_HANDICAP",
+    "team": "home"
+   }
+  },
+  {
+   "away": "Hamburger SV II",
+   "eventId": "sr:match:77318310",
+   "home": "SV Drochtersen/Assel",
+   "odds_check": {
+    "book_odds": 2.1,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.324585312239231,
+    "story_odds": 2.1
+   },
+   "selection": {
+    "line": 3.5,
+    "market": "Over/Under",
+    "odds": 2.1,
+    "story": "GOALS"
+   }
+  },
+  {
+   "away": "Chemnitzer FC",
+   "eventId": "sr:match:72697844",
+   "home": "FSV Zwickau",
+   "odds_check": {
+    "book_odds": 1.32,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3824036664285015,
+    "story_odds": 1.32
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.32,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Bonner SC",
+   "eventId": "sr:match:72808184",
+   "home": "VfL Sportfreunde Lotte 1929",
+   "odds_check": {
+    "book_odds": 1.65,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.726081369130185,
+    "story_odds": 1.65
+   },
+   "selection": {
+    "line": null,
+    "market": "1X2",
+    "odds": 1.65,
+    "story": "RESULT_HANDICAP",
+    "team": "away"
+   }
+  },
+  {
+   "away": "Kuala Lumpur City FC",
+   "eventId": "sr:match:73062462",
+   "home": "Sabah FC",
+   "odds_check": {
+    "book_odds": 1.4,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4765027228113587,
+    "story_odds": 1.4
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.4,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Kelantan Red Warrior FC",
+   "eventId": "sr:match:73062464",
+   "home": "Terengganu FC",
+   "odds_check": {
+    "book_odds": 1.19,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2318077234709912,
+    "story_odds": 1.19
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.19,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Sumgayit FK",
+   "eventId": "sr:match:73409370",
+   "home": "Shamakhi FK",
+   "odds_check": {
+    "book_odds": 1.5,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5954003420723166,
+    "story_odds": 1.5
+   },
+   "selection": {
+    "line": 2.5,
+    "market": "Away Team Or Over X.5",
+    "odds": 1.5,
+    "outcome": "Yes",
+    "story": "RESULT_TOTALS",
+    "team": "away"
+   }
+  },
+  {
+   "away": "FK Kapaz",
+   "eventId": "sr:match:73409368",
+   "home": "Gabala FK",
+   "odds_check": {
+    "book_odds": 1.4,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5135416666666668,
+    "story_odds": 1.4
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.4,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Gzira United FC",
+   "eventId": "sr:match:77510484",
+   "home": "Mosta FC",
+   "odds_check": {
+    "book_odds": 1.46,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.54880202364846,
+    "story_odds": 1.46
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.46,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "Balzan FC",
+   "eventId": "sr:match:77510486",
+   "home": "Birkirkara FC",
+   "odds_check": {
+    "book_odds": 1.29,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4055418719211825,
+    "story_odds": 1.29
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.29,
+    "outcome": "Home or Draw",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "San Marino Academy",
+   "eventId": "sr:match:76224098",
+   "home": "AC Juvenes/Dogana",
+   "odds_check": {
+    "book_odds": 1.54,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6427450424035632,
+    "story_odds": 1.54
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.54,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Brothers Union",
+   "eventId": "sr:match:75395150",
+   "home": "Bangladesh Police FC",
+   "odds_check": {
+    "book_odds": 1.14,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.226817683595177,
+    "story_odds": 1.14
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.14,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "City Club",
+   "eventId": "sr:match:75395152",
+   "home": "Mohammedan SC Dhaka",
+   "odds_check": {
+    "book_odds": 1.3,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3598161342320816,
+    "story_odds": 1.3
+   },
+   "selection": {
+    "line": null,
+    "market": "Both Halves Under 1.5 - No",
+    "odds": 1.3,
+    "source_market": "Both Halves Under X.5",
+    "story": "HALVES"
+   }
+  },
+  {
+   "away": "KS Beselidhja",
+   "eventId": "sr:match:73753236",
+   "home": "Besa Kavaje",
+   "odds_check": {
+    "book_odds": 1.63,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.7770089013534935,
+    "story_odds": 1.63
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.63,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "KS Pogradeci",
+   "eventId": "sr:match:73753238",
+   "home": "Flamurtari Vlore",
+   "odds_check": {
+    "book_odds": 1.32,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4400851581508516,
+    "story_odds": 1.32
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.32,
+    "outcome": "Home or Draw",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AL Waab",
+   "eventId": "sr:match:74289580",
+   "home": "AL Bidda SC",
+   "odds_check": {
+    "book_odds": 1.4,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5266666666666668,
+    "story_odds": 1.4
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.4,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Al-Khor SC",
+   "eventId": "sr:match:74289582",
+   "home": "Al Mesaimeer",
+   "odds_check": {
+    "book_odds": 1.38,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.505244755244755,
+    "story_odds": 1.38
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.38,
+    "outcome": "Home or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Cabinda",
+   "eventId": "sr:match:74436862",
+   "home": "GD Interclube",
+   "odds_check": {
+    "book_odds": 1.12,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2211707317073173,
+    "story_odds": 1.12
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.12,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AL Minaa",
+   "eventId": "sr:match:77531730",
+   "home": "AL Karkh",
+   "odds_check": {
+    "book_odds": 1.46,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5493935748151084,
+    "story_odds": 1.46
+   },
+   "selection": {
+    "line": 1.5,
+    "market": "Over/Under",
+    "odds": 1.46,
+    "story": "GOALS"
+   }
+  },
+  {
+   "away": "AL Naft Maysan",
+   "eventId": "sr:match:77531732",
+   "home": "Duhok FC",
+   "odds_check": {
+    "book_odds": 1.23,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.342233455882353,
+    "story_odds": 1.23
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.23,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AL Talaba",
+   "eventId": "sr:match:77531734",
+   "home": "AL Karma",
+   "odds_check": {
+    "book_odds": 1.31,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3757448028610877,
+    "story_odds": 1.31
+   },
+   "selection": {
+    "line": 1.5,
+    "market": "Over/Under",
+    "odds": 1.31,
+    "story": "GOALS"
+   }
+  },
+  {
+   "away": "Hera United",
+   "eventId": "sr:match:76079678",
+   "home": "Excelsior Rotterdam",
+   "odds_check": {
+    "book_odds": 1.54,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6472721516961577,
+    "story_odds": 1.54
+   },
+   "selection": {
+    "line": "2-4",
+    "market": "Goal Bounds",
+    "odds": 1.54,
+    "outcome": "2-4",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Les Marseillaises",
+   "eventId": "sr:match:72700326",
+   "home": "Paris FC W",
+   "odds_check": {
+    "book_odds": 1.12,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3458155953957982,
+    "story_odds": 1.12
+   },
+   "selection": {
+    "line": null,
+    "market": "DNB",
+    "odds": 1.12,
+    "story": "RESULT_HANDICAP",
+    "team": "home"
+   }
+  },
+  {
+   "away": "Boca Juniors",
+   "eventId": "sr:match:77474910",
+   "home": "CA Talleres de Cordoba",
+   "odds_check": {
+    "book_odds": 1.31,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4281045751633987,
+    "story_odds": 1.31
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.31,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "SV Zulte Waregem",
+   "eventId": "sr:match:72303012",
+   "home": "KRC Genk",
+   "odds_check": {
+    "book_odds": 1.23,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3360655737704916,
+    "story_odds": 1.23
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.23,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "1. FC Nuremberg",
+   "eventId": "sr:match:72961118",
+   "home": "Bayern Munich W",
+   "odds_check": {
+    "book_odds": 1.01,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.1313671069443314,
+    "story_odds": 1.01
+   },
+   "selection": {
+    "line": null,
+    "market": "DNB",
+    "odds": 1.01,
+    "story": "RESULT_HANDICAP",
+    "team": "home"
+   }
+  },
+  {
+   "away": "Sydney FC",
+   "eventId": "sr:match:73928194",
+   "home": "Adelaide United FC",
+   "odds_check": {
+    "book_odds": 1.48,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6143568840579714,
+    "story_odds": 1.48
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.48,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Newcastle Jets",
+   "eventId": "sr:match:73928196",
+   "home": "Western Sydney Wanderers",
+   "odds_check": {
+    "book_odds": 1.43,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5605637657361795,
+    "story_odds": 1.43
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.43,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Spartans Wfc",
+   "eventId": "sr:match:72406802",
+   "home": "Heart of Midlothian WFC",
+   "odds_check": {
+    "book_odds": 1.3,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3606063766707701,
+    "story_odds": 1.3
+   },
+   "selection": {
+    "line": 3.5,
+    "market": "Over/Under",
+    "odds": 1.3,
+    "story": "GOALS"
+   }
+  },
+  {
+   "away": "Hibernian LFC",
+   "eventId": "sr:match:72406804",
+   "home": "Montrose FC",
+   "odds_check": {
+    "book_odds": 4.7,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 5.10828607132558,
+    "story_odds": 4.7
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 4.7,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Glasgow City LFC",
+   "eventId": "sr:match:72406806",
+   "home": "Motherwell LFC",
+   "odds_check": {
+    "book_odds": 55.0,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 60.69354078264969,
+    "story_odds": 55.0
+   },
+   "selection": {
+    "line": null,
+    "market": "1X2",
+    "odds": 55.0,
+    "story": "RESULT_HANDICAP",
+    "team": "home"
+   }
+  },
+  {
+   "away": "Arsenal WFC",
+   "eventId": "sr:match:73346138",
+   "home": "Everton FC Women",
+   "odds_check": {
+    "book_odds": 1.61,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.7283069618198599,
+    "story_odds": 1.61
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.61,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Charlton Athletic",
+   "eventId": "sr:match:73346144",
+   "home": "Tottenham Hotspur FC",
+   "odds_check": {
+    "book_odds": 1.02,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.1062937062937064,
+    "story_odds": 1.02
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.02,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "South Melbourne FC",
+   "eventId": "sr:match:77511436",
+   "home": "Preston Lions FC",
+   "odds_check": {
+    "book_odds": 1.44,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5681318681318681,
+    "story_odds": 1.44
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.44,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FCM Baia Mare",
+   "eventId": "sr:match:74089806",
+   "home": "Acad Viitorul Cluj",
+   "odds_check": {
+    "book_odds": 2.5,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.7529836810911745,
+    "story_odds": 2.5
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 2.5,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Cso Teleajenul Valeni de Munte",
+   "eventId": "sr:match:74086624",
+   "home": "ACS Kids Tampa Brasov",
+   "odds_check": {
+    "book_odds": 1.52,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.6717267552182165,
+    "story_odds": 1.52
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.52,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "CS Sporting Liesti",
+   "eventId": "sr:match:74087472",
+   "home": "ASC Otelul Galati II",
+   "odds_check": {
+    "book_odds": 2.06,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.285722823003197,
+    "story_odds": 2.06
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 2.06,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "ACS Oltul Curtisoara",
+   "eventId": "sr:match:74088460",
+   "home": "CS Drobeta Turnu Severin",
+   "odds_check": {
+    "book_odds": 3.9,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 4.2867647058823515,
+    "story_odds": 3.9
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 3.9,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "ACS Progresul Draganesti",
+   "eventId": "sr:match:74086994",
+   "home": "CS Electrosid Titu",
+   "odds_check": {
+    "book_odds": 1.85,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.035296143250689,
+    "story_odds": 1.85
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.85,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Sanatatea Cluj",
+   "eventId": "sr:match:74089802",
+   "home": "CS Lotus Baile Felix",
+   "odds_check": {
+    "book_odds": 1.16,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2733333333333334,
+    "story_odds": 1.16
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.16,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "ACS Cil Blaj",
+   "eventId": "sr:match:74089548",
+   "home": "CSM Deva",
+   "odds_check": {
+    "book_odds": 1.7,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.8376731499822612,
+    "story_odds": 1.7
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.7,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "AFC Viitorul Onesti",
+   "eventId": "sr:match:74085860",
+   "home": "Csm FC Vaslui",
+   "odds_check": {
+    "book_odds": 1.15,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.2506351377760405,
+    "story_odds": 1.15
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.15,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "ACS Inter Ilfov",
+   "eventId": "sr:match:74087864",
+   "home": "FC Dinamo Bucuresti 1948 2",
+   "odds_check": {
+    "book_odds": 1.99,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.1865618042088633,
+    "story_odds": 1.99
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.99,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AFC Progresul 1944 Spartac",
+   "eventId": "sr:match:74087860",
+   "home": "Fotbal Club FCSB 2",
+   "odds_check": {
+    "book_odds": 1.73,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.8766323162499445,
+    "story_odds": 1.73
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.73,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "Oxigen Bucuresti",
+   "eventId": "sr:match:74087858",
+   "home": "SC FC Voluntari II",
+   "odds_check": {
+    "book_odds": 1.43,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.5757916011677517,
+    "story_odds": 1.43
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.43,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "CS Universitatea Craiova II",
+   "eventId": "sr:match:74088466",
+   "home": "Unirea Bascov",
+   "odds_check": {
+    "book_odds": 1.83,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.0186983471074385,
+    "story_odds": 1.83
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.83,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Asc Olimpic Zarnesti",
+   "eventId": "sr:match:74086626",
+   "home": "AFC Inter Stars Sibiu",
+   "odds_check": {
+    "book_odds": 2.1,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 2.3028739867354457,
+    "story_odds": 2.1
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 2.1,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "AS Bakaridjan",
+   "eventId": "sr:match:77648312",
+   "home": "Binga FC",
+   "odds_check": {
+    "book_odds": 1.18,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.286050156739812,
+    "story_odds": 1.18
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.18,
+    "outcome": "Home or Draw",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "FC Chauray",
+   "eventId": "sr:match:73080604",
+   "home": "Stade Briochin",
+   "odds_check": {
+    "book_odds": 1.56,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.7004953414317727,
+    "story_odds": 1.56
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.56,
+    "outcome": "Draw or Away",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "Bourges FC",
+   "eventId": "sr:match:74041618",
+   "home": "LB Chateauroux",
+   "odds_check": {
+    "book_odds": 1.4,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.4869735845200425,
+    "story_odds": 1.4
+   },
+   "selection": {
+    "line": "1-3",
+    "market": "Goal Bounds",
+    "odds": 1.4,
+    "outcome": "1-3",
+    "story": "GOAL_BOUNDS"
+   }
+  },
+  {
+   "away": "AD Isidro Metapan",
+   "eventId": "sr:match:77653196",
+   "home": "Inter Santa Tecla",
+   "odds_check": {
+    "book_odds": 1.78,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.959016393442623,
+    "story_odds": 1.78
+   },
+   "selection": {
+    "line": null,
+    "market": "Double Chance",
+    "odds": 1.78,
+    "outcome": "Draw or Away",
+    "story": "DOUBLE_CHANCE"
+   }
+  },
+  {
+   "away": "CD Universidad Catolica del Ecuador",
+   "eventId": "sr:match:77321194",
+   "home": "CSD Independiente del Valle",
+   "odds_check": {
+    "book_odds": 1.27,
+    "checked": true,
+    "corrected": false,
+    "match": true,
+    "odds_source": "book",
+    "ratio": 1.0,
+    "story_fair_odds": 1.3731099981099983,
+    "story_odds": 1.27
+   },
+   "selection": {
+    "line": null,
+    "market": "2nd Half - Double Chance",
+    "odds": 1.27,
+    "outcome": "Home or Draw",
+    "story": "H2_DOUBLE_CHANCE"
+   }
+  }
+ ]
+}

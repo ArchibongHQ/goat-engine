@@ -2989,7 +2989,17 @@ def index_inventory(event):
                     "under" if label.strip().lower().startswith("under") else None)
                 if side:
                     idx["over_under"].append((line, side, o))
-        elif "both teams to score" in lname or name == "BTTS":
+        elif name in ("GG/NG", "BTTS", "Both Teams To Score"):
+            # Exact plain market only, mirroring the Draw No Bet
+            # Option E tightening below. The old loose match
+            # ("both teams to score" in name) captured "No Draw Both
+            # Teams To Score Y/N" — a harder market — while the plain
+            # "GG/NG" the engine books never matched, so BTTS story
+            # legs originated at the No-Draw price (ratios up to
+            # 1.36x on 11 Dec 2026) and only the §2(g) guard corrected
+            # them. The No-Draw variant is not plain BTTS and must
+            # never source the leg; with no plain market offered there
+            # is no BTTS source.
             idx["btts"] = clean
         elif name == "Draw No Bet":
             # Option E (3 Dec 2026): exact full-match market only. The
