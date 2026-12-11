@@ -4052,17 +4052,6 @@
 - Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/03-data-backing.md`, `04-coherence.md`; replay of fresh verdicts through gated board: 51 -> 28 selections, 21 coherence-blocked, 0 negative-EV/raw<=0 shipped, remaining violations none.
 - Status: fixed
 - Fix: c_hat = raw - band discount capped at raw (discount credited, uplift never); confidence/value/raw/EV recomputed on single calibrated push-adjusted basis; hard-block raw<=0, value<=0, EV<0, evidence delta >10 selection / >5 slips, odds-implied-only; Both Halves Beta shrinkage toward evidence recomputation or 0.65 prior (weight 10); DC/DNB printed p_win_dc/p_push/dc_basis; fall-through story-directed only. Research: Efron-Morris shrinkage, Brown 2008, Guo et al. 2017 calibration.
-### F-328 — Corner selections only team Over 3.5; most corner markets never priced
-
-- Date: 2026-12-11
-- Severity: HIGH
-- Source: `files/story_selector.py`, `files/corners_pricing.py`, `files/corners_coverage_shadow.py`, `files/market_coverage.py`, `files/validate_board.py`, `files/acquire.py`.
-- Claim: Fresh-board corner selections were 3x team Over 3.5 + 1x Home Over 4.5 carrying the 3.5 probability; booked Corners legs all team Over 3.5. No total line, corner handicap, 1X2, range or team 2.5/5.5 ever selected. Four layers: corners offered 23/189 fixtures; `index_inventory` filed Corner Handicap into ah_euro and all 1H corners into halves, dropped 1X2/range; live drivers hardcode team {3.5,4.5}/total {7.5,8.5,9.5} Poisson (NB flag OFF, proof failed); distance rule made only the line below mu selectable.
-- Evidence: audit 6 `scratch/board-audit-fresh-2026-12-11/06-corners-coverage.md`; shadow dry-run 11 Dec recorded board: 1,281 rows, 23 fixtures, corners offered 23/189, every offered market priced or named not-priced. Research: Yip et al. compound-Poisson corners (20,190 matches, variance/mean 1.1856); SmartBet/FootInsights practitioner NB models — one overdispersed distribution per team prices totals/team/handicap/range coherently, Poisson misprices tail lines most.
-- Status: fixed
-- Promotion: selectable promotion open (shadow until NB proof passes)
-- Fix: corner markets indexed before handicap/halves buckets (1H separate counts, regression test); `price_all_corner_markets` prices every offered full-time corner market from the two team NB distributions (total/team all lines, handicap difference distribution with push, 1X2, ranges, odd/even; 1H named not-priced, no measured share); rung above mu competes in would_select with anti-trivial floor kept; NEW markets record-only via `corners_coverage_shadow.py` (no driver imports, test-enforced; existing selectable path unchanged) until NB proof passes January retest; validator R28 line-exact hard-fail; corners coverage table on board face; acquire records corners_market_count (detail fetch already per fixture — widening is book-side, shadow header tracks offered count daily).
-- Verifier: `files/tests/test_corners_coverage.py` (8 tests) plus shadow dry-run above.
 
 ### F-327 — Market register/story pool covered 17 of 316 offered market types
 
@@ -4075,3 +4064,15 @@
 - Fix: `market_register.classify_market` maps every name to family+stage (selectable/shadow/record-only with named reason, unknown counted unmapped); story arms added from the one score grid: AH by desc, handicap 3-way, team totals all offered lines with real pair devig, clean sheet shadow (eligible=False, proof pending), draw-or-BTTS, excluded goals, goal bounds 1-2..3-5, result+totals lines 0.5-4.5, double-chance & total; corners extended types shadow in register (Batch D owns corners pricing; existing total/team Over path unchanged); coverage table offered/priced/selectable + register denominator. Player/bookings/exact/timing record-only counted, never selectable without a data basis.
 - Research: Dixon & Coles 1997 score grid -- one joint distribution prices all groupings coherently (predictionengine.app/learn/dixon-coles-soccer-model; sekin.in Dixon-Coles write-up, checked 11 Dec); unproven families shadow until proof, apparent edge from uncalibrated model is usually model error (footinsights.com "Can you beat the bookmaker with maths?"); coverage denominators published (dev.to coverage-gate audit).
 - Verifier: `files/tests/test_market_register_expand.py` (7 tests) plus neighbouring story/corners-coverage suites.
+
+### F-328 — Corner selections only team Over 3.5; most corner markets never priced
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/story_selector.py`, `files/corners_pricing.py`, `files/corners_coverage_shadow.py`, `files/market_coverage.py`, `files/validate_board.py`, `files/acquire.py`.
+- Claim: Fresh-board corner selections were 3x team Over 3.5 + 1x Home Over 4.5 carrying the 3.5 probability; booked Corners legs all team Over 3.5. No total line, corner handicap, 1X2, range or team 2.5/5.5 ever selected. Four layers: corners offered 23/189 fixtures; `index_inventory` filed Corner Handicap into ah_euro and all 1H corners into halves, dropped 1X2/range; live drivers hardcode team {3.5,4.5}/total {7.5,8.5,9.5} Poisson (NB flag OFF, proof failed); distance rule made only the line below mu selectable.
+- Evidence: audit 6 `scratch/board-audit-fresh-2026-12-11/06-corners-coverage.md`; shadow dry-run 11 Dec recorded board: 1,281 rows, 23 fixtures, corners offered 23/189, every offered market priced or named not-priced. Research: Yip et al. compound-Poisson corners (20,190 matches, variance/mean 1.1856); SmartBet/FootInsights practitioner NB models — one overdispersed distribution per team prices totals/team/handicap/range coherently, Poisson misprices tail lines most.
+- Status: fixed
+- Promotion: selectable promotion open (shadow until NB proof passes)
+- Fix: corner markets indexed before handicap/halves buckets (1H separate counts, regression test); `price_all_corner_markets` prices every offered full-time corner market from the two team NB distributions (total/team all lines, handicap difference distribution with push, 1X2, ranges, odd/even; 1H named not-priced, no measured share); rung above mu competes in would_select with anti-trivial floor kept; NEW markets record-only via `corners_coverage_shadow.py` (no driver imports, test-enforced; existing selectable path unchanged) until NB proof passes January retest; validator R28 line-exact hard-fail; corners coverage table on board face; acquire records corners_market_count (detail fetch already per fixture — widening is book-side, shadow header tracks offered count daily).
+- Verifier: `files/tests/test_corners_coverage.py` (8 tests) plus shadow dry-run above.
