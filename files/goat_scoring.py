@@ -621,6 +621,108 @@ def goal_bounds_range_keys(outcome):
     return (oc,)
 
 
+# ── early-pass model on the main-board basis (F-319, 11 Dec 2026) ───
+# Diagnosis: the early driver priced from an agent-written model file
+# whose 1X2 triple was never anchored to the book (median max
+# |model - de-vigged book| 15-22 pts, 6-11 Dec), while the main
+# drivers fit lambdas to the book 1X2/total and blend the Poisson
+# triple 60/40 toward the book. Same edge formula, different basis:
+# early claimed raw edges ran median ~25 pts (11 Dec: 26.5-35.8, all
+# quarantined by the Batch A 25-pt cap) against main-board median
+# 1.5-6. Selecting the max claimed edge over the whole pool with no
+# story constraint is a winner's-curse machine: the largest apparent
+# disagreement with the market is usually the model's largest error,
+# and blending toward the market is the standard shrinkage fix
+# (FootInsights, "Can you beat the bookmaker with maths?"; blending
+# test, betting-forum.com — model alone worse than market on
+# log-loss, blend better than both). The cap is NOT weakened: the
+# early model is recalibrated onto the main basis instead, treating
+# the agent lambdas exactly as the main drivers treat preview xG:
+# total 50/50 with the book-implied total, split 60/40 toward the
+# book-fitted split, 1X2 triple 60% Poisson / 40% de-vigged book.
+# Measured half rates (p1_o05/p2_o05/bhu_no_direct, D-18) and corners
+# lambdas are empirical inputs, not model probabilities: untouched.
+# Half for-rates scale with their side's lambda ratio so halves
+# pricing stays coherent with the recalibrated match lambdas.
+
+def _poisson_1x2(lh, la):
+    import math as _math
+    ph = pd = pa = 0.0
+    for h in range(13):
+        for a in range(13):
+            p = (_math.exp(-lh) * lh ** h / _math.factorial(h)
+                 * _math.exp(-la) * la ** a / _math.factorial(a))
+            if h > a:
+                ph += p
+            elif h == a:
+                pd += p
+            else:
+                pa += p
+    return ph, pd, pa
+
+
+def main_basis_early_model(md, book_probs, lam_book=None):
+    """Recalibrate one early-pass model record onto the main basis.
+
+    md: agent model dict (lh/la/ph/pd/pa + half rates). book_probs:
+    de-vigged 1X2 (ph, pd, pa) fractions, or None when the book 1X2
+    is unavailable (record returned unchanged, flagged). lam_book:
+    book-implied total lambda from Over/Under 2.5, or None.
+    Returns a NEW dict; the input is never mutated. The original
+    agent values are preserved under ``agent_model`` for audit, and
+    ``basis`` records how the shipped numbers were derived."""
+    out = dict(md)
+    if not book_probs or len(book_probs) != 3 \
+            or any(p is None or p <= 0 for p in book_probs):
+        out["basis"] = "agent_unanchored_no_book_1x2"
+        return out
+    lh_a, la_a = float(md["lh"]), float(md["la"])
+    lam_agent = lh_a + la_a
+    lam = 0.5 * lam_book + 0.5 * lam_agent if lam_book else lam_agent
+    # Book-fitted split at the blended total (main build_model grid).
+    best = None
+    for i in range(1, 200):
+        lh = 0.1 + (lam - 0.2) * i / 200.0
+        la = lam - lh
+        if la < 0.1:
+            continue
+        ph, pd, pa = _poisson_1x2(lh, la)
+        err = ((ph - book_probs[0]) ** 2 + (pd - book_probs[1]) ** 2
+               + (pa - book_probs[2]) ** 2)
+        if best is None or err < best[0]:
+            best = (err, lh, la)
+    _, lh_book, la_book = best
+    lh = 0.6 * lh_book + 0.4 * lh_a
+    la = 0.6 * la_book + 0.4 * la_a
+    ph_p, pd_p, pa_p = _poisson_1x2(lh, la)
+    ph = 0.6 * ph_p + 0.4 * book_probs[0]
+    pd = 0.6 * pd_p + 0.4 * book_probs[1]
+    pa = 0.6 * pa_p + 0.4 * book_probs[2]
+    s = ph + pd + pa
+    out["agent_model"] = {k: md.get(k)
+                          for k in ("lh", "la", "ph", "pd", "pa")}
+    out["lh"], out["la"] = round(lh, 4), round(la, 4)
+    out["ph"], out["pd"], out["pa"] = ph / s, pd / s, pa / s
+    # Half-rate coherence: agent half for-rates were unshrunk last-10
+    # empiricals whose sums need not equal the match lambda (11 Dec
+    # Sporting: away halves summed 1.87 against la 1.11), so halves
+    # markets priced off a different match than the 1X2. Main drivers
+    # shrink half rates toward the lambda prior; here the agent 1H/2H
+    # split is kept but rescaled so each side's halves sum to its
+    # recalibrated lambda, against-rates mirroring opponent for-rates.
+    for side_lam, f1, f2, a1, a2 in (
+            (lh, "h1f", "h2f", "a1a", "a2a"),
+            (la, "a1f", "a2f", "h1a", "h2a")):
+        v1, v2 = out.get(f1), out.get(f2)
+        if isinstance(v1, (int, float)) and isinstance(v2, (int, float)) \
+                and v1 + v2 > 0:
+            r = side_lam / (v1 + v2)
+            out[f1], out[f2] = round(v1 * r, 4), round(v2 * r, 4)
+            out[a1], out[a2] = out[f1], out[f2]
+    out["basis"] = "main_basis_book_blend"
+    return out
+
+
 # ── book-distribution pricing (Fix 1, family-dominance bug, 6 Dec 2026)
 # The thin-tailed Poisson model overstates P(1-3 total goals) by +4.04
 # pts (positive on 499/499 fixtures) and P(total != 0) by +1.48 pts

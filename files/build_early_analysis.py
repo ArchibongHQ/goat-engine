@@ -281,6 +281,35 @@ for _f in (os.listdir(_raw_dir) if os.path.isdir(_raw_dir) else []):
             pass
 
 
+# F-319 (11 Dec 2026): recalibrate the agent model onto the main-board
+# basis before pricing. The agent triple was never anchored to the
+# book, so claimed edges ran median ~25 pts and the Batch A 25-pt cap
+# quarantined the whole 11 Dec early board (4/4, raw edges
+# 26.5-35.8). Main drivers fit lambdas to the book and blend 60/40
+# toward de-vigged implied; gs.main_basis_early_model applies exactly
+# that, treating agent lambdas as preview xG. Cap unchanged.
+for _eid in list(MODEL):
+    if _eid not in EV_BY_ID:
+        continue
+    _o1x2 = get_markets(_eid, "1X2")
+    _book = None
+    if _o1x2 and all(k in _o1x2 for k in ("Home", "Draw", "Away")):
+        _book, _ = ti([_o1x2["Home"], _o1x2["Draw"], _o1x2["Away"]])
+    _lam_book = None
+    _tot = get_markets(_eid, "Over/Under")
+    if _tot and "Over 2.5" in _tot and "Under 2.5" in _tot:
+        _tis, _ = ti([_tot["Over 2.5"], _tot["Under 2.5"]])
+        _lo, _hi = 0.5, 6.0
+        for _ in range(40):
+            _mid = (_lo + _hi) / 2
+            if p_over(_mid, 2.5)[0] < _tis[0]:
+                _lo = _mid
+            else:
+                _hi = _mid
+        _lam_book = (_lo + _hi) / 2
+    MODEL[_eid] = gs.main_basis_early_model(MODEL[_eid], _book,
+                                            _lam_book)
+
 results = {}
 for eid, md in MODEL.items():
     lam = md["lh"] + md["la"]
