@@ -3971,6 +3971,6 @@
 - Severity: MEDIUM
 - Source: `files/delivery_ledger.py`, pipeline cron mirror.
 - Claim: F-317 guard covered Telegram only; WhatsApp board/all-fixtures/Feeling Lucky and main-chat delivery had no ledger entries, so a missing send on those channels could not alert.
-- Evidence: 11 Dec WhatsApp landing verified only in run log (cron runs board/all-fixtures/Feeling Lucky succeeded); no ledger entries existed.
+- Evidence: `~/workspace/daily-runs/2026-12-11/run_log_2026-12-11.md` WhatsApp landing verified from cron run history; `python3 files/delivery_ledger.py completeness --run-date 2026-12-11` showed no WhatsApp/main channel before backfill.
 - Status: fixed
 - Fix: `record_channel_delivery` + `record-delivery` CLI record WhatsApp/main sends from evidence only (cron run verified / read-back), append-only, identical evidence deduplicates, corrected board creates attempt-N. Completeness expectations are channel-aware: WhatsApp board+all_fixtures+feeling_lucky, main codes/report/all_fixtures, Telegram unchanged. Pipeline cron instructs recording after verification/presentation; never record without evidence, never resend. 11 Dec backfilled from run-log cron-run evidence.
