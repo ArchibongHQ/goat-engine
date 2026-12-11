@@ -82,6 +82,20 @@ under ``base|attempt-N``. Overwrite attempts are refused, not applied.
 Every send records the byte length and SHA-256 of exactly what went
 out (see ``content_digest`` / ``proof_for_text`` / ``proof_for_file``).
 Resolution of an unresolved entry is completion, not a rewrite.
+
+Notice dedup + integrity (Batch E2, 11 Dec 2026): a notice carries a
+PERMANENT business ID ``date|channel|artifact|content_sha256`` (research:
+exactly-once delivery is impossible; effectively-once = at-least-once +
+idempotent effect keyed by a stable producer-generated ID, retained
+permanently, not a time window). Re-recording the same business ID is a
+no-op that returns the original notice -- the 1,464-notice runaway
+(~1,244 duplicates for one withheld event) cannot recur. The artifact
+label is derived from the file actually sent (``source_file`` basename),
+never trusted from the caller. An AMBIGUOUS entry is resolved only by
+read-back (``resolve_attempt``) or escalated append-only
+(``escalate_ambiguous``); it is never resent. ``ledger_integrity_check``
+is the close-out gate: no AMBIGUOUS / NOT_SENT entry without a written
+reason, and every AMBIGUOUS entry is listed as an escalation.
 """
 import argparse
 import hashlib
@@ -381,7 +395,7 @@ def check_before_send(ledger, run_date, artifact, chat_id):
 
 
 def record_intent(path, run_date, artifact, chat_id, note=None,
-                  content=None):
+                  content=None, source_file=None):
     """Record an intended send BEFORE sending. Returns the dedupe key.
 
     One entry = ONE send (D-30): the first intent in a family uses the
@@ -399,6 +413,11 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
     NOT_SENT entry (verified nothing went out) or a SUPERSEDED entry
     (authorised override) may be re-intended — as a new entry.
     """
+    if source_file is not None:
+        # E2: the label comes from the file actually sent, not the caller.
+        artifact = derive_artifact_label(source_file)
+        if content is None:
+            content = proof_for_file(source_file)
     ledger = load_ledger(path)
     allowed, reason, _ = check_before_send(ledger, run_date, artifact,
                                            chat_id)
@@ -440,6 +459,8 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         "note": note,
         "attempt_number": attempt_number,
         "prior_key": prior_key,
+        "source_file": os.path.basename(source_file) if source_file else None,
+        "artifact_label_derived": source_file is not None,
         "content_sha256": content.get("content_sha256") if content else None,
         "byte_length": content.get("byte_length") if content else None,
         "attempts": [intent_attempt],
@@ -691,34 +712,231 @@ def record_override(path, run_date, artifact, chat_id, note):
     return prior_id
 
 
-def record_notice(path, run_date, *, artifact=NOTICE_ARTIFACT,
-                  chat_id="chat", event=None, note=None):
-    """Record a WITHHELD page (or a WITHHELD_PAGE_UNSAFE escalation) in
-    the ledger as kind ``notice`` (plan §A1, C1 §8.1).
 
-    Notices live in a separate ``notices`` list and NEVER participate in
-    send dedupe: a notice for a run date cannot block the later
-    corrected-board delivery of report.html / codes_text for that date,
-    and a notice is never itself a send entry (it carries no SENT /
-    INTENDED state). ``chat_id`` defaults to ``"chat"`` — the WITHHELD
-    page is delivered in this chat today; Telegram carries it too once
-    wired, and that send is recorded under its own chat id. ``event`` is
-    the withheld-event file name (e.g. ``withheld_2026-12-02.json``).
+def derive_artifact_label(file_path):
+    """Artifact label derived from the file actually sent (E2).
+
+    The basename only -- a caller-supplied label is how an all-fixtures
+    send got recorded as report.html and a WITHHELD page as an
+    early-pass report. Raises ValueError on an empty label.
+    """
+    label = os.path.basename(str(file_path).rstrip("/"))
+    if not label:
+        raise ValueError("cannot derive artifact label from %r" % (file_path,))
+    return label
+
+
+def notice_business_id(run_date, channel, artifact, content_sha256):
+    """Permanent dedup business ID for a notice (E2).
+
+    ``date|channel|artifact|content_sha256`` -- stable across retries,
+    retained permanently (no dedup time window; a window would let the
+    daily-burst duplicate writer back in after it expired).
+    """
+    return "%s|%s|%s|%s" % (run_date, channel, artifact, content_sha256)
+
+
+def _notice_content_hash(content_hash, dedupe_content, source_file,
+                         event, note, artifact):
+    if content_hash:
+        return content_hash
+    if dedupe_content is not None:
+        if isinstance(dedupe_content, (dict, list)):
+            raw = json.dumps(dedupe_content, sort_keys=True,
+                             separators=(",", ":")).encode("utf-8")
+        elif isinstance(dedupe_content, str):
+            raw = dedupe_content.encode("utf-8")
+        else:
+            raw = bytes(dedupe_content)
+        return hashlib.sha256(raw).hexdigest()
+    if source_file is not None:
+        return proof_for_file(source_file)["content_sha256"]
+    # Legacy callers supply no content: hash the identifying fields so
+    # an identical re-record still dedupes instead of appending forever.
+    raw = json.dumps({"event": event, "note": note, "artifact": artifact},
+                     sort_keys=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _existing_notice_business_id(notice):
+    if notice.get("business_id"):
+        return notice["business_id"]
+    content_hash = notice.get("content_sha256") or _notice_content_hash(
+        None, None, None, notice.get("event"), notice.get("note"),
+        notice.get("artifact"))
+    return notice_business_id(notice.get("run_date"),
+                              notice.get("chat_id"),
+                              notice.get("artifact"), content_hash)
+
+def record_notice(path, run_date, *, artifact=None,
+                  chat_id="chat", event=None, note=None,
+                  content_hash=None, dedupe_content=None, source_file=None):
+    """Record a WITHHELD page (or a WITHHELD_PAGE_UNSAFE escalation) in
+    the ledger as kind ``notice`` (plan \u00a7A1, C1 \u00a78.1), deduplicated
+    by permanent business ID (Batch E2, 11 Dec 2026).
+
+    Business ID = ``run_date|channel|artifact|content_sha256`` where
+    channel is ``chat_id``. ``source_file`` derives the artifact label
+    from the file actually sent and, absent explicit content, hashes
+    its bytes. ``dedupe_content`` (str/bytes/dict/list) hashes stable
+    content -- callers whose file embeds a timestamp must pass the
+    stable fields, or every re-emit looks like new content. Legacy
+    callers with neither hash the (event, note, artifact) identity.
+
+    A repeat of an existing business ID appends NOTHING and returns the
+    original notice with ``deduplicated: True``; history is never
+    rewritten or pruned. Notices never participate in send dedupe.
     Returns the notice record. Atomic write, like every ledger write.
     """
+    if source_file is not None:
+        artifact = derive_artifact_label(source_file)
+    elif artifact is None:
+        artifact = NOTICE_ARTIFACT
+    digest = _notice_content_hash(content_hash, dedupe_content,
+                                  source_file, event, note, artifact)
+    business_id = notice_business_id(run_date, chat_id, artifact, digest)
     ledger = load_ledger(path)
+    for existing in ledger.get("notices", []):
+        if _existing_notice_business_id(existing) == business_id:
+            out = dict(existing)
+            out["business_id"] = business_id
+            out["deduplicated"] = True
+            return out
     notice = {
         "run_date": run_date,
         "artifact": artifact,
         "chat_id": str(chat_id),
+        "channel": str(chat_id),
         "kind": "notice",
         "recorded_at_utc": _now_iso(),
         "event": event,
         "note": note,
+        "content_sha256": digest,
+        "business_id": business_id,
+        "source_file": (os.path.basename(source_file)
+                        if source_file else None),
     }
     ledger.setdefault("notices", []).append(notice)
     _save_ledger(path, ledger)
-    return notice
+    out = dict(notice)
+    out["deduplicated"] = False
+    return out
+
+
+def escalate_ambiguous(path, key, note):
+    """Append-only escalation of an AMBIGUOUS entry (E2).
+
+    The entry stays AMBIGUOUS and is NEVER resent: the only exits are
+    this escalation (a written, dated record that a human read-back is
+    owed) and ``resolve_attempt`` after that read-back. Requires a
+    note naming who must read back what. Returns the escalation record.
+    """
+    if not note:
+        raise ValueError("escalate_ambiguous requires a written note")
+    ledger = load_ledger(path)
+    entry = ledger["entries"].get(key)
+    if entry is None:
+        raise KeyError("no ledger entry for %r" % key)
+    if entry.get("status") != AMBIGUOUS:
+        raise LedgerError("entry %s is %s, not AMBIGUOUS; only an "
+                          "AMBIGUOUS entry can be escalated"
+                          % (key, entry.get("status")))
+    now = _now_iso()
+    escalation = {"at_utc": now, "note": note,
+                  "resolution": "operator read-back only; never resend"}
+    entry.setdefault("attempts", []).append({
+        "at_utc": now, "ok": None, "http_code": None, "error_code": None,
+        "kind": "ambiguous-escalation", "error": None,
+        "message_ids": [], "status": AMBIGUOUS, "note": note})
+    entry.setdefault("escalations", []).append(escalation)
+    entry["updated_at_utc"] = now
+    _save_ledger(path, ledger)
+    return escalation
+
+
+def record_correction(path, key, note, corrected_artifact=None):
+    """Append-only correction of a recorded entry (E2).
+
+    History is never rewritten: a mislabelled artifact keeps its
+    recorded label and gains a correction attempt naming the artifact
+    actually sent. Status and attempts history are untouched apart
+    from the appended correction. Returns the correction record.
+    """
+    if not note:
+        raise ValueError("record_correction requires a written note")
+    ledger = load_ledger(path)
+    entry = ledger["entries"].get(key)
+    if entry is None:
+        raise KeyError("no ledger entry for %r" % key)
+    now = _now_iso()
+    correction = {"at_utc": now, "note": note,
+                  "recorded_artifact": entry.get("artifact"),
+                  "corrected_artifact": corrected_artifact}
+    entry.setdefault("attempts", []).append({
+        "at_utc": now, "ok": None, "http_code": None, "error_code": None,
+        "kind": "correction", "error": None, "message_ids": [],
+        "status": entry.get("status"), "note": note,
+        "corrected_artifact": corrected_artifact})
+    entry.setdefault("corrections", []).append(correction)
+    entry["updated_at_utc"] = now
+    _save_ledger(path, ledger)
+    return correction
+
+
+def _written_reason(entry):
+    if entry.get("note") or entry.get("error"):
+        return entry.get("note") or entry.get("error")
+    for attempt in reversed(entry.get("attempts", []) or []):
+        if attempt.get("note") or attempt.get("error"):
+            return attempt.get("note") or attempt.get("error")
+    return None
+
+
+def ledger_integrity_check(ledger_or_path):
+    """Close-out ledger-integrity check (E2). Read-only.
+
+    Fails (``ok`` False) when any AMBIGUOUS or NOT_SENT entry lacks a
+    written reason, or an entry's artifact label contradicts its
+    recorded source file. Every AMBIGUOUS entry is also listed under
+    ``escalations`` with its resolution path (read-back, never resend)
+    whether or not it has a reason -- an ambiguous send must stay
+    visible at close-out until resolved. Historical duplicate notices
+    (pre-dedup) are counted as a warning, never rewritten.
+    """
+    ledger = (load_ledger(ledger_or_path)
+              if isinstance(ledger_or_path, (str, os.PathLike))
+              else ledger_or_path)
+    problems, escalations = [], []
+    counts = {}
+    for key in sorted(ledger.get("entries", {})):
+        entry = ledger["entries"][key]
+        status = entry.get("status")
+        counts[status] = counts.get(status, 0) + 1
+        if status in (AMBIGUOUS, NOT_SENT) and not _written_reason(entry):
+            problems.append(
+                "%s is %s without a written reason" % (key, status))
+        if status == AMBIGUOUS:
+            escalations.append({
+                "key": key,
+                "reason": _written_reason(entry),
+                "escalated": bool(entry.get("escalations")),
+                "resolution": "operator read-back only; never resend"})
+        source = entry.get("source_file")
+        if source and entry.get("artifact") != os.path.basename(source):
+            problems.append(
+                "%s artifact %r contradicts source file %r"
+                % (key, entry.get("artifact"), source))
+    notices = ledger.get("notices", []) or []
+    seen, dupes = set(), 0
+    for notice in notices:
+        bid = _existing_notice_business_id(notice)
+        if bid in seen:
+            dupes += 1
+        seen.add(bid)
+    return {"ok": not problems, "problems": problems,
+            "escalations": escalations, "entry_counts": counts,
+            "notices": len(notices), "unique_notices": len(seen),
+            "duplicate_notices": dupes}
 
 
 # ---------------------------------------------------------------- 429 ---
@@ -900,6 +1118,21 @@ def _cli_status(args):
     return 0 if allowed else 1
 
 
+def _cli_integrity(args):
+    report = ledger_integrity_check(args.ledger)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["ok"] else 1
+
+
+def _cli_escalate(args):
+    key = make_key(args.run_date, args.artifact, args.chat_id,
+                   attempt=args.attempt)
+    escalate_ambiguous(args.ledger, key, args.note)
+    print("escalated %s (still AMBIGUOUS; read-back only, never resend)"
+          % key)
+    return 0
+
+
 def _cli_resolve(args):
     status = resolve_attempt(args.ledger,
                              make_key(args.run_date, args.artifact,
@@ -938,8 +1171,7 @@ def main(argv):
     p = sub.add_parser("resolve", help="operator resolution after a "
                        "read-back verify (never automatic)")
     p.add_argument("--run-date", required=True)
-    p.add_argument("--artifact", required=True,
-                   choices=[ARTIFACT_REPORT, ARTIFACT_CODES_TEXT])
+    p.add_argument("--artifact", required=True)
     p.add_argument("--chat-id", required=True)
     p.add_argument("--attempt", type=int, default=1,
                    help="attempt number of the entry to resolve "
@@ -949,6 +1181,20 @@ def main(argv):
     p.add_argument("--message-id", type=int, default=None)
     p.add_argument("--note", default=None)
     p.set_defaults(func=_cli_resolve)
+
+    p = sub.add_parser("integrity", help="close-out ledger-integrity "
+                       "check (no AMBIGUOUS/NOT_SENT without a written "
+                       "reason; AMBIGUOUS entries listed as escalations)")
+    p.set_defaults(func=_cli_integrity)
+
+    p = sub.add_parser("escalate", help="append-only escalation of an "
+                       "AMBIGUOUS entry (never a resend)")
+    p.add_argument("--run-date", required=True)
+    p.add_argument("--artifact", required=True)
+    p.add_argument("--chat-id", required=True)
+    p.add_argument("--attempt", type=int, default=1)
+    p.add_argument("--note", required=True)
+    p.set_defaults(func=_cli_escalate)
 
     args = parser.parse_args(argv)
     try:
