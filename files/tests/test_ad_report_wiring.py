@@ -36,8 +36,24 @@ class TestAdWiringSection(unittest.TestCase):
                        "Board honesty", "Coherence:", "Odds retrieved:",
                        "Defensible 10: 1 legs",
                        "Market pricing coverage", "Pricing coverage",
-                       "Data lines:"):
+                       "Data lines:", "Per-fixture data lines (2)",
+                       "Data 80 · previews 5"):
             self.assertIn(needle, html)
+
+    def test_build_slips_populates_eligibility_lines(self):
+        # Regression: PR169 rendered the section but build_slips never
+        # called build_slips_v2, so LAST_ELIGIBILITY_LINES stayed empty
+        # and the board printed "summary unavailable".
+        build_report.LAST_ELIGIBILITY_LINES = []
+        verdicts = [_verdict(1), _verdict(2)]
+        for v in verdicts:
+            v["kickoff_wat"] = "2026-12-11 20:00"
+        build_report.build_slips(verdicts, {"date": "2026-12-11"})
+        self.assertTrue(build_report.LAST_ELIGIBILITY_LINES)
+        self.assertIn("Slip eligibility:",
+                      build_report.LAST_ELIGIBILITY_LINES[0])
+        html = build_report.ad_wiring_section(verdicts, [], [])
+        self.assertNotIn("summary unavailable", html)
 
     def test_section_fail_open_empty(self):
         build_report.LAST_ELIGIBILITY_LINES = []
