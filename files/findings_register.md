@@ -3965,7 +3965,19 @@
 - Verifier: `files/tests/test_early_gating_odds_check.py` (9 tests); dry-run numbers above, read-only.
 - Follow-up: early driver edge basis is inflated vs main board (quarantine rate proves it); recalibrating early confidence/edge is separate work, cap not weakened.
 
-### F-319 — WhatsApp/main-chat sends unverifiable by completeness guard
+### F-319 — Early-pass edge basis inflated vs main board: unanchored agent model
+
+- Date: 2026-12-11 (F-318 follow-up)
+- Severity: HIGH
+- Source: `files/build_early_analysis.py`, `files/goat_scoring.py`.
+- Claim: The early driver priced from an agent-written model file whose 1X2 triple was never anchored to the book (median max |model - de-vigged book| 15-22 pts, 6-11 Dec), and half for-rates were unshrunk empiricals incoherent with match lambdas (11 Dec Sporting away halves summed 1.87 vs la 1.11). Main drivers fit lambdas to the book 1X2/total and blend 60/40 toward de-vigged implied. Same edge formula, different basis: early claimed raw edges median ~25 pts vs main-board 1.5-6, so the Batch A 25-pt cap quarantined 28/59 recorded early selections 6-11 Dec (11 Dec 4/4).
+- Evidence: `files/tests/test_early_edge_main_basis.py` plus recorded early verdicts vs model files 6-11 Dec; re-proof rerunning the driver on recorded early boards 6-11 Dec after recalibration: picks raw-edge median 8.7, quarantined ~5/60, 11 Dec claimed value edges 26.5-35.8 -> 10.9-21.4 with 0 quarantined. Research: selecting max claimed edge with no story constraint is a winner's-curse machine (largest market disagreement is usually the model's largest error; blending toward the market is the standard shrinkage fix — FootInsights "Can you beat the bookmaker with maths?"; betting-forum blending test: model alone worse than market on log-loss, blend better than both).
+- Status: fixed
+- Fix: `gs.main_basis_early_model` recalibrates the agent model onto the main basis before pricing, treating agent lambdas as preview xG: total 50/50 with book-implied total, split 60/40 toward book-fitted split, 1X2 triple 60% Poisson / 40% de-vigged book, half for-rates rescaled coherent with recalibrated lambdas. Measured half rates (D-18) and corners untouched. Original agent values preserved under `agent_model`. The 25-pt cap is NOT weakened (pinned by test).
+- Verifier: `files/tests/test_early_edge_main_basis.py` (5 tests); recorded-board re-proof above, scratch only.
+- Follow-up: max-edge selection with no story input still claims median value edge ~13 vs main ~3.4; story selector at 22:00 remains the structural fix.
+
+### F-320 — WhatsApp/main-chat sends unverifiable by completeness guard
 
 - Date: 2026-12-11
 - Severity: MEDIUM

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F-319: WhatsApp/main-chat ledger coverage + channel completeness."""
+"""F-320: WhatsApp/main-chat ledger coverage + channel completeness."""
 import importlib.util, json, os, sys, tempfile, unittest
 HERE=os.path.dirname(os.path.abspath(__file__)); FILES=os.path.dirname(HERE)
 sys.path.insert(0,FILES)
