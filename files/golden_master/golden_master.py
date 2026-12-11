@@ -5,7 +5,8 @@ Freezes the 1 Dec 2026 CORRECTED board (not the buggy v6 board — plan
 correction M3) and the gate's outputs on it, and proves on every run that
 the live gate still reproduces those outputs byte-for-byte.
 
-What is pinned (master v1):
+What is pinned (master v7; promotion_log.json records every reviewed
+promotion from v1):
   * Frozen INPUTS (corpus/inputs/): the corrected verdicts + slips, the
     events packet (events.json), the gismo packet (enrichment_v2.json),
     and the live inventory snapshot (sb_ng_24h_p1/p2.json + fixtures.json).
@@ -13,12 +14,14 @@ What is pinned (master v1):
     verify_board.py --out report JSON, and the (empty — swap engine not
     built yet) swap log.
   * Frozen STATUSES: the corrected board is KNOWN-FAILING — validate
-    exits 1 (2 FAIL / 24 WARN: FCSB R25 + Morocco R21) and verify exits 1
-    (ENGINE_MISMATCH, 23 AGREE / 14 MISMATCH / 3 UNVERIFIABLE / 0
+    exits 1 (218 FAIL / 21 WARN) and verify exits 1
+    (ENGINE_MISMATCH, 24 AGREE / 13 MISMATCH / 3 UNVERIFIABLE / 0
     SAFETY_WITHHELD, board_hash 926401bd...). The master pins those failing
     outputs exactly; a future run that "fixes" them without a promotion
-    FAILS the master, by design. See upgrade_path.md for the promotion
-    to the first board that exits the validator clean (master v2).
+    FAILS the master, by design. The board itself never changes: each
+    promotion re-pins the gate's outputs on the same frozen board after
+    a reviewed gate change (v7: the Batch A board gate, F-310, whose
+    validator rule R27 adds 98 FAILs on this board).
 
 The gate under test is the LIVE code in the pipeline files dir
 (validate_board.py + verify_board.py), run as subprocesses with
@@ -388,15 +391,25 @@ def check(corpus, live_files, python, skip_manifest=False):
 
     if problems:
         return 1, ("GOLDEN MASTER: FAIL — behaviour changed (%d difference(s)). "
-                   "Do NOT re-baseline silently; see upgrade_path.md.\n\n"
+                   "Do NOT re-baseline silently; a promotion is a reviewed "
+                   "decision recorded in promotion_log.json.\n\n"
                    % len(problems)) + "\n\n".join(problems)
+    summary = frozen_status.get("verify_summary") or {}
     return 0, ("GOLDEN MASTER: PASS — gate reproduced the frozen 1 Dec "
-               "corrected board byte-for-byte.\n"
-               "  validate: exit 1, 2 FAIL / 24 WARN (FCSB R25, Morocco R21)\n"
-               "  verify:   exit 1, ENGINE_MISMATCH 23 AGREE / 14 MISMATCH / "
-               "3 UNVERIFIABLE / 0 SAFETY_WITHHELD (run twice, identical)\n"
+               "corrected board byte-for-byte (master %s).\n"
+               "  validate: exit %s, %s\n"
+               "  verify:   exit %s, %s %s AGREE / %s MISMATCH / "
+               "%s UNVERIFIABLE / %s SAFETY_WITHHELD (run twice, identical)\n"
                "  board_hash: %s\n  swap log: empty (engine not built)"
-               % frozen_status["board_hash"])
+               % (manifest.get("master_version", "?"),
+                  frozen_status["validate_exit"],
+                  frozen_status.get("validate_summary", ""),
+                  frozen_status["verify_exit"],
+                  frozen_status.get("verify_result", ""),
+                  summary.get("agree"), summary.get("mismatch"),
+                  summary.get("unverifiable"),
+                  summary.get("safety_withheld"),
+                  frozen_status["board_hash"]))
 
 
 def promote(corpus, live_files, python, reason, approved_by):
@@ -442,16 +455,40 @@ def promote(corpus, live_files, python, reason, approved_by):
         except ValueError:
             n = 1
         manifest["master_version"] = "v%d" % (n + 1)
+        validate_summary = (v_out.decode("utf-8", "replace")
+                            .splitlines()[0] if v_out else "")
         manifest["frozen_gate_status"] = {
             "validate_exit": v_code,
-            "validate_summary": v_out.decode("utf-8", "replace")
-                                      .splitlines()[0] if v_out else "",
+            "validate_summary": validate_summary,
             "verify_exit": v1_code,
             "verify_result": fresh_report.get("result"),
             "verify_summary": fresh_report.get("summary"),
             "board_hash": new_hash,
             "swap_log": manifest["frozen_gate_status"].get("swap_log"),
         }
+        # Refresh the gate-code record and the human status line so the
+        # manifest never describes a superseded gate (both went stale
+        # across v2-v6: gate_code_as_run still hashed the v1 gate and
+        # status still quoted the v1 counts). board_gate.py /
+        # goat_scoring.py are validate_board.py dependencies (rules R27
+        # and R22), so they are part of the gate as run when present.
+        gate = {}
+        for name in ("validate_board.py", "verify_board.py",
+                     "board_gate.py", "goat_scoring.py"):
+            p = os.path.join(live_files, name)
+            if os.path.isfile(p):
+                gate[name] = {"sha256": sha256_file(p),
+                              "bytes": os.path.getsize(p)}
+        manifest["gate_code_as_run"] = gate
+        summary = fresh_report.get("summary") or {}
+        manifest["status"] = (
+            "KNOWN_FAILING — pinned as the M3 minimum, not as a clean "
+            "board. validate exits %s (%s); verify exits %s (%s "
+            "%s/%s/%s/%s). See promotion_log.json."
+            % (v_code, validate_summary, v1_code,
+               fresh_report.get("result"), summary.get("agree"),
+               summary.get("mismatch"), summary.get("unverifiable"),
+               summary.get("safety_withheld")))
         manifest["files"] = {}
         for rel in INPUT_FILES + OUTPUT_FILES + REFERENCE_ONLY_FILES:
             p = os.path.join(corpus, rel)
