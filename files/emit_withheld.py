@@ -50,17 +50,25 @@ from withheld_page import (  # noqa: E402
 
 
 def _record_notice_best_effort(ledger_path, run_date, event_file, note,
-                               chat_id="chat"):
+                               chat_id="chat", source_file=None,
+                               dedupe_content=None):
     """Record the WITHHELD page in the ledger as kind 'notice'.
 
-    Best-effort by design: returns "recorded" or "failed: <reason>".
-    A ledger failure never blocks the WITHHELD page or event.
+    Best-effort by design: returns "recorded", "deduplicated" (same
+    permanent business ID already recorded -- Batch E2, no append), or
+    "failed: <reason>". The artifact label is derived from
+    ``source_file`` (the page/event actually emitted); ``dedupe_content``
+    carries the stable fields (the page/event embed timestamps, so
+    hashing raw bytes would defeat dedup). A ledger failure never
+    blocks the WITHHELD page or event.
     """
     try:
-        dl.record_notice(ledger_path, run_date,
-                         artifact=dl.NOTICE_ARTIFACT, chat_id=chat_id,
-                         event=os.path.basename(event_file), note=note)
-        return "recorded"
+        notice = dl.record_notice(
+            ledger_path, run_date, chat_id=chat_id,
+            event=os.path.basename(event_file), note=note,
+            source_file=source_file or event_file,
+            dedupe_content=dedupe_content)
+        return "deduplicated" if notice.get("deduplicated") else "recorded"
     except Exception as exc:  # noqa: BLE001 - ledger must never lose a WITHHELD
         print("WARNING: could not record WITHHELD notice in ledger %s: %s"
               % (ledger_path, exc), file=sys.stderr)
@@ -175,7 +183,12 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         event["ledger_notice"] = _record_notice_best_effort(
             ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
             "WITHHELD_PAGE_UNSAFE — page NOT sent (code-like tokens: %s)"
-            % ", ".join(exc.tokens), chat_id=chat_id)
+            % ", ".join(exc.tokens), chat_id=chat_id,
+            source_file=event_file,
+            dedupe_content={"event_type": "WITHHELD_PAGE_UNSAFE",
+                            "artifact": artifact,
+                            "tokens": sorted(exc.tokens),
+                            "failing": [it.get("id") for it in failing]})
         _atomic_write_json(event_file, event)
         print("ESCALATION: WITHHELD_PAGE_UNSAFE — the WITHHELD page for "
               "%s failed its code-free self-check (tokens: %s) and was "
@@ -191,7 +204,9 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     event["ledger_notice"] = _record_notice_best_effort(
         ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
         "WITHHELD page emitted for delivery (chat + Telegram when "
-        "wired)", chat_id=chat_id)
+        "wired)", chat_id=chat_id, source_file=page_path,
+        dedupe_content={"event_type": "WITHHELD", "artifact": artifact,
+                        "failing": [it.get("id") for it in failing]})
     _atomic_write_json(event_file, event)
     print("WITHHELD — %s board: %d failing check%s"
           % (run_date, len(failing), "" if len(failing) == 1 else "s"))
