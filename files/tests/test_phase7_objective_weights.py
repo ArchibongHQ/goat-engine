@@ -180,7 +180,7 @@ class FloorTests(unittest.TestCase):
         # raw 65%, edge +1.0. Phase 3 ON (the gate replaces the
         # floor as the pick gate), Phase 7 ON: the story leg ships.
         # Phase 7 OFF: the floor excludes it; the rival is non-story,
-        # so the F-328 story gate ships NO pick (story_value_conflict)
+        # so the F-330 story gate ships NO pick (story_value_conflict)
         # rather than letting a non-story fallback stand.
         story = _verdict("Over 2.5", "Yes")
         _set_flag(FLAG3, True)

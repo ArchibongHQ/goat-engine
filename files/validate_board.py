@@ -102,6 +102,9 @@ Checks:
        never ship. Selections without an odds_check field (legacy /
        other paths) do not fail on this clause.
 
+  R28  corners line-exact (F-328): a shipped corners Over leg carrying
+       model_mu recomputes at its exact line within 1.5 pts -- a
+       probability carried from another line hard-fails.
 Exit 0 = PASS (board may be booked). Exit 1 = FAIL (do not book).
 """
 import json, os, re, sys
@@ -520,7 +523,18 @@ def main():
         fail("R27 board_gate.py unavailable — Batch A gate cannot be "
              "verified, do not book")
 
-    # R29 story gate (F-328): every shipped SELECTION is story-directed
+    # R28 corners line-exact (F-328)
+    try:
+        import corners_pricing as _cp
+        _sels = [v for v in vs if isinstance(v, dict)
+                 and v.get("verdict") == "SELECTION"]
+        for _msg in _cp.line_exact_violations(_sels):
+            fail("R28 " + _msg)
+    except ImportError:
+        fail("R28 corners_pricing unavailable — line-exact check "
+             "cannot be verified, do not book")
+
+    # R29 story gate (F-330): every shipped SELECTION is story-directed
     # (exact story pick or chosen+matched story fall-through), never
     # odds-implied-only, and story_disagrees is truthful when recomputed.
     try:
@@ -528,7 +542,7 @@ def main():
         for _v in vs:
             for _viol in _story_gate.violations(_v):
                 fail("R29 %s v %s (%s): %s — %s %s is not story-directed "
-                     "and data-backed (F-328)"
+                     "and data-backed (F-330)"
                      % (_v.get("home"), _v.get("away"), _v.get("eventId"),
                         _viol, _v.get("market"), _v.get("outcome")))
         _rates = _story_gate.board_rates(vs)
