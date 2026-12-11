@@ -2,8 +2,11 @@
 """board_gate.py — Batch A selection gate (board audit, 11 Dec 2026, F-310).
 
 Runs at merge time, after the story binding and normalisation settle the
-final pick and before verdicts.json is written (merge_main.py), and as a
-structural check in validate_board.py. It stops four classes of pick that
+final pick and before verdicts.json is written (merge_main.py), again
+immediately after the engine self-check promotes its swapped board
+(engine_selfcheck.py --promote and the regen driver, F-322 — swaps must
+never reintroduce a gated pick), and as a structural check in
+validate_board.py. It stops four classes of pick that
 shipped on the 11 Dec 2026 boards:
 
 1. Confidence floor: a selection under 40% confidence does not ship as a
@@ -663,6 +666,96 @@ def gate_early_verdicts(verdicts, candidates_by_id=None,
                             early_exempt=False)
 
 
+def remaining_violations(verdicts):
+    """R27-shape violations still on the board after gating.
+
+    A shipped SELECTION must carry no gate violation (early-pass
+    picks already booked overnight are the one recorded exemption:
+    ``board_gate_early_exempt``); a NO_BET must carry no
+    market/confidence and a written reason. Anything returned here
+    means the board must not reach slips or booking."""
+    out = []
+    for v in verdicts:
+        if not isinstance(v, dict):
+            continue
+        tag = "%s v %s (%s)" % (v.get("home"), v.get("away"),
+                                v.get("eventId"))
+        if v.get("verdict") == "SELECTION":
+            if v.get("early_pass_done") \
+                    and v.get("board_gate_early_exempt"):
+                continue
+            for violation in selection_violations(v):
+                out.append("%s: shipped selection violates %s"
+                           % (tag, violation))
+        elif v.get("verdict") == "NO_BET":
+            if v.get("market") is not None \
+                    or v.get("confidence") is not None:
+                out.append("%s: NO_BET carries market/confidence (%s/%s)"
+                           % (tag, v.get("market"), v.get("confidence")))
+            if not str(v.get("no_bet_reason") or "").strip():
+                out.append("%s: NO_BET with no written reason" % tag)
+    out.extend(reason_mismatches(verdicts))
+    return out
+
+
+def _load_events(run_dir):
+    ev_path = os.path.join(run_dir, "events.json")
+    if not os.path.exists(ev_path):
+        return {}
+    try:
+        with open(ev_path, encoding="utf-8") as f:
+            ev_doc = json.load(f)
+        ev_list = ev_doc.get("events", []) \
+            if isinstance(ev_doc, dict) else ev_doc
+        return {e["eventId"]: e for e in ev_list
+                if isinstance(e, dict) and e.get("eventId")}
+    except Exception:
+        return {}
+
+
+def gate_board_file(verdicts_path, run_dir=None, report_path=None):
+    """Gate a verdicts.json file in place, fail-closed (F-322).
+
+    The merge-time gate runs before the engine self-check; the
+    self-check's swaps then promote a board that was never gated
+    (11 Dec 2026 fresh board: validator R27 27 FAIL on the first
+    booking, gate re-applied by hand). Every promotion path now
+    runs this immediately after the swap, before slips are rebuilt
+    or anything is booked. The gated board is written atomically
+    even when violations remain, then RuntimeError is raised so the
+    caller aborts instead of shipping. Returns the gate report,
+    with ``changed`` True when gating altered any selection (the
+    caller must then rebuild slips.json from the gated board)."""
+    run_dir = run_dir or os.path.dirname(os.path.abspath(verdicts_path))
+    with open(verdicts_path, encoding="utf-8") as f:
+        doc = json.load(f)
+    verdicts = doc["verdicts"] if isinstance(doc, dict) else doc
+    before = {v.get("eventId"): (v.get("verdict"), v.get("market"),
+                                 v.get("outcome"))
+              for v in verdicts if isinstance(v, dict)}
+    report = apply_board_gate(verdicts, _load_candidates(run_dir),
+                              _load_events(run_dir))
+    report["changed"] = any(
+        before.get(v.get("eventId")) != (v.get("verdict"),
+                                         v.get("market"),
+                                         v.get("outcome"))
+        for v in verdicts if isinstance(v, dict))
+    report["remaining_violations"] = remaining_violations(verdicts)
+    tmp = verdicts_path + ".gate-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=2)
+    os.replace(tmp, verdicts_path)
+    if report_path:
+        with open(report_path, "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2)
+    if report["remaining_violations"]:
+        raise RuntimeError(
+            "board gate: %d violation(s) remain after gating %s: %s"
+            % (len(report["remaining_violations"]), verdicts_path,
+               "; ".join(report["remaining_violations"][:10])))
+    return report
+
+
 def _load_candidates(run_dir):
     out = {}
     cdir = os.path.join(run_dir, "analysis_results")
@@ -705,30 +798,23 @@ def main(argv=None):
               "below_50": sum(1 for v in verdicts
                               if v.get("verdict") == "SELECTION"
                               and (_num(v.get("confidence")) or 0) < 50)}
-    events_by_id = {}
-    ev_path = os.path.join(run_dir, "events.json")
-    if os.path.exists(ev_path):
-        try:
-            with open(ev_path, encoding="utf-8") as f:
-                ev_doc = json.load(f)
-            ev_list = ev_doc.get("events", []) \
-                if isinstance(ev_doc, dict) else ev_doc
-            events_by_id = {e["eventId"]: e for e in ev_list
-                            if isinstance(e, dict) and e.get("eventId")}
-        except Exception:
-            events_by_id = {}
     report = apply_board_gate(verdicts, _load_candidates(run_dir),
-                              events_by_id)
+                              _load_events(run_dir))
     report["before"] = before
     report["after_below_floor"] = sum(
         1 for v in verdicts if v.get("verdict") == "SELECTION"
         and (_num(v.get("confidence")) or 0) < CONFIDENCE_FLOOR)
     report["reason_mismatches"] = reason_mismatches(verdicts)
+    report["remaining_violations"] = remaining_violations(verdicts)
     print(json.dumps(report, indent=2))
     if out_path:
-        with open(out_path, "w", encoding="utf-8") as f:
+        tmp = out_path + ".gate-tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=2)
-    return 0
+        os.replace(tmp, out_path)
+    # Fail-closed (F-322): a board with violations left after gating
+    # must not be treated as gated by any caller scripting this CLI.
+    return 1 if report["remaining_violations"] else 0
 
 
 if __name__ == "__main__":

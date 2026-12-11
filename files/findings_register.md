@@ -3997,3 +3997,14 @@
 - Evidence: `~/workspace/scratch/fresh-board-2026-12-11/checklist_fresh.log` plus `~/workspace/daily-runs/2026-12-11/checklist.json`; fixed checklist on the same board: acq-count WARN, an-scored-share WARN, rep-fixtures PASS, st-story-rules WARN, booker verify 0 problems.
 - Status: fixed
 - Fix: classify empty inventory by board membership (board fixture still FAILs), scored-share below floor WARN per D-20, leg projection carries value_edge/c_hat/bookAs/level/score_breakdown, accumulated legs presented rank-ordered, fixtures verifier unavailable set includes empty inventory, story validator mirrors corners exemption as WARN, booker verify resolves codes by category and checks alternative-market legs against their source, acquire retries empty detail once when listing priced the fixture and records the empty-inventory error.
+
+### F-322 — Self-check swaps reintroduced gated picks; gate ran only at merge
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/board_gate.py`, `files/engine_selfcheck.py`, `files/regenerate_board.py`.
+- Claim: The Batch A board gate ran at merge time (merge_main.py) but not after the engine self-check promoted its swapped board. Swaps reintroduced picks the gate had cut: the 11 Dec 2026 fresh board booked 11 codes, then validator R27 failed 27 times (below-floor story-against longshots conf 6-28, raw-edge quarantine 25.7, NO_BET stale pick text). The gate was re-applied by hand (57 -> 51 selections), slips rebuilt and re-booked.
+- Evidence: `files/tests/test_selfcheck_swap_gate.py` plus `~/workspace/scratch/fresh-board-2026-12-11/validator_fresh.log` (27 FAIL), `board_gate_post.log` (manual gate counts), `validator_fresh2.log` (PASS after manual gate); replay of the recorded pre-gate board through `board_gate.gate_board_file` reproduces the manual counts exactly (61 verdicts, 57 -> 51, 5 fallthroughs, 5 longshot_watch, 1 quarantined) and is idempotent.
+- Status: fixed
+- Fix: `board_gate.gate_board_file` gates a verdicts file in place, fail-closed on any remaining R27-shape violation, and reports whether selections changed. `engine_selfcheck --promote` (both Phase 5 flag paths) now promotes, gates, and rebuilds slips.json from the gated board before report/book; gate or rebuild failure quarantines slips.json and exits non-zero. The regen driver gates again after verify (covering --verifier-cmd overrides) and rebuilds slips before report/book. Board-gate CLI exits non-zero when violations remain after gating.
+- Verifier: `files/tests/test_selfcheck_swap_gate.py` (8 tests) plus recorded-board replay above.
