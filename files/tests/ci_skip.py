@@ -21,6 +21,10 @@ Rules for using these helpers:
     skip to hide a real failure. If a test fails for a reason other than
     a missing fixture, fix the test or the code -- do not skip it.
   * A guard checks the fixture the test actually reads, by path.
+  * If setUp reads the fixture, guard the CLASS, not the methods:
+    unittest runs setUp before a method-level runtime guard, so a
+    method guard errors in setUp where the fixture is absent
+    instead of skipping (test_item4_harness, 11 Dec 2026).
 """
 
 import functools
