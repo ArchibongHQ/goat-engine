@@ -3835,6 +3835,17 @@
 - Fix: 20,000 odds accumulates eligible edge-ranked legs to target/cap 40, extends into remaining positive-edge selections (edge, then odds; hard legs never resurrected) or swaps in higher-odds remaining legs when cap-bound, and never holds a Lottery-identical set (lowest-odds leg swapped for the next distinct candidate, noted). `build_slips` returns every category with legs or `empty_reason` + `pool_counts`; slips.json, the report table and the Telegram message render the real reason, generic text only as fallback.
 - Verifier: `test_empty_slip_categories` 20k distinct/target, identical-swap, empty-reason and telegram tests; 11 Dec dry-run.
 - Register note: Filed as F-307, next after F-306; F-302–F-304 reserved as live-only (see F-305 note).
+### F-308 — "Or Over" composites dominated selections and slips: story order beat edge, slip pool starved, no diversity evidence
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/goat_scoring.py` `_decide_pick_gated()` (Phase 3 story walk), `files/slip_builder.py` eligibility (F-305), `files/build_report.py` (no diversity section).
+- Claim: result_and_totals ("Draw/Home/Away Or Over X.5") was 37/139 selections (26.6%) and 28/31 Lottery legs on 11 Dec although the median fixture had 89 offered markets and 18 families were priced. Three causes: (1) the Phase 3 walk stopped at the FIRST gated story market in arbitration order, not the max calibrated edge among story-aligned gated markets — chosen pick was within 0.05 points of the best evaluated best-line edge on only 14/139 fixtures, median best-vs-chosen gap 5.8 points; (2) slip eligibility starvation left 28 of 31 eligible legs result_and_totals (F-305), so edge-ranked slips inherited the concentration; (3) calibrated edge itself favours high-probability composites: the F7 band map fitted on 1X2 argmax picks gives a -3.8 point discount (i.e. +3.8 confidence) at 70%+ implied, so Or-Over best lines carried median +3.8 band inflation vs +1.0 for 1X2 — noted, not changed here; refitting per family is a calibration decision, not a slip fix.
+- Evidence: 11 Dec `verdicts.json` / `story_verdicts.json` / `events.json` / `slips.json` (median 89 offered markets/fixture, max 1,292 mostly player props, 316 distinct market names, 18 families with best lines); fail-before max-edge test in `files/tests/test_market_diversity_f308.py`. Dry-run simulation on 11 Dec best lines (story-aligned max edge): result_and_totals 37 -> 8, halves 11 -> 47, both_halves 7 -> 29, 1x2 38 -> 14; median edge gain +4.3 points. No artificial diversity forced.
+- Status: fixed
+- Fix: `_decide_pick_gated` evaluates every story entry and picks the max calibrated edge among story-aligned gated candidates (story order breaks exact ties only; every entry recorded, winner flagged chosen). Report gains a Market diversity section: family counts/shares, priced coverage, median offered markets, catalogue-only statement (player props and other markets with no model/data remain unpriced — an invented edge is worse than no price), and a guard flagging any family over 35% of selections (basis: largest historical share 31.0% halves on 10 Dec; 2 Dec 20.8%, 11 Dec 27.3%) with the reason required in the report.
+- Verifier: `test_market_diversity_f308` (max-edge story-aligned, tie-break, no unaligned hijack, diversity counts/flag/no-flag) + `test_phase3_edge_gate`; 11 Dec dry-run simulation.
+- Register note: Filed as F-308, next after F-307; F-302–F-304 reserved as live-only (see F-305 note).
 ### F-310 — Board shipped longshots against the bookmaker, negative-edge and maths-error picks, and no-bets with no written reason (Batch A, board audit 11 Dec 2026)
 
 - Date: 2026-12-11 (board audit of both 11 Dec boards; fix approved same day)
@@ -3918,3 +3929,4 @@
 - Fix: `data_line` per fixture (Data score, previews, xG basis real/proxy/mirrored/none, odds age; thin-data labelled with `slip_eligible_default=False`), `data_line_completeness`, and `category_contents` (legs/target/short_by/reason_if_short, using eligible-pool counts when supplied).
 - Verifier: data-line/category tests in `files/tests/test_board_honesty.py`; dry-run above.
 - Register note: see F-314.
+

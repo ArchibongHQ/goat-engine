@@ -2116,6 +2116,91 @@ def _load_gated_slips():
     return slips
 
 
+
+# F-308 (11 Dec 2026): market-diversity evidence + guard. Threshold
+# basis: the largest single-family share on the historical boards
+# with family data (2 Dec halves 20.8%, 10 Dec halves 31.0%, 11 Dec
+# 1x2 27.3%) — 35% sits above every observed board, so a flag means
+# a genuinely new concentration, not normal variation. The guard
+# FLAGS and requires the reason printed below; it never forces
+# diversity against value.
+DIVERSITY_SHARE_FLAG = 0.35
+
+
+def market_diversity(verdicts, events=None):
+    """Family distribution of selections + priced/offered coverage.
+
+    Returns counts/shares per market_family, the priced-family
+    coverage (evaluated_families best_line present), the offered
+    market count per fixture when events are supplied, and any
+    family over DIVERSITY_SHARE_FLAG with its share. Catalogue-only
+    markets (player props, exact-score and other markets with no
+    model/data behind them) are named in the render, not priced
+    here — pricing them without data would invent edges."""
+    sel = [v for v in verdicts if v.get("verdict") == "SELECTION"]
+    counts = Counter(v.get("market_family") or "unknown" for v in sel)
+    n = len(sel)
+    shares = {f: (c / n if n else 0.0) for f, c in counts.items()}
+    priced = Counter()
+    for v in sel:
+        for fam, info in (v.get("evaluated_families") or {}).items():
+            if isinstance(info, dict) and info.get("best_line"):
+                priced[fam] += 1
+    offered = []
+    for e in events or []:
+        if isinstance(e, dict):
+            ms = ((e.get("odds") or {}).get("markets")
+                  or e.get("markets") or [])
+            offered.append(len(ms))
+    offered.sort()
+    median_offered = (offered[len(offered) // 2] if offered else None)
+    flagged = sorted(((f, shares[f]) for f in counts
+                      if shares[f] > DIVERSITY_SHARE_FLAG),
+                     key=lambda t: -t[1])
+    return {"selections": n, "counts": dict(counts),
+            "shares": shares, "priced_coverage": dict(priced),
+            "priced_families": len(priced),
+            "median_offered_markets": median_offered,
+            "flagged": flagged,
+            "threshold": DIVERSITY_SHARE_FLAG}
+
+
+def market_diversity_section(verdicts, events=None):
+    d = market_diversity(verdicts, events)
+    rows = "".join(
+        "<tr><td>%s</td><td>%d</td><td>%.1f%%</td><td>%d</td></tr>"
+        % (esc(fam), c, 100.0 * d["shares"][fam],
+           d["priced_coverage"].get(fam, 0))
+        for fam, c in sorted(d["counts"].items(),
+                             key=lambda kv: -kv[1]))
+    flag_html = ""
+    for fam, share in d["flagged"]:
+        flag_html += (
+            "<p class='note'><b>Diversity flag:</b> %s is %.1f%% of "
+            "%d selections, over the %.0f%% guard threshold. Reason "
+            "required: this concentration must be explained by "
+            "per-fixture best-vs-chosen edge deltas (value genuinely "
+            "sitting there), not by story order or pool starvation "
+            "— see F-308.</p>"
+            % (esc(fam), 100.0 * share, d["selections"],
+               100.0 * d["threshold"]))
+    offered = d["median_offered_markets"]
+    offered_txt = ("median %d offered markets per fixture; "
+                   % offered) if offered is not None else ""
+    return (
+        "<h2 id=\"diversity\">Market diversity</h2>\n"
+        "<p class='sub'>%s%d market families priced (best line "
+        "evaluated per fixture). The remaining offered markets are "
+        "catalogue-only: player props and other markets with no "
+        "player/event model or data behind them are not priced, "
+        "because an edge invented without data is worse than no "
+        "price. Each fixture's pick is the max calibrated edge "
+        "among its story-aligned gated markets (F-308).</p>\n"
+        "<table><tr><th>Family</th><th>Selections</th><th>Share</th>"
+        "<th>Fixtures priced</th></tr>%s</table>\n%s"
+        % (offered_txt, d["priced_families"], rows, flag_html))
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -2487,6 +2572,8 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
 <h2 id="codes">Slip codes</h2>
 {slip_table(slips, codes, display)}
+
+{market_diversity_section(verdicts, events)}
 
 <h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
 <p class="sub">{esc(cov_line)}</p>
