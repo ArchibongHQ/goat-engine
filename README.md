@@ -207,6 +207,8 @@ A full board audit landed as nine batches, each through its own branch and PR:
 
 **Pipeline health.** Each stage records its result, and a separate health tick (06:05 WAT, then hourly) checks that the morning stages ran and delivered. A stage that never ran, or a delivery that never landed, raises an alert — the failure mode this guards against is a quiet morning that looks like a quiet day.
 
+**Delivery completeness guard (F-317).** The ledger checks absence, not just failure. On a ledger-recorded channel (Telegram), once any part of a board — codes, report or all-fixtures — is recorded as sent, every part must be sent; a part that was never attempted, or is stuck at intended, ambiguous or not-sent, is named in an alert from the 06:05 health tick the same morning. A withheld-only day counts as complete, and an unreadable ledger alerts instead of staying silent. This guard exists because on 8 December the codes message was never attempted and nothing noticed that day. Honest scope: WhatsApp and main-chat sends are not recorded in this ledger yet, so the guard cannot verify them.
+
 **Scoring.** Selections settle nightly against results. Scoring reports:
 
 - **Hit rate against claimed confidence** — the first objective: a 60% claim should land about 60% of the time.
@@ -401,7 +403,7 @@ Contributions follow the Standard Procedure above: branch, atomic signed commits
 
 Sequencing verified 11 Dec 2026.
 
-- **Done:** story-first selection with fall-through and honest No bets; Phase 5 hard-integrity self-check (hard legs label/exclude, systemic withhold cap 0.40, model disagreement labelled); 13 slips with leading-digit bands and identical-slip deduplication; board gate (40% floor, 25-point edge cap, five no-bet buckets); audit batches A–I; delivery to main chat, Telegram and WhatsApp with ledger supersession; 06:05 pipeline health alert; nightly settlement with Brier and tiered CLV; negative-binomial corners pricing built, proof failed, refit landed, flag OFF pending re-proof; eligibility/honesty/coverage wiring rendered on the board; generated family/slip tables from the 22-key register with bands read from config.
+- **Done:** story-first selection with fall-through and honest No bets; Phase 5 hard-integrity self-check (hard legs label/exclude, systemic withhold cap 0.40, model disagreement labelled); 13 slips with leading-digit bands and identical-slip deduplication; board gate (40% floor, 25-point edge cap, five no-bet buckets); audit batches A–I; delivery to main chat, Telegram and WhatsApp with ledger supersession; 06:05 pipeline health alert with delivery completeness guard (F-317); nightly settlement with Brier and tiered CLV; negative-binomial corners pricing built, proof failed, refit landed, flag OFF pending re-proof; eligibility/honesty/coverage wiring rendered on the board; generated family/slip tables from the 22-key register with bands read from config.
 - **Next:** fitted calibration at ~30 scored days (8 honest days in the cleaned sample today), replacing the interim band map; corners held-out re-proof of the refit before the corners flag can flip; widening priced-family coverage where the printed not-priced list shows gaps the data can support.
 - **Ongoing:** the Sunday improvement loop — proposed changes kept only when they measurably improve on held-out data; findings filed, fixed and verified as separate passes.
 
