@@ -3796,7 +3796,7 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
             % len(eligible)), counts
 
 
-# F-325: halves super-family concentration guard. Fresh board 11 Dec:
+# F-326: halves super-family concentration guard. Fresh board 11 Dec:
 # halves+both_halves 36/51 selections (70.6%), Top 5 5/5, Defensible
 # 9/10. Correlated-theme exposure: many legs driven by one model
 # basis behave as one oversized position when that basis is wrong.
@@ -3896,7 +3896,7 @@ def apply_halves_guard(built, eligible, cfg=None):
         if bad:
             slip["combined_odds"] = combined_odds(
                 slip["legs"])
-            note = ("raw-edge quarantine (F-325): %s dropped %d "
+            note = ("raw-edge quarantine (F-326): %s dropped %d "
                     "leg(s) with claimed raw edge >%.0fpts, ships "
                     "short with counted reason"
                     % (name, len(bad), RAW_EDGE_QUARANTINE_PTS))
@@ -3933,7 +3933,7 @@ def apply_halves_guard(built, eligible, cfg=None):
             legs.sort(key=lambda l: tuple(l.get("story_conviction")
                                           or ()), reverse=True)
         slip["combined_odds"] = combined_odds(legs)
-        note = ("halves guard (F-325): %s halves+both_halves capped "
+        note = ("halves guard (F-326): %s halves+both_halves capped "
                 "at %.0f%% (%d swapped for non-halves, %d dropped, "
                 "no negative-value pad)"
                 % (name, 100 * HALVES_MAX_SHARE, swapped, dropped))
@@ -4044,7 +4044,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         cfg = load_config()
     elif isinstance(cfg, str):
         cfg = load_config(cfg)
-    # F-325 family haircut on copies: ranking/gate edges shrunk by
+    # F-326 family haircut on copies: ranking/gate edges shrunk by
     # partial-pooling family gap; original verdicts untouched. Runs
     # here so report and booker build identical slips.
     verdicts = [haircut_copy(v) if isinstance(v, dict) else v
@@ -4321,7 +4321,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         if not _info.get("legs") and not _info.get("empty_reason"):
             _info["empty_reason"] = (
                 "no qualifying selections after family haircut / "
-                "raw-edge quarantine / halves guard (F-325)")
+                "raw-edge quarantine / halves guard (F-326)")
     apply_exact_duplicate_dedup(out)
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).

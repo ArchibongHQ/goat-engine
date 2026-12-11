@@ -235,7 +235,7 @@ class MainEndToEndCase(unittest.TestCase):
                             for s in written))
 
 
-def _table_html(rows):  # F-325: honesty section required
+def _table_html(rows):  # F-326: honesty section required
     """Minimal slip-codes table: rows is a list of (display, legs, code_html)."""
     body = "".join(
         f"<tr><td>{i}. {d}</td><td class='num'>{n}</td>"
