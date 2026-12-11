@@ -185,16 +185,16 @@ GISMO_BASE = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/"
 # Live gismo re-fetch is NOT wired in this slice (see module docstring).
 # The constant is recorded here so the follow-up has the verified base URL.
 
-# D12 slip arithmetic (handover patch P-A6-01): the approved 12 slip
+# D12 slip arithmetic (handover patch P-A6-01): the approved 13 slip
 # categories (Peter, 2 Dec 2026 ~08:47 WAT, replacing the old 22,
 # plus xg_10, Peter-ordered 5 Dec 2026, plus nonsenior, D-17,
-# Peter, 10 Dec 2026),
+# Peter, 10 Dec 2026, plus Top 5 trial, F-327 11 Dec 2026),
 # normalised the same way for the plan names and the file spellings.
 # NE19: the old 22 names moved to RETIRED_SLIP_CATEGORIES below
 # ("defensible10" and "overnight" carry over into the new 12, so they
 # are approved, not retired).
 APPROVED_SLIP_CATEGORIES = (
-    "3odds", "100odds", "1000odds", "lotteryticket", "20000odds",
+    "3odds", "top5", "100odds", "1000odds", "lotteryticket", "20000odds",
     "defensible10", "matchresult10", "halves10", "corners10", "xg10",
     "nonsenior", "overnight",
 )
@@ -206,7 +206,7 @@ RETIRED_SLIP_CATEGORIES = (
     "ladderover15", "ladderover25",
     # NE19: the old 22 slip categories retired 2 Dec 2026 when Peter
     # approved the 10-slip structure. "defensible10" and "overnight"
-    # are NOT listed here -- they carry over into the approved 12.
+    # are NOT listed here -- they carry over into the approved 13.
     "strongest5", "top3treble", "3oddsslip", "top10singles",
     "bestvalue5", "valueaccamax10", "topbest20",
     "40best", "goals", "matchresult", "handicapdnb", "btts", "halves",
@@ -499,7 +499,7 @@ def check_slip_arithmetic(slips_raw, wanted, by_id):
     """D12 slip arithmetic (handover patch P-A6-01).
 
     Per wanted category: leg count <= 40; the category is one of the
-    approved 12 (retired names are a finding); legs are ranked by the
+    approved 13 (retired names are a finding); legs are ranked by the
     ranking score, non-increasing; a recorded mean_combined_score
     recomputes as the mean of the ranking scores OR of combined_score
     within 0.05 — the recorded field is ambiguous (on the 1 Dec board
@@ -534,7 +534,7 @@ def check_slip_arithmetic(slips_raw, wanted, by_id):
             findings.append("%s is a retired slip category — must not be built"
                             % name)
         elif norm not in APPROVED_SLIP_CATEGORIES:
-            findings.append("%s is not one of the approved 12 slip categories"
+            findings.append("%s is not one of the approved 13 slip categories"
                             % name)
         scores = []
         combined = []

@@ -27,11 +27,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +43,5 @@ jobs:
           rc=$?
           grep -E "^(FAIL|ERROR):" /tmp/suite.log | head -20 > /tmp/fails.txt
           cat /tmp/fails.txt | while read -r line; do echo "::error::$line"; done
-          if [ -s /tmp/fails.txt ]; then gh pr comment ${{ github.event.pull_request.number }} --body-file /tmp/fails.txt || true; fi
           tail -5 /tmp/suite.log
           exit $rc
