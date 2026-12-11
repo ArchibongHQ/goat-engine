@@ -88,6 +88,33 @@ _R_AND_TOTALS_AND = re.compile(
     r"(Home|Draw|Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)")
 
 
+_EXACT_NAME_FAMILY = {
+    "1X2": "1x2", "Draw No Bet": "draw_no_bet",
+    "Double Chance": "double_chance", "GG/NG": "btts",
+    "Home O/U": "team_totals", "Away O/U": "team_totals",
+    "Handicap": "handicap_3way", "Goal Bounds": "goal_bounds",
+    "Home Team Total Corners": "corners",
+    "Away Team Total Corners": "corners",
+    "1st Half - Total": "halves", "2nd Half - Total": "halves",
+    "1st Half - Over/Under": "halves", "2nd Half - Over/Under": "halves",
+    "Home To Win Either Half": "halves", "Away To Win Either Half": "halves",
+    "Home To Win Both Halves": "halves", "Away To Win Both Halves": "halves",
+}
+
+def _resolve_family(pick):
+    fam = pick.get("market_family")
+    if fam == "excluded_goals":
+        return "excluded_number_of_goals"
+    if fam:
+        return fam
+    market = str(pick.get("market") or "")
+    if market.startswith("Both Halves Under"):
+        return "both_halves"
+    if market.startswith("Both Halves Over"):
+        return "both_halves"
+    return _EXACT_NAME_FAMILY.get(market)
+
+
 def market_grade_key(pick):
     """Canonical grade key for one pick, from the pick's own market id/line.
 
@@ -99,7 +126,7 @@ def market_grade_key(pick):
     not_gradeable. A market WITH a rule but bad/missing data still gets
     its key here; the rule itself refuses the data with not_gradeable.
     """
-    fam = pick.get("market_family")
+    fam = _resolve_family(pick)
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
     if not fam and market == "1X2":
@@ -388,10 +415,8 @@ def grade_goat_pick(pick, result_row):
         if (str(pick.get("market_id")) == "18"
                 and re.match(r"^(Over|Under) \d+(\.\d+)?$", outcome)):
             fam = "totals"
-        elif market == "1X2":
-            fam = "1x2"
-        elif market in ("1st Half - Total", "2nd Half - Total"):
-            fam = "halves"
+        else:
+            fam = _resolve_family(pick)
     if fam == "excluded_goals":
         fam = "excluded_number_of_goals"
     try:
