@@ -3,7 +3,9 @@
 
 The 13-slip list: calibrated edge ranks the top-N slips, story
 conviction keeps the odds-target slips, Top 5 is a new provisional
-slip, Opp-1 exact-duplicate dedup is removed, the 1000-odds cap is
+slip, Opp-1 exact-duplicate dedup stays (re-affirmed 11 Dec 2026,
+D-21: identical leg sets emit one slip, never a duplicate code),
+the 1000-odds cap is
 40, Overnight is uncapped, VERIFIER_FLAG legs stay out of slips,
 "Daily Top 40" retires as a product name, and Top 20 stays a board
 list, never a slip. Thin days ship short with a reason, never pad.
@@ -160,11 +162,13 @@ class TestFlagWiring(unittest.TestCase):
 class TestRankKeys(unittest.TestCase):
     def test_top_n_ranked_by_edge_when_flag_on(self):
         # Leg i has edge i and combined 100-i, so the edge order and
-        # the combined order are exact reverses. 12 legs: the
-        # Defensible 10 takes 10, so it differs from the 12-leg
-        # Lottery ticket and the old Opp-1 dedup leaves it alone.
+        # the combined order are exact reverses. 12 legs at 2.50: the
+        # odds-target slips stop short of the full pool, so the
+        # 12-leg Lottery ticket is not an exact duplicate of an
+        # earlier slip and the Opp-1 dedup leaves it (and the
+        # Defensible 10) alone in both flag states.
         cfg = load_cfg()
-        vs = [mk(i, edge=float(i), combined=100.0 - i, odds=1.50)
+        vs = [mk(i, edge=float(i), combined=100.0 - i, odds=2.50)
               for i in range(12)]
         with Phase4On(True):
             out = slip_builder.build_slips(vs, None, cfg)
@@ -393,27 +397,28 @@ class TestVerifierFlag(unittest.TestCase):
             self.assertNotIn("sr:match:91000001", ids, name)
 
 
-class TestDedupRemoved(unittest.TestCase):
-    def test_identical_sets_survive_when_flag_on(self):
+class TestIdenticalSlipGuard(unittest.TestCase):
+    def test_identical_sets_dedup_in_both_flag_states(self):
         # A 5-leg pool: lottery (top 40) and the 20,000-odds
-        # accumulate both take all 5 — identical leg sets. Flag ON
-        # they must BOTH keep their legs; flag OFF the later slip is
-        # emptied by the Opp-1 dedup (the old behaviour).
+        # accumulate both take all 5 — identical leg sets. The
+        # Opp-1 dedup runs flag ON and OFF (re-affirmed 11 Dec
+        # 2026, D-21): the first identical slip in board order
+        # keeps its legs, later duplicates are emptied with a
+        # recorded reason, so no duplicate code can be minted.
         cfg = load_cfg()
         vs = [mk(i, edge=float(i), combined=90.0 - i, odds=1.50)
               for i in range(5)]
-        with Phase4On(True):
-            out = slip_builder.build_slips(vs, None, cfg)
-        self.assertEqual(len(out["lottery_ticket"]["legs"]), 5)
-        self.assertEqual(len(out["twenty_thousand_odds"]["legs"]), 5)
-        self.assertNotIn("duplicate_of", out["twenty_thousand_odds"])
-        with Phase4On(False):
-            out = slip_builder.build_slips(vs, None, cfg)
-        self.assertEqual(out["twenty_thousand_odds"]["legs"], [])
-        # hundred_odds is first in board order among the identical
-        # slips, so it is the kept one.
-        self.assertEqual(out["twenty_thousand_odds"]["duplicate_of"],
-                         "hundred_odds")
+        for flag_on, kept in ((True, "top_5"),
+                              (False, "hundred_odds")):
+            with Phase4On(flag_on):
+                out = slip_builder.build_slips(vs, None, cfg)
+            # The kept slip is the first in board order among the
+            # identical slips (top_5 exists only flag ON).
+            self.assertEqual(len(out[kept]["legs"]), 5, flag_on)
+            for dup in ("lottery_ticket", "twenty_thousand_odds"):
+                self.assertEqual(out[dup]["legs"], [], (flag_on, dup))
+                self.assertEqual(out[dup]["duplicate_of"], kept,
+                                 (flag_on, dup))
 
 
 class TestNames(unittest.TestCase):
