@@ -88,6 +88,33 @@ _R_AND_TOTALS_AND = re.compile(
     r"(Home|Draw|Away)\s*(?:&|and)\s*(Over|Under)\s+([\d.]+)")
 
 
+_EXACT_NAME_FAMILY = {
+    "1X2": "1x2", "Draw No Bet": "draw_no_bet",
+    "Double Chance": "double_chance", "GG/NG": "btts",
+    "Home O/U": "team_totals", "Away O/U": "team_totals",
+    "Handicap": "handicap_3way", "Goal Bounds": "goal_bounds",
+    "Home Team Total Corners": "corners",
+    "Away Team Total Corners": "corners",
+    "1st Half - Total": "halves", "2nd Half - Total": "halves",
+    "1st Half - Over/Under": "halves", "2nd Half - Over/Under": "halves",
+    "Home To Win Either Half": "halves", "Away To Win Either Half": "halves",
+    "Home To Win Both Halves": "halves", "Away To Win Both Halves": "halves",
+}
+
+def _resolve_family(pick):
+    fam = pick.get("market_family")
+    if fam == "excluded_goals":
+        return "excluded_number_of_goals"
+    if fam:
+        return fam
+    market = str(pick.get("market") or "")
+    if market.startswith("Both Halves Under"):
+        return "both_halves"
+    if market.startswith("Both Halves Over"):
+        return "both_halves"
+    return _EXACT_NAME_FAMILY.get(market)
+
+
 def market_grade_key(pick):
     """Canonical grade key for one pick, from the pick's own market id/line.
 
@@ -99,7 +126,7 @@ def market_grade_key(pick):
     not_gradeable. A market WITH a rule but bad/missing data still gets
     its key here; the rule itself refuses the data with not_gradeable.
     """
-    fam = pick.get("market_family")
+    fam = _resolve_family(pick)
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
     if not fam and market == "1X2":
@@ -134,6 +161,8 @@ def market_grade_key(pick):
                "shots_on_target", "draw_or_btts", "anytime_goalscorer"):
         return fam
     if fam == "halves":
+        if "Win Both Halves" in market:
+            return "halves:wbh"
         if "Win Either Half" in market:
             return "halves:weh"
         if "Double Chance" in market:
@@ -388,6 +417,10 @@ def grade_goat_pick(pick, result_row):
         if (str(pick.get("market_id")) == "18"
                 and re.match(r"^(Over|Under) \d+(\.\d+)?$", outcome)):
             fam = "totals"
+        else:
+            fam = _resolve_family(pick)
+    if fam == "excluded_goals":
+        fam = "excluded_number_of_goals"
     try:
         # D-12: the market's grade key is resolved FIRST. A market with
         # no rule fails loudly here, before any branch can return it as
@@ -522,6 +555,17 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "halves":
+            if "Win Both Halves" in market:
+                side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
+                if side is None or outcome not in ("Yes", "No"):
+                    return _not_gradeable(f"unparseable Win Both Halves market: {market!r}")
+                graded = _grade_via_leg(f"wbh_{side}", mr, odds)
+                if outcome == "No" and graded.get("outcome") in ("W", "L"):
+                    won = graded["outcome"] == "L"
+                    graded = {**graded, "outcome": "W" if won else "L",
+                              "profit_fraction": (odds - 1) if won and odds else (-1 if not won else None),
+                              "profit_units": (odds - 1) if won and odds else (-1 if not won else None)}
+                return graded
             if "Win Either Half" in market:
                 side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
                 if side is None:
