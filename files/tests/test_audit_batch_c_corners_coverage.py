@@ -130,7 +130,9 @@ class CoverageTest(unittest.TestCase):
         for fam in ("team_totals", "asian_handicap", "handicap_3way"):
             self.assertEqual(mc.FAMILY_STAGE[fam], "partial")
         self.assertEqual(mc.FAMILY_STAGE["anytime_goalscorer"], "not priced")
-        self.assertEqual(len(mc.FAMILY_MARKETS), 22)
+        # F-327: canonical 22 + double_chance_total
+        self.assertEqual(len(mc.FAMILY_MARKETS), 23)
+        self.assertIn("double_chance_total", mc.FAMILY_MARKETS)
 
 
 if __name__ == "__main__":

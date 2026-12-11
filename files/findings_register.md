@@ -4052,3 +4052,15 @@
 - Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/03-data-backing.md`, `04-coherence.md`; replay of fresh verdicts through gated board: 51 -> 28 selections, 21 coherence-blocked, 0 negative-EV/raw<=0 shipped, remaining violations none.
 - Status: fixed
 - Fix: c_hat = raw - band discount capped at raw (discount credited, uplift never); confidence/value/raw/EV recomputed on single calibrated push-adjusted basis; hard-block raw<=0, value<=0, EV<0, evidence delta >10 selection / >5 slips, odds-implied-only; Both Halves Beta shrinkage toward evidence recomputation or 0.65 prior (weight 10); DC/DNB printed p_win_dc/p_push/dc_basis; fall-through story-directed only. Research: Efron-Morris shrinkage, Brown 2008, Guo et al. 2017 calibration.
+
+### F-327 — Market register/story pool covered 17 of 316 offered market types
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/market_register.py`, `files/story_selector.py`, `files/market_coverage.py`.
+- Claim: inventory audit 08: 316 distinct names, 69.3% of rows outside the 22-family register; story pool 17 types, no AH/team totals/clean sheet/corner handicap. Root causes: Asian Handicap is name "Handicap" with "Asian" in the desc (indexer checked the name, all AH rows landed ah_euro, zero AH legs); team totals are "Home O/U"/"Away O/U" (indexer required "total goals", zero indexed, synthetic [o,o*1.5] devig); Corner Handicap misfiled into goals-handicap bucket.
+- Evidence: `board-audit-fresh-2026-12-11/08-inventory-detail.md`; register replay on recorded 11 Dec inventory (status-0 rows 25,796, 314 names): selectable 11,368 rows/66 names, shadow 5,986/85, record-only 8,442/163, unmapped 0; richest fixture replay 98 story legs/22 market types (AH 16, Handicap 14, Team Over 7, Clean Sheet shadow 2, Draw or BTTS 1, Excluded 3, DC&Total 3).
+- Status: fixed
+- Fix: `market_register.classify_market` maps every name to family+stage (selectable/shadow/record-only with named reason, unknown counted unmapped); story arms added from the one score grid: AH by desc, handicap 3-way, team totals all offered lines with real pair devig, clean sheet shadow (eligible=False, proof pending), draw-or-BTTS, excluded goals, goal bounds 1-2..3-5, result+totals lines 0.5-4.5, double-chance & total; corners extended types shadow in register (Batch D owns corners pricing; existing total/team Over path unchanged); coverage table offered/priced/selectable + register denominator. Player/bookings/exact/timing record-only counted, never selectable without a data basis.
+- Research: Dixon & Coles 1997 score grid -- one joint distribution prices all groupings coherently (predictionengine.app/learn/dixon-coles-soccer-model; sekin.in Dixon-Coles write-up, checked 11 Dec); unproven families shadow until proof, apparent edge from uncalibrated model is usually model error (footinsights.com "Can you beat the bookmaker with maths?"); coverage denominators published (dev.to coverage-gate audit).
+- Verifier: `files/tests/test_market_register_expand.py` (7 tests) plus neighbouring story/corners-coverage suites.
