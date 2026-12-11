@@ -3976,3 +3976,13 @@
 - Fix: `gs.main_basis_early_model` recalibrates the agent model onto the main basis before pricing, treating agent lambdas as preview xG: total 50/50 with book-implied total, split 60/40 toward book-fitted split, 1X2 triple 60% Poisson / 40% de-vigged book, half for-rates rescaled coherent with recalibrated lambdas. Measured half rates (D-18) and corners untouched. Original agent values preserved under `agent_model`. The 25-pt cap is NOT weakened (pinned by test).
 - Verifier: `files/tests/test_early_edge_main_basis.py` (5 tests); recorded-board re-proof above, scratch only.
 - Follow-up: max-edge selection with no story input still claims median value edge ~13 vs main ~3.4; story selector at 22:00 remains the structural fix.
+
+### F-320 — WhatsApp/main-chat sends unverifiable by completeness guard
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/delivery_ledger.py`, pipeline cron mirror.
+- Claim: F-317 guard covered Telegram only; WhatsApp board/all-fixtures/Feeling Lucky and main-chat delivery had no ledger entries, so a missing send on those channels could not alert.
+- Evidence: `~/workspace/daily-runs/2026-12-11/run_log_2026-12-11.md` WhatsApp landing verified from cron run history; `python3 files/delivery_ledger.py completeness --run-date 2026-12-11` showed no WhatsApp/main channel before backfill.
+- Status: fixed
+- Fix: `record_channel_delivery` + `record-delivery` CLI record WhatsApp/main sends from evidence only (cron run verified / read-back), append-only, identical evidence deduplicates, corrected board creates attempt-N. Completeness expectations are channel-aware: WhatsApp board+all_fixtures+feeling_lucky, main codes/report/all_fixtures, Telegram unchanged. Pipeline cron instructs recording after verification/presentation; never record without evidence, never resend. 11 Dec backfilled from run-log cron-run evidence.

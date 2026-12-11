@@ -83,6 +83,11 @@ Every send records the byte length and SHA-256 of exactly what went
 out (see ``content_digest`` / ``proof_for_text`` / ``proof_for_file``).
 Resolution of an unresolved entry is completion, not a rewrite.
 
+WhatsApp/main-chat coverage (F-320, 11 Dec 2026): record_channel_delivery
+records those sends from evidence (cron run verified / read-back), and
+completeness expectations are channel-aware (WhatsApp board +
+all-fixtures + Feeling Lucky; main codes/report/all-fixtures).
+
 Delivery completeness guard (F-317, 11 Dec 2026): the 8 Dec codes
 message was never attempted -- no INTENDED entry, so dedupe and
 integrity both stayed silent and the gap surfaced only in a later
@@ -949,6 +954,55 @@ def ledger_integrity_check(ledger_or_path):
             "duplicate_notices": dupes}
 
 
+def record_channel_delivery(path, run_date, channel, artifact, evidence,
+                            source_file=None, content=None):
+    """Record a WhatsApp/main-chat delivery from evidence (F-320).
+
+    These channels have no Bot-API message_id; SENT requires a written
+    evidence string (cron run id verified succeeded, message id, or
+    read-back note) -- never a bare claim, never a resend. Append-only:
+    re-recording identical evidence is a deduplicated no-op returning
+    the existing key; new evidence (corrected board) creates a new
+    attempt-N entry, history untouched. ``channel`` is prefixed, e.g.
+    ``whatsapp:<chat_id>`` / ``main:<chat_id>``.
+    """
+    if not evidence or not str(evidence).strip():
+        raise ValueError("record_channel_delivery requires evidence")
+    if channel_kind(channel) == "telegram" and ":" not in str(channel):
+        raise ValueError("channel must be prefixed whatsapp:/main:/telegram:")
+    if source_file is not None and content is None:
+        content = proof_for_file(source_file)
+    ledger = load_ledger(path)
+    _k, latest = _latest_entry(ledger, run_date, artifact, channel)
+    if latest is not None and latest.get("status") == SENT \
+            and latest.get("evidence") == evidence:
+        return {"key": _k, "status": SENT, "deduplicated": True}
+    attempt_number = (latest.get("attempt_number", 1) + 1) if latest else 1
+    key = make_key(run_date, artifact, channel, attempt=attempt_number)
+    now = _now_iso()
+    ledger["entries"][key] = {
+        "run_date": run_date, "artifact": artifact,
+        "chat_id": str(channel), "channel": str(channel),
+        "channel_kind": channel_kind(channel), "status": SENT,
+        "message_id": None, "message_ids": [], "evidence": evidence,
+        "created_at_utc": now, "updated_at_utc": now,
+        "note": evidence, "attempt_number": attempt_number,
+        "prior_key": _k,
+        "source_file": (os.path.basename(source_file) if source_file
+                        and os.path.basename(source_file) == artifact else None),
+        "artifact_label_derived": False,
+        "content_sha256": content.get("content_sha256") if content else None,
+        "byte_length": content.get("byte_length") if content else None,
+        "attempts": [{"at_utc": now, "ok": True, "http_code": None,
+                      "error_code": None, "kind": "channel-delivery",
+                      "error": None, "message_ids": [], "status": SENT,
+                      "note": evidence,
+                      **({"content": content} if content else {})}],
+    }
+    _save_ledger(path, ledger)
+    return {"key": key, "status": SENT, "deduplicated": False}
+
+
 # --------------------------------------- delivery completeness (F-317) ---
 # Expected artifact families per channel for a delivered board. Names
 # in the ledger vary by sender vintage (codes_text_regen,
@@ -956,6 +1010,29 @@ def ledger_integrity_check(ledger_or_path):
 # all_fixtures_replacement), so completeness is judged on the family,
 # never the exact label.
 EXPECTED_FAMILIES = ("codes", "report", "all_fixtures")
+# F-320: channel-aware expectations. WhatsApp board job carries codes
+# text + report attachment in ONE message, so its family is "board";
+# Feeling Lucky is WhatsApp-only. Main chat gets codes/report/fixtures.
+CHANNEL_EXPECTED_FAMILIES = {
+    "telegram": EXPECTED_FAMILIES,
+    "whatsapp": ("board", "all_fixtures", "feeling_lucky"),
+    "main": EXPECTED_FAMILIES,
+}
+
+
+def channel_kind(channel):
+    """telegram/whatsapp/main from a ledger channel id. Prefixed ids
+    (``whatsapp:<chat>``, ``main:<chat>``) name their kind; bare ids
+    are legacy Telegram chat ids."""
+    name = str(channel or "").lower()
+    for kind in ("whatsapp", "main", "telegram"):
+        if name.startswith(kind + ":") or name == kind:
+            return kind
+    return "telegram"
+
+
+def expected_families(channel):
+    return CHANNEL_EXPECTED_FAMILIES[channel_kind(channel)]
 
 
 def artifact_family(artifact):
@@ -963,6 +1040,11 @@ def artifact_family(artifact):
     for sends outside the board set (corrections, late-added, agent
     replies, withheld notices)."""
     name = str(artifact or "").lower()
+    if "feeling_lucky" in name or "feeling-lucky" in name:
+        return "feeling_lucky"
+    if name.startswith("whatsapp_board") or name == "board" \
+            or name.startswith("board_"):
+        return "board"
     if name.startswith("codes"):
         return "codes"
     if name.startswith("all_fixtures"):
@@ -1021,7 +1103,7 @@ def delivery_completeness(ledger_or_path, run_date):
         }
         if not chan["sent"]:
             continue  # withheld-only or nothing sent: not partial
-        for family in EXPECTED_FAMILIES:
+        for family in expected_families(chat_id):
             if family not in chan["sent"]:
                 seen = sorted(set(chan["statuses"].get(family, [])))
                 missing.append({
@@ -1030,6 +1112,8 @@ def delivery_completeness(ledger_or_path, run_date):
                     "statuses_seen": seen})
     return {"ok": not missing, "run_date": run_date,
             "expected_families": list(EXPECTED_FAMILIES),
+            "channel_expected_families": {
+                k: list(v) for k, v in CHANNEL_EXPECTED_FAMILIES.items()},
             "channels": detail, "missing": missing}
 
 
@@ -1224,6 +1308,14 @@ def _cli_completeness(args):
     return 0 if report["ok"] else 2
 
 
+def _cli_record_delivery(args):
+    out = record_channel_delivery(args.ledger, args.run_date, args.channel,
+                                  args.artifact, args.evidence,
+                                  source_file=args.source_file)
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
 def _cli_escalate(args):
     key = make_key(args.run_date, args.artifact, args.chat_id,
                    attempt=args.attempt)
@@ -1293,6 +1385,21 @@ def main(argv):
                        "board artifact went out; exit 2 naming gaps")
     p.add_argument("--run-date", required=True)
     p.set_defaults(func=_cli_completeness)
+
+    p = sub.add_parser("record-delivery", help="record a WhatsApp/"
+                       "main-chat delivery from evidence (F-320); "
+                       "identical evidence deduplicates, never resends")
+    p.add_argument("--run-date", required=True)
+    p.add_argument("--channel", required=True,
+                   help="whatsapp:<chat_id> or main:<chat_id>")
+    p.add_argument("--artifact", required=True,
+                   help="whatsapp_board / all_fixtures / feeling_lucky / "
+                        "codes_text / report.html")
+    p.add_argument("--evidence", required=True,
+                   help="cron run id verified succeeded / message id / "
+                        "read-back note")
+    p.add_argument("--source-file", default=None)
+    p.set_defaults(func=_cli_record_delivery)
 
     p = sub.add_parser("escalate", help="append-only escalation of an "
                        "AMBIGUOUS entry (never a resend)")
