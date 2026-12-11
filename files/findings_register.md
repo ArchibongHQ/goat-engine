@@ -4031,16 +4031,6 @@
 - Research: TOCTOU guidance — re-validate at point of use, never trust a stale check (tacnode.io/glossary/race-condition; nhimg.org TOCTOU explainer); closing line is the last pre-kickoff price, so a post-kickoff leg has no valid pre-match price basis (fasthorseswin.com/calculator/closing-line-value; polycoolapp.com/learn/live-betting on in-play repricing/suspension). Parameter note: 30 min is Peter's approved delivered-board buffer, wider than the prior 10, absorbing bind-to-mint delay observed 11 Dec.
 - Verifier: `files/tests/test_f324_audit_batch_a.py` (4 checks) plus neighbouring slip-eligibility/empty-category tests.
 
-### F-326 — Verifier supported=0/51: integrity and model opinion folded into one outcome; D12 stale
-
-- Date: 2026-12-11
-- Severity: HIGH
-- Source: `files/engine/phase5_checks.py`, `files/engine/goal_verifier.py`, `files/engine/goat_verifier_rederive.py`.
-- Claim: fresh-board self-check contradicted 46/51, supported 0, unverified 15. Root cause structural, not board quality: SUPPORTED required AGREE, AGREE required every D-check to agree, including model-disagreement D4/D5/D6 which penalise the claimed edge by construction (D6 38/51, D5 35/51, D4 22/51). The 5 legs with all hard checks agreeing but D4 CANNOT_DERIVE counted UNVERIFIED, and 10 NO_BET legs diluted unverified 5 -> 15. VERIFIER_FLAG carried no scope, so hard and model flags were indistinguishable on the board (58/127 slip legs). D12 still approved 12 categories (Top 5 missing) and demanded combined-score order on slips ranked by calibrated edge / story conviction / calibrated_p, flagging every slip.
-- Evidence: audit 04-coherence.md; replay of recorded `engine_selfcheck_result_2026-12-11.json` through the fix: supported 44, contradicted 7 (the hard D7/D8 legs, none on slips), unverified 0, model disagreement 44/51 reported separately.
-- Status: fixed
-- Fix: `leg_outcome` splits integrity (hard D2/D3/D7/D8 only) from model codes/outcome; `honest_counts` excludes NO_BET/SKIPPED and reports model disagreement count/share beside verified share; verdicts carry `verifier_label_scope` hard_integrity vs model_disagreement (label string kept for existing readers, eligibility unchanged); D12 approved 13 incl. Top 5 and checks each slip against its config rank field (value_edge, story_conviction tuple, calibrated_p/p_model_pct), skipping order judgement when the rank field is absent.
-- Verifier: `files/tests/test_f325_verifier_supported_split.py` (7 tests) plus recorded-board replay above.
 ### F-325 — Inventory widening: corners/full markets only 23/189, thin detail never re-fetched
 
 - Date: 2026-12-11
@@ -4062,3 +4052,15 @@
 - Evidence: `~/workspace/scratch/board-audit-fresh-2026-12-11/03-data-backing.md`, `04-coherence.md`; replay of fresh verdicts through gated board: 51 -> 28 selections, 21 coherence-blocked, 0 negative-EV/raw<=0 shipped, remaining violations none.
 - Status: fixed
 - Fix: c_hat = raw - band discount capped at raw (discount credited, uplift never); confidence/value/raw/EV recomputed on single calibrated push-adjusted basis; hard-block raw<=0, value<=0, EV<0, evidence delta >10 selection / >5 slips, odds-implied-only; Both Halves Beta shrinkage toward evidence recomputation or 0.65 prior (weight 10); DC/DNB printed p_win_dc/p_push/dc_basis; fall-through story-directed only. Research: Efron-Morris shrinkage, Brown 2008, Guo et al. 2017 calibration.
+
+### F-327 — Verifier supported=0/51: integrity and model opinion folded into one outcome; D12 stale
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/engine/phase5_checks.py`, `files/engine/goal_verifier.py`, `files/engine/goat_verifier_rederive.py`.
+- Claim: fresh-board self-check contradicted 46/51, supported 0, unverified 15. Root cause structural, not board quality: SUPPORTED required AGREE, AGREE required every D-check to agree, including model-disagreement D4/D5/D6 which penalise the claimed edge by construction (D6 38/51, D5 35/51, D4 22/51). The 5 legs with all hard checks agreeing but D4 CANNOT_DERIVE counted UNVERIFIED, and 10 NO_BET legs diluted unverified 5 -> 15. VERIFIER_FLAG carried no scope, so hard and model flags were indistinguishable on the board (58/127 slip legs). D12 still approved 12 categories (Top 5 missing) and demanded combined-score order on slips ranked by calibrated edge / story conviction / calibrated_p, flagging every slip.
+- Evidence: audit 04-coherence.md; replay of recorded `engine_selfcheck_result_2026-12-11.json` through the fix: supported 44, contradicted 7 (the hard D7/D8 legs, none on slips), unverified 0, model disagreement 44/51 reported separately.
+- Status: fixed
+- Fix: `leg_outcome` splits integrity (hard D2/D3/D7/D8 only) from model codes/outcome; `honest_counts` excludes NO_BET/SKIPPED and reports model disagreement count/share beside verified share; verdicts carry `verifier_label_scope` hard_integrity vs model_disagreement (label string kept for existing readers, eligibility unchanged); D12 approved 13 incl. Top 5 and checks each slip against its config rank field (value_edge, story_conviction tuple, calibrated_p/p_model_pct), skipping order judgement when the rank field is absent.
+- Verifier: `files/tests/test_f327_verifier_supported_split.py` (7 tests) plus recorded-board replay above.
+- Note: Batch E's parallel `honest_counts` split (PR #187) is superseded by this entry's `honest_counts`/`leg_outcome`; Batch E must rebase and drop its duplicate split, keeping render/ledger/family work.
