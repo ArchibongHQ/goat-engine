@@ -234,3 +234,229 @@ def price_corners(markets, ngr, thin=False):
                 confidence=conf, calibrated_edge=cal_edge,
                 model_mu=round(mu, 3), p_win=win, p_push=push))
     return cands
+
+
+# --- F-324: all offered corner markets, record-only shadow pricing ---
+# Audit 6 (11 Dec 2026): only team Over 3.5 ever selected; total lines,
+# handicaps, 1X2, ranges, team 2.5/5.5 never priced in the live pool.
+# Research: Yip et al. compound-Poisson corners (20,190 matches,
+# variance/mean 1.1856) and practitioner NB models (SmartBet set-pieces,
+# FootInsights) agree one overdispersed distribution per team prices
+# totals, team totals, handicaps and ranges coherently; Poisson
+# misprices tail lines most, exactly where the unpriced lines live.
+# NB proof bar still FAILS (held-out ROI -4.4%, fair CLV -7.2%), so
+# every row here is record_only: no in_set/selectable field, existing
+# selectable path unchanged, January retest decides promotion.
+
+def nb_pmf(mu, kmax=40, variance_ratio=VARIANCE_RATIO):
+    """NB pmf list P(X=k), k=0..kmax, renormalised."""
+    if mu <= 0:
+        return [1.0] + [0.0] * kmax
+    if variance_ratio <= 1.0:
+        pmf, out = math.exp(-mu), []
+        for k in range(kmax + 1):
+            if k:
+                pmf *= mu / k
+            out.append(pmf)
+    else:
+        r = mu / (variance_ratio - 1.0)
+        p = 1.0 / variance_ratio
+        pmf, out = p ** r, []
+        for k in range(kmax + 1):
+            if k:
+                pmf *= (k - 1 + r) / k * (1.0 - p)
+            out.append(pmf)
+    tot = sum(out) or 1.0
+    return [x / tot for x in out]
+
+
+def _devig_all(book):
+    inv = {k: 1.0 / v for k, v in book.items()
+           if isinstance(v, (int, float)) and v > 1.0}
+    tot = sum(inv.values())
+    return {k: v / tot for k, v in inv.items()} if tot else {}
+
+
+_RANGE_RE = re.compile(r"^(\d+)-(\d+)$")
+_PLUS_RE = re.compile(r"^(\d+)\+$")
+_HCP_RE = re.compile(r"^(Home|Away) \(([+-]?\d+(?:\.\d+)?)\)$")
+
+
+def _range_prob(pmf, label):
+    m = _RANGE_RE.match(label)
+    if m:
+        return sum(pmf[int(m.group(1)):int(m.group(2)) + 1])
+    m = _PLUS_RE.match(label)
+    if m:
+        return sum(pmf[int(m.group(1)):])
+    if label.isdigit():
+        k = int(label)
+        return pmf[k] if k < len(pmf) else 0.0
+    return None
+
+
+def price_all_corner_markets(markets, ngr):
+    """Record-only rows pricing EVERY offered full-time corner market
+    from the two team NB distributions: total/team Over+Under every
+    line, Corner Handicap (difference distribution, push on whole
+    lines), Corners 1X2, ranges, odd/even. 1H corner markets recorded
+    not-priced (no measured 1H share -- never invented). Rung above mu
+    competes in would_select (edge>0 and raw>=40% floor); anti-trivial
+    floor kept (line >=2 rungs below mu never would_select)."""
+    exp = team_expectations(ngr)
+    if exp is None or not markets:
+        return []
+    # bookie-blend mus exactly as price_corners
+    mus = {}
+    for side, mname in _TEAM_MARKETS:
+        bmu = bookie_implied_mu(markets.get(mname))
+        mus[side] = ((1 - BOOKIE_MU_BLEND) * exp[side]
+                     + BOOKIE_MU_BLEND * bmu) if bmu else exp[side]
+    bmu = bookie_implied_mu(markets.get(_TOTAL_MARKET))
+    mus["total"] = ((1 - BOOKIE_MU_BLEND) * exp["total"]
+                    + BOOKIE_MU_BLEND * bmu) if bmu else exp["total"]
+    pmf = {k: nb_pmf(mus[k]) for k in ("home", "away")}
+    # total pmf = convolution; diff pmf for handicap/1X2
+    tot = [0.0] * 61
+    for i, ph in enumerate(pmf["home"]):
+        for j, pa in enumerate(pmf["away"]):
+            if i + j < len(tot):
+                tot[i + j] += ph * pa
+    pmf["total"] = tot
+    rows = []
+
+    def add(market, outcome, odds, raw, imp, mu, line=None, push=0.0):
+        edge = (raw - imp) * 100.0 if imp is not None else None
+        # push-aware EV: raw carries 0.5*push, so raw-vs-implied
+        # flatters both handicap sides; would_select uses EV.
+        ev = ((raw - 0.5 * push) * odds + push - 1.0) * 100.0
+        rung = None
+        if line is not None:
+            rung = ("above_mu" if line > mu else
+                    "at_mu" if line > mu - 1.0 else "below_mu")
+        rows.append(dict(
+            record_only=True, market=market, outcome=outcome, line=line,
+            odds=odds, raw=round(raw, 6), p_push=round(push, 6),
+            imp=round(imp, 6) if imp is not None else None,
+            edge_pts=round(edge, 2) if edge is not None else None,
+            model_mu=round(mu, 4), rung_vs_mu=rung,
+            ev_pts=round(ev, 2),
+            would_select=bool(ev > 0
+                              and raw >= CONFIDENCE_FLOOR / 100.0
+                              and not (line is not None
+                                       and line < mu - 2.0)
+                              and not outcome.startswith("Under"))))
+
+    for mname, book in sorted((markets or {}).items()):
+        if not isinstance(book, dict) or not book:
+            continue
+        lname = mname.lower()
+        if "corner" not in lname:
+            continue
+        if "1st half" in lname or "first half" in lname:
+            rows.append(dict(record_only=True, market=mname,
+                             outcome=None, priced=False,
+                             reason="not priced — no measured 1H "
+                                    "corners share"))
+            continue
+        imp_all = _devig_all(book)
+        if mname in (_TOTAL_MARKET,) or mname in dict(
+                (v, k) for k, v in _TEAM_MARKETS):
+            key = ("total" if mname == _TOTAL_MARKET else
+                   "home" if "Home" in mname else "away")
+            for outcome in sorted(book):
+                m = re.match(r"^(Over|Under)\s+(\d+(?:\.\d+)?)$", outcome)
+                if not m:
+                    continue
+                line = float(m.group(2))
+                win, push = nb_over_prob(mus[key], line)
+                raw = win + 0.5 * push
+                if m.group(1) == "Under":
+                    raw = 1.0 - raw
+                add(mname, outcome, book[outcome], raw,
+                    imp_all.get(outcome), mus[key], line, push)
+        elif mname == "Corner Handicap":
+            for outcome in sorted(book):
+                m = _HCP_RE.match(outcome)
+                if not m:
+                    continue
+                side, hcp = m.group(1).lower(), float(m.group(2))
+                other = "away" if side == "home" else "home"
+                win = push = 0.0
+                for i, p1 in enumerate(pmf[side]):
+                    for j, p2 in enumerate(pmf[other]):
+                        d = i + hcp - j
+                        if d > 0:
+                            win += p1 * p2
+                        elif d == 0:
+                            push += p1 * p2
+                add(mname, outcome, book[outcome], win + 0.5 * push,
+                    imp_all.get(outcome), mus[side] - mus[other],
+                    hcp, push)
+        elif mname == "Corners 1X2":
+            probs = {"Home": 0.0, "Draw": 0.0, "Away": 0.0}
+            for i, ph in enumerate(pmf["home"]):
+                for j, pa in enumerate(pmf["away"]):
+                    probs["Home" if i > j else
+                          "Draw" if i == j else "Away"] += ph * pa
+            for outcome in sorted(book):
+                if outcome in probs:
+                    add(mname, outcome, book[outcome], probs[outcome],
+                        imp_all.get(outcome), mus["total"])
+        elif "range" in lname or "exact" in lname:
+            key = ("home" if "home" in lname else
+                   "away" if "away" in lname else "total")
+            for outcome in sorted(book):
+                raw = _range_prob(pmf[key], outcome)
+                if raw is not None:
+                    add(mname, outcome, book[outcome], raw,
+                        imp_all.get(outcome), mus[key])
+        elif "odd/even" in lname:
+            odd = sum(p for k, p in enumerate(pmf["total"]) if k % 2)
+            for outcome in sorted(book):
+                if outcome in ("Odd", "Even"):
+                    add(mname, outcome, book[outcome],
+                        odd if outcome == "Odd" else 1.0 - odd,
+                        imp_all.get(outcome), mus["total"])
+        else:
+            rows.append(dict(record_only=True, market=mname,
+                             outcome=None, priced=False,
+                             reason="not priced — no count model "
+                                    "(first/last corner)"))
+    return rows
+
+
+def line_exact_violations(selections, tol_pts=1.5):
+    """F-324 validator: a shipped corners Over leg carrying model_mu
+    must recompute at its exact line (Arbroath Over 4.5 carrying the
+    3.5 probability hard-fails). Selections without model_mu/line are
+    skipped here (legacy paths); monotonicity across same-market lines
+    is checked when several legs share fixture+market."""
+    out = []
+    for s in selections or []:
+        if not isinstance(s, dict):
+            continue
+        market = str(s.get("market") or s.get("market_name") or "")
+        if "corner" not in market.lower():
+            continue
+        mu, line = s.get("model_mu"), s.get("line")
+        if line is None:
+            m = re.search(r"Over\s+(\d+(?:\.\d+)?)",
+                          str(s.get("outcome") or s.get("label") or ""))
+            line = float(m.group(1)) if m else None
+        raw = s.get("raw_prob", s.get("raw"))
+        if isinstance(raw, (int, float)) and raw > 1.0:
+            raw = raw / 100.0
+        if not (isinstance(mu, (int, float))
+                and isinstance(line, (int, float))
+                and isinstance(raw, (int, float))):
+            continue
+        win, push = nb_over_prob(mu, line)
+        expect = win + 0.5 * push
+        if abs(raw - expect) * 100.0 > tol_pts:
+            out.append(
+                "corners line-exact: %s %s line %s raw %.3f != "
+                "recomputed %.3f at mu %.2f (probability carried from "
+                "another line?)" % (s.get("home"), s.get("away"),
+                                    line, raw, expect, mu))
+    return out

@@ -2960,7 +2960,8 @@ def index_inventory(event):
            "weh": None, "team_totals": [], "halves": {},
            "dc": None, "goal_bounds": None, "to_qualify": None,
            "rtg": None, "or_markets": [], "h2dc": None,
-           "counts": {f.lower(): [] for f in COUNT_STORIES}}
+           "counts": {**{f.lower(): [] for f in COUNT_STORIES}, "corners_1h": []},
+           "corners_markets": []}
     for mk in markets:
         if not isinstance(mk, dict):
             continue
@@ -3059,6 +3060,27 @@ def index_inventory(event):
                     if _side in clean:
                         idx["weh"][_side] = {"Yes": clean[_side],
                                              "No": None}
+        elif "corner" in lname:
+            # F-324 (11 Dec 2026 audit 6): corner markets matched BEFORE
+            # handicap/halves buckets. Corner Handicap was filed into
+            # ah_euro and every 1H corner market into halves, so they
+            # were never priced as corners and polluted those pools;
+            # 1X2/range/odd-even dropped (no Over label). Now every
+            # offered corner market is indexed; Over/Under lines go to
+            # counts (1H separate, never pooled with full-time).
+            idx["corners_markets"].append(
+                {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+                 "outcomes": clean})
+            _fam = "corners_1h" if ("1st half" in lname
+                                    or "first half" in lname) else "corners"
+            for label, o in clean.items():
+                line = _parse_line_from_label(label)
+                if line is None:
+                    continue
+                side = "over" if label.strip().lower().startswith("over") else (
+                    "under" if label.strip().lower().startswith("under") else None)
+                if side:
+                    idx["counts"][_fam].append((line, side, o, name))
         elif "handicap" in lname:
             # European handicap ("Handicap 0:1") vs Asian ("Asian Handicap").
             idx["ah_euro" if "asian" not in lname else "ah_asian"].append(

@@ -27,6 +27,7 @@ import sys
 __all__ = [
     "FAMILY_MARKETS", "FAMILY_STAGE", "fixture_coverage",
     "board_coverage", "render_coverage_table",
+    "corners_coverage_table",
 ]
 
 # Book market names per evaluated family (the build_batch5 FAM_MARKETS
@@ -59,7 +60,8 @@ FAMILY_MARKETS = {
                                  "Excluded Number of Goals"],
     "to_qualify": ["To Qualify"],
     "corners": ["Home Team Total Corners", "Away Team Total Corners",
-                "Corners - Over/Under"],
+                "Corners - Over/Under", "Corner Handicap",
+                "Corners 1X2", "Corner Range"],
     "anytime_goalscorer": ["Anytime Goalscorer"],
     "shots_on_target": ["Home Team Shots on Target O/U",
                         "Away Team Shots on Target O/U",
@@ -88,7 +90,7 @@ FAMILY_STAGE = {
     "both_halves": "priced", "halves": "priced",
     "second_half_goals": "partial", "draw_or_btts": "partial",
     "to_qualify": "partial",
-    "corners": "partial",        # NB Over lines (F-313); 1H/handicap/range not priced
+    "corners": "partial",        # NB Over lines selectable-path (F-313); all markets shadow-priced record-only (F-324)
     "team_totals": "partial",    # some half/team variants unpriced
     "asian_handicap": "partial", "handicap_3way": "partial",
     "asian_totals": "partial",   # distinct market rarely offered
@@ -208,3 +210,27 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: market_coverage.py <run-dir>")
     print(render_coverage_table(board_coverage(_load_run(sys.argv[1]))))
+
+
+def corners_coverage_table(fixtures_markets):
+    """F-324 board-face table: corner markets offered per fixture count,
+    so "only team Over 3.5" is visible same-day. fixtures_markets is a
+    list of iterables of offered market names."""
+    from collections import Counter
+    offered = Counter()
+    with_corners = 0
+    for names in fixtures_markets or []:
+        corner = {n for n in (names or []) if n and "corner" in n.lower()}
+        if corner:
+            with_corners += 1
+        offered.update(corner)
+    n = len(fixtures_markets or [])
+    lines = ["Corners coverage — offered on %d/%d fixtures; new markets "
+             "shadow-priced record-only until NB proof passes (F-324)"
+             % (with_corners, n), "",
+             "| corner market | fixtures offering |", "|---|---:|"]
+    for name, count in offered.most_common():
+        lines.append("| %s | %d/%d |" % (name, count, n))
+    if not offered:
+        lines.append("| (none offered) | 0/%d |" % n)
+    return "\n".join(lines)
