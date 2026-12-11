@@ -80,7 +80,7 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 # here drifted — it accepted the retired keys excluded_goals /
 # halves_double_chance and rejected the canonical
 # second_half_goals — so it is deleted, not synced.
-# F-331: single source of truth in no_bet_codes.py (the literal copy
+# F-332: single source of truth in no_bet_codes.py (the literal copy
 # here missed board_gate's "coherence_gate", F-326).
 from no_bet_codes import NO_BET_CODES as PERMITTED_NB_CODES  # noqa: E402
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
@@ -503,7 +503,7 @@ def main():
     # settled picks, before verdicts.json is written. A gate failure is
     # a merge problem (fail closed): a board the gate could not judge
     # must not ship ungated.
-    # Batch C (F-331): story data + odds_check on every verdict
+    # Batch C (F-332): story data + odds_check on every verdict
     # before the gate, so divergence/thin/stale-odds can gate.
     try:
         if propagate_story_data is not None:

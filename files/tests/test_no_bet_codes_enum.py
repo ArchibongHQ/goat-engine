@@ -1,4 +1,4 @@
-"""F-331: NO_BET reason-code enum completeness.
+"""F-332: NO_BET reason-code enum completeness.
 
 board_gate emitted "coherence_gate" (F-326) while neither
 validate_board.NO_BET_CODES nor merge_main.PERMITTED_NB_CODES listed

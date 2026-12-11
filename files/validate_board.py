@@ -125,7 +125,7 @@ except ImportError:  # layout without goat_scoring.py alongside:
     # and reports it (see _r22_weights) instead of failing silently.
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
-# F-331: the NO_BET enum lives in no_bet_codes.py only. The hand-copied
+# F-332: the NO_BET enum lives in no_bet_codes.py only. The hand-copied
 # literal that used to sit here missed board_gate's "coherence_gate"
 # (F-326), so coherence-blocked NO_BETs failed R21 permanently.
 from no_bet_codes import NO_BET_CODES  # noqa: E402
@@ -526,6 +526,27 @@ def main():
     except ImportError:
         fail("R28 corners_pricing unavailable — line-exact check "
              "cannot be verified, do not book")
+
+    # R29 story gate (F-332): every shipped SELECTION is story-directed
+    # (exact story pick or chosen+matched story fall-through), never
+    # odds-implied-only, and story_disagrees is truthful when recomputed.
+    try:
+        import story_gate as _story_gate
+        for _v in vs:
+            for _viol in _story_gate.violations(_v):
+                fail("R29 %s v %s (%s): %s — %s %s is not story-directed "
+                     "and data-backed (F-332)"
+                     % (_v.get("home"), _v.get("away"), _v.get("eventId"),
+                        _viol, _v.get("market"), _v.get("outcome")))
+        _rates = _story_gate.board_rates(vs)
+        print("R29 story rates: exact %s/%s, aligned %s/%s, "
+              "self-check agree %s/%s"
+              % (_rates["story_exact_match"], _rates["selections"],
+                 _rates["story_aligned"], _rates["selections"],
+                 _rates["selfcheck_agree"], _rates["selections"]))
+    except ImportError:
+        fail("R29 story_gate.py unavailable — story gate cannot be "
+             "verified, do not book")
 
     def report(msg, in_slip):
         (fails if in_slip else warns).append(msg)
