@@ -605,14 +605,26 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             as_of = None
     enrichment, stakes_parsed_path, stakes_as_of, team_mapping = \
         _tier1_inputs(run_dir, as_of)
-    built = slip_builder.build_slips(verdicts, data, cfg,
-                                     exclude_event_ids={ARNETT_ID},
-                                     events=events, enrichment=enrichment,
-                                     stakes_parsed_path=stakes_parsed_path,
-                                     stakes_as_of=stakes_as_of,
-                                     team_mapping=team_mapping,
-                                     sharp_closes=sharp_closes,
-                                     story_verdicts=story_verdicts)
+    _build_kwargs = dict(
+        exclude_event_ids={ARNETT_ID},
+        events=events, enrichment=enrichment,
+        stakes_parsed_path=stakes_parsed_path,
+        stakes_as_of=stakes_as_of,
+        team_mapping=team_mapping,
+        sharp_closes=sharp_closes,
+        story_verdicts=story_verdicts)
+    global LAST_ELIGIBILITY_LINES
+    if slip_eligibility is not None:
+        # Batch B: scoped verifier flags + data-rich route; the
+        # eligibility summary_lines render in ad_wiring_section().
+        built, _elig_report = slip_eligibility.build_slips_v2(
+            verdicts, data, cfg, **_build_kwargs)
+        LAST_ELIGIBILITY_LINES = list(
+            _elig_report.get("summary_lines") or [])
+    else:
+        LAST_ELIGIBILITY_LINES = []
+        built = slip_builder.build_slips(verdicts, data, cfg,
+                                         **_build_kwargs)
     display = slip_builder.display_map(cfg)
     byid = {v["eventId"]: v for v in verdicts}
     slips = []
@@ -2251,6 +2263,14 @@ def ad_wiring_section(verdicts, slips, events):
                 f"{comp.get('with_previews')} with preview count, "
                 f"xG basis {esc(str(comp.get('xg_basis_counts')))}, "
                 f"thin-data {comp.get('thin_data')}.</p>")
+            _dl = report.get("data_lines") or []
+            if _dl:
+                parts.append(
+                    "<details><summary>Per-fixture data lines "
+                    f"({len(_dl)})</summary><ul>" + "".join(
+                        f"<li>{esc(str(l.get('fixture')))} — "
+                        f"{esc(str(l.get('text')))}</li>" for l in _dl)
+                    + "</ul></details>")
         except Exception as exc:
             parts.append(f"<p class='note'>Board honesty unavailable: "
                          f"{esc(str(exc))}</p>")
