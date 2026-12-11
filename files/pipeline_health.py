@@ -21,10 +21,16 @@ A separate health tick (cron, e.g. 06:05 WAT and hourly) evaluates:
     python3 pipeline_health.py check --runs-root <daily-runs> \
         [--date YYYY-MM-DD] [--now ISO]
 
-Alert condition (either):
+Alert condition (any):
   - 2 or more consecutive recorded pipeline failures, or
   - no board by 06:00 WAT on the run date (deliver stage not ok and
-    no board artifact in the run folder) -- the dead-man's switch.
+    no board artifact in the run folder) -- the dead-man's switch, or
+  - delivery incomplete past 06:00 WAT (F-317): the delivery ledger
+    shows a partial board for the date -- an expected artifact family
+    (codes / report / all-fixtures) with no SENT entry on a channel
+    that sent part of the board. The 8 Dec codes message was never
+    attempted and nothing alerted that day; absence is now checked,
+    not just failure.
 
 Fail-open by design: recording never raises and never blocks board
 delivery; a corrupt/missing state file reads as "no history", not as
@@ -54,6 +60,9 @@ CONSECUTIVE_FAILURE_ALERT = 2
 # Board artifact fallback: if stage recording was not wired for a run
 # but a board plainly exists, the dead-man's switch stays quiet.
 BOARD_GLOBS = ("*Punter Report*.html", "report.html", "codes.json")
+DEFAULT_LEDGER_PATH = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/hidden_files/"
+    "delivery_ledger.json")
 
 
 def _now_wat(now=None):
@@ -147,6 +156,25 @@ def board_present(run_dir):
     return False
 
 
+def _delivery_completeness(ledger_path, date):
+    """F-317 guard via delivery_ledger (sibling module). Returns the
+    completeness doc, or None when the ledger cannot be read -- the
+    caller alerts on unverifiable rather than staying silent."""
+    try:
+        if not os.path.exists(ledger_path):
+            return None
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "delivery_ledger.py")
+        spec = importlib.util.spec_from_file_location(
+            "_goat_delivery_ledger", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.delivery_completeness(ledger_path, date)
+    except Exception:  # noqa: BLE001 - caller turns this into an alert
+        return None
+
+
 # ------------------------------------------------------- outcome history
 def _load_state(runs_root):
     doc = _load_json(os.path.join(runs_root, STATE_FILENAME))
@@ -191,7 +219,7 @@ def _consecutive_failures(state):
 
 
 # ------------------------------------------------------------ health check
-def evaluate_health(runs_root, date, now=None):
+def evaluate_health(runs_root, date, now=None, ledger_path=None):
     """Evaluate the alert condition for one run date. Pure read: no
     retries, no restarts, no writes. Fail-open on missing/corrupt
     state (reads as no history)."""
@@ -218,7 +246,25 @@ def evaluate_health(runs_root, date, now=None):
             reasons.append(
                 f"no board by 06:00 WAT on {date} "
                 f"(stopped at: {stopped_at(doc) or 'unknown'})")
+    completeness = None
+    if ledger_path and run_date is not None:
+        deadline = datetime(run_date.year, run_date.month, run_date.day,
+                            BOARD_DEADLINE_HHMM[0], BOARD_DEADLINE_HHMM[1],
+                            tzinfo=WAT)
+        if now_wat >= deadline:
+            completeness = _delivery_completeness(ledger_path, date)
+            if completeness is None:
+                reasons.append(
+                    f"delivery completeness unverifiable for {date}: "
+                    f"ledger unreadable at {ledger_path}")
+            elif not completeness["ok"]:
+                for gap in completeness["missing"]:
+                    reasons.append(
+                        f"delivery incomplete {date}: {gap['family']} "
+                        f"not SENT on channel {gap['channel']} "
+                        f"(status {gap['status']})")
     return {
+        "delivery_completeness": completeness,
         "date": date,
         "alert": bool(reasons),
         "reasons": reasons,
@@ -254,6 +300,9 @@ def main(argv=None):
     p.add_argument("--date", default=None,
                    help="run date YYYY-MM-DD (default: today WAT)")
     p.add_argument("--now", default=None, help="ISO now (default: real now)")
+    p.add_argument("--ledger", default=None,
+                   help="delivery ledger for the F-317 completeness "
+                        "guard (default: live ledger if present)")
     p.add_argument("--alert-file", default=None,
                    help="also write the health doc here on alert")
 
@@ -276,7 +325,11 @@ def main(argv=None):
         now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
     date = args.date or _now_wat(now).strftime("%Y-%m-%d")
     try:
-        result = evaluate_health(args.runs_root, date, now=now)
+        ledger = args.ledger or (
+            DEFAULT_LEDGER_PATH if os.path.exists(DEFAULT_LEDGER_PATH)
+            else None)
+        result = evaluate_health(args.runs_root, date, now=now,
+                                 ledger_path=ledger)
     except Exception as exc:  # noqa: BLE001 - fail-open, never block
         print(f"pipeline_health: WARNING check failed ({exc!r}); "
               f"fail-open, no alert raised")

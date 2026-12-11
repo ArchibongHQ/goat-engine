@@ -83,6 +83,16 @@ Every send records the byte length and SHA-256 of exactly what went
 out (see ``content_digest`` / ``proof_for_text`` / ``proof_for_file``).
 Resolution of an unresolved entry is completion, not a rewrite.
 
+Delivery completeness guard (F-317, 11 Dec 2026): the 8 Dec codes
+message was never attempted -- no INTENDED entry, so dedupe and
+integrity both stayed silent and the gap surfaced only in a later
+audit. ``delivery_completeness`` therefore checks ABSENCE: for a run
+date, every expected artifact family (codes / report / all-fixtures)
+must have a SENT entry per channel once any board artifact has gone
+out. A withheld-only day is complete (the notice IS the delivery);
+a partial board is not. Wired into ``pipeline_health.py check`` so
+the 06:05 tick alerts the same morning.
+
 Notice dedup + integrity (Batch E2, 11 Dec 2026): a notice carries a
 PERMANENT business ID ``date|channel|artifact|content_sha256`` (research:
 exactly-once delivery is impossible; effectively-once = at-least-once +
@@ -939,6 +949,90 @@ def ledger_integrity_check(ledger_or_path):
             "duplicate_notices": dupes}
 
 
+# --------------------------------------- delivery completeness (F-317) ---
+# Expected artifact families per channel for a delivered board. Names
+# in the ledger vary by sender vintage (codes_text_regen,
+# report_regen_v2.html, "G.O.A.T. Punter Report - ... .html",
+# all_fixtures_replacement), so completeness is judged on the family,
+# never the exact label.
+EXPECTED_FAMILIES = ("codes", "report", "all_fixtures")
+
+
+def artifact_family(artifact):
+    """Canonical delivery family for a ledger artifact label, or None
+    for sends outside the board set (corrections, late-added, agent
+    replies, withheld notices)."""
+    name = str(artifact or "").lower()
+    if name.startswith("codes"):
+        return "codes"
+    if name.startswith("all_fixtures"):
+        return "all_fixtures"
+    if "punter report" in name or name.startswith("report"):
+        return "report"
+    return None
+
+
+def delivery_completeness(ledger_or_path, run_date):
+    """Same-day completeness verdict for one run date. Read-only.
+
+    Per channel (chat_id in the entry key): if any board family was
+    SENT, every expected family must be SENT -- a family with no
+    entry at all (never attempted, the 8 Dec codes case), or only
+    INTENDED / AMBIGUOUS / NOT_SENT / FAILED_TERMINAL entries, is
+    named in ``missing`` with its latest status. SUPERSEDED entries
+    never satisfy a family on their own; the superseding SENT does.
+    A channel whose only send is a withheld notice is complete.
+    A date with no sends at all is ``ok`` here -- absence of the
+    whole board is the pipeline dead-man's switch, not this guard.
+    """
+    ledger = (load_ledger(ledger_or_path)
+              if isinstance(ledger_or_path, (str, os.PathLike))
+              else ledger_or_path)
+    channels = {}
+    for key in sorted(ledger.get("entries", {})):
+        entry = ledger["entries"][key]
+        if entry.get("run_date") != run_date:
+            continue
+        try:
+            _date, _artifact, chat_id, _attempt = parse_key(key)
+        except (ValueError, IndexError):
+            chat_id = str(entry.get("chat_id") or "unknown")
+        chan = channels.setdefault(chat_id, {"sent": set(),
+                                             "statuses": {},
+                                             "withheld_sent": False})
+        family = artifact_family(entry.get("artifact"))
+        if str(entry.get("artifact") or "").startswith("withheld") \
+                and entry.get("status") == SENT:
+            chan["withheld_sent"] = True
+        if family is None:
+            continue
+        chan["statuses"].setdefault(family, []).append(
+            entry.get("status"))
+        if entry.get("status") == SENT:
+            chan["sent"].add(family)
+    missing, detail = [], {}
+    for chat_id in sorted(channels):
+        chan = channels[chat_id]
+        detail[chat_id] = {
+            "sent": sorted(chan["sent"]),
+            "withheld_sent": chan["withheld_sent"],
+            "statuses": {f: sorted(set(v))
+                         for f, v in sorted(chan["statuses"].items())},
+        }
+        if not chan["sent"]:
+            continue  # withheld-only or nothing sent: not partial
+        for family in EXPECTED_FAMILIES:
+            if family not in chan["sent"]:
+                seen = sorted(set(chan["statuses"].get(family, [])))
+                missing.append({
+                    "channel": chat_id, "family": family,
+                    "status": seen[-1] if seen else "NEVER_ATTEMPTED",
+                    "statuses_seen": seen})
+    return {"ok": not missing, "run_date": run_date,
+            "expected_families": list(EXPECTED_FAMILIES),
+            "channels": detail, "missing": missing}
+
+
 # ---------------------------------------------------------------- 429 ---
 
 def retry_delay_429(retry_after):
@@ -1124,6 +1218,12 @@ def _cli_integrity(args):
     return 0 if report["ok"] else 1
 
 
+def _cli_completeness(args):
+    report = delivery_completeness(args.ledger, args.run_date)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["ok"] else 2
+
+
 def _cli_escalate(args):
     key = make_key(args.run_date, args.artifact, args.chat_id,
                    attempt=args.attempt)
@@ -1186,6 +1286,13 @@ def main(argv):
                        "check (no AMBIGUOUS/NOT_SENT without a written "
                        "reason; AMBIGUOUS entries listed as escalations)")
     p.set_defaults(func=_cli_integrity)
+
+    p = sub.add_parser("completeness", help="same-day delivery "
+                       "completeness guard (F-317): every expected "
+                       "artifact family SENT per channel once any "
+                       "board artifact went out; exit 2 naming gaps")
+    p.add_argument("--run-date", required=True)
+    p.set_defaults(func=_cli_completeness)
 
     p = sub.add_parser("escalate", help="append-only escalation of an "
                        "AMBIGUOUS entry (never a resend)")
