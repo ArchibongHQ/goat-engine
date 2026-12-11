@@ -872,11 +872,17 @@ def _check_slip_leg(name, leg, byid, fail):
     # without a recorded best_line fails (fail-closed). (The Over 2.5
     # edge-pool leg retired with the W pool: "over25_edge_pool" no
     # longer matches any leg and is not in the tuple below.)
-    is_best_line_leg = (isinstance(leg, dict)
-                        and leg.get("sourced_from") == "totals_best_line")
+    sourced = leg.get("sourced_from") if isinstance(leg, dict) else None
+    is_best_line_leg = sourced == "totals_best_line" or (
+        isinstance(sourced, str)
+        and sourced.startswith("family_best_line:"))
     best_line = None
+    best_line_family = "totals"
     if is_best_line_leg:
-        bl = ((x.get("evaluated_families") or {}).get("totals")
+        if isinstance(sourced, str) and sourced.startswith(
+                "family_best_line:"):
+            best_line_family = sourced.split(":", 1)[1]
+        bl = ((x.get("evaluated_families") or {}).get(best_line_family)
               or {}).get("best_line")
         if isinstance(bl, dict):
             best_line = bl
@@ -898,19 +904,19 @@ def _check_slip_leg(name, leg, byid, fail):
             if best_line is None:
                 fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
                      f"claims {leg.get('sourced_from')} sourcing but the verdict "
-                     f"records no totals best_line")
+                     f"records no {best_line_family} best_line")
             else:
                 if (str(leg.get("market_id")) != str(best_line.get("market_id"))
                         or str(leg.get("specifier") or "") != str(best_line.get("specifier") or "")
                         or str(leg.get("outcome")) != str(best_line.get("outcome"))):
                     fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} best-line triple "
                          f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
-                         f"outcome={leg.get('outcome')!r}) differs from the recorded totals best_line "
+                         f"outcome={leg.get('outcome')!r}) differs from the recorded {best_line_family} best_line "
                          f"(market_id={best_line.get('market_id')!r}, specifier={best_line.get('specifier')!r}, "
                          f"outcome={best_line.get('outcome')!r})")
                 if str(leg.get("market") or "") != str(best_line.get("market") or ""):
                     fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} market "
-                         f"{leg.get('market')!r} differs from the recorded totals best_line market "
+                         f"{leg.get('market')!r} differs from the recorded {best_line_family} best_line market "
                          f"{best_line.get('market')!r}")
         elif (str(leg.get("market_id")) != str(x.get("market_id"))
                 or str(leg.get("specifier") or "") != str(x.get("specifier") or "")
@@ -953,11 +959,11 @@ def _check_slip_leg(name, leg, byid, fail):
             raw_line = _num(best_line.get("raw_prob"))
             if raw_line is None:
                 fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} has no raw_prob "
-                     f"recorded on the totals best_line — the leg's copy cannot be verified")
+                     f"recorded on the {best_line_family} best_line — the leg's copy cannot be verified")
             else:
                 if raw_leg is not None and abs(raw_leg - raw_line) > 0.01:
                     fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} raw_prob {raw_leg} "
-                         f"!= totals best_line raw_prob {raw_line}")
+                         f"!= {best_line_family} best_line raw_prob {raw_line}")
                 # NE31: the raw_line < 65 fail is gone with the 65% bar.
     elif raw_verdict is None:
         # The verdict's raw_prob is the reference value: a leg's copy

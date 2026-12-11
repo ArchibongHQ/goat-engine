@@ -22,7 +22,9 @@ Rules, all deliberate:
     delivered under the current rules.
   * A slip with legs but no code is an ERROR (exit 1) — a missing code is
     never silently dropped and never invented. A slip with no legs and no
-    code is written as "no qualifying selections". The one exception is
+    code renders its recorded empty_reason (slips.json) verbatim;
+    "no qualifying selections" is only the fallback when no reason
+    was recorded. The one exception is
     an explicitly unbooked slip (F-267): a codes.json entry with status
     "unbooked" + reason renders as "unbooked — no code (reason)".
   * Lottery flag: a slip whose slips.json hit_rate is below 1% is marked
@@ -328,7 +330,10 @@ def build(run_dir, date):
                 lines.append("%s — unbooked — no code (%s)"
                              % (name, unbooked[name]))
             elif n_legs == 0:
-                lines.append("%s — no qualifying selections" % name)
+                reason = slip.get("empty_reason") or slip.get("note")
+                lines.append("%s — %s" % (name, reason)
+                             if reason else
+                             "%s — no qualifying selections" % name)
             else:
                 raise SystemExit(
                     "%s has %d legs but no code in codes.json; refusing "

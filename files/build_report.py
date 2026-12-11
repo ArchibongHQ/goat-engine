@@ -512,6 +512,10 @@ _LEG_FIELDS = (
     # and 1000-odds slips are ordered as they are (absent legs carry
     # None — a leg with no story verdict has no conviction).
     "story_conviction",
+    # Family best-line legs: the exact bookAs triple + calibrated
+    # edge ride into slips.json so the booker/validator/checklist
+    # judge the leg that was built, not the final selection.
+    "bookAs", "value_edge", "score_breakdown", "level",
 )
 
 
@@ -606,7 +610,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
     MAX_LEGS_PER_SLIP = 50
 
     def add(name, legs, note="", combined_override=_NA, hit_override=_NA,
-            mark_ladder=False, category=None):
+            mark_ladder=False, category=None, empty_reason=None,
+            pool_counts=None):
         # D-21: ``name`` is the user-facing display name (the achieved
         # name when an odds-target slip fell short); ``category`` is
         # the stable internal name, carried so slips.json can record
@@ -635,12 +640,22 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                     "combined_odds": None,
                     "hit_rate": None,
                     "standing_code": True,
+                    "empty_reason": empty_reason,
+                    "pool_counts": pool_counts,
                 })
-            # No selection qualified in this category: no slip is created
-            # (a code can never be minted for zero legs). The category is
-            # reported as 0 qualified in the delivery notes, not as an
-            # empty slip — an empty slip would fail the run checklist
-            # (booking entry with no code) for a legitimate zero.
+                return
+            # No legs: the category still renders, with its real
+            # empty reason and pool counts (11 Dec 2026) — never a
+            # generic placeholder, never silently dropped. No code
+            # can be minted for zero legs; the row says why.
+            slips.append({
+                "name": name, "category": category,
+                "note": (note + " " + (empty_reason or "")).strip(),
+                "legs": [], "leg_summaries": [],
+                "combined_odds": None, "hit_rate": None,
+                "empty_reason": empty_reason,
+                "pool_counts": pool_counts,
+            })
             return
         if len(legs) > MAX_LEGS_PER_SLIP:
             nparts = (len(legs) + MAX_LEGS_PER_SLIP - 1) // MAX_LEGS_PER_SLIP
@@ -683,6 +698,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             ],
             "combined_odds": combined,
             "hit_rate": hit,
+            "empty_reason": empty_reason,
+            "pool_counts": pool_counts,
         })
 
     def fam(name, info, note="", category=None):
@@ -693,7 +710,9 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
              if qualified > 40 else f"{qualified} qualified.")
         add(name, capped, (note + " " + q).strip(),
             mark_ladder=bool(info["category"].get("mark_ladder")),
-            category=category)
+            category=category,
+            empty_reason=info.get("empty_reason"),
+            pool_counts=info.get("pool_counts"))
 
     # Categories in config order. Singles categories are rendered as one
     # slip entry (10 legs) with no combined odds / hit rate — the booker
@@ -717,9 +736,18 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             fam(disp, info, note, category=name)
         elif cat.get("singles"):
             add(disp, legs, note,
-                combined_override=None, hit_override=None, category=name)
+                combined_override=None, hit_override=None, category=name,
+                empty_reason=info.get("empty_reason"),
+                pool_counts=info.get("pool_counts"))
         else:
-            add(disp, legs, note, category=name)
+            # Shortfall/notes ride in the note so a short slip shows
+            # its reason on the board, not just its legs.
+            extra = "; ".join([s for s in (info.get("notes") or [])
+                               + ([info["shortfall"]]
+                                  if info.get("shortfall") else []) if s])
+            add(disp, legs, (note + " " + extra).strip(), category=name,
+                empty_reason=info.get("empty_reason"),
+                pool_counts=info.get("pool_counts"))
     return slips
 
 
@@ -1862,7 +1890,9 @@ def slip_table(slips, codes, display=None):
             code_cell = (f"<b>{esc(code)}</b> <i>Standing code — already "
                          "booked; no legs in this board's pool.</i>")
         elif len(s["legs"]) == 0:
-            code_cell = "<i>No code — no selections in this category</i>"
+            code_cell = ("<i>No code — %s</i>" % esc(s["empty_reason"])
+                         if s.get("empty_reason") else
+                         "<i>No code — no selections in this category</i>")
         elif code:
             code_cell = esc(code)
         else:
@@ -2263,7 +2293,7 @@ def main(argv=None):
             json.dump({"date": _slips_date, "generated_at": _slips_generated,
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
-                       "slips": [{k: s[k] for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate")}
+                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
