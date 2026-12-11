@@ -584,7 +584,8 @@ class TestAnalysis(ChecklistCase):
 class TestReport(ChecklistCase):
     def test_card_and_badge_counts(self):
         self.write()
-        html = ("<section class='card' id='f1'><span class='badge pick'>Selection</span></section>")
+        html = ("<section class='card' id='f1'><span class='badge pick'>Selection</span></section>"
+                "<h2>Board honesty, eligibility and coverage</h2>")
         with open(os.path.join(self.dir, "report.html"), "w") as f:
             f.write(html)
         old = sys.argv

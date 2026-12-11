@@ -437,9 +437,11 @@ class TestReplay(unittest.TestCase):
         # pools (11 Dec 2026), measured on the rebuilt board: the
         # widened pool fills lottery to 40 and 20,000 odds reaches
         # target distinct from it; nothing dedup-empties.
-        expected_counts = {"three_odds": 0, "thousand_odds": 16,  # band floor 1000
+        # F-333 family haircut + raw-edge ranking demotion reorders
+        # the pool: thousand reaches band in 15, 20,000 in 23 (guard holds band floors).
+        expected_counts = {"three_odds": 0, "thousand_odds": 15,  # band floor 1000
                            "lottery_ticket": 40,
-                           "twenty_thousand_odds": 24,
+                           "twenty_thousand_odds": 23,
                            "match_result_10": 2, "halves_10": 10,
                            "corners_10": 3, "xg_10": 0, "overnight": 2}
         for name, want in expected_counts.items():

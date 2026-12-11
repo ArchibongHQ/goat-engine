@@ -213,6 +213,9 @@ def eligible_legs_v2(verdicts, cfg, regen_time=None,
             ineligible.append((v, "kicked_off"))
             continue
         ok, reason = eligibility_v2(v, cfg)
+        # F-333 dose-response quarantine is a ranking demotion in
+        # slip_builder.haircut_copy (excess raw edge past 10pts
+        # penalised point-for-point), not hard exclusion.
         if ok:
             eligible.append(
                 _normalised_copy(v)
@@ -344,6 +347,13 @@ def format_eligibility_report(report):
         % (report.get("eligible_total", 0),
            report.get("ineligible_total", 0),
            fs.get("hard", 0), fs.get("model_disagreement", 0)))
+    if fs.get("model_disagreement"):
+        lines.append(
+            "Verifier labels split (F-333): hard-integrity flags "
+            "exclude; model-disagreement labels (D4/D5/D6) ship "
+            "labelled. Self-check SUPPORTED requires zero model "
+            "disagreement, so supported=0 alone is not a hard fail "
+            "— read the split, not the headline.")
     for name, entry in (report.get("categories") or {}).items():
         top = ", ".join("%s %d" % (r, n) for r, n in
                         list(entry["exclusion_reasons"].items())[:4])
@@ -521,6 +531,19 @@ def selection_exclusions(built, verdicts, cfg, regen_time=None,
                     "exclusion_reason": reason})
     return out
 
+# F-333 guard/haircut/quarantine live in slip_builder so report and
+# booker build identical slips; re-exported here for callers/tests.
+HALVES_SUPERFAMILY = slip_builder.HALVES_SUPERFAMILY
+HALVES_MAX_SHARE = slip_builder.HALVES_MAX_SHARE
+HALVES_GUARD_EXEMPT = slip_builder.HALVES_GUARD_EXEMPT
+RAW_EDGE_QUARANTINE_PTS = slip_builder.RAW_EDGE_QUARANTINE_PTS
+FAMILY_HAIRCUT_PTS = slip_builder.FAMILY_HAIRCUT_PTS
+family_haircut_pts = slip_builder.family_haircut_pts
+haircut_copy = slip_builder.haircut_copy
+_is_halves_leg = slip_builder._is_halves_leg
+halves_share = slip_builder.halves_share
+apply_halves_guard = slip_builder.apply_halves_guard
+
 
 def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
     """Build slips with scoped flags + data-rich route.
@@ -553,10 +576,15 @@ def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
                                 exclude_event_ids=exclude)
     report["data_rich_route"] = apply_data_rich_route(
         built, verdicts, cfg, eligible=eligible)
+    report["halves_guard"] = [
+        n for slip in built.values() for n in (slip.get("notes") or [])
+        if "halves guard" in n or "raw-edge quarantine" in n
+        or "Concentration warning" in n]
     report["selection_exclusions"] = selection_exclusions(
         built, verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude)
-    report["summary_lines"] = format_eligibility_report(report)
+    report["summary_lines"] = (format_eligibility_report(report)
+                               + report["halves_guard"])
     return built, report
 
 

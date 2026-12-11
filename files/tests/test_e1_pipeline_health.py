@@ -170,10 +170,29 @@ class TestHealthCheck(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("ALERT", out.getvalue())
             health.record_stage(run, "deliver", "ok")
+            # F-333: complete = all three channels in the ledger.
+            entries = {}
+            for art, chat in [
+                    ("codes_text", "999"), ("report.html", "999"),
+                    ("all_fixtures", "999"),
+                    ("whatsapp_board", "whatsapp:1"),
+                    ("all_fixtures", "whatsapp:1"),
+                    ("feeling_lucky", "whatsapp:1"),
+                    ("codes_text", "main:1"), ("report.html", "main:1"),
+                    ("all_fixtures", "main:1")]:
+                entries["2026-12-12|%s|%s|1" % (art, chat)] = {
+                    "run_date": "2026-12-12", "artifact": art,
+                    "chat_id": chat, "status": "SENT",
+                    "created_at_utc": "2026-12-12T05:30:00+00:00",
+                    "updated_at_utc": "2026-12-12T05:30:00+00:00"}
+            ledger = os.path.join(root, "ledger.json")
+            with open(ledger, "w") as f:
+                json.dump({"version": 1, "entries": entries, "notices": []}, f)
             out = io.StringIO()
             with redirect_stdout(out):
                 rc = health.main(["check", "--runs-root", root,
                                   "--date", "2026-12-12",
+                                  "--ledger", ledger,
                                   "--now", "2026-12-12T06:05:00+01:00"])
             self.assertEqual(rc, 0)
 

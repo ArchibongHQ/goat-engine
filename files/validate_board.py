@@ -527,7 +527,7 @@ def main():
         fail("R28 corners_pricing unavailable — line-exact check "
              "cannot be verified, do not book")
 
-    # R29 story gate (F-332): every shipped SELECTION is story-directed
+    # R29 story gate (F-331): every shipped SELECTION is story-directed
     # (exact story pick or chosen+matched story fall-through), never
     # odds-implied-only, and story_disagrees is truthful when recomputed.
     try:
@@ -535,7 +535,7 @@ def main():
         for _v in vs:
             for _viol in _story_gate.violations(_v):
                 fail("R29 %s v %s (%s): %s — %s %s is not story-directed "
-                     "and data-backed (F-332)"
+                     "and data-backed (F-331)"
                      % (_v.get("home"), _v.get("away"), _v.get("eventId"),
                         _viol, _v.get("market"), _v.get("outcome")))
         _rates = _story_gate.board_rates(vs)
