@@ -421,3 +421,36 @@ a pick, never re-grades a market (the result comes from the existing
 scoring), never adds a gate — a board whose check did not run still
 ships, and a board with no taken modifies grades as
 `insufficient_data`, not as a failure.
+
+## 12. Advisor built 11 Dec 2026 — Muse Spark via Muse tokens ($0)
+
+Peter approved continuation. Transport is a file bridge
+(`files/llm_advisor.py`): the pipeline agent (Muse Spark on Muse
+tokens, no API key, $0) answers one request JSON per pick; missing
+response fails open as "did not run". Priced pool wired in
+`merge_main.py` from batch candidates (168 fixtures on 11 Dec board).
+Flag `GOAT_PHASE6_LLM_CHECK` stays OFF; advisor additionally requires
+`GOAT_PHASE6_ADVISOR=filebridge` + bridge dir. Trust only when
+calibrated-edge delta AND CLV delta of taken modifies are both
+positive and computable (`trust_verdict`, llm_grading).
+
+Trial 11 Dec recorded board, 20 short-listed picks: pass 1 no
+responses -> 20 unavailable, picks stand (fail-open). Pass 2 with
+advisor responses -> 20 ran, 18 keep, 2 modify taken through priced
+pool (Cluj 17% conf 1X2 Home @6.25 -> Over/Under Over 3.5 @2.05;
+Shkendija 17.4% DNB Away @5.8 -> Handicap Away (+1.5) @1.76).
+Tokens: 13,814 input / ~700 output for 20 calls (~691 in, ~35 out
+per call, estimator-labelled), cost $0. Full-board projection at
+~110 calls: ~76k input tokens/board.
+
+Research grounding: previous — value audit 5 Dec (CLV second,
+calibration first), story-first design (advisory only, deterministic
+checks LLM-free). Real-time web 11 Dec: LLM-as-judge reliability
+audits show verdict instability and judge error even with ground
+truth (arxiv.org/pdf/2610.12083; agussudjianto.substack.com/p/
+when-the-judge-is-wrong), supporting advisory-only + fact
+verification + priced-pool-only, never gating. CLV/calibration
+evaluation research (sportslabshq.com/media/research/
+SportsLabs-SLR-2026-01-Pricing-Mispricing-Staking.pdf;
+zippyoddsapi.com/blog/sports-betting-model/) supports trust only on
+positive calibrated-edge AND CLV deltas, not hit rate alone.
