@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""data_honesty.py — Batch C data/story honesty (audit 03, F-324).
+
+Peter's standing rule (11 Dec 2026 21:26 WAT): every selection is
+data-backed and directed by the story selector; no selection ships on
+uplift/template/odds-implied alone, story disagreement is truthful
+and gated, no data-thin ships.
+
+Fresh-board audit 03 found two data scores per fixture (verdict vs
+story data_100, >=20 pts apart on 41/51, slips/report using the
+higher), story-thin selections (data_100=39) shipping with
+thin_data=False, story_disagrees=False on 51/51 while the final pick
+equalled the story pick on 4/51 and the self-check agreed on 0/51,
+odds_check present on 11/51 with rationale odds ~18h stale, engine
+xG absent on 51/51 while rationale mentioned preview xG on 49/51,
+and news score 100 with zero verified news rows.
+
+Rules here (research-grounded, see PR): conflicting scores are both
+preserved, the published score is the conservative lower one, and a
+gap >= 20 pts is a hard gate (gap rule: investigate, do not average
+or cherry-pick the higher). Odds are re-checked against a price
+retrieved within 2 hours; a stale or missing check on the shipped
+market blocks the selection (prices move before kickoff; value is
+only value at a price still available).
+"""
+import re
+from datetime import datetime, timezone
+
+DIVERGENCE_GATE_PTS = 20.0
+DATA_FLOOR = 40.0
+ODDS_MAX_AGE_HOURS = 2.0
+NEWS_ZERO_ROWS_CAP = 40.0
+
+
+def _num(x):
+    try:
+        return None if x is None or isinstance(x, bool) else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _norm(x):
+    return " ".join(str(x or "").strip().lower().split())
+
+
+def parse_ts(x):
+    if not x:
+        return None
+    s = str(x).strip().replace("Z", "+00:00")
+    for fmt in (None, "%d %b %Y %H:%M %Z", "%Y-%m-%d %H:%M:%S%z",
+                "%Y-%m-%d %H:%M"):
+        try:
+            dt = datetime.fromisoformat(s) if fmt is None \
+                else datetime.strptime(s, fmt)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def story_pick_of(v, story=None):
+    sp = (story or {}).get("selection") or {}
+    if sp.get("market"):
+        return {"market": sp.get("market"), "outcome": sp.get("outcome")}
+    sp = v.get("story_pick") or {}
+    if sp.get("market"):
+        return {"market": sp.get("market"), "outcome": sp.get("outcome")}
+    return None
+
+
+def story_aligned_fallthrough(v):
+    """Chosen entry in story_fallthrough matched a story entry."""
+    for e in v.get("story_fallthrough") or []:
+        if isinstance(e, dict) and e.get("chosen") and e.get("matched"):
+            return True
+    return False
+
+
+def odds_age_hours(v, now=None, event=None):
+    oc = v.get("odds_check") or {}
+    ts = None
+    for src in (v.get("odds_retrieved_at"), oc.get("checked_at"),
+                oc.get("retrieved_at"),
+                ((event or {}).get("odds") or {}).get("retrieved_at")):
+        ts = parse_ts(src)
+        if ts:
+            break
+    if ts is None:
+        m = re.search(r"retrieved\s+(\d{1,2} \w{3} \d{4} \d{2}:\d{2} UTC)",
+                      v.get("rationale") or "")
+        ts = parse_ts(m.group(1)) if m else None
+    if ts is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return (now - ts).total_seconds() / 3600.0
+
+
+def reconcile(v, story=None, now=None, event=None):
+    """Reconcile one verdict in place; return honesty record.
+
+    Both scores preserved; published = lower; thin propagates;
+    story_disagrees truthful (exact market+outcome); xG basis and
+    news cap written onto the verdict for report/slips."""
+    story = story or {}
+    bd = v.setdefault("score_breakdown", {})
+    if not isinstance(bd, dict):
+        bd = v["score_breakdown"] = {}
+    verdict_data = _num(v.get("verdict_data_score", bd.get("data")))
+    story_data = _num(story.get("data_100", v.get("story_data_100")))
+    if story_data is not None:
+        v["story_data_100"] = story_data
+    if verdict_data is not None:
+        v["verdict_data_score"] = verdict_data
+    present = [x for x in (verdict_data, story_data) if x is not None]
+    published = min(present) if present else None
+    divergence = (abs(verdict_data - story_data)
+                  if verdict_data is not None and story_data is not None
+                  else None)
+    v["data_score_published"] = published
+    v["data_score_divergence"] = divergence
+    if published is not None:
+        bd["data"] = published
+    story_thin = bool(story.get("thin_data", v.get("story_thin_data")))
+    v["story_thin_data"] = story_thin
+    v["thin_data"] = bool(v.get("thin_data")) or story_thin or (
+        published is not None and published < DATA_FLOOR)
+    # News: 100 only with verified rows; zero/absent rows cap at 40.
+    rows = _num(v.get("news_rows_verified",
+                      story.get("news_rows_verified")))
+    if rows is not None:
+        v["news_rows_verified"] = rows
+    news = _num(bd.get("news"))
+    if news is not None and (rows is None or rows <= 0):
+        bd["news"] = min(news, NEWS_ZERO_ROWS_CAP)
+        v["news_score_capped"] = bd["news"] != news
+    # xG basis printed honestly.
+    kind = str(story.get("xg_kind") or v.get("xg_kind") or "none").lower()
+    v["xg_kind"] = kind
+    v["xg_basis"] = ("engine xG: %s (source %s)" % (
+        kind, story.get("xg_source") or v.get("xg_source") or "none")
+        if kind not in ("", "none") else
+        "engine xG: Not publicly available — preview xG only, "
+        "not an engine input")
+    # Story agreement, truthful at market+outcome level.
+    sp = story_pick_of(v, story)
+    if sp:
+        v["story_pick"] = sp
+        exact = (_norm(v.get("market")) == _norm(sp["market"])
+                 and _norm(v.get("outcome")) == _norm(sp["outcome"]))
+        v["story_exact_match"] = exact
+        v["story_disagrees"] = not exact
+        v["story_aligned_fallthrough"] = story_aligned_fallthrough(v)
+    # Fresh-odds re-derivation: exact shipped market+outcome in the
+    # event inventory is the odds_check (story check describes a
+    # different leg on mismatch and must not be inherited).
+    if event and v.get("verdict") == "SELECTION":
+        odds = event.get("odds") or {}
+        want_m = _norm((v.get("bookAs") or {}).get("market_name")
+                       or v.get("market"))
+        want_o = _norm((v.get("bookAs") or {}).get("selection_desc")
+                       or v.get("outcome"))
+        want_s = _norm(v.get("specifier"))
+        for m in odds.get("markets") or []:
+            if _norm(m.get("name")) != want_m:
+                continue
+            if want_s and _norm(m.get("specifier")) not in ("", want_s):
+                continue
+            outs = m.get("outcomes") or {}
+            pairs = outs.items() if isinstance(outs, dict) else [
+                (o.get("desc") or o.get("name"), o.get("odds"))
+                for o in outs if isinstance(o, dict)]
+            for desc, price in pairs:
+                if _norm(desc) == want_o and _num(price):
+                    v["odds_check"] = {
+                        "checked": True, "book_odds": _num(price),
+                        "market": m.get("name"), "outcome": desc,
+                        "checked_at": odds.get("retrieved_at"),
+                        "odds_source": "inventory_exact"}
+                    v["odds_retrieved_at"] = odds.get("retrieved_at")
+                    break
+            if (v.get("odds_check") or {}).get("odds_source") == \
+                    "inventory_exact":
+                break
+    age = odds_age_hours(v, now=now, event=event)
+    v["odds_age_hours"] = None if age is None else round(age, 2)
+    return {"published": published, "divergence": divergence,
+            "thin": v["thin_data"], "odds_age_hours": v["odds_age_hours"]}
+
+
+def honesty_violations(v):
+    """Gate violations from the reconciled record (SELECTION only)."""
+    out = []
+    div = _num(v.get("data_score_divergence"))
+    if div is not None and div >= DIVERGENCE_GATE_PTS:
+        out.append("data_score_divergence")
+    published = _num(v.get("data_score_published"))
+    if v.get("thin_data") or (published is not None
+                              and published < DATA_FLOOR):
+        out.append("data_thin")
+    oc = v.get("odds_check")
+    age = _num(v.get("odds_age_hours"))
+    if not isinstance(oc, dict) or oc.get("book_odds") is None \
+            or age is None or age > ODDS_MAX_AGE_HOURS or age < -0.25:
+        out.append("odds_check_missing_or_stale")
+    if v.get("story_disagrees") and not v.get(
+            "story_aligned_fallthrough"):
+        out.append("story_disagrees_unaligned")
+    return out
+
+
+def board_rates(verdicts):
+    """Published board-face rates: story exact-match, self-check agree."""
+    sels = [v for v in verdicts or []
+            if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
+    exact = sum(1 for v in sels if v.get("story_exact_match"))
+    outcomes = [str((v.get("engine_selfcheck") or {}).get("outcome")
+                    or "").upper() for v in sels]
+    agree = sum(1 for o in outcomes if o in ("AGREE", "AGREED", "SUPPORTED"))
+    contradicted = sum(1 for o in outcomes if o == "CONTRADICTED")
+    n = len(sels)
+    return {"selections": n, "story_exact_match": exact,
+            "story_exact_match_rate": round(exact / n, 4) if n else None,
+            "selfcheck_agree": agree,
+            "selfcheck_agree_rate": round(agree / n, 4) if n else None,
+            "selfcheck_contradicted": contradicted,
+            "label": ("engine picks, story-unconfirmed"
+                      if n and agree == 0 else "story-confirmed")}

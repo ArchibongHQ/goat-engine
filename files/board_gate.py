@@ -53,6 +53,10 @@ as an error, not value. See the PR description for sources.
 """
 import json
 import os
+try:
+    import data_honesty
+except ImportError:  # pragma: no cover - sibling in live tree
+    data_honesty = None
 import re
 import sys
 
@@ -139,7 +143,8 @@ def _side_of(outcome):
 
 def story_against(v):
     """True when previews/model strongly favour the other side."""
-    if v.get("story_disagrees"):
+    if v.get("story_disagrees") and not v.get(
+            "story_aligned_fallthrough"):
         return True
     lean = _side_of(v.get("preview_majority") or v.get("previews_lean")
                     or v.get("story_lean") or "")
@@ -189,6 +194,14 @@ def selection_violations(v):
         out.append("below_confidence_floor")
     if story_against(v) and not has_override_reason(v):
         out.append("story_against_without_reason")
+    if data_honesty is not None and "data_score_published" in v:
+        for viol in data_honesty.honesty_violations(v):
+            if viol == "story_disagrees_unaligned":
+                if "story_against_without_reason" not in out \
+                        and not has_override_reason(v):
+                    out.append("story_against_without_reason")
+            elif viol not in out:
+                out.append(viol)
     return out
 
 
@@ -499,6 +512,8 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             v["original_level"] = v.get("level")
             v["level"] = "Reserve"
             counts["reserve_reclassified"] += 1
+        if data_honesty is not None:
+            data_honesty.reconcile(v, event=event)
         eq, pair = equal_lambda(v, cand_record)
         if eq:
             v["data_void_equal_lambda"] = True
@@ -556,7 +571,33 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                             "value_edge": v.get("value_edge"),
                             "raw_edge": v.get("raw_edge"),
                             "violations": violations}
-                    if "raw_edge_quarantine" in violations:
+                    if "data_score_divergence" in violations or \
+                            "data_thin" in violations:
+                        counts["data_honesty_blocked"] = counts.get(
+                            "data_honesty_blocked", 0) + 1
+                        rule = ("data honesty gate: published data "
+                                "score %s (verdict %s vs story %s, "
+                                "divergence %s pts, thin=%s); no "
+                                "data-thin or divergently scored "
+                                "selection ships" % (
+                                    _fmt(_num(v.get(
+                                        "data_score_published"))),
+                                    _fmt(_num(v.get(
+                                        "verdict_data_score"))),
+                                    _fmt(_num(v.get("story_data_100"))),
+                                    _fmt(_num(v.get(
+                                        "data_score_divergence"))),
+                                    v.get("thin_data")))
+                        bucket, code = "no_data", "data_honesty_gate"
+                    elif "odds_check_missing_or_stale" in violations:
+                        counts["odds_check_blocked"] = counts.get(
+                            "odds_check_blocked", 0) + 1
+                        rule = ("odds_check mandatory on shipped "
+                                "market from odds retrieved within "
+                                "2h; age %s h" % _fmt(_num(
+                                    v.get("odds_age_hours"))))
+                        bucket, code = "no_value", "odds_check_gate"
+                    elif "raw_edge_quarantine" in violations:
                         rule = ("edge sanity cap: raw edge %s pts > %g "
                                 "is a maths error, quarantined"
                                 % (_fmt(_num(v.get("raw_edge"))),

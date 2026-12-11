@@ -4019,3 +4019,14 @@
 - Fix: record-only `early_story_shadow.py` (no driver imports it, test-enforced; fail-open, never blocks booking) logs early pick vs story pick vs simulated binding per fixture. Cron mirror note added; live cron body application is the parent step after tonight's 22:00 run so tonight is undisturbed. Promotion bar: >=7 shadow nights, simulated median claimed edge materially below max-edge median and gate-pass rate at least equal, then bind in merge_early behind a flag, Batch A gate unchanged.
 - Verifier: `files/tests/test_early_story_shadow.py` (5 tests).
 
+
+### F-324 — Two data scores, story-thin ships, false story agreement
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/data_honesty.py`, `files/board_gate.py`, `files/goat_merge.py`, `files/merge_main.py`, `files/build_report.py`.
+- Claim: fresh board verdict vs story data scores diverged >=20 pts on 41/51 selections with slips/report using the higher; 6 story-thin (data_100=39) selections shipped thin_data=False; story_disagrees=False on 51/51 while exact story match was 4/51 and self-check agree 0/51; odds_check on 11/51, rationale odds ~18h stale; engine xG none 51/51 while rationale mentioned preview xG 49/51; news 100 with zero verified rows.
+- Evidence: audit 03 data-backing (51 selections checked); replay through new gate: 51 selections -> 0 ship (40 data-honesty blocked, 11 odds-check blocked on stale recorded odds), rates exact-match 4/51, self-check agree 0/51.
+- Status: fixed
+- Fix: single published data score = lower of verdict/story (both preserved), divergence >=20 or published <40 or story-thin gates to NO_BET; story_disagrees truthful exact market+outcome, unaligned disagreement gated, aligned fall-through recorded; odds_check re-derived exact shipped market from inventory retrieved within 2h or gated; xG basis printed (Not publicly available when none); news capped 40 with zero verified rows; board rates published in verdicts doc and report.
+- Verifier: `files/tests/test_batch_c_data_honesty.py` (8 tests).
