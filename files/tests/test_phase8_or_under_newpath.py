@@ -295,9 +295,12 @@ class TestGateAndFallbackSynthetic(unittest.TestCase):
         story = {"market": "Away Team Or Under X.5", "outcome": "Yes"}
         with flags(True, True):
             res = gs.decide_pick([under, clean], story)
-        pick = res.get("pick")
-        self.assertEqual((pick["market"], pick["outcome"]),
-                         ("Double Chance", "Draw or Away"))
+        # F-330 story gate: the story leg is Or-Under (never binds)
+        # and the clean leg is not story-aligned (no fall-through
+        # entry), so NO pick ships rather than a non-story fallback.
+        self.assertIsNone(res.get("pick"))
+        self.assertEqual(res.get("no_bet_reason_code"),
+                         "story_value_conflict")
 
     def test_fallback_never_rescues_or_under(self):
         under_a = _dp("Away Team Or Under X.5", "Yes", 9.0, 40.0,
