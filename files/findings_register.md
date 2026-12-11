@@ -3800,6 +3800,41 @@
 - Fix: stage-2 atomic checkpoint `events_checkpoint.json` before stage 3; weather progress every 30 fixtures; stage-3c budget `GOAT_STAGE3_WEATHER_BUDGET_S` (default 600s) after which remaining fixtures record the skip as their weather error and acquire proceeds. Live + repo PR (second-board close-out). Repo register port of F-302/F-303/F-304 still owed.
 - Verifier: `files/tests/test_second_board_closeout.py` pins checkpoint-before-stage-3, budget and progress; acquire not re-run against live board state.
 
+### F-305 — Slip eligibility still implemented the pre-Phase-5 contract, starving every slip pool (11 Dec second board)
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/slip_builder.py` `eligibility()` (KEEP_LABELLED never eligible; WEAKLY_SUPPORTED/UNVERIFIABLE audit ineligible; blanket VERIFIER_FLAG gate; self-check CONTRADICTED KEEP ineligible) vs the Phase 5 redesign principle (hard integrity excludes/labels, model disagreement labels only and ships).
+- Claim: On the 11 Dec 2026 second board (172 fixtures, 139 selections) eligibility starved the pool to 31/139: 85 KEEP_LABELLED excluded (76 GOAL_STORY model disagreement + 9 M1 hard), 19 self-check-contradicted KEEP excluded, 4 WEAKLY/UNVERIFIABLE audit excluded. Match result, Corners, NONSENIOR and 20,000 odds shipped empty/removed although the underlying selections existed; the morning board (pre-labels) had filled them.
+- Evidence: Parent-verified counts on the 11 Dec verdicts; fail-before tests in `files/tests/test_empty_slip_categories.py` (9 failures + 2 errors on unmodified code). Dry-run after the fix on the same verdicts: 130/139 eligible (only the 9 M1 hard legs excluded), every category fills except xG (0/172 fixtures with xG values — genuine data gap) and Overnight (4 early fixtures, 0 early selections on the main board, no standing code).
+- Status: fixed
+- Fix: branch `fix/empty-slip-categories` (stacked on `fix/second-board-closeout`): eligibility excludes only hard integrity — M1/hard trigger, NOT_SUPPORTED audit or swap target, calibrated edge below -5, cut family, Under-direction, missing verifier/swap-target audit. GOAL_STORY/GOAL_BOTH, WEAKLY_SUPPORTED/UNVERIFIABLE, self-check CONTRADICTED without a hard trigger, unresolved story disagreement and VERIFIER_FLAG on a non-hard leg are labelled-but-eligible, flag ON or OFF. `slips_config.json` eligibility notes updated to match.
+- Verifier: `test_empty_slip_categories` eligibility + board tests; dry-run table on 11 Dec verdicts (scratch, board/codes untouched).
+- Register note: Filed as F-305 — F-302–F-304 are assigned in the live register / in flight (F-304 in the stacked second-board closeout) but not yet ported into this repo register, so they are reserved in `KNOWN_UNASSIGNED_IDS` until ported.
+
+### F-306 — Family category pools only saw each fixture's final pick, so Corners/Match result/Halves could almost never fill
+
+- Date: 2026-12-11
+- Severity: HIGH
+- Source: `files/slip_builder.py` `_filtered_pool()` family filter over eligible final selections only.
+- Claim: Corners had 0 final selections on 11 Dec while 19 fixtures carried an evaluated corners best_line (16 positive edge); match-result final selections were 38 1X2 + 10 DNB + 2 DC yet only 1 eligible family leg survived; halves had 11 final selections and 1 eligible leg, with 99 halves best_lines (97 positive edge) invisible to the pool.
+- Evidence: Parent-verified best_line counts on the 11 Dec verdicts (`verdicts.json` evaluated_families); fail-before family-pool tests in `files/tests/test_empty_slip_categories.py`. Dry-run after the fix: Corners 10 legs from 15 candidates, Match result 10 from 104, Halves 10 from 82.
+- Status: fixed
+- Fix: family categories draw candidate legs from `evaluated_families` best_line per eligible senior fixture (corners; 1x2+draw_no_bet+double_chance; halves+both_halves — config `build.best_line_families`), positive calibrated edge only, odds > 1, no Under-direction, hard fixtures excluded, plus the final selection when in family; one leg per fixture (higher edge wins), ranked by calibrated edge, cap 10, thin books short with counts. Candidate legs carry the exact bookAs triple and `sourced_from="family_best_line:<family>"`; the validator checks them against the recorded best_line and the verifier never rewrites them on a swap.
+- Verifier: `test_empty_slip_categories` family tests (fill, no-Under, hard excluded, final-selection dedupe, bookAs triple).
+- Register note: Filed as F-306, next after F-305; F-302–F-304 reserved as live-only (see F-305 note).
+
+### F-307 — 20,000 odds exhausted the starved pool below target and duplicated the Lottery ticket; empty categories rendered a generic reason
+
+- Date: 2026-12-11
+- Severity: MEDIUM
+- Source: `files/slip_builder.py` `_build_accumulate()` (20,000 odds) and the empty-category rendering in `build_report.py` / `build_telegram_codes_message.py`.
+- Claim: With a 31-leg pool the 20,000-odds accumulation exhausted at the Lottery product (3,042.90) with an identical leg set, so dedup removed it; xG and Overnight empties rendered as generic "no qualifying selections" although the real causes (0/172 xG values; 4 early fixtures, empty early slip, no standing code) were known.
+- Evidence: 11 Dec second board `codes.json` / report; fail-before 20k-identical and telegram-reason tests in `files/tests/test_empty_slip_categories.py`. Dry-run after the fix: 20,000 odds 24 legs @ 20,225.74, distinct from Lottery (40 legs); xG/Overnight carry counted empty reasons.
+- Status: fixed
+- Fix: 20,000 odds accumulates eligible edge-ranked legs to target/cap 40, extends into remaining positive-edge selections (edge, then odds; hard legs never resurrected) or swaps in higher-odds remaining legs when cap-bound, and never holds a Lottery-identical set (lowest-odds leg swapped for the next distinct candidate, noted). `build_slips` returns every category with legs or `empty_reason` + `pool_counts`; slips.json, the report table and the Telegram message render the real reason, generic text only as fallback.
+- Verifier: `test_empty_slip_categories` 20k distinct/target, identical-swap, empty-reason and telegram tests; 11 Dec dry-run.
+- Register note: Filed as F-307, next after F-306; F-302–F-304 reserved as live-only (see F-305 note).
 ### F-310 — Board shipped longshots against the bookmaker, negative-edge and maths-error picks, and no-bets with no written reason (Batch A, board audit 11 Dec 2026)
 
 - Date: 2026-12-11 (board audit of both 11 Dec boards; fix approved same day)
