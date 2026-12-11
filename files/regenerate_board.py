@@ -101,6 +101,10 @@ sys.path.insert(0, os.path.expanduser(
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
+try:
+    import slip_eligibility
+except ImportError:  # F-311 layer absent: base eligibility stands
+    slip_eligibility = None
 
 LIVE_FILES = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files")
@@ -402,8 +406,14 @@ def write_pool_lists(run_dir, cfg, regen_time):
         print("[regen] pool lists skipped: verdicts carry no "
               "goal_verifier blocks yet")
         return None
-    eligible, _ = slip_builder.eligible_legs(verdicts, cfg,
-                                             regen_time=regen_time)
+    # F-311: scoped verifier flags — model-disagreement labels do
+    # not exclude a leg from the pools; hard-integrity flags do.
+    if slip_eligibility is not None:
+        eligible, _ = slip_eligibility.eligible_legs_v2(
+            verdicts, cfg, regen_time=regen_time)
+    else:
+        eligible, _ = slip_builder.eligible_legs(
+            verdicts, cfg, regen_time=regen_time)
     pools = slip_builder.pool_lists(eligible, cfg)
     data.update(pools)
     tmp = verdicts_path + ".tmp"

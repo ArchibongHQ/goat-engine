@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Slip eligibility, scoped verifier flags, data-rich route (F-311).
+
+Board audit Finding 3 (11 Dec 2026): on the second board 85 of 139
+selections carried VERIFIER_FLAG and only 2 reached a slip; 32 of 54
+data-rich (Data>=80) selections were on no slip. The flag was applied
+at board scale instead of to the isolated bad legs it was designed
+for.
+
+This module is the Batch B layer over slip_builder (which it imports;
+slip_builder never imports it, so there is no cycle):
+
+1. Flag scope. Only hard-integrity flags exclude a leg from slips:
+   a hard arithmetic D-check disagreement (D2/D3/D7/D8, the Phase 5
+   HARD_ARITHMETIC_CODES) or an M1-triggered label. Model-disagreement
+   labels — GOAL_STORY/GOAL_BOTH KEEP_LABELLED, and a self-check
+   CONTRADICTED outcome with no hard code and no M1 trigger — label
+   the leg but do not exclude it; the leg is then judged by exactly
+   the same audit + vetoes as a KEEP leg (eligibility_v2 re-runs
+   slip_builder.eligibility on a normalised copy, so no veto logic is
+   duplicated or weakened). Audit gates still bite: a model-labelled
+   WEAKLY_SUPPORTED leg stays out, with that reason.
+
+2. Eligibility report per category: eligible / excluded counts with
+   reason tallies, machine-readable (eligibility_report) plus a
+   printed summary structure the board can render verbatim
+   (format_eligibility_report).
+
+3. Data-rich route. A Data>=80, confidence>=75 selection must reach
+   at least one slip or carry a written exclusion reason. The route
+   is the widened Defensible pool (hit-rate slip: joint win
+   probability is the product of leg probabilities, so a routed leg
+   displaces the lowest-confidence non-data-rich Defensible leg only
+   when its recorded confidence is higher). Route-ins require full
+   eligibility and non-negative calibrated value edge — accumulator
+   EV multiplies per-leg return factors, so padding a negative-value
+   leg multiplies the whole ticket down. One leg per fixture and the
+   category cap are respected; a thin pool books short, never pads.
+   Top 5 keeps its edge ranking (its trial rule is unchanged); its
+   pool is widened by the flag scope above, and pool membership is
+   reported per category.
+
+4. Booking drops. bind_with_one_retry gives a fetch-failed leg one
+   retry; booking_drop_note builds the named note structure the
+   delivered board renders for a leg dropped at booking.
+
+build_slips_v2 is the integration entry point: it normalises
+model-labelled verdict copies (originals untouched, annotation kept
+on the leg as ``slip_eligibility``), builds with slip_builder, then
+applies the data-rich route and attaches the eligibility report.
+"""
+import copy
+import re
+from collections import Counter
+
+import slip_builder
+
+HARD_CODES = ("D2", "D3", "D7", "D8")  # Phase 5 HARD_ARITHMETIC_CODES
+DATA_RICH_MIN = 80
+HIGH_CONF_MIN = 75.0
+ROUTE_CATEGORY = "defensible_10"
+
+
+def _num(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def data_score(v):
+    """The verdict's Data score (score_breakdown.data), or None."""
+    return _num((v.get("score_breakdown") or {}).get("data"))
+
+
+def hard_codes_of(v):
+    """Hard arithmetic D-codes recorded against this leg, if any.
+
+    Read from structured fields when present, else from the M1
+    trigger detail text the self-check writes ("hard arithmetic
+    disagreement on D2, D7")."""
+    m1 = ((v.get("engine_selfcheck") or {}).get("m1_trigger") or {})
+    codes = []
+    for key in ("hard_codes", "hard_arithmetic_codes", "codes"):
+        val = m1.get(key)
+        if isinstance(val, (list, tuple)):
+            codes.extend(str(c) for c in val)
+    detail = m1.get("detail") or ""
+    m = re.search(r"hard arithmetic disagreement on ([A-Z0-9, ]+)",
+                  detail)
+    if m:
+        codes.extend(c.strip() for c in m.group(1).split(","))
+    return sorted({c for c in codes if c in HARD_CODES})
+
+
+def classify_flag(v):
+    """Scope of this leg's verifier/self-check label.
+
+    Returns {"scope": "none"|"model_disagreement"|"hard_integrity",
+    "hard_codes": [...], "trigger": str|None, "labelled": bool}.
+    Hard integrity = hard D-code disagreement or M1 trigger. Any
+    other label (VERIFIER_FLAG under GOAL_STORY/GOAL_BOTH, KEEP_LABELLED,
+    self-check CONTRADICTED with no hard evidence) is a model
+    disagreement: information, not exclusion."""
+    gv = v.get("goal_verifier") or {}
+    trigger = gv.get("trigger")
+    codes = hard_codes_of(v)
+    labelled = (
+        v.get("verifier_label") == "VERIFIER_FLAG"
+        or gv.get("action") == "KEEP_LABELLED"
+        or (v.get("engine_selfcheck") or {}).get("outcome")
+        == "CONTRADICTED")
+    if codes or trigger == "M1":
+        scope = "hard_integrity"
+    elif labelled:
+        scope = "model_disagreement"
+    else:
+        scope = "none"
+    return {"scope": scope, "hard_codes": codes, "trigger": trigger,
+            "labelled": labelled}
+
+
+def _normalised_copy(v):
+    """Copy of a model-labelled verdict with the label neutralised so
+    slip_builder.eligibility judges it as a KEEP leg. The original
+    label is preserved on the copy under ``slip_eligibility``."""
+    c = copy.deepcopy(v)
+    info = classify_flag(v)
+    c["slip_eligibility"] = {
+        "flag_scope": info["scope"],
+        "original_verifier_label": v.get("verifier_label"),
+        "trigger": info["trigger"],
+        "hard_codes": info["hard_codes"],
+    }
+    c.pop("verifier_label", None)
+    gv = c.get("goal_verifier")
+    if isinstance(gv, dict) and gv.get("action") == "KEEP_LABELLED":
+        gv["action"] = "KEEP"
+    sc = c.get("engine_selfcheck")
+    if isinstance(sc, dict) and sc.get("outcome") == "CONTRADICTED":
+        sc["outcome"] = "SUPPORTED"
+    return c
+
+
+_LABEL_REASONS = ("verifier_flag", "selfcheck_contradicted")
+
+
+def eligibility_v2(v, cfg):
+    """(eligible, reason) with scoped flags. Identical to
+    slip_builder.eligibility except that a model-disagreement label
+    no longer excludes: the leg must still pass the audit gate and
+    every post-audit veto. A hard-integrity flag excludes with
+    reason ``verifier_flag_hard:<codes|M1>``."""
+    ok, reason = slip_builder.eligibility(v, cfg)
+    if ok:
+        return ok, reason
+    if reason in _LABEL_REASONS or reason.startswith("keep_labelled:"):
+        info = classify_flag(v)
+        if info["scope"] == "hard_integrity":
+            return False, "verifier_flag_hard:%s" % (
+                ",".join(info["hard_codes"]) or "M1")
+        ok2, reason2 = slip_builder.eligibility(_normalised_copy(v),
+                                                cfg)
+        if ok2:
+            return True, "eligible_model_label"
+        return False, reason2
+    return False, reason
+
+
+def eligible_legs_v2(verdicts, cfg, regen_time=None,
+                     exclude_event_ids=None):
+    """eligible_legs with scoped flags. Eligible model-labelled legs
+    are returned as normalised copies (annotation attached); every
+    other leg is the original dict. Ineligible is [(verdict, reason)]."""
+    regen = slip_builder._parse_time(regen_time)
+    excluded = set(exclude_event_ids or ())
+    eligible, ineligible = [], []
+    for v in verdicts:
+        if v.get("eventId") in excluded:
+            ineligible.append((v, "excluded_event_id"))
+            continue
+        if regen is not None and slip_builder.kickoff_dt(v) <= regen:
+            ineligible.append((v, "kicked_off"))
+            continue
+        ok, reason = eligibility_v2(v, cfg)
+        if ok:
+            eligible.append(
+                _normalised_copy(v)
+                if classify_flag(v)["scope"] == "model_disagreement"
+                else v)
+        else:
+            ineligible.append((v, reason))
+    return eligible, ineligible
+
+
+def _pool_filter_reason(cat, v, cfg):
+    """Why an eligible leg is outside this category's pool, mirroring
+    slip_builder._filtered_pool's order. None when it is inside."""
+    build = cat["build"]
+    senior = slip_builder.senior_eligible(v)[0]
+    if cat["name"] == "nonsenior":
+        if v.get("early_pass_done"):
+            return "early_pass_leg"
+        if senior:
+            return "senior_routed_elsewhere"
+    elif build.get("pool") == "eligible_early":
+        if not v.get("early_pass_done"):
+            return "not_early_pass"
+        if not senior:
+            return "nonsenior_routed"
+    else:
+        if v.get("early_pass_done"):
+            return "early_pass_leg"
+        if not senior:
+            return "nonsenior_routed"
+    if not slip_builder.whitelist_check(v, cfg)[0]:
+        return "whitelist"
+    if build.get("family") and not slip_builder.in_family(
+            v, build["family"], cfg):
+        return "family_mismatch:%s" % build["family"]
+    if build.get("over_1_5_only") and not slip_builder.is_over_1_5(
+            v, cfg):
+        return "not_over_1_5"
+    if build.get("require_agree") and (
+            ((v.get("goal_verifier") or {}).get("agreement") or {})
+            .get("agree") is not True):
+        return "story_not_agreed"
+    if build.get("exclude_thin_data") and v.get("thin_data"):
+        return "thin_data"
+    if build.get("require_xg") and not slip_builder.has_xg(v):
+        return "no_xg"
+    return None
+
+
+def eligibility_report(verdicts, cfg, regen_time=None,
+                       exclude_event_ids=None):
+    """Machine-readable per-category eligibility report.
+
+    For every approved category: pool-eligible count, excluded count,
+    and exclusion-reason tallies over all verdicts. Composite
+    categories (100/1000/20k odds) derive from other slips; their
+    pool is reported as the senior main-run eligible pool with a
+    ``derived`` note. Also carries the flag-scope census."""
+    eligible, ineligible = eligible_legs_v2(
+        verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude_event_ids)
+    inelig_reason = {id(v): r for v, r in ineligible}
+    cats = {c["name"]: c for c in cfg["categories"]}
+    approved = slip_builder._effective_approved(cfg)
+    categories = {}
+    for name in approved:
+        cat = cats[name]
+        if "pool" in cat["build"]:
+            pool = slip_builder._filtered_pool(cat, eligible, cfg)
+        else:
+            # Derived categories (100/1000 odds) build from other
+            # slips; report the senior main-run eligible pool.
+            pool = [v for v in eligible
+                    if not v.get("early_pass_done")
+                    and slip_builder.senior_eligible(v)[0]]
+        pool_ids = {id(v) for v in pool}
+        reasons = Counter()
+        for v in verdicts:
+            # eligible legs may be normalised copies; match by eventId
+            match = next((e for e in eligible
+                          if e.get("eventId") == v.get("eventId")),
+                         None)
+            if match is not None and id(match) in pool_ids:
+                continue
+            if id(v) in inelig_reason:
+                reasons[inelig_reason[id(v)].split(":")[0]
+                        if not inelig_reason[id(v)].startswith(
+                            "verifier_flag_hard")
+                        else inelig_reason[id(v)]] += 1
+            elif match is not None:
+                r = _pool_filter_reason(cat, match, cfg)
+                reasons[r or "pool_filter"] += 1
+            else:
+                reasons["ineligible"] += 1
+        entry = {
+            "eligible": len(pool),
+            "excluded": sum(reasons.values()),
+            "exclusion_reasons": dict(reasons.most_common()),
+        }
+        if cat["build"].get("kind") in ("first_reach",
+                                        "composite_first_reach",
+                                        "accumulate"):
+            entry["derived"] = (
+                "pool derived from other slips/accumulation; counts "
+                "show the senior main-run eligible pool")
+        categories[name] = entry
+    scopes = Counter(classify_flag(v)["scope"] for v in verdicts
+                     if v.get("verdict") == "SELECTION")
+    return {
+        "categories": categories,
+        "eligible_total": len(eligible),
+        "ineligible_total": len(ineligible),
+        "flag_scope": {
+            "hard": scopes.get("hard_integrity", 0),
+            "model_disagreement": scopes.get("model_disagreement", 0),
+            "none": scopes.get("none", 0),
+        },
+    }
+
+
+def format_eligibility_report(report):
+    """Printed summary lines the board can render verbatim."""
+    lines = []
+    fs = report.get("flag_scope") or {}
+    lines.append(
+        "Slip eligibility: %d eligible, %d ineligible; verifier "
+        "flags hard-integrity %d (excluded), model-disagreement %d "
+        "(labelled, slip-eligible if audit passes)"
+        % (report.get("eligible_total", 0),
+           report.get("ineligible_total", 0),
+           fs.get("hard", 0), fs.get("model_disagreement", 0)))
+    for name, entry in (report.get("categories") or {}).items():
+        top = ", ".join("%s %d" % (r, n) for r, n in
+                        list(entry["exclusion_reasons"].items())[:4])
+        lines.append("%s: %d eligible, %d excluded%s"
+                     % (name, entry["eligible"], entry["excluded"],
+                        (" (%s)" % top) if top else ""))
+    for entry in report.get("data_rich_route") or []:
+        if entry.get("routed_to"):
+            lines.append(
+                "Data-rich route: %s (Data %s, conf %s%%) -> %s"
+                % (entry["match"], entry["data"], entry["confidence"],
+                   entry["routed_to"]))
+        elif entry.get("exclusion_reason"):
+            lines.append(
+                "Data-rich exclusion: %s (Data %s, conf %s%%) — %s"
+                % (entry["match"], entry["data"], entry["confidence"],
+                   entry["exclusion_reason"]))
+    return lines
+
+
+def _is_data_rich_high_conf(v):
+    return (v.get("verdict") == "SELECTION"
+            and not v.get("early_pass_done")
+            and (data_score(v) or 0) >= DATA_RICH_MIN
+            and (_num(v.get("confidence")) or 0) >= HIGH_CONF_MIN)
+
+
+def apply_data_rich_route(built, verdicts, cfg, eligible=None):
+    """Route data-rich high-confidence legs onto a slip, or record
+    why not. Mutates ``built`` (the slip_builder output dict) only
+    in the Defensible category; returns the route entries list.
+
+    A leg already on any slip is recorded as routed. Otherwise, if
+    it is eligible, senior-routed and non-negative value, it swaps
+    into Defensible displacing the lowest-confidence leg that is not
+    itself data-rich/high-confidence and has lower recorded
+    confidence (or appends when the slip is short of its cap).
+    Every other leg gets a written exclusion reason."""
+    if eligible is None:
+        eligible, _ = eligible_legs_v2(verdicts, cfg)
+    elig_by_id = {v.get("eventId"): v for v in eligible}
+    on_slip = {}
+    for name, slip in built.items():
+        for leg in slip.get("legs") or []:
+            on_slip.setdefault(leg.get("eventId"), name)
+    entries = []
+    defensible = built.get(ROUTE_CATEGORY)
+    cap = 10
+    if defensible is not None:
+        build = (defensible.get("category") or {}).get("build") or {}
+        cap = build.get("n") or cap
+    for v in verdicts:
+        if not _is_data_rich_high_conf(v):
+            continue
+        entry = {
+            "eventId": v.get("eventId"),
+            "match": "%s v %s" % (v.get("home"), v.get("away")),
+            "data": data_score(v),
+            "confidence": _num(v.get("confidence")),
+            "value_edge": _num(v.get("value_edge")),
+            "routed_to": on_slip.get(v.get("eventId")),
+            "exclusion_reason": None,
+        }
+        entries.append(entry)
+        if entry["routed_to"]:
+            continue
+        ok, reason = eligibility_v2(v, cfg)
+        if not ok:
+            entry["exclusion_reason"] = "ineligible: %s" % reason
+            continue
+        if (_num(v.get("value_edge")) or 0) < 0:
+            entry["exclusion_reason"] = (
+                "negative calibrated value edge %.1f — route-in "
+                "would pad negative value" % v["value_edge"])
+            continue
+        leg = elig_by_id.get(v.get("eventId"), v)
+        if not slip_builder.senior_eligible(leg)[0]:
+            entry["exclusion_reason"] = (
+                "non-senior routing: belongs on the NONSENIOR slip, "
+                "not Defensible/Top 5")
+            continue
+        if defensible is None:
+            entry["exclusion_reason"] = "no Defensible category built"
+            continue
+        legs = defensible.setdefault("legs", [])
+        if any(l.get("eventId") == v.get("eventId") for l in legs):
+            entry["routed_to"] = ROUTE_CATEGORY
+            continue
+        if len(legs) < min(cap, 40):
+            legs.append(leg)
+            entry["routed_to"] = ROUTE_CATEGORY
+            entry["route_how"] = "appended (slip short of cap)"
+        else:
+            candidates = [
+                l for l in legs
+                if not _is_data_rich_high_conf(l)
+                and (_num(l.get("confidence")) or 0)
+                < (_num(v.get("confidence")) or 0)]
+            if not candidates:
+                cut = min((_num(l.get("confidence")) or 0)
+                          for l in legs) if legs else None
+                entry["exclusion_reason"] = (
+                    "Defensible pool full at cap %d and every leg "
+                    "has confidence >= %.1f%% (cut %.1f%%) — ranked "
+                    "below the cut" % (cap, entry["confidence"], cut))
+                continue
+            displaced = min(
+                candidates,
+                key=lambda l: _num(l.get("confidence")) or 0)
+            legs[legs.index(displaced)] = leg
+            entry["routed_to"] = ROUTE_CATEGORY
+            entry["route_how"] = (
+                "swapped in over %s v %s (conf %.1f%%)"
+                % (displaced.get("home"), displaced.get("away"),
+                   _num(displaced.get("confidence")) or 0))
+            entry["displaced_eventId"] = displaced.get("eventId")
+        on_slip[v.get("eventId")] = ROUTE_CATEGORY
+    if defensible is not None and defensible.get("legs"):
+        defensible["combined_odds"] = slip_builder.combined_odds(
+            defensible["legs"])
+        routed = [e for e in entries
+                  if e.get("routed_to") == ROUTE_CATEGORY
+                  and e.get("route_how")]
+        if routed:
+            defensible.setdefault("notes", []).append(
+                "data-rich route (F-311): %d leg(s) routed in — %s"
+                % (len(routed),
+                   "; ".join("%s (%s)" % (e["match"], e["route_how"])
+                             for e in routed)))
+    return entries
+
+
+def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
+    """Build slips with scoped flags + data-rich route.
+
+    Returns (built, report): built is slip_builder.build_slips'
+    output (Defensible possibly adjusted by the route); report is
+    the eligibility_report dict plus ``data_rich_route`` entries and
+    ``summary_lines`` for the board to render."""
+    if cfg is None:
+        cfg = slip_builder.load_config()
+    elif isinstance(cfg, str):
+        cfg = slip_builder.load_config(cfg)
+    regen_time = kwargs.get("regen_time")
+    exclude = kwargs.get("exclude_event_ids")
+    eligible, _ineligible = eligible_legs_v2(
+        verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude)
+    elig_ids = {v.get("eventId") for v in eligible}
+    # Normalised copies for model-labelled legs so the builder's own
+    # eligibility admits them; hard-flagged and other legs unchanged.
+    feed = []
+    for v in verdicts:
+        if (v.get("eventId") in elig_ids
+                and classify_flag(v)["scope"] == "model_disagreement"):
+            feed.append(_normalised_copy(v))
+        else:
+            feed.append(v)
+    built = slip_builder.build_slips(feed, board_lists, cfg, **kwargs)
+    report = eligibility_report(verdicts, cfg, regen_time=regen_time,
+                                exclude_event_ids=exclude)
+    report["data_rich_route"] = apply_data_rich_route(
+        built, verdicts, cfg, eligible=eligible)
+    report["summary_lines"] = format_eligibility_report(report)
+    return built, report
+
+
+# ------------------------------------------------------- booking drops
+
+def bind_with_one_retry(bind_once):
+    """Call bind_once() -> (selection, reason, audit); on a
+    fetch_failed drop, retry exactly once. The retry is recorded on
+    the returned audit as ``fetch_retry``. Other drops (not offered,
+    kickoff, re-price) are decisions, not transients: no retry."""
+    sel, reason, audit = bind_once()
+    audit = dict(audit or {})
+    if sel is not None or not (reason or "").startswith("fetch_failed"):
+        return sel, reason, audit
+    sel2, reason2, audit2 = bind_once()
+    audit2 = dict(audit2 or {})
+    audit2["fetch_retry"] = {
+        "attempted": True,
+        "first_reason": reason,
+        "outcome": "bound" if sel2 is not None else reason2,
+    }
+    return sel2, reason2, audit2
+
+
+def booking_drop_note(leg, reason, audit=None, slips=None):
+    """Named note structure for a leg dropped at booking, for the
+    delivered board: which leg, on which slips, why, and whether
+    the one fetch retry was attempted."""
+    retry = (audit or {}).get("fetch_retry") or {}
+    retried = bool(retry.get("attempted"))
+    match = "%s v %s" % (leg.get("home"), leg.get("away"))
+    note = ("Dropped at booking: %s [%s: %s] — %s%s"
+            % (match, leg.get("market"), leg.get("outcome"), reason,
+               " (one fetch retry attempted, still failed)"
+               if retried else ""))
+    return {
+        "eventId": leg.get("eventId"),
+        "match": match,
+        "market": leg.get("market"),
+        "outcome": leg.get("outcome"),
+        "slips": list(slips or []),
+        "reason": reason,
+        "retried": retried,
+        "note": note,
+    }
