@@ -2256,8 +2256,6 @@ def main():
                 journal["drop_summary"] = drop_summary(existing)
                 atomic_write_json(journal_path, journal)
 
-        journal_drops(all_drop_instances)
-
         def journal_code(name, code_info, n_legs, total):
             # D-77: a re-book under the canonical name drops any alias
             # entry for the same slip (e.g. a snake_case key the legacy
@@ -2335,6 +2333,10 @@ def main():
             unmatched = [dict(d) for d in
                          (_info.get("original_drops") or [])
                          + (_info.get("drops") or [])]
+            # Journal this slip's drops only once it actually
+            # books: a journal-guard skip must leave the journal
+            # byte-untouched (D-77).
+            journal_drops(unmatched)
             for leg in legs:
                 sel, reason, audit, _ = bound[_leg_key(leg)]
                 if sel is None:
