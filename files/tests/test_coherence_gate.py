@@ -76,7 +76,8 @@ class TestCoherence(unittest.TestCase):
         coherence_gate.normalise(v)
         self.assertEqual(v["edge_basis"], "calibrated_ev")
         self.assertEqual(v["p_push"], 0.0)
-        self.assertIn("P(win)=75.0%", v["dc_basis"])
+        # F-351: 2nd-half claim shrunk toward implied (75 -> 71.8)
+        self.assertIn("P(win)=71.8%", v["dc_basis"])
 
     def test_odds_implied_only_blocked(self):
         v = sel(lambda_source="odds-implied")

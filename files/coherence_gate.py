@@ -240,10 +240,13 @@ def claimed_raw_edge(v):
     claimed = _num(v.get("claimed_raw_edge_pts"))
     if claimed is not None:
         return claimed
+    recorded = _num(v.get("raw_edge"))
+    if recorded is not None:
+        return recorded
     raw = _num(v.get("raw_prob"))
     if raw is not None and implied is not None:
         return round(raw - implied, 1)
-    return _num(v.get("raw_edge"))
+    return None
 
 
 def candidate_ev(c):
@@ -261,8 +264,16 @@ def candidate_ev(c):
     implied = _num(c.get("implied_prob"))
     if implied is not None and implied <= 1.0:
         implied *= 100.0
-    if not odds or raw is None:
+    if not odds:
         return None
+    if raw is None:
+        # No raw probability: confidence is calibrated true win
+        # probability (F-351 headline), so EV from it is
+        # unconditional: conf*odds + push - 100.
+        conf = _pct(c.get("confidence", c.get("conf")))
+        if conf is None:
+            return None
+        return ev_pts(conf, _pct(c.get("p_push")) or 0.0, odds)
     if is_halves(c):
         raw = shrink_halves_prob(raw, implied)
     split = push_split(c, raw=raw)

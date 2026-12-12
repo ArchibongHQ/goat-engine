@@ -268,7 +268,11 @@ class TestR25DC(unittest.TestCase):
                        outcome=outcome, odds=odds, p_win=pw, p_draw=pd, raw_edge=raw_edge)
 
     def test_dc_1x_correct_edge_passes(self):
-        code, out = run_validator([self._dc("Home or Draw")])
+        # F-351: raw_edge 17 > 10 carries raw_edge_quarantine label
+        # (ranking penalty, never a block); labelled board passes.
+        v = self._dc("Home or Draw")
+        v["gate_labels"] = ["raw_edge_quarantine"]
+        code, out = run_validator([v])
         self.assertEqual(code, 0, out)
 
     def test_dc_12_correct_edge_passes(self):

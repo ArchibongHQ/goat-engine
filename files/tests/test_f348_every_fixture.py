@@ -29,7 +29,9 @@ class F348(unittest.TestCase):
   self.assertEqual(x["verdict"],"NO_BET")
  def test_story_gate_labelled_passes(self):
   x=v(market="1X2",outcome="Home",market_family="1x2",story_disagrees=True,slip_eligible=False,gate_labels=["story_against_without_reason"])
-  self.assertNotIn("story_unaligned",story_gate.violations(x))
+  # F-351 strict aligned definition: 1X2 Home vs story Handicap
+  # Away is unaligned and labelled (label ranks, never blocks).
+  self.assertIn("story_unaligned",story_gate.violations(x))
  def test_tier1_pool_includes_gate_labelled(self):  # C-plus F-350
   # F-348 consolidation: Tier 1 calibrated pool is not a route
   # around slip eligibility. Labelled fixture is excluded with a
@@ -49,6 +51,8 @@ class F348(unittest.TestCase):
      "ft_over15_odds":1.25,"p_model_pct":82.0,"p_market_pct":78.0,
      "c_hat":70.0}
   leg=slip_builder._tier1_synthetic_leg(x,r)
-  self.assertEqual(leg["gate_labels"],[])
+  # F-351: leg-level labels for the Tier 1 leg itself (Over 1.5 vs
+  # story Handicap Away = unaligned), not inherited verdict labels.
+  self.assertEqual(leg["gate_labels"],["story_unaligned"])
   self.assertTrue(leg["board_slip_eligible"])
 if __name__=="__main__": unittest.main()
