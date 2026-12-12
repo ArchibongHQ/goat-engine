@@ -213,7 +213,7 @@ class TestChecklistRankAndStory(unittest.TestCase):
         corners = leg("e3", penalty=0, edge=20.0, family="corners",
                       market="Corners - Over/Under", outcome="Over 9.5")
         keys = [run_checklist.cplus_rank_key(x) for x in
-                (corners, clean_low, labelled_high)]
+                (clean_low, corners, labelled_high)]
         # corners haircut 12.6 -> haircut edge below clean_low's base;
         # labelled leg last despite highest printed edge.
         self.assertEqual(keys, sorted(keys))
@@ -235,7 +235,10 @@ class TestLedgerAndHeadings(unittest.TestCase):
                 with open(os.path.join(d, name), "w") as f:
                     f.write("x")
             with open(os.path.join(d, "codes.json"), "w") as f:
-                json.dump({"codes": {}, "slips": []}, f)
+                json.dump({"codes": {"3 odds": "ABC123"}, "slips": [
+                    {"category": "three_odds", "display_name": "3 odds",
+                     "code": "ABC123", "legs": 5,
+                     "combined_odds": 3.1}]}, f)
             with open(os.path.join(d, "verdicts.json"), "w") as f:
                 json.dump({"verdicts": []}, f)
             board = wa.build_board_body(d, "2026-12-12", False)
@@ -258,6 +261,22 @@ class TestLedgerAndHeadings(unittest.TestCase):
         missing = {(m["family"]) for m in out["missing"]}
         self.assertEqual(missing, {"all_fixtures", "feeling_lucky"})
         self.assertFalse(out["ok"])
+
+    def test_main_chat_recorded_after_presentation(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "ledger.json")
+            out = ledger.record_main_chat_presentation(
+                path, "2026-12-12", "mainchat",
+                ["codes_text", "report.html", "all_fixtures"],
+                "presented in main chat 17:52 WAT")
+            again = ledger.record_main_chat_presentation(
+                path, "2026-12-12", "mainchat",
+                ["codes_text", "report.html", "all_fixtures"],
+                "presented in main chat 17:52 WAT")
+        self.assertEqual(set(out), {"codes_text", "report.html",
+                                    "all_fixtures"})
+        self.assertTrue(all(v.get("deduplicated")
+                            for v in again.values()))
 
     def test_whatsapp_slip_lines_use_achieved_name(self):
         with tempfile.TemporaryDirectory() as d:

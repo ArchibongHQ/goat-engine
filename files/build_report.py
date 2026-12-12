@@ -1915,7 +1915,7 @@ def _slip_code(codes, slip, display=None):
     return ""
 
 
-def slip_table(slips, codes, display=None):
+def slip_table(slips, codes, display=None, booked_names=None):
     # D-21: when the caller does not pass the config display map
     # (e.g. a direct call), load it here so the achieved-name ->
     # config-display -> internal resolution still works. Fail open:
@@ -1964,8 +1964,12 @@ def slip_table(slips, codes, display=None):
             items = "".join(f"<li>{esc(x)}</li>" for x in s["leg_summaries"])
             leg_list = (f"<details><summary>Legs ({len(s['legs'])})</summary>"
                         f"<ol>{items}</ol></details>")
+        # F-351: heading is the BOOKED (achieved-odds) name when
+        # booking renamed the slip -- never the target name over a
+        # sub-band slip ("1000 odds" over 462.66 booked).
+        heading = (booked_names or {}).get(s.get("category")) or s["name"]
         rows.append(
-            f"<tr><td>{i}. {esc(s['name'])}{note}{leg_list}</td>"
+            f"<tr><td>{i}. {esc(heading)}{note}{leg_list}</td>"
             f"<td class='num'>{len(s['legs'])}</td>"
             f"<td class='num'>{fmt_combined(s['combined_odds'])}</td>"
             f"<td class='num'>{hit}</td><td>{code_cell}</td></tr>")
@@ -2351,6 +2355,23 @@ def ad_wiring_section(verdicts, slips, events):
     return "\n".join(parts)
 
 
+def run_checklist_closeout(run_dir, delivered_evidence,
+                           booking_name=None):
+    """F-351 close-out hook: re-run the checklist after a report
+    rebuild + delivery, so rep-build reflects the rebuilt report
+    and the delivery PENDINGs close (12 Dec: rep-build FAIL and
+    two PENDINGs stayed stale after the fix shipped)."""
+    import subprocess
+    cmd = [sys.executable,
+           os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "run_checklist.py"),
+           run_dir, "--closeout", "--delivered", delivered_evidence]
+    if booking_name and os.path.exists(
+            os.path.join(run_dir, booking_name)):
+        cmd += ["--booking", booking_name]
+    return subprocess.run(cmd).returncode
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -2379,6 +2400,13 @@ def main(argv=None):
     mode.add_argument("--use-existing-slips", action="store_true",
                       help="render from the gated slips.json on disk; "
                            "never rebuild or rewrite it")
+    ap.add_argument("--checklist-closeout", default=None,
+                    metavar="EVIDENCE",
+                    help="F-351: after the report rebuild, re-run "
+                         "run_checklist.py --closeout with this "
+                         "delivery evidence so rep-build / "
+                         "rep-deliver / wa-deliver PENDINGs close "
+                         "on the rebuilt report, never stale")
     ap.add_argument("--sharp-closes", default=None,
                     help="F5b: path to a {eventId: sharp_close} JSON "
                          "(sharp_closing.json shape). With it, legs are "
@@ -2420,6 +2448,12 @@ def main(argv=None):
         enrichment = None
     codes_raw = load("codes.json", None)
     codes = None
+    booked_names = {}
+    if isinstance(codes_raw, dict):
+        for _s in codes_raw.get("slips") or []:
+            if isinstance(_s, dict) and _s.get("category") \
+                    and _s.get("display_name"):
+                booked_names[_s["category"]] = _s["display_name"]
     if isinstance(codes_raw, dict):
         codes = codes_raw.get("codes") or codes_raw
         if not isinstance(codes, dict):
@@ -2729,7 +2763,7 @@ Hull City U21 −0.6, Bul FC −4.7). The Top 10 singles slip is therefore ranke
 staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
 <h2 id="codes">Slip codes</h2>
-{slip_table(slips, codes, display)}
+{slip_table(slips, codes, display, booked_names=booked_names)}
 {ad_html}
 
 {market_diversity_section(verdicts, events)}
@@ -2774,6 +2808,14 @@ excluded from the sweep.</p>
     with open(out, "w", encoding="utf-8") as f:
         f.write(doc)
     print(f"Wrote {out}: {os.path.getsize(out) / 1024 / 1024:.2f} MB")
+    if getattr(args, "checklist_closeout", None):
+        rc = run_checklist_closeout(
+            BASE, args.checklist_closeout,
+            booking_name="booking_%s.json" % run_date_str)
+        if rc:
+            print(f"[build_report] checklist close-out exit {rc}",
+                  file=sys.stderr)
+            return rc
     print(f"Fixtures rendered: {len(verdicts_sorted)}")
     print(f"Slips: {len(slips)}")
     inv_total = sum(len((ev_by_id.get(v['eventId']) or {}).get('odds', {}).get('markets') or [])

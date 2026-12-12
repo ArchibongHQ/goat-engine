@@ -339,6 +339,54 @@ def leg_rank_key(rank_key, leg, verdict=None):
     return None
 
 
+def cplus_rank_key(leg, verdict=None):
+    """C-plus slip rank key (F-350/F-351): penalty tier first
+    (clean before labelled), then haircut ranking edge descending.
+
+    The pre-C-plus checker verified printed value_edge /
+    story_conviction order and FAILed a correctly built C-plus
+    board (12 Dec slip-build). Leg fields win; the verdict fills
+    gaps the slips projection drops (gate_labels, ranking_edge).
+    Delegates to slip_builder.cplus_rank_key so checker and
+    builder can never drift; a local fallback keeps the checklist
+    runnable if the builder is absent."""
+    if not isinstance(leg, dict):
+        return None
+    x = dict(verdict) if isinstance(verdict, dict) else {}
+    for k, v in leg.items():
+        if v is not None:
+            x[k] = v
+    try:
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import slip_builder as _sb
+        return _sb.cplus_rank_key(x)
+    except Exception:
+        penalty = _rank_num(x.get("ranking_penalty_pts"))
+        if penalty is None:
+            penalty = 25.0 * len(x.get("gate_labels") or [])
+        edge = _rank_num(x.get("value_edge")) or 0.0
+        return (penalty, -edge, str(x.get("kickoff_wat") or ""),
+                str(x.get("eventId") or ""))
+
+
+def drop_counts(unmatched):
+    """(unique_tuples, instances, fixtures) for booking drops --
+    the three numbers the 12 Dec delivery conflated (28 claimed;
+    29 unique / 46 instances / 24 fixtures, mint drop omitted)."""
+    tuples, fixtures = set(), set()
+    for _name, u in unmatched or []:
+        if not isinstance(u, dict):
+            continue
+        tuples.add((str(u.get("eventId") or ""),
+                    str(u.get("market_id") or u.get("market") or ""),
+                    str(u.get("specifier") or ""),
+                    str(u.get("outcome") or "")))
+        if u.get("eventId"):
+            fixtures.add(str(u["eventId"]))
+    return len(tuples), len(unmatched or []), len(fixtures)
+
+
 def load(path, default=None):
     """Read a JSON file. Returns the default ONLY when the file is absent;
     a corrupt file raises ValueError (a corrupt file must never be treated
@@ -443,7 +491,8 @@ def drop_reason_allowed(reason):
     """The binder's real drop vocabulary (C11). 'market_gone' is NOT in it —
     the binder never emits it. 'kickoff_unknown' is the C15 fail-closed
     reason for a missing kickoff time."""
-    if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED"):
+    if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
+                  "band_ceiling"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
@@ -529,6 +578,7 @@ def main():
     if not args:
         print("usage: run_checklist.py <run_dir> [--verdicts f] [--slips f] [--booking f] "
               "[--codes f] [--report f] [--delivered evidence] [--final] "
+              "[--closeout] "
               "[--verifier f] [--verifier-blocking]")
         print("  --verifier f: engine self-check result file "
               "(engine_selfcheck_result_<date>.json; "
@@ -543,10 +593,18 @@ def main():
            "codes": "codes.json", "report": "report.html", "delivered": None,
            "verifier": None}
     final = False
+    closeout = False
     verifier_blocking = False
     i = 1
     while i < len(args):
         if args[i] == "--final":
+            final = True
+            i += 1
+        elif args[i] == "--closeout":
+            # F-351 close-out re-run: after report rebuild +
+            # delivery. Implies --final; rep-deliver/wa-deliver
+            # PENDINGs are no longer exempt -- they must close.
+            closeout = True
             final = True
             i += 1
         elif args[i] == "--verifier-blocking":
@@ -1345,22 +1403,32 @@ def main():
             if not legs or not all(isinstance(x, dict) for x in legs):
                 continue
             cat = categories.get(slip_canonical(n))
-            if cat is not None:
+            if cat is not None and slip_canonical(n) != "three_odds":
+                # F-351: C-plus rank keys -- penalty tier, then
+                # haircut ranking edge. The old edge/story_conviction
+                # expectation FAILed the correctly built 12 Dec board.
+                key = "cplus"
+            elif cat is not None:
                 key = effective_rank_key(cat)
                 if (key == "calibrated_p"
                         and not any(x.get("sourced_from") == "tier1_calibrated_pool"
                                     or x.get("c_hat") is not None for x in legs)):
-                    # Pre-calibrated re-run board: no Tier 1 synthetic
-                    # legs, so the combined-score check is the verdict
-                    # those boards were built under.
                     key = "combined_score"
             elif all(x.get("corrected_score") is not None for x in legs):
                 key = "corrected_score"
             else:
                 key = "combined_score"
-            label = "calibrated_p (c_hat)" if key == "calibrated_p" else key
+            label = ("calibrated_p (c_hat)" if key == "calibrated_p"
+                     else "cplus penalty/haircut-edge" if key == "cplus"
+                     else key)
             rank_keys[n] = label
-            keys = [leg_rank_key(key, x, verdict_by_id.get(x.get("eventId")))
+            if key == "cplus":
+                keys = [cplus_rank_key(
+                    x, verdict_by_id.get(x.get("eventId")))
+                    for x in legs]
+            else:
+                keys = [leg_rank_key(
+                    key, x, verdict_by_id.get(x.get("eventId")))
                     for x in legs]
             if any(k is None for k in keys):
                 warn_problems.append(
@@ -1429,19 +1497,21 @@ def main():
                 continue
             got = {x.get("eventId") for x in b.get("booked_legs", [])}
             dropped = {u.get("eventId") for u in b.get("unmatched", [])}
-            if not got <= want:
-                # Booking from a stale or foreign slips file: legs that were
-                # never on this board's slips.
+            # F-351: backfilled legs are booking-time additions,
+            # recorded on the entry -- they are not foreign legs.
+            backfill_ids = {
+                (x.get("eventId") if isinstance(x, dict) else x)
+                for x in b.get("backfill_added") or []}
+            if not got <= (want | backfill_ids):
                 mismatch.append(f"{name}: booking has legs not in the slips file: "
-                                f"{sorted(got - want)[:3]}")
-            elif want - got != dropped:
-                # Shortfall with no recorded reason (or a reason for a leg
-                # that was in fact booked) — the merge cannot be verified.
+                                f"{sorted(got - want - backfill_ids)[:3]}")
+            elif not (want - got) <= dropped:
                 mismatch.append(f"{name}: shortfall not accounted: slip legs "
                                 f"{sorted(want - got)[:3]} vs unmatched "
                                 f"{sorted(dropped)[:3]}")
-            elif dropped:
-                notes.append(f"{name}: {len(dropped)} leg(s) dropped with reason "
+            elif dropped or backfill_ids:
+                notes.append(f"{name}: {len(dropped)} leg(s) dropped with reason, "
+                             f"{len(backfill_ids)} backfilled "
                              f"({len(got)}/{len(want)} booked)")
         set_("slip-merge", "PASS" if not mismatch else "FAIL",
              ("; ".join(mismatch) if mismatch
@@ -1500,9 +1570,26 @@ def main():
             unmatched += [(name, u) for u in b.get("unmatched", [])]
             fallbacks += [(name, f) for f in b.get("fallbacks", [])]
         bad_reasons = [u for _, u in unmatched if not drop_reason_allowed(u.get("reason"))]
-        set_("book-live", "PASS" if not unmatched else ("FAIL" if bad_reasons else "WARN"),
-             f"{len(unmatched)} legs dropped ({len(fallbacks)} market-id fallbacks used)"
-             if unmatched else f"0 legs dropped; {len(fallbacks)} market-id fallbacks used")
+        # F-351: book-live counts reconcile -- unique tuples /
+        # instances / fixtures, checked against the booking file's
+        # own drop_summary when the booker recorded one.
+        _uniq, _inst, _fix = drop_counts(unmatched)
+        _summary = booking.get("drop_summary") or {}
+        _reconcile_fail = None
+        if _summary and _summary.get("instances") != _inst:
+            _reconcile_fail = (
+                f"drop counts do not reconcile: booking drop_summary "
+                f"says {_summary.get('instances')} instance(s), "
+                f"unmatched records {_inst}")
+        set_("book-live",
+             "FAIL" if (bad_reasons or _reconcile_fail) else
+             ("WARN" if unmatched else "PASS"),
+             (_reconcile_fail + "; " if _reconcile_fail else "")
+             + (f"{_inst} leg instance(s) dropped ({_uniq} unique "
+                f"tuple(s) / {_fix} fixture(s); {len(fallbacks)} "
+                f"market-id fallbacks used)"
+                if unmatched else
+                f"0 legs dropped; {len(fallbacks)} market-id fallbacks used"))
         set_("book-buffer", "PASS" if not bad_reasons else "FAIL",
              "all drops have an allowed reason (kickoff_too_close / kickoff_unknown / "
              "fetch_failed:* / already_started:* / bind_error:* / BOOK_AS_NOT_OFFERED)"
@@ -1599,7 +1686,8 @@ def main():
             _f_bkd = b.get("booked") or 0
             _f_unm = b.get("unmatched") or []
             faithful_drop = (_f_bkd == 0
-                             and _f_req - _f_bkd == len(_f_unm)
+                             and _f_req + len(b.get("backfill_added") or [])
+                             - _f_bkd == len(_f_unm)
                              and all(drop_reason_allowed((u or {}).get("reason"))
                                      for u in _f_unm)
                              and not b.get("code")
@@ -1628,9 +1716,12 @@ def main():
             requested = b.get("requested") or 0
             booked = b.get("booked") or 0
             unmatched_n = len(b.get("unmatched", []))
-            if requested - booked != unmatched_n:
-                problems.append(f"{name}: unaccounted shortfall: requested {requested} - booked {booked} "
-                                f"= {requested - booked} but {unmatched_n} unmatched legs recorded")
+            _added_n = len(b.get("backfill_added") or [])
+            if requested + _added_n - booked != unmatched_n:
+                problems.append(f"{name}: unaccounted shortfall: requested {requested} "
+                                f"+ backfilled {_added_n} - booked {booked} "
+                                f"= {requested + _added_n - booked} but "
+                                f"{unmatched_n} unmatched legs recorded")
             c = code_by_cat.get(slip_canonical(name))
             if c and c.get("code") != b.get("code"):
                 problems.append(f"{name}: codes.json {c.get('code')} != booking {b.get('code')}")
@@ -1640,6 +1731,9 @@ def main():
             if len(evs) != len(b.get("booked_legs", [])):
                 problems.append(f"{name}: duplicate events in booked legs")
             slip_by_id = {leg_event_id(l): l for l in slip_legs_for(slip_legs, name)}
+            for _bl in b.get("backfill_added") or []:
+                if isinstance(_bl, dict) and _bl.get("eventId"):
+                    slip_by_id.setdefault(_bl["eventId"], _bl)
             missing_ids = []
             for bl in b.get("booked_legs", []):
                 if bl.get("bound_market_id") is None and bl.get("bound_specifier") is None:
@@ -1923,17 +2017,31 @@ def main():
         # st-story-rules: story rules (V-S1..V-C1) via the validator.
         try:
             from story_validator import check_story_rules
+            # F-351: scope to THIS board's fixtures. Story verdicts
+            # cover the full day; morning-board defects are reported
+            # separately (off-board), never against the evening board.
+            board_ids = {x.get("eventId") for x in vs
+                         if isinstance(x, dict) and x.get("eventId")}
             s_fails, s_warns = check_story_rules(
                 s_vs, slips=slip_legs,
                 benchmark=(load(sb_path, None)
-                           if os.path.exists(sb_path) else None))
+                           if os.path.exists(sb_path) else None),
+                board_ids=board_ids or None)
+            off_board = [w for w in s_warns if "[off-board" in w]
+            board_warns = [w for w in s_warns if "[off-board" not in w]
             if s_fails:
                 set_("st-story-rules", "FAIL", "; ".join(s_fails[:5]))
-            elif s_warns:
-                set_("st-story-rules", "WARN", "; ".join(s_warns[:5]))
+            elif board_warns:
+                set_("st-story-rules", "WARN",
+                     "; ".join(board_warns[:5])
+                     + (f"; off-board (not this board): "
+                        f"{len(off_board)}" if off_board else ""))
             else:
                 set_("st-story-rules", "PASS",
-                     f"{len(s_vs)} story verdicts, V-S1..V-C1 green")
+                     f"{len(board_ids)} board fixture(s) scoped, "
+                     f"V-S1..V-C1 green"
+                     + (f"; off-board defects reported separately: "
+                        + "; ".join(off_board[:3]) if off_board else ""))
         except Exception as e:
             set_("st-story-rules", "FAIL",
                  f"story validator error ({type(e).__name__}: {e})")
@@ -2121,7 +2229,9 @@ def main():
         # stops the run.
         blocked_bad = any(
             x["blocking"] and (x["status"] == "FAIL"
-                               or (x["status"] == "PENDING" and x["id"] not in ("rep-deliver", "wa-deliver")))
+                               or (x["status"] == "PENDING" and
+                                   (closeout or x["id"] not in
+                                    ("rep-deliver", "wa-deliver"))))
             for x in out_items)
     else:
         blocked_bad = any(x["status"] == "FAIL" and x["blocking"] for x in out_items)
