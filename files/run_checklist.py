@@ -1094,11 +1094,62 @@ def main():
         missing_code = [x.get("eventId") for x in vs
                         if x.get("verdict") == "NO_BET"
                         and not (x.get("no_bet_reason_code") or "").strip()]
+        # F-348/F-349 (Peter, 12 Dec 2026, option A): every analysed
+        # fixture carries a market. Gate failures are labels
+        # (gate_labels) with slip eligibility separate
+        # (slip_eligible=false, board-only, scored separately, never
+        # headline) -- never a No bet and never a slip leg. Only
+        # kicked-off / no-markets / no-data / SRL may remain NO_BET.
+        _allowed_nobet = ("kicked_off", "buffer", "no_markets",
+                          "no_data", "srl", "data_void")
+        _sel = [x for x in vs if x.get("verdict") == "SELECTION"]
+        _lab = [x for x in _sel if x.get("gate_labels")]
+        _problems21 = []
+        _no_market = [x.get("eventId") for x in _sel
+                      if not (x.get("market") or "").strip()
+                      or not (x.get("outcome") or "").strip()]
+        if _no_market:
+            _problems21.append(
+                f"{len(_no_market)} selection(s) without market/outcome: "
+                f"{_no_market[:3]}")
+        _bad_nobet = [x.get("eventId") for x in vs
+                      if x.get("verdict") == "NO_BET"
+                      and (x.get("no_bet_reason_code") or "")
+                      not in _allowed_nobet]
+        if _bad_nobet:
+            _problems21.append(
+                f"{len(_bad_nobet)} NO_BET(s) outside kicked-off/"
+                f"no-markets/no-data/SRL (gate failures must ship "
+                f"labelled with a market): {_bad_nobet[:3]}")
+        _unlabelled_ineligible = [
+            x.get("eventId") for x in _sel
+            if x.get("slip_eligible") is False]  # C-plus: never fenced
+        if _unlabelled_ineligible:
+            _problems21.append(
+                f"{len(_unlabelled_ineligible)} slip-ineligible "
+                f"selection(s) (C-plus labels penalty only): "
+                f"{_unlabelled_ineligible[:3]}")
+        _unstamped = [x.get("eventId") for x in _sel
+                      if "slip_eligible" not in x
+                      or "gate_labels" not in x]
+        if _unstamped:
+            _problems21.append(
+                f"{len(_unstamped)} selection(s) without "
+                f"gate_labels/slip_eligible stamps: {_unstamped[:3]}")
         if missing_code:
-            if "no_bet_reason_code" not in ev21:
-                ev21 = (ev21 + "; " if ev21 and ev21 != "validate_board.py: no findings" else "") + \
-                    f"no-bet(s) without a structured no_bet_reason_code: {missing_code[:3]}"
+            _problems21.append(
+                f"no-bet(s) without a structured no_bet_reason_code: "
+                f"{missing_code[:3]}")
+        if _problems21:
+            ev21 = ("; ".join(_problems21)
+                    + (f"; R21: {ev21}" if ev21 else ""))[:400]
             st21 = "FAIL"
+        elif st21 == "PASS":
+            ev21 = (f"{len(_sel)} selections carry a market "
+                    f"({len(_lab)} gate-labelled, penalty-ranked, "
+                    f"may ship in slips); "
+                    f"{len(vs) - len(_sel)} NO_BET in allowed classes; "
+                    + ev21)[:400]
         set_("an-rule21", st21, ev21)
         # Half-level data: Both Halves AND Win Either Half selections, plus
         # the H2H sample for Win Either Half.
@@ -1318,6 +1369,18 @@ def main():
             elif keys != sorted(keys):
                 fail_problems.append(
                     f"slip {n} is not ranked by {label} descending")
+        # F-349: slip eligibility is separate from board selection;
+        # a gate-labelled / slip-ineligible verdict in any slip is a
+        # hard checklist failure, whatever the builder claimed.
+        _vby = {x.get("eventId"): x for x in vs if isinstance(x, dict)}
+        for _n, _legs in slip_legs.items():
+            for _leg in _legs:
+                _v = _vby.get(leg_event_id(_leg)) or {}
+                if _v.get("slip_eligible") is False:  # C-plus labelled legs may ship
+                    fail_problems.append(
+                        f"slip {_n} contains gate-labelled board-only "
+                        f"leg {leg_event_id(_leg)} "
+                        f"({_v.get('gate_labels') or 'slip_eligible=false'})")
         st19, ev19 = val_status("R19")
         if fail_problems:
             ev = "; ".join(fail_problems)

@@ -170,6 +170,13 @@ def verify_booked_codes(run_dir, date):
                     "slip %r: leg %s is not on the board (dropped leg)"
                     % (name, eid))
                 continue
+            # F-348: a labelled/slip-ineligible selection must never
+            # be in a booked slip, whatever its market/outcome match.
+            if verdict.get("slip_eligible") is False:
+                problems.append(
+                    "slip %r: leg %s is slip-ineligible (labels=%s) "
+                    "but booked" % (name, eid,
+                                    verdict.get("gate_labels")))
             # Alternative-market legs (family best-line, Tier 1
             # synthetic Over 1.5) deliberately differ from the
             # verdict's final selection — verify them against their
@@ -255,7 +262,32 @@ def promote_and_gate(run_dir, date):
             "must not reach slips or booking" % exc)
     print("engine_selfcheck: post-self-check board gate: %s"
           % report["counts"])
-    if report.get("changed"):
+    # F-348: slips built before labelling can hold slip-ineligible
+    # legs even when gating changed nothing. That inconsistency
+    # (validator R30) forces a slips rebuild too — labelled legs
+    # must never reach booking.
+    _ineligible_in_slips = False
+    try:
+        _verdicts = _load_json(verdicts_path)
+        _vs = (_verdicts.get("verdicts") if isinstance(_verdicts, dict)
+               else _verdicts) or []
+        _ineligible = {v.get("eventId") for v in _vs
+                       if isinstance(v, dict)
+                       and v.get("slip_eligible") is False}
+        _slips_doc = _load_json(os.path.join(run_dir, "slips.json"))
+        _slips = (_slips_doc.get("slips") if isinstance(_slips_doc, dict)
+                  else _slips_doc) or []
+        _ineligible_in_slips = any(
+            isinstance(leg, dict)
+            and leg.get("eventId") in _ineligible
+            for entry in _slips if isinstance(entry, dict)
+            for leg in (entry.get("legs") or []))
+    except Exception:
+        _ineligible_in_slips = False
+    if _ineligible_in_slips:
+        print("engine_selfcheck: slips hold slip-ineligible legs "
+              "(F-348) — rebuilding slips from the gated board")
+    if report.get("changed") or _ineligible_in_slips:
         builder = os.path.join(run_dir, "build_report.py")
         if not os.path.isfile(builder):
             builder = os.path.join(HERE, "build_report.py")

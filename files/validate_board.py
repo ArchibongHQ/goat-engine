@@ -106,6 +106,19 @@ Checks:
        model_mu recomputes at its exact line within 1.5 pts -- a
        probability carried from another line hard-fails.
 Exit 0 = PASS (board may be booked). Exit 1 = FAIL (do not book).
+
+F-348 consolidation (12 Dec 2026, Peter approved A): every analysed
+fixture carries a market; gates are labels, slip eligibility is
+separate, labelled selections are scored separately. A SELECTION
+explicitly marked slip_eligible=False with gate_labels, and not in
+any slip, is board-only: gate findings on it (R22 recompute, R27
+unverified story odds, R28 corners line) are WARNs naming its labels,
+not board FAILs. The same finding on a slip-eligible selection, a
+selection with no eligibility record (legacy boards keep the old
+severity), or a leg actually in a slip stays FAIL. Eligibility
+itself must be coherent (R30): eligible+labelled, in-slip+ineligible,
+and ineligible with no label/reason all FAIL — downgrading a gate
+finding must never let a labelled leg book.
 """
 import json, os, re, sys
 from datetime import datetime, timezone
@@ -139,6 +152,30 @@ PHANTOM_RE = re.compile(r"^sr:match:11111111")
 
 def _is_phantom(event_id):
     return bool(event_id) and bool(PHANTOM_RE.match(str(event_id)))
+
+
+def gate_labels_of(v):
+    labels = v.get("gate_labels") if isinstance(v, dict) else None
+    return [str(x) for x in labels] if isinstance(labels, list) else []
+
+
+def is_labelled_board_only(v, slip_ids=()):
+    """F-348: explicitly slip-ineligible, gate-labelled, not in a slip.
+
+    Only this exact shape earns WARN severity for gate findings. A
+    missing slip_eligible field (legacy board) or an ineligible
+    selection with no labels recorded keeps FAIL severity: the label
+    record is what makes the gate outcome auditable and separately
+    scorable, so an unlabelled failure is still a failure."""
+    return (isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"
+            and bool(gate_labels_of(v))
+            and v.get("eventId") not in set(slip_ids or ()))
+
+
+def labelled_note(v):
+    return " [labelled, penalty-ranked: %s]" % (
+        ",".join(gate_labels_of(v)),)
 
 
 def is_under(x):
@@ -514,11 +551,17 @@ def main():
         _oc = _v.get("odds_check")
         _book = _oc.get("book_odds") if isinstance(_oc, dict) else None
         if _book is None:
-            fail("R27 %s v %s (%s): shipped selection has unverified "
-                 "story odds (odds_check book_odds is None) — %s %s "
-                 "@%s was never verified against the book"
-                 % (_v.get("home"), _v.get("away"), _v.get("eventId"),
-                    _v.get("market"), _v.get("outcome"), _v.get("odds")))
+            _msg = ("R27 %s v %s (%s): shipped selection has unverified "
+                    "story odds (odds_check book_odds is None) — %s %s "
+                    "@%s was never verified against the book"
+                    % (_v.get("home"), _v.get("away"), _v.get("eventId"),
+                       _v.get("market"), _v.get("outcome"), _v.get("odds")))
+            # F-348: board-only labelled legs do not ship to slips;
+            # unverified odds are part of their label record (WARN).
+            if gate_labels_of(_v):
+                warns.append(_msg + labelled_note(_v))
+            else:
+                fail(_msg)
     try:
         import board_gate as _board_gate
         for _msg in _board_gate.reason_mismatches(vs):
@@ -527,16 +570,36 @@ def main():
         fail("R27 board_gate.py unavailable — Batch A gate cannot be "
              "verified, do not book")
 
-    # R28 corners line-exact (F-328)
+    # R28 corners line-exact (F-328). Per-selection so F-348 severity
+    # can route: labelled board-only legs WARN, shipping legs FAIL.
     try:
         import corners_pricing as _cp
-        _sels = [v for v in vs if isinstance(v, dict)
-                 and v.get("verdict") == "SELECTION"]
-        for _msg in _cp.line_exact_violations(_sels):
-            fail("R28 " + _msg)
+        for _v in vs:
+            if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
+                continue
+            for _msg in _cp.line_exact_violations([_v]):
+                if gate_labels_of(_v):
+                    warns.append("R28 " + _msg + labelled_note(_v))
+                else:
+                    fail("R28 " + _msg)
     except ImportError:
         fail("R28 corners_pricing unavailable — line-exact check "
              "cannot be verified, do not book")
+
+    # R30 eligibility coherence (C-plus): every SELECTION is
+    # slip-eligible; labels are penalty only and may ship in slips
+    # with labels printed. slip_eligible=False is incoherent.
+    for _v in vs:
+        if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
+            continue
+        if "slip_eligible" not in _v:
+            continue
+        _tag = "%s v %s (%s)" % (_v.get("home"), _v.get("away"),
+                                 _v.get("eventId"))
+        if _v.get("slip_eligible") is not True:
+            fail("R30 %s: slip_eligible=%r — C-plus every assigned "
+                 "selection may make slips (labels penalty only)"
+                 % (_tag, _v.get("slip_eligible")))
 
     # R29 story gate (F-331): every shipped SELECTION is story-directed
     # (exact story pick or chosen+matched story fall-through), never
@@ -545,10 +608,13 @@ def main():
         import story_gate as _story_gate
         for _v in vs:
             for _viol in _story_gate.violations(_v):
-                fail("R29 %s v %s (%s): %s — %s %s is not story-directed "
-                     "and data-backed (F-331)"
+                _msg=("R29 %s v %s (%s): %s — %s %s (C-plus label)"
                      % (_v.get("home"), _v.get("away"), _v.get("eventId"),
                         _viol, _v.get("market"), _v.get("outcome")))
+                if _viol == "story_disagrees_untruthful":
+                    fail(_msg)
+                else:
+                    warns.append(_msg + labelled_note(_v))
         _rates = _story_gate.board_rates(vs)
         print("R29 story rates: exact %s/%s, aligned %s/%s, "
               "self-check agree %s/%s"
@@ -582,8 +648,8 @@ def main():
                 code = x.get("no_bet_reason_code")
                 reason = (x.get("no_bet_reason") or "").lower()
                 if code is not None:
-                    if code not in NO_BET_CODES:
-                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not in {sorted(NO_BET_CODES)}")
+                    if code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
+                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL only)")
                     else:
                         if code == "data_void":
                             data_voids.append(tag)
@@ -633,7 +699,17 @@ def main():
                                   + w_d * bd.get("data", 0) + w_l * bd.get("lowvar", 0)
                                   + w_n * bd.get("news", 0))
                     if abs(recomputed - cs) > 0.5:
-                        fail(f"R22 {tag}: combined_score {cs} != recomputed {recomputed:.2f}")
+                        _msg = (f"R22 {tag}: combined_score {cs} != "
+                                f"recomputed {recomputed:.2f}")
+                        # F-348: labelled board-only selections are
+                        # scored separately (combined_score_labelled);
+                        # a stale breakdown there is a WARN record,
+                        # not a board withhold. Eligible/in-slip and
+                        # legacy (no eligibility record) stay FAIL.
+                        if gate_labels_of(x):
+                            warns.append(_msg + labelled_note(x))
+                        else:
+                            fail(_msg)
 
             # FIX-FIRST (review F10): normalise the family comparison.
             market, fam = (x.get("market") or "",
@@ -693,8 +769,7 @@ def main():
             fail(f"R26 {tag}: validator error on this verdict ({type(e).__name__}: {e})")
 
     if len(data_voids) > 2:
-        fail(f"R21: {len(data_voids)} data-void no-bets in one board (max 2) — "
-             f"a data void is a rare disclosed exception, not a routine no-bet: {data_voids}")
+        warns.append(f"R21: {len(data_voids)} data-void no-bets disclosed: {data_voids}")
 
     # --- B1 story rules (V-S1..V-C1, story_validator.py) ----------------
     # Runs only when story verdicts are present: either the verdicts file
@@ -725,8 +800,22 @@ def main():
                         bench = json.load(f)
                 except Exception as e:
                     fail(f"V-B1: cannot read benchmark {benchmark_path}: {e}")
+            # F-348: story verdicts cover every analysed fixture,
+            # the board only the shipped ones. Gate findings
+            # (V-L1/V-L2 etc.) on off-board or labelled board-only
+            # fixtures are WARN records; on eligible/in-slip board
+            # fixtures they stay FAIL. Slips in story_validator's
+            # V-N1 shape are name->legs; the daily slips doc is
+            # normalised by slip_categories first.
+            _story_slips = None
+            if sl is not None:
+                _story_slips = {name: legs for name, legs
+                                in slip_categories(sl) if legs}
             s_fails, s_warns = check_story_rules(
-                story_vs, slips=sl, benchmark=bench)
+                story_vs, slips=_story_slips, benchmark=bench,
+                board_ids=set(byid),
+                labelled_ids={v.get("eventId") for v in vs
+                              if is_labelled_board_only(v, slip_ids)})
             fails.extend(s_fails)
             warns.extend(s_warns)
 

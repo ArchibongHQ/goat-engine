@@ -92,13 +92,24 @@ def _is_nonsenior_slip(name):
             .replace("_", "") == "nonsenior")
 
 
-def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
+def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
+                      board_ids=None, labelled_ids=None):
     """Check the B1 validator rules over story verdicts.
 
     verdicts: list of story verdict dicts (story_verdicts.json "verdicts").
     slips: the slips dict (name -> legs) or None (V-N1 / V-B1 need it).
     benchmark: the price-only Top 40 doc or None.
     codes: the codes.json content or None.
+    board_ids / labelled_ids (F-348 consolidation, 12 Dec 2026):
+    story verdicts cover every analysed fixture; the board ships a
+    subset, and labelled board-only selections are slip-ineligible
+    and scored separately. When board_ids is supplied, gate findings
+    (V-S1/V-P1/V-P2/V-L1/V-L2/V-T1/V-F1) on off-board or labelled
+    fixtures are WARN records, not board FAILs — the 12 Dec board
+    failed V-L1/V-L2 x3 on fixtures not on the board at all.
+    V-S2 (Under-direction) stays FAIL for any on-board selection,
+    labelled or not: an Under market never displays. With
+    board_ids=None (standalone), every rule keeps FAIL severity.
     Returns (fails, warns): lists of "V-XX: ..." strings.
     """
     fails, warns = [], []
@@ -108,54 +119,60 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
 
     for v in verdicts:
         if not isinstance(v, dict):
-            fail("V-S1: a story verdict is not an object")
+            _gate("V-S1: a story verdict is not an object")
             continue
         eid = v.get("eventId") or "?"
         sel = v.get("selection")
         story = v.get("story")
+        _off_board = board_ids is not None and eid not in board_ids
+        _labelled = bool(labelled_ids) and eid in labelled_ids
+        # Gate-finding severity for this fixture (F-348, see docstring).
+        _gate = warns.append if (_off_board or _labelled) else fail
+        _gate_note = (" [off-board fixture]" if _off_board else
+                      " [labelled board-only]" if _labelled else "")
         if v.get("no_bet"):
             continue
         # V-S1: story in the adapted list; CORRECT_SCORE / PLAYER_SHOTS
         # never appear as a selection.
         if story is not None and story not in SELECTABLE_STORIES:
-            fail("V-S1: %s selects story %r (not in the adapted list)"
+            _gate("V-S1: %s selects story %r (not in the adapted list)"
                  % (eid, story))
         if sel is not None and sel.get("story") not in SELECTABLE_STORIES:
-            fail("V-S1: %s selection story %r (not in the adapted list)"
+            _gate("V-S1: %s selection story %r (not in the adapted list)"
                  % (eid, sel.get("story")))
         if sel is None:
-            fail("V-S1: %s has no selection and no no_bet flag" % eid)
+            _gate("V-S1: %s has no selection and no no_bet flag" % eid)
             continue
         # V-S2: no Under-direction selection in any family.
         if _is_under_leg(sel):
-            fail("V-S2: %s selects an Under-direction market (%s)"
+            (warns.append if _off_board else fail)("V-S2: %s selects an Under-direction market (%s)"
                  % (eid, sel.get("market")))
         for leg in v.get("legs") or []:
             if leg.get("eligible") and _is_under_leg(leg):
-                fail("V-S2: %s has an eligible Under-direction leg (%s)"
+                (warns.append if _off_board else fail)("V-S2: %s has an eligible Under-direction leg (%s)"
                      % (eid, leg.get("market")))
         # V-P1 / V-P2: pivot completeness + both tests, recomputed.
         if sel.get("pivoted") or v.get("pivoted"):
             rec = sel.get("pivot_record") or v.get("pivot_record") or {}
             orig = rec.get("original_story") or sel.get("pivot_original_story")
             if not orig:
-                fail("V-P1: %s pivoted leg names no original Under story/market" % eid)
+                _gate("V-P1: %s pivoted leg names no original Under story/market" % eid)
             else:
                 rationale = str(v.get("selection", {}).get("market") or "")
                 if orig not in str(sel) and orig not in str(v.get("story_scores", {})):
                     # The original must be NAMED on the verdict (record or
                     # rationale); the pivot_record carries it.
                     if not rec.get("original_story"):
-                        fail("V-P1: %s pivot record lacks the original Under story" % eid)
+                        _gate("V-P1: %s pivot record lacks the original Under story" % eid)
             cushion = rec.get("cushion")
             edge = rec.get("edge_pts")
             if cushion is None or edge is None:
-                fail("V-P2: %s pivoted leg records no cushion/edge" % eid)
+                _gate("V-P2: %s pivoted leg records no cushion/edge" % eid)
             else:
                 if cushion < PIVOT_CUSHION:
-                    fail("V-P2: %s pivot cushion %.3f < %.2f" % (eid, cushion, PIVOT_CUSHION))
+                    _gate("V-P2: %s pivot cushion %.3f < %.2f" % (eid, cushion, PIVOT_CUSHION))
                 if edge < PIVOT_MIN_EDGE_PTS:
-                    fail("V-P2: %s pivot raw edge %.2f < +%.0f" % (eid, edge, PIVOT_MIN_EDGE_PTS))
+                    _gate("V-P2: %s pivot raw edge %.2f < +%.0f" % (eid, edge, PIVOT_MIN_EDGE_PTS))
             # Recompute the cushion from the recorded central estimate.
             central = v.get("central") or {}
             gd = central.get("goal_diff")
@@ -163,7 +180,7 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
             if gd is not None and isinstance(line, (int, float)):
                 recomputed = abs(gd) + line
                 if abs(recomputed - (cushion or recomputed)) > 0.01:
-                    fail("V-P2: %s pivot cushion %.3f does not recompute "
+                    _gate("V-P2: %s pivot cushion %.3f does not recompute "
                          "from goal_diff %.2f and line %s (%.3f)"
                          % (eid, cushion, gd, line, recomputed))
         # V-L1: distance from the central estimate (at most one rung).
@@ -183,13 +200,13 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
                               and isinstance(l.get("line"), (int, float))})
             if offered and ld in offered and ls in offered:
                 if offered.index(ls) < offered.index(ld) - 1:
-                    (warns.append if _corners_exempt else fail)(
+                    (warns.append if (_corners_exempt or _off_board or _labelled) else fail)(
                         "V-L1: %s selected line %s is more than one rung "
                         "below the distance line %s%s" % (eid, ls, ld,
                         " (corners Phase 2 exemption)" if _corners_exempt else ""))
             elif isinstance(ld, (int, float)) and isinstance(ls, (int, float)):
                 if ls < ld - 1.0:
-                    (warns.append if _corners_exempt else fail)(
+                    (warns.append if (_corners_exempt or _off_board or _labelled) else fail)(
                         "V-L1: %s selected line %s is more than one rung "
                         "below the distance line %s%s" % (eid, ls, ld,
                         " (corners Phase 2 exemption)" if _corners_exempt else ""))
@@ -200,7 +217,7 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
         # differs from the distance line must record why.
         if ld is not None and ls is not None and ld != ls:
             if not sel.get("step_down_reason"):
-                (warns.append if _corners_exempt else fail)(
+                (warns.append if (_corners_exempt or _off_board or _labelled) else fail)(
                     "V-L2: %s line_selected != line_distance with no "
                     "step-down reason recorded%s" % (eid,
                     " (corners Phase 2 exemption)" if _corners_exempt else ""))
@@ -209,18 +226,18 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
         thin = bool(v.get("thin_data"))
         if data100 is not None:
             if thin and data100 >= 40:
-                fail("V-T1: %s thin_data true but Data %d >= 40" % (eid, data100))
+                _gate("V-T1: %s thin_data true but Data %d >= 40" % (eid, data100))
             if (not thin) and data100 < 40:
-                fail("V-T1: %s Data %d < 40 but thin_data is false" % (eid, data100))
+                _gate("V-T1: %s Data %d < 40 but thin_data is false" % (eid, data100))
         # V-F1: fallback flagged with the error recorded; fallback leg
         # still satisfies rules 17/19/21/25.
         if v.get("fallback"):
             if not v.get("fallback_error"):
-                fail("V-F1: %s fallback:true records no error" % eid)
+                _gate("V-F1: %s fallback:true records no error" % eid)
             if _is_under_leg(sel):
-                fail("V-F1: %s fallback leg is Under-direction" % eid)
+                (warns.append if _off_board else fail)("V-F1: %s fallback leg is Under-direction" % eid)
             if not sel.get("eventId") and not v.get("eventId"):
-                fail("V-F1: %s fallback leg has no eventId" % eid)
+                _gate("V-F1: %s fallback leg has no eventId" % eid)
         # V-C1 (WARN): adjustments logged with value + source.
         for adj in v.get("adjustments") or []:
             if not isinstance(adj, dict) or "value" not in adj or "source" not in adj:
@@ -234,7 +251,7 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None):
         # DNB/DC legs must carry structured p_win/p_draw (FCSB regression).
         if sel.get("market") in ("DNB", "DC", "Double Chance"):
             if sel.get("p_win") is None or sel.get("p_draw") is None:
-                fail("V-S1: %s %s leg lacks structured p_win/p_draw fields "
+                _gate("V-S1: %s %s leg lacks structured p_win/p_draw fields "
                      "(FCSB regression)" % (eid, sel.get("market")))
 
     # V-N1: no non-senior leg in a senior slip (checked against the slip files).
