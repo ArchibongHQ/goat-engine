@@ -260,13 +260,31 @@ def selection_violations(v):
     # F-349 consolidation: story alignment is a gate label, so an
     # unaligned pick can never be slip-eligible (validator R29).
     gv=v.get("goal_verifier")
-    if isinstance(gv, dict):  # C-plus: absent verifier is not a label
+    if isinstance(gv, dict):
+        # F-351 C-plus verifier labels (mirror slip_builder
+        # .verifier_labels): M1, KEEP_LABELLED, weak/absent audits
+        # and swap-target audits label + penalty-rank, never block.
+        # An absent verifier block is not labelled here: this gate
+        # also runs before the verifier; slip_builder labels the
+        # missing block at slip-build time, after the verifier.
         trig=str(gv.get("trigger") or (gv.get("reason") or "").split(":")[0]).strip()
         if trig=="M1":
             out.append("m1_hard_trigger")
-        audit=(gv.get("evidence_audit") or {}).get("verdict")
-        if audit=="NOT_SUPPORTED":
-            out.append("audit_not_supported")
+        elif gv.get("action")=="KEEP_LABELLED":
+            out.append("verifier_labelled")
+        _audit_labels={"NOT_SUPPORTED":"not_supported",
+                       "WEAKLY_SUPPORTED":"weakly_supported",
+                       "UNVERIFIABLE":"unverifiable"}
+        if gv.get("action")=="SWAP":
+            _target=gv.get("swap_target_audit")
+            if not isinstance(_target,dict):
+                out.append("swap_no_target_audit")
+            elif _target.get("verdict") in _audit_labels:
+                out.append("swap_target_"+_audit_labels[_target["verdict"]])
+        else:
+            audit=(gv.get("evidence_audit") or {}).get("verdict")
+            if audit in _audit_labels:
+                out.append("audit_"+_audit_labels[audit])
     if story_gate is not None:
         _probe = dict(v); _probe["slip_eligible"] = True
         for viol in story_gate.violations(_probe):

@@ -195,49 +195,60 @@ class TestEligibilityContract(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(reason, "eligible")
 
-    def test_keep_audit_verdicts_ineligible(self):
-        # Phase 5 alignment (11 Dec 2026): only NOT_SUPPORTED excludes;
-        # WEAKLY_SUPPORTED / UNVERIFIABLE are labelled-but-eligible.
-        for audit in ("WEAKLY_SUPPORTED", "UNVERIFIABLE"):
-            ok, reason = slip_builder.eligibility(
-                make_verdict(1, audit=audit), self.cfg)
-            self.assertTrue(ok, audit)
-        ok, reason = slip_builder.eligibility(
-            make_verdict(1, audit="NOT_SUPPORTED"), self.cfg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "audit_NOT_SUPPORTED")
+    def assert_labelled_below_clean(self, v, label):
+        # F-351 C-plus: labelled selections ARE slip-eligible; the
+        # label is a ranking penalty, so an otherwise identical
+        # clean leg always ranks ahead of the labelled leg.
+        ok, reason = slip_builder.eligibility(v, self.cfg)
+        self.assertTrue(ok, reason)
+        self.assertIn(label, slip_builder.verifier_labels(v))
+        self.assertGreater(slip_builder.penalty_pts(v), 0)
+        clean = make_verdict(2, combined=v["combined_score"])
+        self.assertLess(slip_builder.cplus_rank_key(clean),
+                        slip_builder.cplus_rank_key(v))
 
-    def test_keep_labelled_never_eligible(self):
-        # Phase 5 alignment: model labels (GOAL_STORY / GOAL_BOTH)
-        # ship labelled-but-eligible; only a hard M1 trigger excludes.
+    def test_keep_audit_verdicts_labelled_eligible(self):
+        # F-351 C-plus (Peter, 12 Dec 2026): every audit verdict is
+        # eligible; WEAKLY_SUPPORTED / UNVERIFIABLE / NOT_SUPPORTED
+        # are labels + ranking penalty, never exclusion.
+        for audit, label in (
+                ("WEAKLY_SUPPORTED", "audit_weakly_supported"),
+                ("UNVERIFIABLE", "audit_unverifiable"),
+                ("NOT_SUPPORTED", "audit_not_supported")):
+            self.assert_labelled_below_clean(
+                make_verdict(1, audit=audit), label)
+
+    def test_keep_labelled_eligible_penalty_ranked(self):
+        # F-351 C-plus: KEEP_LABELLED legs (model triggers and M1
+        # alike) ship eligible and penalty-ranked below clean legs.
+        # M1 is demoted to a label here; the never-ship-Under
+        # integrity rule is enforced upstream by the pivot/swap.
         for trigger in ("GOAL_STORY", "GOAL_BOTH"):
             v = make_verdict(1, action="KEEP_LABELLED", audit="SUPPORTED")
             v["goal_verifier"]["reason"] = f"{trigger}: synthetic"
-            ok, reason = slip_builder.eligibility(v, self.cfg)
-            self.assertTrue(ok, trigger)
+            self.assert_labelled_below_clean(v, "verifier_labelled")
         v = make_verdict(1, action="KEEP_LABELLED", audit="SUPPORTED")
         v["goal_verifier"]["trigger"] = "M1"
         v["goal_verifier"]["reason"] = "M1: synthetic"
-        ok, reason = slip_builder.eligibility(v, self.cfg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "hard_trigger:M1")
+        self.assert_labelled_below_clean(v, "m1_hard_trigger")
 
-    def test_swap_eligible_iff_target_audit_supported(self):
+    def test_swap_target_audit_labels_never_blocks(self):
+        # F-351 C-plus: a SUPPORTED swap target is clean; a weaker
+        # target audit labels + penalty-ranks the leg, never blocks.
+        # The ORIGINAL pick's audit never decides a swap.
         v = make_verdict(1, action="SWAP", audit="NOT_SUPPORTED",
                          swap_target_audit="SUPPORTED")
         ok, reason = slip_builder.eligibility(v, self.cfg)
         self.assertTrue(ok, reason)
-        # The ORIGINAL pick's audit must not decide a swap: the original
-        # here is SUPPORTED but the target is not.
+        self.assertEqual(slip_builder.penalty_pts(v), 0)
         v = make_verdict(1, action="SWAP", audit="SUPPORTED",
                          swap_target_audit="WEAKLY_SUPPORTED")
-        ok, reason = slip_builder.eligibility(v, self.cfg)
-        self.assertTrue(ok, reason)  # labelled-but-eligible target
+        self.assert_labelled_below_clean(
+            v, "swap_target_weakly_supported")
         v = make_verdict(1, action="SWAP", audit="SUPPORTED",
                          swap_target_audit="NOT_SUPPORTED")
-        ok, reason = slip_builder.eligibility(v, self.cfg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "swap_target_NOT_SUPPORTED")
+        self.assert_labelled_below_clean(
+            v, "swap_target_not_supported")
 
     def test_trigger_field_preferred_over_reason_text(self):
         # m7 (review, 2 Dec 2026): the block stores trigger explicitly
@@ -262,20 +273,19 @@ class TestEligibilityContract(unittest.TestCase):
         ok, reason = slip_builder.eligibility(v2, self.cfg)
         self.assertTrue(ok, reason)
 
-    def test_swap_ineligible_when_target_audit_absent(self):
-        # The integration fallback: no re-audit of the target exists.
+    def test_swap_target_audit_absent_labelled_eligible(self):
+        # F-351 C-plus: no re-audit of the swap target is a label +
+        # ranking penalty, never ineligibility.
         v = make_verdict(1, action="SWAP", audit="SUPPORTED")
         self.assertNotIn("swap_target_audit", v["goal_verifier"])
-        ok, reason = slip_builder.eligibility(v, self.cfg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "swap_no_target_audit")
+        self.assert_labelled_below_clean(v, "swap_no_target_audit")
 
-    def test_missing_goal_verifier_ineligible(self):
+    def test_missing_goal_verifier_labelled_eligible(self):
+        # F-351 C-plus: a missing verifier block is a label +
+        # ranking penalty, never ineligibility.
         v = make_verdict(1)
         del v["goal_verifier"]
-        ok, reason = slip_builder.eligibility(v, self.cfg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "no_goal_verifier")
+        self.assert_labelled_below_clean(v, "no_goal_verifier")
 
     def test_non_selection_ineligible(self):
         v = make_verdict(1, verdict="NO_BET")
@@ -334,14 +344,15 @@ class TestTier4Quota(unittest.TestCase):
         self.assertEqual([v["eventId"] for v in ticket["legs"]],
                          [f"sr:match:900000{i:02d}" for i in range(40)])
 
-    def test_books_short_never_pads_when_pool_small(self):
-        # Synthetic small pool: only 12 eligible legs, across market
-        # families (7 Dec 2026, issue #7: the ticket takes the top 40
-        # best legs OVERALL, not goals-only).
+    def test_ticket_fills_from_labelled_pool_never_pads_beyond_pool(self):
+        # F-351 C-plus: audit-NOT_SUPPORTED and M1-labelled legs are
+        # eligible and penalty-ranked, so the ticket fills its 40
+        # quota from the 72-leg pool -- clean legs first, labelled
+        # legs after -- and never pads beyond the pool or repeats a
+        # fixture.
         vs = [goals_leg(i, combined=90.0 - i) for i in range(6)]
         vs += [make_verdict(100 + i, market="1X2", outcome="Home",
                             combined=84.0 - i) for i in range(6)]
-        # Plus ineligible legs that must NOT pad the ticket.
         vs += [goals_leg(200 + i, audit="NOT_SUPPORTED") for i in range(30)]
         for i in range(30):
             hard = make_verdict(300 + i, action="KEEP_LABELLED",
@@ -350,22 +361,18 @@ class TestTier4Quota(unittest.TestCase):
             hard["goal_verifier"]["reason"] = "M1: synthetic hard"
             vs.append(hard)
         out = slip_builder.build_slips(vs, None, self.cfg)
-        # F10 Opp-1 (option b): on a 12-leg pool hundred_odds takes
-        # all 12 (first-reach never reaches ~100) and thousand_odds,
-        # lottery_ticket and twenty_thousand_odds hold the same set,
-        # so the ticket is a marked duplicate of hundred_odds — the
-        # first in board order keeps. The ticket's shortfall and
-        # qualified count survive the dedup (only legs/combined_odds
-        # are emptied), and nothing pads anywhere.
         ticket = out["lottery_ticket"]
-        self.assertEqual(ticket["legs"], [])
-        self.assertEqual(ticket["duplicate_of"], "hundred_odds")
-        self.assertEqual(len(ticket["duplicate_legs"]), 12)
-        self.assertIsNotNone(ticket["shortfall"])
-        self.assertIn("books short", ticket["shortfall"])
-        self.assertIn("never pads", ticket["shortfall"])
-        self.assertEqual(ticket["qualified"], 12)
-        self.assertEqual(len(out["hundred_odds"]["legs"]), 12)
+        self.assertEqual(len(ticket["legs"]), 40)
+        self.assertIsNone(ticket["shortfall"])
+        self.assertEqual(ticket["qualified"], 72)
+        ids = [v["eventId"] for v in ticket["legs"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(set(ids) <= {v["eventId"] for v in vs})
+        clean_ids = ([f"sr:match:900000{i:02d}" for i in range(6)]
+                     + [f"sr:match:900000{100 + i}" for i in range(6)])
+        self.assertEqual(ids[:12], clean_ids)
+        self.assertTrue(all(
+            slip_builder.penalty_pts(v) > 0 for v in ticket["legs"][12:]))
 
     def test_tier4_takes_top_40_overall_not_goals_only(self):
         # 7 Dec 2026, issue #7 (Peter's slip-structure model): the
@@ -1034,29 +1041,26 @@ class TestTwentyThousandAccumulate(unittest.TestCase):
         self.assertEqual(len(kept["legs"]), 40)
         self.assertLess(kept["combined_odds"], 20000)
 
-    def test_accumulate_takes_top_by_score_skips_ineligible(self):
-        # An ineligible leg with the highest combined score and the
-        # best edge must not enter the slip; the take is the top
-        # eligible legs by combined score.
+    def test_accumulate_labelled_leg_ranked_last_never_skipped(self):
+        # F-351 C-plus: a labelled leg with the highest combined
+        # score and edge is eligible but penalty-ranked below every
+        # clean leg; it fills after them, never ahead, never skipped.
         vs = [goals_leg(i, combined=90.0 - i, edge=float(i))
               for i in range(12)]
         vs.append(goals_leg(99, combined=999.0, edge=999.0,
                             audit="NOT_SUPPORTED"))
         out = slip_builder.build_slips(vs, None, self.cfg)
-        # F10 Opp-1 (option b): hundred_odds takes the same 12 legs,
-        # so twenty_thousand_odds is a marked duplicate of it. The
-        # top-by-score take and the ineligible exclusion live on the
-        # keeper; the 20,000-odds slip keeps its shortfall.
+        # F10 Opp-1 (option b): hundred_odds takes the same 13 legs
+        # (1.30^13 < 100, pool exhausted), so twenty_thousand_odds
+        # is a marked duplicate of it and keeps its shortfall.
         slip = out["twenty_thousand_odds"]
         self.assertEqual(slip["legs"], [])
         self.assertEqual(slip["duplicate_of"], "hundred_odds")
-        self.assertEqual(len(slip["duplicate_legs"]), 12)
+        self.assertEqual(len(slip["duplicate_legs"]), 13)
         kept = out["hundred_odds"]
-        ids = {v["eventId"] for v in kept["legs"]}
-        self.assertNotIn("sr:match:90000099", ids)
-        self.assertEqual(len(kept["legs"]), 12)
         self.assertEqual([v["eventId"] for v in kept["legs"]],
-                         [f"sr:match:900000{i:02d}" for i in range(12)])
+                         [f"sr:match:900000{i:02d}" for i in range(12)]
+                         + ["sr:match:90000099"])
         self.assertIn("target not reached", slip["shortfall"])
 
     def test_pools_still_computed_for_dashboard(self):
@@ -1202,32 +1206,24 @@ class TestPreviewData(unittest.TestCase):
         board = slip_builder.build_board(verdicts, cfg,
                                          regen_time=REGEN_TIME)
         self.assertEqual(list(board["slips"]), APPROVED)
-        # NE5 data carries no swap_target_audit: every SWAP leg is judged
-        # ineligible by the fallback path.
+        # F-351 C-plus recomputation on this data: labels rank, never
+        # block, so 173 of 184 selections are eligible. The 11
+        # ineligible are product/integrity definitions only: 6
+        # kicked off before regen time and 5 cut-family halves
+        # Over 0.5 legs. NE5 data carries no swap_target_audit:
+        # every SWAP leg is labelled swap_no_target_audit and
+        # penalty-ranked (swap_fallback records that shape), not
+        # ineligible as the pre-C-plus contract had it (47 eligible).
         self.assertTrue(board["swap_fallback"])
-        # NE31 (2 Dec 2026, Peter: "No cap or gating anything"): the
-        # NE28 F7 hard gate is removed entirely — no SUPPORTED leg is
-        # excluded for a low raw edge or a sub-65% raw probability.
-        # 5 Dec 2026 value fix (FIX_PLAN §5, Peter-approved D-a A2 /
-        # D-b B2, as amended by A2): eligibility now also vetoes a
-        # calibrated edge below -5, cut families and H1 Over 0.5 legs,
-        # so 27 legs are eligible on this data (was 38 under NE31: the
-        # 12 newly excluded are 10 H1 Over 0.5 legs and 2 legs below
-        # the -5 floor; the 11 H2 Over 0.5 legs and 2 team_totals legs
-        # are KEPT under Amendment A2 — verified: 26 = 13 pre-A2
-        # eligible + 11 H2 + 2 team_totals — plus 1 more under review
-        # F9, which keeps the single first-half TEAM-total Over 0.5
-        # leg in this data ("1st Half - Home O/U"); 27 = 26 + 1).
-        # Phase 5 alignment (11 Dec 2026): model-labelled and
-        # weakly/unverifiable-audit legs are eligible too, so the
-        # eligible count rises 27 -> 47 on this data.
-        self.assertEqual(board["eligibility"]["eligible"], 47)
+        self.assertEqual(board["eligibility"]["eligible"], 173)
+        self.assertEqual(board["eligibility"]["ineligible"], 11)
+        self.assertEqual(board["eligibility"]["by_reason"],
+                         {"kicked_off": 6, "cut_halves_over_0_5": 5})
         # Tier 1 is empty on the preview data: the NE5-era verdicts
         # record no totals best_line (the field did not exist), so no
-        # line can be sourced — fail-closed (NE25).
+        # line can be sourced \u2014 fail-closed (NE25).
         self.assertEqual(board["slips"]["three_odds"]["legs"], [])
-        # Tier 4 fills its 40 quota under Phase 5 eligibility
-        # (47 eligible legs; it booked short at 27 before).
+        # Tier 4 fills its 40 quota under C-plus penalty fill.
         ticket = board["slips"]["lottery_ticket"]
         self.assertEqual(len(ticket["legs"]), 40)
         self.assertIsNone(ticket["shortfall"])

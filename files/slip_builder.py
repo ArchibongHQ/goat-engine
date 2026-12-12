@@ -17,23 +17,15 @@ thresholds, pools, build order and board order.
 This module contains NO category lists, market lists, time windows, leg
 caps or odds bands of its own; it reads them from the config.
 
-Slip-eligibility contract (Phase 5 alignment, 11 Dec 2026): a leg is
-slip-eligible unless it carries a HARD integrity failure — an M1/hard
-trigger, a NOT_SUPPORTED evidence audit (or NOT_SUPPORTED swap target),
-calibrated edge below the -5 floor, a cut family, an Under-direction
-selection, or a missing verifier block / swap-target audit. Model
-disagreement labels ship labelled AND eligible: GOAL_STORY / GOAL_BOTH
-KEEP_LABELLED legs, WEAKLY_SUPPORTED / UNVERIFIABLE audits, a
-self-check CONTRADICTED outcome without a hard trigger, and an
-unresolved story disagreement are all labelled-but-eligible. The
-VERIFIER_FLAG label alone never excludes a leg; it excludes only when
-the leg also carries a hard trigger. This contract applies with the
-Phase 4 flag ON or OFF (flag OFF still builds the 12-slip board; it no
-longer restores the pre-Phase-5 eligibility starvation).
-F-348 (12 Dec 2026): a gate-labelled selection (slip_eligible False)
-is board-only on every slip, Tier 1's calibrated pool included — the
-Tier 1 gates are additional to slip eligibility, never a route
-around it. Precedence for all of this: DIRECTIVE_REGISTER.md.
+Slip-eligibility contract (C-plus, Peter 12 Dec 2026; F-350/F-351):
+every assigned selection is slip-eligible. Labels -- negative
+EV/value/confidence, thin data, story disagreement, M1, a weak or
+absent evidence/swap-target audit, a missing verifier block -- are
+a ranking penalty (25 pts per label, clean legs first), never
+exclusion. Only product/integrity definitions remain: SELECTION
+verdict, non-Under direction (rule 17 pivot upstream), and the
+cut-family whitelist. Precedence for all of this:
+DIRECTIVE_REGISTER.md.
 
 Family categories (match_result_10, halves_10, corners_10) draw
 candidate legs from each eligible fixture's evaluated_families
@@ -901,19 +893,82 @@ def _phase7_on():
     return bool(fn and fn())
 
 
+_AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
+                 "WEAKLY_SUPPORTED": "audit_weakly_supported",
+                 "UNVERIFIABLE": "audit_unverifiable"}
+
+
+def verifier_labels(v):
+    """F-351 C-plus verifier labels on one selection.
+
+    Every label here ranks (25 pts each) and never blocks: a
+    missing verifier block, an M1 trigger, a KEEP_LABELLED action,
+    a weak/absent evidence audit, and a weak/absent swap-target
+    audit. A SWAP leg is judged on its target audit only -- the
+    original pick's audit never labels the shipped leg. Mirrored
+    by board_gate.selection_violations (except the missing-block
+    label: the board gate also runs before the verifier, where an
+    absent block is not yet a label; slip building runs after it).
+    """
+    if not isinstance(v, dict):
+        return []
+    gv = v.get("goal_verifier")
+    if not isinstance(gv, dict):
+        return ["no_goal_verifier"]
+    out = []
+    if _trigger_of(gv) == "M1":
+        out.append("m1_hard_trigger")
+    elif gv.get("action") == "KEEP_LABELLED":
+        out.append("verifier_labelled")
+    if gv.get("action") == "SWAP":
+        target = gv.get("swap_target_audit")
+        if not isinstance(target, dict):
+            out.append("swap_no_target_audit")
+        elif target.get("verdict") in _AUDIT_LABELS:
+            out.append("swap_target_" + _AUDIT_LABELS[
+                target["verdict"]][len("audit_"):])
+    else:
+        audit = (gv.get("evidence_audit") or {}).get("verdict")
+        if audit in _AUDIT_LABELS:
+            out.append(_AUDIT_LABELS[audit])
+    return out
+
+
 def penalty_pts(v):
-    """C-plus ranking penalty: gate labels + integrity labels."""
-    p=_num(v.get("ranking_penalty_pts"))
-    if p is None:
-        p=25.0*len(v.get("gate_labels") or [])
-    return p or 0.0
+    """C-plus ranking penalty: gate labels + verifier labels.
+
+    ranking_penalty_pts (stamped by the board gate from
+    gate_labels) is the base; verifier labels not already in
+    gate_labels add 25 pts each, so a leg labelled after gating
+    (or never gated, e.g. legacy boards) still ranks below clean
+    legs. A missing verifier block only adds when no penalty was
+    stamped: synthetic family/Tier 1 legs carry their own leg
+    labels and penalty, and are not verdicts awaiting a verifier.
+    """
+    if not isinstance(v, dict):
+        return 0.0
+    base = _num(v.get("ranking_penalty_pts"))
+    gate = list(v.get("gate_labels") or [])
+    if base is None:
+        base = 25.0 * len(gate)
+        extra = [label for label in verifier_labels(v)
+                 if label not in gate]
+    else:
+        extra = [label for label in verifier_labels(v)
+                 if label not in gate and label != "no_goal_verifier"]
+    return base + 25.0 * len(extra)
 
 
 def labelled_score(v):
-    ls=_num(v.get("combined_score_labelled"))
+    ls = _num(v.get("combined_score_labelled"))
     if ls is not None:
-        return ls
-    return (_num(v.get("combined_score")) or 0)-penalty_pts(v)
+        # combined_score_labelled was stamped against the gate-label
+        # penalty only; subtract any verifier-label penalty on top.
+        base = _num(v.get("ranking_penalty_pts"))
+        if base is None:
+            base = 25.0 * len(v.get("gate_labels") or [])
+        return ls - max(0.0, penalty_pts(v) - base)
+    return (_num(v.get("combined_score")) or 0) - penalty_pts(v)
 
 
 def _rank_combined(legs):
