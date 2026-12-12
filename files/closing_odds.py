@@ -492,7 +492,10 @@ def due_fixtures(fixtures, now, window_min, window_max):
     return due
 
 
-def _load_json_list(path):
+def _load_json_list(path, slim=False):
+    if slim:
+        import fixture_stream
+        return fixture_stream.load_slim_fixtures(path)
     """Events/verdicts file -> list. A missing or corrupt file
     degrades to [] (a missing board is normal before it exists)."""
     try:
@@ -1198,8 +1201,8 @@ def main(argv=None):
     # windows fall before midnight, when this tick still reads
     # today's folder.
     nd_fixtures, nd_verdicts = sweep_summary.load_next_day_early(args.run_dir)
-    fixtures = _load_json_list(os.path.join(args.run_dir, "events.json"))
-    fixtures += _load_json_list(os.path.join(args.run_dir, "early_events.json"))
+    fixtures = _load_json_list(os.path.join(args.run_dir, "events.json"), slim=True)
+    fixtures += _load_json_list(os.path.join(args.run_dir, "early_events.json"), slim=True)
     fixtures += nd_fixtures
     verdicts += nd_verdicts
     now = (datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now

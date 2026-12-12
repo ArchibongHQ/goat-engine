@@ -393,14 +393,8 @@ def _load_fixtures_file(path):
 
     A missing or corrupt file degrades to [] (a missing fixture list
     is normal before acquisition writes it)."""
-    try:
-        with open(path) as f:
-            doc = json.load(f)
-    except (OSError, ValueError):
-        return []
-    if isinstance(doc, dict):
-        return doc.get("events") or doc.get("fixtures") or doc.get("verdicts") or []
-    return doc if isinstance(doc, list) else []
+    import fixture_stream
+    return fixture_stream.load_slim_fixtures(path)
 
 
 def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,

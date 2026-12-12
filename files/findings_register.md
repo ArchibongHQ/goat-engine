@@ -4132,3 +4132,11 @@
 - Fix: regen verifier iterates codes.json itself (renamed slips included) and requires the honesty section; checklist rep-build asserts honesty section + every booked code present; completeness takes board_generated_at freshness (stale sends named STALE_BEFORE_BOARD) and expected channel kinds (absent channel named), pipeline health derives board time from codes.json; halves super-family 35% cap on generic slips swap-or-drop, never negative pad, board-face concentration warning incl. super-family share; honest_counts splits contradicted hard vs model-only with board explanation; family_edge_audit.py claimed-vs-realised/CLV per family, never pooled.
 - Verifier: `files/tests/test_f333_batch_e.py` (11 tests).
 - Collision note: PR #187 merged Batch E as F-332, colliding with validator F-332; renumbered Batch E to F-333 (register, code and test references) in PR #192 so numbering is sequential and matches live.
+
+### F-334 — Closing drivers whole-loaded 773MB events.json, OOM losing closes
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/closing_odds.py`, `files/closing_snapshot_driver.py`, `files/closing_sweep_summary.py` (maybe_finalize loaded fixtures, then compute_summary loaded them again).
+- Claim: events.json grew to 773-810MB (full market inventory per fixture); closing code json.load'ed the whole file though it only needs scalar identity fields (eventId, kickoff, home, away). Enrich/acquire peaks ~3.2GB; closing ticks OOM-killed, closing coverage/summary missed closes for scoring.
+- Fix: `files/fixture_stream.py` streaming slim loader parses the fixture array incrementally, keeps scalar fields only, peak bounded by largest single fixture; all three closing drivers use it for events/early_events (incl. next-day early). Verdicts unchanged (small).
+- Verifier: `files/test_fixture_stream.py` large synthetic fixture regression.
