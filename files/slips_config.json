@@ -456,6 +456,29 @@
    ],
    "rule": "drop lowest-ranked legs until combined odds <= cap; never drop below 1 leg; counted in slip notes",
    "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery stays 40-leg wild and labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382 \u2014 not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name."
+  },
+  "goals_rich": {
+   "enabled": true,
+   "shadow": true,
+   "kill_switch": false,
+   "note": "F-352 Option A (Peter 12 Dec 2026 21:55 WAT): ranking-only bonus inside C-plus penalty tier for three_odds/top_5; shadow=true logs would-be order, shipped slips unchanged; promotion after backtest + 14 scored shadow days + Peter decision (set shadow=false); kill_switch=true restores prior ranking.",
+   "weights": {
+    "three_odds": {
+     "A": 1.5,
+     "B": 0.75
+    },
+    "top_5": {
+     "A": 1.0,
+     "B": 0.5
+    }
+   },
+   "max_per_league": 2,
+   "registry": "league_goals_registry.json",
+   "promotion": {
+    "backtest_required": true,
+    "shadow_scored_days": 14,
+    "peter_decision_required": true
+   }
   }
  },
  "retired": [
