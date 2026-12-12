@@ -270,7 +270,12 @@ def candidate_ev(c):
         # No raw probability: confidence is calibrated true win
         # probability (F-351 headline), so EV from it is
         # unconditional: conf*odds + push - 100.
-        conf = _pct(c.get("confidence", c.get("conf")))
+        # Prefer unconditional p_win when present: a candidate's
+        # confidence may be the value probability (win + half push),
+        # and adding push again would double-count it (F-351).
+        pw = _pct(c.get("p_win"))
+        conf = pw if pw is not None else _pct(
+            c.get("confidence", c.get("conf")))
         if conf is None:
             return None
         return ev_pts(conf, _pct(c.get("p_push")) or 0.0, odds)
