@@ -251,6 +251,18 @@ class TestValidateProductIdentity(unittest.TestCase):
         self.assertIn("YZ36X0", problems[0])
         self.assertIn("two products", problems[0])
 
+    def test_flagged_identical_leg_set_may_share_code(self):
+        legs = [_leg("sr:match:%d" % i) for i in range(1, 10)]
+        products = [
+            dict(self._product("hundred_odds", "100 odds", "S4182N", legs),
+                 shared_identical_leg_set=True),
+            dict(self._product("lottery_ticket", "Lottery ticket",
+                               "S4182N", legs),
+                 shared_identical_leg_set=True),
+        ]
+        self.assertEqual(
+            slip_builder.validate_product_identity(products), [])
+
     def test_same_code_different_leg_sets_is_two_products(self):
         products = [
             self._product("hundred_odds", "100 odds", "TBH3MK",

@@ -1685,6 +1685,8 @@ def _validate_merged_codes(log, order, display, merged_codes):
                     or display.get(entry.get("category") or name, name),
             "code": entry.get("code") or "",
             "legs": entry.get("booked_legs") or None,
+            "shared_identical_leg_set": bool(
+                entry.get("shared_identical_leg_set")),
         })
     order_cats = {p["category"] for p in products}
     for disp_name, code in (merged_codes or {}).items():
