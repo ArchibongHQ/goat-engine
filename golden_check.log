@@ -1,5 +1,0 @@
-GOLDEN MASTER: PASS — gate reproduced the frozen 1 Dec corrected board byte-for-byte (master v8).
-  validate: exit 1, R29 story rates: exact 0/123, aligned 0/123, self-check agree 0/123
-  verify:   exit 1, ENGINE_MISMATCH 24 AGREE / 13 MISMATCH / 3 UNVERIFIABLE / 0 SAFETY_WITHHELD (run twice, identical)
-  board_hash: 926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7
-  swap log: empty (engine not built)
