@@ -213,6 +213,37 @@ def discover_team_url(team_name, search_fn=None):
     return extract_club_url(result)
 
 
+def refusal_balance(err):
+    """Remaining credit balance parsed from a CLI refusal, or None.
+
+    12 Dec 2026: chunks estimated at 297/143 credits were refused
+    against a remaining balance of 22 and the whole prep died, even
+    though a 2-team chunk would have fitted. The balance is in the
+    refusal text; parse it so the caller can shrink and retry.
+    """
+    m = re.search(r"remaining balance\s+(\d+)", err or "")
+    return int(m.group(1)) if m else None
+
+
+def refusal_estimate(err):
+    m = re.search(r"estimated cost\s+(\d+)\s+credits", err or "")
+    return int(m.group(1)) if m else None
+
+
+def shrunk_chunk_size(n_teams, estimated_cost, balance):
+    """Largest team count whose pro-rata estimate fits ``balance``.
+
+    0 when even one team does not fit (caller stops, truthfully
+    refused). Never returns more than n_teams - 1 when shrinking a
+    refused chunk, so a retry always makes progress.
+    """
+    if not n_teams or not estimated_cost or balance is None:
+        return 0
+    per_team = estimated_cost / float(n_teams)
+    fit = int(balance // per_team) if per_team > 0 else 0
+    return max(0, min(fit, n_teams - 1)) if n_teams > 1 else 0
+
+
 def _chunk_size(sources, n, budget):
     """Largest team count whose cold-start estimate fits the budget."""
     per_team = xf.estimate_cost(1, n=n, sources=sources)
@@ -403,7 +434,11 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         return 1, manifest
 
     size = _chunk_size(sources, n, budget)
+    # Work queue, not a fixed chunk list: a balance refusal shrinks
+    # the chunk and re-queues the remainder (F-351 xG recovery), so
+    # a low remaining balance degrades coverage instead of zeroing it.
     chunks = [teams[i:i + size] for i in range(0, len(teams), size)]
+    planned_chunks = len(chunks)
     all_rows, all_dropped, all_merged = [], [], []
     credit_before = credit_after = None
     stopped_early = None
@@ -413,7 +448,10 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
     # leaving nothing behind (9 Dec 2026).
     _install_kill_handlers(manifest_path, manifest)
     try:
-        for ci, chunk in enumerate(chunks):
+        ci = -1
+        while chunks:
+            ci += 1
+            chunk = chunks.pop(0)
             chunk_teams = os.path.join(
                 run_dir, f"xg_teams_{run_date}_chunk{ci}.json")
             chunk_out = os.path.join(
@@ -434,6 +472,25 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
             except Exception as e:  # noqa: BLE001 - a crashed chunk is recorded
                 code, err, output = 1, str(e)[:200], None
             if output is None:
+                _bal = refusal_balance(err)
+                _est = refusal_estimate(err)
+                _fit = shrunk_chunk_size(len(chunk), _est, _bal)
+                if _fit >= 1:
+                    # Backfill path: fetch what the balance affords
+                    # now; re-queue the rest (it will shrink again or
+                    # refuse truthfully at one team).
+                    manifest.setdefault("chunk_errors", []).append(
+                        f"chunk {ci}: refused ({err.strip()[:120]}); "
+                        f"shrinking to {_fit} team(s) and re-queueing "
+                        f"{len(chunk) - _fit}")
+                    chunks.insert(0, chunk[_fit:])
+                    chunks.insert(0, chunk[:_fit])
+                    for _p in (chunk_teams, chunk_out):
+                        try:
+                            os.remove(_p)
+                        except OSError:
+                            pass
+                    continue
                 refused_chunks += 1
                 manifest.setdefault("chunk_errors", []).append(
                     f"chunk {ci}: CLI exit {code} with no output ({err.strip()[:120]})")
@@ -462,7 +519,7 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
                                         for r in all_rows if r.get("team")}),
                 "rows": len(all_rows),
                 "chunks_done": ci + 1,
-                "chunks": len(chunks),
+                "chunks": planned_chunks,
                 "refused_chunks": refused_chunks,
             })
             _write_manifest(manifest_path, manifest)
@@ -478,10 +535,10 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         "credit_before": credit_before,
         "credit_after": credit_after,
         "stopped_early": stopped_early,
-        "chunks": len(chunks),
+        "chunks": planned_chunks,
         "refused_chunks": refused_chunks,
     })
-    if not all_rows and refused_chunks == len(chunks):
+    if not all_rows and refused_chunks >= planned_chunks:
         manifest["status"] = "refused"
         manifest["failure"] = ("every CLI chunk refused (over budget or "
                                "credits); no rows file written")

@@ -13,9 +13,12 @@ delivery:
   - chat_id: 333a271d-42c3-4857-966f-3b789842441b
 metadata:
   tags: [cron:exact-time]
-  originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false}'
+  originating_chat_context_json: '{"chat_id":"15bce10d-346d-4696-a656-14e3888a5131","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
+C-PLUS SUPERSEDES (Peter, 12 Dec 2026 16:18 WAT; F-350): every fixture analysed, story selector assigns the market (story pick or story-aligned fall-through, no max-edge assignment). Negative EV/value/confidence/data-thin/story/evidence/raw-edge/M1 never prevent analysis, assignment or making slips: printed labels + ranking penalty only, slips fill penalty-ranked cleanest-first to category max/band with band ceilings enforced. Headline scoring = slip legs as shipped with clean/labelled split; board-only labelled scored separately. No bet only kicked-off/no-markets/no-data/SRL. This supersedes any slip-eligibility/board-only wording below. Directive register: files/DIRECTIVE_REGISTER.md.
+
+LABELLED SCORING (C-plus, F-350): headline scoring is shipped slip legs with a clean/labelled split; board-only labelled selections are graded separately and never enter headline/calibration/CLV/tracker. Labels rank, never block.
 G.O.A.T. Morning Scoring — score yesterday's board, every morning at 06:45 WAT. This is the FINAL word on yesterday's board: the 23:59 nightly scorecard grades "so far" and leaves legs pending; this run settles them. It never picks, never books, never changes the morning board, never stakes money.
 
 Date and run folder: yesterday in Africa/Lagos. Run folder ~/workspace/daily-runs/<yesterday>/ (YYYY-MM-DD). The script lives in ~/workspace/goals/daily-oracle-report-pipeline/files/ — run it from there with python3. Export GOAT_RUN_DIR to the run folder before running any script.

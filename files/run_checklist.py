@@ -1011,7 +1011,16 @@ def main():
         _xg_date = os.path.basename(os.path.normpath(run))
         _xj, _xj_err = safe_load(os.path.join(
             run, f"xg_join_{_xg_date}.json"))
-        if isinstance(_xj, dict) and _xj.get("status") == "ok":
+        if isinstance(_xj, dict) and _xj.get("status") == "ok" and not (
+                ((_xj.get("coverage") or {}).get("verdicts_with_xg") or 0)
+                + (((_xj.get("coverage") or {}).get("fotmob") or {})
+                   .get("verdicts_with_xg") or 0)):
+            # F-351: a join that landed xG on zero verdicts is not
+            # fresh xG coverage, whatever its status field says.
+            set_("acq-xg-fresh", "FAIL",
+                 "xG join reported ok but 0 verdicts carry xG "
+                 "(FootyStats + FotMob); board shipped goals-only")
+        elif isinstance(_xj, dict) and _xj.get("status") == "ok":
             _cov = _xj.get("coverage") or {}
             set_("acq-xg-fresh", "PASS",
                  f"xG joined fresh for {_xg_date}: "
