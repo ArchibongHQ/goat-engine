@@ -112,7 +112,7 @@ class MutantBoardTest(unittest.TestCase):
         Was 2 FAIL / 24 WARN before the backstop."""
         rc, out = run_validator(self.v, self.s, self.e)
         self.assertEqual(rc, 1)
-        self.assertIn("241 FAIL, 21 WARN", out)  # F-338: R27 raw<=0 + R29 story gate on frozen board
+        self.assertIn("241 FAIL, 21 WARN", out)  # F-339: R27 raw<=0 + R29 story gate on frozen board
         self.assertIn("RESULT: FAIL", out)
 
     def test_mutant_dnb_not_lose_edge_fails_validator(self):

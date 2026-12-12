@@ -439,7 +439,7 @@ class TestReplay(unittest.TestCase):
         # target distinct from it; nothing dedup-empties.
         # F-333 family haircut + raw-edge ranking demotion reorders
         # the pool: thousand reaches band in 15, 20,000 in 23 (guard holds band floors).
-        # F-338 haircut ranking_edge-only: thousand 16.
+        # F-339 haircut ranking_edge-only: thousand 16.
         expected_counts = {"three_odds": 0, "thousand_odds": 16,  # band floor 1000
                            "lottery_ticket": 40,
                            "twenty_thousand_odds": 24,

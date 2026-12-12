@@ -4174,7 +4174,7 @@
 - Fix: fixture_stream incremental array/object iterators + slim non_goal_rates loader; both shadows stream events one at a time and write rows incrementally; offered>0 with 0 rows is named failure `corners_shadow_zero_rows` in meta header, stderr and exit 2; board corners table prints reason split not-offered/offered-no-rates/offered-rates-not-priced/offered-priced-not-selected/offered-priced-selected with counts; checklist item an-corners-priced FAILs when corners offered>=20 and priced==0.
 - Verifier: `files/tests/test_corners_coverage.py` TestShadowStreamingAndReasonSplit.
 
-### F-338 — 12 Dec pipeline: suite 10 failures, checklist validator OOM, gate basis mismatch
+### F-339 — 12 Dec pipeline: suite 10 failures, checklist validator OOM, gate basis mismatch
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/run_checklist.py`, `files/validate_board.py`, `files/fixture_stream.py`, `files/goat_merge.py`, `files/slip_builder.py`, `files/board_gate.py`, `files/engine/goal_verifier.py`.
@@ -4182,4 +4182,4 @@
 - Evidence: `~/workspace/daily-runs/2026-12-12/suite_main_2026-12-12.log`, `checklist.json`, `~/workspace/scratch/pipeline-fix-2026-12-12/GATE-AUDIT.md`; validator streamed peak 122MB on 12 Dec board.
 - Status: fixed
 - Fix: fixture_stream.load_gate_events streamed slim rows for checklist+validator; merge pick-None converts to honest NO_BET story_value_conflict/no_positive_edge with gated_original_pick preserved; swap-revert only on R17/R24/R26/R27 target findings, never R29; halves guard re-sorts by configured rank_key; haircut demotes ranking edge only, raw_prob untouched; fallthrough rescue judged/ranked on EV vs actual odds; pins re-baselined at equal strength with composition asserted; golden promoted v7->v8 reviewed (validate 218->356 FAIL, board_hash unchanged). No threshold relaxed: EV/data/confidence floors unchanged, data=35 band shadow-only per gate audit.
-- Verifier: `files/tests/test_f338_pipeline_fix.py`.
+- Verifier: `files/tests/test_f339_pipeline_fix.py`.

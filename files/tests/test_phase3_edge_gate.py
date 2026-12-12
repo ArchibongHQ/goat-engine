@@ -530,7 +530,7 @@ class MergePhase3Tests(unittest.TestCase):
         rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
         self.assertEqual(rep["counts"].get("swaps"), 0)
         self.assertEqual(rep["counts"].get("story_ineligible"), 1)
-        # F-338: story gate converts to honest NO_BET, engine pick
+        # F-339: story gate converts to honest NO_BET, engine pick
         # no longer stands (F-331 no non-story fallback).
         self.assertEqual(rep["counts"].get("story_gate_no_bet"), 1)
         v = verdicts[0]

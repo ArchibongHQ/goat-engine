@@ -1064,7 +1064,7 @@ class TestConfigParity(GateTestCase):
         self.write_board(board)
         code, result, _out = self.run_gate()
         findings = result["p1_findings"]
-        # F-338: +5 R29 story-gate findings (synthetic board carries
+        # F-339: +5 R29 story-gate findings (synthetic board carries
         # no story picks; story-directed rule F-331 correctly flags
         # every leg). Composition pinned exactly, not just count.
         self.assertEqual(len(findings), 11, findings)

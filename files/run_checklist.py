@@ -590,7 +590,7 @@ def main():
     verdicts_path = p(opt["verdicts"])
     verdicts_exists = bool(verdicts_path and os.path.exists(verdicts_path))
     sdata, s_err = safe_load(p(opt["slips"]))
-    # F-338: events.json is ~774MB of market inventory; whole-loading it
+    # F-339: events.json is ~774MB of market inventory; whole-loading it
     # here AND in the validator subprocess OOM-killed the validator
     # (exit -9, 12 Dec checklist 8 FAIL cascade). Stream slim gate rows.
     _ev_path = os.path.join(run, "events.json")

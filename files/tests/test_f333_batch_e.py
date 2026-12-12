@@ -152,7 +152,7 @@ class HaircutQuarantineTest(unittest.TestCase):
              "raw_prob": 75.0, "score_breakdown": {"edge": 8.0}}
         c = se.haircut_copy(v)
         self.assertAlmostEqual(c["ranking_edge"], 1.9)
-        self.assertEqual(c["value_edge"], 8.0)  # F-338: haircut ranking-only
+        self.assertEqual(c["value_edge"], 8.0)  # F-339: haircut ranking-only
         self.assertEqual(v["value_edge"], 8.0)  # original untouched
         self.assertEqual(c["family_haircut"]["pts"], 6.1)
         corners = se.haircut_copy({"market_family": "corners",
