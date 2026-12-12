@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""F-352 goals-rich league prioritisation (Option A, Peter 12 Dec 2026).
+
+Soft, dynamic, gate-preserving: Tier A/B leagues get earlier
+enrichment and a small ranking-only bonus in three_odds / top_5.
+The bonus never changes confidence, probability, edge, EV, story or
+eligibility, and applies only inside the leg's C-plus penalty tier
+(clean legs still rank before labelled legs), so it cannot rescue a
+gated/labelled leg past a clean one. Shadow-first: slips_config
+global.goals_rich.shadow=true logs the would-be order without
+changing shipped slips; promotion needs backtest + 14 scored shadow
+days + Peter's decision. kill_switch=true restores prior ranking.
+
+League identity is canonical country+competition+seniority. Board
+league strings are bare names, so ambiguous names (Bundesliga =
+Germany/Austria, Premier League, Super League) resolve only with a
+country hint on the leg; without one they get no bonus — never a
+guess. Premier League 2 is non-senior and never bonused on senior
+slips. Austrian Bundesliga is watch tier: no boost.
+"""
+import hashlib
+import json
+import os
+import re
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+REGISTRY_PATH = os.path.join(_HERE, "league_goals_registry.json")
+
+WEIGHTS = {"three_odds": {"A": 1.50, "B": 0.75},
+           "top_5": {"A": 1.00, "B": 0.50}}
+GLOBAL_MEAN_GOALS = 2.70
+SEASON_WEIGHTS = (0.5, 0.3, 0.2)
+SHRINK_PSEUDO = 150.0  # pseudo-matches toward global mean
+
+_cache = {}
+
+
+def load_registry(path=None):
+    path = path or REGISTRY_PATH
+    if path not in _cache:
+        with open(path, encoding="utf-8") as f:
+            reg = json.load(f)
+        expect = hashlib.sha256(json.dumps(
+            reg["leagues"], sort_keys=True).encode()).hexdigest()[:16]
+        reg["hash_ok"] = (expect == reg.get("hash"))
+        _cache[path] = reg
+    return _cache[path]
+
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
+
+
+def _country_hint(leg):
+    for k in ("country", "country_name", "league_country"):
+        if leg.get(k):
+            return _norm(leg[k])
+    cat = leg.get("category") or {}
+    if isinstance(cat, dict) and cat.get("name"):
+        return _norm(cat["name"])
+    return None
+
+
+def resolve(leg, registry=None):
+    """Registry entry for a leg/fixture, or None (unknown/ambiguous)."""
+    if not isinstance(leg, dict):
+        return None
+    reg = registry or load_registry()
+    name = _norm(leg.get("league") or leg.get("competition"))
+    if not name:
+        return None
+    matches = [e for e in reg["leagues"]
+               if name in [_norm(a) for a in e["aliases"]]
+               or name == _norm(e["competition"])]
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    hint = _country_hint(leg)
+    if hint:
+        for e in matches:
+            if _norm(e["country"]) == hint:
+                return e
+    return None  # ambiguous bare name: no guess, no bonus
+
+
+def dynamic_metrics(seasons):
+    """Rolling weighted metrics, shrunk toward the global mean.
+
+    seasons: newest first, each {goals_per_match, over25_pct, sample}.
+    Weights 50/30/20 renormalised over present seasons; shrinkage by
+    total sample against SHRINK_PSEUDO pseudo-matches at the global
+    mean (unknown sample counts as one pseudo block, flagged)."""
+    rows = [s for s in (seasons or []) if s.get("goals_per_match")]
+    if not rows:
+        return {"goals_per_match": None, "over25_pct": None,
+                "sample": 0}
+    weights = SEASON_WEIGHTS[:len(rows)]
+    total_w = sum(weights)
+    gpm = sum(w * r["goals_per_match"]
+              for w, r in zip(weights, rows)) / total_w
+    o25_rows = [(w, r) for w, r in zip(weights, rows)
+                if r.get("over25_pct") is not None]
+    o25 = (sum(w * r["over25_pct"] for w, r in o25_rows)
+           / sum(w for w, _ in o25_rows)) if o25_rows else None
+    sample = sum(r.get("sample") or 0 for r in rows)
+    shrink_n = sample if sample else SHRINK_PSEUDO
+    shrunk = ((gpm * shrink_n + GLOBAL_MEAN_GOALS * SHRINK_PSEUDO)
+              / (shrink_n + SHRINK_PSEUDO)) if sample else gpm
+    return {"goals_per_match": round(shrunk, 3),
+            "over25_pct": round(o25, 1) if o25 is not None else None,
+            "sample": sample}
+
+
+def tier_for(metrics):
+    """Dynamic tier from shrunk metrics (refresh-time recomputation).
+
+    Stored registry tiers stay authoritative for the frozen board
+    version; the weekly refresh rewrites them from this function
+    once three season rows exist (Premier League is Tier B in the
+    approved plan at 2.75 and would read watch here until its
+    rolling window is populated — flagged, not silently demoted)."""
+    gpm, o25 = metrics.get("goals_per_match"), metrics.get("over25_pct")
+    if gpm is None or o25 is None:
+        return "watch"
+    if gpm >= 3.00 and o25 >= 58:
+        return "A"
+    if gpm >= 2.80 and o25 >= 54:
+        return "B"
+    return "watch"
+
+
+_GOALS_FAMILIES = {"totals", "btts", "team_totals", "goal_bounds",
+                   "result_and_totals"}
+
+
+def goals_aligned(leg):
+    """Top 5 bonus only for goals-aligned shipped markets."""
+    fam = str(leg.get("market_family") or "").lower()
+    market = str(leg.get("market") or "").lower()
+    outcome = str(leg.get("outcome") or "").lower()
+    if fam == "both_halves":
+        return "under" in market and outcome.startswith("no")
+    if fam in _GOALS_FAMILIES:
+        if fam == "btts":
+            return outcome.startswith("yes")
+        return "over" in outcome or "over" in market
+    return False
+
+
+def bonus(category, leg, registry=None, weights=None):
+    """Ranking-only bonus points for a leg in a category (0 if none)."""
+    table = (weights or WEIGHTS).get(category)
+    if not table:
+        return 0.0
+    entry = resolve(leg, registry)
+    if entry is None or entry["seniority"] != "senior":
+        return 0.0
+    if str(leg.get("level") or "").lower() not in ("", "senior"):
+        return 0.0
+    if category == "top_5" and not goals_aligned(leg):
+        return 0.0
+    return float(table.get(entry["tier"], 0.0))
+
+
+def annotate(category, leg, registry=None, weights=None):
+    """Stamp leg['goals_rich'] audit dict; returns bonus points."""
+    entry = resolve(leg, registry)
+    pts = bonus(category, leg, registry, weights)
+    if entry is not None:
+        m = entry["metrics"]
+        leg["goals_rich"] = {
+            "key": entry["key"], "tier": entry["tier"],
+            "bonus_pts": pts, "goals_per_match": m["goals_per_match"],
+            "over25_pct": m["over25_pct"], "over15_pct": m["over15_pct"],
+            "sample": m["sample"],
+            "registry_version": (registry or load_registry())["version"],
+        }
+    return pts
+
+
+def shadow_rank(category, legs, penalty_fn, edge_fn=None,
+                registry=None, weights=None):
+    """Penalty-tier-first ranking with the bonus inside the tier.
+
+    top_5: edge + bonus. three_odds: c_hat + bonus/100 (points to
+    probability-points). Deterministic: kickoff, then eventId."""
+    def key(v):
+        pts = bonus(category, v, registry, weights)
+        if category == "three_odds":
+            score = (v.get("c_hat") or 0) + pts / 100.0
+        else:
+            score = (edge_fn(v) if edge_fn else 0) + pts
+        return (penalty_fn(v), -score, v.get("kickoff_wat") or "",
+                str(v.get("eventId")))
+    return sorted(legs, key=key)
+
+
+def apply_league_cap(ranked, n, max_per_league=2, registry=None):
+    """Take n with at most max_per_league per registry league;
+    relax the cap rather than ship short when the pool runs out."""
+    picked, deferred, counts = [], [], {}
+    for v in ranked:
+        if len(picked) >= n:
+            break
+        entry = resolve(v, registry)
+        key = entry["key"] if entry else _norm(v.get("league"))
+        if counts.get(key, 0) >= max_per_league:
+            deferred.append(v)
+            continue
+        counts[key] = counts.get(key, 0) + 1
+        picked.append(v)
+    for v in deferred:  # relax: fill from deferred in rank order
+        if len(picked) >= n:
+            break
+        picked.append(v)
+    return picked
+
+
+def enrichment_order(fixtures, registry=None):
+    """Tier A first, Tier B second, rest after; stable within tier.
+    Order/depth only — every fixture is still enriched/analysed."""
+    rank = {"A": 0, "B": 1, "watch": 2, "non-senior": 3}
+
+    def key(item):
+        idx, fx = item
+        entry = resolve(fx, registry)
+        return (rank.get(entry["tier"], 2) if entry else 2, idx)
+    return [fx for _i, fx in sorted(enumerate(fixtures), key=key)]
+
+
+def rationale_line(category, leg, bonus_applied=False, registry=None):
+    entry = resolve(leg, registry)
+    if entry is None:
+        return None
+    m = entry["metrics"]
+    o15 = ("%.1f%%" % m["over15_pct"]) if m["over15_pct"] else \
+        "Not publicly available"
+    sample = m["sample"] if m["sample"] else "Not publicly available"
+    pts = bonus(category, leg, registry)
+    effect = ("bonus +%g ranking pts applied" % pts if bonus_applied
+              and pts else "no ranking bonus applied")
+    return ("Goals-rich league: %s (%s) Tier %s, %.2f goals/match, "
+            "Over 2.5 %.1f%%, Over 1.5 %s, sample %s; %s "
+            "(ranking only, probability/EV unchanged)."
+            % (entry["competition"], entry["country"], entry["tier"],
+               m["goals_per_match"], m["over25_pct"], o15, sample,
+               effect))
