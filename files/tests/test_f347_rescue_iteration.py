@@ -51,21 +51,28 @@ class F347(unittest.TestCase):
         self.assertEqual(v["verdict"], "SELECTION")
         self.assertEqual(v["market"], "AH")
 
-    def test_negative_ev_gate_basis_rejected_in_pool(self):
+    def test_negative_ev_candidate_ranked_in_pool(self):
+        # F-351 C-plus: negative EV on the gate basis never rejects
+        # a story-aligned candidate; it is recorded on the
+        # candidate and labels/penalty-ranks if assigned.
         v = verdict()
         bad = cand("AH", "Away (+0.5)", "asian_handicap", 1.30, 80.0, 70.0, 2.0)
         bad["raw_prob"] = 72.0  # coherence EV: 72*1.30-100 < 0
         ok = board_gate.fallthrough_candidates(v, {"cands": [bad]})
-        self.assertEqual(ok, [])
-        reasons = [r for x in v["fallthrough_rejections"] for r in x["reasons"]]
-        self.assertIn("negative_ev_gate_basis", reasons)
+        self.assertEqual(len(ok), 1)
+        self.assertLess(ok[0]["ev_value"], 0)
+        self.assertEqual(v["fallthrough_rejections"], [])
 
     def test_no_candidate_restores_gated_pick(self):
         v = verdict()
         rep = board_gate.apply_board_gate([v], {"sr:match:1": {"cands": []}})
-        # F-348: labelled selection keeps gated market
+        # F-351 C-plus: labelled selection keeps its market,
+        # penalty-ranked and slip-eligible, never No bet.
         self.assertEqual(v["verdict"], "SELECTION")
-        self.assertFalse(v["slip_eligible"])
+        self.assertTrue(v["slip_eligible"])
+        self.assertIn("story_unaligned", v["gate_labels"])
+        self.assertGreater(v["ranking_penalty_pts"], 0)
+        self.assertEqual(rep["counts"]["labelled_selections"], 1)
 
 if __name__ == "__main__":
     unittest.main()
