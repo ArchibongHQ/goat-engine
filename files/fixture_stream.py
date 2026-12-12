@@ -28,7 +28,11 @@ gate rows beside the events file, bound to the source by a streaming
 sha256 in the manifest, so a checklist re-check loads the index
 instead of re-parsing the whole events file (41-68s against a 120s
 checklist timeout). A hash/size mismatch returns None and the caller
-falls back to the streaming parse.
+falls back to the streaming parse. Wired into the daily path F-341:
+acquire.py writes it after the final events.json, run_checklist.py
+consumes it and refreshes it on a miss, validate_board.py consumes
+it; `python3 fixture_stream.py slim-index <events.json>` is the
+standalone producer step. Every consumer is fallback-safe.
 """
 import hashlib
 import hmac
@@ -484,6 +488,42 @@ def load_slim_index(events_path, index_path=None):
         return rows
     except (OSError, ValueError):
         return None
+
+
+def ensure_slim_index(events_path, index_path=None):
+    """Best-effort producer step: write/refresh the slim index.
+
+    Returns the manifest, or None when the source is missing/corrupt
+    or the write fails. Never raises: the index is a cache bound to
+    the source by sha256, so a failed refresh only means consumers
+    stream-parse as before (F-341 daily wiring)."""
+    try:
+        return write_slim_index(events_path, index_path)
+    except (OSError, ValueError):
+        return None
+
+
+def load_gate_events_cached(events_path, refresh_index=False):
+    """(gate rows, source) preferring the sha256-bound slim index.
+
+    source is "slim_index" on a verified index hit, else "stream"
+    after the streaming parse. Any index problem (missing, corrupt,
+    stale hash after a later events.json rewrite) falls back to the
+    stream, so wiring the index in can never serve stale rows or
+    fail a gate that streaming would have passed. With
+    refresh_index=True a stream parse also rewrites the index
+    best-effort, so the next consumer (the validator subprocess the
+    checklist spawns, checklist re-runs) hits the index instead of
+    re-parsing 41-68s of events.json against the 120s timeout."""
+    rows = load_slim_index(events_path)
+    if rows:
+        return rows, "slim_index"
+    rows = load_gate_events(events_path)
+    if rows and refresh_index:
+        ensure_slim_index(events_path)
+    return rows, "stream"
+
+
 def _open_maybe_gz(path):
     import gzip
     import os
@@ -704,3 +744,42 @@ def load_non_goal_rates(path):
             if slim:
                 rates[eid] = slim
     return rates
+
+
+def _main(argv=None):
+    """Producer CLI for the daily cron path (F-341).
+
+    slim-index <events.json>: write/refresh events.json.slim.json;
+    prints the manifest as JSON, exit 0. A missing/corrupt source
+    exits 2 naming the failure -- the caller logs it and continues,
+    consumers stream-parse as before.
+    check <events.json>: exit 0 only when a verified slim index is
+    in place for the current source bytes, else exit 1."""
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) != 2 or argv[0] not in ("slim-index", "check"):
+        print("usage: fixture_stream.py slim-index|check <events.json>",
+              file=sys.stderr)
+        return 2
+    command, events_path = argv
+    if command == "check":
+        rows = load_slim_index(events_path)
+        if rows:
+            print("slim index verified: %d gate rows for %s"
+                  % (len(rows), events_path))
+            return 0
+        print("no verified slim index for %s (consumers stream-parse)"
+              % events_path)
+        return 1
+    manifest = ensure_slim_index(events_path)
+    if manifest is None:
+        print("slim index NOT written for %s: source missing/corrupt "
+              "or write failed; consumers stream-parse" % events_path,
+              file=sys.stderr)
+        return 2
+    print(json.dumps(manifest, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

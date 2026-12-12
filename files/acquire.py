@@ -1293,3 +1293,26 @@ try:
               flush=True)
 except Exception as _e:
     print("  sidecar: events.json snapshot failed: %s" % _e, flush=True)
+
+# F-341: producer step for the slim gate index. Write
+# events.json.slim.json (gate rows bound to the final events.json by
+# sha256) so run_checklist.py / validate_board.py load the index
+# instead of re-parsing ~774MB (41-68s against the 120s checklist
+# validator timeout). Placed after the sidecar so it binds the final
+# form; if a later stage rewrites events.json the hash mismatch makes
+# consumers stream-parse and the checklist refreshes the index.
+# Best-effort like the sidecar: failures are printed, never raised.
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from fixture_stream import ensure_slim_index
+    _slim = ensure_slim_index(os.path.join(WORK, "events.json"))
+    if _slim:
+        print("  slim index: %s (%d gate rows)"
+              % (_slim["index_path"], _slim["rows"]), flush=True)
+    else:
+        print("  slim index: NOT written (source missing/corrupt or "
+              "write failed); checklist/validator stream-parse",
+              flush=True)
+except Exception as _e:
+    print("  slim index: failed: %s; checklist/validator stream-parse"
+          % _e, flush=True)
