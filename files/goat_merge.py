@@ -1571,6 +1571,21 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
                         and not v.get("story_market_used")):
                     v["story_market_used"] = _existing
                 v["story_pick"] = _orig
+            # F-347: the story runner-up is the second story-directed
+            # market; board-gate fall-through may land on it when the
+            # story pick itself fails the calibrated gate. Without
+            # this, alignment knew only the single story pick.
+            _ru = sv.get("runner_up") or {}
+            if _ru.get("market"):
+                _ru_out = _ru.get("outcome")
+                if not _ru_out and _ru.get("line") is not None:
+                    _ru_dir = (_ru.get("direction") or "over").capitalize()
+                    _ru_out = "%s %g" % (_ru_dir, float(_ru["line"]))
+                v["story_runner_up"] = {
+                    "market": _ru.get("market"), "outcome": _ru_out,
+                    "family": _infer_family(_ru.get("market") or "",
+                                            _ru_out or ""),
+                    "story": _ru.get("story"), "line": _ru.get("line")}
             counts["propagated"] += 1
         ev = (events_by_id or {}).get(v.get("eventId")) or {}
         retrieved = (ev.get("odds") or {}).get("retrieved_at")
