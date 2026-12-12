@@ -61,6 +61,10 @@ try:
     import coherence_gate
 except Exception:  # pragma: no cover
     coherence_gate = None
+try:
+    import gate_shadow
+except Exception:  # pragma: no cover
+    gate_shadow = None
 import re
 import sys
 
@@ -275,23 +279,38 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
     elif isinstance(cand_record, list):
         cands = cand_record
     ok = []
+    rejections = []
     for raw_c in cands:
         if not isinstance(raw_c, dict):
             continue
         c = _cand_fields(raw_c)
-        if c["under"] or not c["market"] or not c["outcome"]:
-            continue
+        # F-340: per-candidate rejection record — rescue failure was
+        # unauditable on 12 Dec (33 rescued, 0 shipped, no reasons).
+        reasons = []
+        if c["under"]:
+            reasons.append("under_direction")
+        if not c["market"] or not c["outcome"]:
+            reasons.append("missing_market_outcome")
         if (c["market"], c["outcome"]) == (v.get("market"),
                                            v.get("outcome")):
-            continue
+            reasons.append("same_as_shipped")
         if c["confidence"] is None or c["confidence"] < CONFIDENCE_FLOOR:
-            continue
+            reasons.append("below_confidence_floor")
         if c["value_edge"] is None or c["value_edge"] <= 0:
-            continue
+            reasons.append("nonpositive_value_edge")
         if c["raw_edge"] is not None and c["raw_edge"] > RAW_EDGE_CAP:
-            continue
+            reasons.append("raw_edge_quarantine")
         if c["raw_edge"] is not None and c["raw_edge"] <= 0:
-            continue  # F-326: uplift-manufactured value never ships
+            reasons.append("raw_edge_nonpositive")  # F-326 uplift
+        if reasons:
+            rejections.append({"market": c["market"],
+                               "outcome": c["outcome"],
+                               "family": c["family"],
+                               "confidence": c["confidence"],
+                               "value_edge": c["value_edge"],
+                               "raw_edge": c["raw_edge"],
+                               "odds": c["odds"], "reasons": reasons})
+            continue
         _ev = _num(raw_c.get("ev_value"))
         if _ev is None and c["odds"] and c["confidence"] is not None \
                 and c["family"] not in ("double_chance", "draw_no_bet"):
@@ -307,10 +326,29 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
         c["ev_value"] = _ev
         if min_odds is not None and (c["odds"] is None
                                      or c["odds"] <= min_odds):
+            rejections.append({"market": c["market"],
+                               "outcome": c["outcome"],
+                               "family": c["family"],
+                               "confidence": c["confidence"],
+                               "value_edge": c["value_edge"],
+                               "raw_edge": c["raw_edge"],
+                               "odds": c["odds"],
+                               "reasons": ["odds_not_above_min"]})
             continue
         if not _aligned(c, v):
+            rejections.append({"market": c["market"],
+                               "outcome": c["outcome"],
+                               "family": c["family"],
+                               "confidence": c["confidence"],
+                               "value_edge": c["value_edge"],
+                               "raw_edge": c["raw_edge"],
+                               "odds": c["odds"],
+                               "reasons": ["not_story_aligned"]})
             continue
         ok.append(c)
+    if rejections or cands:
+        v["fallthrough_rejections"] = rejections
+        v["fallthrough_pool_size"] = len(cands)
     def _rank(c):
         longer = 1 if (prefer_min_odds is not None
                        and c["odds"] is not None
@@ -747,6 +785,11 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             report["buckets"][v["no_bet_bucket"]] = \
                 report["buckets"].get(v["no_bet_bucket"], 0) + 1
         reconcile_reasons(v)
+    if gate_shadow is not None:
+        # F-340: single root-cause accounting + data=35 record-only
+        # shadow tier. Neither changes a verdict or a threshold.
+        report["root_causes"] = gate_shadow.annotate_root_causes(verdicts)
+        report["shadow_tier"] = gate_shadow.annotate_shadow_tier(verdicts)
     return report
 
 

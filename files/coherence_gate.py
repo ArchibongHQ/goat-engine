@@ -62,16 +62,32 @@ def _num(x):
         return None
 
 
-def band_discount(implied_pct):
-    """Live calibration discount via goat_scoring.band_gap, floored
-    at 0: discount credited, uplift never credited to a pick."""
+def fitted_discount(implied_pct):
+    """Signed fitted band discount (F7-interim map, live).
+
+    Negative means the fitted map says the blended engine is
+    UNDER-confident in that band (uplift +0.3..+3.8). Recorded
+    signed so the board can show the calibration basis honestly
+    (F-340: 12 Dec discount was 0 in 478/487 rows with no label
+    saying why)."""
     if implied_pct is None:
         return 0.0
     try:
         from goat_scoring import band_gap
-        return max(0.0, float(band_gap(implied_pct)))
+        return float(band_gap(implied_pct))
     except Exception:
         return 0.0
+
+
+def band_discount(implied_pct):
+    """Applied calibration discount: fitted discount floored at 0.
+
+    A positive fitted discount is applied in full (c_hat = raw -
+    discount). A fitted uplift is NEVER credited to an individual
+    pick: it describes the population, and crediting it would
+    manufacture value (F-326). c_hat therefore never exceeds
+    raw_prob, and EV is judged on the discounted probability."""
+    return max(0.0, fitted_discount(implied_pct))
 
 
 def evidence_delta(v):
@@ -158,6 +174,10 @@ def normalise(v):
         if odds else None
     v["c_hat"] = c_hat
     v["calibration_discount_pts"] = discount
+    v["calibration_fitted_discount_pts"] = fitted_discount(implied)
+    v["calibration_basis"] = (
+        "f7_interim_fitted_discount_applied" if discount > 0 else
+        "f7_interim_fitted_uplift_not_credited")
     v["confidence"] = c_hat
     v["raw_edge"] = round(raw - implied, 1)
     v["value_edge"] = round(c_hat - implied, 1)

@@ -3351,26 +3351,35 @@ def band_discount(prob):
     return 0.12
 
 
+def data_score_components(feats):
+    """Smooth data-score components (F-340).
+
+    12 Dec story_data_100 took only two values (39 on 498 rows, 30
+    on 134; story_thin_data True on 632/632): coarse all-or-nothing
+    components plus the thin cap destroyed discrimination. Venue
+    sample now earns partial credit venue_n/MIN_VENUE_N of its 15
+    (monotonic, same maximum), and every component is recorded so
+    the score is auditable. Thresholds unchanged: thin cap 39 and
+    the V-T1 equivalence thin_data <=> data_100 < 40 still hold."""
+    venue_n = feats.get("venue_n", 0) or 0
+    return {
+        "xg": 25.0 if feats.get("xg_present") else 0.0,
+        "fd": 20.0 if feats.get("fd_covered") else 0.0,
+        "last5": 20.0 if feats.get("last5_present") else 0.0,
+        "venue": round(15.0 * min(1.0, venue_n / float(MIN_VENUE_N)), 1),
+        "h2h": 10.0 if feats.get("h2h") else 0.0,
+        "stats": 10.0 if feats.get("stats_present") else 0.0,
+        # F-338: verified lastxextended corner rates (both sides
+        # n>=3) are real data; credit them (thin cap still applies).
+        "corners_rates": 10.0 if feats.get(
+            "corners_rates_verified") else 0.0,
+    }
+
+
 def data_score_100(feats):
     """Data component on a 0-100 scale. thin_data <=> data_100 < 40
     (validator rule V-T1 checks exactly this equivalence)."""
-    score = 0
-    if feats.get("xg_present"):
-        score += 25
-    if feats.get("fd_covered"):
-        score += 20
-    if feats.get("last5_present"):
-        score += 20
-    if feats.get("venue_n", 0) >= MIN_VENUE_N:
-        score += 15
-    if feats.get("h2h"):
-        score += 10
-    if feats.get("stats_present"):
-        score += 10
-    if feats.get("corners_rates_verified"):
-        # F-338: verified lastxextended corner rates (both sides n>=3)
-        # are real data; credit them (thin cap below still applies).
-        score += 10
+    score = sum(data_score_components(feats).values())
     # V-T1 invariant (3 Dec 2026): thin_data <=> data_100 < 40. thin_data
     # is set on sample ADEQUACY, not source presence, so a thin fixture
     # can otherwise score 40 (fd 20 + last5 20); cap it at 39.
@@ -4911,6 +4920,11 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # Routing (C5 / OD2) + Data for the routing decision.
     data100 = data_score_100(feats)
     verdict["data_100"] = data100
+    # F-340: components + uncapped score recorded; the capped
+    # data_100 alone took two values slate-wide on 12 Dec.
+    verdict["data_score_components"] = data_score_components(feats)
+    verdict["data_100_uncapped"] = min(
+        100, sum(verdict["data_score_components"].values()))
     classification = classify_fixture(event)
     verdict["classification"] = classification
     verdict["routing"] = slip_routing(classification, data100)
