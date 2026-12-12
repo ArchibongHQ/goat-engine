@@ -238,11 +238,11 @@ class TestDedupUnit(unittest.TestCase):
         a = [leg("sr:match:1"), leg("sr:match:2"), leg("sr:match:3")]
         b = [leg("sr:match:1"), leg("sr:match:2"), leg("sr:match:3")]
         built = built_from({"twenty_thousand_odds": a,
-                            "defensible_10": b})
+                            "lottery_ticket": b})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
         self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 3)
-        dup = built["defensible_10"]
+        dup = built["lottery_ticket"]
         self.assertEqual(dup["legs"], [])
         self.assertIsNone(dup["combined_odds"])
         self.assertEqual(dup["duplicate_of"], "twenty_thousand_odds")
@@ -259,26 +259,26 @@ class TestDedupUnit(unittest.TestCase):
         a = [leg("sr:match:1"), leg("sr:match:2")]
         b = [leg("sr:match:2"), leg("sr:match:1")]
         built = built_from({"twenty_thousand_odds": a,
-                            "defensible_10": b})
+                            "lottery_ticket": b})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
 
     def test_differing_sets_both_kept(self):
         a = [leg("sr:match:1"), leg("sr:match:2")]
         b = [leg("sr:match:1"), leg("sr:match:3")]
         built = built_from({"twenty_thousand_odds": a,
-                            "defensible_10": b})
+                            "lottery_ticket": b})
         self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
         self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 2)
-        self.assertEqual(len(built["defensible_10"]["legs"]), 2)
+        self.assertEqual(len(built["lottery_ticket"]["legs"]), 2)
 
     def test_subset_not_duplicate(self):
         a = [leg("sr:match:1"), leg("sr:match:2"), leg("sr:match:3")]
         b = [leg("sr:match:1"), leg("sr:match:2")]
         built = built_from({"twenty_thousand_odds": a,
-                            "defensible_10": b})
+                            "lottery_ticket": b})
         self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
-        self.assertEqual(len(built["defensible_10"]["legs"]), 2)
+        self.assertEqual(len(built["lottery_ticket"]["legs"]), 2)
 
     def test_empty_slips_never_duplicates(self):
         built = built_from({"three_odds": [], "match_result_10": []})
@@ -296,10 +296,10 @@ class TestDedupUnit(unittest.TestCase):
         b = [leg("sr:match:1"), leg("sr:match:2")]
         c = [leg("sr:match:1"), leg("sr:match:9")]
         built = built_from({"twenty_thousand_odds": a,
-                            "defensible_10": b,
+                            "lottery_ticket": b,
                             "match_result_10": c})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
         self.assertEqual(len(built["match_result_10"]["legs"]), 2)
 
     def test_same_fixture_market_different_selection_not_identical(self):
@@ -309,7 +309,7 @@ class TestDedupUnit(unittest.TestCase):
         a = [leg("sr:match:1", outcome="Over 2.5", specifier="total=2.5")]
         b = [leg("sr:match:1", outcome="Over 3.5", specifier="total=3.5")]
         built = built_from({"twenty_thousand_odds": a,
-                            "defensible_10": b})
+                            "lottery_ticket": b})
         self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
 
     def test_family_product_identical_to_generic_keeps_legs(self):
@@ -336,9 +336,9 @@ class TestDedupUnit(unittest.TestCase):
         a = [leg("sr:match:1", odds=1.90)]
         b = [leg("sr:match:1", odds=1.85)]
         built = built_from({"twenty_thousand_odds": a,
-                            "defensible_10": b})
+                            "lottery_ticket": b})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("defensible_10", "twenty_thousand_odds")])
+        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
 
 
 class TestReplay(unittest.TestCase):
@@ -381,18 +381,19 @@ class TestReplay(unittest.TestCase):
 
     @requires_fixture("runs_2026_12_02")
     def test_2dec_triple_dedups_and_others_untouched(self):
-        # Phase 5 eligibility + family best-line pools (11 Dec 2026)
-        # widen the 2 Dec pool so the old triple no longer forms:
-        # every non-empty slip holds a distinct leg set and nothing
-        # dedup-empties. Counts measured on the rebuilt board.
+        # C-plus (F-350/F-351): every assigned selection is
+        # slip-eligible, so the 2 Dec pool fills every category to
+        # its band/max; leg sets stay distinct and nothing
+        # dedup-empties. Counts measured on the rebuilt board;
+        # band floors/ceilings hold (100.64 / 1052.81 / 21752.03).
         verdicts, cfg, league_table = load_day("2026-12-02")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
-        expected_counts = {"three_odds": 0, "hundred_odds": 6,  # band floor 100
-                           "thousand_odds": 7, "lottery_ticket": 25,
-                           "twenty_thousand_odds": 14,
-                           "defensible_10": 6,  # 1000 combined cap, Peter 11 Dec "match_result_10": 4,
-                           "halves_10": 5, "corners_10": 5,
+        expected_counts = {"three_odds": 0, "hundred_odds": 22,
+                           "thousand_odds": 35, "lottery_ticket": 40,
+                           "twenty_thousand_odds": 39,
+                           "defensible_10": 10, "match_result_10": 10,
+                           "halves_10": 10, "corners_10": 7,
                            "xg_10": 0, "overnight": 0}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
@@ -405,44 +406,37 @@ class TestReplay(unittest.TestCase):
         doc = slip_builder.slips_document(
             built, slip_builder.display_map(cfg))
         by_cat = {s["category"]: s for s in doc["slips"]}
-        self.assertEqual(len(by_cat["lottery_ticket"]["legs"]), 25)
-        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 14)
+        self.assertEqual(len(by_cat["lottery_ticket"]["legs"]), 40)
+        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 39)
         self.assertTrue(by_cat["xg_10"]["empty_reason"])
 
     @requires_fixture("runs_2026_12_07")
     def test_7dec_nonsenior_routing(self):
-        # D-17 changed this board: the 7 Dec lottery pool used to hold
-        # non-senior legs (Premier League Cup / U21 / U23), and the
-        # hundred_odds first-reach walk stopped at 10 legs — the same
-        # 10 legs defensible_10 holds, so the pair deduped. With the
-        # non-senior legs routed to NONSENIOR, the walk takes 12 legs
-        # to reach the [100,200) band, so hundred_odds (12) and defensible_10
-        # (10) are different sets and no longer dedup. The pair is
-        # gone; what this test pins is the new shape: the 11 hundred
-        # legs are all senior, defensible_10 is their top-10 prefix,
-        # the 4 eligible non-senior legs are on NONSENIOR, and no
-        # non-senior leg sits on any other slip. (The 7 further
-        # non-senior verdicts stay off every slip on the calibrated
-        # edge floor, value < -5 — an eligibility rule, not routing;
-        # they stay selections on the board.)
+        # C-plus (F-350/F-351) + D-17 routing: every assigned
+        # selection is slip-eligible, non-senior legs route to
+        # NONSENIOR (11 of them, Premier League Cup / U21 / U23),
+        # hundred_odds reaches its [100,200) band in 11 senior legs
+        # and defensible_10 holds a different 10, so no pair dedups
+        # and no non-senior leg sits on any senior slip.
         verdicts, cfg, league_table = load_day("2026-12-07")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
         kept = built["hundred_odds"]
-        self.assertEqual(len(kept["legs"]), 12)  # band floor 100 (was 80)
+        self.assertEqual(len(kept["legs"]), 11)  # band [100,200) at 126.54
         prod = 1.0
         for v in kept["legs"]:
             prod *= float(v["odds"])
-        self.assertGreaterEqual(prod, 100.0)  # leading-digit band floor; 12 legs at 145.65
+        self.assertGreaterEqual(prod, 100.0)
+        self.assertLess(prod, 200.0)  # leading-digit band ceiling
         kept_ids = [v["eventId"] for v in kept["legs"]]
         dup = built["defensible_10"]
         self.assertEqual(len(dup["legs"]), 10)
         self.assertNotIn("duplicate_of", dup)
-        self.assertEqual([v["eventId"] for v in dup["legs"]],
-                         kept_ids[:10])
+        self.assertNotEqual({v["eventId"] for v in dup["legs"]},
+                            set(kept_ids))
         ns = built["nonsenior"]
-        self.assertEqual(len(ns["legs"]), 4)
-        self.assertTrue(all("Premier League Cup" in (v.get("league") or "")
+        self.assertEqual(len(ns["legs"]), 11)
+        self.assertTrue(all(slip_builder.is_nonsenior_leg(v)
                             for v in ns["legs"]))
         # No non-senior leg on any senior slip (Overnight exempt:
         # early fixtures belong to the early pass whatever level).
@@ -452,18 +446,15 @@ class TestReplay(unittest.TestCase):
             for v in slip["legs"]:
                 self.assertFalse(slip_builder.is_nonsenior_leg(v),
                                  (name, v["eventId"]))
-        # Full board counts under Phase 5 eligibility + family
-        # pools (11 Dec 2026), measured on the rebuilt board: the
-        # widened pool fills lottery to 40 and 20,000 odds reaches
-        # target distinct from it; nothing dedup-empties.
-        # F-333 family haircut + raw-edge ranking demotion reorders
-        # the pool: thousand reaches band in 15, 20,000 in 23 (guard holds band floors).
-        # F-339 haircut ranking_edge-only: thousand 16.
-        expected_counts = {"three_odds": 0, "thousand_odds": 16,  # band floor 1000
+        # Full board counts under C-plus eligibility, measured on
+        # the rebuilt board: lottery fills to 40, band slips reach
+        # their bands distinct from it, family slips fill to 10;
+        # nothing dedup-empties.
+        expected_counts = {"three_odds": 0, "thousand_odds": 17,
                            "lottery_ticket": 40,
-                           "twenty_thousand_odds": 24,
-                           "match_result_10": 2, "halves_10": 10,
-                           "corners_10": 3, "xg_10": 0, "overnight": 2}
+                           "twenty_thousand_odds": 27,
+                           "match_result_10": 10, "halves_10": 10,
+                           "corners_10": 10, "xg_10": 0, "overnight": 6}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
             self.assertNotIn("duplicate_of", built[name], name)

@@ -107,14 +107,18 @@ class HalvesGuardTest(unittest.TestCase):
         self.assertEqual(len(out), 5)
         self.assertTrue(any("halves guard" in l for l in lines))
 
-    def test_no_negative_pad_drops(self):
+    def test_negative_replacement_fills_never_drops(self):
+        # C-plus (F-350/F-351): slips fill; the guard swaps in the
+        # only non-halves replacement even at negative value
+        # (labelled, penalty-ranked) and never empties a leg with
+        # no replacement, so the slip stays at 10.
         legs = [self._leg(i, "both_halves") for i in range(10)]
         built = {"defensible_10": {"legs": list(legs)}}
         pool = [self._leg(200, "1x2", -2.0)]
         se.apply_halves_guard(built, pool)
         out = built["defensible_10"]["legs"]
-        self.assertTrue(all(l["value_edge"] >= 0 for l in out))
-        self.assertLessEqual(len(out), 4)
+        self.assertEqual(len(out), 10)
+        self.assertIn("sr:match:200", [l["eventId"] for l in out])
 
     def test_halves_slip_exempt_but_warned(self):
         legs = [self._leg(i, "halves") for i in range(10)]

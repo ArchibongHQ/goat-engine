@@ -132,20 +132,25 @@ class TestEligibilityPhase5(unittest.TestCase):
                                  "m1_trigger": None}
         self.assertTrue(self.elig(v)[0])
 
-    def test_hard_leg_still_excluded(self):
+    def test_hard_leg_labelled_eligible(self):
+        # C-plus (F-350/F-351): M1 is a ranking-penalty label, never
+        # exclusion; the leg stays slip-eligible.
         v = mk(5, action="KEEP_LABELLED", trigger="M1")
         ok, reason = self.elig(v)
-        self.assertFalse(ok)
-        self.assertIn("M1", reason)
+        self.assertTrue(ok, reason)
 
-    def test_not_supported_and_missing_verifier_excluded(self):
-        self.assertFalse(self.elig(mk(6, audit="NOT_SUPPORTED"))[0])
+    def test_not_supported_and_missing_verifier_labelled_eligible(self):
+        # C-plus: weak/absent evidence audit and a missing verifier
+        # block are labels, never exclusion.
+        self.assertTrue(self.elig(mk(6, audit="NOT_SUPPORTED"))[0])
         v = mk(7)
         del v["goal_verifier"]
-        self.assertFalse(self.elig(v)[0])
+        self.assertTrue(self.elig(v)[0])
 
-    def test_value_floor_cut_and_under_excluded(self):
-        self.assertFalse(self.elig(mk(8, edge=-6.0))[0])
+    def test_negative_value_labelled_cut_and_under_excluded(self):
+        # C-plus: negative value never fences; only the product
+        # definitions remain (cut family, Under direction).
+        self.assertTrue(self.elig(mk(8, edge=-6.0))[0])
         self.assertFalse(self.elig(mk(
             9, market_family="cards_shots_fouls_offsides"))[0])
         self.assertFalse(self.elig(mk(10, outcome="Under 2.5"))[0])
@@ -169,7 +174,7 @@ class TestFamilyPools(unittest.TestCase):
                 self.assertTrue(l["sourced_from"].startswith(
                     "family_best_line:"), l)
 
-    def test_no_under_candidate_and_hard_fixture_excluded(self):
+    def test_no_under_candidate_and_hard_fixture_labelled_in(self):
         vs = family_board(12)
         vs[0]["evaluated_families"]["corners"]["best_line"] = line(
             "Corners - Over/Under", "900100", "Under 8.5", edge=99.0,
@@ -178,8 +183,10 @@ class TestFamilyPools(unittest.TestCase):
                    families=vs[1]["evaluated_families"])
         out = build(vs)
         ids = [l["eventId"] for l in out["corners_10"]["legs"]]
+        # Under best line never enters (product definition); the
+        # M1-labelled fixture's corners line does (C-plus label).
         self.assertNotIn(vs[0]["eventId"], ids)
-        self.assertNotIn(vs[1]["eventId"], ids)
+        self.assertIn(vs[1]["eventId"], ids)
         self.assertTrue(all(not l["outcome"].startswith("Under")
                             for l in out["corners_10"]["legs"]))
 
