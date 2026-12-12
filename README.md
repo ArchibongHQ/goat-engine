@@ -3,12 +3,12 @@
 Maintained by Peter Archibong (ArchibongHQ).
 
 <p>
-  <a href="LICENSE"><img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-2ea44f?style=for-the-badge"></a>
+  <a href="LICENSE"><img alt="Licence: Proprietary" src="https://img.shields.io/badge/licence-Proprietary-7c3aed?style=for-the-badge"></a>
   <img alt="Status: daily pipeline live" src="https://img.shields.io/badge/status-daily_pipeline_live-16a34a?style=for-the-badge">
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776ab?style=for-the-badge">
 </p>
 
-[What It Is](#what-it-is) · [How a Day Runs](#how-a-day-runs) · [The Engine](#the-engine) · [Slips](#the-13-slips) · [Delivery and Scoring](#delivery-and-scoring) · [Research Grounding](#research-grounding) · [Quick Start](#quick-start-fork) · [Rules](#product-principles) · [Status](#current-status) · [Licence](#licence)
+[What It Is](#what-it-is) · [How a Day Runs](#how-a-day-runs) · [The Engine](#the-engine) · [Slips](#the-13-slips) · [Delivery and Scoring](#delivery-and-scoring) · [Research Grounding](#research-grounding) · [Quick Start](#quick-start-authorised-access-only) · [Rules](#product-principles) · [Status](#current-status) · [Licence](#licence)
 
 ## The Short Version
 
@@ -29,20 +29,8 @@ Verified 11 Dec 2026.
 | Calibration | Interim band map in force. Calibration sample cleaned to 8 honest scored days; a calibration fitted on the engine's own results is due at ~30 scored days. |
 | Test suite | ~4,300 tests. |
 | CI | Green — GitHub Actions runs the portable subset on push/PR to `main`; tests needing VM-only fixtures skip when those fixtures are absent, and the full suite runs locally. |
-| Repository | Public. `main` includes merged PRs up to #158 (11 Dec 2026). |
-| Releases | See the [Releases page](https://github.com/ArchibongHQ/goat-engine/releases) for the latest tagged version; fork from a release, not from a moving `main`. |
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=ArchibongHQ%2Fgoat-engine&type=timeline&legend=top-left">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=ArchibongHQ/goat-engine&type=timeline&theme=dark&legend=top-left" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=ArchibongHQ/goat-engine&type=timeline&legend=top-left" />
-    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=ArchibongHQ/goat-engine&type=timeline&legend=top-left" />
-  </picture>
-</a>
-
-The repository was made public on 7 Dec 2026.
+| Repository | Private. Access is limited to authorised operators of the paid service. |
+| Releases | Internal tagged versions are for authorised operators only. |
 
 ## What It Is
 
@@ -297,23 +285,23 @@ python3 files/tests/run_tests.py
 
 Without the fixture, `tests/test_golden_master_e7.py` fails its manifest check — that is by design (the master pins byte-for-byte reproduction), not a broken checkout. The rest of the suite runs without it.
 
-## Quick start (fork)
+## Quick start (authorised access only)
 
-This is a scheduled workflow, not an app you install. To run your own
-copy, fork this repo and set it up on a VPS — not shared hosting (the
-pipeline needs Python scripts, real cron jobs, a persistent filesystem,
-and outbound API calls with custom headers).
+This is a scheduled workflow, not an app you install. It is proprietary
+software for a paid service. Only authorised operators with written
+permission may access, run or deploy it, on a VPS — not shared hosting
+(the pipeline needs Python scripts, real cron jobs, a persistent
+filesystem, and outbound API calls with custom headers).
 
-Start from a versioned Release, not from a moving `main`:
-https://github.com/ArchibongHQ/goat-engine/releases — pick the latest
-tag and fork from that commit.
+Authorised operators start from the internal versioned release named by
+the licensor, not from a moving `main`.
 
 What you need: a VPS running Ubuntu 22.04+ with at least 2 vCPU, 4 GB
 RAM and 50 GB disk; Python 3.12; git (with Git LFS), curl, cron;
 outbound HTTPS, gismo, BetExplorer, OddsPapi and Telegram;
 timezone Africa/Lagos.
 
-1. Fork the repo on GitHub, then clone your fork.
+1. With authorised access, clone the private repository.
 2. Fetch the golden-master fixture (176 MB, Git LFS):
    `git lfs install && git lfs pull`
 3. Set up Python: `pip install -r requirements.txt` (the pipeline is
@@ -335,7 +323,7 @@ timezone Africa/Lagos.
    gate failure.
 7. Run your first live board by hand, then leave the crons to run.
 
-Booking notes for a forker: use a browser User-Agent; curl with
+Booking notes for authorised operators: use a browser User-Agent; curl with
 retries; the E3 booking POST is not idempotent — retry only on curl
 exit 6/7, max 3 attempts; journal every code; verify by share-code
 read-back. Never place a bet, never call the E3 POST outside the
@@ -409,22 +397,19 @@ Sequencing verified 11 Dec 2026.
 
 ## Legal & Privacy
 
-The code is dual-licensed (see Licence below). Data from a Nigerian bookmaker, Sportradar, BetExplorer, OddsPapi and football-data.co.uk is used to analyse fixtures; it is not republished. This is an analysis tool, not betting advice: nothing in this repo tells anyone to place a bet, and the pipeline itself never places one.
+The code is proprietary (see Licence below). Data from a Nigerian bookmaker, Sportradar, BetExplorer, OddsPapi and football-data.co.uk is used to analyse fixtures; it is not republished. This is an analysis tool, not betting advice: nothing in this repo tells anyone to place a bet, and the pipeline itself never places one.
 
 ## Licence
 
-Dual-licensed. The code is available under the GNU Affero General Public License v3.0 (see [LICENSE](LICENSE)) — use it, change it, share it, but share your changes back under the same terms, including when you run it as a service over a network. That network clause is the point of the AGPL: if you run a modified engine as a service, the people using it over the network are entitled to your source under the same terms.
+Proprietary. Copyright (c) 2026 Peter Archibong (ArchibongHQ). All
+rights reserved.
 
-If you want to use it without the share-back obligations — for example, to keep your changes private, or to run it as a service without disclosing your source — a commercial licence is available (see [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md)). You use one licence at a time for the same use: AGPL or commercial, not both. The commercial paths:
-
-- **Commercial Indie — $500 per year, per project.** For organisations with annual gross revenue under $100,000. Keep your changes private. No revenue reporting.
-- **Commercial Scale — $10,000 per year, flat, per organisation.** For organisations with annual gross revenue of $100,000 or more. Keep your changes private. No revenue reporting, no per-core or per-server metering.
-- **Revenue-share alternative — 10% of gross revenue above $10,000 a year, paid quarterly.** A buyer may elect this instead of the flat fee — pay as you earn rather than up front.
-
-Each commercial licence lasts one year from acceptance and renews automatically unless either side ends it with 30 days' notice. If payment is more than 60 days late, the licence ends and the AGPL terms apply to any further use. To buy, contact the licensor — Peter Archibong (ArchibongHQ) — through GitHub.
-
-Copyright (c) 2026 Peter Archibong (ArchibongHQ).
+G.O.A.T. is software for a strictly paid service. No licence is granted
+to use, copy, modify, distribute, sublicense, sell, publish or run this
+software or its outputs as a service, except under a separate written
+agreement signed by the licensor. Access to this repository does not
+grant any such right. See [LICENSE](LICENSE) for the full terms.
 
 ## Maintainer Note
 
-This engine is a work in progress, and the honesty record above is the point: a board that says what it does not know is worth more than one that pretends. If you fork it, run it, or find a case where it is wrong, file the finding with the evidence — the fixture, the market, the numbers — and the fix will be verified against it. That is how this gets better: one scored day at a time.
+This engine is a work in progress, and the honesty record above is the point: a board that says what it does not know is worth more than one that pretends. If an authorised operator finds a case where it is wrong, file the finding with the evidence — the fixture, the market, the numbers — and the fix will be verified against it. That is how this gets better: one scored day at a time.
