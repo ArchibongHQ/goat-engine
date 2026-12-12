@@ -312,6 +312,25 @@ class TestDedupUnit(unittest.TestCase):
                             "defensible_10": b})
         self.assertEqual(slip_builder.apply_exact_duplicate_dedup(built), [])
 
+    def test_family_product_identical_to_generic_keeps_legs(self):
+        # F-342 (12 Dec 2026 fresh board): all 4 selections were
+        # corners, so corners_10 held the same leg set as top_5 and
+        # dedup emptied it — delivered "no eligible legs" despite 4
+        # corners selections. Family products book separately.
+        legs = [leg("sr:match:%d" % i, market="Home Team Total Corners",
+                    outcome="Over 3.5", specifier="total=3.5",
+                    market_id="900300") for i in range(1, 5)]
+        built = built_from({"top_5": list(legs),
+                            "corners_10": list(legs),
+                            "lottery_ticket": list(legs)})
+        dups = slip_builder.apply_exact_duplicate_dedup(built)
+        # Generic duplicate still dedups against top_5.
+        self.assertEqual(dups, [("lottery_ticket", "top_5")])
+        self.assertEqual(len(built["corners_10"]["legs"]), 4)
+        self.assertNotIn("duplicate_of", built["corners_10"])
+        self.assertTrue(any("family product" in n
+                            for n in built["corners_10"]["notes"]))
+
     def test_odds_not_part_of_identity(self):
         # Same selection at a refreshed price is still the same leg.
         a = [leg("sr:match:1", odds=1.90)]
