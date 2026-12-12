@@ -2299,8 +2299,16 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
                               "reason": "SELECTED at merge by the story (Amendment A1). The family's Under-direction lines remain excluded under rule 17; the selected %s %s line is non-Under-direction." % (new_market, new_outcome),
                               "combined_score": combined}
     v["pick_changed_from"] = old_pick
-    rat = v.get("rationale") or ""
-    v["rationale"] = rat + (" Story selector assigns this market (C-plus: story binds; negative EV/value/confidence never block assignment).")
+    # F-351: rationale regenerated from the assigned market; the
+    # pre-assignment text described the old pick and is preserved
+    # for audit only, never printed as the pick rationale.
+    if v.get("rationale"):
+        v.setdefault("rationale_pre_assignment", v["rationale"])
+    v["rationale"] = (
+        "Assigned market: %s %s @ %.2f. Story selector assigns this "
+        "market (C-plus: story binds; negative EV/value/confidence "
+        "never block assignment)."
+        % (new_market, new_outcome, odds))
     v["decision_reason"] = decision_reason
     return True
 
@@ -2405,8 +2413,9 @@ def _try_under_pivot(v, pick, model, event, flags_verdict,
         # _swap_pick appended the binding sentence under the Phase 2
         # flag; the story did not drive this swap, so the sentence is
         # false here — strip it (exact literal) and name the pivot.
-        bind_sentence = (" Story pick binds under story-first "
-                         "(Phase 2): the story's market is the pick.")
+        bind_sentence = (" Story selector assigns this market "
+                         "(C-plus: story binds; negative "
+                         "EV/value/confidence never block assignment).")
         rat = v.get("rationale") or ""
         if rat.endswith(bind_sentence):
             rat = rat[:-len(bind_sentence)]
@@ -2496,14 +2505,14 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         # veto downstream (phase8 replay, 12 Dec suite). Convert to
         # honest NO_BET here, original preserved for audit.
         reason = (decision.get("reason")
-                  or "no story-aligned market with positive edge")
+                  or "no assignable non-Under market priced")
         _a, disagrees, abstains = _set_story_flags(
             v, eff_verdict, False, final_story_flags, False, reason)
         v["gated_original_pick"] = {
             "market": v.get("market"), "outcome": v.get("outcome"),
             "odds": v.get("odds"), "confidence": v.get("confidence"),
             "value_edge": v.get("value_edge")}
-        code = decision.get("no_bet_reason_code") or "story_value_conflict"
+        code = decision.get("no_bet_reason_code") or "no_markets"
         v["verdict"] = "NO_BET"
         v["market"] = None
         v["market_family"] = None
@@ -2529,7 +2538,26 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         return "story_ineligible"
     if _same_pick(pick.get("market"), pick.get("outcome"),
                   v.get("market"), v.get("outcome")):
-        # Agreement: the board already carries the gated story pick.
+        if not decision.get("story_candidate_found"):
+            # F-351: the story market is not priced (or pivoted as
+            # Under-direction) and the assigned fallback happens to
+            # be the published pick. That is a labelled
+            # story-unaligned assignment, never an agreement:
+            # candidate_found stays False and the disagreement is
+            # recorded truthfully.
+            reason = (decision.get("reason")
+                      or "story market not priced; assigned market "
+                         "labelled story-unaligned (C-plus)")
+            _set_story_flags(v, eff_verdict, False,
+                             final_story_flags, False, reason)
+            _record_engine_stands(v, eff_verdict, pick, reason,
+                                  original_verdict=story_verdict)
+            counts["story_not_priced_assigned"] = \
+                counts.get("story_not_priced_assigned", 0) + 1
+            counts["engine_stands"] = \
+                counts.get("engine_stands", 0) + 1
+            return "not_a_candidate"
+        # Agreement: the board already carries the story pick.
         _a, _d, abstains = _set_story_flags(
             v, eff_verdict, False, final_story_flags, True,
             "story market %s %s is already the published pick; no change"
@@ -2572,18 +2600,29 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
     old_pick = "%s %s" % (v.get("market") or "",
                           v.get("outcome") or "")
     if _swap_pick(v, pick, model, event, reason, counts):
-        _set_story_flags(v, eff_verdict, True,
-                         final_story_flags, True, reason)
+        _found = bool(decision.get("story_candidate_found"))
+        _set_story_flags(v, eff_verdict, _found,
+                         final_story_flags, _found, reason)
         # F-338: story_pick stays the ORIGINAL story selection
         # (truthful record; a CORNERS pick that fell through must not
         # be rewritten as the fall-through market). The shipped
         # fall-through entry rides as story_market_used; _resolve_story
-        # and story_gate's aligned-fallthrough check use it.
-        v["story_market_used"] = {
-            "market": pick.get("market"),
-            "outcome": pick.get("outcome"),
-            "family": pick.get("family") or _infer_family(
-                pick.get("market") or "", pick.get("outcome") or "")}
+        # and story_gate's aligned-fallthrough check use it. F-351:
+        # a fallback (story-unaligned) assignment records NO
+        # story_market_used — the shipped market is not a story
+        # market — and the disagreement stands as engine_stands.
+        if _found:
+            v["story_market_used"] = {
+                "market": pick.get("market"),
+                "outcome": pick.get("outcome"),
+                "family": pick.get("family") or _infer_family(
+                    pick.get("market") or "", pick.get("outcome") or "")}
+        else:
+            v.pop("story_market_used", None)
+            _record_engine_stands(v, eff_verdict, pick, reason,
+                                  original_verdict=story_verdict)
+            counts["engine_stands"] = \
+                counts.get("engine_stands", 0) + 1
         if not (v.get("story_pick") or {}).get("market"):
             v["story_pick"] = {
                 "market": story_verdict.get("market"),
@@ -2593,9 +2632,10 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
                     story_verdict.get("outcome") or ""),
                 "story": story_verdict.get("story")}
         counts["swaps"] = counts.get("swaps", 0) + 1
-        counts["story_first_binds"] = \
-            counts.get("story_first_binds", 0) + 1
-        if fell_through:
+        if _found:
+            counts["story_first_binds"] = \
+                counts.get("story_first_binds", 0) + 1
+        if _found and fell_through:
             counts["phase3_fallthrough_swaps"] = \
                 counts.get("phase3_fallthrough_swaps", 0) + 1
         counts.setdefault("swapped", []).append(
@@ -2609,11 +2649,13 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         return "swapped"
     # A swap guard blocked it: the published pick stands, recorded
     # as engine_stands.
-    reason = ("story-first (Phase 3): story pick %s %s binds but a "
-              "swap guard blocks it; published pick stands"
+    reason = ("story-first (Phase 3): assigned market %s %s cannot "
+              "swap in (bookability guard: market id / specifier / "
+              "odds / implied); published pick stands"
               % (pick.get("market"), pick.get("outcome")))
     _a, disagrees, abstains = _set_story_flags(
-        v, eff_verdict, False, final_story_flags, True, reason)
+        v, eff_verdict, False, final_story_flags,
+        bool(decision.get("story_candidate_found")), reason)
     if disagrees:
         _record_engine_stands(v, eff_verdict, pick, reason,
                                       original_verdict=story_verdict)
