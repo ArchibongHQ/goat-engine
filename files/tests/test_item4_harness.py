@@ -135,7 +135,7 @@ class TestFootballDataAdapter(unittest.TestCase):
         out = football_data_method_validation(FD_DIR, seasons=("2526",))
         self.assertEqual(out["status"], "ok")
         self.assertIn("METHOD VALIDATION ONLY", out["label"])
-        self.assertIn("NEVER validates G.O.A.T.'s actual prices", out["label"])
+        self.assertIn("NEVER validates GOAT AI's actual prices", out["label"])
         self.assertGreater(out["matches"], 5000)
         self.assertIn("fixture_pick", out)
         self.assertIn("roi_avg", out["fixture_pick"])

@@ -125,7 +125,7 @@ class TestSidecarArchive(unittest.TestCase):
 
     def test_retention_is_indefinite(self):
         # D-16 adopts the mechanism, not the 45-day policy: the
-        # G.O.A.T. side keeps run data indefinitely. None = no pruning.
+        # GOAT AI side keeps run data indefinitely. None = no pruning.
         self.assertIsNone(SIDECAR_KEEP_DAYS)
 
     def test_gzip_is_deterministic(self):

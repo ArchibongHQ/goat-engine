@@ -474,7 +474,7 @@ class TestScorecardBuilder(unittest.TestCase):
         doc = builder_mod.build(data)
         self.assertIn("cut-off 23:59 WAT", doc)
         self.assertEqual(doc.count("How to read this board"), 1)
-        self.assertIn("Built by G.O.A.T.", doc)
+        self.assertIn("Built by GOAT AI", doc)
         self.assertNotIn("VX1NYJ", doc)
         self.assertIn("WhatsApp only", doc)
         data_wa = builder_mod.gather(PROOF_DEC4, "whatsapp")

@@ -259,7 +259,7 @@ class TestGrid(unittest.TestCase):
         self.assertGreater(draw1, draw0)
 
     def test_grid_matches_model_core(self):
-        """Cross-check against G.O.A.T. model_core.scoreline_grid."""
+        """Cross-check against GOAT AI model_core.scoreline_grid."""
         live = os.path.join(os.path.expanduser("~"), "workspace", "goals",
                             "daily-oracle-report-pipeline", "files",
                             "model_core.py")

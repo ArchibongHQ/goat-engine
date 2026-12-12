@@ -22,8 +22,8 @@ What this pins:
   display order by the same rank key.
 - the dedup: when a slip's leg set equals an earlier slip's, only
   one is issued — the later one is emptied with duplicate_of,
-  duplicate_legs and a "not booked separately" note. (G.O.A.T. has
-  no Top 20 slip — that is ORACLE's product; the G.O.A.T. analogue
+  duplicate_legs and a "not booked separately" note. (GOAT AI has
+  no Top 20 slip — that is ORACLE's product; the GOAT AI analogue
   is the lottery ticket, top 40. The dedup is set-based, so it
   fires against whichever slip holds the same legs first in board
   order.)

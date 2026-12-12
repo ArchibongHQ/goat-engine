@@ -59,7 +59,7 @@ def _repo_bcm():
 def _codes_text(tmp):
     path = os.path.join(tmp, "codes.txt")
     with open(path, "w", encoding="utf-8") as f:
-        f.write("G.O.A.T. codes\nQV2EF0\n")
+        f.write("GOAT AI codes\nQV2EF0\n")
     return path
 
 
@@ -163,7 +163,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
                               "parameters": {"retry_after": 1}})
             return (200, {"ok": True,
                           "result": {"message_id": 9, "chat": {"id": 123},
-                                     "text": "G.O.A.T. codes"}})
+                                     "text": "GOAT AI codes"}})
 
         real = st.curl_json
         st.curl_json = fake_curl_json
@@ -286,7 +286,7 @@ class TestLimitsAndSplitting(unittest.TestCase):
         real = st.api_get
         st.api_get = lambda method, token_override=None, timeout=30, \
             query=None: {"username": "goat_test_bot", "id": 123456,
-                         "first_name": "G.O.A.T."}
+                         "first_name": "GOAT AI"}
         try:
             buf = io.StringIO()
             with redirect_stdout(buf):

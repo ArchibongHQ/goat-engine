@@ -1,4 +1,4 @@
-"""Run the whole G.O.A.T. gate/booking/report regression suite.
+"""Run the whole GOAT AI gate/booking/report regression suite.
 
 Usage:
     python3 tests/run_tests.py        # from the pipeline files dir

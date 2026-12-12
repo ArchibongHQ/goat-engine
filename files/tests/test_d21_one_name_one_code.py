@@ -12,7 +12,7 @@ D-21 verification on disk, 10 Dec 2026):
   (Top 20 and "1000 odds", both 19 legs at 835.00); three different
   products were all called "Top 40"; the two board files disagreed
   on basic counts (76 vs 75 selections, 46 vs 47 no-bets).
-- 5 Dec board (G.O.A.T. itself): twenty_thousand_odds and
+- 5 Dec board (GOAT AI itself): twenty_thousand_odds and
   defensible_10 held the same 10 legs and were booked twice under
   shared code YZ36X0; hundred_odds / lottery_ticket shared Y1W4XM.
 - 9 Dec delivered Telegram message sold "20,000 odds — WR8NCW —

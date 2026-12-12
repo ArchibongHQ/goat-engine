@@ -338,7 +338,7 @@ class TestShrinkTowardMarket(unittest.TestCase):
 
 class TestFHLambdaScalingTrap(unittest.TestCase):
     """FH lambda-scaling regression test (review L2 — belongs HERE,
-    not item 5: G.O.A.T. had no lambda code before item 8).
+    not item 5: GOAT AI had no lambda code before item 8).
 
     The ORACLE trap: first-half lambda scaling applied to the WRONG
     team's goals. With symmetric lambdas the swap is invisible, so
