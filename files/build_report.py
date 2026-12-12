@@ -2319,6 +2319,7 @@ def ad_wiring_section(verdicts, slips, events):
                     "markets_offered": [m.get("name") for m in markets
                                         if m.get("status") == 0],
                     "evaluated_families": v.get("evaluated_families") or {},
+                    "selected_family": (v.get("market_family") if v.get("verdict") == "SELECTION" else None),
                 })
             table = market_coverage.render_coverage_table(
                 market_coverage.board_coverage(fixtures))
@@ -2326,7 +2327,7 @@ def ad_wiring_section(verdicts, slips, events):
                          + esc(table) + "</pre>")
             parts.append("<h3>Corners coverage</h3><pre>" + esc(
                 market_coverage.corners_coverage_table(
-                    [f["markets_offered"] for f in fixtures])) + "</pre>")
+                    fixtures)) + "</pre>")
         except Exception as exc:
             parts.append(f"<p class='note'>Market coverage unavailable: "
                          f"{esc(str(exc))}</p>")

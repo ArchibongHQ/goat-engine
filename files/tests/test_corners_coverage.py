@@ -146,3 +146,63 @@ class TestRecordOnlyContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestShadowStreamingAndReasonSplit(unittest.TestCase):
+    """F-337 items 5-6: streaming shadow loaders, zero-row named
+    failure, board reason split."""
+    def _run_dir(self, events, enrichment):
+        import json, tempfile
+        tmp = tempfile.mkdtemp()
+        with open(os.path.join(tmp, "events.json"), "w") as fh:
+            json.dump(events, fh)
+        with open(os.path.join(tmp, "enrichment_v2.json"), "w") as fh:
+            json.dump(enrichment, fh)
+        return tmp
+
+    def test_zero_row_shadow_is_named_failure(self):
+        import json
+        import corners_coverage_shadow as cov
+        import corners_pressure_shadow as press
+        ev = [{"eventId": "sr:match:1", "odds": {"markets": [
+            {"name": "Corners - Over/Under", "status": 0,
+             "outcomes": {"Over 8.5": 1.9, "Under 8.5": 1.9}}]}}]
+        tmp = self._run_dir(ev, {})
+        self.assertEqual(cov.main(["--run-dir", tmp]), 2)
+        meta = json.loads(open(os.path.join(
+            tmp, "corners_coverage_shadow.jsonl")).readline())
+        self.assertIn("corners_shadow_zero_rows", meta["failure"])
+        self.assertEqual(meta["corners_offered_fixtures"], 1)
+        self.assertEqual(press.main(["--run-dir", tmp]), 2)
+        meta = json.loads(open(os.path.join(
+            tmp, "corners_pressure_shadow.jsonl")).readline())
+        self.assertIn("corners_shadow_zero_rows", meta["failure"])
+
+    def test_streaming_shadow_prices_rows(self):
+        import corners_coverage_shadow as cov
+        ev = [{"eventId": "sr:match:1", "odds": {"markets": [
+            {"name": n, "status": 0, "outcomes": o}
+            for n, o in MARKETS.items()]}}]
+        tmp = self._run_dir(ev, {"sr:match:1": {"non_goal_rates": NGR,
+                                                 "junk": "x" * 10000}})
+        self.assertEqual(cov.main(["--run-dir", tmp]), 0)
+
+    def test_reason_split_buckets_sum(self):
+        fx = [
+            {"markets_offered": ["1X2"], "evaluated_families": {}},
+            {"markets_offered": ["Corners - Over/Under"],
+             "evaluated_families": {"corners": {
+                 "reason": "No corner data/market: ..."}}},
+            {"markets_offered": ["Corners - Over/Under"],
+             "corners_rates_present": True,
+             "evaluated_families": {"corners": {"reason": "x"}}},
+            {"markets_offered": ["Corners - Over/Under"],
+             "evaluated_families": {"corners": {
+                 "best_line": {"market": "Corners - Over/Under"},
+                 "combined_score": 50}}},
+        ]
+        split = mc.corners_reason_split(fx)
+        self.assertEqual(sum(split.values()), 4)
+        self.assertEqual(split["offered_no_rates"], 1)
+        self.assertEqual(split["offered_rates_not_priced"], 1)
+        self.assertIn("Corners reason split", mc.corners_coverage_table(fx))

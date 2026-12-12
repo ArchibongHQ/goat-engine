@@ -1,4 +1,4 @@
-"""F-337: side identification + non-goal lambda fallback (12 Dec corners)."""
+"""F-335: side identification + non-goal lambda fallback (12 Dec corners)."""
 import os
 import sys
 import unittest
@@ -9,7 +9,7 @@ import goat_scoring as gs  # noqa: E402
 
 def _extract_helpers(path):
     src = open(path).read()
-    start = src.index("# F-337: side identification repair.")
+    start = src.index("# F-335: side identification repair.")
     end = src.index("\ndef gismo_cached")
     ns = {"season_matches": lambda ev: ev.get("_season_matches") or []}
     exec(src[start:end], ns)

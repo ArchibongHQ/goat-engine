@@ -199,3 +199,138 @@ def load_gate_events(path):
         return _fallback(path, transform=_gate_row)
     except (OSError, ValueError):
         return []
+def _open_maybe_gz(path):
+    import gzip
+    import os
+    if os.path.exists(path):
+        return open(path, encoding="utf-8")
+    if os.path.exists(path + ".gz"):
+        return gzip.open(path + ".gz", "rt", encoding="utf-8")
+    return None
+
+
+def _iter_container(path, opener):
+    """Incrementally yield (key, value) from a top-level JSON array
+    (key=None) or object (key=str), one element at a time. Peak
+    memory is bounded by the largest single element, never the
+    whole file (F-337: corners shadows whole-loaded 774MB
+    events.json + 75MB enrichment and OOM-killed, banking no
+    shadow day). Missing/corrupt input yields nothing."""
+    fh = _open_maybe_gz(path)
+    if fh is None:
+        return
+    dec = json.JSONDecoder()
+    with fh:
+        buf = ""
+        pos = 0
+        eof = False
+
+        def fill():
+            nonlocal buf, pos, eof
+            chunk = fh.read(_CHUNK)
+            if not chunk:
+                eof = True
+                return False
+            buf = buf[pos:] + chunk
+            pos = 0
+            return True
+
+        def skip_ws_commas():
+            nonlocal pos
+            while True:
+                while pos < len(buf) and buf[pos] in " \t\r\n,":
+                    pos += 1
+                if pos < len(buf) or eof or not fill():
+                    return
+
+        def decode():
+            nonlocal pos
+            while True:
+                try:
+                    value, end = dec.raw_decode(buf, pos)
+                    pos = end
+                    return value
+                except ValueError:
+                    if eof or not fill():
+                        raise
+
+        try:
+            skip_ws_commas()
+            if pos >= len(buf) or buf[pos] != opener:
+                return
+            pos += 1
+            closer = "]" if opener == "[" else "}"
+            while True:
+                skip_ws_commas()
+                if pos >= len(buf) or buf[pos] == closer:
+                    return
+                if opener == "{":
+                    key = decode()
+                    skip_ws_commas()
+                    if pos < len(buf) and buf[pos] == ":":
+                        pos += 1
+                    skip_ws_commas()
+                    yield key, decode()
+                else:
+                    yield None, decode()
+                if pos > _CHUNK:
+                    buf = buf[pos:]
+                    pos = 0
+        except (OSError, ValueError):
+            return
+
+
+def iter_json_array(path):
+    """Yield elements of a top-level JSON array file one at a time
+    (events.json shape; .gz sibling honoured)."""
+    for _key, value in _iter_container(path, "["):
+        yield value
+
+
+def iter_json_object(path):
+    """Yield (key, value) of a top-level JSON object file one entry
+    at a time (enrichment_v2.json shape; .gz sibling honoured)."""
+    yield from _iter_container(path, "{")
+
+
+_NGR_ROW_FIELDS = ("corners_for", "corners_against", "shots_blocked_for",
+                   "goal_attempts_for", "throw_ins_for",
+                   "shots_on_target_for", "shots_on_target_against",
+                   "cards_for", "cards_against")
+
+
+def _slim_ngr(ngr):
+    if not isinstance(ngr, dict):
+        return None
+    out = {}
+    for side in ("home", "away"):
+        d = ngr.get(side) or {}
+        if not isinstance(d, dict):
+            continue
+        slim = {"matches_with_data": d.get("matches_with_data"),
+                "per_match": [
+                    {k: row[k] for k in _NGR_ROW_FIELDS
+                     if isinstance(row.get(k), (int, float))}
+                    for row in (d.get("per_match") or [])
+                    if isinstance(row, dict)]}
+        for keep in ("corners_lastxextended", "season_average_fallback",
+                     "corners"):
+            if isinstance(d.get(keep), dict):
+                slim[keep] = d[keep]
+        out[side] = slim
+    return out or None
+
+
+def load_non_goal_rates(path):
+    """{eventId: slim non_goal_rates} streamed from enrichment_v2.json.
+
+    Only the fields corners pricing/pressure read survive; the rest
+    of each fixture's enrichment is parsed one entry at a time and
+    discarded, so peak memory is one entry plus the slim map."""
+    rates = {}
+    for eid, entry in iter_json_object(path):
+        if isinstance(entry, dict):
+            slim = _slim_ngr(entry.get("non_goal_rates"))
+            if slim:
+                rates[eid] = slim
+    return rates

@@ -1050,6 +1050,32 @@ def main():
             set_("an-checklist", "PASS",
                  f"evaluated_families on all {len(vs)} verdicts; canonical keys only; "
                  f"every offered family priced")
+        # F-337 corners pricing collapse: 12 Dec corners offered on
+        # 123 fixtures, priced on 2, board shipped with an empty
+        # Corners slip and a false "no corner data/market" reason.
+        # Offered>=20 with priced==0 is a FAIL, never silence.
+        _corn_offered = 0
+        for _e in events:
+            if any("corner" in (m.get("name") or "").lower()
+                   for m in ((_e.get("odds") or {}).get("markets") or [])):
+                _corn_offered += 1
+        def _corners_priced(x):
+            ef = x.get("evaluated_families")
+            info = ef.get("corners") if isinstance(ef, dict) else None
+            return isinstance(info, dict) and bool(
+                info.get("best_line")
+                or (info.get("combined_score") or 0) > 0)
+        _corn_priced = sum(1 for x in vs if _corners_priced(x))
+        if _corn_offered >= 20 and _corn_priced == 0:
+            set_("an-corners-priced", "FAIL",
+                 f"corners offered on {_corn_offered} fixtures but priced on 0 "
+                 f"(F-337: pricing collapse, see corners reason split)")
+        elif _corn_offered >= 20:
+            set_("an-corners-priced", "PASS",
+                 f"corners offered {_corn_offered}, priced {_corn_priced}")
+        else:
+            set_("an-corners-priced", "N/A",
+                 f"corners offered on {_corn_offered} fixtures (<20)")
         for iid, rule in (("an-no-under", "R17"), ("an-dnb", "R25"), ("an-halves", "R13"),
                           ("an-score", "R22")):
             st, ev = val_status(rule)
@@ -1633,7 +1659,7 @@ def main():
     # mode too, exactly like a WARN on blocking book-live, which
     # legitimately WARNs on dropped legs).
     # verify_fixtures_file.py check 9 (determinism) is proven by the
-    # builder's proof manifest (F-336: input/builder/output hashes, no
+    # builder's proof manifest (F-337: input/builder/output hashes, no
     # second build -- that rebuild OOM-killed 12 Dec). 9/9 required.
     fx_date = os.path.basename(run.rstrip("/"))
     fx_expected = "all_fixtures_%s.html" % fx_date
@@ -1687,7 +1713,7 @@ def main():
                       + (f"; {failed_line}" if failed_line else ""))
                 set_("rep-fixtures", "FAIL", ev[:400])
             elif 9 in fx_failed:
-                # F-336: check 9 is proven by the builder's determinism
+                # F-337: check 9 is proven by the builder's determinism
                 # proof manifest (hashes, no rebuild -- the 12 Dec
                 # second build OOM-killed). No manifest / mismatch is
                 # a real FAIL naming determinism unproven; the old
@@ -1700,7 +1726,7 @@ def main():
                 set_("rep-fixtures", "PASS",
                      f"{fx_name} ({os.path.getsize(fx_path) / 1024 / 1024:.1f} MB): "
                      "verify_fixtures_file.py checks 1-9 PASS "
-                     "(determinism by proof manifest, F-336)")
+                     "(determinism by proof manifest, F-337)")
     # results / calibration: yesterday's run folder
     run_date = os.path.basename(run.rstrip("/"))
     try:
