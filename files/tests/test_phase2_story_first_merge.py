@@ -96,19 +96,22 @@ class TestBindingBeyondFivePoints(unittest.TestCase):
         self.assertTrue(v["story_applied"])
         self.assertFalse(v["story_disagrees"])
         self.assertIn("story-first", v["decision_reason"])
-        self.assertIn("Story pick binds", v["rationale"])
+        self.assertIn("Story selector assigns this market", v["rationale"])  # F-351 regenerated rationale
         self.assertNotIn("near-tie", v["rationale"])
         self.assertEqual(v["pick_changed_from"], "1X2 Home")
 
-    def test_flag_off_too_far_still_blocks(self):
+    def test_flag_off_too_far_still_binds(self):
+        # F-351 C-plus: assignment binds under either flag; the
+        # report's story_first field still records the flag itself.
         v, entry = self._too_far_fixture()
         with flag_off():
-            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-        self.assertEqual(rep["counts"]["swaps"], 0)
-        self.assertEqual(rep["counts"]["story_too_far"], 1)
-        self.assertEqual(rep["counts"].get("story_first_binds"), 0)
+            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                            event_with("Over/Under", "Over 2.5", 1.90))
+        self.assertEqual(rep["counts"]["swaps"], 1)
+        self.assertEqual(rep["counts"].get("story_too_far"), 0)
+        self.assertEqual(rep["counts"]["story_first_binds"], 1)
         self.assertFalse(rep["story_first"])
-        self.assertEqual(v["market"], "1X2")  # unchanged
+        self.assertEqual(v["market"], "Over/Under")
 
     def test_flag_on_g2_block_story_pick_binds(self):
         # Batches 1-3 drift: board pick +12 (raw 45%), decide_pick's
@@ -132,7 +135,8 @@ class TestBindingBeyondFivePoints(unittest.TestCase):
         self.assertEqual(v["market"], "Over/Under")
         self.assertEqual(v["outcome"], "Over 2.5")
 
-    def test_flag_off_g2_block_still_blocks(self):
+    def test_flag_off_g2_gap_still_binds(self):
+        # F-351 C-plus: the G2 gap never blocks assignment.
         board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
                         12.0, 45.0, 30.0, 55.0, 60.0, odds=1.60)
         pre = b1_cand("1X2 Away", "1x2", "1X2", "Away",
@@ -144,11 +148,11 @@ class TestBindingBeyondFivePoints(unittest.TestCase):
                     combined=60.0, family="1x2")
         entry = {"model": MODEL, "cands": [board, pre, story_c]}
         with flag_off():
-            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-        self.assertEqual(rep["counts"]["swaps"], 0)
-        self.assertEqual(rep["counts"]["g2_blocked"], 1)
-        self.assertEqual(v["market"], "1X2")  # unchanged
-
+            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                            event_with("Over/Under", "Over 2.5", 1.90))
+        self.assertEqual(rep["counts"]["swaps"], 1)
+        self.assertEqual(rep["counts"].get("g2_blocked"), 0)
+        self.assertEqual(v["market"], "Over/Under")
 
 class TestNoDoubleApply(unittest.TestCase):
     def test_flag_on_agreement_is_noop_consistency_check(self):
@@ -173,9 +177,10 @@ class TestNoDoubleApply(unittest.TestCase):
         self.assertIn("already the published pick", v["decision_reason"])
 
 
-class TestLiveGatesStillBind(unittest.TestCase):
-    def test_flag_on_sub50_story_never_binds(self):
-        # High edge, but raw_prob 40 < 50: below the live floor.
+class TestLabelsNeverBlock(unittest.TestCase):  # F-351 C-plus
+    def test_flag_on_sub50_story_binds_labelled(self):
+        # F-351 C-plus: raw_prob below 50 is a label/ranking
+        # penalty, never an assignment blocker.
         board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
                         2.0, 60.0, 55.0, 58.0, 55.0, odds=1.80)
         story_c = b1_cand("Over 2.5", "totals", "Over/Under", "Over 2.5",
@@ -183,17 +188,20 @@ class TestLiveGatesStillBind(unittest.TestCase):
         v = verdict()
         entry = {"model": MODEL, "cands": [board, story_c]}
         with flag_on():
-            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-            self.assertEqual(rep["counts"]["swaps"], 0)
-            self.assertEqual(rep["counts"]["story_ineligible"], 1)
-            self.assertEqual(rep["counts"]["engine_stands"], 1)
-            self.assertEqual(v["market"], "1X2")  # unchanged
-            self.assertTrue(v["story_disagrees"])
-            self.assertIn("50% floor", v["story_resolution_reason"])
-            self.assertTrue(
-                gm._resolve_story(v).startswith("engine_stands:"))
+            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                            event_with("Over/Under", "Over 2.5", 1.90))
+            self.assertEqual(rep["counts"]["swaps"], 1)
+            self.assertEqual(rep["counts"].get("story_ineligible"), 0)
+            self.assertEqual(v["market"], "Over/Under")
+            self.assertEqual(v["raw_prob"], 40.0)
+            self.assertFalse(v["story_disagrees"])
+            self.assertIsNone(gm._resolve_story(v))
 
-    def test_flag_on_under_direction_story_never_binds(self):
+    def test_flag_on_under_direction_story_pivots(self):
+        # F-351 C-plus: an Under-direction story market pivots to
+        # the best non-Under market (here the published pick),
+        # labelled story-unaligned — never an Under selection and
+        # never a gated No bet.
         board = b1_cand("1X2 Home", "1x2", "1X2", "Home",
                         2.0, 60.0, 55.0, 58.0, 55.0, odds=1.80)
         under = b5_cand("totals", "Over/Under", "Under 2.5",
@@ -203,10 +211,14 @@ class TestLiveGatesStillBind(unittest.TestCase):
         with flag_on():
             rep = apply_one(v, story("Over/Under", "Under 2.5"), entry)
         self.assertEqual(rep["counts"]["swaps"], 0)
-        self.assertEqual(rep["counts"]["story_ineligible"], 1)
-        self.assertEqual(v["market"], "1X2")  # unchanged
-        self.assertIn("Under-direction", v["story_resolution_reason"])
-
+        self.assertEqual(rep["counts"].get("story_ineligible"), 0)
+        self.assertEqual(rep["counts"].get("story_not_priced_assigned"), 1)
+        self.assertEqual(v["market"], "1X2")  # pivot landing stands
+        self.assertTrue(v["story_disagrees"])
+        self.assertFalse(v["story_candidate_found"])
+        self.assertEqual(v["story_pick"]["outcome"], "Under 2.5")
+        self.assertTrue(
+            gm._resolve_story(v).startswith("engine_stands:"))
 
 class TestCornersPhase2(unittest.TestCase):
     def _corners_board(self):
@@ -236,20 +248,22 @@ class TestCornersPhase2(unittest.TestCase):
             # No disagreement left after the binding swap.
             self.assertIsNone(gm._resolve_story(v))
 
-    def test_flag_off_corners_abstention_still_applies(self):
+    def test_flag_off_corners_board_pick_yields_to_story(self):
+        # F-351 C-plus: no corners abstention under either flag.
         v, entry = self._corners_board()
         with flag_off():
-            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-            self.assertEqual(rep["counts"]["abstentions"], 1)
-            self.assertTrue(v["story_abstains"])
+            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                            event_with("Over/Under", "Over 2.5", 1.90))
+            self.assertEqual(rep["counts"]["swaps"], 1)
+            self.assertEqual(rep["counts"].get("abstentions"), 0)
+            self.assertFalse(v["story_abstains"])
             self.assertFalse(v["story_disagrees"])
-            self.assertEqual(gm._resolve_story(v),
-                             "story_abstains:corners_no_view")
+            self.assertEqual(v["market"], "Over/Under")
+            self.assertIsNone(gm._resolve_story(v))
 
-    def test_flag_on_corners_disagreement_is_genuine_when_ineligible(self):
-        # Corners board pick vs a story candidate that fails the live
-        # floor: no bind, and the disagreement is genuine — resolved
-        # as engine_stands, never as an abstention.
+    def test_flag_on_ineligible_story_binds_over_corners(self):
+        # F-351 C-plus: a labelled (sub-50) story market binds over
+        # the corners board pick; eligibility never blocks.
         board = b1_cand("Corners Over", "corners",
                         "Home Team Total Corners", "Over 4.5",
                         8.0, 60.0, 30.0, 55.0, 60.0, odds=2.10)
@@ -259,17 +273,16 @@ class TestCornersPhase2(unittest.TestCase):
                     odds=2.10, value_edge=8.0, family="corners")
         entry = {"model": MODEL, "cands": [board, story_c]}
         with flag_on():
-            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry)
-            self.assertEqual(rep["counts"]["swaps"], 0)
-            self.assertEqual(rep["counts"]["story_ineligible"], 1)
+            rep = apply_one(v, story("Over/Under", "Over 2.5"), entry,
+                            event_with("Over/Under", "Over 2.5", 1.90))
+            self.assertEqual(rep["counts"]["swaps"], 1)
+            self.assertEqual(rep["counts"].get("story_ineligible"), 0)
             self.assertEqual(rep["counts"].get("abstentions"), 0)
             self.assertFalse(v["story_abstains"])
-            self.assertTrue(v["story_disagrees"])
-            self.assertEqual(v["market"], "Home Team Total Corners")
-            self.assertTrue(
-                gm._resolve_story(v).startswith("engine_stands:"))
-            self.assertNotEqual(gm._resolve_story(v),
-                                "story_abstains:corners_no_view")
+            self.assertFalse(v["story_disagrees"])
+            self.assertEqual(v["market"], "Over/Under")
+            self.assertEqual(v["raw_prob"], 40.0)
+            self.assertIsNone(gm._resolve_story(v))
 
     def test_flag_on_corners_story_pick_binds_and_ships(self):
         # The story CAN hold a corners view now: a corners story pick

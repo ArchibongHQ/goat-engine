@@ -281,12 +281,13 @@ class TestGateAndFallbackSynthetic(unittest.TestCase):
         self.assertIsNotNone(pick)
         self.assertEqual((pick["market"], pick["outcome"]),
                          ("Double Chance", "Draw or Away"))
-        # Flag OFF: the old behaviour ships the combo (gating pin).
+        # F-351 C-plus: Under pivots under either flag; the combo
+        # never ships while a non-Under market is priced.
         with flags(False, False):
             res = gs.decide_pick([under, clean], None)
         pick = res.get("pick")
         self.assertEqual((pick["market"], pick["outcome"]),
-                         ("Away Team Or Under X.5", "Yes"))
+                         ("Double Chance", "Draw or Away"))
 
     def test_gate_story_walk_never_binds_or_under(self):
         under = _dp("Away Team Or Under X.5", "Yes", 9.0, 70.0,
@@ -296,12 +297,16 @@ class TestGateAndFallbackSynthetic(unittest.TestCase):
         story = {"market": "Away Team Or Under X.5", "outcome": "Yes"}
         with flags(True, True):
             res = gs.decide_pick([under, clean], story)
-        # F-331 story gate: the story leg is Or-Under (never binds)
-        # and the clean leg is not story-aligned (no fall-through
-        # entry), so NO pick ships rather than a non-story fallback.
-        self.assertIsNone(res.get("pick"))
-        self.assertEqual(res.get("no_bet_reason_code"),
-                         "story_value_conflict")
+        # F-351 C-plus: the Or-Under story leg pivots to the best
+        # non-Under market, labelled story-unaligned — assignment
+        # is never gated to a No bet while a market is priced.
+        pick = res.get("pick")
+        self.assertEqual((pick["market"], pick["outcome"]),
+                         ("Double Chance", "Draw or Away"))
+        self.assertTrue(res.get("story_disagrees"))
+        self.assertFalse(res.get("story_candidate_found"))
+        self.assertTrue(res.get("fallback_used"))
+        self.assertIsNone(res.get("no_bet_reason_code"))
 
     def test_fallback_never_rescues_or_under(self):
         under_a = _dp("Away Team Or Under X.5", "Yes", 9.0, 40.0,
@@ -312,12 +317,14 @@ class TestGateAndFallbackSynthetic(unittest.TestCase):
             res = gs.decide_pick([under_a, under_b], None)
         self.assertIsNone(res.get("pick"))
         self.assertIn("Or Under", res.get("reason", ""))
-        # Flag OFF: the old fallback returns the max-EDGE combo.
+        self.assertEqual(res.get("no_bet_reason_code"), "no_markets")
+        # F-351: same under either flag — only Under-direction
+        # markets priced means no assignable market, never an
+        # Under selection.
         with flags(False, False):
             res = gs.decide_pick([under_a, under_b], None)
-        pick = res.get("pick")
-        self.assertEqual((pick["market"], pick["outcome"]),
-                         ("Away Team Or Under X.5", "Yes"))
+        self.assertIsNone(res.get("pick"))
+        self.assertEqual(res.get("no_bet_reason_code"), "no_markets")
 
     def test_fallback_rescues_clean_not_or_under(self):
         under = _dp("Away Team Or Under X.5", "Yes", 9.0, 40.0,

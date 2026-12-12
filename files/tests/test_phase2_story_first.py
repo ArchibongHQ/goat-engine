@@ -215,31 +215,26 @@ class TestPickEqualsStoryPick(_FlagTest):
                              "flag ON: merged board pick is not the "
                              "story pick for %s" % v["eventId"])
 
-    def test_flag_off_legacy_pick_stands_where_story_is_far(self):
+    def test_flag_off_story_pick_binds_on_every_fixture(self):
+        # F-351 C-plus: story assignment binds under either flag,
+        # however far behind the engine favourite it sits.
         self.set_flag(False)
         self.assertFalse(_phase2_on())
-        # F1 (gap 3.0) and F3 (gap 0.0) are inside the old 5-pt
-        # near-tie window, so the story wins them today; F2 (9.0)
-        # and F4 (13.0) are outside it, so the engine favourite
-        # stands today. That split is today's behaviour, pinned.
-        want_story = {"sr:match:100001": True, "sr:match:100002": False,
-                      "sr:match:100003": True, "sr:match:100004": False}
         for eid, (cands, sv) in _board_cands(FIXED_BOARD).items():
             dec = gs.decide_pick(cands, sv)
             is_story = (dec["pick"]["market"], dec["pick"]["outcome"]) \
                 == (sv["market"], sv["outcome"])
-            self.assertEqual(is_story, want_story[eid], eid)
+            self.assertTrue(is_story, eid)
+            self.assertFalse(dec["story_disagrees"], eid)
         verdicts, story_by_eid, cand_by_batch = _merge_board(FIXED_BOARD)
         rep = _run_merge(verdicts, story_by_eid, cand_by_batch)
-        self.assertEqual(rep["counts"].get("swaps"), 2)
-        self.assertEqual(rep["counts"].get("engine_stands"), 2)
+        self.assertEqual(rep["counts"].get("swaps"), 4)
+        self.assertEqual(rep["counts"].get("engine_stands"), 0)
         for v in verdicts:
             sv = story_by_eid[v["eventId"]]
-            is_story = (v["market"], v["outcome"]) \
-                == (sv["market"], sv["outcome"])
-            self.assertEqual(is_story, want_story[v["eventId"]],
+            self.assertEqual((v["market"], v["outcome"]),
+                             (sv["market"], sv["outcome"]),
                              v["eventId"])
-
 
 # ------------------------------------------------- 2. >5-point story pick
 # One fixture: the story pick sits 10 calibrated-edge points behind
@@ -288,12 +283,14 @@ class TestBeyondFivePoints(_FlagTest):
         self.assertTrue(dec["story_applied"])
 
     def test_decide_pick_site_off(self):
+        # F-351 C-plus: decide_pick assigns the story market under
+        # either flag (the cap never blocks assignment).
         self.set_flag(False)
         cands, sv = self._cands_and_story()
         dec = gs.decide_pick(cands, sv)
         self.assertEqual((dec["pick"]["market"], dec["pick"]["outcome"]),
-                         ("Over/Under", "Over 2.5"))
-        self.assertFalse(dec["story_applied"])
+                         (sv["market"], sv["outcome"]))
+        self.assertTrue(dec["story_applied"])
 
     def test_merge_site_on(self):
         self.set_flag(True)
@@ -305,13 +302,15 @@ class TestBeyondFivePoints(_FlagTest):
                          "flag ON: merge still caps the story pick")
 
     def test_merge_site_off(self):
+        # F-351 C-plus: the merge assigns the story market under
+        # either flag.
         self.set_flag(False)
         verdicts, story_by_eid, cand_by_batch = _merge_board(FAR_FIXTURE)
         rep = _run_merge(verdicts, story_by_eid, cand_by_batch)
-        self.assertEqual(rep["counts"].get("swaps"), 0)
-        self.assertEqual(rep["counts"].get("engine_stands"), 1)
+        self.assertEqual(rep["counts"].get("swaps"), 1)
+        self.assertEqual(rep["counts"].get("engine_stands"), 0)
         self.assertEqual((verdicts[0]["market"], verdicts[0]["outcome"]),
-                         ("Over/Under", "Over 2.5"))
+                         ("GG/NG", "Yes"))
 
 
 # ------------------------------------------------------- 3. corners wins
@@ -456,26 +455,21 @@ class TestStoryBeforeFinalPick(_FlagTest):
         self.assertEqual((verdicts[0]["market"], verdicts[0]["outcome"]),
                          (sv["market"], sv["outcome"]))
 
-    def test_flag_off_merge_time_only_g2_blocks(self):
+    def test_flag_off_merge_time_g2_gap_still_binds(self):
+        # F-351 C-plus: the merge-time G2 gap never blocks the
+        # story assignment under either flag.
         self.set_flag(False)
         cands, sv = self._cands_and_story()
-        # decide_pick itself already returns the story pick here
-        # (gap 3.0, inside the near-tie window) — the story was
-        # available to the pick all along. It is the MERGE-time-only
-        # application that loses it: G2 compares the story edge
-        # (+5.0) against the published board edge (+15.0), 10 points
-        # apart, and the published pick stands.
         dec = gs.decide_pick(cands, sv)
         self.assertEqual((dec["pick"]["market"], dec["pick"]["outcome"]),
                          (sv["market"], sv["outcome"]))
         verdicts, story_by_eid, cand_by_batch = _merge_board(G2_FIXTURE)
         verdicts[0]["value_edge"] = 15.0  # the drifted board edge
         rep = _run_merge(verdicts, story_by_eid, cand_by_batch)
-        self.assertEqual(rep["counts"].get("g2_blocked"), 1)
-        self.assertEqual(rep["counts"].get("swaps"), 0)
+        self.assertEqual(rep["counts"].get("g2_blocked"), 0)
+        self.assertEqual(rep["counts"].get("swaps"), 1)
         self.assertEqual((verdicts[0]["market"], verdicts[0]["outcome"]),
-                         ("Over/Under", "Over 2.5"))
-
+                         (sv["market"], sv["outcome"]))
 
 # ----------------------------------- 5. (D-67) Fix-9: meaning, not wording
 # _best_pick keys family eligibility off the reason PROSE today: any
