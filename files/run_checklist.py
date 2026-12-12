@@ -1047,11 +1047,13 @@ def main():
             if any("corner" in (m.get("name") or "").lower()
                    for m in ((_e.get("odds") or {}).get("markets") or [])):
                 _corn_offered += 1
-        _corn_priced = sum(
-            1 for x in vs
-            if isinstance((x.get("evaluated_families") or {}).get("corners"), dict)
-            and (((x["evaluated_families"]["corners"].get("best_line"))
-                  or ((x["evaluated_families"]["corners"].get("combined_score") or 0) > 0))))
+        def _corners_priced(x):
+            ef = x.get("evaluated_families")
+            info = ef.get("corners") if isinstance(ef, dict) else None
+            return isinstance(info, dict) and bool(
+                info.get("best_line")
+                or (info.get("combined_score") or 0) > 0)
+        _corn_priced = sum(1 for x in vs if _corners_priced(x))
         if _corn_offered >= 20 and _corn_priced == 0:
             set_("an-corners-priced", "FAIL",
                  f"corners offered on {_corn_offered} fixtures but priced on 0 "

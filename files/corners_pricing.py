@@ -113,7 +113,7 @@ def _side_rates(ngr, side):
             if isinstance(x.get("corners_for"), (int, float))
             and isinstance(x.get("corners_against"), (int, float))]
     if not rows:
-        # F-336 fallback: lastxextended -> season labelled (provenance in gs)
+        # F-335 fallback: lastxextended -> season labelled (provenance in gs)
         f, a, n, _src = gs._ng_side_rates(d, "corners")
         if f is None:
             return None

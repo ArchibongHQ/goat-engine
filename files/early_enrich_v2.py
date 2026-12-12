@@ -308,7 +308,7 @@ for ev in target:
 print(f"  unique match_statistics ids needed: {len(need_stats)}", flush=True)
 print(f"  unique timeline ids needed: {len(need_timeline)}", flush=True)
 
-# F-336: side identification repair. 12 Dec root cause: a run-folder OOM
+# F-335: side identification repair. 12 Dec root cause: a run-folder OOM
 # compacting of match_statistics/timeline docs dropped match.teams, so every
 # per_match row failed "team side not identified" (5,972) and matches_with_data
 # was 0 slate-wide while corner data existed. Compacting now retains slim team
@@ -1627,7 +1627,7 @@ coverage = {
                 "value for that match is excluded from aggregation (probe §3.1 caveat).",
     },
     "season_crosscheck_last5_vs_season_avg": dict(conflicts),
-    "side_identification": dict(_side_id_stats, warning=("F-336: side identification failures present - per_match rates degraded" if _side_id_stats["failed"] else None)),
+    "side_identification": dict(_side_id_stats, warning=("F-335: side identification failures present - per_match rates degraded" if _side_id_stats["failed"] else None)),
     "sportlist_validation": sportlist_result,
     "families": cov_families,
     "not_acquired": {

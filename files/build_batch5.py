@@ -512,7 +512,7 @@ def build_model(eid):
     h1s = shrink_half(h1, lh, 0.45); h2s = shrink_half(h2, lh, 0.55)
     a1s = shrink_half(a1, la, 0.45); a2s = shrink_half(a2, la, 0.55)
     halves_quarantined = halves_n < 3  # no halves signal on either side
-    # F-336: corners/SoT lambda fallback chain via goat_scoring.
+    # F-335: corners/SoT lambda fallback chain via goat_scoring.
     ng = en.get("non_goal_rates", {})
     _corners, corners_provenance = gs.non_goal_lambda(ng, "corners", 5.0, venue_adjust=True)
     ch, ca = (_corners[0], _corners[1]) if _corners else (None, None)

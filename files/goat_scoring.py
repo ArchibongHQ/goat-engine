@@ -509,7 +509,7 @@ def corner_venue_adjust(lam_h, lam_a, ha=CORNER_HOME_ADVANTAGE):
     return float(lam_h) + float(ha) / 2.0, float(lam_a) - float(ha) / 2.0
 
 
-# F-336: non-goal lambda fallback chain. 12 Dec: drivers read only
+# F-335: non-goal lambda fallback chain. 12 Dec: drivers read only
 # per_match corners_for gated matches_with_data>=3; side-id failure zeroed
 # that slate-wide while corners_lastxextended (122/123 offered fixtures)
 # and season averages sat unused. Chain per side, provenance labelled:

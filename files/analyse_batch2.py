@@ -497,7 +497,7 @@ def build_model(eid):
         s2 = (lam * l2 / (l1 + l2)) / l2 if l2 > 0 else 0
         h1f *= s1; a1f *= s1; h2f *= s2; a2f *= s2
         l1 = h1f + a1f; l2 = h2f + a2f
-    # F-336: corners/SoT lambda fallback chain (per_match -> lastx -> season
+    # F-335: corners/SoT lambda fallback chain (per_match -> lastx -> season
     # labelled) via goat_scoring.non_goal_lambda; provenance in md.
     ngr = enr.get("non_goal_rates", {}) if isinstance(enr, dict) else {}
     corners, corners_provenance = gs.non_goal_lambda(ngr, "corners", 4.75, venue_adjust=True)
