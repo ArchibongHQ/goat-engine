@@ -1390,6 +1390,64 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                                 "seq_home": l5h.get("seq_" + fam),
                                 "seq_away": l5a.get("seq_" + fam)}
 
+    # --- Corners mu from reconciled rates (F-335, 12 Dec 2026) ----------
+    # 12 Dec probe: mu_corners was the constant 9.5 on all 633 story
+    # verdicts because last-5 count rates were absent, while enrichment
+    # carried corners_lastxextended for/against on 625 fixtures (122 of
+    # 123 corners-offered) that build_features never read. Reconcile in
+    # order: last-5 (n>=5, already above) -> lastxextended for/against
+    # (n>=3, mu_side=(for+opp against)/2, shrunk n/(n+5) to the league
+    # team mean) -> season average (labelled, stronger shrinkage k=15).
+    # Provenance rides on feats/counts; never a silent constant when a
+    # labelled source exists. NB selectable flag stays OFF (proof bar
+    # unmet); this only makes the story mu data-backed.
+    feats["corners_rates_verified"] = False
+    feats["corners_mu_source"] = None
+    _cc = feats["counts"]["corners"]
+    if min(_cc["n_home"], _cc["n_away"]) < 5:
+        _ngr = (enrichment or {}).get("non_goal_rates") or {}
+        _lx = {}
+        for _side in ("home", "away"):
+            _blk = ((_ngr.get(_side) or {}).get("corners_lastxextended")
+                    or {})
+            _lx[_side] = _blk if isinstance(_blk, dict) else {}
+        _lg_c = LEAGUE_DEFAULTS["corners"]
+        def _lx_ok(side, opp):
+            return (_num(_lx[side].get("for_avg")) is not None
+                    and _num(_lx[opp].get("against_avg")) is not None
+                    and (_num(_lx[side].get("for_n")) or 0) >= 3
+                    and (_num(_lx[opp].get("against_n")) or 0) >= 3)
+        if _lx_ok("home", "away") and _lx_ok("away", "home"):
+            for _side, _opp in (("home", "away"), ("away", "home")):
+                _raw = (_num(_lx[_side]["for_avg"])
+                        + _num(_lx[_opp]["against_avg"])) / 2.0
+                _n = int(min(_num(_lx[_side]["for_n"]),
+                             _num(_lx[_opp]["against_n"])))
+                _cc[_side] = shrunk_rate(_raw, _n, _lg_c, k=5)
+                _cc["n_" + _side] = _n
+                _cc["src_" + _side] = "corners_lastxextended"
+                _cc["raw_" + _side] = round(_raw, 3)
+            feats["corners_rates_verified"] = True
+            feats["corners_mu_source"] = "corners_lastxextended"
+        else:
+            _season = {}
+            for _side in ("home", "away"):
+                _fb = ((_ngr.get(_side) or {}).get(
+                    "season_average_fallback") or {})
+                _ck = (_fb.get("corner_kicks") or {}) if isinstance(
+                    _fb, dict) else {}
+                _season[_side] = _ck
+            if all(_num(_season[s].get("avg")) is not None
+                   for s in ("home", "away")):
+                for _side in ("home", "away"):
+                    _raw = _num(_season[_side]["avg"])
+                    _n = int(_num(_season[_side].get("matches")) or 0)
+                    _cc[_side] = shrunk_rate(_raw, _n, _lg_c, k=15)
+                    _cc["n_" + _side] = _n
+                    _cc["src_" + _side] = "season_average"
+                    _cc["raw_" + _side] = round(_raw, 3)
+                feats["corners_mu_source"] = "season_average"
+
     # --- Slice C: D4 (P6) game-state adjustment + D18 shots split -------
     # P6: a last-5 count rate earned mostly while trailing is pulled
     # toward its tied-game value (and vice versa) when the packet
@@ -3309,6 +3367,10 @@ def data_score_100(feats):
         score += 10
     if feats.get("stats_present"):
         score += 10
+    if feats.get("corners_rates_verified"):
+        # F-335: verified lastxextended corner rates (both sides n>=3)
+        # are real data; credit them (thin cap below still applies).
+        score += 10
     # V-T1 invariant (3 Dec 2026): thin_data <=> data_100 < 40. thin_data
     # is set on sample ADEQUACY, not source presence, so a thin fixture
     # can otherwise score 40 (fd 20 + last5 20); cap it at 39.
@@ -4711,6 +4773,14 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["mu_away"] = round(central["mu_away"], 3)
     verdict["mu_total"] = round(central["mu_total"], 3)
     verdict["mu_corners"] = round(central["mu_corners"], 3)
+    _cmu = feats["counts"]["corners"]
+    verdict["mu_corners_home"] = round(_cmu["home"], 3)
+    verdict["mu_corners_away"] = round(_cmu["away"], 3)
+    verdict["corners_mu_source"] = feats.get("corners_mu_source") or (
+        _cmu.get("src_home") if _cmu.get("src_home") != "league-mean"
+        else None)
+    verdict["corners_rates_verified"] = bool(
+        feats.get("corners_rates_verified"))
     verdict["goal_diff"] = round(central["goal_diff"], 3)
     scores = story_scores(feats, central, grid, half_probs)
     verdict["story_scores"] = {

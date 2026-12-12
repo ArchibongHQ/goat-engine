@@ -4142,3 +4142,14 @@
 - Evidence: 12 Dec events.json 811,585,150 bytes; slim load 632 rows/632 kickoffs in 2.9s at 50MB peak (probe 12 Dec); coverage compute_summary 11 Dec 98.5% (64/65, missing 1), 12 Dec due 10/10.
 - Status: fixed
 - Verifier: `files/tests/test_fixture_stream.py` large synthetic fixture regression.
+
+### F-335 — Story corners mu constant 9.5; CORNERS story_pick lost/incomplete in merge
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/story_selector.py` (build_features counts), `files/goat_merge.py` (propagate_story_data, Phase 3 swap/engine-stands).
+- Claim: 12 Dec probe items 3-4: mu_corners was the constant 9.5 on all 633 story verdicts (last-5 count rates absent) while enrichment carried corners_lastxextended on 625 fixtures, 122 of 123 corners-offered; story CORNERS selections recorded story_pick outcome None and fall-through overwrote story_pick with the shipped market, losing the original story direction.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; `files/tests/test_f335_corners_story_mu.py` Cardiff-like mu raw 13.40 shrunk, propagate CORNERS Over 2.5 complete.
+- Status: fixed
+- Fix: build_features reconciles corners mu last-5 -> corners_lastxextended for/against n>=3 (mu_side=(for+opp against)/2, shrunk n/(n+5)) -> season average labelled k=15, provenance on verdict (mu_corners_home/away, corners_mu_source, corners_rates_verified) and data_100 credit +10 verified; propagate_story_data records complete original story_pick (derived Over line, family, story) with displaced fall-through as story_market_used; Phase 3 swap/engine-stands preserve original story_pick. NB selectable flag GOAT_BATCHC_CORNERS_NB stays OFF, extended corner markets stay shadow, corners haircut 12.6 unchanged.
+- Research: corners overdispersed count data, NB/compound-Poisson (Yip et al.; Laurens & Palsson 2023); empirical-Bayes shrinkage vs hard n cliffs (probe report citations).
+- Verifier: `files/tests/test_f335_corners_story_mu.py` (8 tests).
