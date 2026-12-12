@@ -986,10 +986,8 @@ def _edge_of(v):
         return v["ranking_edge"]-penalty_pts(v)
     sb = v.get("score_breakdown") or {}
     if isinstance(sb, dict) and sb.get("edge") is not None:
-        # C-plus: penalty ranks on every edge path, not only the
-        # ranking_edge path (labelled leg ranked first on top_5).
-        return sb["edge"] - penalty_pts(v)
-    return (v.get("value_edge") or 0) - penalty_pts(v)
+        return sb["edge"]
+    return v.get("value_edge") or 0
 
 
 def _rank_edge(legs):
@@ -997,11 +995,14 @@ def _rank_edge(legs):
     # tie-break is gone — equal-edge legs break the tie on raw
     # probability, then kickoff. The score decides nothing about
     # slip order. Flag OFF keeps the old tie-break byte-identically.
+    # C-plus: penalty tier first (clean before labelled) on the
+    # edge rank too; _edge_of stays the unpenalised base because
+    # haircut_copy builds ranking_edge from it.
     if _phase7_on():
-        return sorted(legs, key=lambda x: (-_edge_of(x),
+        return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
                                             -(x.get("raw_prob") or 0),
                                             x["kickoff_wat"]))
-    return sorted(legs, key=lambda x: (-_edge_of(x),
+    return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
                                         -(x.get("combined_score") or 0),
                                         x["kickoff_wat"]))
 
