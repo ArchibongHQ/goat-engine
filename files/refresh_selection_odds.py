@@ -45,15 +45,28 @@ from datetime import datetime, timezone
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 EVENT_URL = ("https://www.sportybet.com/api/ng/factsCenter/event"
              "?eventId={}&productId=3")
+# F-346 batch listing: pcUpcomingEvents returns up to 100 events per
+# page WITH the requested markets (verified live 12 Dec 2026: 6 market
+# ids x 100 events = 1.74MB in 4.0s; 23 ids x 100 = HTTP 504, so ids
+# are chunked). 451 per-event fetches become ~32 listing pages.
+LISTING_URL = ("https://www.sportybet.com/api/ng/factsCenter/"
+               "pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId={}"
+               "&pageSize={}&pageNum={}&todayGames=false&timeline=24")
+LISTING_MARKET_CHUNK = 6
+LISTING_PAGE_SIZE = 100
+LISTING_PACE = 2.0  # 0.5s triggered 19411 on pages 2+ (6 Dec); 2s clean
 GONE_CODE = "odds_check_gate"
 GONE_BUCKET = "no_value"
 RATE_LIMIT_BIZ_CODE = 19411
 OK_BIZ_CODES = (None, 10000)
-DEFAULT_CACHE_MAX_AGE = 3600.0
+# F-346: reuse the acquire inventory cache (raw/odds/<match>.json)
+# for up to just under the 2h odds-age gate; checked_at carries the
+# cache file's real mtime, never 'now', so reuse stays truthful.
+DEFAULT_CACHE_MAX_AGE = 6900.0
 DEFAULT_PACE = 0.4
 MAX_ATTEMPTS = 4
-RETRY_BACKOFF_BASE = 60.0
-RETRY_BACKOFF_CAP = 120.0
+RETRY_BACKOFF_BASE = 10.0  # F-346: slice-E flares cleared at 10s cooldown; 60s base serialised the queue
+RETRY_BACKOFF_CAP = 40.0
 FETCH_TIMEOUT = 30
 
 _GONE_NULL_FIELDS = (
@@ -186,6 +199,71 @@ def _candidate_priority(v):
     return (-edge, -conf, str(v.get("kickoff_wat") or ""))
 
 
+def _book_as(verdict):
+    """Exact booking identity, wherever the gate left it.
+
+    Gated picks have top-level bookAs nulled; the identity survives
+    under gated_original_pick.bookAs (F-346: candidate refresh used
+    {} and counted every gated candidate 'gone')."""
+    for src in (verdict, verdict.get("gated_original_pick") or {},
+                verdict.get("story_pick") or {}):
+        if isinstance(src, dict) and isinstance(src.get("bookAs"), dict) \
+                and src["bookAs"].get("market_id") is not None:
+            return src["bookAs"]
+    return {}
+
+
+def _queue_priority(v):
+    """Kickoff first (soonest dies first), then edge, then confidence."""
+    edge = v.get("value_edge")
+    edge = edge if isinstance(edge, (int, float)) else -999
+    conf = v.get("confidence")
+    conf = conf if isinstance(conf, (int, float)) else 0
+    return (str(v.get("kickoff_wat") or "9999"), -edge, -conf)
+
+
+def _age_hours(retrieved_iso, now_iso):
+    try:
+        a = datetime.fromisoformat(retrieved_iso.replace("Z", "+00:00"))
+        b = datetime.fromisoformat(now_iso.replace("Z", "+00:00"))
+        return round(max(0.0, (b - a).total_seconds()) / 3600.0, 2)
+    except (AttributeError, ValueError):
+        return 0.0
+
+
+def _apply_payload(verdict, payload, retrieved_at, source, now_fn):
+    """Apply one usable payload; return 'ok' or 'gone'."""
+    book_as = _book_as(verdict)
+    price = find_price(payload, book_as)
+    if price is None:
+        return "gone"
+    verdict["odds"] = price
+    implied = find_market_implied(payload, book_as)
+    if implied is not None:
+        verdict["implied_prob"] = implied
+    check = verdict.get("odds_check")
+    check = dict(check) if isinstance(check, dict) else {}
+    checked_at = retrieved_at or now_fn()
+    check.update({
+        "checked": True, "book_odds": price,
+        "market": book_as.get("market_name") or verdict.get("market"),
+        "outcome": book_as.get("selection_desc") or verdict.get("outcome"),
+        "story_odds": check.get("story_odds") or price,
+        "match": True, "odds_source": source,
+        "checked_at": checked_at})
+    verdict["odds_check"] = check
+    verdict["odds_retrieved_at"] = checked_at
+    # Truthful age: cache/listing retrieval time, not application time.
+    verdict["odds_age_hours"] = _age_hours(checked_at, now_fn())
+    verdict.pop("needs_odds_refresh", None)
+    try:
+        import coherence_gate
+        coherence_gate.normalise(verdict)
+    except Exception:
+        pass
+    return "ok"
+
+
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
             include_candidates=False, max_candidates=0,
@@ -205,13 +283,20 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     flag set (pending) -- fail closed, never silently ship stale."""
     sels = [v for v in verdicts if isinstance(v, dict)
             and v.get("verdict") == "SELECTION"]
-    needs = [v for v in sels if v.get("needs_odds_refresh")]
-    rest = [v for v in sels if not v.get("needs_odds_refresh")]
+    needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
+                   key=_queue_priority)
+    # F-346: already-fresh selections (batch/inventory check inside
+    # the 2h gate) are not re-fetched per-event.
+    rest = sorted((v for v in sels if not v.get("needs_odds_refresh")
+                   and ((v.get("odds_age_hours") or 99) > 2
+                        or not (v.get("odds_check") or {}).get(
+                            "checked_at"))),
+                  key=_queue_priority)
     candidates = []
     if include_candidates:
         candidates = [v for v in verdicts if isinstance(v, dict)
                       and v.get("verdict") != "SELECTION"
-                      and (v.get("bookAs") or v.get("story_pick"))
+                      and _book_as(v)
                       and ((v.get("odds_age_hours") or 0) > 2
                            or v.get("needs_odds_refresh"))]
         candidates.sort(key=_candidate_priority)
@@ -232,11 +317,16 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             current_pace = base_pace
         stats["order"].append(verdict.get("eventId"))
         payload = None
+        retrieved_at = None
         if verdict.get("eventId"):
             try:
-                payload = fetch_fn(verdict.get("eventId"))
+                got = fetch_fn(verdict.get("eventId"))
             except Exception:
-                payload = None
+                got = None
+            if isinstance(got, tuple):  # (payload, retrieved_at_iso)
+                payload, retrieved_at = got
+            else:
+                payload = got
         if isinstance(payload, dict) and payload.get(
                 "bizCode") == RATE_LIMIT_BIZ_CODE:
             stats["rate_limited"] += 1
@@ -246,44 +336,19 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                 current_pace = min(5.0, max(current_pace * 2,
                                             base_pace, 0.5))
         else:
-            price = find_price(payload, verdict.get("bookAs") or {})
-            if price is None:
+            outcome = _apply_payload(verdict, payload, retrieved_at,
+                                     source, now_fn)
+            if outcome == "gone":
                 if verdict.get("verdict") == "SELECTION":
                     mark_gone(verdict)
                     stats["gone"] += 1
                 else:
                     stats["candidate_gone"] += 1
             else:
-                verdict["odds"] = price
-                implied = find_market_implied(
-                    payload, verdict.get("bookAs") or {})
-                if implied is not None:
-                    verdict["implied_prob"] = implied
-                check = verdict.get("odds_check")
-                check = dict(check) if isinstance(check, dict) else {}
-                check.update({
-                    "checked": True, "book_odds": price,
-                    "market": (verdict.get("bookAs") or {}).get(
-                        "market_name") or verdict.get("market"),
-                    "outcome": (verdict.get("bookAs") or {}).get(
-                        "selection_desc") or verdict.get("outcome"),
-                    "story_odds": check.get("story_odds") or price,
-                    "match": True, "odds_source": source,
-                    "checked_at": now_fn()})
-                verdict["odds_check"] = check
-                verdict["odds_retrieved_at"] = check["checked_at"]
-                verdict["odds_age_hours"] = 0.0
-                verdict.pop("needs_odds_refresh", None)
-                try:
-                    import coherence_gate
-                    coherence_gate.normalise(verdict)
-                except Exception:
-                    pass
                 stats["ok"] += 1
                 current_pace = base_pace
                 if verdict in candidates:
-                    check["candidate_fresh"] = True
-                    verdict["odds_check"] = check
+                    verdict["odds_check"]["candidate_fresh"] = True
         if current_pace and index < len(queue) - 1:
             sleep_fn(current_pace)
     stats["pending_needs"] = sum(
@@ -355,7 +420,10 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
             with open(cache_path, encoding="utf-8") as f:
                 cached = json.load(f)
             if _payload_usable(cached):
-                return cached
+                mtime = os.path.getmtime(cache_path)
+                return cached, datetime.fromtimestamp(
+                    mtime, timezone.utc).isoformat(
+                        timespec="seconds").replace("+00:00", "Z")
     except (OSError, ValueError):
         pass
     payload = None
@@ -371,7 +439,112 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
             atomic_write_json(cache_path, payload, indent=None)
         except OSError:
             pass
-    return payload
+    return payload, _now_iso()
+
+
+def _listing_events(payload):
+    data = payload.get("data") or {}
+    events = []
+    for tourney in data.get("tournaments") or []:
+        events.extend((tourney or {}).get("events") or [])
+    events.extend(data.get("events") or [])
+    return [e for e in events if isinstance(e, dict)], data.get("totalNum")
+
+
+def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
+                        sleep_fn=time.sleep, pace=LISTING_PACE,
+                        chunk=LISTING_MARKET_CHUNK,
+                        page_size=LISTING_PAGE_SIZE, now_fn=_now_iso):
+    """{eventId: (payload, retrieved_at)} from chunked listing pages.
+
+    One page carries 100 events with every requested market in the
+    chunk; chunks merge by eventId. 19411 retries the page at
+    3/6/9s (book_slips_api evidence), never the 60-120s event
+    backoff that serialised 385 fixtures into the gate."""
+    by_event = {}
+    requests = 0
+    ids = [str(m) for m in dict.fromkeys(market_ids) if m is not None]
+    for start in range(0, len(ids), chunk):
+        part = ids[start:start + chunk]
+        page, seen = 1, 0
+        while page <= 40:
+            url = LISTING_URL.format(
+                urllib.parse.quote(",".join(part), safe=""),
+                page_size, page)
+            request = urllib.request.Request(url, headers={
+                "User-Agent": USER_AGENT, "Accept": "application/json",
+                "Origin": "https://www.sportybet.com",
+                "Referer": "https://www.sportybet.com/ng/"})
+            payload = None
+            for attempt in range(4):
+                requests += 1
+                try:
+                    with urlopen_fn(request, timeout=60) as response:
+                        payload = json.loads(response.read())
+                except (OSError, ValueError, http.client.HTTPException):
+                    payload = None
+                if isinstance(payload, dict) and payload.get(
+                        "bizCode") == RATE_LIMIT_BIZ_CODE:
+                    if attempt < 3:
+                        sleep_fn(3.0 * (attempt + 1))
+                    continue
+                break
+            if not isinstance(payload, dict) or payload.get(
+                    "bizCode") not in OK_BIZ_CODES:
+                break
+            retrieved_at = now_fn()
+            events, total = _listing_events(payload)
+            if not events:
+                break
+            for event in events:
+                eid = event.get("eventId")
+                if not eid:
+                    continue
+                seen += 1
+                prior = by_event.get(eid)
+                markets = list((prior[0]["data"]["markets"]
+                                if prior else []))
+                markets.extend(event.get("markets") or [])
+                by_event[eid] = ({"bizCode": 10000, "data": {
+                    "markets": markets}}, retrieved_at)
+            if total and seen >= total:
+                break
+            page += 1
+            if pace:
+                sleep_fn(pace)
+        if pace and start + chunk < len(ids):
+            sleep_fn(pace)
+    return by_event, requests
+
+
+def batch_refresh(verdicts, *, date=None, include_candidates=False,
+                  batch_fn=fetch_listing_batch, now_fn=_now_iso):
+    """Refresh the whole queue from listing pages; return stats.
+
+    Unresolved verdicts keep needs_odds_refresh for the per-event
+    fallback tier -- batch failure never ships stale odds."""
+    queue = [v for v in verdicts if isinstance(v, dict)
+             and _book_as(v) and (v.get("verdict") == "SELECTION"
+                                  or include_candidates)]
+    market_ids = [_book_as(v).get("market_id") for v in queue]
+    by_event, requests = batch_fn(market_ids)
+    source = "book_fresh_%s" % date if date else "book_fresh"
+    stats = {"batch_queue": len(queue), "batch_requests": requests,
+             "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0}
+    for verdict in sorted(queue, key=_queue_priority):
+        got = by_event.get(verdict.get("eventId"))
+        if not got or not _payload_usable(got[0]):
+            stats["batch_unresolved"] += 1
+            continue
+        outcome = _apply_payload(verdict, got[0], got[1], source, now_fn)
+        if outcome == "ok":
+            stats["batch_ok"] += 1
+        elif verdict.get("verdict") == "SELECTION":
+            mark_gone(verdict)
+            stats["batch_gone"] += 1
+        else:
+            stats["batch_unresolved"] += 1
+    return stats
 
 
 def make_fetch_fn(run_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
@@ -421,6 +594,10 @@ def build_parser():
                         default=DEFAULT_CACHE_MAX_AGE,
                         help="seconds a cached event payload stays fresh")
     parser.add_argument("--candidates", action="store_true")
+    parser.add_argument("--batch", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="chunked pcUpcomingEvents listing sweep "
+                             "before per-event fallback (F-346)")
     parser.add_argument("--candidate-pace", type=float, default=None,
                         help="seconds between candidate fetches "
                              "(default max(pace, 1.0))")
@@ -459,6 +636,11 @@ def main(argv=None, fetch_fn=None):
     except (OSError, ValueError) as exc:
         print("refresh_selection_odds: %s" % exc, file=sys.stderr)
         return 2
+    batch_stats = {}
+    if args.batch and fetch_fn is None and not args.dry_run:
+        batch_stats = batch_refresh(
+            verdicts, date=args.date,
+            include_candidates=args.candidates)
     if fetch_fn is None:
         fetch_fn = make_fetch_fn(run_dir, args.cache_max_age,
                                  dry_run=args.dry_run,
@@ -477,7 +659,9 @@ def main(argv=None, fetch_fn=None):
             1 for v in verdicts if isinstance(v, dict)
             and v.get("verdict") == "SELECTION"
             and v.get("needs_odds_refresh"))
-    print("selections %d" % stats["selections"], flush=True)
+    stats.update(batch_stats)
+    print("selections %d batch %s" % (stats["selections"], batch_stats),
+          flush=True)
     if not args.dry_run:
         atomic_write_json(verdicts_path, doc, indent=1)
     print("DONE refresh ok=%(ok)d gone=%(gone)d failed=%(failed)d "

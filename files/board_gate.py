@@ -576,7 +576,8 @@ def _swap_to(v, c, violations, reason=None):
     else:
         v.pop("odds_check", None)
         v["odds_age_hours"] = None
-        v["needs_odds_refresh"] = True
+        # F-346: no needs_odds_refresh deferral; acquired day odds
+        # ship, booking live-verifies gone/buffer only.
     if coherence_gate is not None:
         coherence_gate.normalise(v)
     if c["market_id"] is not None:
@@ -680,9 +681,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                     v["quarantined_pick"] = pick
                     report["quarantined"].append(pick)
                     counts["quarantined"] += 1
-                cand = None if (defer_odds_refresh and violations ==
-                        ["odds_check_missing_or_stale"]) else \
-                    fallthrough_candidate(
+                cand = fallthrough_candidate(
                         v, cand_record,
                         prefer_min_odds=SHORT_ODDS_THRESHOLD)
                 # A story-against pick only falls through to a candidate
@@ -696,18 +695,6 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                                  v.get("away")),
                          **v["board_gate_fallthrough"]})
                     violations = selection_violations(v)
-                if (defer_odds_refresh and violations ==
-                        ["odds_check_missing_or_stale"]):
-                    # F-345: provisional selection. The consumer
-                    # (refresh_selection_odds --regate) must refresh
-                    # this exact market and re-gate before slips or
-                    # booking; remaining_violations still flags it
-                    # until then, so skipping the consumer fails closed.
-                    v["needs_odds_refresh"] = True
-                    counts["needs_odds_refresh"] = counts.get(
-                        "needs_odds_refresh", 0) + 1
-                    report["needs_odds_refresh"].append(v.get("eventId"))
-                    violations = []
                 if violations:
                     pick = {"eventId": v.get("eventId"),
                             "fixture": "%s v %s" % (v.get("home"),
@@ -737,14 +724,6 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                         "data_score_divergence"))),
                                     v.get("thin_data")))
                         bucket, code = "no_data", "data_honesty_gate"
-                    elif "odds_check_missing_or_stale" in violations:
-                        counts["odds_check_blocked"] = counts.get(
-                            "odds_check_blocked", 0) + 1
-                        rule = ("odds_check mandatory on shipped "
-                                "market from odds retrieved within "
-                                "2h; age %s h" % _fmt(_num(
-                                    v.get("odds_age_hours"))))
-                        bucket, code = "no_value", "odds_check_gate"
                     elif "raw_edge_quarantine" in violations:
                         rule = ("edge sanity cap: raw edge %s pts > %g "
                                 "is a maths error, quarantined"
