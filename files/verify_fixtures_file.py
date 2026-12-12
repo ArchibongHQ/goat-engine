@@ -121,13 +121,34 @@ def main():
     size = os.path.getsize(args.html)
 
     fixtures = load_json(os.path.join(run, "fixtures.json"))
-    events = load_json(os.path.join(run, "events.json"))
+    # F-339 follow-up: events.json ~774MB whole-load peaked 3.39GiB
+    # in this child while checklist parent held ~1.9GiB (same OOM
+    # shape as validator -9). Stream per-event, keep counts only.
+    import fixture_stream
+    ev_map = {}
+    inv_markets = 0
+    inv_outcomes = 0
+    _counts = []
+    for _e in fixture_stream.iter_json_array(
+            os.path.join(run, "events.json")):
+        if not isinstance(_e, dict) or not _e.get("eventId"):
+            continue
+        _mkts = ((_e.get("odds") or {}).get("markets")) or []
+        ev_map[_e["eventId"]] = {"home": _e.get("home") or "",
+            "away": _e.get("away") or "", "odds": {"markets": [
+            {"name": m.get("name"),
+             "outcomes": [0] * len(m.get("outcomes") or [])}
+            for m in _mkts if isinstance(m, dict)]}}
+        inv_markets += len(_mkts)
+        inv_outcomes += sum(len(m.get("outcomes") or [])
+                             for m in _mkts if isinstance(m, dict))
+        _counts.append((len(_mkts), _e["eventId"]))
+    events = list(ev_map.values())
     enrichment = load_json(os.path.join(run, "enrichment_v2.json"))
     verdicts = load_json(os.path.join(run, "verdicts.json"))
     msport = load_json(os.path.join(run, "msport_comparison.json"))
     football_data = load_json(os.path.join(run, "football_data.json"))
 
-    ev_map = {e["eventId"]: e for e in events}
     fx_ids = [f["eventId"] for f in fixtures]
     missing_ids = [i for i in fx_ids if i not in ev_map]
     # Builder renders "Acquisition record unavailable" for a fixture
@@ -139,11 +160,8 @@ def main():
     expected_order = [f["eventId"] for f in
                       sorted(fixtures, key=lambda f: (f.get("ko") or "", f.get("eventId") or ""))]
 
-    # Inventory totals straight from events.json (do not trust plan figures).
-    inv_markets = sum(len(e["odds"]["markets"]) for e in events)
-    inv_outcomes = sum(len(m.get("outcomes") or [])
-                       for e in events for m in e["odds"]["markets"])
-    counts = sorted((len(e["odds"]["markets"]), e["eventId"]) for e in events)
+    # Inventory totals streamed from events.json above.
+    counts = sorted(_counts)
     smallest = counts[0]
     median = counts[len(counts) // 2]
     largest = counts[-1]
