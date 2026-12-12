@@ -122,11 +122,17 @@ class EnumCompletenessTests(unittest.TestCase):
         # vacuously green.
         for known in ("coherence_gate", "edge_quarantine",
                       "longshot_watch", "story_value_conflict",
-                      "no_positive_edge", "d42_non_senior",
+                      "d42_non_senior",
                       "d42_no_story", "kicked_off", "data_void",
                       "no_markets", "no_data", "no_value",
-                      "nonsenior_thin"):
+                      "nonsenior_thin", "data_honesty_gate",
+                      "odds_check_gate"):
             self.assertIn(known, emitted, "scan missed emitter %s" % known)
+        # F-351 C-plus: the Phase-3 edge gate is removed upstream,
+        # so no_positive_edge is no longer emitted anywhere (it
+        # stays registered in the enum for historical boards).
+        self.assertNotIn("no_positive_edge", emitted)
+        self.assertIn("no_positive_edge", NO_BET_CODES)
         missing = {c: where for c, where in emitted.items()
                    if c not in NO_BET_CODES}
         self.assertEqual(missing, {},
@@ -153,9 +159,10 @@ class EnumCompletenessTests(unittest.TestCase):
         self.assertEqual(set(build_scorecard.NO_BET_REASONS),
                          set(NO_BET_CODES))
 
-    def test_board_gate_coherence_block_code_validates(self):
-        # Dynamic: a coherence-blocked selection becomes NO_BET with
-        # a code the validator enum accepts.
+    def test_board_gate_coherence_labels_not_no_bet(self):
+        # F-351 C-plus dynamic: a coherence-violating selection
+        # with data and markets is labelled and penalty-ranked,
+        # never NO_BET, so it carries no no-bet code at all.
         import board_gate
         v = {"eventId": "sr:match:12345678", "home": "A", "away": "B",
              "verdict": "SELECTION", "level": "Senior",
@@ -164,14 +171,27 @@ class EnumCompletenessTests(unittest.TestCase):
              "raw_prob": 60.0, "implied_prob": 66.7,
              "value_edge": 13.3, "raw_edge": -6.7,
              "thin_data": False, "data_score": 90,
+             "score_breakdown": {"data": 90, "news": 100},
+             "story_data_100": 90, "story_thin_data": False,
+             "story_pick": {"market": "1X2", "outcome": "Home"},
              "odds_check": {"market": "1X2", "outcome": "Home",
                             "book_odds": 1.50},
              "odds_retrieved_at": datetime.datetime.now(
                  datetime.timezone.utc).isoformat()}
         board_gate.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
-        self.assertEqual(v["no_bet_reason_code"], "coherence_gate")
-        self.assertIn(v["no_bet_reason_code"], NO_BET_CODES)
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertIn("raw_edge_nonpositive", v["gate_labels"])
+        self.assertIn("negative_ev", v["gate_labels"])
+        self.assertGreater(v["ranking_penalty_pts"], 0)
+        self.assertIsNone(v["no_bet_reason_code"])
+        # The genuine no-data exception still emits a registered
+        # code: strip every data score and the fixture is NO_BET.
+        v2 = dict(v, score_breakdown=None, story_data_100=None,
+                  data_score_published=None, verdict_data_score=None)
+        v2.pop("gate_labels", None)
+        board_gate.apply_board_gate([v2])
+        self.assertEqual(v2["verdict"], "NO_BET")
+        self.assertIn(v2["no_bet_reason_code"], NO_BET_CODES)
 
 
 if __name__ == "__main__":

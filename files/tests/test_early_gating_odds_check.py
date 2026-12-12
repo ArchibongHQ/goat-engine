@@ -38,12 +38,18 @@ def verdict(**kw):
 
 
 class TestEarlyGating(unittest.TestCase):
-    def test_early_longshot_gated_before_booking(self):
+    def test_early_longshot_labelled_before_booking(self):
+        # F-351 C-plus: early longshot is labelled below-floor and
+        # penalty-ranked before booking, not cut to No bet.
         v = verdict(confidence=17, odds=6.25)
         rep = bg.gate_early_verdicts([v])
-        self.assertEqual(v["verdict"], "NO_BET")
-        self.assertEqual(v["no_bet_bucket"], "longshot_watch")
-        self.assertEqual(rep["counts"]["selections_after"], 0)
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertIn("below_confidence_floor", v["gate_labels"])
+        self.assertGreater(v["ranking_penalty_pts"], 0)
+        self.assertTrue(v["slip_eligible"])
+        self.assertIsNone(v["no_bet_bucket"])
+        self.assertEqual(rep["counts"]["selections_after"], 1)
+        self.assertEqual(rep["counts"]["labelled_selections"], 1)
         self.assertNotIn("board_gate_early_exempt", v)
 
     def test_main_merge_still_exempts_booked_early_pick(self):
@@ -54,12 +60,19 @@ class TestEarlyGating(unittest.TestCase):
                       v["board_gate_early_exempt"])
         self.assertEqual(rep["counts"]["early_exempt"], 1)
 
-    def test_early_negative_edge_and_quarantine_blocked(self):
+    def test_early_negative_edge_and_quarantine_labelled(self):
+        # F-351 C-plus: negative edge and raw-edge quarantine are
+        # labels + ranking penalty (quarantine still recorded in
+        # the report), never early-pass No bets.
         neg = verdict(eventId="sr:match:2", value_edge=-1.0)
         quar = verdict(eventId="sr:match:3", raw_edge=78.6)
         rep = bg.gate_early_verdicts([neg, quar])
-        self.assertEqual(neg["verdict"], "NO_BET")
-        self.assertEqual(quar["verdict"], "NO_BET")
+        self.assertEqual(neg["verdict"], "SELECTION")
+        self.assertIn("negative_value_edge", neg["gate_labels"])
+        self.assertEqual(quar["verdict"], "SELECTION")
+        self.assertIn("raw_edge_quarantine", quar["gate_labels"])
+        self.assertGreater(quar["ranking_penalty_pts"], 0)
+        self.assertEqual(rep["counts"]["selections_after"], 2)
         self.assertEqual(rep["counts"]["quarantined"], 1)
 
     def test_early_clean_pick_ships(self):

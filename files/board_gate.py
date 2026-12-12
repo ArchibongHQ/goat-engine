@@ -336,9 +336,15 @@ def _cand_fields(c):
         "odds_check": c.get("odds_check"),
         "eligible": c.get("eligible"),
         "story_aligned": c.get("story_aligned"),
+        # F-351: an Under outcome ("Under 2.5") is Under-direction
+        # even when the candidate record carries no under flag or
+        # direction; it must never enter the fall-through pool.
         "under": c.get("under") is True
                  or (c.get("direction") or "") == "under"
-                 or "Or Under" in (c.get("market") or ""),
+                 or "Or Under" in (c.get("market") or "")
+                 or "Or Under" in (c.get("outcome") or "")
+                 or (c.get("outcome") or "").strip().lower()
+                 .startswith("under"),
     }
 
 
@@ -375,6 +381,21 @@ def _aligned(c, v):
         if s_side and c_side and s_side == c_side:
             return True
     return False
+
+
+def _current_aligned(v):
+    """Whether the shipped pick itself is story-aligned under the
+    F-351 single definition (exact story market, or the chosen
+    same-side fall-through entry). The broader _aligned() candidate
+    test (same side / same family) must not let an unaligned pick
+    stand when a story-aligned candidate can be assigned instead:
+    a 2nd-half DC "Home or Away" pick is not aligned with a
+    Handicap "Home (4:0)" story pick merely for naming Home."""
+    if story_gate is not None:
+        return story_gate.is_aligned(v)
+    _cur = {"market": v.get("market"), "outcome": v.get("outcome"),
+            "family": v.get("market_family"), "story_aligned": None}
+    return _aligned(_cur, v)
 
 
 def fallthrough_candidates(v, cand_record, min_odds=None,
@@ -978,7 +999,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 _sp=v.get("story_pick") or {}
                 _exact=(v.get("market"),v.get("outcome"))==(_sp.get("market"),_sp.get("outcome"))
                 _under="under" in str(v.get("outcome") or "").strip().lower() or "Or Under" in str(v.get("market") or "")
-                if (_exact or _aligned(_cur, v)) and not _under:
+                if (_exact or _current_aligned(v)) and not _under:
                     # C-plus: story assignment stands; gates label+penalise only.
                     _label_selection(v, violations)
                     counts["labelled_selections"]=counts.get("labelled_selections",0)+1
@@ -1047,7 +1068,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                             "family": v.get("market_family"),
                             "story_aligned": None}
                     if _first_aligned is not None and \
-                            not _aligned(_cur, v):
+                            not _current_aligned(v):
                         _rej = v.get("fallthrough_rejections")
                         _pool = v.get("fallthrough_pool_size")
                         _snap2 = dict(_snapshot)
@@ -1060,7 +1081,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                         _record_fallthrough(report, v)
                     elif _first_aligned is None:
                         _best = best_aligned_candidate(v, cand_record)
-                        if _best is not None and not _aligned(_cur, v):
+                        if _best is not None and not _current_aligned(v):
                             _swap_to(v, _best, _orig_violations)
                             violations = selection_violations(v)
                             _record_fallthrough(report, v)
