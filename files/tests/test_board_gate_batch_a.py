@@ -54,13 +54,10 @@ class TestConfidenceFloor(unittest.TestCase):
                     rationale="Model λ 1.17-2.37. Previews: away "
                               "majority 3-1-1.")
         rep = bg.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
-        self.assertEqual(v["no_bet_bucket"], "longshot_watch")
-        self.assertIsNone(v["market"])
-        self.assertIsNone(v["confidence"])
-        self.assertEqual(len(rep["longshot_watch"]), 1)
-        self.assertEqual(rep["counts"]["selections_after"], 0)
-        self.assertIn("confidence floor", v["no_bet_reason"])
+        # F-348: labelled board selection, slip-ineligible
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertFalse(v["slip_eligible"])
+        self.assertIn("below_confidence_floor", v["gate_labels"])
 
     def test_fallthrough_to_next_story_aligned_market(self):
         v = verdict(confidence=17, value_edge=2.7)
@@ -88,19 +85,19 @@ class TestEdgeGates(unittest.TestCase):
         v = verdict(home="CS Drobeta", outcome="Away", odds=13.5,
                     confidence=45.0, value_edge=-2.6, raw_edge=1.4)
         bg.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
-        self.assertEqual(v["no_bet_bucket"], "no_value")
-        self.assertIn("negative value edge", v["no_bet_reason"])
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertFalse(v["slip_eligible"])
+        self.assertIn("negative_value_edge", v["gate_labels"])
 
     def test_raw_edge_over_cap_quarantined_and_recorded(self):
         v = verdict(home="FC Arda", market="Draw No Bet",
                     market_family="draw_no_bet", outcome="Away",
                     confidence=32.3, value_edge=85.2, raw_edge=78.6)
         rep = bg.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertFalse(v["slip_eligible"])
         self.assertEqual(len(rep["quarantined"]), 1)
         self.assertEqual(v["quarantined_pick"]["raw_edge"], 78.6)
-        self.assertIn("quarantined", v["no_bet_reason"])
 
     def test_quarantine_recorded_even_when_fallthrough_rescues(self):
         v = verdict(confidence=32.3, value_edge=85.2, raw_edge=78.6)
@@ -116,8 +113,8 @@ class TestStoryAgreement(unittest.TestCase):
     def test_against_lean_without_reason_blocked(self):
         v = verdict(confidence=55.0, story_disagrees=True)
         bg.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
-        self.assertEqual(v["no_bet_bucket"], "story_value_conflict")
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertFalse(v["slip_eligible"])
 
     def test_written_data_backed_reason_ships(self):
         v = verdict(confidence=55.0, story_disagrees=True,
@@ -130,7 +127,8 @@ class TestStoryAgreement(unittest.TestCase):
         v = verdict(confidence=55.0, story_disagrees=True,
                     story_override_reason="feels right")
         bg.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertFalse(v["slip_eligible"])
 
 
 class TestNoBetReasonsAndBuckets(unittest.TestCase):
@@ -243,7 +241,10 @@ class TestReasonReconciliation(unittest.TestCase):
                              if v["confidence"] < 40), 4)
         bg.apply_board_gate(board)
         shipped = [v for v in board if v["verdict"] == "SELECTION"]
-        self.assertTrue(all(v["confidence"] >= 40 for v in shipped))
+        # F-348: every fixture ships a market; floor gates slips only
+        self.assertEqual(len(shipped), len(board))
+        self.assertTrue(all(v["confidence"] >= 40 for v in shipped
+                            if v.get("slip_eligible")))
         self.assertEqual(bg.reason_mismatches(board), [])
 
 

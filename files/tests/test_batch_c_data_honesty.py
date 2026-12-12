@@ -42,19 +42,18 @@ class TestBatchC(unittest.TestCase):
         assert v["data_score_published"] == 55
         # Divergence with a thin lower score still gates.
         thin = gate(sel(story_data_100=35, story_thin_data=True))
-        assert thin["verdict"] == "NO_BET"
-        assert thin["no_bet_reason_code"] == "data_honesty_gate"
+        assert thin["verdict"] == "SELECTION" and thin["slip_eligible"] is False
 
     def test_story_thin_propagates_and_gates(self):
         v = gate(sel(story_data_100=39, story_thin_data=True,
                      score_breakdown={"data": 45, "news": 50}))
-        assert v["thin_data"] is True and v["verdict"] == "NO_BET"
+        assert v["thin_data"] is True and v["verdict"] == "SELECTION" and v["slip_eligible"] is False
 
     def test_story_disagrees_truthful_unaligned_gates(self):
         v = sel(story_pick={"market": "1X2", "outcome": "Home"})
         dh.reconcile(v, now=NOW)
         assert v["story_disagrees"] is True and v["story_exact_match"] is False
-        assert gate(v)["verdict"] == "NO_BET"
+        assert gate(v)["verdict"] == "SELECTION"
 
     def test_aligned_fallthrough_ships_but_disagrees_recorded(self):
         v = sel(story_pick={"market": "1X2", "outcome": "Home"},

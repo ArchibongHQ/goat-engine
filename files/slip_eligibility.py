@@ -164,6 +164,17 @@ def eligibility_v2(v, cfg):
     # F-326: evidence recomputation contradicting the claimed
     # probability by >5 pts blocks slip eligibility (board-only,
     # labelled); >10 already blocked the selection at board gate.
+    # F-348: board selection != slip leg. Gate-labelled selections
+    # never reach a slip; value/confidence judged separately here.
+    if v.get("slip_eligible") is False:
+        return False, "gate_labelled_board_only:%s" % ",".join(
+            v.get("gate_labels") or ["value_confidence_gate"])
+    _conf = _num(v.get("confidence"))
+    if _conf is not None and _conf < 40.0:
+        return False, "below_confidence_floor"
+    _val = _num(v.get("value_edge"))
+    if _val is not None and _val <= 0:
+        return False, "nonpositive_value_edge"
     if coherence_gate is not None:
         _delta = coherence_gate.evidence_delta(v)
         if _delta is not None and _delta > coherence_gate.EVIDENCE_SLIP_MAX:
