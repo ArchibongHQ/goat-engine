@@ -106,8 +106,23 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
+def _lfs_pointer(path):
+    """True when path is an unmaterialised Git LFS pointer (the
+    176 MB events packet is absent locally, present in CI)."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(64).startswith(
+                b"version https://git-lfs.github.com/spec/v1")
+    except OSError:
+        return False
+
+
 class TestGoldenMasterCorpus(unittest.TestCase):
     @requires_fixture("runs_2026_12_01")
+    @unittest.skipIf(
+        _lfs_pointer(os.path.join(CORPUS, "inputs", "events.json")),
+        "golden events packet is an unmaterialised LFS pointer "
+        "locally; manifest hashes run where LFS is present (CI)")
     def test_manifest_hashes_match(self):
         """(a) Every corpus file hashes to its manifest entry."""
         manifest = load_json(os.path.join(CORPUS, "manifest.json"))
@@ -229,6 +244,10 @@ class TestGoldenMasterCorpus(unittest.TestCase):
 
     @unittest.skipUnless(RUN_E2E, "GOAT_GOLDEN_E2E=0 (slow end-to-end test)")
     @requires_fixture("live_files")
+    @unittest.skipIf(
+        _lfs_pointer(os.path.join(CORPUS, "inputs", "events.json")),
+        "golden events packet is an unmaterialised LFS pointer "
+        "locally; byte-for-byte check runs where LFS is present (CI)")
     def test_reproduce_byte_for_byte(self):
         """(c) The live gate reproduces the frozen outputs byte-for-byte,
         verify run twice (C1 12.3). Slow (~2.5 min): the gate parses the
