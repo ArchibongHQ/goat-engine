@@ -740,9 +740,13 @@ def run_p1p2(args, params, timestamp):
         # target revert a swap. R29 story findings mention every
         # leg on a story-less board and reverting re-shipped the
         # original Under leg (M1). Story gate handles R29 downstream.
+        # F-351 C-plus: only FAIL findings revert a swap. WARN
+        # findings are labelled penalty-ranked legs (R27/R29);
+        # reverting on them re-shipped the original Under leg.
         failing_text = " ".join(
             f.get("text", "") for f in p1b_findings
-            if f.get("rule") in ("R17", "R24", "R26", "R27"))
+            if f.get("severity") == "FAIL"
+            and f.get("rule") in ("R17", "R24", "R26", "R27"))
         bad_swapped = [eid for eid in swapped_ids if eid in failing_text]
         if bad_swapped:
             swapped_verdicts, swapped_slips = _revert_swaps(
@@ -1068,6 +1072,22 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             _rebuild_swap_rationale(
                 verdict, record, swapped,
                 target_audit_by_id.get(event_id))
+            # F-351 C-plus: the swapped leg's gate labels/penalty
+            # describe the SHIPPED market, never the original's.
+            # Stale labels made R27 FAIL the swapped leg as an
+            # unlabelled violation and the revert path re-shipped
+            # the original (Under) leg.
+            try:
+                import board_gate as _bg
+                _labels = _bg.selection_violations(verdict)
+                verdict["gate_labels"] = _labels
+                verdict["ranking_penalty_pts"] = 25.0 * len(_labels)
+                verdict["combined_score_labelled"] = round(
+                    verdict["combined_score"]
+                    - verdict["ranking_penalty_pts"], 2)
+                verdict["slip_eligible"] = True
+            except Exception:
+                pass  # labels stay as recorded; R27 judges them
             _update_slip_leg(slips_out, event_id, swapped)
         elif kind == "correction":
             corrected = record["corrected"]

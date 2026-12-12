@@ -254,3 +254,29 @@ class TestEvidenceExtension(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUnderPivotIntegrity(unittest.TestCase):
+    """F-351 C-plus: never-ship-Under is an integrity rule kept
+    under C-plus. An Under-direction leg pivots to the best
+    compliant candidate even when its calibrated chance is lower
+    (clause (C) gain does not apply to a pivot), and is labelled
+    when no compliant candidate exists -- never a plain KEEP."""
+
+    def test_under_leg_swaps_even_without_chat_gain(self):
+        verdict = make_verdict(outcome="Under 2.5", odds=1.80)
+        target = make_target(probability=0.40, implied_prob=63.4)
+        action, got, trigger, reason = decide_goal_action(
+            verdict, AUDIT_OK, None, [target], event=make_event())
+        self.assertEqual(action, "SWAP")
+        self.assertIs(got, target)
+        self.assertEqual(trigger, "S5")
+        self.assertIn("Under", reason)
+
+    def test_under_leg_without_candidate_is_labelled_not_kept(self):
+        verdict = make_verdict(outcome="Under 2.5", odds=1.80)
+        action, got, trigger, reason = decide_goal_action(
+            verdict, AUDIT_OK, None, [], event=make_event())
+        self.assertEqual(action, "KEEP_LABELLED")
+        self.assertIsNone(got)
+        self.assertEqual(trigger, "S5")

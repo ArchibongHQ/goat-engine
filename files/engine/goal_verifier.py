@@ -876,6 +876,17 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
     independence label is recorded in the reason only.
     """
     engine_chat = chat_for_selected(verdict)
+    # F-351 C-plus integrity: never-ship-Under (rule 17) is kept
+    # even though M1/labels generally only penalty-rank. An
+    # Under-direction leg fires clause (A) as S5 and pivots to the
+    # best compliant candidate; clause (C)'s chat-gain bar does
+    # not apply to a pivot (a lower-chance compliant market still
+    # beats shipping Under). No compliant candidate: labelled.
+    under_original = is_under_direction(
+        verdict.get("market_family")
+        or infer_family(verdict.get("market") or "",
+                        verdict.get("outcome") or ""),
+        verdict.get("market"), verdict.get("outcome"))
     audit_fail = bool(audit) and audit.get("verdict") == "NOT_SUPPORTED"
     story_disagrees = False
     story_chat = None
@@ -909,8 +920,11 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
             s6_target = s6_evaluation.get("target")
             s6_disagrees = (s6_target is not None
                             and s6_evaluation.get("mode") == "live")
-    clause_a = audit_fail or story_disagrees or s6_disagrees or m1_fired
-    if audit_fail and story_disagrees:
+    clause_a = (under_original or audit_fail or story_disagrees
+                or s6_disagrees or m1_fired)
+    if under_original:
+        trigger = "S5"
+    elif audit_fail and story_disagrees:
         trigger = SWAP_TRIGGER_BOTH
     elif audit_fail:
         trigger = SWAP_TRIGGER_AUDIT
@@ -961,6 +975,14 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
         if not ok_b:
             continue
         cand_chat = chat_for_candidate(cand, verdict, event)
+        if under_original:
+            # Pivot: rank compliant candidates by chat (unknown
+            # chat last), no gain bar against the Under leg.
+            gain = (cand_chat - engine_chat
+                    if cand_chat is not None
+                    and engine_chat is not None else 0.0)
+            passing.append((gain, cand_chat or 0.0, cand))
+            continue
         if engine_chat is None or cand_chat is None:
             continue  # (C) unevaluable — fail closed, no swap on this target
         gain = cand_chat - engine_chat
@@ -995,6 +1017,15 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
         # is pinned by the tests).
         target["chat"] = _chat
         target["chat_gain"] = round(_gain, 1)
+        if under_original:
+            return ("SWAP", target, trigger,
+                    "S5: Under-direction selection (rule 17) pivoted "
+                    "to %s %s @%s -- never-ship-Under is an integrity "
+                    "rule kept under C-plus; the chat-gain bar does "
+                    "not apply to a pivot%s"
+                    % (target.get("market"), target.get("outcome"),
+                       target.get("odds"),
+                       _independence_suffix(independence)))
         return ("SWAP", target, trigger,
                 "%s: swap to %s %s @%s (ĉ %.1f%% vs engine ĉ %.1f%%, "
                 "gain %+.1f pts)%s%s"
@@ -1003,6 +1034,12 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
                    engine_chat if engine_chat is not None else 0.0, _gain,
                    ("; %s" % m1_detail) if m1_fired and m1_detail else "",
                    _independence_suffix(independence)))
+    if under_original:
+        return ("KEEP_LABELLED", None, trigger,
+                "S5: Under-direction selection (rule 17) and no "
+                "compliant swap target exists -- ships labelled "
+                "VERIFIER_FLAG, never plain%s"
+                % _independence_suffix(independence))
     return ("KEEP_LABELLED", None, trigger,
             "%s: strong disagreement but no swap target clears the "
             "deterministic checks and the ĉ-gain > 2 pts — "
@@ -1912,7 +1949,11 @@ def run_goal_verifier(args, params, timestamp):
                 # whether it can reach a slip (KEEP_LABELLED never
                 # can). The revert reason keeps the original trigger
                 # so the label still names what proposed the swap.
-                if _swap_target_gate_blocks(swap_target_audit):
+                if trigger != "S5" and _swap_target_gate_blocks(
+                        swap_target_audit):
+                    # F-351: an S5 Under pivot is exempt -- reverting
+                    # it would re-ship the Under leg. The target
+                    # audit stands recorded as a label instead.
                     action = "KEEP_LABELLED"
                     reason = (
                         "GOAL_TARGET_AUDIT: swap target %s %s @%s audited "
@@ -2147,9 +2188,13 @@ def run_goal_verifier(args, params, timestamp):
         # target revert a swap. R29 story findings mention every
         # leg on a story-less board and reverting re-shipped the
         # original Under leg (M1). Story gate handles R29 downstream.
+        # F-351 C-plus: only FAIL findings revert a swap. WARN
+        # findings are labelled penalty-ranked legs (R27/R29);
+        # reverting on them re-shipped the original Under leg.
         failing_text = " ".join(
             f.get("text", "") for f in p1b_findings
-            if f.get("rule") in ("R17", "R24", "R26", "R27"))
+            if f.get("severity") == "FAIL"
+            and f.get("rule") in ("R17", "R24", "R26", "R27"))
         bad_swapped = [eid for eid in swapped_ids if eid in failing_text]
         if bad_swapped:
             swapped_verdicts, swapped_slips = _revert_swaps(
