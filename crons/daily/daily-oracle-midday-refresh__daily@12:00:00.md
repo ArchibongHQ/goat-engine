@@ -1,6 +1,6 @@
 ---
 id: daily-oracle-midday-refresh
-title: G.O.A.T. — midday refresh, 12:00
+title: GOAT AI — midday refresh, 12:00
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task

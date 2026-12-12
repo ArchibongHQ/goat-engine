@@ -1,6 +1,6 @@
 ---
 id: goat-30min-status-updates
-title: G.O.A.T. 30-minute status updates
+title: GOAT AI 30-minute status updates
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -17,7 +17,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-Peter asked (5 Dec 2026 ~22:50 WAT) for a status update every 30 minutes on what's done and pending across the overnight G.O.A.T. work, stopping when all is done. Deliver each update to the main chat (the chat this job reports to). Keep each update short: what's done since the last update, what's still pending, and any new blocker or decision Peter needs to make. Do not re-send the full history each time — only what changed plus the current pending list. Write observations to the daily log ~/memory/YYYY-MM-DD.md, not to MEMORY.md.
+Peter asked (5 Dec 2026 ~22:50 WAT) for a status update every 30 minutes on what's done and pending across the overnight GOAT AI work, stopping when all is done. Deliver each update to the main chat (the chat this job reports to). Keep each update short: what's done since the last update, what's still pending, and any new blocker or decision Peter needs to make. Do not re-send the full history each time — only what changed plus the current pending list. Write observations to the daily log ~/memory/YYYY-MM-DD.md, not to MEMORY.md.
 
 Work items to check each run (use subagent.list for agent states; verify the key facts on disk where stated — read files, do not run suite re-runs or any run-folder script):
 1. Story-merge landing (agent 99ee1e61, dispatched 22:12): merged story_selector v2026-12-05.stage1.2 to live + 6 Dec sync + story_validator + 6 Dec PREV baking. Verify on disk: live ~/workspace/goals/daily-oracle-report-pipeline/files/story_selector.py MODULE_VERSION (landed = 2026-12-05.stage1.2), and the 6 Dec drivers in ~/workspace/daily-runs/2026-12-06/ carry the fix anchors.

@@ -1,6 +1,6 @@
 ---
 id: goat-feeling-lucky
-title: G.O.A.T. — Feeling Lucky slip, 06:30
+title: GOAT AI — Feeling Lucky slip, 06:30
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -28,5 +28,5 @@ STEPS (only if the guard passes):
    Same E3 share-code route as the main slips, own journal feeling_lucky_journal.json (a re-run never mints a duplicate). Legs whose market no longer exists or whose kickoff is inside 10 min are dropped; the slip books short. One paced retry on bizCode 19411 (180 s wait). Never create a zero-leg code. If the booking fails, record the error and still send the WhatsApp failure message (no silent failure).
 3. Message: python3 ~/workspace/goals/daily-oracle-report-pipeline/files/send_feeling_lucky.py --run-dir <run folder>
    Writes feeling_lucky_message.txt (code + per-leg rationale, or the "no slip today" text if 0 legs qualified).
-4. WhatsApp send (the established route, same as the midday refresh): create a runonce cron job with delivery to the WhatsApp side chat (chat_id 63900d8c-9e95-41f7-9cae-791f1141a763), firing ~5 minutes out, whose body instructs the worker to send the message in feeling_lucky_message.txt verbatim as its final reply and do nothing else. Title it "G.O.A.T. — Feeling Lucky on WhatsApp, <date>". Do this even when 0 legs qualified (the "no slip today" message) and even when booking failed (the failure message) — Peter hears either way.
+4. WhatsApp send (the established route, same as the midday refresh): create a runonce cron job with delivery to the WhatsApp side chat (chat_id 63900d8c-9e95-41f7-9cae-791f1141a763), firing ~5 minutes out, whose body instructs the worker to send the message in feeling_lucky_message.txt verbatim as its final reply and do nothing else. Title it "GOAT AI — Feeling Lucky on WhatsApp, <date>". Do this even when 0 legs qualified (the "no slip today" message) and even when booking failed (the failure message) — Peter hears either way.
 5. Final reply to THIS chat (main chat): ONE line of status only — e.g. "Feeling Lucky: N legs booked, code sent to WhatsApp" or "Feeling Lucky: no slip today, message sent to WhatsApp" or "Feeling Lucky: booking failed, failure message sent to WhatsApp". NEVER include the booking code in this chat — the code goes to WhatsApp only.

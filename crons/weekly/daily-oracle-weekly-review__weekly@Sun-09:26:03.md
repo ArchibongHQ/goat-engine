@@ -1,6 +1,6 @@
 ---
 id: daily-oracle-weekly-review
-title: G.O.A.T. — weekly review, Sundays 09:00
+title: GOAT AI — weekly review, Sundays 09:00
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task

@@ -1,6 +1,6 @@
 ---
 id: goat-closing-sweep-t20
-title: G.O.A.T. — closing-odds sweep (T-20), every 5 min
+title: GOAT AI — closing-odds sweep (T-20), every 5 min
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task

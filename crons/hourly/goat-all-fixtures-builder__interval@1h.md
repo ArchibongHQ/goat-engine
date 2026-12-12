@@ -1,6 +1,6 @@
 ---
 id: goat-all-fixtures-builder
-title: G.O.A.T. — all-fixtures file builder (separate job)
+title: GOAT AI — all-fixtures file builder (separate job)
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -17,7 +17,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","provider":"main","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-Build and deliver the G.O.A.T. all-fixtures file for today, independent of the daily pipeline. This job exists because pipeline step 9B has no owner and has been skipped 4 of the last 5 days (F-223): the file was built only once (5 Dec, withheld), and on 6 Dec the pipeline blocked at verification, the recovery was manual and skipped step 9B, and the builder was never synced into the run folder. This job is the safety net that makes the second board happen without anyone remembering it.
+Build and deliver the GOAT AI all-fixtures file for today, independent of the daily pipeline. This job exists because pipeline step 9B has no owner and has been skipped 4 of the last 5 days (F-223): the file was built only once (5 Dec, withheld), and on 6 Dec the pipeline blocked at verification, the recovery was manual and skipped step 9B, and the builder was never synced into the run folder. This job is the safety net that makes the second board happen without anyone remembering it.
 
 Run every hour. For today's date in Africa/Lagos, let RUN = ~/workspace/daily-runs/<today's date>:
 1. GUARD: if RUN/report.html AND RUN/codes.json do NOT both exist yet (the board is not ready), exit quietly — that is normal before the board delivers. If RUN/all_fixtures_<today's date>.html already exists, exit quietly — nothing to do.
