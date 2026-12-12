@@ -236,6 +236,12 @@ def _cand_fields(c):
                          else i)(_num(c.get("imp",
                                              c.get("implied_prob")))),
         "market_id": c.get("market_id"),
+        "raw_prob": (lambda x: x * 100 if x is not None and x <= 1
+                     else x)(_num(c.get("raw_prob",
+                                        c.get("raw", c.get("prob"))))),
+        "p_push": (lambda x: x * 100 if x is not None and x <= 1
+                   else x)(_num(c.get("p_push"))),
+        "odds_check": c.get("odds_check"),
         "eligible": c.get("eligible"),
         "story_aligned": c.get("story_aligned"),
         "under": c.get("under") is True
@@ -529,6 +535,50 @@ def _swap_to(v, c, violations, reason=None):
     v["raw_edge"] = c["raw_edge"]
     if c["implied_prob"] is not None:
         v["implied_prob"] = c["implied_prob"]
+    # F-343: a swap must move the WHOLE probability basis. The old
+    # code left raw_prob/c_hat/ev_value/p_push from the gated pick,
+    # so coherence re-judged the rescued candidate on the dead
+    # pick's negative EV and no-bet it (12 Dec fresh board: every
+    # non-corners rescue died this way, 4 corners-only selections).
+    raw_prob = c.get("raw_prob")
+    if raw_prob is None and c["implied_prob"] is not None \
+            and c["raw_edge"] is not None:
+        raw_prob = c["implied_prob"] + c["raw_edge"]
+    if raw_prob is not None:
+        v["raw_prob"] = round(raw_prob, 1)
+    for stale in ("raw_prob_unshrunk", "both_halves_shrunk_prob",
+                  "both_halves_rate", "p_win", "p_draw", "p_win_dc",
+                  "dc_basis", "ranking_edge", "family_haircut"):
+        v.pop(stale, None)
+    v["p_push"] = c.get("p_push") or 0.0
+    # Odds check belongs to a market, not a fixture: never inherit
+    # the gated pick's check for the rescue market. Pipeline must
+    # refresh final selections after gating, then re-gate.
+    if c.get("odds_check"):
+        v["odds_check"] = c["odds_check"]
+        if data_honesty is not None:
+            age = data_honesty.odds_age_hours(v)
+            v["odds_age_hours"] = None if age is None else round(age, 2)
+    elif isinstance(v.get("odds_check"), dict) and \
+            (v["odds_check"].get("checked_at")
+             or v.get("odds_retrieved_at")):
+        # Candidate odds are priced from the same inventory
+        # retrieval as the gated pick, so the timestamp is truthful
+        # for the rescue market; book_odds/market move to candidate.
+        oc = dict(v["odds_check"])
+        oc.setdefault("checked_at", v.get("odds_retrieved_at"))
+        oc.update({"market": c["market"], "outcome": c["outcome"],
+                   "book_odds": c["odds"], "checked": True})
+        v["odds_check"] = oc
+        if data_honesty is not None:
+            age = data_honesty.odds_age_hours(v)
+            v["odds_age_hours"] = None if age is None else round(age, 2)
+    else:
+        v.pop("odds_check", None)
+        v["odds_age_hours"] = None
+        v["needs_odds_refresh"] = True
+    if coherence_gate is not None:
+        coherence_gate.normalise(v)
     if c["market_id"] is not None:
         v["market_id"] = c["market_id"]
     # bookAs must always name the shipped leg (early slips book from
@@ -545,6 +595,11 @@ def _swap_to(v, c, violations, reason=None):
                                    "to": "%s %s conf %s"
                                    % (c["market"], c["outcome"],
                                       c["confidence"])}
+    v["story_aligned_fallthrough"] = True
+    sp = v.get("story_pick") or {}
+    v["story_exact_match"] = bool(sp.get("market") == c["market"]
+                                  and sp.get("outcome") == c["outcome"])
+    v["story_disagrees"] = not v["story_exact_match"]
     v["decision_reason"] = (
         "board gate fall-through (%s): %s replaced by next "
         "story-aligned market %s %s at %.1f%% confidence, value edge "
