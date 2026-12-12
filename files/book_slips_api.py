@@ -845,6 +845,16 @@ HALVES_EXEMPT_CATEGORIES = ("lottery_ticket", "halves_10", "overnight",
                             "xg_10", "corners_10", "match_result_10")
 
 
+def backfill_leg_record(leg):
+    """One backfilled leg as recorded in booking/codes entries, so
+    the checklist can triple-check it like an original slip leg."""
+    return {k: leg.get(k) for k in (
+        "eventId", "home", "away", "market", "market_family",
+        "market_id", "specifier", "outcome", "odds", "kickoff_wat",
+        "ranking_penalty_pts", "combined_score_labelled",
+        "sourced_from")}
+
+
 def slip_target(category, slip, cfg):
     """(want_legs, floor, ceiling, max_legs, halves_exempt,
     rank_mode) for backfill, from the category definition."""
@@ -2358,7 +2368,7 @@ def main():
                                       "booked_legs": [],
                                       "unmatched": unmatched,
                                       "backfill_added":
-                                          [l.get("eventId") for l in
+                                          [backfill_leg_record(l) for l in
                                            _backfill_added],
                                       "shortfall": _shortfall,
                                       "error": None,
@@ -2439,7 +2449,7 @@ def main():
                                       "booked_legs": [],
                                       "unmatched": unmatched,
                                       "backfill_added":
-                                          [l.get("eventId") for l in
+                                          [backfill_leg_record(l) for l in
                                            _backfill_added],
                                       "shortfall": _shortfall,
                                       "error": None,
@@ -2584,7 +2594,7 @@ def main():
                                      "reprice": s.get("_reprice")}
                                     for s in chunk],
                     "unmatched": unmatched,
-                    "backfill_added": [l.get("eventId") for l in
+                    "backfill_added": [backfill_leg_record(l) for l in
                                        _backfill_added],
                     "shortfall": _shortfall,
                     "error": None,

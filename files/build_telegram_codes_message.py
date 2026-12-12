@@ -286,9 +286,11 @@ def build(run_dir, date):
     order += [n for n in unbooked if n not in order]
     # Achieved-name codes (2.72 odds) key by category in slips list;
     # slip names are targets (3 odds). Resolve via category too.
+    booked_entry_by_cat = {}
     for _s in codes_slips:
         if isinstance(_s, dict) and _s.get("category") and _s.get("code"):
             codes.setdefault(_s["category"], _s["code"])
+            booked_entry_by_cat[_s["category"]] = _s
     _emitted_codes = set()
     for name in order:
         raw_code = codes.get(name)
@@ -329,8 +331,12 @@ def build(run_dir, date):
             hit_rate = slip.get("estimated_hit_rate")
         is_lottery = isinstance(hit_rate, (int, float)) \
             and hit_rate < LOTTERY_HIT_RATE
+        # F-351: heading is the booked achieved-odds name, never
+        # the target name over a sub-band slip.
+        _entry = booked_entry_by_cat.get(slip_cat) or {}
+        heading = _entry.get("display_name") or name
         if is_lottery:
-            lottery_names.append(name)
+            lottery_names.append(heading)
         if code and code in _emitted_codes and name not in slips_by_name:
             continue
         if code:
@@ -365,11 +371,16 @@ def build(run_dir, date):
             legs_text = "%d/%d legs" % (n_legs, n_intended)
         else:
             legs_text = "%d legs" % n_legs
-        line = "%s — %s — %s @%s" % (name, code, legs_text,
+        line = "%s — %s — %s @%s" % (heading, code, legs_text,
                                      fmt_odds(odds) if odds is not None
                                      else "?")
         if is_lottery:
             line += " — lottery ticket"
+        _short = _entry.get("shortfall") or (
+            booked.get("shortfall") if isinstance(booked, dict)
+            else None)
+        if _short:
+            line += " — %s" % _short
         lines.append(line)
 
     lines.append("")
