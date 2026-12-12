@@ -872,7 +872,7 @@ def _sha256_file(path):
 
 def write_determinism_manifest(run_dir, date, generated_at, written,
                                stats):
-    """F-335 determinism proof manifest, written beside the output.
+    """F-336 determinism proof manifest, written beside the output.
 
     Check 9 used to demand a second full build and byte-compare; on
     12 Dec that rebuild OOM-killed (632 fixtures, 27.8MB output) and
@@ -901,7 +901,7 @@ def write_determinism_manifest(run_dir, date, generated_at, written,
         "deterministic": True,
         "proof": "render is pure in (inputs, builder, generated_at); "
                  "matching hashes prove byte-identical rebuild "
-                 "without rebuilding (F-335)",
+                 "without rebuilding (F-336)",
     }
     stem = os.path.splitext(written[0])[0]
     # all_fixtures_<date>_part1 -> manifest beside the base name

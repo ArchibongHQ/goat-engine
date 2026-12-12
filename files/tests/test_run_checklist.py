@@ -910,7 +910,7 @@ class TestRepFixtures(ChecklistCase):
                                    "all_fixtures_2026-12-02.html")
             with open(fx_path, "w") as f:
                 f.write(self.fx_html)
-            # F-335: determinism proof manifest (no second build).
+            # F-336: determinism proof manifest (no second build).
             spec_b = importlib.util.spec_from_file_location(
                 "build_fixtures_file",
                 os.path.join(FILES, "build_fixtures_file.py"))

@@ -14,7 +14,7 @@ Commands:
     send_telegram.py send-text --chat-id <id> --file <text file> [--artifact <name>]
     send_telegram.py send-document --chat-id <id> --file <path> [--caption <text>] [--artifact <name>]
 
---artifact names the ledger artifact (F-335, 12 Dec 2026): send-text
+--artifact names the ledger artifact (F-336, 12 Dec 2026): send-text
 defaults to codes_text and send-document to the file basename, but a
 withheld/other notice MUST pass its own artifact (e.g.
 all_fixtures_withheld) -- hardcoding codes_text made the 12 Dec
@@ -611,7 +611,7 @@ def main(argv):
     p.add_argument("--artifact", default=None,
                    help="ledger artifact label (default codes_text); pass "
                         "e.g. all_fixtures_withheld for a withheld notice "
-                        "so it never clashes with the codes text (F-335)")
+                        "so it never clashes with the codes text (F-336)")
     p.add_argument("--reply-markup-file", default=None,
                    help="attach an inline keyboard: path to a JSON file "
                         "with {\"inline_keyboard\": [[...]]}; attached to "
@@ -631,7 +631,7 @@ def main(argv):
     p.add_argument("--artifact", default=None,
                    help="ledger artifact label (default: file basename); "
                         "pass e.g. all_fixtures for the fixtures file "
-                        "(F-335)")
+                        "(F-336)")
     p.add_argument("--ledger", default=dl.DEFAULT_LEDGER_PATH)
     p.add_argument("--run-date", default=None,
                    help="run date YYYY-MM-DD (default: today in Africa/Lagos)")

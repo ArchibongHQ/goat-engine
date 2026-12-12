@@ -108,7 +108,7 @@ DEFAULT_CRONS_DIR = os.path.expanduser(
 
 def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
                            date=None):
-    """F-335 deliver-stage completeness validation, run BEFORE the
+    """F-336 deliver-stage completeness validation, run BEFORE the
     deliver stage may record ok -- not discovered at 06:05.
 
     At deliver time WhatsApp jobs have not fired and main-chat
@@ -395,14 +395,14 @@ def main(argv=None):
     p.add_argument("--detail", default="")
     p.add_argument("--validate-delivery", action="store_true",
                    help="deliver stage only: validate delivery "
-                        "completeness plan before recording ok (F-335); "
+                        "completeness plan before recording ok (F-336); "
                         "gaps record the stage failed, naming them")
     p.add_argument("--ledger", default=None)
     p.add_argument("--crons-dir", default=None)
 
     p = sub.add_parser("validate-delivery",
                        help="validate the delivery completeness plan "
-                            "(F-335); exit 2 naming gaps")
+                            "(F-336); exit 2 naming gaps")
     p.add_argument("--run-dir", required=True)
     p.add_argument("--ledger", default=None)
     p.add_argument("--crons-dir", default=None)

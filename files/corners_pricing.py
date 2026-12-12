@@ -113,7 +113,13 @@ def _side_rates(ngr, side):
             if isinstance(x.get("corners_for"), (int, float))
             and isinstance(x.get("corners_against"), (int, float))]
     if not rows:
-        return None
+        # F-335 fallback: lastxextended -> season labelled (provenance in gs)
+        f, a, n, _src = gs._ng_side_rates(d, "corners")
+        if f is None:
+            return None
+        prior = (d.get("corners") or {}).get("league_mean_prior")
+        return (f, a if a is not None else f, int(n),
+                prior if isinstance(prior, (int, float)) and 2.0 < prior < 8.0 else None)
     n = d.get("matches_with_data") or len(rows)
     f = sum(x["corners_for"] for x in rows) / len(rows)
     saf = (d.get("season_average_fallback") or {}).get("corner_kicks") or {}

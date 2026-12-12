@@ -1,4 +1,4 @@
-"""F-335 (12 Dec 2026): permanent delivery fix.
+"""F-336 (12 Dec 2026): permanent delivery fix.
 
 12 Dec board: Telegram all-fixtures withheld notice refused (send-text
 hardcoded codes_text, already SENT) -> NEVER_ATTEMPTED; WhatsApp

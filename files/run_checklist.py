@@ -1621,7 +1621,7 @@ def main():
     # mode too, exactly like a WARN on blocking book-live, which
     # legitimately WARNs on dropped legs).
     # verify_fixtures_file.py check 9 (determinism) is proven by the
-    # builder's proof manifest (F-335: input/builder/output hashes, no
+    # builder's proof manifest (F-336: input/builder/output hashes, no
     # second build -- that rebuild OOM-killed 12 Dec). 9/9 required.
     fx_date = os.path.basename(run.rstrip("/"))
     fx_expected = "all_fixtures_%s.html" % fx_date
@@ -1675,7 +1675,7 @@ def main():
                       + (f"; {failed_line}" if failed_line else ""))
                 set_("rep-fixtures", "FAIL", ev[:400])
             elif 9 in fx_failed:
-                # F-335: check 9 is proven by the builder's determinism
+                # F-336: check 9 is proven by the builder's determinism
                 # proof manifest (hashes, no rebuild -- the 12 Dec
                 # second build OOM-killed). No manifest / mismatch is
                 # a real FAIL naming determinism unproven; the old
@@ -1688,7 +1688,7 @@ def main():
                 set_("rep-fixtures", "PASS",
                      f"{fx_name} ({os.path.getsize(fx_path) / 1024 / 1024:.1f} MB): "
                      "verify_fixtures_file.py checks 1-9 PASS "
-                     "(determinism by proof manifest, F-335)")
+                     "(determinism by proof manifest, F-336)")
     # results / calibration: yesterday's run folder
     run_date = os.path.basename(run.rstrip("/"))
     try:

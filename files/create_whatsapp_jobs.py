@@ -20,7 +20,7 @@ The job text is built from the run folder's own artifacts (codes.json
 for codes/legs/odds, verdicts.json + fixtures.json for the counts,
 slips_config.json for the board order) — the codes are read, never
 minted, and nothing here books or sends; each created job SELF-RECORDS its
-delivery in the ledger (F-320/F-335) immediately before its final
+delivery in the ledger (F-320/F-336) immediately before its final
 reply, so a fired job can never again read NEVER_ATTEMPTED. The
 Feeling Lucky code is never included (same rule as the Telegram text).
 
@@ -244,7 +244,7 @@ LEDGER_CLI = os.path.expanduser(
 
 
 def self_record_instruction(date_str, job_id, artifact, source_file=None):
-    """F-335: the job records its own delivery (F-320 evidence) just
+    """F-336: the job records its own delivery (F-320 evidence) just
     before the final reply -- the reply IS the delivery, so recording
     after it is impossible and recording by a later coordinator was
     exactly what was forgotten on 12 Dec (WhatsApp board/all-fixtures/
@@ -287,7 +287,7 @@ def build_board_body(run_dir, date_str, corrected):
 
 def build_fixtures_body(run_dir, date_str, withheld_reason=None):
     if withheld_reason is not None:
-        # F-335 withheld variant: the fixtures file exists but is
+        # F-336 withheld variant: the fixtures file exists but is
         # withheld (e.g. determinism unverified, 12 Dec) or missing.
         # The family must still be delivered -- as an honest notice
         # under its own artifact -- never silently NEVER_ATTEMPTED.
@@ -397,7 +397,7 @@ def create(args):
               file=sys.stderr)
         return 1
     print(f"create_whatsapp_jobs: wrote {fx_job}")
-    # Feeling Lucky job (F-335): created here too when its message
+    # Feeling Lucky job (F-336): created here too when its message
     # exists, self-recording -- hand-created jobs never recorded.
     fl_path = os.path.join(run_dir, "feeling_lucky_message.txt")
     if os.path.exists(fl_path) and not feeling_lucky_job_exists(
@@ -440,7 +440,7 @@ def main(argv=None):
                         "withheld-notice job (artifact "
                         "all_fixtures_withheld) instead of the file job; "
                         "auto-detected when all_fixtures_withheld_"
-                        "<date>.txt exists (F-335)")
+                        "<date>.txt exists (F-336)")
     p.add_argument("--feeling-lucky-at", default=None,
                    help="feeling-lucky job time (default <date>T06:12:00); "
                         "job created when feeling_lucky_message.txt exists")

@@ -111,7 +111,7 @@ def main():
     ap.add_argument("--manifest", default=None,
                     help="determinism proof manifest (default: "
                          "all_fixtures_<date>.manifest.json in run dir; "
-                         "F-335, no rebuild needed)")
+                         "F-336, no rebuild needed)")
     ap.add_argument("--codes-json", default=None)
     args = ap.parse_args()
 
@@ -428,7 +428,7 @@ def main():
         % os.path.basename(args.html).replace("all_fixtures_", "")
         .replace(".html", "").replace("_part1", "").replace("_part2", ""))
     if not args.second_html and os.path.exists(manifest_path):
-        # F-335: proof manifest, NO rebuild. Re-hash (streaming) the
+        # F-336: proof manifest, NO rebuild. Re-hash (streaming) the
         # output, every recorded input, and the builder; all must
         # match the manifest. Render is pure in those + generated_at,
         # so matching hashes prove byte-identical rebuild. The old
@@ -476,7 +476,7 @@ def main():
         c9 = html_text == html2
     else:
         ev9.append("no second file and no proof manifest — rebuild "
-                   "with the manifest-writing builder (F-335) or "
+                   "with the manifest-writing builder (F-336) or "
                    "supply --second-html")
         c9 = False
     record(9, "Determinism", c9, ev9)
