@@ -906,9 +906,19 @@ class TestRepFixtures(ChecklistCase):
         with open(os.path.join(self.dir, "football_data.json"), "w") as f:
             json.dump({"coverage": {"covered": 0}}, f)
         if self.fx_html is not None:
-            with open(os.path.join(self.dir,
-                                   "all_fixtures_2026-12-02.html"), "w") as f:
+            fx_path = os.path.join(self.dir,
+                                   "all_fixtures_2026-12-02.html")
+            with open(fx_path, "w") as f:
                 f.write(self.fx_html)
+            # F-335: determinism proof manifest (no second build).
+            spec_b = importlib.util.spec_from_file_location(
+                "build_fixtures_file",
+                os.path.join(FILES, "build_fixtures_file.py"))
+            bff = importlib.util.module_from_spec(spec_b)
+            spec_b.loader.exec_module(bff)
+            bff.write_determinism_manifest(
+                self.dir, "2026-12-02", "2026-12-02 06:00 WAT",
+                [fx_path], {"fixtures": 1})
 
     def test_missing_file_fails_nonblocking(self):
         # The 3 Dec run folder has no all-fixtures file: the item must
@@ -924,7 +934,7 @@ class TestRepFixtures(ChecklistCase):
         code, items = self.check()
         self.assertEqual(items["rep-fixtures"]["status"], "PASS",
                          items["rep-fixtures"]["evidence"])
-        self.assertIn("checks 1-8 PASS", items["rep-fixtures"]["evidence"])
+        self.assertIn("checks 1-9 PASS", items["rep-fixtures"]["evidence"])
 
     def test_broken_file_fails_but_does_not_stop_run(self):
         # The (d) summary claims 2 markets but only 1 row is rendered:
