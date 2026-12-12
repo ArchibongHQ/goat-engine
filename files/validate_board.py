@@ -449,8 +449,13 @@ def main():
         try:
             # F-339: stream slim rows; whole-loading 774MB events.json
             # OOM-killed this validator under the checklist (exit -9).
+            # F-341: prefer the sha256-bound slim index (written by
+            # acquire.py / refreshed by run_checklist.py); any index
+            # miss falls back to the streaming parse, and supplied-
+            # but-unreadable events still fail closed below.
             import fixture_stream
-            ev_list = fixture_stream.load_gate_events(events_path)
+            ev_list, _ev_source = \
+                fixture_stream.load_gate_events_cached(events_path)
             if not ev_list:
                 raise ValueError("no events streamed from file")
             ev_by_id = {e.get("eventId"): e for e in ev_list

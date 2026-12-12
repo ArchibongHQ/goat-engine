@@ -593,11 +593,17 @@ def main():
     # F-339: events.json is ~774MB of market inventory; whole-loading it
     # here AND in the validator subprocess OOM-killed the validator
     # (exit -9, 12 Dec checklist 8 FAIL cascade). Stream slim gate rows.
+    # F-341: prefer the sha256-bound slim index acquire.py writes beside
+    # events.json; on any miss stream-parse and refresh the index so the
+    # validator subprocess below (and checklist re-runs) hit the index
+    # instead of re-parsing 41-68s against the 120s validator timeout.
+    # Fallback-safe: a stale/corrupt index can never serve rows.
     _ev_path = os.path.join(run, "events.json")
     if os.path.exists(_ev_path):
         sys.path.insert(0, HERE)
         import fixture_stream
-        events = fixture_stream.load_gate_events(_ev_path)
+        events, _ev_source = fixture_stream.load_gate_events_cached(
+            _ev_path, refresh_index=True)
         ev_err = None if events else "events.json unreadable or empty (streamed)"
         if not events:
             events = []
