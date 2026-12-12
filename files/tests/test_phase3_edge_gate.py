@@ -237,7 +237,7 @@ class DecidePickGatedTests(unittest.TestCase):
                  _cand("Over/Under", "Over 2.5", -5.0)]
         d = gs.decide_pick(cands, _verdict("1X2", "Home"))
         self.assertIs(d["pick"], cands[0])
-        self.assertEqual(len(d["story_fallthrough"]), 1)
+        self.assertEqual(len(d["story_fallthrough"]), 2)  # F-351: all story entries recorded, exact chosen
         self.assertTrue(d["story_fallthrough"][0]["chosen"])
         self.assertEqual(d["gated_pool_size"], 2)
 
@@ -259,7 +259,7 @@ class DecidePickGatedTests(unittest.TestCase):
         self.assertTrue(d["story_candidate_found"])
         self.assertFalse(d["story_disagrees"])
         self.assertEqual(d["story_market_used"]["outcome"], "Over 2.5")
-        self.assertEqual(len(d["story_fallthrough"]), 1)
+        self.assertEqual(len(d["story_fallthrough"]), 2)  # F-351: all story entries recorded, exact chosen
         self.assertTrue(d["story_fallthrough"][0]["matched"])
         self.assertTrue(d["story_fallthrough"][0]["chosen"])
         self.assertEqual(d["story_fallthrough"][0]["edge"], -3.0)
@@ -278,7 +278,7 @@ class DecidePickGatedTests(unittest.TestCase):
         self.assertIs(d["pick"], cands[0])
         self.assertEqual(d["story_market_used"]["story"], "GOALS")
         self.assertFalse(d["story_disagrees"])
-        self.assertEqual(len(d["story_fallthrough"]), 1)
+        self.assertEqual(len(d["story_fallthrough"]), 2)  # F-351: all story entries recorded, exact chosen
         self.assertEqual(d["story_fallthrough"][0]["edge"], -1.0)
 
     def test_no_story_market_priced_best_available_assigned(self):
@@ -341,7 +341,7 @@ class DecidePickGatedTests(unittest.TestCase):
         d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5"))
         self.assertIs(d["pick"], cands[0])
         self.assertEqual(d["story_market_used"]["market"], "Over/Under")
-        self.assertEqual(len(d["story_fallthrough"]), 1)
+        self.assertEqual(len(d["story_fallthrough"]), 2)  # F-351: all story entries recorded, exact chosen
 
     def test_story_markets_in_order(self):
         sm = [{"story": "GOALS", "market": "Over/Under",
@@ -500,7 +500,7 @@ class MergePhase3Tests(unittest.TestCase):
         self.assertFalse(v["story_disagrees"])
         self.assertEqual(v["story_pick"]["outcome"], "Over 2.5")
         self.assertEqual(v["story_market_used"]["outcome"], "Over 2.5")
-        self.assertEqual(len(v["story_fallthrough"]), 1)
+        self.assertEqual(len(v["story_fallthrough"]), 2)  # F-351 recorded entries
         self.assertTrue(v["story_fallthrough"][0]["matched"])
         self.assertTrue(v["story_fallthrough"][0]["chosen"])
         # The downstream gate releases the leg.

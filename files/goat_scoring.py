@@ -1800,11 +1800,9 @@ def _decide_pick_story_binds(cands, story_verdict):
     the story selector assigns the market. Negative EV, value edge,
     confidence, data-thin and eligibility flags NEVER block analysis
     or assignment; they are labels/ranking penalties downstream
-    (F-351). Among the priced story markets (exact pick plus
-    same-side fall-through entries, which are story-aligned) the
-    highest-edge market is assigned, story order breaking ties
-    (F-308: story order alone must not let a low-edge Or-Over leg
-    beat a higher-edge aligned market); opposite-side and
+    (F-351). The exact story pick binds when priced; same-side
+    fall-through entries assign in story order only when the exact
+    pick is unpriced or pivoted; opposite-side and
     family-only candidates are unaligned. Only an Under-direction
     story market pivots (rule 17); if no story market is priced at
     all, the best available non-Under candidate is assigned and the
@@ -1874,10 +1872,12 @@ def _decide_pick_story_binds(cands, story_verdict):
     pre=max(non_under, key=_rank)
     pick=None; story_market_used=None
     if hits:
-        # F-308/F-351: max edge among story-aligned markets, story
-        # order breaks exact ties only.
-        _idx, entry, pick, rec=max(
-            hits, key=lambda h: (_edge(h[2]), _raw(h[2]), -h[0]))
+        # C-plus/F-351: the exact story pick binds when priced --
+        # the story selector assigns, edge never overrides it
+        # (max-EDGE assignment deleted F-350; F-308 max-edge among
+        # aligned superseded). Fall-through entries assign in
+        # story order only when the exact pick is unpriced/pivoted.
+        _idx, entry, pick, rec=min(hits, key=lambda h: h[0])
         rec["chosen"]=True
         story_market_used=entry
     elif story_verdict:
