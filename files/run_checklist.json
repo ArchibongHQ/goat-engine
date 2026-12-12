@@ -4,7 +4,7 @@
     {
       "blocking": true,
       "id": "acq-srl",
-      "rule": "Plan \u00a73, permanent guard (Peter, 1 Dec 2026)",
+      "rule": "Plan §3, permanent guard (Peter, 1 Dec 2026)",
       "stage": "A. Acquisition & identity",
       "title": "SRL guard: zero SRL (simulated) fixtures in the analysis universe (verdicts)",
       "verify": "Scan the verdicts for league containing SRL or a team name ending in Srl; a record may remain in the raw events.json if acquired before the guard was implemented, but it must be excluded from the verdicts and from every slip."
@@ -12,7 +12,7 @@
     {
       "blocking": true,
       "id": "acq-count",
-      "rule": "Plan \u00a73",
+      "rule": "Plan §3",
       "stage": "A. Acquisition & identity",
       "title": "Fixture count reconciles: sweep total = events.json records; every event has odds + market inventory",
       "verify": "fixtures.json totalNum vs len(events.json); every event has odds.markets non-empty."
@@ -20,7 +20,7 @@
     {
       "blocking": true,
       "id": "acq-identity",
-      "rule": "Plan \u00a76 rule 11",
+      "rule": "Plan §6 rule 11",
       "stage": "A. Acquisition & identity",
       "title": "Junior/senior identity: every fixture keyed by sr:match eventId; level labelled (Senior/U21/U23/Women's); Senior primary where both exist",
       "verify": "events.json eventIds unique; level field present on every verdict; no two fixtures share an eventId."
@@ -28,7 +28,7 @@
     {
       "blocking": false,
       "id": "acq-enrich",
-      "rule": "Plan \u00a76, enrichment standard (1 Dec 2026)",
+      "rule": "Plan §6, enrichment standard (1 Dec 2026)",
       "stage": "A. Acquisition & identity",
       "title": "Enrichment: every fixture enriched (gismo stats; xG/Elo/weather where available); gaps recorded 'Not publicly available', never invented",
       "verify": "coverage.json shares; spot-check nulls are recorded, not filled."
@@ -36,31 +36,39 @@
     {
       "blocking": false,
       "id": "acq-xg-fresh",
-      "rule": "F12 (8 Dec 2026): xG freshness gate \u2014 fail the xG step loudly on stale data, never silently reuse yesterday's values; degrade to goals-only",
+      "rule": "F12 (8 Dec 2026): xG freshness gate — fail the xG step loudly on stale data, never silently reuse yesterday's values; degrade to goals-only",
       "stage": "A. Acquisition & identity",
       "title": "xG freshness: today's 22:00 prep fetch joined into verdicts (verdict[\"xg\"]), or the board shipped goals-only with the failure logged",
-      "verify": "xg_join_<date>.json exists with status ok (manifest run_date == today, no stopped_early) \u2014 PASS with coverage in evidence; status failed or report missing \u2014 FAIL (non-blocking: the board still ships, goals-only; the xG step failure is the loud signal, recorded here and in the run log)."
+      "verify": "xg_join_<date>.json exists with status ok (manifest run_date == today, no stopped_early) — PASS with coverage in evidence; status failed or report missing — FAIL (non-blocking: the board still ships, goals-only; the xG step failure is the loud signal, recorded here and in the run log)."
     },
     {
       "blocking": false,
       "id": "acq-fd-proof",
       "rule": "Holistic plan E1 (1 Dec 2026): football-data six uses proved live",
       "stage": "A. Acquisition & identity",
-      "title": "Football-data six uses proved live: base rates, measured Both Halves, shrinkage targets, xG, closing consensus, backtest \u2014 each with a checkable artifact (football_data_proof.json)",
+      "title": "Football-data six uses proved live: base rates, measured Both Halves, shrinkage targets, xG, closing consensus, backtest — each with a checkable artifact (football_data_proof.json)",
       "verify": "football_data_proof.json: uses 1-4, 5a, 6 PASS; use 5b PASS or TIME_GATED to the morning scoring run after the run date."
     },
     {
       "blocking": true,
       "id": "an-checklist",
-      "rule": "Plan \u00a76 rule 13 (+ rule 23)",
+      "rule": "Plan §6 rule 13 (+ rule 23)",
       "stage": "B. Analysis correctness",
       "title": "Market checklist: every offered family priced per fixture (16 canonical keys); evaluated-not-selected recorded with a reason",
       "verify": "Every verdict's evaluated_families covers the families the event offers; canonical keys only."
     },
     {
       "blocking": true,
+      "id": "an-corners-priced",
+      "rule": "F-335 corners pricing collapse",
+      "stage": "B. Analysis correctness",
+      "title": "Corners priced when offered: offered>=20 fixtures and priced==0 fails",
+      "verify": "Count fixtures offering a corner market in events.json vs verdicts with priced corners evaluated_families (best_line or combined_score>0)."
+    },
+    {
+      "blocking": true,
       "id": "an-no-under",
-      "rule": "Plan \u00a76 rule 17",
+      "rule": "Plan §6 rule 17",
       "stage": "B. Analysis correctness",
       "title": "No Under-direction selection anywhere (rule 17)",
       "verify": "validate_board.py R17."
@@ -68,15 +76,15 @@
     {
       "blocking": true,
       "id": "an-dnb",
-      "rule": "Plan \u00a76 rule 25",
+      "rule": "Plan §6 rule 25",
       "stage": "B. Analysis correctness",
       "title": "DNB/DC arithmetic by the EV method; p_win/p_draw recorded on every DNB verdict",
-      "verify": "validate_board.py R25 (EV edge within \u00b11.5 pts; missing fields fail)."
+      "verify": "validate_board.py R25 (EV edge within ±1.5 pts; missing fields fail)."
     },
     {
       "blocking": true,
       "id": "an-halves",
-      "rule": "Plan \u00a76 rule 13",
+      "rule": "Plan §6 rule 13",
       "stage": "B. Analysis correctness",
       "title": "Win Either Half cross-check: p_win_h1/p_win_h2/p_win_match recorded; implied match-win within 10 pts of the 1X2 win probability",
       "verify": "validate_board.py R13."
@@ -84,7 +92,7 @@
     {
       "blocking": false,
       "id": "an-halves-data",
-      "rule": "Plan \u00a76 rules 4/5/13",
+      "rule": "Plan §6 rules 4/5/13",
       "stage": "B. Analysis correctness",
       "title": "Both Halves from half-level data only; H2H min 5 meetings + shrinkage; small samples regressed to the league mean",
       "verify": "Every Both Halves AND Win Either Half selection's event carries half-level data (season goals/timeline); every Win Either Half has a >=5-meeting H2H sample."
@@ -92,7 +100,7 @@
     {
       "blocking": true,
       "id": "an-rule21",
-      "rule": "Plan \u00a76 rule 21",
+      "rule": "Plan §6 rule 21",
       "stage": "B. Analysis correctness",
       "title": "Every analyzable fixture has a selection; no-bet only for kicked-off / no markets / SRL (max 2 data-void no-bets)",
       "verify": "validate_board.py R21."
@@ -100,7 +108,7 @@
     {
       "blocking": true,
       "id": "an-score",
-      "rule": "Plan \u00a76 rule 22",
+      "rule": "Plan §6 rule 22",
       "stage": "B. Analysis correctness",
       "title": "Combined score recomputes from the breakdown; band discount applied once (confidence already discounted)",
       "verify": "validate_board.py R22."
@@ -108,9 +116,9 @@
     {
       "blocking": false,
       "id": "an-previews",
-      "rule": "Plan \u00a76 rule 16",
+      "rule": "Plan §6 rule 16",
       "stage": "B. Analysis correctness",
-      "title": "Rule 16 previews: every fixture \u22651 targeted search; top ~20 + near-gate + uncertain get the full 10-source treatment; facts cross-verified from a second source",
+      "title": "Rule 16 previews: every fixture ≥1 targeted search; top ~20 + near-gate + uncertain get the full 10-source treatment; facts cross-verified from a second source",
       "verify": "Every verdict records previews_found (or 'no further previews exist'); top 20 + near-gate (|raw_edge| <= 3) + thin-data selections show >=10."
     },
     {
@@ -119,20 +127,20 @@
       "rule": "D-20 (10 Dec 2026)",
       "stage": "B. Analysis correctness",
       "title": "Scored-share floor: the share of markets actually scored is published in the board header with a 95% floor; 'logged only' residue itemised",
-      "verify": "scored_share.json exists and is available; scored_share >= 95% (PASS) or below the floor and flagged in the header with the residue listed (non-blocking FAIL \u2014 the board still ships; the shortfall is printed, not hidden)."
+      "verify": "scored_share.json exists and is available; scored_share >= 95% (PASS) or below the floor and flagged in the header with the residue listed (non-blocking FAIL — the board still ships; the shortfall is printed, not hidden)."
     },
     {
       "blocking": true,
       "id": "an-verifier",
-      "rule": "Plan \u00a7C1, design \u00a73/\u00a77 (merged verifier P1+P2)",
+      "rule": "Plan §C1, design §3/§7 (merged verifier P1+P2)",
       "stage": "B. Analysis correctness",
       "title": "Merged verifier: gate ran, verdict file produced, 100% of slip legs reviewed, swap log complete and schema-valid",
-      "verify": "goat_verifier.py exit 0 (PASS / PASS_WITH_SWAPS / PASS_LABELLED); verifier_result_<date>.json legs cover every slip leg exactly once; verifier_swaps_<date>.json records are schema-valid per \u00a77.1. Report-only until --verifier-blocking is passed (OD9/OD10). NOTE: the template blocking=true here is overridden at runtime to false unless --verifier-blocking is passed (run_checklist.py) -- the effective default is non-blocking."
+      "verify": "goat_verifier.py exit 0 (PASS / PASS_WITH_SWAPS / PASS_LABELLED); verifier_result_<date>.json legs cover every slip leg exactly once; verifier_swaps_<date>.json records are schema-valid per §7.1. Report-only until --verifier-blocking is passed (OD9/OD10). NOTE: the template blocking=true here is overridden at runtime to false unless --verifier-blocking is passed (run_checklist.py) -- the effective default is non-blocking."
     },
     {
       "blocking": true,
       "id": "slip-build",
-      "rule": "Plan \u00a714",
+      "rule": "Plan §14",
       "stage": "C. Slips & booking",
       "title": "Slip construction: 13 categories, max 40 legs each, one leg per match, ranked by combined score (3 odds by c_hat); no Agree/Modify slips, no All-selections slip",
       "verify": "slips.json: leg counts <=40, unique eventIds per slip, categories match the approved 13 (3 odds, Top 5, 100 odds, 1000 odds, Lottery ticket, 20,000 odds, Defensible 10, Match result 10, Halves 10, Corners 10, xG 10, NONSENIOR, Overnight), legs ranked by combined score (3 odds by c_hat — carried as the leg's confidence field), no banned category names."
@@ -140,7 +148,7 @@
     {
       "blocking": true,
       "id": "slip-merge",
-      "rule": "Plan \u00a76 rule 24",
+      "rule": "Plan §6 rule 24",
       "stage": "C. Slips & booking",
       "title": "Merge-before-book: booking only after ALL batches merged; finalize reads the freshly built slips file",
       "verify": "Booking file's leg sets equal the slips file's leg sets per category."
@@ -148,7 +156,7 @@
     {
       "blocking": true,
       "id": "slip-validate",
-      "rule": "Plan \u00a76 rule 26",
+      "rule": "Plan §6 rule 26",
       "stage": "C. Slips & booking",
       "title": "Board validation: validate_board.py exit 0 on the merged verdicts + slips (blocking)",
       "verify": "validate_board.py exit code and RESULT line."
@@ -156,7 +164,7 @@
     {
       "blocking": true,
       "id": "book-live",
-      "rule": "Plan \u00a76 rule 24",
+      "rule": "Plan §6 rule 24",
       "stage": "C. Slips & booking",
       "title": "Live bookAs validation: every leg validated against the LIVE inventory before the E3 call; market-id fallbacks only where the (id, specifier) pair is unique",
       "verify": "Booking file: unmatched list empty (or each drop reasoned); fallbacks listed."
@@ -164,7 +172,7 @@
     {
       "blocking": true,
       "id": "book-buffer",
-      "rule": "Plan \u00a76 + standing booking rule",
+      "rule": "Plan §6 + standing booking rule",
       "stage": "C. Slips & booking",
       "title": "Live odds re-read; 10-minute kickoff buffer; legs skipped only if the market is gone or kickoff is inside 10 min; booked at whatever live odds",
       "verify": "Booking file: unmatched reasons are only kickoff_too_close / kickoff_unknown / fetch_failed:* / already_started:* / bind_error:* / BOOK_AS_NOT_OFFERED."
@@ -172,7 +180,7 @@
     {
       "blocking": true,
       "id": "book-verify",
-      "rule": "Plan \u00a76 + booking discipline",
+      "rule": "Plan §6 + booking discipline",
       "stage": "C. Slips & booking",
       "title": "Codes verified: every code in codes.json appears in the booking file with requested = booked; recomputed totals match; unique events = leg counts; superseded codes listed as never-to-use",
       "verify": "Recompute the product of bound odds per slip; compare with the recorded total; every booked slip has a code and a codes.json entry; ticket legs = booked legs; every shortfall accounted for in unmatched; no superseded code delivered; booked legs' (marketId, specifier, outcome) triple matches the slip legs."
@@ -180,7 +188,7 @@
     {
       "blocking": true,
       "id": "rep-build",
-      "rule": "Plan \u00a78",
+      "rule": "Plan §8",
       "stage": "D. Report & delivery",
       "title": "Report built: every fixture listed with raw-data dropdown, selection + rationale, full market inventory; dashboard tallies match the verdicts file",
       "verify": "report.html exists; fixture count = verdicts count; Selection/No-bet badges match the tally."
@@ -188,34 +196,34 @@
     {
       "blocking": false,
       "id": "rep-fixtures",
-      "rule": "Plan \u00a78 step 9B; fixtures plan \u00a76 (Peter, 2 Dec 2026)",
+      "rule": "Plan §8 step 9B; fixtures plan §6 (Peter, 2 Dec 2026)",
       "stage": "D. Report & delivery",
       "title": "All-fixtures file built and verified (step 9B): all_fixtures_<date>.html exists in the run folder and verify_fixtures_file.py passes on it",
-      "verify": "all_fixtures_<date>.html (date = run-folder date) exists in the run folder; verify_fixtures_file.py run on it passes checks 1-8 (fixture presence, dropdown content, markets completeness, enrichment presence, MSport-only odds comparison, size, HTML validity, no booking data). Check 9 (determinism) passes only when a second build is supplied via --second-html, so it is proven by step 9B's own two-build verify (the 2 Dec dry run: 9/9) and recorded as such here \u2014 the checklist never passes --second-html the delivered file itself, which would make check 9 vacuous. A missing file, a verifier error, or any failing check 1-8 FAILs this item; the item is NON-blocking, so the failure never stops the run or blocks delivery \u2014 the fixtures file is sent as WITHHELD naming the failing check (step 9B failure rule)."
+      "verify": "all_fixtures_<date>.html (date = run-folder date) exists in the run folder; verify_fixtures_file.py run on it passes checks 1-8 (fixture presence, dropdown content, markets completeness, enrichment presence, MSport-only odds comparison, size, HTML validity, no booking data). Check 9 (determinism) passes only when a second build is supplied via --second-html, so it is proven by step 9B's own two-build verify (the 2 Dec dry run: 9/9) and recorded as such here — the checklist never passes --second-html the delivered file itself, which would make check 9 vacuous. A missing file, a verifier error, or any failing check 1-8 FAILs this item; the item is NON-blocking, so the failure never stops the run or blocks delivery — the fixtures file is sent as WITHHELD naming the failing check (step 9B failure rule)."
     },
     {
       "blocking": true,
       "id": "rep-calib",
-      "rule": "Plan \u00a76 rule 26 + \u00a79",
+      "rule": "Plan §6 rule 26 + §9",
       "stage": "D. Report & delivery",
       "title": "Results & calibration (from day 2): yesterday's results fetched and scored, results.json written, post-mortem strip in the report, CLV computed",
-      "verify": "results.json in yesterday's run folder; report opens with the post-mortem strip. N/A on day 1. Also carries the OddsPapi cost-cap FAIL when a cost feed exists (not yet \u2014 the manifest reports not_available until the counting feed lands; December usage known so far: 8 calls used, 242 left): a cap breach FAILs this item and stops a --final run."
+      "verify": "results.json in yesterday's run folder; report opens with the post-mortem strip. N/A on day 1. Also carries the OddsPapi cost-cap FAIL when a cost feed exists (not yet — the manifest reports not_available until the counting feed lands; December usage known so far: 8 calls used, 242 left): a cap breach FAILs this item and stops a --final run."
     },
     {
       "blocking": true,
       "id": "rep-deliver",
-      "rule": "Plan \u00a72 + delivery discipline",
+      "rule": "Plan §2 + delivery discipline",
       "stage": "D. Report & delivery",
       "title": "Delivered in chat at 06:00 WAT with the report + all codes and the honest notes (pre-06:00 fixtures, SRL, lottery-ticket flags, superseded codes)",
-      "verify": "Confirmed on delivery; PENDING at build time. In --final mode a PENDING rep-deliver does not stop the run \u2014 it closes when the checklist is re-run with --delivered at delivery time."
+      "verify": "Confirmed on delivery; PENDING at build time. In --final mode a PENDING rep-deliver does not stop the run — it closes when the checklist is re-run with --delivered at delivery time."
     },
     {
       "blocking": true,
       "id": "wa-deliver",
-      "rule": "Plan \u00a72 + delivery discipline (standing fix, 9 Dec 2026: the 9 Dec corrected board reached Telegram + main chat but never WhatsApp because the recovery path had no WhatsApp step)",
+      "rule": "Plan §2 + delivery discipline (standing fix, 9 Dec 2026: the 9 Dec corrected board reached Telegram + main chat but never WhatsApp because the recovery path had no WhatsApp step)",
       "stage": "D. Report & delivery",
       "title": "WhatsApp delivery jobs created (board + all-fixtures): the two runonce jobs goat-board-whatsapp-<date> and goat-all-fixtures-whatsapp-<date> exist for the run date, created immediately after Telegram delivery",
-      "verify": "Both runonce job definition files exist in the goal's crons/runonce/ directory for the run date. PENDING at build time. In --final mode a PENDING wa-deliver does not stop the run \u2014 it closes when the checklist is re-run with --delivered at delivery time, and only then if both job files exist on disk; a close re-run with either job missing FAILs this item."
+      "verify": "Both runonce job definition files exist in the goal's crons/runonce/ directory for the run date. PENDING at build time. In --final mode a PENDING wa-deliver does not stop the run — it closes when the checklist is re-run with --delivered at delivery time, and only then if both job files exist on disk; a close re-run with either job missing FAILs this item."
     },
     {
       "blocking": false,

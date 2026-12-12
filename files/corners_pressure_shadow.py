@@ -38,6 +38,7 @@ import re
 import sys
 
 import corners_pricing as cp
+import fixture_stream
 
 __all__ = [
     "BETA", "PRESSURE_BASELINE", "LOG_NAME",
@@ -130,7 +131,8 @@ def shadow_rows(event_id, markets, ngr, beta=BETA,
     return rows
 
 
-def write_shadow_log(run_dir, rows, date=None):
+def write_shadow_log(run_dir, rows, date=None, offered=None,
+                     total=None):
     """Write (overwrite) the run folder shadow log with a meta header.
     Returns the path. Overwrite, not append: a re-run of the same day
     replaces its own shadow, never double-counts a held day."""
@@ -139,6 +141,11 @@ def write_shadow_log(run_dir, rows, date=None):
                 date=date, beta=BETA, baseline=PRESSURE_BASELINE,
                 rows=len(rows),
                 fixtures=len({r["eventId"] for r in rows}),
+                corners_offered_fixtures=offered,
+                total_fixtures=total,
+                failure=("corners_shadow_zero_rows: corners offered "
+                         "on %d fixtures but shadow wrote 0 rows"
+                         % offered) if offered and not rows else None,
                 note="record-only; never select/book/ship; January "
                      "retest bar Brier<=implied, ROI>=0, fair CLV>=0 "
                      "on >=7 held days")
@@ -176,17 +183,6 @@ def _corners_markets(event):
     return out
 
 
-def _load_json(path):
-    if os.path.exists(path):
-        with open(path) as fh:
-            return json.load(fh)
-    if os.path.exists(path + ".gz"):
-        import gzip
-        with gzip.open(path + ".gz", "rt") as fh:
-            return json.load(fh)
-    return None
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Record-only corners pressure shadow log. "
@@ -194,17 +190,32 @@ def main(argv=None):
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--date", default=None)
     args = ap.parse_args(argv)
-    enrichment = _load_json(os.path.join(args.run_dir,
-                                         "enrichment_v2.json")) or {}
-    events = _load_json(os.path.join(args.run_dir, "events.json")) or []
-    rows = []
-    for event in events:
+    # F-335: stream both inputs (12 Dec whole-load OOM / 0 rows on a
+    # 123-offered day banked no shadow day and said nothing).
+    rates = fixture_stream.load_non_goal_rates(
+        os.path.join(args.run_dir, "enrichment_v2.json"))
+    rows, offered, total = [], 0, 0
+    for event in fixture_stream.iter_json_array(
+            os.path.join(args.run_dir, "events.json")):
+        if not isinstance(event, dict):
+            continue
+        total += 1
+        markets = _corners_markets(event)
+        if markets:
+            offered += 1
         eid = event.get("eventId")
-        ngr = (enrichment.get(eid) or {}).get("non_goal_rates")
-        rows.extend(shadow_rows(eid, _corners_markets(event), ngr))
-    path = write_shadow_log(args.run_dir, rows, date=args.date)
-    print("corners pressure shadow: %d rows, %d fixtures -> %s"
-          % (len(rows), len({r["eventId"] for r in rows}), path))
+        rows.extend(shadow_rows(eid, markets, rates.get(eid)))
+    path = write_shadow_log(args.run_dir, rows, date=args.date,
+                            offered=offered, total=total)
+    print("corners pressure shadow: %d rows, %d fixtures, corners "
+          "offered %d/%d -> %s"
+          % (len(rows), len({r["eventId"] for r in rows}), offered,
+             total, path))
+    if offered > 0 and not rows:
+        print("FAILURE corners_shadow_zero_rows: corners offered on "
+              "%d fixtures but shadow wrote 0 rows" % offered,
+              file=sys.stderr)
+        return 2
     return 0
 
 

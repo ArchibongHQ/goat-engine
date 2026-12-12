@@ -4142,3 +4142,13 @@
 - Evidence: 12 Dec events.json 811,585,150 bytes; slim load 632 rows/632 kickoffs in 2.9s at 50MB peak (probe 12 Dec); coverage compute_summary 11 Dec 98.5% (64/65, missing 1), 12 Dec due 10/10.
 - Status: fixed
 - Verifier: `files/tests/test_fixture_stream.py` large synthetic fixture regression.
+
+### F-335 — Corners shadows OOM/zero-row silent; board reason false blanket
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/corners_coverage_shadow.py`, `files/corners_pressure_shadow.py`, `files/fixture_stream.py`, `files/market_coverage.py`, `files/build_report.py`, `files/run_checklist.py`.
+- Claim: 12 Dec corners offered on 123 fixtures, priced on 2, Corners slip empty; coverage shadow OOM-killed whole-loading 774MB events.json + enrichment, pressure shadow 0 rows, neither banked a shadow day nor named the failure; board reason claimed "no corner data/market" where both existed.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; streaming replay on recorded 12 Dec inputs: offered 123/632, rows 0 (rates broken upstream, items 1-2), peak 84MB, named failure exit 2 both shadows.
+- Status: fixed
+- Fix: fixture_stream incremental array/object iterators + slim non_goal_rates loader; both shadows stream events one at a time and write rows incrementally; offered>0 with 0 rows is named failure `corners_shadow_zero_rows` in meta header, stderr and exit 2; board corners table prints reason split not-offered/offered-no-rates/offered-rates-not-priced/offered-priced-not-selected/offered-priced-selected with counts; checklist item an-corners-priced FAILs when corners offered>=20 and priced==0.
+- Verifier: `files/tests/test_corners_coverage.py` TestShadowStreamingAndReasonSplit.
