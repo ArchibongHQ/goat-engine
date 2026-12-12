@@ -543,12 +543,29 @@ _LEG_FIELDS = (
     # edge ride into slips.json so the booker/validator/checklist
     # judge the leg that was built, not the final selection.
     "bookAs", "value_edge", "score_breakdown", "level",
+    # F-351: penalty ranking auditable from slips.json alone.
+    "ranking_penalty_pts", "combined_score_labelled",
 )
 
 
 def _leg_object(v):
     """One slip leg as a full object in the Overnight shape."""
-    return {k: v.get(k) for k in _LEG_FIELDS}
+    out = {k: v.get(k) for k in _LEG_FIELDS}
+    # F-351: always populate the penalty fields (computed when the
+    # leg does not carry them), mirroring slip_builder.leg_object.
+    if out.get("ranking_penalty_pts") is None:
+        try:
+            out["ranking_penalty_pts"] = slip_builder.penalty_pts(v)
+        except Exception:
+            out["ranking_penalty_pts"] = 25.0 * len(
+                v.get("gate_labels") or [])
+    if out.get("combined_score_labelled") is None:
+        combined = v.get("combined_score")
+        out["combined_score_labelled"] = (
+            round(float(combined) - out["ranking_penalty_pts"], 2)
+            if isinstance(combined, (int, float))
+            and not isinstance(combined, bool) else None)
+    return out
 
 
 def _sharp_flag_suffix(v):
