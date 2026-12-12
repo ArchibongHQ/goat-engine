@@ -1,6 +1,6 @@
 import os,sys,unittest,json,tempfile
 sys.path.insert(0,os.path.join(os.path.dirname(__file__),'..'))
-import story_selector,refresh_selection_odds,create_whatsapp_jobs
+import story_selector,refresh_selection_odds,create_whatsapp_jobs,ne2_packet_adapter
 class T(unittest.TestCase):
  def test_venue_shadow(self):
   enr={'enrichment':{'match_performance':{'home':{'played_home':{'value':6}},'away':{'played_away':{'value':7}}}}}
@@ -24,4 +24,11 @@ class T(unittest.TestCase):
  def test_xg_bootstrap_source(self):
   src=open(os.path.join(os.path.dirname(__file__),'..','fotmob_xg_refresh.py')).read()
   self.assertIn('fotmob_bootstrap',src)
+ def test_adapter_never_strips_enrichment(self):
+  e=ne2_packet_adapter.enrichment_for({'enrichment':{'match_performance':{'home':{}}},'goal_timing_halves':{'home':{'matches':10}},'non_goal_rates':{'home':{}}})
+  self.assertIn('match_performance',e['enrichment']);self.assertEqual(e['goal_timing_halves']['home']['matches'],10)
+ def test_season_rate_unblocks_thin(self):
+  enr={'goal_timing_halves':{'home':{'matches':10,'status':'Verified','avg_1h_goals_for':.7,'avg_2h_goals_for':.8,'avg_1h_goals_against':.5,'avg_2h_goals_against':.6},'away':{'matches':10,'status':'Verified','avg_1h_goals_for':.6,'avg_2h_goals_for':.7,'avg_1h_goals_against':.6,'avg_2h_goals_against':.7}},'enrichment':{'match_performance':{'home':{'over_pct_sample':{'value':{'matches':13}}},'away':{'over_pct_sample':{'value':{'matches':13}}}}}}
+  f=story_selector.build_features({'eventId':'sr:match:1'},enrichment=enr)
+  self.assertFalse(f['thin_data']);self.assertGreaterEqual(f['venue_n_effective'],10)
 if __name__=='__main__':unittest.main()

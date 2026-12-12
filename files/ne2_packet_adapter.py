@@ -237,8 +237,15 @@ def enrichment_for(enr_entry, as_of=None):
     # Slice C (D17): pass lineups through when a future enrichment
     # step populates them (no "lineups" key exists in the 2 Dec archive).
     lineups = enr_entry.get("lineups")  # or None
+    # F-343 root fix: never strip acquired data. build_features reads
+    # nested enrichment (match_performance splits, attacking/defensive
+    # season rates), goal_timing_halves and non_goal_rates; dropping
+    # them made 583/633 fixtures venue_n=0/thin despite data existing.
     return {"injuries": injuries, "previews": [], "half_timeline": None,
-            "lineups": lineups,
+            "lineups": lineups, "enrichment": nested,
+            "goal_timing_halves": enr_entry.get("goal_timing_halves"),
+            "non_goal_rates": enr_entry.get("non_goal_rates"),
+            "distill_additions": enr_entry.get("distill_additions"),
             "as_of": as_of or _now_iso()}
 
 

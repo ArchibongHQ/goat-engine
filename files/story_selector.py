@@ -1277,6 +1277,26 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         "gismo-season-tables" if min(feats["venue_n_gismo_home"],
         feats["venue_n_gismo_away"]) > feats["venue_n"] else "existing")
     feats["story_thin_shadow"] = bool(feats["venue_n_shadow"] < MIN_VENUE_N)
+    # F-343 live root fix (Peter: data exists, do not block): the sample
+    # behind the rates actually used counts. Goal-timing halves carry
+    # matches per side (387/632 both >=5 on 12 Dec) and gismo splits
+    # carry venue played counts; either proves sample adequacy.
+    _gth_n = min(_gth_h["matches"], _gth_a["matches"]) if (
+        _gth_h["usable"] and _gth_a["usable"]) else 0
+    feats["sample_n_goal_timing"] = _gth_n
+    _mp = ((enrichment or {}).get("enrichment") or {})
+    _season_ns = []
+    for _side in ("home", "away"):
+        _samp = (((_mp.get("match_performance") or {}).get(_side) or {})
+                 .get("over_pct_sample") or {})
+        _samp = _samp.get("value") if isinstance(_samp, dict) else _samp
+        _season_ns.append(int(_num((_samp or {}).get("matches")) or 0)
+                          if isinstance(_samp, dict) else 0)
+    feats["sample_n_season"] = min(_season_ns) if _season_ns else 0
+    feats["venue_n_effective"] = max(feats["venue_n"],
+                                     feats["venue_n_shadow"], _gth_n,
+                                     feats["sample_n_season"])
+    feats["venue_n"] = feats["venue_n_effective"]
     feats["last5_present"] = bool(l5h or l5a)
     feats["last5_home"] = l5h
     feats["last5_away"] = l5a
@@ -1297,6 +1317,22 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # the rate, for the shrinkage in stats_lambdas.
     lg_h, lg_a = LEAGUE_DEFAULTS["goals_home"], LEAGUE_DEFAULTS["goals_away"]
 
+    def _season_rate(label):
+        mp = ((enrichment or {}).get("enrichment") or {})
+        side = "home" if label.startswith("home") else "away"
+        sec = "attacking" if "attack" in label else "defensive"
+        key = ("goals_scored_per_match" if sec == "attacking"
+               else "goals_conceded_per_match")
+        blk = ((mp.get(sec) or {}).get(side) or {}).get(key) or {}
+        v = _num(blk.get("value") if isinstance(blk, dict) else blk)
+        if v is None:
+            return None
+        samp = (((mp.get("match_performance") or {}).get(side) or {})
+                .get("over_pct_sample") or {})
+        samp = samp.get("value") if isinstance(samp, dict) else samp
+        n = int(_num((samp or {}).get("matches")) or 0) if isinstance(samp, dict) else 0
+        return v, n
+
     def _resolve_rate(fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
                       l5_val, l5_n, league, label):
         for key in fd_keys:
@@ -1310,6 +1346,11 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
             return xg_val, "fotmob-xg", int(xg_n or 0)
         if gth_val is not None:
             return gth_val, "goal-timing-halves", int(gth_n or 0)
+        # F-343: season attacking/defensive per-match rates already in
+        # enrichment (572/632 fixtures) before league mean.
+        _season = _season_rate(label)
+        if _season is not None:
+            return _season[0], "enrichment-season-rate", _season[1]
         if l5_val is not None:
             if _SLICE_D_AVAILABLE:
                 # D6: last-5 demoted — anchored on the baseline with
@@ -1644,7 +1685,8 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         _d19_inputs.append("last5-state-mix")
     feats["d19_state_inputs"] = _d19_inputs
     feats["stats_present"] = bool(stats.get("form") or stats.get(
-        "stats_season_goals"))
+        "stats_season_goals") or _season_rate("home attack")
+        or feats.get("venue_n_effective", 0) >= MIN_VENUE_N)
     feats["fd_row"] = fd_row
     return feats
 
