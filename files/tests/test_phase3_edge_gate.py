@@ -506,10 +506,12 @@ class MergePhase3Tests(unittest.TestCase):
                          ("Over/Under", "Over 3.5"))
         # The fall-through pick is NOT a disagreement: the flags
         # agree with the effective story, the audit names the tried
-        # markets, and the story_pick record is the market that
-        # shipped (so _resolve_story would record moved_to_story).
+        # markets, story_pick stays the ORIGINAL story selection
+        # (Over 2.5, F-337) and the shipped fall-through rides as
+        # story_market_used (so _resolve_story releases the leg).
         self.assertFalse(v["story_disagrees"])
-        self.assertEqual(v["story_pick"]["outcome"], "Over 3.5")
+        self.assertEqual(v["story_pick"]["outcome"], "Over 2.5")
+        self.assertEqual(v["story_market_used"]["outcome"], "Over 3.5")
         self.assertEqual(len(v["story_fallthrough"]), 2)
         self.assertFalse(v["story_fallthrough"][0]["matched"])
         # The downstream gate releases the leg.

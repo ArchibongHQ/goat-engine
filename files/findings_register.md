@@ -4153,13 +4153,24 @@
 - Fix: compacting ported into repo retaining slim team uids (stats+timeline, enrich+early); _identify_side normalises uid types and falls back to season-fixtures record; failures counted in coverage side_identification with warning. goat_scoring.non_goal_lambda fallback per_match -> corners_lastxextended (n>=3, shrunk n/(n+5)) -> season average labelled (stronger n/(n+15)), provenance per side in md; same chain SoT/cards; corners_pricing shadow path same fallback. NB selectable flag, haircut and quarantine unchanged.
 - Verifier: `files/tests/test_f335_corners_side_lambda.py` (6 tests, recorded fixture); replay recorded 12 Dec enrichment: 122/123 offered fixtures priced (was 2), 521/632 overall.
 
-### F-336 — Story corners mu constant 9.5; CORNERS story_pick lost/incomplete in merge
+### F-336 — 12 Dec delivery incomplete: artifact clash, unrecorded WhatsApp, determinism rebuild OOM
+
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/send_telegram.py`, `files/create_whatsapp_jobs.py`, `files/pipeline_health.py`, `files/build_fixtures_file.py`, `files/verify_fixtures_file.py`, `files/run_checklist.py`.
+- Claim: 12 Dec board booked/delivered but 06:05 health alerted delivery incomplete (all_fixtures NEVER_ATTEMPTED Telegram; board/all_fixtures/feeling_lucky NEVER_ATTEMPTED WhatsApp; main unrecorded). Causes: send-text hardcoded ledger artifact codes_text, so the all-fixtures withheld notice clashed with the already-SENT codes text and was refused; WhatsApp jobs said "do nothing else" and relied on a coordinator F-320 recording step that never ran; deliver stage recorded ok with no completeness validation; all-fixtures withheld 8/9 because determinism check 9 demanded a second full build, which OOM-killed at 632 fixtures.
+- Evidence: `files/tests/test_f336_delivery_permanent.py`; 12 Dec ledger entries (codes_text/report SENT Telegram, withheld notice only after manual distinct-artifact send; WhatsApp delivered 05:11-05:12 WAT, recorded only in recovery); health alert 06:05 WAT exit 2.
+- Status: fixed
+- Fix: `send_telegram.py --artifact` on send-text/send-document (bare-label validated; withheld notices pass all_fixtures_withheld, family all_fixtures); WhatsApp jobs self-record F-320 immediately before final reply (identical evidence deduplicates), withheld-notice variant job (`--fixtures-withheld`, auto-detected from all_fixtures_withheld_<date>.txt), feeling-lucky job created by the same script when its message exists; `pipeline_health.py validate-delivery` + `record-stage deliver --validate-delivery` validates the completeness plan (Telegram SENT families, scheduled self-recording WhatsApp jobs, main package) before deliver may record ok, gaps downgrade the stage naming them; builder writes determinism proof manifest (streaming SHA-256 of inputs/builder/outputs + generated_at) and verifier check 9 re-hashes against it with NO rebuild, checklist requires 9/9 (retired "8/9 proven elsewhere").
+- Verifier: `files/tests/test_f336_delivery_permanent.py` (10 tests) plus neighbouring whatsapp/health/completeness/telegram/fixtures suites.
+
+### F-337 — Story corners mu constant 9.5; CORNERS story_pick lost/incomplete in merge
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/story_selector.py` (build_features counts), `files/goat_merge.py` (propagate_story_data, Phase 3 swap/engine-stands).
 - Claim: 12 Dec probe items 3-4: mu_corners was the constant 9.5 on all 633 story verdicts (last-5 count rates absent) while enrichment carried corners_lastxextended on 625 fixtures, 122 of 123 corners-offered; story CORNERS selections recorded story_pick outcome None and fall-through overwrote story_pick with the shipped market, losing the original story direction.
-- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; `files/tests/test_f336_corners_story_mu.py` Cardiff-like mu raw 13.40 shrunk, propagate CORNERS Over 2.5 complete.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; `files/tests/test_f337_corners_story_mu.py` Cardiff-like mu raw 13.40 shrunk, propagate CORNERS Over 2.5 complete.
 - Status: fixed
 - Fix: build_features reconciles corners mu last-5 -> corners_lastxextended for/against n>=3 (mu_side=(for+opp against)/2, shrunk n/(n+5)) -> season average labelled k=15, provenance on verdict (mu_corners_home/away, corners_mu_source, corners_rates_verified) and data_100 credit +10 verified; propagate_story_data records complete original story_pick (derived Over line, family, story) with displaced fall-through as story_market_used; Phase 3 swap/engine-stands preserve original story_pick. NB selectable flag GOAT_BATCHC_CORNERS_NB stays OFF, extended corner markets stay shadow, corners haircut 12.6 unchanged.
 - Research: corners overdispersed count data, NB/compound-Poisson (Yip et al.; Laurens & Palsson 2023); empirical-Bayes shrinkage vs hard n cliffs (probe report citations).
-- Verifier: `files/tests/test_f336_corners_story_mu.py` (8 tests).
+- Verifier: `files/tests/test_f337_corners_story_mu.py` (8 tests).
