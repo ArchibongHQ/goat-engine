@@ -4215,3 +4215,13 @@
 - Status: fixed
 - Fix: acquire.py writes events.json.slim.json best-effort after the sidecar snapshot of the final events.json (failure printed, never raised); fixture_stream.load_gate_events_cached prefers the sha256-verified index and falls back to streaming on any miss; run_checklist.py consumes with refresh_index=True so a miss rebinds the index for the validator subprocess and re-runs; validate_board.py consumes, fail-closed on supplied-but-unreadable events unchanged; standalone producer CLI `fixture_stream.py slim-index|check <events.json>` (exit 2 not-written, log and continue); pipeline cron paragraph added. Fallback-safe: missing/corrupt/stale index stream-parses exactly as before, absence is never a gate failure, no threshold changed.
 - Verifier: `files/tests/test_f341_slim_index_wire.py`.
+
+### F-342 — Corners slip emptied by exact-duplicate dedup despite 4 corners selections
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/slip_builder.py` (apply_exact_duplicate_dedup).
+- Claim: 12 Dec fresh board had 4 selections, all corners; corners_10 held the same 4-leg set as top_5, so Opp-1/D-21 dedup emptied it and delivery reported "Corners 10: no code (no eligible legs)" — false, 4 eligible corners legs existed.
+- Evidence: `~/workspace/daily-runs/2026-12-12/slips.json` corners_10 empty_reason "identical leg set to top_5", note "4 final selection(s)"; verdicts.json 4 SELECTION all market_family corners.
+- Status: fixed
+- Fix: family products (match_result_10, halves_10, corners_10, xg_10) identical to an earlier generic slip keep their legs and book under their own category with the identity recorded in notes; they do not register in the dedup seen-set, so generic-vs-generic dedup (D-21) is unchanged.
+- Verifier: `files/tests/test_f10_opp1_dedup.py::TestDedupUnit.test_family_product_identical_to_generic_keeps_legs`.

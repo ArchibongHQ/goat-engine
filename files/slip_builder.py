@@ -3648,7 +3648,22 @@ def apply_exact_duplicate_dedup(built):
     other (two empty slips are both just empty), and a slip that is
     only a subset of another is not a duplicate. Mutates ``built``
     in place and returns the list of (duplicate, kept) pairs found.
+
+    Family-product exception (F-342, 12 Dec 2026 fresh board): the
+    family slips (match_result_10, halves_10, corners_10, xg_10) are
+    distinct products defined by their market family. On a thin day
+    every selection can be one family (12 Dec: all 4 selections were
+    corners), so the family slip's leg set equals a generic slip's
+    (top_5) and dedup emptied Corners 10 despite 4 corners
+    selections — delivered as "no eligible legs", which was false.
+    A family slip identical to an earlier slip therefore keeps its
+    legs and books under its own category, with the identity
+    recorded in its notes; it does not register in ``seen``, so a
+    later generic duplicate of the generic slip still dedups.
+    Generic-vs-generic dedup (the D-21 defect) is unchanged.
     """
+    family_products = {"match_result_10", "halves_10",
+                       "corners_10", "xg_10"}
     seen = {}
     dups = []
     for name, info in built.items():
@@ -3656,6 +3671,11 @@ def apply_exact_duplicate_dedup(built):
         if not legs:
             continue
         key = _slip_leg_set(legs)
+        if key in seen and name in family_products:
+            info.setdefault("notes", []).append(
+                f"Identical leg set to {seen[key]} — family product, "
+                "booked separately under its own category (F-342)")
+            continue
         if key in seen:
             kept = seen[key]
             info["duplicate_legs"] = list(legs)
