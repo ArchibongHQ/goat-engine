@@ -509,6 +509,77 @@ def corner_venue_adjust(lam_h, lam_a, ha=CORNER_HOME_ADVANTAGE):
     return float(lam_h) + float(ha) / 2.0, float(lam_a) - float(ha) / 2.0
 
 
+# F-335: non-goal lambda fallback chain. 12 Dec: drivers read only
+# per_match corners_for gated matches_with_data>=3; side-id failure zeroed
+# that slate-wide while corners_lastxextended (122/123 offered fixtures)
+# and season averages sat unused. Chain per side, provenance labelled:
+# per_match last-5 (n>=3) -> corners_lastxextended for/against (n>=3,
+# shrunk n/(n+5) to prior) -> season average (labelled, stronger
+# shrinkage n/(n+15)). Empirical-Bayes partial pooling, no hard cliff
+# zeroing a family when a labelled source exists. NB selectable flag and
+# haircut/quarantine unchanged - this only prices candidates.
+_SEASON_FALLBACK_KEYS = {"corners": "corner_kicks",
+                         "shots_on_target": "shots_on_goal",
+                         "cards": "cards_given"}
+
+def _ng_side_rates(d, family):
+    """(for_avg, against_avg, n, source) for one side, or (None,None,0,None)."""
+    if not isinstance(d, dict):
+        return None, None, 0, None
+    pm = [r for r in (d.get("per_match") or []) if isinstance(r, dict) and r.get("usable")]
+    keys = (["yellow_cards", "red_cards"] if family == "cards" else [family])
+    def _avg(rows, suffix):
+        vals = []
+        for r in rows:
+            parts = [r.get(k + suffix) for k in keys]
+            if all(isinstance(v, (int, float)) for v in parts):
+                vals.append(sum(parts))
+        return (sum(vals) / len(vals), len(vals)) if vals else (None, 0)
+    f, nf = _avg(pm, "_for"); a, na = _avg(pm, "_against")
+    n = min(nf, na) if a is not None else nf
+    if f is not None and n >= 3:
+        return f, a, n, "per_match_last5"
+    if family == "corners":
+        lx = d.get("corners_lastxextended") or {}
+        lf, la = lx.get("for_avg"), lx.get("against_avg")
+        ln = min(lx.get("for_n") or 0, lx.get("against_n") or 0)
+        if isinstance(lf, (int, float)) and ln >= 3:
+            return float(lf), (float(la) if isinstance(la, (int, float)) else None), ln, "corners_lastxextended"
+    sf = d.get("season_average_fallback") or {}
+    rec = sf.get(_SEASON_FALLBACK_KEYS.get(family, "")) or {}
+    avg, matches = rec.get("avg"), rec.get("matches")
+    if isinstance(avg, (int, float)) and isinstance(matches, (int, float)) and matches >= 3:
+        return float(avg), None, int(matches), "season_average_labelled"
+    return None, None, 0, None
+
+def non_goal_lambda(ngr, family, prior, venue_adjust=False):
+    """((lam_h, lam_a, total, n), provenance) or (None, provenance).
+
+    Blends each side's for-rate with the opponent's against-rate where
+    present, shrinks n/(n+5) to prior (season source n/(n+15) stronger).
+    Provenance names the source per side - never silent 'no data' when a
+    labelled source exists."""
+    sides = {}
+    for side in ("home", "away"):
+        sides[side] = _ng_side_rates((ngr or {}).get(side), family)
+    prov = {s: sides[s][3] for s in sides}
+    if sides["home"][0] is None or sides["away"][0] is None:
+        return None, prov
+    lams = {}
+    for side, opp in (("home", "away"), ("away", "home")):
+        f, _a, n, src = sides[side]
+        oa = sides[opp][1]
+        raw = 0.5 * (f + oa) if oa is not None else f
+        k = 15.0 if src == "season_average_labelled" else 5.0
+        w = n / (n + k)
+        lams[side] = w * raw + (1 - w) * prior
+    lh, la = lams["home"], lams["away"]
+    if venue_adjust:
+        lh, la = corner_venue_adjust(lh, la)
+    n = min(sides["home"][2], sides["away"][2])
+    return (lh, la, lh + la, n), prov
+
+
 def band_gap(implied_pct):
     """Band discount (points) for a margin-removed implied probability
     in PERCENT (0..100). Single definition of the SS15 interim map.
