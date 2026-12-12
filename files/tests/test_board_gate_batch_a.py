@@ -253,11 +253,11 @@ class TestShortOddsPreference(unittest.TestCase):
     def test_short_pick_swaps_to_longer_story_aligned_candidate(self):
         v = verdict(odds=1.08, confidence=92.0)
         cands = {"sr:match:1": {"cands": [
-            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.85)]}}
         rep = bg.apply_board_gate([v], cands)
         self.assertEqual(v["verdict"], "SELECTION")
         self.assertEqual((v["market"], v["outcome"], v["odds"]),
-                         ("Over/Under", "Over 1.5", 1.45))
+                         ("Over/Under", "Over 1.5", 1.85))
         self.assertEqual(rep["fallthroughs"][0]["reason"],
                          "short_odds_preference")
         self.assertEqual(v["board_gate_fallthrough"]["reason"],
@@ -267,15 +267,15 @@ class TestShortOddsPreference(unittest.TestCase):
         for odds, swapped in ((1.10, True), (1.11, False)):
             v = verdict(odds=odds, confidence=92.0)
             cands = {"sr:match:1": {"cands": [
-                cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+                cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.85)]}}
             bg.apply_board_gate([v], cands)
-            self.assertEqual(v["odds"] == 1.45, swapped, odds)
+            self.assertEqual(v["odds"] == 1.85, swapped, odds)
 
     def test_no_qualifying_candidate_short_pick_ships_unchanged(self):
         pools = [
             [cand("Over/Under", "Over 0.5", 95.0, 4.0, odds=1.05)],
-            [cand("Over/Under", "Over 1.5", 39.0, 4.0, odds=1.45)],
-            [cand("Over/Under", "Over 1.5", 62.0, -1.0, odds=1.45)],
+            [cand("Over/Under", "Over 1.5", 39.0, 4.0, odds=1.85)],
+            [cand("Over/Under", "Over 1.5", 62.0, -1.0, odds=1.85)],
             [cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=None)],
             [],
         ]
@@ -290,7 +290,7 @@ class TestShortOddsPreference(unittest.TestCase):
     def test_early_pass_booked_pick_is_never_swapped(self):
         v = verdict(odds=1.05, confidence=95.0, early_pass_done=True)
         cands = {"sr:match:1": {"cands": [
-            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.85)]}}
         rep = bg.apply_board_gate([v], cands)
         self.assertEqual((v["market"], v["odds"]), ("1X2", 1.05))
         self.assertEqual(rep["fallthroughs"], [])
@@ -299,9 +299,9 @@ class TestShortOddsPreference(unittest.TestCase):
         v = verdict(confidence=17, value_edge=2.7)
         cands = {"sr:match:1": {"cands": [
             cand("Over/Under", "Over 0.5", 95.0, 9.0, odds=1.05),
-            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.45)]}}
+            cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.85)]}}
         bg.apply_board_gate([v], cands)
-        self.assertEqual((v["outcome"], v["odds"]), ("Over 1.5", 1.45))
+        self.assertEqual((v["outcome"], v["odds"]), ("Over 1.5", 1.85))
 
 
 if __name__ == "__main__":
