@@ -4284,3 +4284,37 @@
 - Status: fixed
 - Fix: board_gate assigns best story-aligned market (rescue pool first, then best aligned candidate any value/confidence, upstream No bet assigned too), records gate_labels + ranking_penalty_pts, slip_eligible only when no labels and conf>=40/value>0/EV>=0/raw 0-25. Validator R27/R29 fail only slip-eligible violations or unlabelled/untruthful; slip_builder + slip_eligibility exclude gate-labelled board-only legs. No-data/SRL/kicked/no-markets remain No bet.
 - Verifier: `files/tests/test_f348_every_fixture.py` (6 tests); neighbours updated to new rule, 2 pre-existing bucket failures unchanged.
+
+### F-349 — Full directive consolidation (Peter option A)
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: Peter approval 15:16 WAT; DIRECTIVE_REGISTER.md.
+- Claim: directives contradicted across layers; validator/selfcheck/checklist/scoring/cron/tests enforced old honest-No-bet rule against F-348 every-fixture code.
+- Evidence: stopped regen validator 327 FAIL; after consolidation validator PASS 0 FAIL/11 WARN on 326 selections (19 slip-eligible, 307 labelled), self-check PASS_WITH_SWAPS, codes reload-verified, Telegram 76-84, WhatsApp jobs 15:45-15:47.
+- Status: fixed
+- Fix: one directive register; labelled board-only WARN not FAIL in validator/story/selfcheck; R30 eligibility coherence; story_unaligned/evidence labels in board_gate; combined_score recompute single-home weights; remaining_violations excludes labelled; checklist/scoring labelled_separate denominator; slip Tier1 excludes labelled; cron bodies updated to every-fixture rule.
+- Verifier: tests/test_f348_every_fixture.py, tests/test_f348_validator_selfcheck.py.
+
+
+### F-350 — C-plus: every fixture analysed, story assigns, negative EV never blocks (12 Dec 2026)
+
+Peter approved C-plus 16:18 WAT with refinement: every fixture analysed,
+story selector assigns the market, negative EV must not prevent analysis,
+assignment, or making the slips. Removed: max-EDGE assignment / 5-point
+near-tie bar / Phase-3 edge gate / story-candidate eligibility veto in
+goat_scoring.decide_pick (story pick, then aligned fall-through, then
+aligned candidates; Under pivots; unpriced story assigns best available
+labelled unaligned); D-42 exclusion; board-gate fall-through rewriting
+story assignments and short-odds swap; gate-labels-to-board-only fencing
+(slip_eligible always true for SELECTION, ranking_edge =
+combined_score_labelled); slip eligibility quality fences (EV/value/
+confidence/thin/story/evidence/raw/M1/NOT_SUPPORTED/missing verifier/
+value floor) in slip_builder + slip_eligibility; family best-line
+edge/confidence fences; halves-guard replacement pool fences and
+leg-dropping; validator R29/R30/R21 severity aligned (labels WARN,
+untruthful FAIL, No bet only kicked/no-markets/no-data/SRL); checklist
+an-rule21/slip-build aligned; scoring headline = slip legs as shipped
+with clean/labelled split, board-only labelled separate. Kept: halves
+35% guard, haircuts, raw-edge demotion, combined cap, leg caps, dedup
+(+Defensible keep-legs), senior routing, family/Tier-1 definitions,
+band ceilings, kickoff/gone-market booking integrity.
