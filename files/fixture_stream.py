@@ -14,9 +14,29 @@ Peak memory is bounded by chunk + overlap, not the file. Files with
 no eventId anchors fall back to incremental per-element JSON parsing
 keeping scalar fields only. Missing/corrupt input degrades to []
 exactly like the previous whole-file loaders.
+
+Strict mode (F-340): iter_json_array / iter_json_object /
+load_gate_events / load_slim_fixtures accept strict=False. The
+default keeps the historical degrade-silently behaviour for existing
+callers. strict=True instead raises ValueError on a truncated
+element, trailing garbage after the closer, a missing closer, and
+likewise on missing/empty/wrong-opener input, so a gate can fail
+closed rather than treat a corrupt file as a short or empty one.
+
+Slim index (F-340): write_slim_index / load_slim_index cache the
+gate rows beside the events file, bound to the source by a streaming
+sha256 in the manifest, so a checklist re-check loads the index
+instead of re-parsing the whole events file (41-68s against a 120s
+checklist timeout). A hash/size mismatch returns None and the caller
+falls back to the streaming parse.
 """
+import hashlib
+import hmac
 import json
+import os
 import re
+import tempfile
+from datetime import datetime, timezone
 
 _CHUNK = 1 << 20
 _OVERLAP = 8192
@@ -81,19 +101,129 @@ def _scan(path):
     return rows
 
 
-def _fallback(path, transform=None):
-    """Incremental per-element parse, scalar fields only."""
+def _check_trailing(f, rest, wrapper, path):
+    """Strict trailing-garbage check after an array closer.
+
+    `rest` is the already-buffered remainder; the rest of `f` is
+    streamed in chunks so a huge tail is never held whole. A bare
+    top-level array may be followed by whitespace only. A wrapper
+    object ({"events": [...]}) may be followed by more object
+    members and must end with the wrapper's closing brace."""
+    first = None
+    last = None
+
+    def scan(text):
+        nonlocal first, last
+        for ch in text:
+            if ch not in " \t\r\n":
+                if first is None:
+                    first = ch
+                last = ch
+                if not wrapper:
+                    raise ValueError(
+                        "trailing garbage after closer in %s" % path)
+
+    scan(rest)
+    while True:
+        chunk = f.read(_CHUNK)
+        if not chunk:
+            break
+        scan(chunk)
+    if wrapper and (first not in (",", "}") or last != "}"):
+        raise ValueError(
+            "trailing garbage after wrapper array in %s" % path)
+
+
+def _fallback_strict(f, dec, transform, wrapper, path):
+    """Strict per-element parse; `f` is positioned just past '['."""
+    rows = []
+    buf = ""
+    pos = 0
+    eof = False
+
+    def fill():
+        nonlocal buf, pos, eof
+        chunk = f.read(_CHUNK)
+        if not chunk:
+            eof = True
+            return False
+        buf = buf[pos:] + chunk
+        pos = 0
+        return True
+
+    def skip_ws():
+        nonlocal pos
+        while True:
+            while pos < len(buf) and buf[pos] in " \t\r\n":
+                pos += 1
+            if pos < len(buf) or eof or not fill():
+                return
+
+    def decode():
+        nonlocal pos
+        while True:
+            try:
+                item, end = dec.raw_decode(buf, pos)
+                pos = end
+                return item
+            except ValueError as exc:
+                if eof or not fill():
+                    raise ValueError(
+                        "truncated or invalid element in %s: %s"
+                        % (path, exc)) from exc
+
+    first = True
+    while True:
+        skip_ws()
+        if pos >= len(buf):
+            raise ValueError("missing ']' closer in %s" % path)
+        if buf[pos] == "]":
+            pos += 1
+            _check_trailing(f, buf[pos:], wrapper, path)
+            return rows
+        if not first:
+            if buf[pos] != ",":
+                raise ValueError(
+                    "expected ',' between elements in %s" % path)
+            pos += 1
+            skip_ws()
+            if pos >= len(buf):
+                raise ValueError("missing ']' closer in %s" % path)
+            if buf[pos] == "]":
+                raise ValueError("trailing ',' before ']' in %s" % path)
+        item = decode()
+        first = False
+        if isinstance(item, dict):
+            rows.append(transform(item) if transform else
+                        {k: v for k, v in item.items()
+                         if not isinstance(v, (dict, list))})
+        if pos > _CHUNK:
+            buf = buf[pos:]
+            pos = 0
+
+
+def _fallback(path, transform=None, strict=False):
+    """Incremental per-element parse, scalar fields only.
+
+    strict=True raises ValueError on truncated elements, trailing
+    garbage after the array closer, a missing closer, and missing
+    array structure; the default returns whatever parsed cleanly
+    (or [] via the callers) exactly as before."""
     dec = json.JSONDecoder()
     rows = []
     with open(path, encoding="utf-8") as f:
         head = f.read(_CHUNK)
         if not head.strip():
+            if strict:
+                raise ValueError("empty fixture file: %s" % path)
             return []
         stripped = head.lstrip()
         offset = len(head) - len(stripped)
+        wrapper = False
         if stripped.startswith("["):
             f.seek(offset + 1)
         elif stripped.startswith("{"):
+            wrapper = True
             bracket = -1
             for key in ('"events"', '"fixtures"', '"verdicts"'):
                 idx = head.find(key)
@@ -102,10 +232,19 @@ def _fallback(path, transform=None):
                     if bracket >= 0:
                         break
             if bracket < 0:
+                if strict:
+                    raise ValueError(
+                        "no events/fixtures/verdicts array in %s" % path)
                 return []
             f.seek(bracket + 1)
         else:
+            if strict:
+                raise ValueError(
+                    "fixture file does not start with '[' or '{': %s"
+                    % path)
             return []
+        if strict:
+            return _fallback_strict(f, dec, transform, wrapper, path)
         buf = ""
         pos = 0
         eof = False
@@ -147,8 +286,19 @@ def _fallback(path, transform=None):
     return rows
 
 
-def load_slim_fixtures(path):
-    """Fixture file -> list of scalar-only fixture dicts. [] on error."""
+def load_slim_fixtures(path, strict=False):
+    """Fixture file -> list of scalar-only fixture dicts. [] on error.
+
+    strict=True bypasses the regex fast path (which cannot see
+    truncation or trailing garbage) and raises ValueError on a
+    truncated element, trailing garbage, a missing closer, or a
+    missing/empty file instead of degrading to []."""
+    if strict:
+        try:
+            return _fallback(path, strict=True)
+        except OSError as exc:
+            raise ValueError(
+                "cannot read fixture file %s: %s" % (path, exc)) from exc
     try:
         rows = _scan(path)
         if rows:
@@ -193,12 +343,147 @@ def _gate_row(item):
     return row
 
 
-def load_gate_events(path):
-    """Events file -> slim gate rows, streamed per fixture. [] on error."""
+def load_gate_events(path, strict=False):
+    """Events file -> slim gate rows, streamed per fixture. [] on error.
+
+    strict=True raises ValueError on a truncated element, trailing
+    garbage after the closer, a missing closer, or a missing/empty
+    file, so a gate fails closed on a corrupt events file instead
+    of reading it as empty."""
+    if strict:
+        try:
+            return _fallback(path, transform=_gate_row, strict=True)
+        except OSError as exc:
+            raise ValueError(
+                "cannot read events file %s: %s" % (path, exc)) from exc
     try:
         return _fallback(path, transform=_gate_row)
     except (OSError, ValueError):
         return []
+
+
+def _default_index_path(events_path):
+    return os.fspath(events_path) + ".slim.json"
+
+
+def _resolve_source(events_path):
+    """Actual source file: the path itself, else its .gz sibling."""
+    path = os.fspath(events_path)
+    if os.path.exists(path):
+        return path
+    if os.path.exists(path + ".gz"):
+        return path + ".gz"
+    return path
+
+
+def _hash_file(path):
+    """(sha256 hexdigest, size) streamed in chunks, never whole-file."""
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(_CHUNK)
+            if not chunk:
+                break
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def write_slim_index(events_path, index_path=None):
+    """Write gate rows + manifest beside the events file; return manifest.
+
+    The index is {"manifest": {...}, "rows": [...]} where rows are
+    exactly the load_gate_events transform and the manifest binds
+    them to the source: source_sha256 (streaming hash), source_size,
+    rows (count) and generated_at (UTC ISO-8601). The source is
+    parsed strictly and re-hashed afterwards, so a corrupt or
+    concurrently-changing source raises instead of blessing a stale
+    or partial index. The write is atomic (temp file in the same
+    directory, fsync, os.replace)."""
+    events_path = os.fspath(events_path)
+    index_path = (os.fspath(index_path) if index_path is not None
+                  else _default_index_path(events_path))
+    source = _resolve_source(events_path)
+    sha256, size = _hash_file(source)
+    if source.endswith(".gz") and source != events_path:
+        rows = [_gate_row(item)
+                for item in iter_json_array(events_path, strict=True)
+                if isinstance(item, dict)]
+    else:
+        rows = load_gate_events(events_path, strict=True)
+    sha256_after, size_after = _hash_file(source)
+    if (sha256_after, size_after) != (sha256, size):
+        raise ValueError(
+            "events file changed while indexing: %s" % events_path)
+    manifest = {
+        "version": 1,
+        "source_sha256": sha256,
+        "source_size": size,
+        "rows": len(rows),
+        "generated_at": datetime.now(timezone.utc)
+        .isoformat(timespec="seconds").replace("+00:00", "Z"),
+    }
+    payload = {"manifest": manifest, "rows": rows}
+    directory = os.path.dirname(os.path.abspath(index_path))
+    fd, tmp_path = tempfile.mkstemp(
+        dir=directory, prefix=".slim-index-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False,
+                      separators=(",", ":"))
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, index_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    return dict(manifest, index_path=index_path)
+
+
+def load_slim_index(events_path, index_path=None):
+    """Gate rows from the slim index, or None to fall back to parsing.
+
+    Returns None (never raises) when the index or source is missing
+    or corrupt, when the manifest does not describe the rows, or
+    when the source size/sha256 no longer matches the manifest --
+    the caller then streams the events file as before."""
+    events_path = os.fspath(events_path)
+    index_path = (os.fspath(index_path) if index_path is not None
+                  else _default_index_path(events_path))
+    source = _resolve_source(events_path)
+    try:
+        with open(index_path, encoding="utf-8") as f:
+            payload = json.load(f)
+        if not isinstance(payload, dict):
+            return None
+        manifest = payload.get("manifest")
+        rows = payload.get("rows")
+        if not isinstance(manifest, dict) or not isinstance(rows, list):
+            return None
+        if manifest.get("rows") != len(rows):
+            return None
+        if not all(isinstance(row, dict) for row in rows):
+            return None
+        expected_sha = manifest.get("source_sha256")
+        expected_size = manifest.get("source_size")
+        if not isinstance(expected_sha, str) \
+                or not isinstance(expected_size, int):
+            return None
+        if os.path.getsize(source) != expected_size:
+            return None
+        sha256, size = _hash_file(source)
+        if size != expected_size:
+            return None
+        if not hmac.compare_digest(sha256, expected_sha):
+            return None
+        return rows
+    except (OSError, ValueError):
+        return None
 def _open_maybe_gz(path):
     import gzip
     import os
@@ -209,15 +494,22 @@ def _open_maybe_gz(path):
     return None
 
 
-def _iter_container(path, opener):
+def _iter_container(path, opener, strict=False):
     """Incrementally yield (key, value) from a top-level JSON array
     (key=None) or object (key=str), one element at a time. Peak
     memory is bounded by the largest single element, never the
     whole file (F-337: corners shadows whole-loaded 774MB
     events.json + 75MB enrichment and OOM-killed, banking no
-    shadow day). Missing/corrupt input yields nothing."""
+    shadow day). Missing/corrupt input yields nothing, unless
+    strict=True, which raises ValueError on a truncated element,
+    trailing garbage after the closer, a missing closer, or
+    missing/empty/wrong-opener input (after yielding any elements
+    that parsed cleanly before the defect)."""
+    path = os.fspath(path)
     fh = _open_maybe_gz(path)
     if fh is None:
+        if strict:
+            raise ValueError("missing file: %s" % path)
         return
     dec = json.JSONDecoder()
     with fh:
@@ -243,6 +535,14 @@ def _iter_container(path, opener):
                 if pos < len(buf) or eof or not fill():
                     return
 
+        def skip_ws():
+            nonlocal pos
+            while True:
+                while pos < len(buf) and buf[pos] in " \t\r\n":
+                    pos += 1
+                if pos < len(buf) or eof or not fill():
+                    return
+
         def decode():
             nonlocal pos
             while True:
@@ -254,12 +554,69 @@ def _iter_container(path, opener):
                     if eof or not fill():
                         raise
 
+        closer = "]" if opener == "[" else "}"
         try:
+            if strict:
+                skip_ws()
+                if pos >= len(buf):
+                    raise ValueError(
+                        "empty file, missing '%s' opener: %s"
+                        % (opener, path))
+                if buf[pos] != opener:
+                    raise ValueError(
+                        "expected '%s' opener in %s" % (opener, path))
+                pos += 1
+                first = True
+                while True:
+                    skip_ws()
+                    if pos >= len(buf):
+                        raise ValueError(
+                            "missing '%s' closer in %s" % (closer, path))
+                    if buf[pos] == closer:
+                        pos += 1
+                        _check_trailing(fh, buf[pos:], False, path)
+                        return
+                    if not first:
+                        if buf[pos] != ",":
+                            raise ValueError(
+                                "expected ',' between elements in %s"
+                                % path)
+                        pos += 1
+                        skip_ws()
+                        if pos >= len(buf):
+                            raise ValueError(
+                                "missing '%s' closer in %s"
+                                % (closer, path))
+                        if buf[pos] == closer:
+                            raise ValueError(
+                                "trailing ',' before '%s' in %s"
+                                % (closer, path))
+                    if opener == "{":
+                        key = decode()
+                        if not isinstance(key, str):
+                            raise ValueError(
+                                "object key is not a string in %s" % path)
+                        skip_ws()
+                        if pos >= len(buf) or buf[pos] != ":":
+                            raise ValueError(
+                                "expected ':' after object key in %s"
+                                % path)
+                        pos += 1
+                        skip_ws()
+                        if pos >= len(buf):
+                            raise ValueError(
+                                "truncated element in %s" % path)
+                        yield key, decode()
+                    else:
+                        yield None, decode()
+                    first = False
+                    if pos > _CHUNK:
+                        buf = buf[pos:]
+                        pos = 0
             skip_ws_commas()
             if pos >= len(buf) or buf[pos] != opener:
                 return
             pos += 1
-            closer = "]" if opener == "[" else "}"
             while True:
                 skip_ws_commas()
                 if pos >= len(buf) or buf[pos] == closer:
@@ -276,21 +633,34 @@ def _iter_container(path, opener):
                 if pos > _CHUNK:
                     buf = buf[pos:]
                     pos = 0
-        except (OSError, ValueError):
+        except (OSError, ValueError, EOFError) as exc:
+            if strict:
+                if isinstance(exc, ValueError) and str(exc).startswith(
+                        ("missing", "trailing", "expected", "empty",
+                         "object key", "truncated")):
+                    raise
+                raise ValueError(
+                    "truncated or invalid element in %s: %s"
+                    % (path, exc)) from exc
             return
 
 
-def iter_json_array(path):
+def iter_json_array(path, strict=False):
     """Yield elements of a top-level JSON array file one at a time
-    (events.json shape; .gz sibling honoured)."""
-    for _key, value in _iter_container(path, "["):
+    (events.json shape; .gz sibling honoured). strict=True raises
+    ValueError on a truncated element, trailing garbage after ']',
+    or a missing ']' instead of silently stopping."""
+    for _key, value in _iter_container(path, "[", strict=strict):
         yield value
 
 
-def iter_json_object(path):
+def iter_json_object(path, strict=False):
     """Yield (key, value) of a top-level JSON object file one entry
-    at a time (enrichment_v2.json shape; .gz sibling honoured)."""
-    yield from _iter_container(path, "{")
+    at a time (enrichment_v2.json shape; .gz sibling honoured).
+    strict=True raises ValueError on a truncated element, trailing
+    garbage after '}', or a missing '}' instead of silently
+    stopping."""
+    yield from _iter_container(path, "{", strict=strict)
 
 
 _NGR_ROW_FIELDS = ("corners_for", "corners_against", "shots_blocked_for",

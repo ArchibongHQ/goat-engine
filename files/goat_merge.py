@@ -1520,6 +1520,10 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
                 v["story_data_100"] = sv["data_100"]
             if sv.get("thin_data") is not None:
                 v["story_thin_data"] = bool(sv["thin_data"])
+            for key in ("data_score_components", "data_100_uncapped",
+                        "thin_reasons"):
+                if sv.get(key) is not None:
+                    v["story_" + key] = sv[key]
             for key in ("xg_kind", "xg_source"):
                 if sv.get(key) is not None:
                     v[key] = sv[key]
