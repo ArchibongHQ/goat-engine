@@ -151,12 +151,13 @@ class HaircutQuarantineTest(unittest.TestCase):
         v = {"market_family": "halves", "value_edge": 8.0,
              "raw_prob": 75.0, "score_breakdown": {"edge": 8.0}}
         c = se.haircut_copy(v)
-        self.assertAlmostEqual(c["value_edge"], 1.9)
+        self.assertAlmostEqual(c["ranking_edge"], 1.9)
+        self.assertEqual(c["value_edge"], 8.0)  # F-338: haircut ranking-only
         self.assertEqual(v["value_edge"], 8.0)  # original untouched
         self.assertEqual(c["family_haircut"]["pts"], 6.1)
         corners = se.haircut_copy({"market_family": "corners",
                                    "value_edge": 12.0})
-        self.assertLess(corners["value_edge"], 0)
+        self.assertLess(corners["ranking_edge"], 0)
 
     def test_raw_edge_quarantine_demotes_in_ranking(self):
         # Excess claimed raw edge past 10pts penalised point-for-
@@ -168,6 +169,6 @@ class HaircutQuarantineTest(unittest.TestCase):
         honest = se.haircut_copy(
             {"market_family": "1x2", "value_edge": 5.0,
              "raw_edge": 3.0})
-        self.assertAlmostEqual(inflated["value_edge"], 5.0 - 1.5 - 6.0)
-        self.assertAlmostEqual(honest["value_edge"], 3.5)
-        self.assertLess(inflated["value_edge"], honest["value_edge"])
+        self.assertAlmostEqual(inflated["ranking_edge"], 5.0 - 1.5 - 6.0)
+        self.assertAlmostEqual(honest["ranking_edge"], 3.5)
+        self.assertLess(inflated["ranking_edge"], honest["ranking_edge"])

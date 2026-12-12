@@ -300,8 +300,10 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
             # 12 Dec, coherence vetoed 219). Judge rescue candidates
             # on EV vs the obtainable price, the gate's own basis.
             _ev = c["confidence"] * c["odds"] - 100.0
-        if _ev is not None and _ev <= 0:
-            continue
+        # Ranking basis only, not a hard filter: the coherence gate
+        # owns the EV veto; a hard EV filter here would also kill
+        # the approved short-odds preference swap (D-63 C1), whose
+        # candidate is judged on value_edge at this stage.
         c["ev_value"] = _ev
         if min_odds is not None and (c["odds"] is None
                                      or c["odds"] <= min_odds):

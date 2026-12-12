@@ -2418,6 +2418,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         v["pivoted"] = False
         v["no_bet_reason_code"] = code
         v["no_bet_reason"] = reason
+        v["story_resolution_reason"] = reason
         v["rationale"] = reason
         efs = v.get("evaluated_families")
         if isinstance(efs, dict):
