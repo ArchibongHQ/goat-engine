@@ -2402,6 +2402,12 @@ for ev in events:
             "league_position_away": val((tsplits or {}).get("league_position_away") if tsplits else None,
                                         "sportradar gismo stats_season_tables (away split)",
                                         "Verified" if tsplits else NPA),
+            "played_home": val((tsplits or {}).get("played_home"), "sportradar gismo stats_season_tables (home split)", "Verified" if tsplits else NPA),
+            "played_away": val((tsplits or {}).get("played_away"), "sportradar gismo stats_season_tables (away split)", "Verified" if tsplits else NPA),
+            "goals_for_home": val((tsplits or {}).get("goals_for_home"), "sportradar gismo stats_season_tables (home split)", "Verified" if tsplits else NPA),
+            "goals_against_home": val((tsplits or {}).get("goals_against_home"), "sportradar gismo stats_season_tables (home split)", "Verified" if tsplits else NPA),
+            "goals_for_away": val((tsplits or {}).get("goals_for_away"), "sportradar gismo stats_season_tables (away split)", "Verified" if tsplits else NPA),
+            "goals_against_away": val((tsplits or {}).get("goals_against_away"), "sportradar gismo stats_season_tables (away split)", "Verified" if tsplits else NPA),
             "clean_sheet_pct": val(
                 round(100.0 * (((ou.get("conceded") or {}).get("ft") or {}).get("cleansheets") or 0) / (ou.get("matches") or 0), 1)
                 if ou and ou.get("matches") else None,

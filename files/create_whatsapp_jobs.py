@@ -137,11 +137,24 @@ def slip_lines(run_dir, date_str):
             odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
             lines.append(f"- {name}: {code} — {legs} legs @{odds}")
         else:
-            err = ""
-            b = booking.get(name)
-            if isinstance(b, dict) and b.get("error"):
-                err = f" ({b['error']})"
-            lines.append(f"- {name}: unbooked — no code{err}")
+            # F-343: empty_reason verbatim, never generic unbooked text.
+            reason = entry.get("empty_reason")
+            if not reason:
+                try:
+                    slips_doc = load_json(os.path.join(run_dir, "slips.json"))
+                    for s in slips_doc.get("slips", []):
+                        if s.get("category") == name or s.get("name") == name:
+                            reason = s.get("empty_reason"); break
+                except Exception:
+                    pass
+            if reason:
+                lines.append(f"- {name}: {reason}")
+            else:
+                err = ""
+                b = booking.get(name)
+                if isinstance(b, dict) and b.get("error"):
+                    err = f" ({b['error']})"
+                lines.append(f"- {name}: unbooked — no code{err}")
     if not lines:
         raise ValueError("codes.json carries no slips to list")
     return lines

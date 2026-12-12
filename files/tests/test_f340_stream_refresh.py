@@ -340,8 +340,10 @@ class RefreshTest(unittest.TestCase):
         stats = refresh_mod.refresh(
             verdicts, fetch, date="2030-01-02",
             now_fn=lambda: "2030-01-02T00:00:00Z")
-        self.assertEqual(stats, {"selections": 3, "ok": 1, "gone": 1,
-                                 "failed": 1})
+        self.assertEqual(stats, {"selections": 3, "candidates": 0, "ok": 1,
+                                 "gone": 1, "failed": 1,
+                                 "order": ["sr:match:1", "sr:match:2",
+                                           "sr:match:3"]})
         self.assertEqual(ok["odds"], 2.05)
         self.assertEqual(ok["odds_check"]["book_odds"], 2.05)
         self.assertEqual(ok["odds_check"]["story_odds"], 1.80)

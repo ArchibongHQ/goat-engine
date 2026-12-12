@@ -140,8 +140,17 @@ def _payload_usable(payload):
     return isinstance(data, dict) and bool(data.get("markets"))
 
 
+def _candidate_priority(v):
+    edge = v.get("value_edge")
+    edge = edge if isinstance(edge, (int, float)) else -999
+    conf = v.get("confidence")
+    conf = conf if isinstance(conf, (int, float)) else 0
+    return (-edge, -conf, str(v.get("kickoff_wat") or ""))
+
+
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
-            sleep_fn=time.sleep, now_fn=_now_iso):
+            sleep_fn=time.sleep, now_fn=_now_iso,
+            include_candidates=False, max_candidates=0):
     """Refresh SELECTION odds in place; return ok/gone/failed counts.
 
     fetch_fn(event_id) returns the event payload dict or None. A
@@ -151,10 +160,22 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     in which the exact booked market/outcome is absent gates it."""
     selections = [v for v in verdicts
                   if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    stats = {"selections": len(selections), "ok": 0, "gone": 0,
-             "failed": 0}
+    candidates = []
+    if include_candidates:
+        candidates = [v for v in verdicts if isinstance(v, dict)
+                      and v.get("verdict") != "SELECTION"
+                      and (v.get("bookAs") or v.get("story_pick"))
+                      and (v.get("odds_age_hours") or 0) > 2]
+        candidates.sort(key=_candidate_priority)
+        if max_candidates:
+            candidates = candidates[:max_candidates]
+    queue = selections + candidates
+    stats = {"selections": len(selections), "candidates": len(candidates),
+             "ok": 0, "gone": 0, "failed": 0, "order": []}
+    current_pace = pace
     source = "book_fresh_%s" % date if date else "book_fresh"
-    for index, verdict in enumerate(selections):
+    for index, verdict in enumerate(queue):
+        stats["order"].append(verdict.get("eventId"))
         event_id = verdict.get("eventId")
         payload = None
         if event_id:
@@ -164,6 +185,7 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                 payload = None
         if not _payload_usable(payload):
             stats["failed"] += 1
+            current_pace = min(5.0, max(current_pace * 2, pace, 0.5)) if pace else current_pace
         else:
             price = find_price(payload, verdict.get("bookAs") or {})
             if price is None:
@@ -184,8 +206,12 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                 verdict["odds_retrieved_at"] = now_fn()
                 verdict["odds_age_hours"] = 0.0
                 stats["ok"] += 1
-        if pace and index < len(selections) - 1:
-            sleep_fn(pace)
+                current_pace = pace
+                if verdict in candidates:
+                    check["candidate_fresh"] = True
+                    verdict["odds_check"] = check
+        if current_pace and index < len(queue) - 1:
+            sleep_fn(current_pace)
     return stats
 
 
@@ -316,6 +342,8 @@ def build_parser():
     parser.add_argument("--cache-max-age", type=float,
                         default=DEFAULT_CACHE_MAX_AGE,
                         help="seconds a cached event payload stays fresh")
+    parser.add_argument("--candidates", action="store_true")
+    parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
     parser.add_argument("--dry-run", action="store_true",
@@ -346,7 +374,7 @@ def main(argv=None, fetch_fn=None):
     if fetch_fn is None:
         fetch_fn = make_fetch_fn(run_dir, args.cache_max_age,
                                  dry_run=args.dry_run)
-    stats = refresh(verdicts, fetch_fn, date=args.date, pace=args.pace)
+    stats = refresh(verdicts, fetch_fn, date=args.date, pace=args.pace, include_candidates=args.candidates, max_candidates=args.max_candidates)
     print("selections %d" % stats["selections"], flush=True)
     if not args.dry_run:
         atomic_write_json(verdicts_path, doc, indent=1)

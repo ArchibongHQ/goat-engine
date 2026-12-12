@@ -412,14 +412,22 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
     if manifest.get("run_date") != run_date:
         return _fail("stale: manifest run_date %r != run date %r"
                      % (manifest.get("run_date"), run_date))
-    if manifest.get("status") not in ("ok", "partial"):
-        return _fail("prep status %r is not fresh data (expected "
-                     "ok/partial)" % (manifest.get("status"),))
-    try:
-        with open(rows_path) as f:
-            rows_doc = json.load(f)
-    except (OSError, ValueError) as e:
-        return _fail("rows file unreadable: %s" % e)
+    bootstrap = manifest.get("status") not in ("ok", "partial")
+    if bootstrap:
+        # F-343: FootyStats prep refused (credits) must not kill fresh
+        # FotMob xG. Bootstrap a FotMob-only partial manifest/rows doc;
+        # freshness is proved by today's FotMob rows, never stale reuse.
+        manifest = dict(manifest)
+        manifest.update({"status": "partial", "sources": ["fotmob"],
+                         "fotmob_bootstrap": True,
+                         "prep_status_before_bootstrap": manifest.get("status")})
+        rows_doc = {"rows": [], "sources": ["fotmob"]}
+    else:
+        try:
+            with open(rows_path) as f:
+                rows_doc = json.load(f)
+        except (OSError, ValueError) as e:
+            return _fail("rows file unreadable: %s" % e)
     if not isinstance(rows_doc, dict) or not isinstance(
             rows_doc.get("rows"), list):
         return _fail("rows file has no rows list to append to")

@@ -1168,6 +1168,26 @@ def normalise_verdict(v, event=None, enrichment=None):
 
     # --- Fix 5: corners rationale must cite the corner data ---
     if fam == "corners":
+        # F-343: never cite shots-on-target for a corners pick. Replace
+        # any SoT sentence with lastxextended for/against + reconciled mu.
+        ngr0 = (enrichment or {}).get("non_goal_rates") if isinstance(enrichment, dict) else None
+        if isinstance(ngr0, dict):
+            parts = []
+            mus = {}
+            for side, opp in (("home", "away"), ("away", "home")):
+                lx = (ngr0.get(side) or {}).get("corners_lastxextended") or {}
+                ox = (ngr0.get(opp) or {}).get("corners_lastxextended") or {}
+                if lx.get("for_avg") is not None and ox.get("against_avg") is not None:
+                    mus[side] = (float(lx["for_avg"]) + float(ox["against_avg"])) / 2.0
+                    parts.append("%s corners lastx for %.2f/against %.2f (n=%s/%s)" % (side, lx["for_avg"], lx.get("against_avg") or 0, lx.get("for_n"), lx.get("against_n")))
+            if parts:
+                cite = ("Corners data (corners_lastxextended): " + "; ".join(parts)
+                        + "; reconciled mu home %.2f away %.2f total %.2f." % (mus.get("home",0), mus.get("away",0), sum(mus.values())))
+                rat = re.sub(r"[^.]*\bSoT\b[^.]*\.", "", v.get("rationale") or "")
+                rat = re.sub(r"[^.]*shots on target[^.]*\.", "", rat, flags=re.I)
+                if "corners_lastxextended" not in rat:
+                    rat = (rat.rstrip() + " " + cite).strip()
+                v["rationale"] = rat
         ngr = (enrichment or {}).get("non_goal_rates") \
             if isinstance(enrichment, dict) else None
         ok, detail = corners_citation_ok(v.get("rationale"), ngr)

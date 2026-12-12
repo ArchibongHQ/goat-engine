@@ -1258,6 +1258,25 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     feats["venue_n_home"] = _venue_n(fd_home, l5h)
     feats["venue_n_away"] = _venue_n(fd_away, l5a)
     feats["venue_n"] = min(feats["venue_n_home"], feats["venue_n_away"])
+    # F-343 shadow: gismo season-table venue splits (played_home for the
+    # home team, played_away for the away team) were acquired but never
+    # read, so venue_n was 0 on 583/633 fresh-board fixtures. Record the
+    # would-be venue_n/thin state only; live gate unchanged until the
+    # shadow proves calibration/CLV over scored days.
+    def _gismo_played(side, key):
+        mp = ((enrichment or {}).get("enrichment") or {}).get(
+            "match_performance") or {}
+        blk = ((mp.get(side) or {}).get(key) or {})
+        return _num(blk.get("value") if isinstance(blk, dict) else blk)
+    feats["venue_n_gismo_home"] = int(_gismo_played("home", "played_home") or 0)
+    feats["venue_n_gismo_away"] = int(_gismo_played("away", "played_away") or 0)
+    feats["venue_n_shadow"] = min(
+        max(feats["venue_n_home"], feats["venue_n_gismo_home"]),
+        max(feats["venue_n_away"], feats["venue_n_gismo_away"]))
+    feats["venue_n_shadow_source"] = (
+        "gismo-season-tables" if min(feats["venue_n_gismo_home"],
+        feats["venue_n_gismo_away"]) > feats["venue_n"] else "existing")
+    feats["story_thin_shadow"] = bool(feats["venue_n_shadow"] < MIN_VENUE_N)
     feats["last5_present"] = bool(l5h or l5a)
     feats["last5_home"] = l5h
     feats["last5_away"] = l5a
@@ -4790,6 +4809,14 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         else None)
     verdict["corners_rates_verified"] = bool(
         feats.get("corners_rates_verified"))
+    verdict["venue_n"] = feats.get("venue_n")
+    verdict["venue_n_home"] = feats.get("venue_n_home")
+    verdict["venue_n_away"] = feats.get("venue_n_away")
+    verdict["venue_n_gismo_home"] = feats.get("venue_n_gismo_home")
+    verdict["venue_n_gismo_away"] = feats.get("venue_n_gismo_away")
+    verdict["venue_n_shadow"] = feats.get("venue_n_shadow")
+    verdict["venue_n_shadow_source"] = feats.get("venue_n_shadow_source")
+    verdict["story_thin_shadow"] = feats.get("story_thin_shadow")
     verdict["goal_diff"] = round(central["goal_diff"], 3)
     scores = story_scores(feats, central, grid, half_probs)
     verdict["story_scores"] = {
