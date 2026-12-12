@@ -1,0 +1,200 @@
+"""F-352 goals-rich league prioritisation (Option A, shadow-first)."""
+import copy
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import goals_rich as gr  # noqa: E402
+import slip_builder as sb  # noqa: E402
+
+
+def leg(eid, league, edge=5.0, penalty=0, family="totals",
+        market="Over/Under", outcome="Over 2.5", level="Senior",
+        country=None, c_hat=0.80):
+    v = {"eventId": eid, "league": league, "level": level,
+         "market": market, "market_family": family, "outcome": outcome,
+         "odds": 1.50, "confidence": 70, "raw_prob": 0.70,
+         "combined_score": edge, "value_edge": edge,
+         "ranking_edge": edge, "kickoff_wat": "2026-12-13 15:00",
+         "gate_labels": ["negative_ev"] if penalty else [],
+         "ranking_penalty_pts": float(penalty), "c_hat": c_hat,
+         "verdict": "SELECTION", "home": "H" + eid, "away": "A" + eid,
+         "goal_verifier": {"action": "KEEP", "evidence_audit":
+                           {"verdict": "SUPPORTED"}}}
+    if country:
+        v["country"] = country
+    return v
+
+
+class TestRegistry(unittest.TestCase):
+    def test_registry_loads_13_with_hash(self):
+        reg = gr.load_registry()
+        self.assertEqual(len(reg["leagues"]), 13)
+        self.assertTrue(reg["version"])
+        self.assertTrue(reg["hash"])
+
+    def test_ambiguous_bundesliga_no_country_no_bonus(self):
+        self.assertIsNone(gr.resolve(leg("1", "Bundesliga")))
+        de = gr.resolve(leg("2", "Bundesliga", country="Germany"))
+        at = gr.resolve(leg("3", "Bundesliga", country="Austria"))
+        self.assertEqual(de["tier"], "A")
+        self.assertEqual(at["tier"], "watch")
+
+    def test_austria_watch_no_boost(self):
+        v = leg("1", "Bundesliga", country="Austria")
+        self.assertEqual(gr.bonus("top_5", v), 0.0)
+        self.assertEqual(gr.bonus("three_odds", v), 0.0)
+
+    def test_pl2_nonsenior_no_bonus(self):
+        v = leg("1", "Premier League 2", country="England",
+                level="Youth")
+        self.assertEqual(gr.bonus("top_5", v), 0.0)
+        self.assertEqual(gr.resolve(v)["seniority"], "non-senior")
+
+    def test_unique_names_resolve(self):
+        for name in ("Eliteserien", "Eredivisie", "OBOS-ligaen",
+                     "Eerste Divisie", "Swiss Super League",
+                     "Danish Superliga", "Major League Soccer"):
+            self.assertEqual(gr.resolve(leg("x", name))["tier"], "A", name)
+
+    def test_dynamic_tier_thresholds_and_shrinkage(self):
+        seasons = [{"goals_per_match": 3.4, "over25_pct": 66,
+                    "sample": 300},
+                   {"goals_per_match": 3.2, "over25_pct": 62,
+                    "sample": 300},
+                   {"goals_per_match": 3.0, "over25_pct": 58,
+                    "sample": 300}]
+        m = gr.dynamic_metrics(seasons)
+        self.assertEqual(gr.tier_for(m), "A")
+        thin = gr.dynamic_metrics([{"goals_per_match": 4.0,
+                                    "over25_pct": 80, "sample": 20}])
+        self.assertLess(thin["goals_per_match"], 4.0)  # shrunk
+        self.assertEqual(gr.tier_for({"goals_per_match": 2.7,
+                                      "over25_pct": 51.3,
+                                      "sample": 500}), "watch")
+
+
+class TestBonus(unittest.TestCase):
+    def test_weights(self):
+        a = leg("1", "Eredivisie")
+        self.assertEqual(gr.bonus("three_odds", a), 1.50)
+        self.assertEqual(gr.bonus("top_5", a), 1.00)
+        b = leg("2", "A-League", country="Australia")
+        self.assertEqual(gr.bonus("three_odds", b), 0.75)
+        self.assertEqual(gr.bonus("top_5", b), 0.50)
+        self.assertEqual(gr.bonus("hundred_odds", a), 0.0)
+
+    def test_top5_non_goals_market_no_bonus(self):
+        v = leg("1", "Eredivisie", family="corners",
+                market="Corners Over/Under", outcome="Over 9.5")
+        self.assertFalse(gr.goals_aligned(v))
+        self.assertEqual(gr.bonus("top_5", v), 0.0)
+
+    def test_goals_aligned_families(self):
+        cases = [("totals", "Over 2.5"), ("btts", "Yes"),
+                 ("team_totals", "Home Over 1.5"),
+                 ("both_halves", "No")]
+        for fam, out in cases:
+            v = leg("x", "Eredivisie", family=fam, outcome=out,
+                    market="Both Halves Under X.5" if fam == "both_halves"
+                    else "M")
+            self.assertTrue(gr.goals_aligned(v), fam)
+
+    def test_bonus_never_rescues_penalty_tier(self):
+        clean = leg("c", "Ligue 1", edge=5.0)
+        labelled = leg("l", "Eredivisie", edge=9.0, penalty=25)
+        ranked = gr.shadow_rank("top_5", [labelled, clean],
+                                penalty_fn=sb.penalty_pts,
+                                edge_fn=sb._edge_of)
+        self.assertEqual(ranked[0]["eventId"], "c")
+
+    def test_cap_two_per_league_relaxes(self):
+        legs = [leg(str(i), "Eredivisie", edge=10 - i) for i in range(4)]
+        legs += [leg("o1", "Ligue 1", edge=1), leg("o2", "Serie A", edge=0)]
+        picked = gr.apply_league_cap(legs, 4, max_per_league=2)
+        self.assertEqual(sum(1 for v in picked
+                             if v["league"] == "Eredivisie"), 2)
+        only = gr.apply_league_cap(legs[:4], 5, max_per_league=2)
+        self.assertEqual(len(only), 4)  # relax, never pad/drop to short
+
+    def test_enrichment_order_tier_a_first_stable(self):
+        fx = [leg("1", "Ligue 1"), leg("2", "Eredivisie"),
+              leg("3", "A-League", country="Australia"),
+              leg("4", "Eliteserien")]
+        ordered = [v["eventId"] for v in gr.enrichment_order(fx)]
+        self.assertEqual(ordered, ["2", "4", "3", "1"])
+
+    def test_rationale_line_truthful(self):
+        line = gr.rationale_line("top_5", leg("1", "Eredivisie"),
+                                 bonus_applied=True)
+        self.assertIn("Tier A", line)
+        self.assertIn("3.18", line)
+        self.assertIn("ranking only", line)
+        self.assertNotIn("improves probability", line)
+
+
+class TestSlipBuilderShadow(unittest.TestCase):
+    def cfg(self, shadow=True, kill=False):
+        cfg = sb.load_config()
+        cfg = copy.deepcopy(cfg)
+        cfg["global"]["goals_rich"]["shadow"] = shadow
+        cfg["global"]["goals_rich"]["kill_switch"] = kill
+        return cfg
+
+    def pool(self):
+        # Eredivisie leg just behind on edge; bonus would lift it in.
+        legs = [leg("a%d" % i, "Ligue 1", edge=6.0 - i * 0.1)
+                for i in range(5)]
+        legs.append(leg("gr", "Eredivisie", edge=5.55))
+        return legs
+
+    def test_config_shadow_default_on(self):
+        cfg = sb.load_config()
+        g = cfg["global"]["goals_rich"]
+        self.assertTrue(g["enabled"])
+        self.assertTrue(g["shadow"])
+        self.assertFalse(g["kill_switch"])
+
+    def test_shadow_does_not_change_shipped_top5(self):
+        cat = [c for c in self.cfg()["categories"]
+               if c["name"] == "top_5"][0]
+        legs, _q, _s, notes = sb._build_top_n(cat, self.pool(),
+                                              self.cfg(shadow=True))
+        self.assertNotIn("gr", [v["eventId"] for v in legs])
+        self.assertTrue(any("goals-rich shadow" in n for n in notes))
+
+    def test_promoted_mode_bonus_lifts_and_annotates(self):
+        cat = [c for c in self.cfg()["categories"]
+               if c["name"] == "top_5"][0]
+        legs, _q, _s, _n = sb._build_top_n(cat, self.pool(),
+                                           self.cfg(shadow=False))
+        ids = [v["eventId"] for v in legs]
+        self.assertIn("gr", ids)
+        gr_leg = [v for v in legs if v["eventId"] == "gr"][0]
+        self.assertEqual(gr_leg["goals_rich"]["tier"], "A")
+        self.assertEqual(gr_leg["goals_rich"]["bonus_pts"], 1.0)
+        # probability/EV untouched
+        self.assertEqual(gr_leg["raw_prob"], 0.70)
+        self.assertEqual(gr_leg["confidence"], 70)
+
+    def test_kill_switch_restores_ranking(self):
+        cat = [c for c in self.cfg()["categories"]
+               if c["name"] == "top_5"][0]
+        legs, _q, _s, _n = sb._build_top_n(
+            cat, self.pool(), self.cfg(shadow=False, kill=True))
+        self.assertNotIn("gr", [v["eventId"] for v in legs])
+
+    def test_deterministic_replay(self):
+        cat = [c for c in self.cfg()["categories"]
+               if c["name"] == "top_5"][0]
+        a, *_ = sb._build_top_n(cat, self.pool(), self.cfg(shadow=False))
+        b, *_ = sb._build_top_n(cat, self.pool(), self.cfg(shadow=False))
+        self.assertEqual([v["eventId"] for v in a],
+                         [v["eventId"] for v in b])
+
+
+if __name__ == "__main__":
+    unittest.main()
