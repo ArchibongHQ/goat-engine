@@ -24,17 +24,18 @@ so divergence alone blocked 40/51 fresh-odds selections — double-
 counting the stricter story rubric. The gate is therefore the
 published (lower) score itself: thin / published < 40 never ships;
 divergence ships labelled when the lower score still clears 40.
-Odds are re-checked against a price
-retrieved within 2 hours; a stale or missing check on the shipped
-market blocks the selection (prices move before kickoff; value is
-only value at a price still available).
+F-346 (Peter, 12 Dec 2026): the stale-odds gate is REMOVED.
+Analysis uses the acquired day odds however old; odds age is still
+recorded truthfully on every verdict. Live verification happens
+once, at booking: a leg whose market is gone or inside the
+30-minute kickoff buffer drops there (book_slips_api), nothing
+else is re-gated on price age.
 """
 import re
 from datetime import datetime, timezone
 
 DIVERGENCE_GATE_PTS = 20.0
 DATA_FLOOR = 40.0
-ODDS_MAX_AGE_HOURS = 2.0
 NEWS_ZERO_ROWS_CAP = 40.0
 
 
@@ -218,11 +219,8 @@ def honesty_violations(v):
     if v.get("thin_data") or (published is not None
                               and published < DATA_FLOOR):
         out.append("data_thin")
-    oc = v.get("odds_check")
-    age = _num(v.get("odds_age_hours"))
-    if not isinstance(oc, dict) or oc.get("book_odds") is None \
-            or age is None or age > ODDS_MAX_AGE_HOURS or age < -0.25:
-        out.append("odds_check_missing_or_stale")
+    # F-346: no stale/missing odds-check violation. Acquired day
+    # odds are the analysis price; booking live-verifies gone/buffer.
     if v.get("story_disagrees") and not v.get(
             "story_aligned_fallthrough"):
         out.append("story_disagrees_unaligned")

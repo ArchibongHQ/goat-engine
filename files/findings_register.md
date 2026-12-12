@@ -4254,3 +4254,13 @@
 - Status: fixed
 - Fix: odds-only violation defers as provisional SELECTION with needs_odds_refresh (remaining_violations still blocks slips/booking); refresh consumer queues needs first, then selections, then opt-in candidates at candidate pace >=1.0s with adaptive 19411 backoff, candidate-gone counted never mark_gone, success clears flag and recomputes de-vigged implied + coherence value/EV, --regate finalises pending as truthful NO_BET, exit 3 while pending; story core-enrichment rubric is authoritative published score when present, legacy preserved, story-thin still gates. Replay restored gated picks: data_honesty_blocked 277 -> 44, selections 155 (149 provisional pending refresh; restored implied/EV approximate, so replay is directional not a board).
 - Verifier: `files/tests/test_f345_post_gate_odds.py`.
+
+### F-346 — Stale-odds gate removed (Peter); batch listing refresh capacity
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/data_honesty.py`, `files/board_gate.py`, `files/refresh_selection_odds.py`.
+- Claim: 12 Dec board 385/451 no-bets odds_check_gate; per-event refresh (451 fetches, 19411 backoff 60/120s serial) could never clear the queue inside the regen window.
+- Evidence: verdicts.json odds_check_gate 385, odds_age 12h x338 / 3h x104; pcUpcomingEvents verified live 12 Dec: 6 market ids x 100 events/page with markets+specifiers 1.74MB/4.0s, 23 ids x100 HTTP 504 (chunking required), listing pace 2.0s clean, 19411 page retry 3/6/9s (book_slips_api).
+- Status: fixed
+- Fix: Peter removed the stale-odds gate — analysis uses acquired day odds at any age (age still recorded truthfully), booking live-verifies gone/30-min buffer only; honesty_violations no longer emits odds_check_missing_or_stale, board-gate deferral/bucket removed, swap no longer sets needs_odds_refresh. Refresh capacity: chunked pcUpcomingEvents batch sweep (6 ids x 100/page) before per-event fallback, kickoff-first priority, gated bookAs recovered from gated_original_pick, inventory cache reused to 6900s with truthful mtime checked_at, fresh selections not re-fetched, event 19411 backoff 10/40s.
+- Verifier: `files/tests/test_f346_odds_capacity.py`, `files/tests/test_f345_post_gate_odds.py`.
