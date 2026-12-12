@@ -102,6 +102,44 @@ def find_price(payload, book_as):
     return None
 
 
+
+def find_market_implied(payload, book_as):
+    """Margin-removed implied % for exact outcome, or None.
+
+    Proportional de-vig across the exact market/specifier outcomes:
+    (1/odds) / sum(1/odds_i). Refreshing odds without recomputing
+    implied left value/EV judged at the stale price (F-345)."""
+    book_as = book_as or {}
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        markets = data.get("markets") or [] if isinstance(data, dict) else []
+    elif isinstance(payload, list):
+        markets = payload
+    else:
+        return None
+    for market in markets:
+        if not isinstance(market, dict):
+            continue
+        if str(market.get("id")) != str(book_as.get("market_id")):
+            continue
+        if (market.get("specifier") or "") != (book_as.get("specifier") or ""):
+            continue
+        inv = {}
+        for outcome in market.get("outcomes") or []:
+            if not isinstance(outcome, dict):
+                continue
+            try:
+                odds = float(outcome["odds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if odds > 1:
+                inv[outcome.get("desc")] = 1.0 / odds
+        total = sum(inv.values())
+        mine = inv.get(book_as.get("selection_desc"))
+        return round(100.0 * mine / total, 2) if mine and total else None
+    return None
+
+
 def mark_gone(verdict):
     """Turn a SELECTION whose shipped market vanished into a NO_BET.
 
@@ -150,68 +188,108 @@ def _candidate_priority(v):
 
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
-            include_candidates=False, max_candidates=0):
-    """Refresh SELECTION odds in place; return ok/gone/failed counts.
+            include_candidates=False, max_candidates=0,
+            candidate_pace=None):
+    """Refresh odds in priority tiers; return counts.
 
-    fetch_fn(event_id) returns the event payload dict or None. A
-    fetch failure (exception, missing payload, non-OK bizCode, no
-    markets) leaves the verdict untouched and counts as failed: a
-    network problem must never gate a pick. Only a usable payload
-    in which the exact booked market/outcome is absent gates it."""
-    selections = [v for v in verdicts
-                  if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
+    Tier 1: SELECTION with needs_odds_refresh (post-gate provisional
+    picks, F-345) -- these block slips/booking until refreshed and
+    re-gated. Tier 2: other SELECTIONs. Tier 3 (opt-in): stale
+    candidates, paced at candidate_pace (default max(pace, 1.0)s,
+    the T-30 closing pace; SportyBet 19411 rate-limits faster
+    candidate sweeps) with adaptive backoff on failure and decay
+    back toward base pace on success. A candidate whose market is
+    gone is counted, never mark_gone-d: it was never a selection.
+    Success clears needs_odds_refresh, recomputes de-vigged implied
+    and coherence value/EV at the fresh price. Failure leaves the
+    flag set (pending) -- fail closed, never silently ship stale."""
+    sels = [v for v in verdicts if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"]
+    needs = [v for v in sels if v.get("needs_odds_refresh")]
+    rest = [v for v in sels if not v.get("needs_odds_refresh")]
     candidates = []
     if include_candidates:
         candidates = [v for v in verdicts if isinstance(v, dict)
                       and v.get("verdict") != "SELECTION"
                       and (v.get("bookAs") or v.get("story_pick"))
-                      and (v.get("odds_age_hours") or 0) > 2]
+                      and ((v.get("odds_age_hours") or 0) > 2
+                           or v.get("needs_odds_refresh"))]
         candidates.sort(key=_candidate_priority)
         if max_candidates:
             candidates = candidates[:max_candidates]
-    queue = selections + candidates
-    stats = {"selections": len(selections), "candidates": len(candidates),
-             "ok": 0, "gone": 0, "failed": 0, "order": []}
-    current_pace = pace
+    if candidate_pace is None:
+        candidate_pace = max(pace, 1.0)
+    tiers = [(needs, pace), (rest, pace), (candidates, candidate_pace)]
+    stats = {"selections": len(sels), "needs_odds_refresh": len(needs),
+             "candidates": len(candidates), "ok": 0, "gone": 0,
+             "candidate_gone": 0, "failed": 0, "rate_limited": 0,
+             "pending_needs": 0, "order": []}
     source = "book_fresh_%s" % date if date else "book_fresh"
-    for index, verdict in enumerate(queue):
+    queue = [(v, base) for tier, base in tiers for v in tier]
+    current_pace = queue[0][1] if queue else pace
+    for index, (verdict, base_pace) in enumerate(queue):
+        if base_pace > current_pace:
+            current_pace = base_pace
         stats["order"].append(verdict.get("eventId"))
-        event_id = verdict.get("eventId")
         payload = None
-        if event_id:
+        if verdict.get("eventId"):
             try:
-                payload = fetch_fn(event_id)
+                payload = fetch_fn(verdict.get("eventId"))
             except Exception:
                 payload = None
+        if isinstance(payload, dict) and payload.get(
+                "bizCode") == RATE_LIMIT_BIZ_CODE:
+            stats["rate_limited"] += 1
         if not _payload_usable(payload):
             stats["failed"] += 1
-            current_pace = min(5.0, max(current_pace * 2, pace, 0.5)) if pace else current_pace
+            if base_pace:
+                current_pace = min(5.0, max(current_pace * 2,
+                                            base_pace, 0.5))
         else:
             price = find_price(payload, verdict.get("bookAs") or {})
             if price is None:
-                mark_gone(verdict)
-                stats["gone"] += 1
+                if verdict.get("verdict") == "SELECTION":
+                    mark_gone(verdict)
+                    stats["gone"] += 1
+                else:
+                    stats["candidate_gone"] += 1
             else:
                 verdict["odds"] = price
+                implied = find_market_implied(
+                    payload, verdict.get("bookAs") or {})
+                if implied is not None:
+                    verdict["implied_prob"] = implied
                 check = verdict.get("odds_check")
                 check = dict(check) if isinstance(check, dict) else {}
                 check.update({
-                    "checked": True,
-                    "book_odds": price,
+                    "checked": True, "book_odds": price,
+                    "market": (verdict.get("bookAs") or {}).get(
+                        "market_name") or verdict.get("market"),
+                    "outcome": (verdict.get("bookAs") or {}).get(
+                        "selection_desc") or verdict.get("outcome"),
                     "story_odds": check.get("story_odds") or price,
-                    "match": True,
-                    "odds_source": source,
-                })
+                    "match": True, "odds_source": source,
+                    "checked_at": now_fn()})
                 verdict["odds_check"] = check
-                verdict["odds_retrieved_at"] = now_fn()
+                verdict["odds_retrieved_at"] = check["checked_at"]
                 verdict["odds_age_hours"] = 0.0
+                verdict.pop("needs_odds_refresh", None)
+                try:
+                    import coherence_gate
+                    coherence_gate.normalise(verdict)
+                except Exception:
+                    pass
                 stats["ok"] += 1
-                current_pace = pace
+                current_pace = base_pace
                 if verdict in candidates:
                     check["candidate_fresh"] = True
                     verdict["odds_check"] = check
         if current_pace and index < len(queue) - 1:
             sleep_fn(current_pace)
+    stats["pending_needs"] = sum(
+        1 for v in verdicts if isinstance(v, dict)
+        and v.get("verdict") == "SELECTION"
+        and v.get("needs_odds_refresh"))
     return stats
 
 
@@ -297,12 +375,12 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
 
 
 def make_fetch_fn(run_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
-                  dry_run=False):
+                  dry_run=False, max_attempts=MAX_ATTEMPTS):
     cache_dir = os.path.join(os.fspath(run_dir), "raw", "odds")
 
     def fetch_fn(event_id):
         return fetch_event(event_id, cache_dir, cache_max_age,
-                           dry_run=dry_run)
+                           dry_run=dry_run, max_attempts=max_attempts)
 
     return fetch_fn
 
@@ -343,6 +421,15 @@ def build_parser():
                         default=DEFAULT_CACHE_MAX_AGE,
                         help="seconds a cached event payload stays fresh")
     parser.add_argument("--candidates", action="store_true")
+    parser.add_argument("--candidate-pace", type=float, default=None,
+                        help="seconds between candidate fetches "
+                             "(default max(pace, 1.0))")
+    parser.add_argument("--max-attempts", type=int, default=MAX_ATTEMPTS,
+                        help="19411 retry attempts per event")
+    parser.add_argument("--regate", action="store_true",
+                        help="re-apply board gate (no deferral) after "
+                             "refresh so pending provisional picks "
+                             "become truthful NO_BETs")
     parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
@@ -354,7 +441,8 @@ def build_parser():
 def main(argv=None, fetch_fn=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.cache_max_age < 0 or args.pace < 0:
+    if args.cache_max_age < 0 or args.pace < 0 or (
+            args.candidate_pace is not None and args.candidate_pace < 0):
         parser.error("--cache-max-age and --pace must be >= 0")
     run_dir = os.fspath(args.run_dir)
     verdicts_path = _resolve(run_dir, args.verdicts)
@@ -373,15 +461,31 @@ def main(argv=None, fetch_fn=None):
         return 2
     if fetch_fn is None:
         fetch_fn = make_fetch_fn(run_dir, args.cache_max_age,
-                                 dry_run=args.dry_run)
-    stats = refresh(verdicts, fetch_fn, date=args.date, pace=args.pace, include_candidates=args.candidates, max_candidates=args.max_candidates)
+                                 dry_run=args.dry_run,
+                                 max_attempts=args.max_attempts)
+    stats = refresh(verdicts, fetch_fn, date=args.date, pace=args.pace,
+                    include_candidates=args.candidates,
+                    max_candidates=args.max_candidates,
+                    candidate_pace=args.candidate_pace)
+    if args.regate and not args.dry_run:
+        from board_gate import apply_board_gate
+        report = apply_board_gate(verdicts, {}, {},
+                                  defer_odds_refresh=False)
+        stats["regated_selections"] = report["counts"].get(
+            "selections_after", 0)
+        stats["pending_needs"] = sum(
+            1 for v in verdicts if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"
+            and v.get("needs_odds_refresh"))
     print("selections %d" % stats["selections"], flush=True)
     if not args.dry_run:
         atomic_write_json(verdicts_path, doc, indent=1)
-    print("DONE refresh ok=%(ok)d gone=%(gone)d failed=%(failed)d"
+    print("DONE refresh ok=%(ok)d gone=%(gone)d failed=%(failed)d "
+          "needs=%(needs_odds_refresh)d pending=%(pending_needs)d "
+          "rate_limited=%(rate_limited)d"
           "%(dry)s" % dict(stats, dry=" (dry-run)" if args.dry_run else ""),
           flush=True)
-    return 0
+    return 3 if stats.get("pending_needs") else 0
 
 
 if __name__ == "__main__":

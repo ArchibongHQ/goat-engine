@@ -608,7 +608,7 @@ def _swap_to(v, c, violations, reason=None):
 
 
 def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
-                     early_exempt=True):
+                     early_exempt=True, defer_odds_refresh=True):
     """Apply Batch A in place; return the gate report.
 
     early_exempt=True (main merge): early-pass picks already booked
@@ -628,6 +628,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                          "equal_lambda_flagged": 0,
                          "no_bet_reasons_written": 0},
               "longshot_watch": [], "quarantined": [], "fallthroughs": [],
+              "needs_odds_refresh": [],
               "buckets": {}}
     counts = report["counts"]
     for v in verdicts:
@@ -679,9 +680,11 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                     v["quarantined_pick"] = pick
                     report["quarantined"].append(pick)
                     counts["quarantined"] += 1
-                cand = fallthrough_candidate(
-                    v, cand_record,
-                    prefer_min_odds=SHORT_ODDS_THRESHOLD)
+                cand = None if (defer_odds_refresh and violations ==
+                        ["odds_check_missing_or_stale"]) else \
+                    fallthrough_candidate(
+                        v, cand_record,
+                        prefer_min_odds=SHORT_ODDS_THRESHOLD)
                 # A story-against pick only falls through to a candidate
                 # that is itself story-aligned (enforced in the pool).
                 if cand is not None:
@@ -693,6 +696,18 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                                  v.get("away")),
                          **v["board_gate_fallthrough"]})
                     violations = selection_violations(v)
+                if (defer_odds_refresh and violations ==
+                        ["odds_check_missing_or_stale"]):
+                    # F-345: provisional selection. The consumer
+                    # (refresh_selection_odds --regate) must refresh
+                    # this exact market and re-gate before slips or
+                    # booking; remaining_violations still flags it
+                    # until then, so skipping the consumer fails closed.
+                    v["needs_odds_refresh"] = True
+                    counts["needs_odds_refresh"] = counts.get(
+                        "needs_odds_refresh", 0) + 1
+                    report["needs_odds_refresh"].append(v.get("eventId"))
+                    violations = []
                 if violations:
                     pick = {"eventId": v.get("eventId"),
                             "fixture": "%s v %s" % (v.get("home"),

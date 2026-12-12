@@ -120,7 +120,16 @@ def reconcile(v, story=None, now=None, event=None):
     if verdict_data is not None:
         v["verdict_data_score"] = verdict_data
     present = [x for x in (verdict_data, story_data) if x is not None]
-    published = min(present) if present else None
+    # F-345 audit (12 Dec, 277 blocked): the legacy verdict rubric
+    # credits only xG/Elo/weather/sample/previews and omits the core
+    # enrichment the story rubric measures (last5, venue, H2H, season
+    # stats, verified corners). Taking min() therefore gated on a
+    # rubric that never saw the data: 235/277 blocked fixtures had
+    # story_data_100 >= 40 and story_thin=False. One authoritative
+    # rubric: story score when present; legacy preserved for audit.
+    published = story_data if story_data is not None else verdict_data
+    v["data_score_basis"] = ("story_core_enrichment" if story_data is not None
+                             else "verdict_legacy")
     divergence = (abs(verdict_data - story_data)
                   if verdict_data is not None and story_data is not None
                   else None)
@@ -130,8 +139,12 @@ def reconcile(v, story=None, now=None, event=None):
         bd["data"] = published
     story_thin = bool(story.get("thin_data", v.get("story_thin_data")))
     v["story_thin_data"] = story_thin
-    v["thin_data"] = bool(v.get("thin_data")) or story_thin or (
-        published is not None and published < DATA_FLOOR)
+    v["verdict_thin_data"] = bool(v.get("thin_data"))
+    if story_data is not None:
+        v["thin_data"] = story_thin or published < DATA_FLOOR
+    else:
+        v["thin_data"] = bool(v.get("thin_data")) or story_thin or (
+            published is not None and published < DATA_FLOOR)
     # News: 100 only with verified rows; zero/absent rows cap at 40.
     rows = _num(v.get("news_rows_verified",
                       story.get("news_rows_verified")))

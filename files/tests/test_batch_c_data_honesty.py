@@ -66,10 +66,19 @@ class TestBatchC(unittest.TestCase):
         assert v["story_disagrees"] is True
 
     def test_missing_or_stale_odds_check_gates(self):
-        assert gate(sel(odds_check=None))["verdict"] == "NO_BET"
+        v = gate(sel(odds_check=None))
+        # F-345: odds-only violation is provisional pending refresh;
+        # remaining_violations still blocks slips/booking, and a
+        # re-gate without refresh makes it a truthful NO_BET.
+        assert v["verdict"] == "SELECTION" and v["needs_odds_refresh"]
+        assert bg.remaining_violations([v])
+        bg.apply_board_gate([v], {}, {}, defer_odds_refresh=False)
+        assert v["verdict"] == "NO_BET"
         stale = sel(odds_retrieved_at=(datetime.now(timezone.utc)
                                        - timedelta(hours=18)).isoformat())
         v = gate(stale)
+        assert v["needs_odds_refresh"]
+        bg.apply_board_gate([v], {}, {}, defer_odds_refresh=False)
         assert v["verdict"] == "NO_BET"
         assert v["no_bet_reason_code"] == "odds_check_gate"
 
