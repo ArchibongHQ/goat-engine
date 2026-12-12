@@ -4226,6 +4226,15 @@
 - Fix: family products (match_result_10, halves_10, corners_10, xg_10) identical to an earlier generic slip keep their legs and book under their own category with the identity recorded in notes; they do not register in the dedup seen-set, so generic-vs-generic dedup (D-21) is unchanged.
 - Verifier: `files/tests/test_f10_opp1_dedup.py::TestDedupUnit.test_family_product_identical_to_generic_keeps_legs`.
 
+### F-344 — Fresh-board audit: venue splits, odds candidates, corners rationale, empty reason, xG fallback
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/enrich_v2.py`, `files/early_enrich_v2.py`, `files/story_selector.py`, `files/refresh_selection_odds.py`, `files/goat_merge.py`, `files/create_whatsapp_jobs.py`, `files/fotmob_xg_refresh.py`.
+- Claim: venue_n 0 on 583/633 story fixtures although gismo season-table home/away splits existed; stale-odds refresh covered selections only with fixed pace; corners rationale cited shots-on-target instead of corners lastx/mu; WhatsApp replaced empty_reason with generic unbooked text; FootyStats xG prep refused on credits and blocked fresh FotMob xG.
+- Evidence: 12 Dec story_verdicts thin_reasons venue_n 0 <5 count 583; verdicts rationale Away SoT on corners picks; xg_prep status refused, chunk cost 297/143 credits vs balance 22; fotmob heartbeat failed on prep status.
+- Status: fixed
+- Fix: enrichment emits played/goals venue splits; adapter never strips nested enrichment/goal-timing/non-goal rates; effective sample = max(venue, gismo splits, goal-timing matches, season sample) and season attacking/defensive rates precede league mean; replay 12 Dec thin 583/633 -> 75/632, not-thin 557, story markets AH173 Excluded133 DC100 Handicap55 TeamOver41 halves52 1X2/DNB23 totals6 (unique per fixture, no quota); refresh prioritises selections then stale candidates by edge/confidence/kickoff with adaptive pace/backoff; corners rationale strips SoT and cites corners_lastxextended for/against plus reconciled mu; WhatsApp renders empty_reason verbatim; FotMob bootstraps partial FotMob-only xG when prep refused.
+- Verifier: `files/tests/test_f344_fresh_board_audit.py`.
 ### F-343 — Board-gate fall-through swap kept dead pick's coherence basis; rescues all died, corners-only board
 - Date: 2026-12-12
 - Severity: HIGH
