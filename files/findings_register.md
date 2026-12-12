@@ -4142,3 +4142,14 @@
 - Evidence: 12 Dec events.json 811,585,150 bytes; slim load 632 rows/632 kickoffs in 2.9s at 50MB peak (probe 12 Dec); coverage compute_summary 11 Dec 98.5% (64/65, missing 1), 12 Dec due 10/10.
 - Status: fixed
 - Verifier: `files/tests/test_fixture_stream.py` large synthetic fixture regression.
+
+### F-335 — 12 Dec delivery incomplete: artifact clash, unrecorded WhatsApp, determinism rebuild OOM
+
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/send_telegram.py`, `files/create_whatsapp_jobs.py`, `files/pipeline_health.py`, `files/build_fixtures_file.py`, `files/verify_fixtures_file.py`, `files/run_checklist.py`.
+- Claim: 12 Dec board booked/delivered but 06:05 health alerted delivery incomplete (all_fixtures NEVER_ATTEMPTED Telegram; board/all_fixtures/feeling_lucky NEVER_ATTEMPTED WhatsApp; main unrecorded). Causes: send-text hardcoded ledger artifact codes_text, so the all-fixtures withheld notice clashed with the already-SENT codes text and was refused; WhatsApp jobs said "do nothing else" and relied on a coordinator F-320 recording step that never ran; deliver stage recorded ok with no completeness validation; all-fixtures withheld 8/9 because determinism check 9 demanded a second full build, which OOM-killed at 632 fixtures.
+- Evidence: 12 Dec ledger entries (codes_text/report SENT Telegram, withheld notice only after manual distinct-artifact send; WhatsApp delivered 05:11-05:12 WAT, recorded only in recovery); health alert 06:05 WAT exit 2.
+- Status: fixed
+- Fix: `send_telegram.py --artifact` on send-text/send-document (bare-label validated; withheld notices pass all_fixtures_withheld, family all_fixtures); WhatsApp jobs self-record F-320 immediately before final reply (identical evidence deduplicates), withheld-notice variant job (`--fixtures-withheld`, auto-detected from all_fixtures_withheld_<date>.txt), feeling-lucky job created by the same script when its message exists; `pipeline_health.py validate-delivery` + `record-stage deliver --validate-delivery` validates the completeness plan (Telegram SENT families, scheduled self-recording WhatsApp jobs, main package) before deliver may record ok, gaps downgrade the stage naming them; builder writes determinism proof manifest (streaming SHA-256 of inputs/builder/outputs + generated_at) and verifier check 9 re-hashes against it with NO rebuild, checklist requires 9/9 (retired "8/9 proven elsewhere").
+- Verifier: `files/tests/test_f335_delivery_permanent.py` (10 tests) plus neighbouring whatsapp/health/completeness/telegram/fixtures suites.

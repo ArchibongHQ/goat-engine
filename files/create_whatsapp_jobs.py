@@ -19,7 +19,9 @@ Creates, in the goal's crons/runonce/ directory:
 The job text is built from the run folder's own artifacts (codes.json
 for codes/legs/odds, verdicts.json + fixtures.json for the counts,
 slips_config.json for the board order) — the codes are read, never
-minted, and nothing here books, sends, or touches a ledger. The
+minted, and nothing here books or sends; each created job SELF-RECORDS its
+delivery in the ledger (F-320/F-335) immediately before its final
+reply, so a fired job can never again read NEVER_ATTEMPTED. The
 Feeling Lucky code is never included (same rule as the Telegram text).
 
 Why this exists (standing fix, 9 Dec 2026): the 9 Dec corrected board
@@ -226,6 +228,39 @@ def verify_jobs(crons_dir, date_str):
     return board, fx
 
 
+def feeling_lucky_job_exists(crons_dir, date_str):
+    try:
+        names = os.listdir(crons_dir)
+    except OSError:
+        return False
+    return any(
+        n.startswith(f"goat-feeling-lucky-whatsapp-{date_str}__runonce@")
+        for n in names)
+
+
+LEDGER_CLI = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/files/"
+    "delivery_ledger.py")
+
+
+def self_record_instruction(date_str, job_id, artifact, source_file=None):
+    """F-335: the job records its own delivery (F-320 evidence) just
+    before the final reply -- the reply IS the delivery, so recording
+    after it is impossible and recording by a later coordinator was
+    exactly what was forgotten on 12 Dec (WhatsApp board/all-fixtures/
+    feeling_lucky all delivered, all NEVER_ATTEMPTED). Identical
+    evidence deduplicates in the ledger, so a re-fired job is safe."""
+    src = f" --source-file {source_file}" if source_file else ""
+    return (
+        "Before your final reply, record this delivery in the ledger "
+        "(F-320 self-record; identical evidence deduplicates): run "
+        f"`python3 {LEDGER_CLI} record-delivery --run-date {date_str} "
+        f"--channel whatsapp:{WHATSAPP_CHAT_ID} --artifact {artifact} "
+        f'--evidence "whatsapp job {job_id} fired; final reply is the '
+        f'delivery"{src}`. If that command fails, say so in one line '
+        "after the message; never resend because of it.\n")
+
+
 def build_board_body(run_dir, date_str, corrected):
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
@@ -243,18 +278,59 @@ def build_board_body(run_dir, date_str, corrected):
         f"{label} to this WhatsApp chat as your final reply, with the file "
         f"{report_path} attached. Send exactly this text and nothing else:\n\n"
         f"{text}\n\n"
-        "Do not include the Feeling Lucky code. Do nothing else."
+        + self_record_instruction(
+            date_str, f"goat-board-whatsapp-{date_str}", "whatsapp_board",
+            report_path)
+        + "Do not include the Feeling Lucky code. Do nothing else."
     )
 
 
-def build_fixtures_body(run_dir, date_str):
+def build_fixtures_body(run_dir, date_str, withheld_reason=None):
+    if withheld_reason is not None:
+        # F-335 withheld variant: the fixtures file exists but is
+        # withheld (e.g. determinism unverified, 12 Dec) or missing.
+        # The family must still be delivered -- as an honest notice
+        # under its own artifact -- never silently NEVER_ATTEMPTED.
+        notice = os.path.join(
+            run_dir, f"all_fixtures_withheld_{date_str}.txt")
+        text = withheld_reason
+        if os.path.exists(notice):
+            with open(notice, encoding="utf-8") as f:
+                text = f.read().strip() or text
+        return (
+            "Send this all-fixtures withheld notice to this WhatsApp "
+            "chat as your final reply. Send exactly this text and "
+            f"nothing else:\n\n{text}\n\n"
+            + self_record_instruction(
+                date_str, f"goat-all-fixtures-whatsapp-{date_str}",
+                "all_fixtures_withheld",
+                notice if os.path.exists(notice) else None)
+            + "Do nothing else."
+        )
     path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
     return (
         "Send today's all-fixtures file to this WhatsApp chat as your final "
         f"reply, with the file {path} attached. Send exactly this text and "
         "nothing else:\n\n"
         "Here's today's all-fixtures file — every fixture with its data, "
-        "markets and odds.\n\nDo nothing else."
+        "markets and odds.\n\n"
+        + self_record_instruction(
+            date_str, f"goat-all-fixtures-whatsapp-{date_str}",
+            "all_fixtures", path)
+        + "Do nothing else."
+    )
+
+
+def build_feeling_lucky_body(run_dir, date_str):
+    path = os.path.join(run_dir, "feeling_lucky_message.txt")
+    return (
+        f"Read {path} and send its contents verbatim to this WhatsApp "
+        "chat as your final reply. Do not add, remove, summarise, or "
+        "reformat any part of the message.\n"
+        + self_record_instruction(
+            date_str, f"goat-feeling-lucky-whatsapp-{date_str}",
+            "feeling_lucky", path)
+        + "Do nothing else."
     )
 
 
@@ -279,7 +355,11 @@ def create(args):
               file=sys.stderr)
         return 1
     fx_path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
-    fx_missing = not os.path.exists(fx_path)
+    withheld = getattr(args, "fixtures_withheld", None)
+    if withheld is None and os.path.exists(os.path.join(
+            run_dir, f"all_fixtures_withheld_{date_str}.txt")):
+        withheld = "all-fixtures file withheld (see notice)"
+    fx_missing = not os.path.exists(fx_path) and withheld is None
     try:
         board_path = write_job(args.crons_dir, board_id, board_at,
                                f"G.O.A.T. — Board on WhatsApp, {date_str}",
@@ -304,7 +384,8 @@ def create(args):
             return 1
         return 2
     try:
-        fx_body = build_fixtures_body(run_dir, date_str)
+        fx_body = build_fixtures_body(run_dir, date_str,
+                                      withheld_reason=withheld)
         fx_job = write_job(args.crons_dir, fx_id, fx_at,
                            f"G.O.A.T. — All-fixtures on WhatsApp, {date_str}",
                            fx_body, args.force)
@@ -316,6 +397,23 @@ def create(args):
               file=sys.stderr)
         return 1
     print(f"create_whatsapp_jobs: wrote {fx_job}")
+    # Feeling Lucky job (F-335): created here too when its message
+    # exists, self-recording -- hand-created jobs never recorded.
+    fl_path = os.path.join(run_dir, "feeling_lucky_message.txt")
+    if os.path.exists(fl_path) and not feeling_lucky_job_exists(
+            args.crons_dir, date_str):
+        fl_at = getattr(args, "feeling_lucky_at", None) \
+            or f"{date_str}T06:12:00"
+        try:
+            fl_job = write_job(
+                args.crons_dir, f"goat-feeling-lucky-whatsapp-{date_str}",
+                fl_at, f"G.O.A.T. — Feeling Lucky on WhatsApp, {date_str}",
+                build_feeling_lucky_body(run_dir, date_str), args.force)
+            print(f"create_whatsapp_jobs: wrote {fl_job}")
+        except (FileExistsError, OSError) as e:
+            print(f"create_whatsapp_jobs: feeling-lucky job: {e}",
+                  file=sys.stderr)
+            return 1
     board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
     if board_ok and fx_ok:
         print(f"create_whatsapp_jobs: verified — both WhatsApp jobs exist "
@@ -337,6 +435,15 @@ def main(argv=None):
                    help="board job time, e.g. 2026-12-10T06:10:00 (default: <date>T06:10:00)")
     p.add_argument("--fixtures-at", default=None,
                    help="all-fixtures job time (default: <date>T07:15:00)")
+    p.add_argument("--fixtures-withheld", default=None, metavar="REASON",
+                   help="all-fixtures file is withheld: create the "
+                        "withheld-notice job (artifact "
+                        "all_fixtures_withheld) instead of the file job; "
+                        "auto-detected when all_fixtures_withheld_"
+                        "<date>.txt exists (F-335)")
+    p.add_argument("--feeling-lucky-at", default=None,
+                   help="feeling-lucky job time (default <date>T06:12:00); "
+                        "job created when feeling_lucky_message.txt exists")
     p.add_argument("--corrected", action="store_true",
                    help="corrected / recovery board (supersedes a WITHHELD page)")
     p.add_argument("--force", action="store_true",

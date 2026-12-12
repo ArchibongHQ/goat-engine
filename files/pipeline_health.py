@@ -102,7 +102,88 @@ def load_stage_results(run_dir):
     return doc
 
 
-def record_stage(run_dir, stage, status, detail="", now=None):
+DEFAULT_CRONS_DIR = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")
+
+
+def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
+                           date=None):
+    """F-335 deliver-stage completeness validation, run BEFORE the
+    deliver stage may record ok -- not discovered at 06:05.
+
+    At deliver time WhatsApp jobs have not fired and main-chat
+    presentation has not happened, so completeness means: every
+    expected family is SENT already (Telegram codes/report/
+    all-fixtures-or-withheld), or covered by a scheduled self-
+    recording WhatsApp job, or present as the main-chat package.
+    Anything else is a named gap. Read-only; never sends."""
+    date = date or os.path.basename(os.path.normpath(run_dir))
+    crons_dir = crons_dir or DEFAULT_CRONS_DIR
+    gaps, covered = [], {}
+    # Telegram: ledger SENT families (withheld variant counts).
+    sent, wa_sent = set(), set()
+    ledger_path = ledger_path or DEFAULT_LEDGER_PATH
+    try:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "delivery_ledger.py")
+        spec = importlib.util.spec_from_file_location(
+            "_goat_delivery_ledger", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        report = mod.delivery_completeness(
+            ledger_path, date,
+            expected_channel_kinds=["telegram", "whatsapp"])
+        for chan, det in (report.get("channels") or {}).items():
+            if mod.channel_kind(chan) == "telegram":
+                sent.update(det.get("sent") or [])
+            elif mod.channel_kind(chan) == "whatsapp":
+                wa_sent.update(det.get("sent") or [])
+    except Exception as exc:  # noqa: BLE001 - named gap, not silence
+        gaps.append(f"telegram: ledger unverifiable ({exc!r})")
+    for family in ("codes", "report", "all_fixtures"):
+        if family in sent:
+            covered[f"telegram/{family}"] = "SENT"
+        else:
+            gaps.append(f"telegram/{family}: not SENT")
+    # WhatsApp: scheduled self-recording jobs cover their families.
+    try:
+        names = os.listdir(crons_dir)
+    except OSError:
+        names = []
+    wa = {"board": (f"goat-board-whatsapp-{date}__runonce@",
+                    f"goat-whatsapp-board-{date}__runonce@"),
+          "all_fixtures": (f"goat-all-fixtures-whatsapp-{date}__runonce@",
+                           f"goat-whatsapp-all-fixtures-{date}__runonce@"),
+          "feeling_lucky": (f"goat-feeling-lucky-whatsapp-{date}__runonce@",
+                            f"goat-whatsapp-feeling-lucky-{date}__runonce@")}
+    for family, prefixes in wa.items():
+        if family in wa_sent:
+            covered[f"whatsapp/{family}"] = "SENT (ledger)"
+        elif any(n.startswith(prefix) for n in names
+                 for prefix in prefixes):
+            covered[f"whatsapp/{family}"] = "job scheduled (self-records)"
+        elif family == "feeling_lucky" and not os.path.exists(
+                os.path.join(run_dir, "feeling_lucky_message.txt")):
+            covered[f"whatsapp/{family}"] = "no feeling-lucky message"
+        else:
+            gaps.append(f"whatsapp/{family}: no job scheduled")
+    # Main: presentation package present for the parent to present.
+    for name in ("main_chat_board_delivery.txt",
+                 "main_chat_fresh_board_delivery.txt",
+                 "main_chat_second_board_delivery.txt"):
+        if os.path.exists(os.path.join(run_dir, name)):
+            covered["main/package"] = name
+            break
+    else:
+        gaps.append("main/package: no main_chat_*_delivery.txt")
+    return {"ok": not gaps, "date": date, "covered": covered,
+            "gaps": gaps}
+
+
+def record_stage(run_dir, stage, status, detail="", now=None,
+                 validate_delivery=False, ledger_path=None,
+                 crons_dir=None):
     """Record one stage outcome in <run-dir>/stage_results.json.
 
     Returns True on write, False on any problem. Never raises:
@@ -116,6 +197,15 @@ def record_stage(run_dir, stage, status, detail="", now=None):
             print(f"pipeline_health: run dir missing {run_dir}, "
                   f"stage {stage} not recorded", file=sys.stderr)
             return False
+        if validate_delivery and stage == "deliver" and status == "ok":
+            plan = validate_delivery_plan(
+                run_dir, ledger_path=ledger_path, crons_dir=crons_dir)
+            if not plan["ok"]:
+                status = "failed"
+                detail = (detail + " " if detail else "") + \
+                    "delivery plan incomplete: " + "; ".join(plan["gaps"])
+                print(f"pipeline_health: deliver NOT ok -- "
+                      f"{detail}", file=sys.stderr)
         doc = load_stage_results(run_dir)
         doc.setdefault("date", os.path.basename(os.path.normpath(run_dir)))
         doc["stages"][stage] = {
@@ -303,6 +393,19 @@ def main(argv=None):
     p.add_argument("--stage", required=True, choices=STAGES)
     p.add_argument("--status", required=True, choices=STATUSES)
     p.add_argument("--detail", default="")
+    p.add_argument("--validate-delivery", action="store_true",
+                   help="deliver stage only: validate delivery "
+                        "completeness plan before recording ok (F-335); "
+                        "gaps record the stage failed, naming them")
+    p.add_argument("--ledger", default=None)
+    p.add_argument("--crons-dir", default=None)
+
+    p = sub.add_parser("validate-delivery",
+                       help="validate the delivery completeness plan "
+                            "(F-335); exit 2 naming gaps")
+    p.add_argument("--run-dir", required=True)
+    p.add_argument("--ledger", default=None)
+    p.add_argument("--crons-dir", default=None)
 
     p = sub.add_parser("record-outcome", help="record a run outcome")
     p.add_argument("--runs-root", required=True)
@@ -325,10 +428,19 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd == "record-stage":
         ok = record_stage(args.run_dir, args.stage, args.status,
-                          detail=args.detail)
+                          detail=args.detail,
+                          validate_delivery=args.validate_delivery,
+                          ledger_path=args.ledger,
+                          crons_dir=args.crons_dir)
         print(f"pipeline_health: stage {args.stage}={args.status} "
               f"{'recorded' if ok else 'NOT recorded (fail-open)'}")
         return 0
+    if args.cmd == "validate-delivery":
+        plan = validate_delivery_plan(args.run_dir,
+                                      ledger_path=args.ledger,
+                                      crons_dir=args.crons_dir)
+        print(json.dumps(plan, indent=1, sort_keys=True))
+        return 0 if plan["ok"] else 2
     if args.cmd == "record-outcome":
         n = record_outcome(args.runs_root, args.date, success=args.success)
         print(f"pipeline_health: outcome {args.date} "

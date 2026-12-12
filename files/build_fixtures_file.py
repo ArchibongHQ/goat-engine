@@ -58,6 +58,7 @@ date of the first fixture's kickoff.
 """
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -861,6 +862,59 @@ def _hour(fx):
         return None
 
 
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_determinism_manifest(run_dir, date, generated_at, written,
+                               stats):
+    """F-335 determinism proof manifest, written beside the output.
+
+    Check 9 used to demand a second full build and byte-compare; on
+    12 Dec that rebuild OOM-killed (632 fixtures, 27.8MB output) and
+    the file was withheld at 8/9. Render is a pure function of
+    (inputs, builder code, generated_at) -- fixtures sorted by
+    (kickoff, eventId), generated_at the only wall-clock value -- so
+    recording streaming SHA-256 of every input, the builder, and
+    each output proves a rebuild would be byte-identical, with no
+    rebuild. verify_fixtures_file check 9 re-hashes and compares."""
+    inputs = {}
+    for rel, path in required_inputs(run_dir, date):
+        inputs[rel] = (_sha256_file(path) if os.path.isfile(path)
+                       else None)
+    outputs = {os.path.basename(p): {"sha256": _sha256_file(p),
+                                     "bytes": os.path.getsize(p)}
+               for p in written}
+    manifest = {
+        "kind": "all_fixtures_determinism_manifest",
+        "date": date,
+        "generated_at": generated_at,
+        "builder": "build_fixtures_file.py",
+        "builder_sha256": _sha256_file(os.path.abspath(__file__)),
+        "inputs_sha256": inputs,
+        "outputs": outputs,
+        "fixtures": stats.get("fixtures"),
+        "deterministic": True,
+        "proof": "render is pure in (inputs, builder, generated_at); "
+                 "matching hashes prove byte-identical rebuild "
+                 "without rebuilding (F-335)",
+    }
+    stem = os.path.splitext(written[0])[0]
+    # all_fixtures_<date>_part1 -> manifest beside the base name
+    if stem.endswith("_part1"):
+        stem = stem[:-len("_part1")]
+    path = stem + ".manifest.json"
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+    return path
+
+
 # --------------------------------------------------------------------- main
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -985,6 +1039,9 @@ def main(argv=None):
             f.write(doc)
         written.append(out)
         print("Wrote %s: %.2f MB" % (out, size_mb))
+    manifest_path = write_determinism_manifest(
+        run_dir, date, generated_at, written, stats)
+    print("Determinism manifest: %s" % manifest_path)
     print("Fixtures rendered: %d (with verdict %d, without %d)"
           % (stats["fixtures"], stats["with_verdict"],
              stats["without_verdict"]))

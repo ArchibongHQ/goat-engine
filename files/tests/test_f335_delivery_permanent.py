@@ -1,0 +1,195 @@
+"""F-335 (12 Dec 2026): permanent delivery fix.
+
+12 Dec board: Telegram all-fixtures withheld notice refused (send-text
+hardcoded codes_text, already SENT) -> NEVER_ATTEMPTED; WhatsApp
+board/all-fixtures/feeling-lucky delivered but never ledger-recorded
+-> NEVER_ATTEMPTED; deliver stage recorded ok with gaps discovered
+only at 06:05 health; all-fixtures withheld 8/9 because determinism
+check 9 demanded a second build that OOM-killed.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.dirname(HERE)
+sys.path.insert(0, FILES)
+
+import create_whatsapp_jobs as cw  # noqa: E402
+import delivery_ledger as dl  # noqa: E402
+import pipeline_health as health  # noqa: E402
+import send_telegram as st  # noqa: E402
+
+DATE = "2026-12-12"
+
+
+class ArtifactTest(unittest.TestCase):
+    def test_resolve_artifact_default_and_override(self):
+        self.assertEqual(st.resolve_artifact(None, "codes_text"),
+                         "codes_text")
+        self.assertEqual(
+            st.resolve_artifact("all_fixtures_withheld", "codes_text"),
+            "all_fixtures_withheld")
+
+    def test_resolve_artifact_rejects_paths_and_pipes(self):
+        for bad in ("../x", "a|b", "a/b", ""):
+            if bad == "":
+                continue  # empty flag = default
+            with self.assertRaises(st.TelegramError):
+                st.resolve_artifact(bad, "codes_text")
+
+    def test_withheld_artifact_family_is_all_fixtures(self):
+        self.assertEqual(dl.artifact_family("all_fixtures_withheld"),
+                         "all_fixtures")
+
+    def test_send_text_withheld_does_not_clash_codes(self):
+        # Ledger with codes_text SENT: withheld artifact still allowed.
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, "ledger.json")
+            key = dl.record_intent(ledger, DATE, "codes_text", 111)
+            dl.record_result(ledger, key, ok=True, message_id=50)
+            allowed, _r, _s = dl.check_before_send(
+                dl.load_ledger(ledger), DATE, "all_fixtures_withheld", 111)
+            self.assertTrue(allowed)
+            allowed2, _r2, status = dl.check_before_send(
+                dl.load_ledger(ledger), DATE, "codes_text", 111)
+            self.assertFalse(allowed2)
+            self.assertEqual(status, dl.SENT)
+
+
+class WhatsAppSelfRecordTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.run = os.path.join(self.tmp, DATE)
+        os.makedirs(self.run)
+        self.crons = os.path.join(self.tmp, "runonce")
+        os.makedirs(self.crons)
+        json.dump({"codes": {"3 odds": "ABC123"},
+                   "slips": [{"category": "3 odds", "code": "ABC123",
+                              "legs": 5, "combined_odds": 3.4}]},
+                  open(os.path.join(self.run, "codes.json"), "w"))
+        json.dump({"verdicts": [{"eventId": "sr:match:1",
+                                 "verdict": "SELECTION"}]},
+                  open(os.path.join(self.run, "verdicts.json"), "w"))
+        json.dump([{"eventId": "sr:match:1"}],
+                  open(os.path.join(self.run, "fixtures.json"), "w"))
+        open(os.path.join(self.run, "report.html"), "w").write("<html/>")
+        open(os.path.join(self.run, f"all_fixtures_{DATE}.html"),
+             "w").write("<html/>")
+        open(os.path.join(self.run, "feeling_lucky_message.txt"),
+             "w").write("Feeling Lucky\n")
+
+    def _job(self, prefix):
+        names = [n for n in os.listdir(self.crons)
+                 if n.startswith(prefix)]
+        self.assertEqual(len(names), 1, names)
+        return open(os.path.join(self.crons, names[0])).read()
+
+    def test_jobs_self_record_and_feeling_lucky_created(self):
+        rc = cw.main(["--run-dir", self.run, "--crons-dir", self.crons])
+        self.assertEqual(rc, 0)
+        board = self._job(f"goat-board-whatsapp-{DATE}")
+        self.assertIn("record-delivery", board)
+        self.assertIn("--artifact whatsapp_board", board)
+        fx = self._job(f"goat-all-fixtures-whatsapp-{DATE}")
+        self.assertIn("--artifact all_fixtures", fx)
+        fl = self._job(f"goat-feeling-lucky-whatsapp-{DATE}")
+        self.assertIn("--artifact feeling_lucky", fl)
+        self.assertIn("whatsapp:63900d8c", fl)
+
+    def test_withheld_variant_job(self):
+        open(os.path.join(self.run, f"all_fixtures_withheld_{DATE}.txt"),
+             "w").write("All-fixtures withheld: determinism unverified.")
+        rc = cw.main(["--run-dir", self.run, "--crons-dir", self.crons,
+                      "--fixtures-withheld", "determinism unverified"])
+        self.assertEqual(rc, 0)
+        fx = self._job(f"goat-all-fixtures-whatsapp-{DATE}")
+        self.assertIn("determinism unverified", fx)
+        self.assertIn("--artifact all_fixtures_withheld", fx)
+        self.assertNotIn(f"all_fixtures_{DATE}.html attached", fx)
+
+
+class DeliverValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.run = os.path.join(self.tmp, DATE)
+        os.makedirs(self.run)
+        self.crons = os.path.join(self.tmp, "runonce")
+        os.makedirs(self.crons)
+        self.ledger = os.path.join(self.tmp, "ledger.json")
+
+    def _sent(self, artifact, chat=111):
+        key = dl.record_intent(self.ledger, DATE, artifact, chat)
+        dl.record_result(self.ledger, key, ok=True, message_id=1)
+
+    def test_gaps_named(self):
+        plan = health.validate_delivery_plan(
+            self.run, ledger_path=self.ledger, crons_dir=self.crons)
+        self.assertFalse(plan["ok"])
+        self.assertTrue(any("telegram/codes" in g for g in plan["gaps"]))
+        self.assertTrue(any("whatsapp/board" in g for g in plan["gaps"]))
+        self.assertTrue(any("main/package" in g for g in plan["gaps"]))
+
+    def test_complete_plan_ok_and_stage_records_ok(self):
+        for artifact in ("codes_text", "report.html",
+                         "all_fixtures_withheld"):
+            self._sent(artifact)
+        for prefix in ("goat-board-whatsapp-", "goat-all-fixtures-"
+                       "whatsapp-", "goat-feeling-lucky-whatsapp-"):
+            open(os.path.join(
+                self.crons, f"{prefix}{DATE}__runonce@x.md"), "w").write("x")
+        open(os.path.join(self.run, "main_chat_board_delivery.txt"),
+             "w").write("codes")
+        plan = health.validate_delivery_plan(
+            self.run, ledger_path=self.ledger, crons_dir=self.crons)
+        self.assertTrue(plan["ok"], plan)
+        self.assertTrue(health.record_stage(
+            self.run, "deliver", "ok", validate_delivery=True,
+            ledger_path=self.ledger, crons_dir=self.crons))
+        doc = health.load_stage_results(self.run)
+        self.assertEqual(doc["stages"]["deliver"]["status"], "ok")
+
+    def test_incomplete_plan_downgrades_deliver_stage(self):
+        self.assertTrue(health.record_stage(
+            self.run, "deliver", "ok", validate_delivery=True,
+            ledger_path=self.ledger, crons_dir=self.crons))
+        doc = health.load_stage_results(self.run)
+        self.assertEqual(doc["stages"]["deliver"]["status"], "failed")
+        self.assertIn("delivery plan incomplete",
+                      doc["stages"]["deliver"]["detail"])
+
+
+class DeterminismManifestTest(unittest.TestCase):
+    def test_manifest_written_and_verifies_without_rebuild(self):
+        import build_fixtures_file as bff
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, DATE)
+            os.makedirs(os.path.join(run, "football_data"))
+            for rel in ("events.json", "fixtures.json",
+                        "enrichment_v2.json", "verdicts.json",
+                        "msport_comparison.json", "football_data.json",
+                        "football_data/derived.json",
+                        f"consensus_{DATE}.json"):
+                path = os.path.join(run, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").write("{}")
+            out = os.path.join(run, f"all_fixtures_{DATE}.html")
+            open(out, "w").write("<html>fixtures</html>")
+            manifest = bff.write_determinism_manifest(
+                run, DATE, f"{DATE} 06:00 WAT", [out], {"fixtures": 1})
+            self.assertTrue(os.path.exists(manifest))
+            doc = json.load(open(manifest))
+            self.assertEqual(doc["generated_at"], f"{DATE} 06:00 WAT")
+            self.assertIn("events.json", doc["inputs_sha256"])
+            self.assertIn(os.path.basename(out), doc["outputs"])
+            # Tampered input breaks the proof.
+            open(os.path.join(run, "events.json"), "w").write('{"x":1}')
+            self.assertNotEqual(
+                bff._sha256_file(os.path.join(run, "events.json")),
+                doc["inputs_sha256"]["events.json"])
+
+
+if __name__ == "__main__":
+    unittest.main()
