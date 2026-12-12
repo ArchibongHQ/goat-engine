@@ -255,23 +255,33 @@ def _aligned(c, v):
         return True
     if c["story_aligned"] is False:
         return False
-    sp = v.get("story_pick") or {}
-    if not sp:
+    # F-347: alignment targets are the story pick AND the story
+    # runner-up (the selector's second story-directed market). The
+    # 12 Dec audit: runner-up market held a passing candidate on
+    # 36 coherence/story-blocked fixtures, all rejected
+    # not_story_aligned because only the single pick was known.
+    targets = [v.get("story_pick") or {}, v.get("story_runner_up") or {}]
+    targets = [sp for sp in targets if sp.get("market")]
+    if not targets:
         # Peter 21:26: fall-through is story-directed only. With no
         # story pick recorded, only an explicitly story-aligned
         # candidate may replace the shipped pick.
         return c["story_aligned"] is True
-    if sp.get("market") and c["market"] == sp.get("market"):
-        return True
-    if sp.get("family") and c["family"] == sp.get("family"):
-        return True
-    s_side, c_side = _side_of(sp.get("outcome")), _side_of(c["outcome"])
-    return bool(s_side and c_side and s_side == c_side)
+    for sp in targets:
+        if c["market"] == sp.get("market"):
+            return True
+        fam = sp.get("family") or sp.get("market_family")
+        if fam and c["family"] == fam:
+            return True
+        s_side, c_side = _side_of(sp.get("outcome")), _side_of(c["outcome"])
+        if s_side and c_side and s_side == c_side:
+            return True
+    return False
 
 
-def fallthrough_candidate(v, cand_record, min_odds=None,
-                          prefer_min_odds=None):
-    """Next story-aligned candidate >= floor with positive value edge.
+def fallthrough_candidates(v, cand_record, min_odds=None,
+                           prefer_min_odds=None):
+    """Ranked story-aligned candidates >= floor, positive value edge.
 
     ``min_odds`` is a hard candidate filter (odds must exist and exceed
     it) used by the short-odds preference. ``prefer_min_odds`` only
@@ -325,10 +335,29 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
             # 12 Dec, coherence vetoed 219). Judge rescue candidates
             # on EV vs the obtainable price, the gate's own basis.
             _ev = c["confidence"] * c["odds"] - 100.0
-        # Ranking basis only, not a hard filter: the coherence gate
-        # owns the EV veto; a hard EV filter here would also kill
-        # the approved short-odds preference swap (D-63 C1), whose
-        # candidate is judged on value_edge at this stage.
+        # F-347: coherence re-judges on raw_prob (c_hat), not the
+        # candidate confidence. When raw_prob is recorded, EV on
+        # that basis is the gate's own number: a candidate negative
+        # there can never ship, so reject it here with the reason
+        # recorded instead of wasting the single rescue attempt.
+        _rawp = c.get("raw_prob")
+        if _rawp is None and c["implied_prob"] is not None \
+                and c["raw_edge"] is not None:
+            _rawp = c["implied_prob"] + c["raw_edge"]
+        if _rawp is not None and c["odds"] and \
+                c["family"] not in ("double_chance", "draw_no_bet"):
+            _ev_gate = _rawp * c["odds"] - (100.0 - (c.get("p_push") or 0.0))
+            if _ev_gate < 0:
+                rejections.append({"market": c["market"],
+                                   "outcome": c["outcome"],
+                                   "family": c["family"],
+                                   "confidence": c["confidence"],
+                                   "value_edge": c["value_edge"],
+                                   "raw_edge": c["raw_edge"],
+                                   "odds": c["odds"],
+                                   "reasons": ["negative_ev_gate_basis"]})
+                continue
+            _ev = _ev_gate
         c["ev_value"] = _ev
         if min_odds is not None and (c["odds"] is None
                                      or c["odds"] <= min_odds):
@@ -361,6 +390,14 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
                        and c["odds"] > prefer_min_odds) else 0
         return (longer, c.get("ev_value") or 0, c["value_edge"], c["confidence"])
     ok.sort(key=_rank, reverse=True)
+    return ok
+
+
+def fallthrough_candidate(v, cand_record, min_odds=None,
+                          prefer_min_odds=None):
+    """Top story-aligned rescue candidate, or None (compat wrapper)."""
+    ok = fallthrough_candidates(v, cand_record, min_odds=min_odds,
+                                prefer_min_odds=prefer_min_odds)
     return ok[0] if ok else None
 
 
@@ -681,20 +718,44 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                     v["quarantined_pick"] = pick
                     report["quarantined"].append(pick)
                     counts["quarantined"] += 1
-                cand = fallthrough_candidate(
+                # F-347: iterate the ranked aligned pool until one
+                # candidate passes the full gate. Single-shot rescue
+                # killed 85 fixtures on 12 Dec whose top candidate
+                # failed (preview-lean side, coherence basis) while
+                # the next aligned candidate was never tried.
+                _snapshot = dict(v)
+                _orig_violations = list(violations)
+                for cand in fallthrough_candidates(
                         v, cand_record,
-                        prefer_min_odds=SHORT_ODDS_THRESHOLD)
-                # A story-against pick only falls through to a candidate
-                # that is itself story-aligned (enforced in the pool).
-                if cand is not None:
-                    _swap_to(v, cand, violations)
-                    counts["fallthroughs"] += 1
-                    report["fallthroughs"].append(
-                        {"eventId": v.get("eventId"),
-                         "fixture": "%s v %s" % (v.get("home"),
-                                                 v.get("away")),
-                         **v["board_gate_fallthrough"]})
+                        prefer_min_odds=SHORT_ODDS_THRESHOLD):
+                    v.clear()
+                    v.update(_snapshot)
+                    _swap_to(v, cand, _orig_violations)
                     violations = selection_violations(v)
+                    if not violations:
+                        counts["fallthroughs"] += 1
+                        report["fallthroughs"].append(
+                            {"eventId": v.get("eventId"),
+                             "fixture": "%s v %s" % (v.get("home"),
+                                                     v.get("away")),
+                             **v["board_gate_fallthrough"]})
+                        break
+                else:
+                    # No candidate passed: restore the gated pick so
+                    # the no-bet record names it truthfully, with
+                    # its original violations.
+                    if _snapshot.get("market") is not None:
+                        _attempted = v.get("board_gate_fallthrough")
+                        _rej = v.get("fallthrough_rejections")
+                        _pool = v.get("fallthrough_pool_size")
+                        v.clear()
+                        v.update(_snapshot)
+                        if _attempted:
+                            v["board_gate_fallthrough"] = _attempted
+                        if _rej is not None:
+                            v["fallthrough_rejections"] = _rej
+                            v["fallthrough_pool_size"] = _pool
+                        violations = _orig_violations
                 if violations:
                     pick = {"eventId": v.get("eventId"),
                             "fixture": "%s v %s" % (v.get("home"),

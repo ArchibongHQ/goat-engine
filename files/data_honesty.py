@@ -65,13 +65,37 @@ def parse_ts(x):
     return None
 
 
+def _pick_record(sp):
+    # F-347: preserve family/story/line. Stripping family here made
+    # board_gate._aligned's family branch dead code on every live
+    # verdict (reconcile runs before the gate), so fall-through
+    # alignment silently narrowed to exact market or side only.
+    rec = {"market": sp.get("market"), "outcome": sp.get("outcome")}
+    for k in ("family", "market_family", "story", "line"):
+        if sp.get(k) is not None:
+            rec[k] = sp[k]
+    if rec.get("market_family") and not rec.get("family"):
+        rec["family"] = rec["market_family"]
+    return rec
+
+
 def story_pick_of(v, story=None):
     sp = (story or {}).get("selection") or {}
     if sp.get("market"):
-        return {"market": sp.get("market"), "outcome": sp.get("outcome")}
+        return _pick_record(sp)
     sp = v.get("story_pick") or {}
     if sp.get("market"):
-        return {"market": sp.get("market"), "outcome": sp.get("outcome")}
+        return _pick_record(sp)
+    return None
+
+
+def story_runner_up_of(v, story=None):
+    sp = (story or {}).get("runner_up") or {}
+    if sp.get("market"):
+        return _pick_record(sp)
+    sp = v.get("story_runner_up") or {}
+    if sp.get("market"):
+        return _pick_record(sp)
     return None
 
 
@@ -165,8 +189,17 @@ def reconcile(v, story=None, now=None, event=None):
         "not an engine input")
     # Story agreement, truthful at market+outcome level.
     sp = story_pick_of(v, story)
+    ru = story_runner_up_of(v, story)
+    if ru:
+        v["story_runner_up"] = ru
     if sp:
-        v["story_pick"] = sp
+        # Merge, never strip: propagate_story_data recorded family/
+        # story/line on the original pick; keep them.
+        merged = dict(v.get("story_pick") or {})
+        merged.update({k: val for k, val in sp.items()
+                       if val is not None})
+        v["story_pick"] = merged
+        sp = merged
         exact = (_norm(v.get("market")) == _norm(sp["market"])
                  and _norm(v.get("outcome")) == _norm(sp["outcome"]))
         v["story_exact_match"] = exact
