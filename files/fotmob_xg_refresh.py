@@ -414,7 +414,7 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
                      % (manifest.get("run_date"), run_date))
     bootstrap = manifest.get("status") not in ("ok", "partial")
     if bootstrap:
-        # F-343: FootyStats prep refused (credits) must not kill fresh
+        # F-344: FootyStats prep refused (credits) must not kill fresh
         # FotMob xG. Bootstrap a FotMob-only partial manifest/rows doc;
         # freshness is proved by today's FotMob rows, never stale reuse.
         manifest = dict(manifest)

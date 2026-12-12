@@ -1258,7 +1258,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     feats["venue_n_home"] = _venue_n(fd_home, l5h)
     feats["venue_n_away"] = _venue_n(fd_away, l5a)
     feats["venue_n"] = min(feats["venue_n_home"], feats["venue_n_away"])
-    # F-343 shadow: gismo season-table venue splits (played_home for the
+    # F-344 shadow: gismo season-table venue splits (played_home for the
     # home team, played_away for the away team) were acquired but never
     # read, so venue_n was 0 on 583/633 fresh-board fixtures. Record the
     # would-be venue_n/thin state only; live gate unchanged until the
@@ -1277,7 +1277,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         "gismo-season-tables" if min(feats["venue_n_gismo_home"],
         feats["venue_n_gismo_away"]) > feats["venue_n"] else "existing")
     feats["story_thin_shadow"] = bool(feats["venue_n_shadow"] < MIN_VENUE_N)
-    # F-343 live root fix (Peter: data exists, do not block): the sample
+    # F-344 live root fix (Peter: data exists, do not block): the sample
     # behind the rates actually used counts. Goal-timing halves carry
     # matches per side (387/632 both >=5 on 12 Dec) and gismo splits
     # carry venue played counts; either proves sample adequacy.
@@ -1346,7 +1346,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
             return xg_val, "fotmob-xg", int(xg_n or 0)
         if gth_val is not None:
             return gth_val, "goal-timing-halves", int(gth_n or 0)
-        # F-343: season attacking/defensive per-match rates already in
+        # F-344: season attacking/defensive per-match rates already in
         # enrichment (572/632 fixtures) before league mean.
         _season = _season_rate(label)
         if _season is not None:

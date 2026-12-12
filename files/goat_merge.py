@@ -1168,7 +1168,7 @@ def normalise_verdict(v, event=None, enrichment=None):
 
     # --- Fix 5: corners rationale must cite the corner data ---
     if fam == "corners":
-        # F-343: never cite shots-on-target for a corners pick. Replace
+        # F-344: never cite shots-on-target for a corners pick. Replace
         # any SoT sentence with lastxextended for/against + reconciled mu.
         ngr0 = (enrichment or {}).get("non_goal_rates") if isinstance(enrichment, dict) else None
         if isinstance(ngr0, dict):

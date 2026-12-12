@@ -137,7 +137,7 @@ def slip_lines(run_dir, date_str):
             odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
             lines.append(f"- {name}: {code} — {legs} legs @{odds}")
         else:
-            # F-343: empty_reason verbatim, never generic unbooked text.
+            # F-344: empty_reason verbatim, never generic unbooked text.
             reason = entry.get("empty_reason")
             if not reason:
                 try:

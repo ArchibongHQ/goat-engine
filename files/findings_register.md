@@ -4226,7 +4226,7 @@
 - Fix: family products (match_result_10, halves_10, corners_10, xg_10) identical to an earlier generic slip keep their legs and book under their own category with the identity recorded in notes; they do not register in the dedup seen-set, so generic-vs-generic dedup (D-21) is unchanged.
 - Verifier: `files/tests/test_f10_opp1_dedup.py::TestDedupUnit.test_family_product_identical_to_generic_keeps_legs`.
 
-### F-343 — Fresh-board audit: venue splits, odds candidates, corners rationale, empty reason, xG fallback
+### F-344 — Fresh-board audit: venue splits, odds candidates, corners rationale, empty reason, xG fallback
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/enrich_v2.py`, `files/early_enrich_v2.py`, `files/story_selector.py`, `files/refresh_selection_odds.py`, `files/goat_merge.py`, `files/create_whatsapp_jobs.py`, `files/fotmob_xg_refresh.py`.
@@ -4234,4 +4234,13 @@
 - Evidence: 12 Dec story_verdicts thin_reasons venue_n 0 <5 count 583; verdicts rationale Away SoT on corners picks; xg_prep status refused, chunk cost 297/143 credits vs balance 22; fotmob heartbeat failed on prep status.
 - Status: fixed
 - Fix: enrichment emits played/goals venue splits; adapter never strips nested enrichment/goal-timing/non-goal rates; effective sample = max(venue, gismo splits, goal-timing matches, season sample) and season attacking/defensive rates precede league mean; replay 12 Dec thin 583/633 -> 75/632, not-thin 557, story markets AH173 Excluded133 DC100 Handicap55 TeamOver41 halves52 1X2/DNB23 totals6 (unique per fixture, no quota); refresh prioritises selections then stale candidates by edge/confidence/kickoff with adaptive pace/backoff; corners rationale strips SoT and cites corners_lastxextended for/against plus reconciled mu; WhatsApp renders empty_reason verbatim; FotMob bootstraps partial FotMob-only xG when prep refused.
-- Verifier: `files/tests/test_f343_fresh_board_audit.py`.
+- Verifier: `files/tests/test_f344_fresh_board_audit.py`.
+### F-343 — Board-gate fall-through swap kept dead pick's coherence basis; rescues all died, corners-only board
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/board_gate.py` (_swap_to, _cand_fields).
+- Claim: 12 Dec fresh board 4 selections all Home/Away Corners Over 3.5, no other markets; 114 fall-through rescues all NO_BET, 37 on data>=40 fixtures, 31 coherence-gated on stale ev_value/c_hat from the gated pick (e.g. Fulham rescue Handicap Home (0) conf 44 judged on stale EV -49.5/c_hat 22.3). Corners survived because their original picks needed no rescue. Corners slip separately emptied by dedup (F-342).
+- Evidence: `~/workspace/daily-runs/2026-12-12/verdicts.json` board_gate_fallthrough 114/114 NO_BET; slips.json corners_10 identical-to-top_5.
+- Status: fixed
+- Fix: _swap_to moves whole probability basis (raw_prob derived candidate implied+raw_edge, stale both-halves/p_win/p_draw/ranking fields cleared, p_push from candidate, coherence_gate.normalise recomputes c_hat/value/raw/EV); odds_check never inherited across markets (candidate check pass-through with age recomputed, else cleared + needs_odds_refresh, fail-closed until post-gate refresh); story alignment flags updated on swap. No threshold weakened.
+- Verifier: `files/tests/test_f343_swap_basis.py`.
