@@ -456,8 +456,11 @@ def main():
             ev_by_id = {e.get("eventId"): e for e in ev_list
                         if isinstance(e, dict) and e.get("eventId")}
         except Exception as e:
-            print(f"validate_board: cannot read events file {events_path}: {e} "
-                  "(R21 packet cross-check disabled)")
+            # Fail closed: supplied-but-unreadable events must never
+            # PASS with the R21 packet cross-check silently disabled.
+            print(f"validate_board: cannot read events file {events_path}: {e}")
+            print("RESULT: FAIL — do not book")
+            return 1
 
     # R11 identity: every verdict keyed by a unique sr:match eventId.
     byid = {}
