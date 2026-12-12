@@ -1750,387 +1750,148 @@ def _story_abstains(pick, story_verdict):
     return story_fam != "corners"
 
 
-def _decide_pick_gated(cands, story_verdict):
-    """decide_pick with the Phase 3 flag ON (see decide_pick).
+def _is_under_candidate(c):
+    market=(c.get("market") or c.get("market_name") or "")
+    outcome=(c.get("outcome") or "").strip().lower()
+    if outcome.startswith("under"):
+        return True
+    if is_or_under_market(market, c.get("outcome")):
+        return True
+    if "both halves under" in market.lower() and outcome=="yes":
+        return True
+    if "both halves over" in market.lower() and outcome=="no":
+        return True
+    return False
 
-    The pool is gated FIRST at calibrated edge > 0 across all
-    acquired markets; the story then picks from the survivors.
-    F-308 (11 Dec 2026): among the story-aligned gated candidates
-    the MAX calibrated edge wins — the walk no longer stops at the
-    first story-order entry. The fixed arbitration sequence let
-    whichever family the story order tried first (on 11 Dec the
-    "Or Over" composites, 37/139 selections) win over higher-edge
-    story-aligned markets priced for the same fixture (median
-    best-vs-chosen edge gap 5.8 points). Story order now only
-    breaks exact edge/raw-probability ties. Every story entry is
-    recorded: matched entries with their edge (the winner flagged
-    chosen), failed entries with WHY they failed (edge at or below
-    0, or no eligible candidate), so the choice is auditable. If no story market is gated, the
-    NO pick ships (F-331 story gate) — the story had no gated
-    market, so there is nothing story-aligned to fall through to,
-    and a non-story max-EDGE pick must not stand in its place.
-    If the gated pool is empty
-    there is no pick at all: the rule-21 fallback must NOT rescue an
-    ungated pick while the flag is ON. The 50% raw-probability floor
-    does NOT apply here while GOAT_PHASE7_OBJECTIVE is ON (Phase 7
-    removes it — the pool is then the floor-free eligible
-    candidates, non-Under and not OR-"No" only, which the drivers
-    and goat_merge._dp_eligible build); with the Phase 7 flag OFF
-    the floor still applies exactly as before."""
-    pool = [c for c in cands if c.get("eligible")]
-    # Phase 8 (F-301): the gate applies the F-250 "Or Under" rule
-    # itself, not only through the "eligible" flag — a driver-built
-    # list can mark an Or Under combo eligible (the 9 Dec batch-4
-    # driver did exactly that), and the gate must not let it through
-    # on a stale flag. The merge recomputes eligibility, so on
-    # merge-time lists this drops nothing; on driver-direct lists it
-    # is the backstop. This function runs only while
-    # GOAT_PHASE3_EDGE_GATE is ON, so the filter is flag-gated by
-    # construction.
-    pool = [c for c in pool
-            if not is_or_under_market(_cand_market(c), c.get("outcome"))]
-    gated = [c for c in pool if edge_gate_passes(float(c["edge"]))]
-    if not gated:
-        if not pool:
-            # Phase 7 flag ON: the 50% floor is gone, so "no eligible
-            # candidate" means no non-Under, non-OR candidate at all.
-            # Flag OFF: the old floor wording, byte-identical.
-            reason = (("no eligible candidate (no non-Under, non-OR "
-                       "candidate priced); the edge gate does not "
-                       "rescue an ungated pick (Phase 3)")
-                      if phase7_objective() else
-                      ("no eligible candidate (none cleared the 50% "
-                       "raw-probability floor); the edge gate does not "
-                       "rescue an ungated pick (Phase 3)"))
-        elif story_verdict is None:
-            # No story input (the early driver's F8 gap): the gate
-            # still applies, but "story-aligned" would be a lie —
-            # no story was consulted.
-            reason = ("no market with positive edge "
-                      "(%d eligible candidates, all at or below 0; "
-                      "%d priced in total)"
-                      % (len(pool), len(cands)))
-        else:
-            reason = ("no story-aligned market with positive edge "
-                      "(%d eligible candidates, all at or below 0; "
-                      "%d priced in total)"
-                      % (len(pool), len(cands)))
-        return {"pick": None, "pre_story_pick": None,
-                "pre_story_edge": None, "final_edge": None,
-                "story_applied": False, "story_candidate_found": False,
-                "story_disagrees": False, "story_abstains": False,
-                "fallback_used": False, "reason": reason,
-                "story_fallthrough": [], "story_market_used": None,
-                "gated_pool_size": 0,
-                "no_bet_reason_code": "no_positive_edge"}
-    ungated = [c for c in pool
-               if not edge_gate_passes(float(c["edge"]))]
-    pre = max(gated, key=lambda c: (float(c["edge"]), float(c["raw_prob"])))
-    pick = pre
-    story_candidate = None
-    story_market_used = None
-    fallthrough = []
+
+def _decide_pick_story_binds(cands, story_verdict):
+    """C-plus (Peter, 12 Dec 2026 16:18 WAT): every fixture analysed,
+    the story selector assigns the market. Negative EV, value edge,
+    confidence, data-thin and eligibility flags NEVER block analysis
+    or assignment; they are labels/ranking penalties downstream.
+    Assignment order: story pick, then story-aligned fall-through in
+    story order, then explicitly story-aligned candidates. Only an
+    Under-direction story market pivots (rule 17); if no story market
+    is priced at all, the best available non-Under candidate is
+    assigned and the disagreement is recorded truthfully (labelled),
+    never a No bet and never silently max-edge-as-story."""
+    def _edge(c):
+        try:
+            return float(c.get("edge"))
+        except (TypeError, ValueError):
+            return -999.0
+    def _raw(c):
+        try:
+            return float(c.get("raw_prob"))
+        except (TypeError, ValueError):
+            return 0.0
+    non_under=[c for c in cands if not _is_under_candidate(c)]
+    pool=non_under or list(cands)
+    pre=max(pool, key=lambda c: (_edge(c), _raw(c)))
+    pick=None; story_market_used=None; fallthrough=[]
     if story_verdict:
-        # F-308: evaluate EVERY story entry, then take the max-edge
-        # gated match (story order breaks ties only).
-        _matches = []
-        for _idx, entry in enumerate(_story_markets_in_order(story_verdict)):
-            hit = next((c for c in gated
-                        if _candidate_matches_market(
-                            c, entry["market"], entry["outcome"])), None)
-            if hit is not None:
-                rec = dict(entry, matched=True,
-                           edge=round(float(hit["edge"]), 1))
-                fallthrough.append(rec)
-                _matches.append((float(hit["edge"]),
-                                 float(hit.get("raw_prob") or 0.0),
-                                 -_idx, hit, entry, rec))
+        for entry in _story_markets_in_order(story_verdict):
+            hit=next((c for c in cands if _candidate_matches_market(
+                c, entry["market"], entry["outcome"])), None)
+            if hit is None:
+                fallthrough.append(dict(entry, matched=False,
+                    reason="story market not priced in acquired markets"))
                 continue
-            blocked = next((c for c in ungated
-                            if _candidate_matches_market(
-                                c, entry["market"], entry["outcome"])), None)
-            if blocked is not None:
-                fallthrough.append(dict(
-                    entry, matched=False,
-                    reason="edge %+.1f at or below 0 (Phase 3 gate)"
-                           % float(blocked["edge"])))
-            else:
-                fallthrough.append(dict(
-                    entry, matched=False,
-                    reason="no eligible candidate for this market"))
-        if _matches:
-            _best = max(_matches, key=lambda t: (t[0], t[1], t[2]))
-            story_candidate = _best[3]
-            story_market_used = _best[4]
-            _best[5]["chosen"] = True
-    if story_verdict and story_candidate is None:
-        # F-331 story gate (Peter 11 Dec 21:26 WAT): selections are
-        # story-directed only. No story-aligned market cleared the
-        # edge gate, so NO pick ships — the old max-EDGE non-story
-        # fallback is gone. Honest No bet, disagreement truthful.
-        return {"pick": None, "pre_story_pick": pre,
-                "pre_story_edge": round(float(pre["edge"]), 1),
-                "final_edge": None,
-                "story_applied": False,
-                "story_candidate_found": False,
-                "story_disagrees": True, "story_abstains": False,
-                "fallback_used": False,
-                "reason": ("story gate: no story-aligned market with "
-                           "positive edge (%d story market(s) tried); "
-                           "non-story max-EDGE pick does not ship "
-                           "(F-331)" % len(fallthrough)),
-                "story_fallthrough": fallthrough,
-                "story_market_used": None,
-                "gated_pool_size": len(gated),
-                "no_bet_reason_code": "story_value_conflict"}
-    story_applied = False
-    if story_candidate is not None:
-        pick = story_candidate
-        story_applied = (pick is not pre)
-    # Disagreement is against the EFFECTIVE story (the one that
-    # supplied the pick), not the top story: a fall-through pick
-    # agrees with the story order that produced it. A pick from a
-    # later story is not a disagreement with the story.
-    if story_market_used is not None:
-        eff_verdict = dict(story_verdict)
-        eff_verdict["market"] = story_market_used["market"]
-        eff_verdict["outcome"] = story_market_used["outcome"]
-    else:
-        eff_verdict = story_verdict
+            if _is_under_candidate(hit):
+                fallthrough.append(dict(entry, matched=False,
+                    reason="Under-direction story market pivoted (rule 17)"))
+                continue
+            fallthrough.append(dict(entry, matched=True,
+                edge=round(_edge(hit),1), chosen=True))
+            pick=hit; story_market_used=entry
+            break
+        if pick is None:
+            aligned=[c for c in non_under if c.get("story_aligned") is True]
+            if aligned:
+                pick=max(aligned, key=lambda c: (_edge(c), _raw(c)))
+                story_market_used={"story": story_verdict.get("story"),
+                    "market": pick.get("market") or pick.get("market_name"),
+                    "outcome": pick.get("outcome")}
+                fallthrough.append(dict(story_market_used, matched=True,
+                    edge=round(_edge(pick),1), chosen=True,
+                    reason="story-aligned fall-through candidate"))
+    story_found=pick is not None
+    if pick is None:
+        pick=pre
+    story_applied=bool(story_found and pick is not pre)
     if story_verdict:
-        story_disagrees = not _candidate_matches_market(
-            pick, eff_verdict.get("market"), eff_verdict.get("outcome"))
-        story_abstains = _story_abstains(pick, eff_verdict)
-        if story_abstains:
-            story_disagrees = False
+        eff=dict(story_verdict)
+        if story_market_used:
+            eff["market"]=story_market_used["market"]
+            eff["outcome"]=story_market_used["outcome"]
+        story_disagrees=not _candidate_matches_market(
+            pick, eff.get("market"), eff.get("outcome"))
+        story_abstains=False
+        if story_disagrees:
+            story_abstains=_story_abstains(pick, eff)
+            if story_abstains:
+                story_disagrees=False
     else:
-        story_disagrees = False
-        story_abstains = False
-    if story_candidate is not None and story_applied:
-        reason = ("story market %s %s wins (Phase 3: %s story; edge "
-                  "%+.1f vs max-EDGE gated %+.1f; max edge among "
-                  "%d story market(s) evaluated, F-308)" % (story_market_used["market"],
-                              story_market_used["outcome"],
-                              story_market_used["story"],
-                              float(pick["edge"]), float(pre["edge"]),
-                              len(fallthrough)))
-    elif story_candidate is not None:
-        reason = ("story market %s %s is the max-EDGE gated pick; "
-                  "story pick stands" % (story_market_used["market"],
-                                         story_market_used["outcome"]))
+        story_disagrees=False; story_abstains=False
+    if story_found and story_market_used:
+        exact=_candidate_matches_market(
+            pick, story_verdict.get("market"), story_verdict.get("outcome"))
+        reason=("story selector assigns %s %s (C-plus: story binds; "
+                "edge %+.1f; negative EV/value/confidence never block "
+                "assignment)%s" % (story_market_used["market"],
+                story_market_used["outcome"], _edge(pick),
+                "" if exact else "; story-aligned fall-through"))
     elif story_verdict:
-        reason = ("no story market is a gated candidate (%d story "
-                  "market(s) tried); max-EDGE gated pick stands"
-                  % len(fallthrough))
+        reason=("no story market priced in acquired markets; best "
+                "available non-Under market assigned and labelled "
+                "story-unaligned (C-plus: assignment never blocked)")
     else:
-        reason = "max-EDGE among gated candidates (no story input)"
+        reason="best available non-Under candidate (no story input)"
     return {"pick": pick, "pre_story_pick": pre,
-            "pre_story_edge": round(float(pre["edge"]), 1),
-            "final_edge": round(float(pick["edge"]), 1),
+            "pre_story_edge": round(_edge(pre),1),
+            "final_edge": round(_edge(pick),1),
             "story_applied": story_applied,
-            "story_candidate_found": story_candidate is not None,
+            "story_candidate_found": story_found,
             "story_disagrees": story_disagrees,
             "story_abstains": story_abstains,
-            "fallback_used": False, "reason": reason,
-            "story_fallthrough": fallthrough,
+            "fallback_used": bool(story_verdict and not story_found),
+            "reason": reason, "story_fallthrough": fallthrough,
             "story_market_used": story_market_used,
-            "gated_pool_size": len(gated),
+            "gated_pool_size": len(pool),
             "no_bet_reason_code": None}
 
 
-def decide_pick(cands, story_verdict=None):
-    """Final engine decision (A1). cands: scored candidates, each a
-    dict with edge (calibrated edge, points), raw_prob (percent),
-    eligible (bool: non-Under-direction and not an OR-market "No"
-    complement — and, with the Phase 7 flag OFF only, raw_prob >=
-    50%; with GOAT_PHASE7_OBJECTIVE ON the 50% floor is gone and
-    eligibility is the Under/OR parts alone), plus market/outcome/
-    label for story matching, and ref (the driver's own candidate
-    dict, carried through untouched). story_verdict: the A1 handoff
-    dict or None.
-    Returns a dict: pick (the winning candidate dict), pre_story_pick
-    (the max-EDGE eligible candidate before the story input),
-    pre_story_edge, final_edge, story_applied (the story changed the
-    pick), story_candidate_found (the story market was an eligible
-    candidate), story_disagrees (final pick != story market, after
-    consumption — False when the story abstains, see below),
-    story_abstains (fix round 3, F3: True when the pick is corners
-    and the story market is not corners — the story has no view on
-    corners, so there is no disagreement to record; Phase 2 flag ON:
-    always False — the corners abstention is gone and a corners pick
-    vs a non-corners story market is a genuine disagreement),
-    fallback_used
-    (no candidate was eligible, so the pick is the max-EDGE line
-    over all candidates — rule 21; with the Phase 7 flag OFF the
-    reason is the 50% floor, with it ON the reason is that no
-    non-Under, non-OR candidate existed), reason (one line,
-    auditable).
-    The combined score plays no part here: it is kept for reporting
-    only under Phase 7 (with the flag OFF it keeps its old role in
-    the pick fallbacks, the pivot targets and the slip order).
-    Phase 3 (10 Dec 2026, GOAT_PHASE3_EDGE_GATE ON): the pool is
-    gated FIRST at calibrated edge > 0 — see _decide_pick_gated.
-    The return then also carries story_fallthrough (tried story
-    markets with outcomes), story_market_used (the story entry that
-    supplied the pick, or None), gated_pool_size, and
-    no_bet_reason_code ("no_positive_edge" when no pick ships,
-    None when one does). story_disagrees is computed against the
-    EFFECTIVE story (the one that supplied the pick).
-    Phase 4 (10 Dec 2026, GOAT_PHASE4_PRICE_BLIND_RANKING ON): the
-    return also carries pattern_score — the price-blind pattern
-    strength of the winning leg (0..1, or None when no leg / no
-    story inputs exist to form one honestly). It is evidence only:
-    it never changes the pick. Flag OFF: the key is absent."""
-    if not cands:
-        decision = {"pick": None, "pre_story_pick": None, "pre_story_edge": None,
-                    "final_edge": None, "story_applied": False,
-                    "story_candidate_found": False, "story_disagrees": False,
-                    "story_abstains": False,
-                    "fallback_used": False, "reason": "no candidates priced"}
-        if phase4_price_blind_ranking():
-            # No leg, so no pattern to score — recorded as None,
-            # never a zero-filled guess.
-            decision["pattern_score"] = None
-        return decision
-    if phase3_edge_gate():
-        decision = _decide_pick_gated(cands, story_verdict)
-        if phase4_price_blind_ranking():
-            decision["pattern_score"] = pattern_score_for_pick(
-                decision.get("pick"), story_verdict, cands)
-        return decision
-    pool = [c for c in cands if c.get("eligible")]
-    if phase2_story_first():
-        # Phase 8 (F-301): the pick applies the F-250 "Or Under"
-        # rule itself — an Or Under combo must never be the pre-story
-        # max-EDGE pick or the story candidate on a stale driver
-        # "eligible" flag. The merge recomputes eligibility, so on
-        # merge-time lists this drops nothing; on driver-direct lists
-        # it is the backstop. Flag OFF: the pool is exactly as before.
-        pool = [c for c in pool
-                if not is_or_under_market(_cand_market(c),
-                                          c.get("outcome"))]
-    fallback_used = False
-    if not pool:
-        if phase2_story_first():
-            # Phase 8 (F-301): the rule-21 fallback must not rescue
-            # an Or Under pick. The old fallback takes max-EDGE over
-            # ALL candidates, eligibility ignored, so a fixture whose
-            # only high-edge candidate is an Or Under combo would ship
-            # it. Under the story-first flags the fallback pool is
-            # filtered the same way, and when nothing non-Under is
-            # left there is no pick at all (the drivers write the
-            # No-bet path; no_bet_reason_code stays None so the
-            # drivers' permitted-code fallbacks apply — this is not
-            # an edge-gate outcome, so it must not wear the gate's
-            # code). Flag OFF: the fallback is exactly as before.
-            rescued = [c for c in cands
-                       if not is_or_under_market(_cand_market(c),
-                                                 c.get("outcome"))]
-            if not rescued:
-                return {"pick": None, "pre_story_pick": None,
-                        "pre_story_edge": None, "final_edge": None,
-                        "story_applied": False,
-                        "story_candidate_found": False,
-                        "story_disagrees": False,
-                        "story_abstains": False,
-                        "fallback_used": False,
-                        "reason": ("no non-Under-direction candidate "
-                                   "(rule 17: every priced candidate is "
-                                   "Under-direction or an Or Under combo); "
-                                   "no pick ships under the story-first "
-                                   "flags"),
-                        "story_fallthrough": [],
-                        "story_market_used": None, "gated_pool_size": 0,
-                        "no_bet_reason_code": None}
-            pool = rescued
-            fallback_used = True
-        else:
-            pool = list(cands)
-            fallback_used = True
-    pre = max(pool, key=lambda c: (float(c["edge"]), float(c["raw_prob"])))
-    pick = pre
-    story_candidate = None
-    story_applied = False
-    if story_verdict:
-        for c in pool:
-            if _story_matches(c, story_verdict):
-                story_candidate = c
-                break
-        # Phase 2 (10 Dec 2026): while GOAT_PHASE2_STORY_FIRST is ON
-        # the near-tie bar is gone — the story's market wins outright,
-        # however far behind the max-EDGE candidate it sits. Flag OFF
-        # = the 5-point bar applies exactly as before. This is cap
-        # site 2 of 3 (story_selector.py, goat_merge.py are the
-        # others, owned by other Phase 2 pieces).
-        if story_candidate is not None and (
-                phase2_story_first()
-                or float(story_candidate["edge"]) >= float(pre["edge"]) - STORY_NEAR_TIE_PTS):
-            pick = story_candidate
-            story_applied = (pick is not pre)
-    if story_verdict:
-        story_disagrees = not _story_matches(pick, story_verdict)
-        # FIX (fix round 3, F3): a corners pick vs a non-corners story
-        # market is an abstention, not a disagreement — the story has
-        # no view on corners, so story_disagrees must not fire.
-        # Phase 2 (flag ON): _story_abstains returns False, so the
-        # abstention is gone and the disagreement stands.
-        story_abstains = _story_abstains(pick, story_verdict)
-        if story_abstains:
-            story_disagrees = False
-    else:
-        story_disagrees = False
-        story_abstains = False
-    if story_verdict and story_candidate is None:
-        reason = ("story market %s %s not an eligible candidate; "
-                  "pre-story max-EDGE pick stands"
-                  % (story_verdict.get("market"), story_verdict.get("outcome")))
-    elif story_applied:
-        if phase2_story_first():
-            reason = ("story market %s %s wins outright (Phase 2: no "
-                      "near-tie bar; edge %+.1f vs max-EDGE %+.1f)"
-                      % (story_verdict.get("market"), story_verdict.get("outcome"),
-                         float(pick["edge"]), float(pre["edge"])))
-        else:
-            reason = ("story market %s %s within %.1f pts of max-EDGE "
-                      "(edge %+.1f vs %+.1f); story breaks the near-tie"
-                      % (story_verdict.get("market"), story_verdict.get("outcome"),
-                         STORY_NEAR_TIE_PTS, float(pick["edge"]), float(pre["edge"])))
-    elif story_verdict:
-        if phase2_story_first():
-            reason = ("story market is the max-EDGE pick; max-EDGE pick "
-                      "stands")
-        else:
-            reason = ("story market within %.1f pts not met or story market "
-                      "is the max-EDGE pick; max-EDGE pick stands"
-                      % STORY_NEAR_TIE_PTS)
-    elif fallback_used:
-        # Phase 7 flag ON: the 50% floor is gone, so the fallback
-        # means no non-Under, non-OR candidate existed. Flag OFF:
-        # the old floor wording, byte-identical.
-        reason = (("no eligible candidate (no non-Under, non-OR "
-                   "candidate); max-EDGE over all candidates (rule 21)")
-                  if phase7_objective() else
-                  "no candidate cleared the 50% raw-probability floor; "
-                  "max-EDGE over all candidates (rule 21)")
-    else:
-        reason = (("max-EDGE among eligible candidates (no story input)")
-                  if phase7_objective() else
-                  "max-EDGE among raw_prob >= 50% (no story input)")
-    decision = {"pick": pick, "pre_story_pick": pre,
-                "pre_story_edge": round(float(pre["edge"]), 1),
-                "final_edge": round(float(pick["edge"]), 1),
-                "story_applied": story_applied,
-                "story_candidate_found": story_candidate is not None,
-                "story_disagrees": story_disagrees,
-                "story_abstains": story_abstains,
-                "fallback_used": fallback_used, "reason": reason}
-    if phase4_price_blind_ranking():
-        # Phase 4: the price-blind pattern score of the winning leg,
-        # recorded as evidence only — it never changed this pick.
-        decision["pattern_score"] = pattern_score_for_pick(
-            pick, story_verdict, cands)
-    return decision
+def _decide_pick_gated(cands, story_verdict):
+    """Back-compat name: the Phase 3 edge gate is removed (C-plus).
+    Story assignment binds with no edge/EV/confidence gate."""
+    return _decide_pick_story_binds(cands, story_verdict)
 
+
+def decide_pick(cands, story_verdict=None):
+    """Final engine decision (C-plus, Peter 12 Dec 2026): the story
+    selector assigns the market for every analysed fixture. No
+    near-tie bar, no calibrated-edge gate, no eligibility veto:
+    negative EV / value / confidence are labels and ranking
+    penalties downstream, never assignment blockers. Return keys as
+    before plus story_fallthrough / story_market_used /
+    gated_pool_size / no_bet_reason_code (always None here: a priced
+    fixture always gets a market)."""
+    if not cands:
+        decision={"pick": None, "pre_story_pick": None,
+                  "pre_story_edge": None, "final_edge": None,
+                  "story_applied": False, "story_candidate_found": False,
+                  "story_disagrees": False, "story_abstains": False,
+                  "fallback_used": False, "reason": "no candidates priced",
+                  "story_fallthrough": [], "story_market_used": None,
+                  "gated_pool_size": 0, "no_bet_reason_code": None}
+        if phase4_price_blind_ranking():
+            decision["pattern_score"]=None
+        return decision
+    decision=_decide_pick_story_binds(cands, story_verdict)
+    if phase4_price_blind_ranking():
+        decision["pattern_score"]=pattern_score_for_pick(
+            decision.get("pick"), story_verdict, cands)
+    return decision
 
 def final_story_flags(pick, story_verdict, story_applied_before=False,
                       pivoted=False):

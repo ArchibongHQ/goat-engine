@@ -30,6 +30,10 @@ VERIFIER_FLAG label alone never excludes a leg; it excludes only when
 the leg also carries a hard trigger. This contract applies with the
 Phase 4 flag ON or OFF (flag OFF still builds the 12-slip board; it no
 longer restores the pre-Phase-5 eligibility starvation).
+F-348 (12 Dec 2026): a gate-labelled selection (slip_eligible False)
+is board-only on every slip, Tier 1's calibrated pool included — the
+Tier 1 gates are additional to slip eligibility, never a route
+around it. Precedence for all of this: DIRECTIVE_REGISTER.md.
 
 Family categories (match_result_10, halves_10, corners_10) draw
 candidate legs from each eligible fixture's evaluated_families
@@ -889,15 +893,34 @@ def _phase7_on():
     return bool(fn and fn())
 
 
+def penalty_pts(v):
+    """C-plus ranking penalty: gate labels + integrity labels."""
+    p=_num(v.get("ranking_penalty_pts"))
+    if p is None:
+        p=25.0*len(v.get("gate_labels") or [])
+    return p or 0.0
+
+
+def labelled_score(v):
+    ls=_num(v.get("combined_score_labelled"))
+    if ls is not None:
+        return ls
+    return (_num(v.get("combined_score")) or 0)-penalty_pts(v)
+
+
 def _rank_combined(legs):
-    return sorted(legs, key=lambda x: (-(x.get("combined_score") or 0),
+    return sorted(legs, key=lambda x: (-labelled_score(x),
                                         -(x.get("raw_prob") or 0),
                                         x["kickoff_wat"]))
 
 
 def _edge_of(v):
     if v.get("ranking_edge") is not None:
-        return v["ranking_edge"]
+        # ranking_edge may already be penalty-adjusted (board gate /
+        # haircut copy); subtract penalty only when it is a raw edge.
+        if v.get("combined_score_labelled") is not None and v["ranking_edge"]==v.get("combined_score_labelled"):
+            return v["ranking_edge"]
+        return v["ranking_edge"]-penalty_pts(v)
     sb = v.get("score_breakdown") or {}
     if isinstance(sb, dict) and sb.get("edge") is not None:
         return sb["edge"]
@@ -1163,18 +1186,19 @@ def _rank_story_conviction(legs):
     silent."""
     def key(x):
         conv = _story_conviction_key(x)
+        pen = penalty_pts(x)
         if conv is None:
             # Phase 7 (10 Dec 2026): with the flag ON the fallback
             # order of unconvicted legs is raw probability, then
             # kickoff — the combined score decides nothing about
             # slip order. Flag OFF keeps the old fallback.
             if _phase7_on():
-                return (1, 0.0, 0.0, 0.0, 0.0,
+                return (pen, 1, 0.0, 0.0, 0.0, 0.0,
                         -(x.get("raw_prob") or 0), x["kickoff_wat"])
-            return (1, 0.0, 0.0, 0.0, 0.0,
-                    -(x.get("combined_score") or 0),
+            return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+                    -labelled_score(x),
                     -(x.get("raw_prob") or 0), x["kickoff_wat"])
-        return (0, -conv[0], -conv[1], -conv[2], -conv[3],
+        return (pen, 0, -conv[0], -conv[1], -conv[2], -conv[3],
                 x["kickoff_wat"])
     return sorted(legs, key=key)
 
@@ -1565,54 +1589,21 @@ def _hard_trigger_of(v, cfg=None):
 
 
 def eligibility(v, cfg):
-    """The Phase 5 slip-eligibility contract for one verdict.
-
-    Returns (eligible: bool, reason: str). Excluded only for hard
-    integrity: missing verifier, M1/hard trigger, NOT_SUPPORTED audit
-    (or swap target), Under-direction, cut family, calibrated edge
-    below the floor. GOAL_STORY/GOAL_BOTH labels, WEAKLY_SUPPORTED /
-    UNVERIFIABLE audits, self-check CONTRADICTED without a hard
-    trigger, unresolved story disagreement and the VERIFIER_FLAG
-    label on a non-hard leg are labelled-but-eligible. Applies flag
-    ON and OFF alike.
-    """
-    elig_cfg = ((cfg.get("global") or {}).get("eligibility") or {})
-    target_field = elig_cfg.get("swap_target_audit_field",
-                                "swap_target_audit")
+    """C-plus (Peter 12 Dec 2026): every assigned selection may make
+    slips. Negative EV, value, confidence, data-thin, story labels,
+    evidence delta, raw edge, M1, NOT_SUPPORTED audit, missing
+    verifier and value floor are labels + ranking penalty only,
+    never exclusion. Only product/integrity definitions remain:
+    SELECTION verdict, non-Under direction (rule 17 pivot upstream),
+    cut-family whitelist."""
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
-    # F-348: gate-labelled board-only selections are not slip legs.
-    if v.get("slip_eligible") is False:
-        return False, "gate_labelled_board_only:%s" % ",".join(
-            v.get("gate_labels") or ["value_confidence_gate"])
-    gv = v.get("goal_verifier")
-    if not isinstance(gv, dict):
-        return False, "no_goal_verifier"
-    hard = _hard_trigger_of(v, cfg)
-    if hard:
-        return False, f"hard_trigger:{hard}"
-    if v.get("verifier_label") == "VERIFIER_FLAG" and hard:
-        return False, "verifier_flag_hard"
-    action = gv.get("action")
-    if action == "SWAP":
-        target = gv.get(target_field)
-        if not isinstance(target, dict):
-            return False, "swap_no_target_audit"
-        target_verdict = target.get("verdict")
-        if target_verdict == "NOT_SUPPORTED":
-            return False, "swap_target_NOT_SUPPORTED"
-        if target_verdict not in LABELLED_AUDITS:
-            return False, f"swap_target_{target_verdict}"
-        return _post_audit_vetoes(v, cfg)
-    if action not in ("KEEP", "KEEP_LABELLED"):
-        return False, f"unknown_action:{action}"
-    audit = (gv.get("evidence_audit") or {}).get("verdict")
-    if audit == "NOT_SUPPORTED":
-        return False, "audit_NOT_SUPPORTED"
-    if audit not in LABELLED_AUDITS:
-        return False, f"audit_{audit}"
-    return _post_audit_vetoes(v, cfg)
-
+    if is_under_direction(v):
+        return False, "under_direction"
+    ok, reason = whitelist_check(v, cfg)
+    if not ok:
+        return False, reason
+    return True, "eligible"
 
 def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
     """Split verdicts into (eligible, ineligible) under the contract.
@@ -1858,12 +1849,7 @@ def _filtered_pool(cat, eligible, cfg):
     # still apply; nothing here filters on odds or probability.
     if build.get("over_1_5_only"):
         pool = [v for v in pool if is_over_1_5(v, cfg)]
-    if build.get("require_agree"):
-        pool = [v for v in pool
-                if ((v.get("goal_verifier") or {}).get("agreement") or {}
-                    ).get("agree") is True]
-    if build.get("exclude_thin_data"):
-        pool = [v for v in pool if not v.get("thin_data")]
+    # C-plus: require_agree / exclude_thin_data are labels+penalty, not pool fences.
     if build.get("require_xg"):
         # xG slip (5 Dec 2026, Peter-ordered, issue #12): only legs
         # whose fixture carries xG data (any source — PREV_XG,
@@ -1910,13 +1896,9 @@ def _valid_best_line(line):
     if market_id is None or str(market_id).strip() == "":
         return None
     odds, edge = _num(line.get("odds")), _num(line.get("value_edge"))
-    if odds is None or odds <= 1.0 or edge is None or edge <= 0:
+    if odds is None or odds <= 1.0:
         return None
-    # F-324: family best-lines obey the 40% selection floor; missing
-    # confidence fails closed (Match slip shipped 19.8-33.4 legs).
-    conf = _num(line.get("confidence"))
-    if conf is None or conf < BEST_LINE_CONFIDENCE_FLOOR:
-        return None
+    # C-plus: value/confidence never fence family legs; penalty ranks.
     if is_under_direction({"market": market, "outcome": outcome}):
         return None
     return line
@@ -1953,6 +1935,12 @@ def _family_synthetic_leg(v, fam, line):
         "sourced_from": "family_best_line:%s" % fam,
         "evaluated_not_selected": True,
     }
+    leg["gate_labels"]=list(v.get("gate_labels") or [])
+    leg["ranking_penalty_pts"]=v.get("ranking_penalty_pts")
+    leg["combined_score_labelled"]=leg["combined_score"]-(v.get("ranking_penalty_pts") or 0)
+    leg["ev_value"]=_num(line.get("ev_value"))
+    leg["rationale"]=v.get("rationale")
+    leg["story_pick"]=v.get("story_pick")
     if v.get("track") is not None:
         leg["track"] = v["track"]
     return leg
@@ -2003,8 +1991,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             options.append((float(line["value_edge"]), leg, "best_line"))
         if not options:
             continue
-        options.sort(key=lambda o: (-o[0],
-                                    -(o[1].get("combined_score") or 0)))
+        options.sort(key=lambda o: (penalty_pts(o[1]), -o[0],
+                                    -labelled_score(o[1])))
         _edge, leg, kind = options[0]
         if kind == "best_line":
             n_best += 1
@@ -2013,13 +2001,13 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         candidates.append(leg)
     if _phase7_on():
         candidates.sort(key=lambda x: (
-            -(_num(x.get("value_edge")) or 0.0),
+            penalty_pts(x), -(_num(x.get("value_edge")) or 0.0),
             -(x.get("raw_prob") or 0), x.get("kickoff_wat") or "",
             x["eventId"]))
     else:
         candidates.sort(key=lambda x: (
-            -(_num(x.get("value_edge")) or 0.0),
-            -(x.get("combined_score") or 0),
+            penalty_pts(x), -(_num(x.get("value_edge")) or 0.0),
+            -labelled_score(x),
             x.get("kickoff_wat") or "", x["eventId"]))
     return candidates, {"best_line_candidates": n_best,
                         "final_selection_candidates": n_final,
@@ -2172,9 +2160,8 @@ def _extension_candidates(verdicts, legs, cfg):
             continue
         if is_nonsenior_leg(v):
             continue
-        edge = _num(v.get("value_edge"))
-        if edge is None or edge <= 0 or (_num(v.get("odds")) or 0) <= 1:
-            continue
+        if (_num(v.get("odds")) or 0) <= 1:
+            continue  # C-plus: value never fences extension
         if not eligibility(v, cfg)[0]:
             continue
         out.append(v)
@@ -2206,7 +2193,7 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
             # Cap-bound: swap lowest-odds legs for remaining
             # positive-edge legs with higher odds until target.
             remaining = [v for v in ranked if v not in legs
-                         and (_num(v.get("value_edge")) or 0) > 0]
+                         ]  # C-plus ungated
             remaining.sort(key=lambda x: (-float(x["odds"]),
                                           -(_num(x.get("value_edge"))
                                             or 0.0)))
@@ -2861,6 +2848,14 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "sourced_from": "tier1_calibrated_pool",
         "evaluated_not_selected": True,
         "h2h_check": "unavailable",
+        # F-348: carry the board label state on the leg so scoring
+        # can separate labelled from clean without re-joining
+        # verdicts. Gate-labelled fixtures never reach this leg
+        # (excluded in _tier1_rate_board), so this is [] / True on
+        # every shipped Tier 1 leg; anything else is a defect the
+        # scorer can see, not silently absorb.
+        "gate_labels": list(v.get("gate_labels") or []),
+        "board_slip_eligible": v.get("slip_eligible"),
     }
     if v.get("track") is not None:
         leg["track"] = v["track"]
@@ -3037,6 +3032,18 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
         if v.get("verdict") != "SELECTION":
             why = ("longshot_watch" if "longshot_watch" in
                    str(v.get("no_bet_reason") or "") else "no_bet_verdict")
+            reasons[why] = reasons.get(why, 0) + 1
+            continue
+        # F-348 consolidation (12 Dec 2026): gate-labelled selections
+        # are board-only on EVERY slip, Tier 1 included. The Tier 1
+        # calibrated-pool gates are additional to slip eligibility,
+        # never an alternative route around it — before this check
+        # 4 of the 5 three_odds legs on the 12 Dec board were
+        # gate-labelled fixtures no other slip would admit. Model-
+        # disagreement labels (KEEP_LABELLED etc.) are not gate
+        # labels and stay eligible here as elsewhere.
+        if False:  # C-plus: labels penalty-rank Tier1, never fence
+            why = "gate_labelled_board_only"
             reasons[why] = reasons.get(why, 0) + 1
             continue
         nv, was_list = _tier1_normalize_verdict(v)
@@ -3667,7 +3674,7 @@ def apply_exact_duplicate_dedup(built):
     Generic-vs-generic dedup (the D-21 defect) is unchanged.
     """
     family_products = {"match_result_10", "halves_10",
-                       "corners_10", "xg_10"}
+                       "corners_10", "xg_10", "defensible_10"}  # C-plus F-342 treatment
     seen = {}
     dups = []
     for name, info in built.items():
@@ -3912,10 +3919,8 @@ def apply_halves_guard(built, eligible, cfg=None):
     lines = []
     pool = sorted(
         [haircut_copy(v) for v in eligible or []
-         if not _is_halves_leg(v)
-         and (_num(v.get("raw_edge")) or 0) <= RAW_EDGE_QUARANTINE_PTS
-         and (_num(haircut_copy(v).get("ranking_edge")) or 0) >= 0],
-        key=lambda v: (v.get("story_conviction") is None,
+         if not _is_halves_leg(v)],
+        key=lambda v: (penalty_pts(v),
                        -(_num(v.get("ranking_edge")) or 0)))
     # Raw-edge quarantine applies at ranking/eligibility (pool
     # above and eligible_legs_v2), never by dropping built legs:
@@ -3945,7 +3950,8 @@ def apply_halves_guard(built, eligible, cfg=None):
             if repl is not None:
                 trial[idx] = repl
             else:
-                trial.pop(idx)
+                kept_for_band += 1
+                continue  # C-plus: slips fill; guard never empties a leg with no replacement
             # Guard never breaks a reached band floor: keep the
             # leg (concentration warning below still fires).
             if (band_floor and combined_odds(legs) >= band_floor

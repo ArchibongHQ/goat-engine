@@ -153,60 +153,13 @@ _LABEL_REASONS = ("verifier_flag", "selfcheck_contradicted")
 
 
 def eligibility_v2(v, cfg):
-    """(eligible, reason) with scoped flags. Identical to
-    slip_builder.eligibility except that a model-disagreement label
-    no longer excludes: the leg must still pass the audit gate and
-    every post-audit veto. A hard-integrity flag excludes with
-    reason ``verifier_flag_hard:<codes|M1>``."""
-    # F-305 (11 Dec): base eligibility already implements scoped
-    # flags (model labels eligible, hard M1 excluded); v2 adds the
-    # hard D-code exclusion and the Batch B reason vocabulary.
-    # F-326: evidence recomputation contradicting the claimed
-    # probability by >5 pts blocks slip eligibility (board-only,
-    # labelled); >10 already blocked the selection at board gate.
-    # F-348: board selection != slip leg. Gate-labelled selections
-    # never reach a slip; value/confidence judged separately here.
-    if v.get("slip_eligible") is False:
-        return False, "gate_labelled_board_only:%s" % ",".join(
-            v.get("gate_labels") or ["value_confidence_gate"])
-    _conf = _num(v.get("confidence"))
-    if _conf is not None and _conf < 40.0:
-        return False, "below_confidence_floor"
-    _val = _num(v.get("value_edge"))
-    if _val is not None and _val <= 0:
-        return False, "nonpositive_value_edge"
-    if coherence_gate is not None:
-        _delta = coherence_gate.evidence_delta(v)
-        if _delta is not None and _delta > coherence_gate.EVIDENCE_SLIP_MAX:
-            return False, "evidence_delta_gt_5:%.1f" % _delta
-        _ev = _num(v.get("ev_value"))
-        if _ev is not None and _ev < 0:
-            return False, "negative_ev"
-        _raw = _num(v.get("raw_edge"))
-        if _raw is not None and _raw <= 0:
-            return False, "raw_edge_nonpositive"
-    info = classify_flag(v)
-    if info["hard_codes"]:
-        return False, "verifier_flag_hard:%s" % ",".join(info["hard_codes"])
+    """C-plus: identical to slip_builder.eligibility. Labels,
+    negative EV, value, confidence, evidence delta, M1/hard codes
+    are ranking penalty only, never slip exclusion."""
     ok, reason = slip_builder.eligibility(v, cfg)
-    if ok:
-        if info["scope"] == "model_disagreement":
-            return True, "eligible_model_label"
-        return ok, reason
-    if reason.startswith("hard_trigger:"):
-        return False, "verifier_flag_hard:%s" % reason.split(":", 1)[1]
-    if reason in _LABEL_REASONS or reason.startswith("keep_labelled:"):
-        info = classify_flag(v)
-        if info["scope"] == "hard_integrity":
-            return False, "verifier_flag_hard:%s" % (
-                ",".join(info["hard_codes"]) or "M1")
-        ok2, reason2 = slip_builder.eligibility(_normalised_copy(v),
-                                                cfg)
-        if ok2:
-            return True, "eligible_model_label"
-        return False, reason2
-    return False, reason
-
+    if ok and classify_flag(v)["scope"] == "model_disagreement":
+        return True, "eligible_model_label"
+    return ok, reason
 
 def eligible_legs_v2(verdicts, cfg, regen_time=None,
                      exclude_event_ids=None):
