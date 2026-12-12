@@ -171,7 +171,7 @@ def _iter_container(path, opener):
     """Incrementally yield (key, value) from a top-level JSON array
     (key=None) or object (key=str), one element at a time. Peak
     memory is bounded by the largest single element, never the
-    whole file (F-336: corners shadows whole-loaded 774MB
+    whole file (F-337: corners shadows whole-loaded 774MB
     events.json + 75MB enrichment and OOM-killed, banking no
     shadow day). Missing/corrupt input yields nothing."""
     fh = _open_maybe_gz(path)

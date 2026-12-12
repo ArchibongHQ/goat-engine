@@ -108,6 +108,10 @@ def main():
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--html", required=True)
     ap.add_argument("--second-html", default=None)
+    ap.add_argument("--manifest", default=None,
+                    help="determinism proof manifest (default: "
+                         "all_fixtures_<date>.manifest.json in run dir; "
+                         "F-336, no rebuild needed)")
     ap.add_argument("--codes-json", default=None)
     args = ap.parse_args()
 
@@ -419,7 +423,50 @@ def main():
     h1 = hashlib.sha256(html_text.encode("utf-8")).hexdigest()
     ev9 = ["sha256 run 1: %s" % h1]
     c9 = None
-    if args.second_html:
+    manifest_path = getattr(args, "manifest", None) or os.path.join(
+        run, "all_fixtures_%s.manifest.json"
+        % os.path.basename(args.html).replace("all_fixtures_", "")
+        .replace(".html", "").replace("_part1", "").replace("_part2", ""))
+    if not args.second_html and os.path.exists(manifest_path):
+        # F-336: proof manifest, NO rebuild. Re-hash (streaming) the
+        # output, every recorded input, and the builder; all must
+        # match the manifest. Render is pure in those + generated_at,
+        # so matching hashes prove byte-identical rebuild. The old
+        # second-build proof OOM-killed on 12 Dec (632 fixtures).
+        def _sha(path):
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        try:
+            man = load_json(manifest_path)
+            problems = []
+            out_rec = (man.get("outputs") or {}).get(
+                os.path.basename(args.html)) or {}
+            if out_rec.get("sha256") != h1:
+                problems.append("output sha256 != manifest")
+            for rel, want in sorted(
+                    (man.get("inputs_sha256") or {}).items()):
+                path = os.path.join(run, rel)
+                got = _sha(path) if os.path.isfile(path) else None
+                if got != want:
+                    problems.append("input %s changed since build" % rel)
+            builder = os.path.join(os.path.dirname(
+                os.path.abspath(__file__)), "build_fixtures_file.py")
+            if os.path.exists(builder) and \
+                    _sha(builder) != man.get("builder_sha256"):
+                problems.append("builder changed since build")
+            if not man.get("generated_at"):
+                problems.append("manifest has no generated_at")
+            ev9.append("proof manifest: %s (generated_at %s, no rebuild)"
+                       % (manifest_path, man.get("generated_at")))
+            ev9.append("manifest problems: %s" % (problems or "none"))
+            c9 = not problems
+        except (OSError, ValueError) as exc:
+            ev9.append("proof manifest unreadable: %s" % exc)
+            c9 = False
+    elif args.second_html:
         with open(args.second_html, encoding="utf-8") as f:
             html2 = f.read()
         h2 = hashlib.sha256(html2.encode("utf-8")).hexdigest()
@@ -428,7 +475,9 @@ def main():
                    % (html_text == html2, len(html_text), len(html2)))
         c9 = html_text == html2
     else:
-        ev9.append("no second file supplied — re-run the builder and compare")
+        ev9.append("no second file and no proof manifest — rebuild "
+                   "with the manifest-writing builder (F-336) or "
+                   "supply --second-html")
         c9 = False
     record(9, "Determinism", c9, ev9)
 

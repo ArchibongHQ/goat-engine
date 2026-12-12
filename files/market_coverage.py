@@ -247,7 +247,7 @@ if __name__ == "__main__":
 
 
 def corners_reason_split(fixtures):
-    """F-336 board-face corners reason split with counts.
+    """F-337 board-face corners reason split with counts.
 
     fixtures: dicts with markets_offered, evaluated_families and
     optionally corners_rates_present (bool) / selected_family.
@@ -308,5 +308,5 @@ def corners_coverage_table(fixtures_markets):
         lines.append("| (none offered) | 0/%d |" % n)
     if fixture_dicts:
         split = corners_reason_split(fixture_dicts)
-        lines += ["", "Corners reason split (F-336): not-offered %d, offered-no-rates %d, offered-rates-not-priced %d, offered-priced-not-selected %d, offered-priced-selected %d (of %d fixtures)" % (split["not_offered"], split["offered_no_rates"], split["offered_rates_not_priced"], split["offered_priced_not_selected"], split["offered_priced_selected"], len(fixture_dicts))]
+        lines += ["", "Corners reason split (F-337): not-offered %d, offered-no-rates %d, offered-rates-not-priced %d, offered-priced-not-selected %d, offered-priced-selected %d (of %d fixtures)" % (split["not_offered"], split["offered_no_rates"], split["offered_rates_not_priced"], split["offered_priced_not_selected"], split["offered_priced_selected"], len(fixture_dicts))]
     return "\n".join(lines)

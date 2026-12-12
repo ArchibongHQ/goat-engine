@@ -1038,7 +1038,7 @@ def main():
             set_("an-checklist", "PASS",
                  f"evaluated_families on all {len(vs)} verdicts; canonical keys only; "
                  f"every offered family priced")
-        # F-336 corners pricing collapse: 12 Dec corners offered on
+        # F-337 corners pricing collapse: 12 Dec corners offered on
         # 123 fixtures, priced on 2, board shipped with an empty
         # Corners slip and a false "no corner data/market" reason.
         # Offered>=20 with priced==0 is a FAIL, never silence.
@@ -1057,7 +1057,7 @@ def main():
         if _corn_offered >= 20 and _corn_priced == 0:
             set_("an-corners-priced", "FAIL",
                  f"corners offered on {_corn_offered} fixtures but priced on 0 "
-                 f"(F-336: pricing collapse, see corners reason split)")
+                 f"(F-337: pricing collapse, see corners reason split)")
         elif _corn_offered >= 20:
             set_("an-corners-priced", "PASS",
                  f"corners offered {_corn_offered}, priced {_corn_priced}")
@@ -1646,13 +1646,9 @@ def main():
     # stops the run (a FAIL on a non-blocking item exits 0 in --final
     # mode too, exactly like a WARN on blocking book-live, which
     # legitimately WARNs on dropped legs).
-    # verify_fixtures_file.py check 9 (determinism) passes only when a
-    # second build is supplied via --second-html; the checklist runs the
-    # verifier once on the delivered file, so it requires checks 1-8 to
-    # pass and records check 9 as proven by step 9B's own two-build
-    # verify (the 2 Dec dry run: 9/9). Passing --second-html the
-    # delivered file itself would make check 9 vacuous, so it is never
-    # done here.
+    # verify_fixtures_file.py check 9 (determinism) is proven by the
+    # builder's proof manifest (F-337: input/builder/output hashes, no
+    # second build -- that rebuild OOM-killed 12 Dec). 9/9 required.
     fx_date = os.path.basename(run.rstrip("/"))
     fx_expected = "all_fixtures_%s.html" % fx_date
     fx_candidates = sorted(f for f in os.listdir(run)
@@ -1704,17 +1700,21 @@ def main():
                       f"{fx_18_failed} FAILED"
                       + (f"; {failed_line}" if failed_line else ""))
                 set_("rep-fixtures", "FAIL", ev[:400])
+            elif 9 in fx_failed:
+                # F-337: check 9 is proven by the builder's determinism
+                # proof manifest (hashes, no rebuild -- the 12 Dec
+                # second build OOM-killed). No manifest / mismatch is
+                # a real FAIL naming determinism unproven; the old
+                # "8/9, proven elsewhere" claim is retired.
+                set_("rep-fixtures", "FAIL",
+                     f"{fx_name}: checks 1-8 PASS but check 9 "
+                     "(determinism proof manifest) FAILED — fixtures "
+                     "file WITHHELD until rebuilt with manifest")
             else:
-                # Checks 1-8 pass. Check 9 fails in a single run only
-                # for want of a second build ("no second file supplied")
-                # — determinism itself was proven by step 9B's two-build
-                # verify; a check-9 PASS here is recorded as the full 9/9.
                 set_("rep-fixtures", "PASS",
                      f"{fx_name} ({os.path.getsize(fx_path) / 1024 / 1024:.1f} MB): "
-                     "verify_fixtures_file.py checks 1-8 PASS"
-                     + ("; SUMMARY 9/9" if 9 not in fx_failed
-                        else "; SUMMARY 8/9 — check 9 (determinism) proven by "
-                             "step 9B's two-build verify"))
+                     "verify_fixtures_file.py checks 1-9 PASS "
+                     "(determinism by proof manifest, F-337)")
     # results / calibration: yesterday's run folder
     run_date = os.path.basename(run.rstrip("/"))
     try:

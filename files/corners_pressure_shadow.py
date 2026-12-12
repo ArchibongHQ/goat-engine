@@ -190,7 +190,7 @@ def main(argv=None):
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--date", default=None)
     args = ap.parse_args(argv)
-    # F-336: stream both inputs (12 Dec whole-load OOM / 0 rows on a
+    # F-337: stream both inputs (12 Dec whole-load OOM / 0 rows on a
     # 123-offered day banked no shadow day and said nothing).
     rates = fixture_stream.load_non_goal_rates(
         os.path.join(args.run_dir, "enrichment_v2.json"))

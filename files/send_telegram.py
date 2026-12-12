@@ -11,8 +11,15 @@ dry-run transport check with a FAKE token and must never carry a real one.
 Commands:
     send_telegram.py verify
     send_telegram.py get-chat-id
-    send_telegram.py send-text --chat-id <id> --file <text file>
-    send_telegram.py send-document --chat-id <id> --file <path> [--caption <text>]
+    send_telegram.py send-text --chat-id <id> --file <text file> [--artifact <name>]
+    send_telegram.py send-document --chat-id <id> --file <path> [--caption <text>] [--artifact <name>]
+
+--artifact names the ledger artifact (F-336, 12 Dec 2026): send-text
+defaults to codes_text and send-document to the file basename, but a
+withheld/other notice MUST pass its own artifact (e.g.
+all_fixtures_withheld) -- hardcoding codes_text made the 12 Dec
+all-fixtures withheld notice clash with the already-SENT codes text,
+so it was refused and completeness reported NEVER_ATTEMPTED.
 
 The chat id comes from --chat-id, from hidden_files/telegram.json,
 or from TELEGRAM_CHAT_ID in the .env — in that order. It is never invented.
@@ -27,6 +34,7 @@ Start never pressed) and is never retried silently.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -353,9 +361,25 @@ def _result_message_id(result):
     return None
 
 
+_ARTIFACT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def resolve_artifact(flag, default):
+    """Ledger artifact name: explicit --artifact wins, else default.
+    Names are bare labels, never paths (the ledger key is pipe-joined)."""
+    artifact = flag or default
+    if not _ARTIFACT_RE.match(str(artifact)) or "|" in str(artifact):
+        raise TelegramError(
+            "--artifact must be a bare label [A-Za-z0-9._-], got %r"
+            % (artifact,))
+    return artifact
+
+
 def cmd_send_text(args):
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
+    artifact = resolve_artifact(getattr(args, "artifact", None),
+                                dl.ARTIFACT_CODES_TEXT)
     # Correction C6 (1 Dec 2026): ORACLE_ALLOW_PICKS_TEXT is doc-only in
     # ORACLE (daily_run.md:59) — no code enforces it. G.O.A.T. enforces
     # its own flag: picks-as-text (the codes-text companion) is REFUSED
@@ -416,7 +440,7 @@ def cmd_send_text(args):
     # Pre-send dedupe check; a corrupt ledger raises CorruptLedgerError
     # here and aborts BEFORE any send (load inside record_intent).
     allowed, reason, existing = dl.check_before_send(
-        dl.load_ledger(args.ledger), run_date, dl.ARTIFACT_CODES_TEXT, chat_id)
+        dl.load_ledger(args.ledger), run_date, artifact, chat_id)
     if not allowed:
         # Ledger override (4 Dec 2026, board v2 test send): only a SENT
         # entry can be overridden, only with an explicit authorisation
@@ -427,7 +451,7 @@ def cmd_send_text(args):
         if getattr(args, "ledger_override", None) \
                 and existing == dl.SENT:
             prior = dl.record_override(
-                args.ledger, run_date, dl.ARTIFACT_CODES_TEXT, chat_id,
+                args.ledger, run_date, artifact, chat_id,
                 args.ledger_override)
             print("ledger override: prior SENT message_id %s superseded "
                   "(%s)" % (prior, args.ledger_override))
@@ -437,7 +461,7 @@ def cmd_send_text(args):
     # creates a suffixed attempt-N key, so the returned key MUST be used
     # for record_result (the pre-computed base key would hit the old
     # SUPERSEDED entry and raise).
-    key = dl.record_intent(args.ledger, run_date, dl.ARTIFACT_CODES_TEXT,
+    key = dl.record_intent(args.ledger, run_date, artifact,
                            chat_id,
                            note=getattr(args, "ledger_override", None),
                            content=proof)
@@ -508,7 +532,8 @@ def cmd_send_document(args):
     # board's report.html send as "already SENT" and the delivery
     # needed a --ledger-override. A withheld.html send now keys
     # "withheld.html"; a report.html send still keys "report.html".
-    artifact = os.path.basename(args.file)
+    artifact = resolve_artifact(getattr(args, "artifact", None),
+                                os.path.basename(args.file))
     allowed, reason, existing = dl.check_before_send(
         dl.load_ledger(args.ledger), run_date, artifact, chat_id)
     if not allowed:
@@ -583,6 +608,10 @@ def main(argv):
                    help="enforced picks-as-text flag (correction C6, 1 Dec "
                         "2026): the codes-text companion may only be sent "
                         "when this flag is passed or GOAT_ALLOW_PICKS_TEXT=on")
+    p.add_argument("--artifact", default=None,
+                   help="ledger artifact label (default codes_text); pass "
+                        "e.g. all_fixtures_withheld for a withheld notice "
+                        "so it never clashes with the codes text (F-336)")
     p.add_argument("--reply-markup-file", default=None,
                    help="attach an inline keyboard: path to a JSON file "
                         "with {\"inline_keyboard\": [[...]]}; attached to "
@@ -599,6 +628,10 @@ def main(argv):
     p.add_argument("--chat-id", default=None)
     p.add_argument("--file", required=True)
     p.add_argument("--caption", default=None)
+    p.add_argument("--artifact", default=None,
+                   help="ledger artifact label (default: file basename); "
+                        "pass e.g. all_fixtures for the fixtures file "
+                        "(F-336)")
     p.add_argument("--ledger", default=dl.DEFAULT_LEDGER_PATH)
     p.add_argument("--run-date", default=None,
                    help="run date YYYY-MM-DD (default: today in Africa/Lagos)")
