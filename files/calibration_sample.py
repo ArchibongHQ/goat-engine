@@ -76,13 +76,19 @@ def mark_tracker_rows(tracker):
 
 
 def _totals(days):
+    # picks = headline (clean) counts only; labelled board-only
+    # selections ride separately and never enter these denominators
+    # (F-349). Legacy days without a labelled block count 0 there.
     picks = [(d.get("picks") or {}) for d in days]
+    lab = [(d.get("labelled_separate") or {}) for d in days]
     return {
         "days": len(days),
         "selections": sum(p.get("selections") or 0 for p in picks),
         "graded": sum(p.get("graded") or 0 for p in picks),
         "decisive": sum((p.get("win") or 0) + (p.get("loss") or 0)
                         for p in picks),
+        "labelled_selections": sum(p.get("selections") or 0 for p in lab),
+        "labelled_graded": sum(p.get("graded") or 0 for p in lab),
     }
 
 

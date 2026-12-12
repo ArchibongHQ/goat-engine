@@ -403,6 +403,14 @@ def main(argv=None):
         rows = data.get("rows", data) if isinstance(data, dict) else data
         probs, outcomes = [], []
         for r in rows:
+            # F-349: gate-labelled board-only rows are scored
+            # separately and never enter a calibration denominator.
+            if r.get("in_slip") is False:
+                continue  # C-plus board-only separate; shipped labelled count
+            if r.get("in_slip") is None and (r.get("labelled") is True
+                    or r.get("slip_eligible") is False
+                    or r.get("gate_labels")):
+                continue
             o = str(r.get("outcome", "")).strip().upper()
             if o == "P":
                 continue  # pushes carry no win/loss information

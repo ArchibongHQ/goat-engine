@@ -200,6 +200,21 @@ NO_BET_REASONS = {
 }
 
 
+def is_labelled(pick):
+    # F-349: gate-labelled board-only selections scored separately,
+    # never headline. Legacy picks without the fields are headline.
+    return bool(isinstance(pick, dict) and (pick.get("labelled") is True
+                or pick.get("slip_eligible") is False
+                or pick.get("gate_labels")))
+
+
+def headline_picks(picks):
+    picks=list(picks or [])
+    if any(p.get("in_slip") is not None for p in picks if isinstance(p,dict)):
+        return [p for p in picks if p.get("in_slip")]
+    return [p for p in picks if not is_labelled(p)]
+
+
 def esc(value):
     return html.escape("" if value is None else str(value))
 
@@ -737,7 +752,7 @@ def clv_summary(data):
     scores = data.get("scores") or {}
     summary = scores.get("summary") or {}
     clv_block = summary.get("clv") or {}
-    picks = data.get("picks") or []
+    picks = headline_picks(data.get("picks"))
     usable = []
     for pick in picks:
         _close, pct, is_usable = clv_for_pick(pick)
@@ -882,11 +897,16 @@ def section_s1(data):
     n_no_result = (summary.get("unsettleable") or {}).get("n_no_result")
     n_not_gradeable = (summary.get("unsettleable") or {}).get("n_not_gradeable")
     if n_no_result is None:
-        n_no_result = sum(1 for p in data.get("picks") or []
+        n_no_result = sum(1 for p in headline_picks(data.get("picks"))
                           if (p.get("grade") or {}).get("outcome") == "no_result")
     if n_not_gradeable is None:
-        n_not_gradeable = sum(1 for p in data.get("picks") or []
+        n_not_gradeable = sum(1 for p in headline_picks(data.get("picks"))
                               if (p.get("grade") or {}).get("outcome") == "not_gradeable")
+    lab = summary.get("labelled_separate") or {}
+    if not lab:
+        _lab_picks = [p for p in data.get("picks") or [] if is_labelled(p)]
+        if _lab_picks:
+            lab = aggregate_rows(_lab_picks, lambda p: "labelled")[0]
     profit = overall.get("profit_units")
     roi = overall.get("roi")
     best, worst = best_worst_slip(data)
@@ -921,6 +941,18 @@ def section_s1(data):
         f"has no grading rule for those half-time total-goals markets. "
         f"The day's hit rate is {fmt_pct(overall.get('hit_rate'))} "
         f"({n_win} wins from {n_graded} settled legs).</p>")
+    html_out.append(
+        "<p>Headline numbers count clean selections only. "
+        "Gate-labelled board-only selections keep their market, are "
+        "scored separately below, and never enter the headline.</p>")
+    if lab and (lab.get("n") or 0):
+        html_out.append(
+            f"<p><b>Labelled board-only (separate):</b> "
+            f"{lab.get('n_graded') or 0} of {lab.get('n') or 0} settled, "
+            f"{lab.get('n_win') or 0} won, {lab.get('n_loss') or 0} lost, "
+            f"{lab.get('n_push') or 0} pushed, hit rate "
+            f"{fmt_pct(lab.get('hit_rate'))}, profit "
+            f"{fmt_units(lab.get('profit_units'))} units.</p>")
     html_out.append(
         f"<p>Profit is {fmt_units(profit)} units on {fmt_roi(roi)} return. "
         f"Profit here is notional: 1 unit staked per slip, for measuring "
@@ -1178,6 +1210,9 @@ def fixture_row_html(pick, verdict_row=None, slips_text="—"):
         market_text += f" — {outcome}"
     if spec:
         market_text += f" ({spec})"
+    if is_labelled(pick):
+        _labels = ", ".join(pick.get("gate_labels") or []) or "gate"
+        market_text += f" [labelled board-only: {_labels}; scored separately]"
     return (
         f"<tr><td class=\"num\">{kickoff_hhmm(pick.get('kickoff_wat'))}</td>"
         f"<td>{esc(pick.get('home'))} v {esc(pick.get('away'))}"
@@ -1197,7 +1232,7 @@ def section_s3(data):
                    key=lambda p: str(p.get("kickoff_wat") or ""))
     verdict_rows = data.get("verdict_rows") or []
     no_bets = [r for r in verdict_rows
-               if (r.get("verdict") == "NO_BET" or r.get("no_bet_reason_code"))]
+               if r.get("verdict") == "NO_BET"]
     if not picks and not no_bets:
         html_out.append(unavailable("the graded picks"))
         return "\n".join(html_out) + "\n"
@@ -1301,7 +1336,7 @@ def section_s4(data, clv):
         "<p class=\"meta\">Flat ROI is profit divided by settled legs, at 1 unit "
         "staked per leg. Hit rate alone flatters short-odds legs; ROI is the "
         "honest number.</p>")
-    picks = data.get("picks") or []
+    picks = headline_picks(data.get("picks"))
     by_market = aggregate_rows(picks, lambda p: p.get("market") or "Unknown market")
     if by_market:
         html_out.append("<h3>By market</h3>")
@@ -1573,7 +1608,7 @@ def section_s9(data, clv):
         html_out.append("<p>Nothing stood out today.</p>")
     # Biggest wins / biggest misses: the highest-odds legs that won and
     # that lost. Two small cards, no commentary — the numbers speak.
-    wins, misses = biggest_lists(data.get("picks") or [])
+    wins, misses = biggest_lists(headline_picks(data.get("picks")))
     if wins or misses:
         html_out.append("<h3>Biggest wins and misses</h3>")
         html_out.append("<div class=\"grid2\">")
