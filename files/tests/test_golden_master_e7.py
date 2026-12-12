@@ -119,7 +119,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
-        self.assertEqual(manifest["master_version"], "v7")
+        self.assertEqual(manifest["master_version"], "v8")
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -156,12 +156,12 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         backstop, landed 2 Dec 2026.)"""
         validate_txt = read_text(os.path.join(
             CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
-        self.assertIn("124 verdicts checked, 218 FAIL, 21 WARN", validate_txt)
+        self.assertIn("124 verdicts checked, 356 FAIL, 21 WARN", validate_txt)
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
-        self.assertEqual(len(fails), 218, fails)
+        self.assertEqual(len(fails), 356, fails)
         r27 = [f for f in fails if " FAIL R27 " in f]
-        self.assertEqual(len(r27), 98, r27)
+        self.assertEqual(len(r27), 113, r27)
         for known in KNOWN_FAILS:
             self.assertTrue(any(known in f for f in fails),
                             "known failure not pinned: %s" % known)
@@ -328,7 +328,9 @@ class TestAsofPatch(unittest.TestCase):
             # unavailable" on every board, which is a harness artefact,
             # not the --as-of behaviour under test.
             for dep in ("board_gate.py", "goat_scoring.py",
-                        "story_gate.py"):
+                        "story_gate.py", "no_bet_codes.py",
+                        "coherence_gate.py", "data_honesty.py",
+                        "fixture_stream.py"):
                 dep_src = os.path.join(LIVE_FILES, dep)
                 if os.path.isfile(dep_src):
                     shutil.copy(dep_src, os.path.join(td, dep))

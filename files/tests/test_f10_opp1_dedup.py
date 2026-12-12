@@ -439,9 +439,10 @@ class TestReplay(unittest.TestCase):
         # target distinct from it; nothing dedup-empties.
         # F-333 family haircut + raw-edge ranking demotion reorders
         # the pool: thousand reaches band in 15, 20,000 in 23 (guard holds band floors).
-        expected_counts = {"three_odds": 0, "thousand_odds": 15,  # band floor 1000
+        # F-339 haircut ranking_edge-only: thousand 16.
+        expected_counts = {"three_odds": 0, "thousand_odds": 16,  # band floor 1000
                            "lottery_ticket": 40,
-                           "twenty_thousand_odds": 23,
+                           "twenty_thousand_odds": 24,
                            "match_result_10": 2, "halves_10": 10,
                            "corners_10": 3, "xg_10": 0, "overnight": 2}
         for name, want in expected_counts.items():

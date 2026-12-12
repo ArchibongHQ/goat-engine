@@ -143,7 +143,10 @@ class TestRegenEndToEnd(unittest.TestCase):
             ["acquire", "enrich", "analyse",
              "slips (rebuild slips.json from the new builder)",
              "story (story engine --live)", "consensus",
-             "verify (engine self-check)", "report", "book",
+             "verify (engine self-check)",
+             "board gate (post-self-check swaps)",
+             "slips (rebuild slips.json from the new builder)",
+             "report", "book",
              "checklist (final gate)"])
         # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls

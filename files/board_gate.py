@@ -293,8 +293,18 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
         if c["raw_edge"] is not None and c["raw_edge"] <= 0:
             continue  # F-326: uplift-manufactured value never ships
         _ev = _num(raw_c.get("ev_value"))
-        if _ev is not None and _ev < 0:
-            continue
+        if _ev is None and c["odds"] and c["confidence"] is not None \
+                and c["family"] not in ("double_chance", "draw_no_bet"):
+            # F-339 basis unification: upstream value_edge is vs
+            # de-vigged implied (median +5.6pts vs actual price on
+            # 12 Dec, coherence vetoed 219). Judge rescue candidates
+            # on EV vs the obtainable price, the gate's own basis.
+            _ev = c["confidence"] * c["odds"] - 100.0
+        # Ranking basis only, not a hard filter: the coherence gate
+        # owns the EV veto; a hard EV filter here would also kill
+        # the approved short-odds preference swap (D-63 C1), whose
+        # candidate is judged on value_edge at this stage.
+        c["ev_value"] = _ev
         if min_odds is not None and (c["odds"] is None
                                      or c["odds"] <= min_odds):
             continue
@@ -305,7 +315,7 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
         longer = 1 if (prefer_min_odds is not None
                        and c["odds"] is not None
                        and c["odds"] > prefer_min_odds) else 0
-        return (longer, c["value_edge"], c["confidence"])
+        return (longer, c.get("ev_value") or 0, c["value_edge"], c["confidence"])
     ok.sort(key=_rank, reverse=True)
     return ok[0] if ok else None
 
@@ -388,6 +398,15 @@ def _strip_pick(v):
 
 def reconcile_reasons(v):
     """Family reason text must name the shipped pick; no stale text."""
+    # F-339: fresh-odds refresh labelled a gone shipped market
+    # no_markets, but the event offers hundreds of markets (R21
+    # cross-check FAIL). Truthful code is odds_check_gate.
+    if v.get("no_bet_reason_code") == "no_markets" and \
+            "shipped market" in (v.get("no_bet_reason") or ""):
+        v["no_bet_reason_code"] = "odds_check_gate"
+        v["no_bet_bucket"] = "no_value"
+        v["no_bet_reason"] = ("No bet (odds_check_gate): shipped market "
+                              "no longer offered at fresh odds check.")
     fams = v.get("evaluated_families") or {}
     if not isinstance(fams, dict):
         return

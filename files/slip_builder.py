@@ -896,6 +896,8 @@ def _rank_combined(legs):
 
 
 def _edge_of(v):
+    if v.get("ranking_edge") is not None:
+        return v["ranking_edge"]
     sb = v.get("score_breakdown") or {}
     if isinstance(sb, dict) and sb.get("edge") is not None:
         return sb["edge"]
@@ -3857,13 +3859,11 @@ def haircut_copy(v):
     c["family_haircut"] = {"pts": h,
                            "value_edge_before": _num(v.get("value_edge")),
                            "raw_prob_before": _num(v.get("raw_prob"))}
-    if _num(c.get("value_edge")) is not None:
-        c["value_edge"] = round(c["value_edge"] - h, 2)
-    if _num(c.get("raw_prob")) is not None:
-        c["raw_prob"] = round(c["raw_prob"] - h, 2)
-    sb = c.get("score_breakdown")
-    if isinstance(sb, dict) and _num(sb.get("edge")) is not None:
-        sb["edge"] = round(sb["edge"] - h, 2)
+    # F-339: haircut demotes RANKING edge only. Mutating raw_prob
+    # broke R19, mutating score_breakdown.edge broke R22 combined
+    # recomputation, mutating value_edge falsified the claimed edge.
+    base = _edge_of(v)
+    c["ranking_edge"] = round(base - h, 2) if _num(base) is not None else None
     return c
 
 
@@ -3890,9 +3890,9 @@ def apply_halves_guard(built, eligible, cfg=None):
         [haircut_copy(v) for v in eligible or []
          if not _is_halves_leg(v)
          and (_num(v.get("raw_edge")) or 0) <= RAW_EDGE_QUARANTINE_PTS
-         and (_num(haircut_copy(v).get("value_edge")) or 0) >= 0],
+         and (_num(haircut_copy(v).get("ranking_edge")) or 0) >= 0],
         key=lambda v: (v.get("story_conviction") is None,
-                       -(_num(v.get("value_edge")) or 0)))
+                       -(_num(v.get("ranking_edge")) or 0)))
     # Raw-edge quarantine applies at ranking/eligibility (pool
     # above and eligible_legs_v2), never by dropping built legs:
     # post-build removal breaks band floors and dedup identity.
@@ -3935,9 +3935,23 @@ def apply_halves_guard(built, eligible, cfg=None):
                 swapped += 1
             else:
                 dropped += 1
-        if any(l.get("story_conviction") for l in legs):
+        # F-339: re-sort by the category's configured rank_key after
+        # guard swaps (checklist slip-build FAIL 12 Dec: edge-ranked
+        # slips were re-sorted by story_conviction tuples).
+        _rank = None
+        if isinstance(cfg, dict):
+            for _cat in cfg.get("categories") or []:
+                if isinstance(_cat, dict) and _cat.get("name") == name:
+                    _rank = _cat.get("rank_key")
+                    break
+        if _rank == "story_conviction":
             legs.sort(key=lambda l: tuple(l.get("story_conviction")
                                           or ()), reverse=True)
+        elif _rank == "calibrated_p":
+            legs.sort(key=lambda l: -(_num(l.get("c_hat"))
+                                      or _num(l.get("raw_prob")) or 0))
+        else:
+            legs.sort(key=lambda l: -_edge_of(l))
         slip["combined_odds"] = combined_odds(legs)
         note = ("halves guard (F-333): %s halves+both_halves capped "
                 "at %.0f%% (%d swapped for non-halves, %d dropped, "

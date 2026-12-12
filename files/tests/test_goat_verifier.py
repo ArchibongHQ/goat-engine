@@ -1064,11 +1064,17 @@ class TestConfigParity(GateTestCase):
         self.write_board(board)
         code, result, _out = self.run_gate()
         findings = result["p1_findings"]
-        self.assertEqual(len(findings), 6, findings)
+        # F-339: +5 R29 story-gate findings (synthetic board carries
+        # no story picks; story-directed rule F-331 correctly flags
+        # every leg). Composition pinned exactly, not just count.
+        self.assertEqual(len(findings), 11, findings)
+        self.assertEqual(
+            sorted(f["rule"] for f in findings),
+            ["R27"] * 6 + ["R29"] * 5, findings)
         for f in findings:
-            self.assertEqual(f["rule"], "R27", f)
-            self.assertTrue("negative_value_edge" in f["text"]
-                            or "raw_edge_nonpositive" in f["text"], f)
+            if f["rule"] == "R27":
+                self.assertTrue("negative_value_edge" in f["text"]
+                                or "raw_edge_nonpositive" in f["text"], f)
 
     def test_mixed_board_produces_verdict_with_full_coverage(self):
         """One board carrying the bare-string crash shape, a DC leg

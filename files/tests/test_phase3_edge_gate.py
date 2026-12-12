@@ -532,10 +532,14 @@ class MergePhase3Tests(unittest.TestCase):
         rep = self._run_merge(verdicts, story_by_eid, cand_by_batch)
         self.assertEqual(rep["counts"].get("swaps"), 0)
         self.assertEqual(rep["counts"].get("story_ineligible"), 1)
-        self.assertEqual(rep["counts"].get("engine_stands"), 1)
+        # F-339: story gate converts to honest NO_BET, engine pick
+        # no longer stands (F-331 no non-story fallback).
+        self.assertEqual(rep["counts"].get("story_gate_no_bet"), 1)
         v = verdicts[0]
-        self.assertEqual((v["market"], v["outcome"]),
-                         ("Double Chance", "Home or Draw"))
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["no_bet_reason_code"], "story_value_conflict")
+        self.assertEqual(v["gated_original_pick"]["market"],
+                         "Double Chance")
         self.assertTrue(v["story_disagrees"])
         self.assertIn("story gate: no story-aligned market",
                       v["story_resolution_reason"])
@@ -551,7 +555,8 @@ class MergePhase3Tests(unittest.TestCase):
         self.assertEqual(rep["counts"].get("swaps"), 0)
         self.assertEqual(rep["counts"].get("story_ineligible"), 1)
         v = verdicts[0]
-        self.assertEqual((v["market"], v["outcome"]), ("1X2", "Home"))
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["gated_original_pick"]["market"], "1X2")
         self.assertIn("no story-aligned market with positive edge",
                       v["story_resolution_reason"])
 
