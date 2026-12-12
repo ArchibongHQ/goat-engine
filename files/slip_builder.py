@@ -986,8 +986,10 @@ def _edge_of(v):
         return v["ranking_edge"]-penalty_pts(v)
     sb = v.get("score_breakdown") or {}
     if isinstance(sb, dict) and sb.get("edge") is not None:
-        return sb["edge"]
-    return v.get("value_edge") or 0
+        # C-plus: penalty ranks on every edge path, not only the
+        # ranking_edge path (labelled leg ranked first on top_5).
+        return sb["edge"] - penalty_pts(v)
+    return (v.get("value_edge") or 0) - penalty_pts(v)
 
 
 def _rank_edge(legs):
@@ -4100,7 +4102,11 @@ def apply_halves_guard(built, eligible, cfg=None):
     lines = []
     pool = sorted(
         [haircut_copy(v) for v in eligible or []
-         if not _is_halves_leg(v)],
+         # D-17: guard replacements obey senior routing too; the
+         # unfiltered pool swapped non-senior legs onto generic
+         # slips (7 Dec replay: U21 leg on hundred_odds).
+         if not _is_halves_leg(v) and not is_nonsenior_leg(v)
+         and not v.get("early_pass_done")],
         key=lambda v: (penalty_pts(v),
                        -(_num(v.get("ranking_edge")) or 0)))
     # Raw-edge quarantine applies at ranking/eligibility (pool
