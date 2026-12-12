@@ -1492,32 +1492,9 @@ for eid in IDS:
         c["eligible"] = elig
         scored.append(c)
     elig = [c for c in scored if c["eligible"]]
-    # Phase 3 (10 Dec 2026, GOAT_PHASE3_EDGE_GATE ON): gate the pick
-    # pool FIRST at calibrated edge > 0 (c["score"]["value_edge"] IS
-    # the calibrated edge). The story picks from the survivors at
-    # merge time; the rule-21 fallback below must NOT rescue an
-    # ungated pick while the flag is ON. _gate_no_bet records the
-    # No-bet reason for the NO_BET path below: (code, rationale) when
-    # the gate emptied the pool, else None. Flag OFF: elig is exactly
-    # as before and _gate_no_bet stays None.
-    _gate_no_bet = None
-    if gs.phase3_edge_gate():
-        _n_elig = len(elig)
-        elig = [c for c in elig
-                if gs.edge_gate_passes(c["score"]["value_edge"])]
-        if not elig and scored:
-            if _n_elig > 0:
-                _gate_no_bet = (
-                    "no_positive_edge",
-                    "No story-aligned market with positive edge "
-                    "(Phase 3 edge gate: every eligible candidate "
-                    "at or below 0).")
-            else:
-                _gate_no_bet = (
-                    "no_positive_edge",
-                    "No eligible candidate (none cleared the 50% "
-                    "floor); the edge gate does not rescue an "
-                    "ungated pick (Phase 3).")
+    # C-plus (F-350/F-351): no upstream edge gate. Every fixture is
+    # analysed and labelled; negative edge/EV is a ranking label,
+    # never a NO_BET. Merge assigns the story market.
     # Story at merge time (Option A): snapshot the full scored list
     # now (before pick/pivot logic) so the merge has every candidate
     # with its calibrated edge.
@@ -1566,13 +1543,6 @@ for eid in IDS:
                   if c["family"] == "asian_handicap"
                   and c["outcome"].startswith(dom)
                   and gs.value_gate_passes(c["edge"])
-                  # Phase 3 flag ON: the pivot landing must ALSO clear
-                  # the calibrated edge gate — the +3 above reads the
-                  # RAW edge, which can pass while the calibrated edge
-                  # is at or below 0 (band discount). Without this the
-                  # pivot could ship an ungated pick.
-                  and (not gs.phase3_edge_gate()
-                       or gs.edge_gate_passes(c["score"]["value_edge"]))
                   and c["not_lose"] >= 0.60]
             ah_considered = [
                 {"label": c["label"], "odds": c["odds"],
@@ -1602,14 +1572,7 @@ for eid in IDS:
                 # line (1H/2H Over 0.5, team Over 0.5, DC) even when
                 # another market outscored it.
                 alt = [c for c in scored
-                       if c["in_set"] and c["family"] != "asian_handicap"
-                       # Phase 3 flag ON: the pivot fallback landing
-                       # must also clear the calibrated edge gate —
-                       # else the pivot could ship an ungated pick.
-                       # If nothing clears it, the pick stands.
-                       and (not gs.phase3_edge_gate()
-                            or gs.edge_gate_passes(
-                                c["score"]["value_edge"]))]
+                       if c["in_set"] and c["family"] != "asian_handicap"]
                 if alt:
                     # Phase 7 (10 Dec 2026): the combined score is
                     # reporting-only — the fallback landing is the
@@ -1631,17 +1594,12 @@ for eid in IDS:
                         pick["market_name"], pick["outcome"], pick["odds"]),
                     "pivot_target_family": pick["family"],
                 }
-    elif not gs.phase3_edge_gate():
+    else:
         # no eligible candidate: fall back to best in-set candidate by combined
         # score (rule 21: every fixture gets a selection) — D4 fix: the old
         # (not_lose, total) key picked the shortest line first, same defect
-        # as the pivot fallback. Flag OFF only: flag ON the pick stays
-        # None and the NO_BET path below runs with the gate reason.
-        # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the combined
-        # score is reporting-only even here — the fallback pick is the
-        # max-calibrated-edge line. (With the Phase 3 flag ON this
-        # branch does not run at all; with Phase 7 ON and Phase 3 OFF
-        # it picks by edge, never by combined score.)
+        # as the pivot fallback.
+        # Phase 7 objective ON: max-calibrated-edge line.
         inset = [c for c in scored if c["in_set"]]
         if inset:
             pick = max(inset, key=lambda c: ((c["score"]["value_edge"],
@@ -1657,13 +1615,8 @@ for eid in IDS:
                                             (c["score"]["total"],
                                              c["not_lose"])))
     if pick is None:
-        # Phase 3 flag ON: the gate emptied the pool — the reason is
-        # the gate, not a missing market.
-        if _gate_no_bet is not None:
-            _nb_code, _nb_rat = _gate_no_bet
-        else:
-            _nb_code = "no_markets"
-            _nb_rat = "No market could be priced on the live book for this fixture (no_markets)."
+        _nb_code = "no_markets"
+        _nb_rat = "No market could be priced on the live book for this fixture (no_markets)."
         verdicts.append(dict(eventId=eid, home=fx["home"], away=fx["away"], league=fx["league"],
             kickoff_wat=fx["kickoff_wat"], verdict="NO_BET", market=None, market_id=None,
             specifier="", outcome=None, odds=None, confidence=None, implied_prob=None,
