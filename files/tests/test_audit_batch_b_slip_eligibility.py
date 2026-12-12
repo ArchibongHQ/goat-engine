@@ -99,21 +99,18 @@ class TestFlagScope(unittest.TestCase):
             self.assertEqual(se.classify_flag(v)["scope"],
                              "model_disagreement")
 
-    def test_m1_trigger_flag_excludes(self):
+    def test_m1_trigger_flag_penalty_only_cplus(self):
         with Phase4On():
             v = flagged(2, trigger="M1")
             ok, reason = se.eligibility_v2(v, self.cfg)
-            self.assertFalse(ok)
-            self.assertTrue(reason.startswith("verifier_flag_hard"),
-                            reason)
+            self.assertTrue(ok, reason)  # C-plus M1 penalty
 
-    def test_hard_d_code_excludes_even_under_story_trigger(self):
+    def test_hard_d_code_penalty_only_cplus(self):
         with Phase4On():
             v = flagged(3, detail="M1 re-derivation mismatch: hard "
                                   "arithmetic disagreement on D2, D7")
             ok, reason = se.eligibility_v2(v, self.cfg)
-            self.assertFalse(ok)
-            self.assertIn("D2", reason)
+            self.assertTrue(ok, reason)  # C-plus label/penalty
             self.assertEqual(se.classify_flag(v)["hard_codes"],
                              ["D2", "D7"])
 
@@ -127,7 +124,7 @@ class TestFlagScope(unittest.TestCase):
             self.assertTrue(ok, reason)
             v = flagged(4, audit="NOT_SUPPORTED")
             ok, reason = se.eligibility_v2(v, self.cfg)
-            self.assertFalse(ok)
+            self.assertTrue(ok, reason)  # C-plus penalty
 
     def test_selfcheck_contradicted_without_hard_code_labels_only(self):
         with Phase4On():
@@ -155,12 +152,11 @@ class TestEligibilityReport(unittest.TestCase):
             rep = se.eligibility_report(vs, cfg)
         self.assertIn("defensible_10", rep["categories"])
         d = rep["categories"]["defensible_10"]
-        self.assertEqual(d["eligible"], 5)
-        self.assertEqual(d["excluded"], 1)
-        self.assertTrue(any(r.startswith("verifier_flag_hard")
-                            for r in d["exclusion_reasons"]), d)
+        self.assertEqual(d["eligible"], 6)  # C-plus
+        self.assertEqual(d["excluded"], 0)
+        self.assertEqual(d["exclusion_reasons"], {})
         lines = se.format_eligibility_report(rep)
-        self.assertTrue(any("defensible_10" in ln and "5 eligible" in ln
+        self.assertTrue(any("defensible_10" in ln and "6 eligible" in ln
                             for ln in lines), lines)
         self.assertEqual(rep["flag_scope"]["hard"], 1)
 
@@ -212,8 +208,7 @@ class TestDataRichRoute(unittest.TestCase):
         built, rep = self._built(vs, cfg)
         entry = [r for r in rep["data_rich_route"]
                  if r["eventId"] == rich["eventId"]][0]
-        self.assertIsNone(entry["routed_to"])
-        self.assertIn("verifier_flag_hard", entry["exclusion_reason"])
+        self.assertIsNotNone(entry["routed_to"])  # C-plus penalty
 
 
 class TestBookingDropNotes(unittest.TestCase):
