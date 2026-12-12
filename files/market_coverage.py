@@ -27,7 +27,7 @@ import sys
 __all__ = [
     "FAMILY_MARKETS", "FAMILY_STAGE", "fixture_coverage",
     "board_coverage", "render_coverage_table",
-    "corners_coverage_table",
+    "corners_coverage_table", "corners_reason_split",
 ]
 
 try:  # F-327 expanded register; coverage degrades honestly without it
@@ -245,6 +245,44 @@ if __name__ == "__main__":
     print(render_coverage_table(board_coverage(_load_run(sys.argv[1]))))
 
 
+
+def corners_reason_split(fixtures):
+    """F-337 board-face corners reason split with counts.
+
+    fixtures: dicts with markets_offered, evaluated_families and
+    optionally corners_rates_present (bool) / selected_family.
+    Buckets sum to len(fixtures): not_offered / offered_no_rates /
+    offered_rates_not_priced / offered_priced_not_selected /
+    offered_priced_selected. The 12 Dec disease -- offered on 123,
+    priced on 2, reason text claiming "no corner data/market" --
+    is visible as offered_no_rates/offered_rates_not_priced counts
+    instead of one false blanket reason. When rates presence is not
+    supplied it is inferred from the driver record: priced implies
+    rates; a "no corner data" reason records no-rates."""
+    buckets = {"not_offered": 0, "offered_no_rates": 0,
+               "offered_rates_not_priced": 0,
+               "offered_priced_not_selected": 0,
+               "offered_priced_selected": 0}
+    for fx in fixtures or []:
+        names = fx.get("markets_offered") or []
+        offered = any(n in set(names) for n in FAMILY_MARKETS["corners"])
+        info = (fx.get("evaluated_families") or {}).get("corners") or {}
+        priced = _family_priced(info)
+        if not offered and not priced:
+            buckets["not_offered"] += 1
+            continue
+        if priced:
+            selected = bool(info.get("selected")) or fx.get("selected_family") == "corners"
+            buckets["offered_priced_selected" if selected else "offered_priced_not_selected"] += 1
+            continue
+        rates = fx.get("corners_rates_present")
+        if rates is None:
+            reason = (info.get("reason") or "").lower()
+            rates = "no corner data" not in reason
+        buckets["offered_rates_not_priced" if rates else "offered_no_rates"] += 1
+    return buckets
+
+
 def corners_coverage_table(fixtures_markets):
     """F-328 board-face table: corner markets offered per fixture count,
     so "only team Over 3.5" is visible same-day. fixtures_markets is a
@@ -252,7 +290,9 @@ def corners_coverage_table(fixtures_markets):
     from collections import Counter
     offered = Counter()
     with_corners = 0
-    for names in fixtures_markets or []:
+    fixture_dicts = [f for f in (fixtures_markets or []) if isinstance(f, dict)]
+    name_lists = [(f.get("markets_offered") if isinstance(f, dict) else f) for f in (fixtures_markets or [])]
+    for names in name_lists:
         corner = {n for n in (names or []) if n and "corner" in n.lower()}
         if corner:
             with_corners += 1
@@ -266,4 +306,7 @@ def corners_coverage_table(fixtures_markets):
         lines.append("| %s | %d/%d |" % (name, count, n))
     if not offered:
         lines.append("| (none offered) | 0/%d |" % n)
+    if fixture_dicts:
+        split = corners_reason_split(fixture_dicts)
+        lines += ["", "Corners reason split (F-337): not-offered %d, offered-no-rates %d, offered-rates-not-priced %d, offered-priced-not-selected %d, offered-priced-selected %d (of %d fixtures)" % (split["not_offered"], split["offered_no_rates"], split["offered_rates_not_priced"], split["offered_priced_not_selected"], split["offered_priced_selected"], len(fixture_dicts))]
     return "\n".join(lines)

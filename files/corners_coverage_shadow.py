@@ -24,6 +24,7 @@ import os
 import sys
 
 import corners_pricing as cp
+import fixture_stream
 
 LOG_NAME = "corners_coverage_shadow.jsonl"
 
@@ -51,17 +52,6 @@ def _corners_markets(event):
     return out
 
 
-def _load_json(path):
-    if os.path.exists(path):
-        with open(path) as fh:
-            return json.load(fh)
-    if os.path.exists(path + ".gz"):
-        import gzip
-        with gzip.open(path + ".gz", "rt") as fh:
-            return json.load(fh)
-    return None
-
-
 def shadow_rows(event_id, markets, ngr):
     rows = cp.price_all_corner_markets(markets, ngr)
     for r in rows:
@@ -76,35 +66,56 @@ def main(argv=None):
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--date", default=None)
     args = ap.parse_args(argv)
-    enrichment = _load_json(os.path.join(args.run_dir,
-                                         "enrichment_v2.json")) or {}
-    events = _load_json(os.path.join(args.run_dir, "events.json")) or []
-    rows, offered = [], 0
-    for event in events:
-        markets = _corners_markets(event)
-        if markets:
-            offered += 1
-        ngr = (enrichment.get(event.get("eventId")) or {}).get(
-            "non_goal_rates")
-        rows.extend(shadow_rows(event.get("eventId"), markets, ngr))
+    # F-337: stream both inputs. Whole-loading 774MB events.json +
+    # enrichment OOM-killed this shadow on 12 Dec (123 fixtures
+    # offered corners, no shadow day banked).
+    rates = fixture_stream.load_non_goal_rates(
+        os.path.join(args.run_dir, "enrichment_v2.json"))
     path = os.path.join(args.run_dir, LOG_NAME)
+    tmp = path + ".rows.tmp"
+    offered = total = nrows = would = 0
+    fixtures = set()
+    with open(tmp, "w") as fh:
+        for event in fixture_stream.iter_json_array(
+                os.path.join(args.run_dir, "events.json")):
+            if not isinstance(event, dict):
+                continue
+            total += 1
+            markets = _corners_markets(event)
+            if markets:
+                offered += 1
+            for row in shadow_rows(event.get("eventId"), markets,
+                                   rates.get(event.get("eventId"))):
+                fh.write(json.dumps(row) + "\n")
+                nrows += 1
+                fixtures.add(row["eventId"])
+                would += 1 if row.get("would_select") else 0
+    failure = None
+    if offered > 0 and nrows == 0:
+        failure = ("corners_shadow_zero_rows: corners offered on %d "
+                   "fixtures but shadow wrote 0 rows" % offered)
     meta = dict(record_only=True, kind="corners_coverage_shadow",
-                date=args.date, rows=len(rows),
-                fixtures=len({r["eventId"] for r in rows}),
-                corners_offered_fixtures=offered,
-                total_fixtures=len(events),
-                would_select=sum(1 for r in rows
-                                 if r.get("would_select")),
+                date=args.date, rows=nrows, fixtures=len(fixtures),
+                corners_offered_fixtures=offered, total_fixtures=total,
+                would_select=would, failure=failure,
                 note="record-only; new corner markets never "
                      "select/book/ship until NB proof passes "
                      "(January retest bar)")
-    with open(path, "w") as fh:
-        fh.write(json.dumps(meta) + "\n")
-        for row in rows:
-            fh.write(json.dumps(row) + "\n")
+    with open(path, "w") as out:
+        out.write(json.dumps(meta) + "\n")
+        with open(tmp) as fh:
+            while True:
+                chunk = fh.read(1 << 20)
+                if not chunk:
+                    break
+                out.write(chunk)
+    os.unlink(tmp)
     print("corners coverage shadow: %d rows, %d fixtures, corners "
           "offered %d/%d -> %s"
-          % (len(rows), meta["fixtures"], offered, len(events), path))
+          % (nrows, len(fixtures), offered, total, path))
+    if failure:
+        print("FAILURE %s" % failure, file=sys.stderr)
+        return 2
     return 0
 
 
