@@ -4341,6 +4341,6 @@ band ceilings, kickoff/gone-market booking integrity.
 - Severity: MEDIUM
 - Source: Peter approved Option A 12 Dec 21:55 WAT; plan `~/workspace/scratch/goals-rich-leagues-plan-2026-12-12/PLAN.md`.
 - Claim: goals-rich leagues were researched/planned only; no registry, enrichment priority or slip ranking bonus existed.
-- Evidence: verified tiers in plan (Tier A OBOS-ligaen..Danish Superliga; Tier B 2. Bundesliga/A-League/Premier League; Austria watch 2.70; PL2 non-senior); market-efficiency caveat (Over 2.5 -5.3% backing all) bars hard curation.
-- Status: fixed (shadow)
+- Evidence: `files/league_goals_registry.json` + `files/goals_rich.py`; verified tiers in plan (Tier A OBOS-ligaen..Danish Superliga; Tier B 2. Bundesliga/A-League/Premier League; Austria watch 2.70; PL2 non-senior); backtest `~/workspace/scratch/goals-rich-impl-2026-12-12/backtest/REPORT.md`; market-efficiency caveat (Over 2.5 -5.3% backing all) bars hard curation.
+- Status: fixed
 - Fix: league_goals_registry.json (13 canonical leagues, sourced seasons, version+hash) + goals_rich.py (ambiguous-name-safe resolve, dynamic tier thresholds/shrinkage, bonus, cap-relax, enrichment order, rationale) + refresh/validation script; slip_builder shadow/promoted paths for three_odds/top_5 inside penalty tier with notes + goals_rich leg audit; enrich_v2 Tier-A-first ordering; slips_config global.goals_rich shadow=true + kill switch. Promotion gated on backtest + 14 scored shadow days + Peter decision.
