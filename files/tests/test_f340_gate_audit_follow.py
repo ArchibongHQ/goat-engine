@@ -106,26 +106,42 @@ class TestShadowTier(unittest.TestCase):
 
 class TestRejectionRecording(unittest.TestCase):
     def test_per_candidate_reasons_recorded(self):
+        # F-351 C-plus: confidence/value/EV never reject a story
+        # candidate (labels + ranking penalty downstream). The pool
+        # rejects only unaligned, Under-direction and same-as-shipped
+        # candidates, each recorded per candidate (F-340 audit).
         v = {"market": "1X2", "outcome": "Home",
              "story_pick": {"market": "1X2", "outcome": "Home"}}
         cands = {"cands": [
-            {"market": "Total Goals", "outcome": "Over 2.5",
-             "family": "totals", "odds": 1.9, "confidence": 30.0,
-             "value_edge": 5.0, "raw_edge": 5.0},
+            # Aligned but below floor / negative edge: accepted,
+            # ranked below the clean aligned candidate.
             {"market": "BTTS", "outcome": "Yes", "family": "btts",
-             "odds": 1.8, "confidence": 60.0, "value_edge": -2.0,
-             "raw_edge": 3.0},
+             "odds": 1.8, "confidence": 30.0, "value_edge": -2.0,
+             "raw_edge": -2.0, "story_aligned": True},
+            {"market": "Total Goals", "outcome": "Over 2.5",
+             "family": "totals", "odds": 1.9, "confidence": 60.0,
+             "value_edge": 5.0, "raw_edge": 5.0,
+             "story_aligned": True},
+            # Aligned Under outcome: never ships, recorded.
+            {"market": "Over/Under", "outcome": "Under 2.5",
+             "family": "totals", "odds": 1.8, "confidence": 60.0,
+             "value_edge": 5.0, "raw_edge": 5.0,
+             "story_aligned": True},
             {"market": "1X2", "outcome": "Away", "family": "1x2",
              "odds": 3.0, "confidence": 55.0, "value_edge": 4.0,
              "raw_edge": 4.0, "story_aligned": False},
         ]}
-        board_gate.fallthrough_candidate(v, cands)
+        ok = board_gate.fallthrough_candidates(v, cands)
+        self.assertEqual([(c["market"], c["outcome"]) for c in ok],
+                         [("Total Goals", "Over 2.5"),
+                          ("BTTS", "Yes")])
         reasons = [tuple(r["reasons"])
                    for r in v["fallthrough_rejections"]]
-        self.assertIn(("below_confidence_floor",), reasons)
-        self.assertIn(("nonpositive_value_edge",), reasons)
+        self.assertIn(("under_direction",), reasons)
         self.assertIn(("not_story_aligned",), reasons)
-        self.assertEqual(v["fallthrough_pool_size"], 3)
+        self.assertNotIn(("below_confidence_floor",), reasons)
+        self.assertNotIn(("nonpositive_value_edge",), reasons)
+        self.assertEqual(v["fallthrough_pool_size"], 4)
 
 
 class TestCalibrationBasis(unittest.TestCase):

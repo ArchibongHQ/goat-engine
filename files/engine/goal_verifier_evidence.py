@@ -2532,7 +2532,11 @@ def _v4_edge_candidates(verdict, family, sb):
                     _add_both("dnb-notlose[%s]" % clabel, ce_nl)
         if family == "asian_handicap" and raw is not None and odds is not None:
             p_push = _fnum(verdict.get("p_push")) or 0.0
-            discount = raw - conf
+            if p_push > 1.0:
+                p_push /= 100.0
+            # F-351: confidence is calibrated true win prob, so the
+            # discount is value-prob minus half-push minus conf.
+            discount = (raw - 50.0 * p_push) - conf
             for plabel, p_win_ev in (
                     ("ah-outright", raw / 100.0),
                     ("ah-value", raw / 100.0 - 0.5 * p_push)):
@@ -2652,7 +2656,11 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
             # score-edge candidates above: outright win prob vs value
             # incl. half push; they agree whenever P(push) is 0).
             p_push = _fnum(verdict.get("p_push")) or 0.0
-            discount = raw - conf
+            if p_push > 1.0:
+                p_push /= 100.0
+            # F-351: confidence is calibrated true win prob, so the
+            # discount is value-prob minus half-push minus conf.
+            discount = (raw - 50.0 * p_push) - conf
             for plabel, p_win_ev in (
                     ("ah-outright", raw / 100.0),
                     ("ah-value", raw / 100.0 - 0.5 * p_push)):
@@ -2687,12 +2695,15 @@ def _check_arithmetic(verdict, recomputed_prob, family, lam_h, lam_a):
                     # value)) — accept it, both readings of raw
                     # (outright win prob vs value incl. half push).
                     p_push = _fnum(verdict.get("p_push")) or 0.0
+                    if p_push > 1.0:
+                        p_push /= 100.0
                     for plabel, (pw, val) in (
                             ("ah-ev-outright", (raw / 100.0, raw / 100.0 + 0.5 * p_push)),
                             ("ah-ev-value", (raw / 100.0 - 0.5 * p_push, raw / 100.0))):
                         if val > 0 and pw > 0:
                             expected_list.append(
-                                (plabel, pw * (float(odds) - 1.0 / val) * 100))
+                                (plabel, pw * float(odds) * 100
+                                 + p_push * 100 - 100))
                 if _is_2h_double_chance(verdict) and odds is not None:
                     # 6 Dec 2026 (board-blocker fix): the `halves`-
                     # keyed 2H DC driver records raw_edge as the raw

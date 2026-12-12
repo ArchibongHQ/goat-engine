@@ -20,7 +20,7 @@ import os
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import requires_fixture, requires_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
@@ -288,7 +288,7 @@ class TestComparisonMath(unittest.TestCase):
         self.assertEqual(scored[1]["engine"]["grade"], "P")   # DNB draw
         self.assertEqual(scored[1]["board"]["grade"], "P")
 
-    @requires_fixture("runs_2026_12_01")
+    @requires_path("~/workspace/daily-runs/2026-12-01/results_v3v4_review.json")
     def test_dry_run_on_1dec_v3_review(self):
         report, _ = vc.compare_from_review(REVIEW_1DEC, "2026-12-01",
                                            set_name="v3")
@@ -408,7 +408,7 @@ class TestReviewWiring(unittest.TestCase):
         self.assertEqual(vc_section.get("status"), "not_available")
         self.assertIn("no neural run log", vc_section.get("reason", ""))
 
-    @requires_fixture("live_files")
+    @requires_path("~/workspace/goals/daily-oracle-report-pipeline/files/scoring.py")
     def test_patch_already_applied_to_live_scoring(self):
         """Post-landing form (2 Dec 2026): the NE9 wiring is already IN
         the live scoring.py (landed with the GOAT Neural Engine), and

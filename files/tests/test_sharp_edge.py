@@ -481,9 +481,13 @@ class TestBuilderWiring(unittest.TestCase):
         self.assertEqual(leg["sharp_edge"]["sharp_edge"], "available")
         self.assertEqual(leg["market"], "Over/Under")
 
-    def test_sharp_edge_rank_key_orders_a_pool(self):
-        # A category ranked by sharp_edge puts the best sharp price
-        # first even when its combined score is lower.
+    def test_sharp_edge_never_orders_a_pool(self):
+        # F-351 / D-13: the sharp price is a reference only, never
+        # a rank input. Even with a post-load config mutation
+        # naming "sharp_edge" (load_config rejects it — see
+        # test_rank_key_locked_out_by_d13), the pool keeps its
+        # C-plus/legacy rank order (combined score here), sharp
+        # records ride along, and legs are NOT sharp-sorted.
         vs = self._board()
         cfg = slip_builder.load_config()
         cfg = copy.deepcopy(cfg)
@@ -497,9 +501,10 @@ class TestBuilderWiring(unittest.TestCase):
         legs = built["defensible_10"]["legs"]
         pcts = [slip_builder._sharp_edge_pct(l) for l in legs]
         available = [p for p in pcts if p is not None]
-        self.assertEqual(available, sorted(available, reverse=True))
-        self.assertTrue(all(p is None for p in pcts[len(available):]))
-
+        self.assertEqual(len(available), 4)
+        self.assertNotEqual(available, sorted(available, reverse=True))
+        combined = [l["combined_score"] for l in legs]
+        self.assertEqual(combined, sorted(combined, reverse=True))
 
 class TestReportWiring(unittest.TestCase):
     def test_leg_fields_carry_sharp_edge(self):

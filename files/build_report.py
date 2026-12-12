@@ -38,6 +38,10 @@ try:
 except ImportError:
     board_honesty = None
 try:
+    import coherence_gate
+except Exception:
+    coherence_gate = None
+try:
     import data_honesty  # Batch C: rates + xG basis
 except Exception:
     data_honesty = None
@@ -130,6 +134,20 @@ def load(name, default=None):
 
 def esc(x):
     return html.escape("" if x is None else str(x), quote=True)
+
+
+def push_split_text(v):
+    """Win/push/lose split for push markets (F-351), else ''.
+
+    Headline confidence is the true win probability; the push
+    (refund) share is printed beside it, never folded into it."""
+    if coherence_gate is None or not isinstance(v, dict):
+        return ""
+    split = coherence_gate.push_split(v)
+    if not split or not split["push"]:
+        return ""
+    return ("win %.1f%%, push %.1f%%, lose %.1f%%"
+            % (split["win"], split["push"], split["lose"]))
 
 
 def fmt_odds(o):
@@ -543,12 +561,29 @@ _LEG_FIELDS = (
     # edge ride into slips.json so the booker/validator/checklist
     # judge the leg that was built, not the final selection.
     "bookAs", "value_edge", "score_breakdown", "level",
+    # F-351: penalty ranking auditable from slips.json alone.
+    "ranking_penalty_pts", "combined_score_labelled",
 )
 
 
 def _leg_object(v):
     """One slip leg as a full object in the Overnight shape."""
-    return {k: v.get(k) for k in _LEG_FIELDS}
+    out = {k: v.get(k) for k in _LEG_FIELDS}
+    # F-351: always populate the penalty fields (computed when the
+    # leg does not carry them), mirroring slip_builder.leg_object.
+    if out.get("ranking_penalty_pts") is None:
+        try:
+            out["ranking_penalty_pts"] = slip_builder.penalty_pts(v)
+        except Exception:
+            out["ranking_penalty_pts"] = 25.0 * len(
+                v.get("gate_labels") or [])
+    if out.get("combined_score_labelled") is None:
+        combined = v.get("combined_score")
+        out["combined_score_labelled"] = (
+            round(float(combined) - out["ranking_penalty_pts"], 2)
+            if isinstance(combined, (int, float))
+            and not isinstance(combined, bool) else None)
+    return out
 
 
 def _sharp_flag_suffix(v):
@@ -1898,7 +1933,7 @@ def _slip_code(codes, slip, display=None):
     return ""
 
 
-def slip_table(slips, codes, display=None):
+def slip_table(slips, codes, display=None, booked_names=None):
     # D-21: when the caller does not pass the config display map
     # (e.g. a direct call), load it here so the achieved-name ->
     # config-display -> internal resolution still works. Fail open:
@@ -1947,8 +1982,12 @@ def slip_table(slips, codes, display=None):
             items = "".join(f"<li>{esc(x)}</li>" for x in s["leg_summaries"])
             leg_list = (f"<details><summary>Legs ({len(s['legs'])})</summary>"
                         f"<ol>{items}</ol></details>")
+        # F-351: heading is the BOOKED (achieved-odds) name when
+        # booking renamed the slip -- never the target name over a
+        # sub-band slip ("1000 odds" over 462.66 booked).
+        heading = (booked_names or {}).get(s.get("category")) or s["name"]
         rows.append(
-            f"<tr><td>{i}. {esc(s['name'])}{note}{leg_list}</td>"
+            f"<tr><td>{i}. {esc(heading)}{note}{leg_list}</td>"
             f"<td class='num'>{len(s['legs'])}</td>"
             f"<td class='num'>{fmt_combined(s['combined_odds'])}</td>"
             f"<td class='num'>{hit}</td><td>{code_cell}</td></tr>")
@@ -1999,7 +2038,8 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                     f"<span class='{edge_cls}'>{fmt_edge(v.get('value_edge'))}</span>).</p>")
     else:
         body = (f"<p class='market-line'>Selection: <b>{market_line}</b> @ "
-                f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> · "
+                f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> "
+                f"({esc(push_split_text(v))}) · "
                 f"Implied {v['implied_prob']:.1f}% · Value edge "
                 f"<span class='{edge_cls}'>{fmt_edge(v['value_edge'])}</span> "
                 f"({esc(v.get('edge_basis', 'implied'))})</p>")
@@ -2259,9 +2299,11 @@ def ad_wiring_section(verdicts, slips, events):
     if data_honesty is not None:
         _r = data_honesty.board_rates(verdicts)
         parts.append(
-            "<p>Story exact-match %s/%s, self-check agree %s/%s "
+            "<p>Story exact-match %s/%s, story-aligned %s/%s, "
+            "self-check agree %s/%s "
             "(contradicted %s) — %s.</p>" % (
                 _r["story_exact_match"], _r["selections"],
+                _r.get("story_aligned"), _r["selections"],
                 _r["selfcheck_agree"], _r["selections"],
                 _r["selfcheck_contradicted"], esc(_r["label"])))
         _xg = {}
@@ -2334,6 +2376,23 @@ def ad_wiring_section(verdicts, slips, events):
     return "\n".join(parts)
 
 
+def run_checklist_closeout(run_dir, delivered_evidence,
+                           booking_name=None):
+    """F-351 close-out hook: re-run the checklist after a report
+    rebuild + delivery, so rep-build reflects the rebuilt report
+    and the delivery PENDINGs close (12 Dec: rep-build FAIL and
+    two PENDINGs stayed stale after the fix shipped)."""
+    import subprocess
+    cmd = [sys.executable,
+           os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "run_checklist.py"),
+           run_dir, "--closeout", "--delivered", delivered_evidence]
+    if booking_name and os.path.exists(
+            os.path.join(run_dir, booking_name)):
+        cmd += ["--booking", booking_name]
+    return subprocess.run(cmd).returncode
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -2362,6 +2421,13 @@ def main(argv=None):
     mode.add_argument("--use-existing-slips", action="store_true",
                       help="render from the gated slips.json on disk; "
                            "never rebuild or rewrite it")
+    ap.add_argument("--checklist-closeout", default=None,
+                    metavar="EVIDENCE",
+                    help="F-351: after the report rebuild, re-run "
+                         "run_checklist.py --closeout with this "
+                         "delivery evidence so rep-build / "
+                         "rep-deliver / wa-deliver PENDINGs close "
+                         "on the rebuilt report, never stale")
     ap.add_argument("--sharp-closes", default=None,
                     help="F5b: path to a {eventId: sharp_close} JSON "
                          "(sharp_closing.json shape). With it, legs are "
@@ -2403,6 +2469,12 @@ def main(argv=None):
         enrichment = None
     codes_raw = load("codes.json", None)
     codes = None
+    booked_names = {}
+    if isinstance(codes_raw, dict):
+        for _s in codes_raw.get("slips") or []:
+            if isinstance(_s, dict) and _s.get("category") \
+                    and _s.get("display_name"):
+                booked_names[_s["category"]] = _s["display_name"]
     if isinstance(codes_raw, dict):
         codes = codes_raw.get("codes") or codes_raw
         if not isinstance(codes, dict):
@@ -2712,7 +2784,7 @@ Hull City U21 −0.6, Bul FC −4.7). The Top 10 singles slip is therefore ranke
 staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
 <h2 id="codes">Slip codes</h2>
-{slip_table(slips, codes, display)}
+{slip_table(slips, codes, display, booked_names=booked_names)}
 {ad_html}
 
 {market_diversity_section(verdicts, events)}
@@ -2757,6 +2829,14 @@ excluded from the sweep.</p>
     with open(out, "w", encoding="utf-8") as f:
         f.write(doc)
     print(f"Wrote {out}: {os.path.getsize(out) / 1024 / 1024:.2f} MB")
+    if getattr(args, "checklist_closeout", None):
+        rc = run_checklist_closeout(
+            BASE, args.checklist_closeout,
+            booking_name="booking_%s.json" % run_date_str)
+        if rc:
+            print(f"[build_report] checklist close-out exit {rc}",
+                  file=sys.stderr)
+            return rc
     print(f"Fixtures rendered: {len(verdicts_sorted)}")
     print(f"Slips: {len(slips)}")
     inv_total = sum(len((ev_by_id.get(v['eventId']) or {}).get('odds', {}).get('markets') or [])

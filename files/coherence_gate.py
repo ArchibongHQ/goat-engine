@@ -23,9 +23,18 @@ validator R27 via board_gate.selection_violations):
    floors the discount at 0. Printed confidence becomes c_hat and
    value_edge = c_hat - implied. Raw edge is recomputed as
    raw_prob - implied (identity; wrong-field raw_edge cannot ship).
-2. Hard blocks: raw_edge <= 0, calibrated value_edge <= 0, or
-   ev_value < 0 never ship. ev_value is recomputed on the single
-   c_hat basis: EV pts = c_hat*odds - (100 - p_push), push-adjusted.
+2. Labels (C-plus: rank, never block): raw_edge <= 0, calibrated
+   value_edge <= 0, or ev_value < 0. ev_value is recomputed on the
+   single unconditional basis (F-351): EV pts = P(win)*odds +
+   P(push) - 100, with P(win)/P(push)/P(lose) unconditional.
+   raw_prob for a whole-line push market is the value probability
+   P(win) + 0.5*P(push); it must never be re-added to the push
+   (that double-count inflated EV by the push probability on
+   14/14 whole-line AH picks, 12 Dec audit). Headline confidence
+   is the calibrated true win probability; value_edge stays on
+   the value-probability basis (calibrated win + 0.5*push, or the
+   DNB conditional) minus implied, so it remains comparable with
+   the de-vigged implied probability.
 3. Both Halves measured rate shrunk Beta-style toward the evidence
    recomputation when present, else toward a 0.65 prior mean with
    prior weight 10 (n=10 last-10 rate gets half weight). Empirical-
@@ -53,6 +62,14 @@ EVIDENCE_SLIP_MAX = 5.0
 EVIDENCE_SELECTION_MAX = 10.0
 BH_PRIOR_MEAN = 0.65
 BH_PRIOR_WEIGHT = 10.0
+# F-351: claimed raw edge above this quarantines by label (the
+# ranking haircut in slip_builder uses the same 10-point line).
+RAW_EDGE_QUARANTINE_PTS = 10.0
+# F-351 halves shrink: keep only this share of the claimed excess
+# over the de-vigged implied probability until 7 scored days prove
+# the family (halves claimed edge has repeatedly not realised).
+HALVES_SHRINK_KEEP = 0.35
+HALVES_FAMILIES = ("halves", "both_halves", "second_half_goals")
 
 
 def _num(x):
@@ -120,25 +137,152 @@ def shrunk_both_halves(v):
     return round(shrunk * 100.0, 1)
 
 
+
+def _family(v):
+    return (v.get("market_family") or v.get("family") or "").lower()
+
+
 def is_dc_or_dnb(v):
-    fam = (v.get("market_family") or "").lower()
+    fam = _family(v)
     market = (v.get("market") or "").lower()
     return fam in ("double_chance", "draw_no_bet") or \
         "double chance" in market or "draw no bet" in market
 
 
+def is_dnb(v):
+    return _family(v) == "draw_no_bet" or \
+        "draw no bet" in (v.get("market") or "").lower()
+
+
+def is_halves(v):
+    if _family(v) in HALVES_FAMILIES:
+        return True
+    market = (v.get("market") or "").lower()
+    return "both halves" in market or "half -" in market or \
+        market.startswith(("1st half", "2nd half"))
+
+
+def _pct(x):
+    """A probability recorded as fraction (<=1) or percent, as percent."""
+    n = _num(x)
+    if n is None:
+        return None
+    return n * 100.0 if n <= 1.0 else n
+
+
 def push_prob(v):
     """P(push) percent on the single EV basis."""
-    fam = (v.get("market_family") or "").lower()
-    market = (v.get("market") or "").lower()
-    if fam == "draw_no_bet" or "draw no bet" in market:
-        p = _num(v.get("p_draw"))
+    if is_dnb(v):
+        p = _pct(v.get("p_draw"))
         if p is not None:
-            return p * 100.0 if p <= 1.0 else p
-    p = _num(v.get("p_push"))
-    if p is not None:
-        return p * 100.0 if p <= 1.0 else p
-    return 0.0
+            return p
+    p = _pct(v.get("p_push"))
+    return p if p is not None else 0.0
+
+
+def push_split(v, raw=None):
+    """Unconditional (win, push, lose) percents for the shipped leg.
+
+    raw_prob conventions (the audit root cause): a whole-line push
+    market records raw_prob = P(win) + 0.5*P(push) (the value
+    probability); Draw No Bet records the conditional
+    P(win)/(1-P(draw)). Neither is a hit rate. This recovers the
+    unconditional split; explicit DNB p_win/p_draw win when present.
+    """
+    if raw is None:
+        raw = _num(v.get("raw_prob"))
+    if raw is None:
+        return None
+    push = push_prob(v)
+    if is_dnb(v):
+        explicit = _pct(v.get("p_win"))
+        # After a first normalise p_win is already unconditional;
+        # before it, the drivers record the selected side's win prob.
+        win = explicit if explicit is not None \
+            and explicit + push <= 100.5 else raw * (100.0 - push) / 100.0
+    elif push:
+        win = raw - 0.5 * push
+    else:
+        win = raw
+    win = min(max(win, 0.0), max(0.0, 100.0 - push))
+    lose = max(0.0, 100.0 - win - push)
+    return {"win": win, "push": push, "lose": lose}
+
+
+def ev_pts(win_pct, push_pct, odds):
+    """EV in points: P(win)*odds + P(push) - 100 (unconditional)."""
+    if win_pct is None or not odds:
+        return None
+    return round(win_pct * float(odds) + (push_pct or 0.0) - 100.0, 1)
+
+
+def shrink_halves_prob(raw, implied):
+    """Halves probability shrunk toward de-vigged implied (F-351).
+
+    Keeps HALVES_SHRINK_KEEP of the claimed excess over implied
+    until 7 scored days prove the family; symmetric, so a claim
+    below implied also moves toward the market, never past it."""
+    if raw is None or implied is None:
+        return raw
+    return round(implied + HALVES_SHRINK_KEEP * (raw - implied), 1)
+
+
+def claimed_raw_edge(v):
+    """The originally claimed raw edge (pre-shrink), in points.
+
+    Quarantine judges the claim that was made, so shrinking a
+    halves probability toward implied cannot launder a >10-point
+    claim out of its label."""
+    implied = _num(v.get("implied_prob"))
+    unshrunk = _num(v.get("raw_prob_unshrunk"))
+    if unshrunk is not None and implied is not None:
+        return round(unshrunk - implied, 1)
+    claimed = _num(v.get("claimed_raw_edge_pts"))
+    if claimed is not None:
+        return claimed
+    recorded = _num(v.get("raw_edge"))
+    if recorded is not None:
+        return recorded
+    raw = _num(v.get("raw_prob"))
+    if raw is not None and implied is not None:
+        return round(raw - implied, 1)
+    return None
+
+
+def candidate_ev(c):
+    """Corrected EV (points) for a candidate/leg dict, or None.
+
+    One formula everywhere EV is computed for ranking: halves
+    claims shrink toward implied first, then the unconditional
+    win/push split prices the leg. c carries raw_prob/implied_prob
+    in percent, p_push in percent or fraction, p_win/p_draw as
+    fractions (DNB)."""
+    odds = _num(c.get("odds"))
+    raw = _num(c.get("raw_prob"))
+    if raw is not None and raw <= 1.0:
+        raw *= 100.0
+    implied = _num(c.get("implied_prob"))
+    if implied is not None and implied <= 1.0:
+        implied *= 100.0
+    if not odds:
+        return None
+    if raw is None:
+        # No raw probability: confidence is calibrated true win
+        # probability (F-351 headline), so EV from it is
+        # unconditional: conf*odds + push - 100.
+        # Prefer unconditional p_win when present: a candidate's
+        # confidence may be the value probability (win + half push),
+        # and adding push again would double-count it (F-351).
+        pw = _pct(c.get("p_win"))
+        conf = pw if pw is not None else _pct(
+            c.get("confidence", c.get("conf")))
+        if conf is None:
+            return None
+        return ev_pts(conf, _pct(c.get("p_push")) or 0.0, odds)
+    if is_halves(c):
+        raw = shrink_halves_prob(raw, implied)
+    split = push_split(c, raw=raw)
+    return ev_pts(split["win"], split["push"], odds)
 
 
 def odds_implied_only(v):
@@ -151,63 +295,96 @@ def odds_implied_only(v):
 
 
 def normalise(v):
-    """Recompute c_hat/value/raw/EV on one basis, in place.
+    """Recompute confidence/value/raw/EV on one basis, in place.
 
-    Returns dict of computed fields (empty when raw/implied missing).
-    Idempotent: raw_prob is preserved under raw_prob_unshrunk once."""
-    raw = _num(v.get("raw_prob"))
+    Headline confidence (c_hat) is the calibrated unconditional
+    win probability. value_edge is on the value-probability basis
+    (calibrated win + 0.5*push; DNB: calibrated conditional) minus
+    implied, matching the de-vigged implied basis. EV is the model
+    EV P(win)*odds + P(push) - 100 (unconditional, audit basis);
+    calibration discount lives in confidence/value_edge. Idempotent: the unshrunk
+    claim is preserved under raw_prob_unshrunk and re-normalising
+    re-derives from it, never shrinking twice."""
+    raw_in = _num(v.get("raw_prob"))
     implied = _num(v.get("implied_prob"))
-    if raw is None or implied is None:
+    if raw_in is None or implied is None:
         return {}
-    if (v.get("market_family") or "").lower() == "both_halves":
-        shrunk = shrunk_both_halves(v)
-        if shrunk is not None and "raw_prob_unshrunk" not in v:
-            v["raw_prob_unshrunk"] = raw
-            v["both_halves_shrunk_prob"] = shrunk
-            raw = shrunk
-            v["raw_prob"] = raw
+    if implied <= 1.0:
+        implied = round(implied * 100.0, 1)
+        v["implied_prob"] = implied
+    unshrunk = _num(v.get("raw_prob_unshrunk"))
+    claimed = unshrunk if unshrunk is not None else raw_in
+    v["claimed_raw_edge_pts"] = round(claimed - implied, 1)
+    raw = claimed
+    if is_halves(v):
+        if _family(v) == "both_halves":
+            measured = shrunk_both_halves(v)
+            if measured is not None:
+                raw = measured
+        raw = shrink_halves_prob(raw, implied)
+        if raw != claimed:
+            v["raw_prob_unshrunk"] = claimed
+            v["halves_shrunk_prob"] = raw
+            if _family(v) == "both_halves":
+                v["both_halves_shrunk_prob"] = raw
+    v["raw_prob"] = round(raw, 1)
+    split = push_split(v, raw=raw)
     discount = band_discount(implied)
-    c_hat = round(min(raw, raw - discount), 1)
+    win_cal = round(min(split["win"],
+                        max(0.0, split["win"] - discount)), 1)
     odds = _num(v.get("odds"))
-    p_push = push_prob(v)
-    ev = round(c_hat / 100.0 * odds * 100.0 - (100.0 - p_push), 1) \
-        if odds else None
-    # R25: DNB/DC ev_value is rule-25 EV from p_win/p_draw, not c_hat EV
-    # (c_hat is not-lose prob; using it inflated DNB EV and failed R25).
-    _fam = (v.get("market_family") or "").lower()
-    _pw, _pd = _num(v.get("p_win")), _num(v.get("p_draw"))
-    if odds and _pw and _pd is not None and 0 < _pw <= 1 and 0 <= _pd < 1:
-        if _fam == "draw_no_bet":
-            ev = round(_pw * (odds - (1 - _pd) / _pw) * 100, 1)
-        elif _fam == "double_chance":
-            _out = v.get("outcome") or ""
-            _p = (1 - _pd) if _out in ("Home or Away", "12") else (_pw + _pd)
-            if 0 < _p < 1:
-                ev = round(_p * (odds - 1 / _p) * 100, 1)
-    v["c_hat"] = c_hat
+    ev = ev_pts(split["win"], split["push"], odds)
+    if is_dnb(v) and split["push"] < 100.0:
+        value_basis = win_cal / (100.0 - split["push"]) * 100.0
+    else:
+        value_basis = win_cal + 0.5 * split["push"]
+    v["c_hat"] = win_cal
+    v["c_hat_value_prob"] = round(value_basis, 1)
     v["calibration_discount_pts"] = discount
     v["calibration_fitted_discount_pts"] = fitted_discount(implied)
     v["calibration_basis"] = (
         "f7_interim_fitted_discount_applied" if discount > 0 else
         "f7_interim_fitted_uplift_not_credited")
-    v["confidence"] = c_hat
+    v["confidence"] = win_cal
+    v["confidence_basis"] = "calibrated_unconditional_win_prob"
     v["raw_edge"] = round(raw - implied, 1)
-    v["value_edge"] = round(c_hat - implied, 1)
+    v["value_edge"] = round(value_basis - implied, 1)
     v["ev_value"] = ev
+    v["negative_ev"] = bool(ev is not None and ev < 0)
     v["edge_basis"] = "calibrated_ev"
+    # Unconditional split, printed wherever confidence is printed.
+    v["p_win_pct"] = round(split["win"], 1)
+    v["p_push_pct"] = round(split["push"], 1)
+    v["p_lose_pct"] = round(split["lose"], 1)
+    # p_push stays a fraction on the verdict (driver/merge
+    # convention); p_push_pct is the percent form.
+    v["p_push"] = round(split["push"] / 100.0, 4)
+    v["p_lose"] = round(split["lose"] / 100.0, 4)
+    if split["push"] or is_dnb(v):
+        # p_win is the selected leg's unconditional win probability
+        # on push markets (DNB/AH/whole-line totals). On no-push
+        # markets the recorded p_win keeps its driver meaning.
+        v["p_win"] = round(split["win"] / 100.0, 4)
     if is_dc_or_dnb(v):
-        v["p_win_dc"] = raw
-        v["p_push"] = p_push
-        v["dc_basis"] = ("push-adjusted EV on c_hat: P(win)=%.1f%% "
-                         "P(push)=%.1f%% c_hat=%.1f%% EV=%s pts"
-                         % (raw, p_push, c_hat, ev))
-    return {"c_hat": c_hat, "raw_edge": v["raw_edge"],
-            "value_edge": v["value_edge"], "ev_value": ev}
+        v["p_win_dc"] = round(split["win"], 1)
+        v["dc_basis"] = ("unconditional EV: P(win)=%.1f%% "
+                         "P(push)=%.1f%% P(lose)=%.1f%% "
+                         "confidence=%.1f%% EV=%s pts"
+                         % (split["win"], split["push"], split["lose"],
+                            win_cal, ev))
+    return {"c_hat": win_cal, "raw_edge": v["raw_edge"],
+            "value_edge": v["value_edge"], "ev_value": ev,
+            "p_win_pct": v["p_win_pct"], "p_push_pct": v["p_push_pct"],
+            "p_lose_pct": v["p_lose_pct"]}
 
 
 def coherence_violations(v):
-    """Hard violations on a SELECTION (after normalise)."""
+    """Gate labels on a SELECTION (after normalise); C-plus labels
+    rank by penalty, they never block assignment."""
     out = []
+    claimed = claimed_raw_edge(v)
+    if claimed is not None and claimed > RAW_EDGE_QUARANTINE_PTS:
+        out.append("raw_edge_quarantine")
     raw_edge = _num(v.get("raw_edge"))
     if raw_edge is not None and raw_edge <= 0:
         out.append("raw_edge_nonpositive")
@@ -220,3 +397,111 @@ def coherence_violations(v):
     if odds_implied_only(v):
         out.append("odds_implied_only")
     return out
+
+
+def _data_date_text(v):
+    for key in ("data_date", "odds_retrieved_at", "retrieved_at",
+                "data_retrieved_at", "kickoff_wat", "kickoff"):
+        val = str(v.get(key) or "")
+        m = re.search(r"(\d{4})-(\d{2})-(\d{2})", val)
+        if m:
+            months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
+                      "Aug", "Sep", "Oct", "Nov", "Dec")
+            return "%d %s %s" % (int(m.group(3)),
+                                 months[int(m.group(2)) - 1], m.group(1))
+        m = re.search(r"(\d{1,2} \w{3} \d{4})", val)
+        if m:
+            return m.group(1)
+    return None
+
+
+def regenerate_rationale(v, labels=None):
+    """Canonical rationale from the final assigned fields (F-351).
+
+    The upstream rationale described the pre-story market, carried
+    stale THIN DATA wording and old retrieval dates. This text
+    describes the assigned market only, with the current data
+    date, THIN DATA wording iff the thin flag is set, and numbers
+    identical to the final fields. The original is preserved by
+    the caller under rationale_pre_assignment."""
+    split = push_split(v)
+    odds = _num(v.get("odds"))
+    parts = ["Assigned market: %s %s%s." % (
+        v.get("market") or "Not publicly available",
+        v.get("outcome") or "",
+        (" @ %.2f" % odds) if odds else "")]
+    conf = _num(v.get("confidence"))
+    if conf is not None:
+        parts.append("Confidence %.1f%% is the calibrated true win "
+                     "probability." % conf)
+    if split is not None:
+        if split["push"]:
+            parts.append("Win %.1f%%, push %.1f%%, lose %.1f%% "
+                         "(unconditional)." % (split["win"],
+                                               split["push"],
+                                               split["lose"]))
+        else:
+            parts.append("Win %.1f%%, lose %.1f%%."
+                         % (split["win"], split["lose"]))
+    implied = _num(v.get("implied_prob"))
+    if implied is not None:
+        parts.append("Implied %.1f%%, value edge %+.1f pts, raw edge "
+                     "%+.1f pts, EV %+.1f pts."
+                     % (implied, _num(v.get("value_edge")) or 0.0,
+                        _num(v.get("raw_edge")) or 0.0,
+                        _num(v.get("ev_value")) or 0.0))
+    _src = v.get("rationale_pre_assignment") or v.get("rationale") or ""
+    _lam = re.search(r"lambda H (\d+(?:\.\d+)?) / A (\d+(?:\.\d+)?)",
+                     _src) or re.search(
+        r"\u03bb\s*(\d+(?:\.\d+)?)\s*[-\u2013]\s*(\d+(?:\.\d+)?)",
+        _src)
+    if _lam:
+        parts.append("Model lambda H %s / A %s."
+                     % (_lam.group(1), _lam.group(2)))
+    sp = v.get("story_pick") or {}
+    if isinstance(sp, dict) and sp.get("market"):
+        parts.append("Story pick: %s %s." % (sp.get("market"),
+                                             sp.get("outcome") or ""))
+    if v.get("thin_data"):
+        parts.append("THIN DATA: thin-data flag is set for this fixture.")
+    date = _data_date_text(v)
+    parts.append("Data date: %s." % (date or "Not publicly available"))
+    if labels:
+        parts.append("Gate labels (ranking penalty only): %s."
+                     % ", ".join(labels))
+    return " ".join(parts)
+
+
+def leg_labels(leg, aligned=None):
+    """Gate labels computed for one leg's own numbers (F-351).
+
+    Non-verdict family/Tier 1 legs must not inherit the fixture
+    verdict's labels: every label here is judged on the leg's
+    market, confidence, edges and EV. aligned=False adds
+    story_unaligned; aligned=None leaves story judgement to the
+    caller."""
+    out = []
+    claimed = claimed_raw_edge(leg)
+    if claimed is not None and claimed > RAW_EDGE_QUARANTINE_PTS:
+        out.append("raw_edge_quarantine")
+    val = _num(leg.get("value_edge"))
+    if val is not None and val <= 0:
+        out.append("negative_value_edge")
+    conf = _num(leg.get("confidence"))
+    if conf is None or conf < 40.0:
+        out.append("below_confidence_floor")
+    raw_edge = _num(leg.get("raw_edge"))
+    if raw_edge is not None and raw_edge <= 0:
+        out.append("raw_edge_nonpositive")
+    ev = _num(leg.get("ev_value"))
+    if ev is None:
+        ev = candidate_ev(leg)
+        if ev is not None:
+            leg["ev_value"] = ev
+    if ev is not None and ev < 0:
+        out.append("negative_ev")
+    if leg.get("thin_data"):
+        out.append("data_thin")
+    if aligned is False:
+        out.append("story_unaligned")
+    return list(dict.fromkeys(out))

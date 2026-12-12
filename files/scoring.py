@@ -218,8 +218,9 @@ _MIN_LEGS_TO_RANK = 3
 # youth competition (e.g. "U19 European Championship, Women") counts as
 # Women, matching both the verdicts `level` tag and story_selector.
 _WOMEN_LEAGUE_MARKERS = ("women", "women's", "female", "ladies")
-_YOUTH_MARKERS = ("u17", "u18", "u19", "u20", "u21", "u23", "reserve",
-                  "reserves", "youth", "academy", "junior", "development",
+_YOUTH_MARKERS = ("u15", "u16", "u17", "u18", "u19", "u20", "u21",
+                  "u23", "reserve", "reserves", "youth", "academy",
+                  "junior", "juvenil", "development",
                   "premier league 2", "efl trophy")
 # Reserve "II" / "III" sides, matched as whole words only ("II" as a
 # substring would false-positive on ordinary words).
@@ -689,7 +690,7 @@ def score_slips(slips_doc, results_by_id, verdicts_by_id=None):
     return out
 
 
-def build_outcome_rows(verdicts, results_by_id):
+def build_outcome_rows(verdicts, results_by_id, shipped_ids=None):
     """Anti-selection-bias outcome rows for the day-30 fit.
 
     One row per verdict's selected market (picked=true, odds recorded),
@@ -1065,7 +1066,8 @@ def main(argv=None):
             "days_missing": [], "status": "error",
             "reason": "%s: %s" % (type(e).__name__, e),
         }
-    outcome_rows = build_outcome_rows(verdicts, results_by_id)
+    outcome_rows = build_outcome_rows(verdicts, results_by_id,
+                                      shipped_ids=_shipped_ids)
     ledger_rows = to_ledger_rows(date_iso, rows, slips_out)
 
     s = summary["overall"]

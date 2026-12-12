@@ -17,23 +17,15 @@ thresholds, pools, build order and board order.
 This module contains NO category lists, market lists, time windows, leg
 caps or odds bands of its own; it reads them from the config.
 
-Slip-eligibility contract (Phase 5 alignment, 11 Dec 2026): a leg is
-slip-eligible unless it carries a HARD integrity failure — an M1/hard
-trigger, a NOT_SUPPORTED evidence audit (or NOT_SUPPORTED swap target),
-calibrated edge below the -5 floor, a cut family, an Under-direction
-selection, or a missing verifier block / swap-target audit. Model
-disagreement labels ship labelled AND eligible: GOAL_STORY / GOAL_BOTH
-KEEP_LABELLED legs, WEAKLY_SUPPORTED / UNVERIFIABLE audits, a
-self-check CONTRADICTED outcome without a hard trigger, and an
-unresolved story disagreement are all labelled-but-eligible. The
-VERIFIER_FLAG label alone never excludes a leg; it excludes only when
-the leg also carries a hard trigger. This contract applies with the
-Phase 4 flag ON or OFF (flag OFF still builds the 12-slip board; it no
-longer restores the pre-Phase-5 eligibility starvation).
-F-348 (12 Dec 2026): a gate-labelled selection (slip_eligible False)
-is board-only on every slip, Tier 1's calibrated pool included — the
-Tier 1 gates are additional to slip eligibility, never a route
-around it. Precedence for all of this: DIRECTIVE_REGISTER.md.
+Slip-eligibility contract (C-plus, Peter 12 Dec 2026; F-350/F-351):
+every assigned selection is slip-eligible. Labels -- negative
+EV/value/confidence, thin data, story disagreement, M1, a weak or
+absent evidence/swap-target audit, a missing verifier block -- are
+a ranking penalty (25 pts per label, clean legs first), never
+exclusion. Only product/integrity definitions remain: SELECTION
+verdict, non-Under direction (rule 17 pivot upstream), and the
+cut-family whitelist. Precedence for all of this:
+DIRECTIVE_REGISTER.md.
 
 Family categories (match_result_10, halves_10, corners_10) draw
 candidate legs from each eligible fixture's evaluated_families
@@ -168,6 +160,14 @@ except Exception:  # noqa: BLE001 — eligibility must never crash on this
             return v.get("engine_selfcheck") or v.get("goal_verifier")
         return None
 
+try:
+    import coherence_gate as _coherence_gate
+except Exception:  # noqa: BLE001
+    _coherence_gate = None
+try:
+    import story_gate as _story_gate
+except Exception:  # noqa: BLE001
+    _story_gate = None
 try:
     # D8 slip honesty checks. The import is defensive: if
     # slip_honesty.py is not beside this module (e.g. a partial
@@ -893,19 +893,82 @@ def _phase7_on():
     return bool(fn and fn())
 
 
+_AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
+                 "WEAKLY_SUPPORTED": "audit_weakly_supported",
+                 "UNVERIFIABLE": "audit_unverifiable"}
+
+
+def verifier_labels(v):
+    """F-351 C-plus verifier labels on one selection.
+
+    Every label here ranks (25 pts each) and never blocks: a
+    missing verifier block, an M1 trigger, a KEEP_LABELLED action,
+    a weak/absent evidence audit, and a weak/absent swap-target
+    audit. A SWAP leg is judged on its target audit only -- the
+    original pick's audit never labels the shipped leg. Mirrored
+    by board_gate.selection_violations (except the missing-block
+    label: the board gate also runs before the verifier, where an
+    absent block is not yet a label; slip building runs after it).
+    """
+    if not isinstance(v, dict):
+        return []
+    gv = v.get("goal_verifier")
+    if not isinstance(gv, dict):
+        return ["no_goal_verifier"]
+    out = []
+    if _trigger_of(gv) == "M1":
+        out.append("m1_hard_trigger")
+    elif gv.get("action") == "KEEP_LABELLED":
+        out.append("verifier_labelled")
+    if gv.get("action") == "SWAP":
+        target = gv.get("swap_target_audit")
+        if not isinstance(target, dict):
+            out.append("swap_no_target_audit")
+        elif target.get("verdict") in _AUDIT_LABELS:
+            out.append("swap_target_" + _AUDIT_LABELS[
+                target["verdict"]][len("audit_"):])
+    else:
+        audit = (gv.get("evidence_audit") or {}).get("verdict")
+        if audit in _AUDIT_LABELS:
+            out.append(_AUDIT_LABELS[audit])
+    return out
+
+
 def penalty_pts(v):
-    """C-plus ranking penalty: gate labels + integrity labels."""
-    p=_num(v.get("ranking_penalty_pts"))
-    if p is None:
-        p=25.0*len(v.get("gate_labels") or [])
-    return p or 0.0
+    """C-plus ranking penalty: gate labels + verifier labels.
+
+    ranking_penalty_pts (stamped by the board gate from
+    gate_labels) is the base; verifier labels not already in
+    gate_labels add 25 pts each, so a leg labelled after gating
+    (or never gated, e.g. legacy boards) still ranks below clean
+    legs. A missing verifier block only adds when no penalty was
+    stamped: synthetic family/Tier 1 legs carry their own leg
+    labels and penalty, and are not verdicts awaiting a verifier.
+    """
+    if not isinstance(v, dict):
+        return 0.0
+    base = _num(v.get("ranking_penalty_pts"))
+    gate = list(v.get("gate_labels") or [])
+    if base is None:
+        base = 25.0 * len(gate)
+        extra = [label for label in verifier_labels(v)
+                 if label not in gate]
+    else:
+        extra = [label for label in verifier_labels(v)
+                 if label not in gate and label != "no_goal_verifier"]
+    return base + 25.0 * len(extra)
 
 
 def labelled_score(v):
-    ls=_num(v.get("combined_score_labelled"))
+    ls = _num(v.get("combined_score_labelled"))
     if ls is not None:
-        return ls
-    return (_num(v.get("combined_score")) or 0)-penalty_pts(v)
+        # combined_score_labelled was stamped against the gate-label
+        # penalty only; subtract any verifier-label penalty on top.
+        base = _num(v.get("ranking_penalty_pts"))
+        if base is None:
+            base = 25.0 * len(v.get("gate_labels") or [])
+        return ls - max(0.0, penalty_pts(v) - base)
+    return (_num(v.get("combined_score")) or 0) - penalty_pts(v)
 
 
 def _rank_combined(legs):
@@ -932,11 +995,14 @@ def _rank_edge(legs):
     # tie-break is gone — equal-edge legs break the tie on raw
     # probability, then kickoff. The score decides nothing about
     # slip order. Flag OFF keeps the old tie-break byte-identically.
+    # C-plus: penalty tier first (clean before labelled) on the
+    # edge rank too; _edge_of stays the unpenalised base because
+    # haircut_copy builds ranking_edge from it.
     if _phase7_on():
-        return sorted(legs, key=lambda x: (-_edge_of(x),
+        return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
                                             -(x.get("raw_prob") or 0),
                                             x["kickoff_wat"]))
-    return sorted(legs, key=lambda x: (-_edge_of(x),
+    return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
                                         -(x.get("combined_score") or 0),
                                         x["kickoff_wat"]))
 
@@ -1685,19 +1751,46 @@ def has_xg(v):
     (different methods); the slip only checks presence, it never reads
     the numbers. (5 Dec 2026, Peter-ordered, issue #12.)
     """
-    xg = v.get("xg")
-    if not isinstance(xg, dict):
-        return False
-    home = xg.get("home")
-    away = xg.get("away")
-    if isinstance(home, bool) or isinstance(away, bool):
-        return False
-    if not isinstance(home, (int, float)):
-        return False
-    if not isinstance(away, (int, float)):
-        return False
-    source = xg.get("source")
-    return isinstance(source, str) and bool(source.strip())
+    # FootyStats joins under "xg", FotMob under "xg_fotmob"
+    # (xg_join.py, no-mix rule). Either field counts for presence;
+    # the numbers are never blended. F-351: checking only "xg"
+    # made every FotMob-only fixture invisible to the xG slip.
+    for field in ("xg", "xg_fotmob"):
+        xg = v.get(field)
+        if not isinstance(xg, dict):
+            continue
+        home, away = xg.get("home"), xg.get("away")
+        if isinstance(home, bool) or isinstance(away, bool):
+            continue
+        if not isinstance(home, (int, float)):
+            continue
+        if not isinstance(away, (int, float)):
+            continue
+        source = xg.get("source")
+        if isinstance(source, str) and source.strip():
+            return True
+    return False
+
+
+# Minimum eligible xG legs before the xG slip may book (F-351).
+# Below this the slip is empty with a disclosed coverage reason
+# rather than a 1-2 leg slip sold as "xG 10".
+XG_10_MIN_ELIGIBLE = 3
+
+
+def xg_coverage_gate(verdicts, eligible):
+    """(ok, empty_reason_or_None, pool_counts) for the xG slip."""
+    with_xg = sum(1 for v in verdicts if isinstance(v, dict) and has_xg(v))
+    elig_xg = sum(1 for v in eligible if has_xg(v))
+    counts = {"fixtures_with_xg": with_xg, "eligible_with_xg": elig_xg,
+              "xg_min_eligible_threshold": XG_10_MIN_ELIGIBLE}
+    if elig_xg >= XG_10_MIN_ELIGIBLE:
+        return True, None, counts
+    return False, (
+        "%d/%d fixtures with xG values; %d eligible leg(s) with xG "
+        "data, below the %d-leg coverage threshold — xG slip empty "
+        "rather than padding or booking a token slip"
+        % (with_xg, len(verdicts), elig_xg, XG_10_MIN_ELIGIBLE)), counts
 
 
 # ------------------------------------------------- non-senior routing (D-17)
@@ -1730,8 +1823,9 @@ _NONSENIOR_WOMEN_INTL_MARKERS = (
     "international", "world cup", "euro", "euros", "nations",
     "olympic", "friendly", "championship", "qualif")
 _NONSENIOR_DEV_MARKERS = (
-    "u21", "u23", "u19", "u20", "u18", "u17", "reserve", "reserves",
-    "youth", "academy", "junior", "development", "premier league 2",
+    "u21", "u23", "u19", "u20", "u18", "u17", "u16", "u15",
+    "reserve", "reserves", "youth", "academy", "junior", "juvenil",
+    "development", "premier league 2",
     "efl trophy")
 
 
@@ -1904,6 +1998,36 @@ def _valid_best_line(line):
     return line
 
 
+def _leg_truth(leg, v, normalise=True):
+    """F-351: a non-verdict leg carries labels, penalty and
+    rationale computed for THAT leg, never inherited from the
+    fixture verdict (26/61 booked legs inherited both)."""
+    leg.setdefault("odds_retrieved_at", v.get("odds_retrieved_at"))
+    if _coherence_gate is not None:
+        if normalise and leg.get("raw_prob") is not None \
+                and leg.get("implied_prob") is not None:
+            _coherence_gate.normalise(leg)
+        elif leg.get("ev_value") is None:
+            leg["ev_value"] = _coherence_gate.candidate_ev(leg)
+        aligned = None
+        if _story_gate is not None and (v.get("story_pick") or {}).get(
+                "market"):
+            probe = dict(leg)
+            probe["story_pick"] = v.get("story_pick")
+            probe["story_fallthrough"] = v.get("story_fallthrough")
+            aligned = _story_gate.is_aligned(probe)
+        labels = _coherence_gate.leg_labels(leg, aligned=aligned)
+        leg["gate_labels"] = labels
+        leg["ranking_penalty_pts"] = 25.0 * len(labels)
+        if isinstance(leg.get("combined_score"), (int, float)):
+            leg["combined_score_labelled"] = round(
+                leg["combined_score"] - leg["ranking_penalty_pts"], 2)
+        leg["rationale"] = _coherence_gate.regenerate_rationale(
+            leg, labels)
+        leg["rationale_basis"] = "regenerated_leg_fields_f351"
+    return leg
+
+
 def _family_synthetic_leg(v, fam, line):
     """A verdict-shaped leg for a family best line. Carries the exact
     bookAs triple (market_id / market_name / specifier /
@@ -1935,12 +2059,17 @@ def _family_synthetic_leg(v, fam, line):
         "sourced_from": "family_best_line:%s" % fam,
         "evaluated_not_selected": True,
     }
+    for _k in ("p_push", "p_win", "p_draw"):
+        if line.get(_k) is not None:
+            leg[_k] = line[_k]
     leg["gate_labels"]=list(v.get("gate_labels") or [])
-    leg["ranking_penalty_pts"]=v.get("ranking_penalty_pts")
-    leg["combined_score_labelled"]=leg["combined_score"]-(v.get("ranking_penalty_pts") or 0)
+    leg["ranking_penalty_pts"]=penalty_pts(v)
+    leg["combined_score_labelled"]=round(
+        leg["combined_score"]-leg["ranking_penalty_pts"], 2)
     leg["ev_value"]=_num(line.get("ev_value"))
     leg["rationale"]=v.get("rationale")
     leg["story_pick"]=v.get("story_pick")
+    _leg_truth(leg, v)
     if v.get("track") is not None:
         leg["track"] = v["track"]
     return leg
@@ -2067,10 +2196,15 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         shortfall = (f"books short: {len(legs)} of {n} — only "
                      f"{qualified} eligible leg(s) in the pool; "
                      f"supported-only wins, never pads with a weak leg")
+    elif build.get("require_xg") and len(legs) < XG_10_MIN_ELIGIBLE:
+        # F-351 coverage threshold: below the minimum eligible xG
+        # legs the slip is empty with the disclosed reason from
+        # _empty_reason_and_counts, never a token 1-2 leg slip.
+        shortfall = (f"empty: {qualified} eligible leg(s) with xG "
+                     f"data, below the {XG_10_MIN_ELIGIBLE}-leg "
+                     f"coverage threshold")
+        legs = []
     elif build.get("require_xg") and 0 < len(legs) < n:
-        # xG slip: the pool is small by construction (xG coverage is
-        # partial until the fetchers land), so booking short is the
-        # expected outcome, not a failure — say so on the board.
         shortfall = (f"books short: {len(legs)} of {n} — only "
                      f"{qualified} eligible leg(s) with xG data; "
                      f"books short, never pads")
@@ -2421,6 +2555,7 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
         leg["raw_edge"] = line["raw_edge"]
     if v.get("track") is not None:
         leg["track"] = v["track"]
+    _leg_truth(leg, v)
     # F5b: a synthetic totals leg gets its sharp edge + report-only
     # flag exactly like a selected leg (the line is an Over 1.5
     # totals leg, so the Pinnacle 1X2 mapping covers it). With
@@ -2854,9 +2989,11 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         # (excluded in _tier1_rate_board), so this is [] / True on
         # every shipped Tier 1 leg; anything else is a defect the
         # scorer can see, not silently absorb.
-        "gate_labels": list(v.get("gate_labels") or []),
+        "gate_labels": [],
         "board_slip_eligible": v.get("slip_eligible"),
     }
+    leg["raw_edge"] = leg["value_edge"]
+    _leg_truth(leg, v, normalise=False)
     if v.get("track") is not None:
         leg["track"] = v["track"]
     # F5b: a Tier 1 synthetic leg is an Over 1.5 totals leg, so the
@@ -3783,13 +3920,9 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
     if info.get("legs"):
         return None, counts
     if name == "xg_10":
-        with_xg = sum(1 for v in verdicts if has_xg(v))
-        elig_xg = sum(1 for v in eligible if has_xg(v))
-        counts.update({"fixtures_with_xg": with_xg,
-                       "eligible_with_xg": elig_xg})
-        return ("%d/%d fixtures with xG values; %d eligible leg(s) "
-                "with xG data — xG coverage gap, books empty rather "
-                "than padding" % (with_xg, len(verdicts), elig_xg)), counts
+        _ok, _reason, _counts = xg_coverage_gate(verdicts, eligible)
+        counts.update(_counts)
+        return _reason, counts
     if name == "overnight":
         early = [v for v in verdicts if isinstance(v, dict)
                  and v.get("early_pass_done")]
@@ -3898,6 +4031,57 @@ def haircut_copy(v):
     return c
 
 
+def haircut_pts(v):
+    """Family haircut + raw-edge-over-10 excess (F-333/F-351)."""
+    excess = max(0.0, (_num(v.get("raw_edge")) or 0)
+                 - RAW_EDGE_QUARANTINE_PTS)
+    return family_haircut_pts(v) + excess
+
+
+def haircut_ranking_edge(v):
+    """The C-plus ranking edge: base ranking edge minus haircut.
+
+    Generic legs rank on ranking_edge / combined_score_labelled
+    (board_gate sets both to the labelled score); family best-line
+    and Tier 1 synthetic legs rank on their own value_edge, which
+    differs from the verdict selection's. A leg already carrying a
+    family_haircut record has the haircut inside ranking_edge, so
+    it is never subtracted twice. None when no base edge exists.
+    """
+    if not isinstance(v, dict):
+        return None
+    ranking_edge = _num(v.get("ranking_edge"))
+    if isinstance(v.get("family_haircut"), dict) and ranking_edge is not None:
+        return ranking_edge
+    sourced = str(v.get("sourced_from") or "")
+    if sourced.startswith("family_") or sourced == "tier1_calibrated_pool":
+        base = _num(v.get("value_edge"))
+        if base is None:
+            base = ranking_edge
+    elif ranking_edge is not None:
+        base = ranking_edge
+    elif _num(v.get("combined_score_labelled")) is not None:
+        base = _num(v.get("combined_score_labelled"))
+    else:
+        base = _num(v.get("value_edge"))
+    if base is None:
+        return None
+    return round(base - haircut_pts(v), 4)
+
+
+def cplus_rank_key(v):
+    """C-plus slip rank (F-350/F-351): penalty tier first (clean
+    before labelled, 25 pts per gate label), then haircut ranking
+    edge descending, then labelled score, kickoff, eventId.
+    Labels rank, never block."""
+    edge = haircut_ranking_edge(v)
+    return (penalty_pts(v),
+            -(edge if edge is not None else -999.0),
+            -labelled_score(v),
+            str(v.get("kickoff_wat") or ""),
+            str(v.get("eventId") or ""))
+
+
 def _is_halves_leg(leg):
     if (leg.get("market_family") in HALVES_SUPERFAMILY
             or leg.get("family") in HALVES_SUPERFAMILY):
@@ -3919,7 +4103,11 @@ def apply_halves_guard(built, eligible, cfg=None):
     lines = []
     pool = sorted(
         [haircut_copy(v) for v in eligible or []
-         if not _is_halves_leg(v)],
+         # D-17: guard replacements obey senior routing too; the
+         # unfiltered pool swapped non-senior legs onto generic
+         # slips (7 Dec replay: U21 leg on hundred_odds).
+         if not _is_halves_leg(v) and not is_nonsenior_leg(v)
+         and not v.get("early_pass_done")],
         key=lambda v: (penalty_pts(v),
                        -(_num(v.get("ranking_edge")) or 0)))
     # Raw-edge quarantine applies at ranking/eligibility (pool
@@ -3974,14 +4162,14 @@ def apply_halves_guard(built, eligible, cfg=None):
                 if isinstance(_cat, dict) and _cat.get("name") == name:
                     _rank = _cat.get("rank_key")
                     break
-        if _rank == "story_conviction":
-            legs.sort(key=lambda l: tuple(l.get("story_conviction")
-                                          or ()), reverse=True)
-        elif _rank == "calibrated_p":
+        if _rank == "calibrated_p":
             legs.sort(key=lambda l: -(_num(l.get("c_hat"))
                                       or _num(l.get("raw_prob")) or 0))
         else:
-            legs.sort(key=lambda l: -_edge_of(l))
+            # F-351: C-plus rank keys (penalty tier, then haircut
+            # ranking edge) -- the pre-C-plus story_conviction /
+            # printed-edge resort broke cleanest-first order.
+            legs.sort(key=cplus_rank_key)
         slip["combined_odds"] = combined_odds(legs)
         note = ("halves guard (F-333): %s halves+both_halves capped "
                 "at %.0f%% (%d swapped for non-halves, %d dropped, "
@@ -4502,12 +4690,27 @@ LEG_FIELDS = (
     "market_id", "odds", "outcome", "p_model_pct", "pivoted",
     "raw_edge", "raw_prob", "score_breakdown", "sourced_from",
     "specifier", "thin_data", "value_edge", "c_hat",
+    # F-351: penalty ranking must be auditable from slips.json alone.
+    "ranking_penalty_pts", "combined_score_labelled",
 )
 
 
 def leg_object(v):
-    """One slip leg as a full object in the Overnight shape."""
-    return {k: v.get(k) for k in LEG_FIELDS}
+    """One slip leg as a full object in the Overnight shape.
+
+    F-351: ranking_penalty_pts / combined_score_labelled are always
+    populated (computed from gate_labels / combined_score when the
+    leg does not carry them) so penalty order can be audited from
+    slips.json without re-joining verdicts."""
+    out = {k: v.get(k) for k in LEG_FIELDS}
+    if out.get("ranking_penalty_pts") is None:
+        out["ranking_penalty_pts"] = penalty_pts(v)
+    if out.get("combined_score_labelled") is None:
+        combined = _num(v.get("combined_score"))
+        out["combined_score_labelled"] = (
+            round(combined - out["ranking_penalty_pts"], 2)
+            if combined is not None else None)
+    return out
 
 
 def slips_document(built, display=None):

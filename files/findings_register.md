@@ -4226,15 +4226,6 @@
 - Fix: family products (match_result_10, halves_10, corners_10, xg_10) identical to an earlier generic slip keep their legs and book under their own category with the identity recorded in notes; they do not register in the dedup seen-set, so generic-vs-generic dedup (D-21) is unchanged.
 - Verifier: `files/tests/test_f10_opp1_dedup.py::TestDedupUnit.test_family_product_identical_to_generic_keeps_legs`.
 
-### F-344 — Fresh-board audit: venue splits, odds candidates, corners rationale, empty reason, xG fallback
-- Date: 2026-12-12
-- Severity: HIGH
-- Source: `files/enrich_v2.py`, `files/early_enrich_v2.py`, `files/story_selector.py`, `files/refresh_selection_odds.py`, `files/goat_merge.py`, `files/create_whatsapp_jobs.py`, `files/fotmob_xg_refresh.py`.
-- Claim: venue_n 0 on 583/633 story fixtures although gismo season-table home/away splits existed; stale-odds refresh covered selections only with fixed pace; corners rationale cited shots-on-target instead of corners lastx/mu; WhatsApp replaced empty_reason with generic unbooked text; FootyStats xG prep refused on credits and blocked fresh FotMob xG.
-- Evidence: 12 Dec story_verdicts thin_reasons venue_n 0 <5 count 583; verdicts rationale Away SoT on corners picks; xg_prep status refused, chunk cost 297/143 credits vs balance 22; fotmob heartbeat failed on prep status.
-- Status: fixed
-- Fix: enrichment emits played/goals venue splits; adapter never strips nested enrichment/goal-timing/non-goal rates; effective sample = max(venue, gismo splits, goal-timing matches, season sample) and season attacking/defensive rates precede league mean; replay 12 Dec thin 583/633 -> 75/632, not-thin 557, story markets AH173 Excluded133 DC100 Handicap55 TeamOver41 halves52 1X2/DNB23 totals6 (unique per fixture, no quota); refresh prioritises selections then stale candidates by edge/confidence/kickoff with adaptive pace/backoff; corners rationale strips SoT and cites corners_lastxextended for/against plus reconciled mu; WhatsApp renders empty_reason verbatim; FotMob bootstraps partial FotMob-only xG when prep refused.
-- Verifier: `files/tests/test_f344_fresh_board_audit.py`.
 ### F-343 — Board-gate fall-through swap kept dead pick's coherence basis; rescues all died, corners-only board
 - Date: 2026-12-12
 - Severity: HIGH
@@ -4245,12 +4236,22 @@
 - Fix: _swap_to moves whole probability basis (raw_prob derived candidate implied+raw_edge, stale both-halves/p_win/p_draw/ranking fields cleared, p_push from candidate, coherence_gate.normalise recomputes c_hat/value/raw/EV); odds_check never inherited across markets (candidate check pass-through with age recomputed, else cleared + needs_odds_refresh, fail-closed until post-gate refresh); story alignment flags updated on swap. No threshold weakened.
 - Verifier: `files/tests/test_f343_swap_basis.py`.
 
+### F-344 — Fresh-board audit: venue splits, odds candidates, corners rationale, empty reason, xG fallback
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/enrich_v2.py`, `files/early_enrich_v2.py`, `files/story_selector.py`, `files/refresh_selection_odds.py`, `files/goat_merge.py`, `files/create_whatsapp_jobs.py`, `files/fotmob_xg_refresh.py`.
+- Claim: venue_n 0 on 583/633 story fixtures although gismo season-table home/away splits existed; stale-odds refresh covered selections only with fixed pace; corners rationale cited shots-on-target instead of corners lastx/mu; WhatsApp replaced empty_reason with generic unbooked text; FootyStats xG prep refused on credits and blocked fresh FotMob xG.
+- Evidence: `files/enrich_v2.py` venue splits; 12 Dec story_verdicts thin_reasons venue_n 0 <5 count 583; verdicts rationale Away SoT on corners picks; xg_prep status refused, chunk cost 297/143 credits vs balance 22; fotmob heartbeat failed on prep status.
+- Status: fixed
+- Fix: enrichment emits played/goals venue splits; adapter never strips nested enrichment/goal-timing/non-goal rates; effective sample = max(venue, gismo splits, goal-timing matches, season sample) and season attacking/defensive rates precede league mean; replay 12 Dec thin 583/633 -> 75/632, not-thin 557, story markets AH173 Excluded133 DC100 Handicap55 TeamOver41 halves52 1X2/DNB23 totals6 (unique per fixture, no quota); refresh prioritises selections then stale candidates by edge/confidence/kickoff with adaptive pace/backoff; corners rationale strips SoT and cites corners_lastxextended for/against plus reconciled mu; WhatsApp renders empty_reason verbatim; FotMob bootstraps partial FotMob-only xG when prep refused.
+- Verifier: `files/tests/test_f344_fresh_board_audit.py`.
+
 ### F-345 — Post-gate odds refresh had no consumer; data-honesty rubric omitted core enrichment
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/board_gate.py`, `files/refresh_selection_odds.py`, `files/data_honesty.py`.
 - Claim: fall-through swaps set needs_odds_refresh but the gate immediately no-bet odds-only picks, so no consumer could ever refresh them; candidate refresh shared selection pace and mark_gone-d non-selections; data_honesty published min(legacy verdict rubric, story rubric) although legacy credits only xG/Elo/weather/sample/previews and omits last5/venue/H2H/season stats/verified corners.
-- Evidence: 12 Dec regen2 board_gate data_honesty_blocked 277; of those, story_data_100 >=40 and story_thin=False on 235, story components last5 20 + stats 10 on all 277, venue 15 on 239, H2H 10 on 210, corners 10 on 141; verdict scores only 0/10/25/35.
+- Evidence: `files/board_gate.py` regen2 board_gate data_honesty_blocked 277; of those, story_data_100 >=40 and story_thin=False on 235, story components last5 20 + stats 10 on all 277, venue 15 on 239, H2H 10 on 210, corners 10 on 141; verdict scores only 0/10/25/35.
 - Status: fixed
 - Fix: odds-only violation defers as provisional SELECTION with needs_odds_refresh (remaining_violations still blocks slips/booking); refresh consumer queues needs first, then selections, then opt-in candidates at candidate pace >=1.0s with adaptive 19411 backoff, candidate-gone counted never mark_gone, success clears flag and recomputes de-vigged implied + coherence value/EV, --regate finalises pending as truthful NO_BET, exit 3 while pending; story core-enrichment rubric is authoritative published score when present, legacy preserved, story-thin still gates. Replay restored gated picks: data_honesty_blocked 277 -> 44, selections 155 (149 provisional pending refresh; restored implied/EV approximate, so replay is directional not a board).
 - Verifier: `files/tests/test_f345_post_gate_odds.py`.
@@ -4280,7 +4281,7 @@
 - Severity: HIGH
 - Source: Peter directive 12 Dec ~15:02 WAT; `files/board_gate.py`, `files/story_gate.py`, `files/slip_eligibility.py`, `files/slip_builder.py`.
 - Claim: 18 selections from 352 remaining fixtures unacceptable; every analysed fixture with markets/data must carry its best story-aligned market. Gates become labels/ranking, not No bet, except no markets/no data/kicked/SRL. Slip eligibility separate value/confidence.
-- Evidence: replay reconstructed 12 Dec board: selections 352/352, slip-eligible 29, gate-labelled 310, families spread excluded-goals 78/halves 69/AH 32/goal-bounds 29/totals 29/team-totals 28/result-totals 24/DC 18+.
+- Evidence: `files/board_gate.py` replay reconstructed 12 Dec board: selections 352/352, slip-eligible 29, gate-labelled 310, families spread excluded-goals 78/halves 69/AH 32/goal-bounds 29/totals 29/team-totals 28/result-totals 24/DC 18+.
 - Status: fixed
 - Fix: board_gate assigns best story-aligned market (rescue pool first, then best aligned candidate any value/confidence, upstream No bet assigned too), records gate_labels + ranking_penalty_pts, slip_eligible only when no labels and conf>=40/value>0/EV>=0/raw 0-25. Validator R27/R29 fail only slip-eligible violations or unlabelled/untruthful; slip_builder + slip_eligibility exclude gate-labelled board-only legs. No-data/SRL/kicked/no-markets remain No bet.
 - Verifier: `files/tests/test_f348_every_fixture.py` (6 tests); neighbours updated to new rule, 2 pre-existing bucket failures unchanged.
@@ -4290,15 +4291,20 @@
 - Severity: HIGH
 - Source: Peter approval 15:16 WAT; DIRECTIVE_REGISTER.md.
 - Claim: directives contradicted across layers; validator/selfcheck/checklist/scoring/cron/tests enforced old honest-No-bet rule against F-348 every-fixture code.
-- Evidence: stopped regen validator 327 FAIL; after consolidation validator PASS 0 FAIL/11 WARN on 326 selections (19 slip-eligible, 307 labelled), self-check PASS_WITH_SWAPS, codes reload-verified, Telegram 76-84, WhatsApp jobs 15:45-15:47.
+- Evidence: `files/DIRECTIVE_REGISTER.md`; stopped regen validator 327 FAIL; after consolidation validator PASS 0 FAIL/11 WARN on 326 selections (19 slip-eligible, 307 labelled), self-check PASS_WITH_SWAPS, codes reload-verified, Telegram 76-84, WhatsApp jobs 15:45-15:47.
 - Status: fixed
 - Fix: one directive register; labelled board-only WARN not FAIL in validator/story/selfcheck; R30 eligibility coherence; story_unaligned/evidence labels in board_gate; combined_score recompute single-home weights; remaining_violations excludes labelled; checklist/scoring labelled_separate denominator; slip Tier1 excludes labelled; cron bodies updated to every-fixture rule.
 - Verifier: tests/test_f348_every_fixture.py, tests/test_f348_validator_selfcheck.py.
 
 
-### F-350 — C-plus: every fixture analysed, story assigns, negative EV never blocks (12 Dec 2026)
-
-Peter approved C-plus 16:18 WAT with refinement: every fixture analysed,
+### F-350 — C-plus: every fixture analysed, story assigns, negative EV never blocks
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: Peter directive 12 Dec 16:18 WAT; `files/DIRECTIVE_REGISTER.md`, `files/slip_builder.py`, `files/board_gate.py`, `files/goat_scoring.py`.
+- Claim: negative EV/value/confidence and gate labels prevented analysis, story assignment and slip fill; slips did not fill from all assigned selections.
+- Evidence: `files/DIRECTIVE_REGISTER.md` consolidated directive; 12 Dec board 19 slip-eligible / 307 labelled board-only with 211 negative-EV labels.
+- Status: fixed
+- Fix: Peter approved C-plus 16:18 WAT with refinement: every fixture analysed,
 story selector assigns the market, negative EV must not prevent analysis,
 assignment, or making the slips. Removed: max-EDGE assignment / 5-point
 near-tie bar / Phase-3 edge gate / story-candidate eligibility veto in

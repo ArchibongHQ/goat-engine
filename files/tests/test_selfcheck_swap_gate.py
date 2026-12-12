@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Post-self-check board gate tests (F-322, 11 Dec 2026 fresh board).
+"""Post-self-check board gate tests (F-322, 11 Dec 2026 fresh board),
+C-plus contract (F-350/F-351, 12 Dec 2026).
 
-The merge-time gate cut the longshots; the engine self-check's swaps
-then promoted them back, the board was booked, and only then did
-validator R27 fail 27 times. Promotion must re-gate before slips or
-booking, fail-closed. Fixtures mirror that board's shapes: below-
-floor story-against longshots (Hearts Women @41 conf 7, Motherwell
-@55 conf 6), a raw-edge quarantine (Arbroath corners raw 25.7), a
-below-floor pick with a fall-through candidate (Heracles conf 39.2),
-and NO_BETs carrying stale pick text.
+Promotion must re-gate before slips or booking so swapped-in picks
+carry their labels: below-floor longshots (Hearts Women @41 conf 7,
+Motherwell @55 conf 6) and a raw-edge quarantine (Arbroath corners
+raw 25.7) are labelled and penalty-ranked, never cut to No bet; a
+below-floor pick with a story-aligned fall-through candidate
+(Heracles conf 39.2) swaps to it; a genuine NO_BET carrying stale
+pick text is cleaned and given a written reason. R27 then warns on
+the labelled selections instead of failing unlabelled ones.
 """
 import json
 import os
@@ -95,23 +96,33 @@ class GateBoardFileCase(unittest.TestCase):
 
 
 class TestGateBoardFile(GateBoardFileCase):
-    def test_swapped_longshots_cut_before_booking(self):
+    def test_swapped_longshots_labelled_before_booking(self):
         rep = bg.gate_board_file(self.path, run_dir=self.dir)
         board = self.load()
         self.assertEqual(rep["counts"]["selections_before"], 5)
-        # Heracles falls through, Clean ships; the rest are cut.
-        self.assertEqual(rep["counts"]["selections_after"], 2)
+        # F-351 C-plus: nothing is cut. Heracles falls through to
+        # its story-aligned candidate; longshots/quarantine keep
+        # their assigned markets, labelled and penalty-ranked.
+        self.assertEqual(rep["counts"]["selections_after"], 5)
+        self.assertEqual(rep["counts"]["labelled_selections"], 5)
         self.assertTrue(rep["changed"])
         self.assertEqual(rep["remaining_violations"], [])
-        for eid in ("sr:match:72406802", "sr:match:72406806",
-                    "sr:match:72202760"):
-            self.assertEqual(board[eid]["verdict"], "NO_BET", eid)
-            self.assertIsNone(board[eid]["market"], eid)
-            self.assertTrue(board[eid]["no_bet_reason"], eid)
+        for eid in ("sr:match:72406802", "sr:match:72406806"):
+            self.assertEqual(board[eid]["verdict"], "SELECTION", eid)
+            self.assertIn("below_confidence_floor",
+                          board[eid]["gate_labels"], eid)
+            self.assertGreater(board[eid]["ranking_penalty_pts"], 0, eid)
+            self.assertTrue(board[eid]["slip_eligible"], eid)
+        self.assertEqual(board["sr:match:72202760"]["verdict"],
+                         "SELECTION")
+        self.assertIn("raw_edge_quarantine",
+                      board["sr:match:72202760"]["gate_labels"])
         self.assertEqual(board["sr:match:72044896"]["market"],
                          "1st Half - Over/Under")
+        # The genuine NO_BET is cleaned, not resurrected.
         self.assertEqual(board["sr:match:72406804"]["verdict"], "NO_BET")
         self.assertIsNone(board["sr:match:72406804"]["confidence"])
+        self.assertTrue(board["sr:match:72406804"]["no_bet_reason"])
         self.assertEqual(bg.remaining_violations(
             list(board.values())), [])
 
@@ -119,7 +130,8 @@ class TestGateBoardFile(GateBoardFileCase):
         bg.gate_board_file(self.path, run_dir=self.dir)
         rep = bg.gate_board_file(self.path, run_dir=self.dir)
         self.assertFalse(rep["changed"])
-        self.assertEqual(rep["counts"]["selections_after"], 2)
+        # F-351: all five assigned selections survive re-gating.
+        self.assertEqual(rep["counts"]["selections_after"], 5)
 
     def test_remaining_violation_fails_closed(self):
         # An early-exempt-shaped record without the exemption marker
@@ -169,7 +181,14 @@ class TestPromoteAndGate(unittest.TestCase):
         esc.promote_and_gate(self.dir, self.date)
         with open(os.path.join(self.dir, "verdicts.json")) as f:
             board = {v["eventId"]: v for v in json.load(f)["verdicts"]}
-        self.assertEqual(board["sr:match:72406806"]["verdict"], "NO_BET")
+        # F-351 C-plus: promoted longshot is labelled, not cut;
+        # slips still rebuild on the gated board.
+        self.assertEqual(board["sr:match:72406806"]["verdict"],
+                         "SELECTION")
+        self.assertIn("below_confidence_floor",
+                      board["sr:match:72406806"]["gate_labels"])
+        self.assertGreater(
+            board["sr:match:72406806"]["ranking_penalty_pts"], 0)
         self.assertEqual(bg.remaining_violations(
             list(board.values())), [])
         with open(os.path.join(self.dir, "slips.json")) as f:
@@ -215,7 +234,12 @@ class TestRegenPostVerifyGate(GateBoardFileCase):
         self.assertEqual(calls, ["board gate (post-self-check swaps)",
                                  "slips"])
         board = self.load()
-        self.assertEqual(board["sr:match:72406802"]["verdict"], "NO_BET")
+        # F-351 C-plus: regen re-gate labels the longshot and
+        # rebuilds slips; it does not cut it to No bet.
+        self.assertEqual(board["sr:match:72406802"]["verdict"],
+                         "SELECTION")
+        self.assertIn("below_confidence_floor",
+                      board["sr:match:72406802"]["gate_labels"])
         self.assertEqual(bg.remaining_violations(
             list(board.values())), [])
 

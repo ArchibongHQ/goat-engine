@@ -358,7 +358,10 @@ class TestDedup(unittest.TestCase):
         holders = [name for name, info in built.items()
                    if info.get("legs")
                    and slip_builder._slip_leg_set(info["legs"]) == key]
-        self.assertEqual(holders, ["hundred_odds"])
+        # Defensible is a keep-legs product (F-342 treatment,
+        # C-plus): it books the same set under its own category;
+        # generic duplicates (lottery) still dedup.
+        self.assertEqual(holders, ["hundred_odds", "defensible_10"])
 
 
 class TestConfigAndCoverage(unittest.TestCase):
@@ -369,7 +372,7 @@ class TestConfigAndCoverage(unittest.TestCase):
                          "story_conviction")
         self.assertEqual(cats["thousand_odds"]["rank_key"],
                          "story_conviction")
-        self.assertEqual(cfg["version"], "slips_config 2.5")
+        self.assertEqual(cfg["version"], "slips_config 2.6 (C-plus F-350)")
         # The stale "Hard cap 25 legs" note on the 1000-odds slip is
         # corrected: the build cap is 40.
         self.assertIn("Hard cap 40 legs",

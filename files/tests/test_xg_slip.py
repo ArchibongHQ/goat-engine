@@ -225,14 +225,12 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(6)]
         out = slip_builder.build_slips(vs, None, self.cfg)
-        # F10 Opp-1 (option b): on a 6-leg pool hundred_odds takes
-        # all 6 and xg_10 holds the same set, so xg_10 is a marked
-        # duplicate of hundred_odds. Its shortfall survives the
-        # dedup; the 6 legs (all with xG) live on the keeper.
+        # F-342 keep-legs: xg_10 is a family product, so holding
+        # the same set as hundred_odds does not dedup-empty it; it
+        # books its 6 legs short under its own category.
         slip = out["xg_10"]
-        self.assertEqual(slip["legs"], [])
-        self.assertEqual(slip["duplicate_of"], "hundred_odds")
-        self.assertEqual(len(slip["duplicate_legs"]), 6)
+        self.assertEqual(len(slip["legs"]), 6)
+        self.assertNotIn("duplicate_of", slip)
         self.assertIsNotNone(slip["shortfall"])
         self.assertIn("books short", slip["shortfall"])
         self.assertIn("6 of 10", slip["shortfall"])
@@ -242,10 +240,10 @@ class TestXgSlipSynthetic(unittest.TestCase):
         for v in kept["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 
-    def test_ineligible_xg_legs_stay_out(self):
-        # An xG leg that fails the global contract must not enter:
-        # audit NOT_SUPPORTED, hard M1 label, and a calibrated edge
-        # below the -5.0 floor.
+    def test_labelled_xg_legs_rank_behind_clean(self):
+        # C-plus (F-350/F-351): audit NOT_SUPPORTED, hard M1 and a
+        # calibrated edge below -5.0 are ranking-penalty labels;
+        # labelled xG legs enter behind the clean legs.
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(3)]
         vs.append(make_verdict(10, combined=99.0, xg=xg(),
@@ -257,18 +255,16 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs.append(hard)
         vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
         out = slip_builder.build_slips(vs, None, self.cfg)
-        # F10 Opp-1 (option b): on a 3-leg pool hundred_odds takes
-        # all 3 eligible legs and xg_10 holds the same set, so xg_10
-        # is a marked duplicate of hundred_odds. The ineligible
-        # exclusion lives on the keeper.
         slip = out["xg_10"]
-        self.assertEqual(slip["legs"], [])
-        self.assertEqual(slip["duplicate_of"], "hundred_odds")
-        self.assertEqual(len(slip["duplicate_legs"]), 3)
-        kept = out["hundred_odds"]
-        self.assertEqual([v["eventId"] for v in kept["legs"]],
-                         ["sr:match:91000000", "sr:match:91000001",
-                          "sr:match:91000002"])
+        self.assertEqual(len(slip["legs"]), 6)
+        # Verifier-labelled legs (10, 11) rank behind every
+        # unlabelled leg; the negative-edge leg (12) carries no
+        # gate label on this synthetic board, so it ranks on score.
+        self.assertEqual({v["eventId"] for v in slip["legs"][:4]},
+                         {"sr:match:91000000", "sr:match:91000001",
+                          "sr:match:91000002", "sr:match:91000012"})
+        self.assertEqual({v["eventId"] for v in slip["legs"][4:]},
+                         {"sr:match:91000010", "sr:match:91000011"})
 
     def test_empty_when_no_verdict_carries_xg(self):
         # Until the analysis writes verdict["xg"] (issue #2), the slip
@@ -297,26 +293,27 @@ class TestXgSlipProof(unittest.TestCase):
             verdicts, load_prev_xg("2026-12-05"))
         cls.built = slip_builder.build_slips(cls.verdicts, cfg=cls.cfg)
 
-    def test_xg_slip_fills_6_of_10_on_5_dec(self):
+    def test_xg_slip_fills_10_of_10_on_5_dec(self):
+        # C-plus (F-350/F-351): every assigned selection is
+        # slip-eligible (labels penalty-rank), and FotMob xG counts
+        # for presence (F-351), so the 5 Dec xG pool is 77 and the
+        # slip fills its 10 cleanest-first.
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
-        # The slip holds exactly the top min(10, pool) eligible xG legs.
-        self.assertEqual(len(with_xg), 6,
-                         "5 Dec board: 6 eligible legs carry PREV_XG")
-        self.assertEqual(len(xg_slip["legs"]), 6)
-        self.assertIsNotNone(xg_slip["shortfall"])
-        self.assertIn("books short", xg_slip["shortfall"])
-        self.assertIn("6 of 10", xg_slip["shortfall"])
-        expected = sorted(with_xg, key=lambda v: v["combined_score"],
-                          reverse=True)[:6]
-        self.assertEqual([v["eventId"] for v in xg_slip["legs"]],
-                         [v["eventId"] for v in expected])
-        self.assertAlmostEqual(xg_slip["combined_odds"], 4.38, places=2)
+        self.assertEqual(len(with_xg), 77,
+                         "5 Dec board: 77 eligible legs carry xG")
+        self.assertEqual(len(xg_slip["legs"]), 10)
+        self.assertIsNone(xg_slip["shortfall"])
+        for v in xg_slip["legs"]:
+            self.assertTrue(slip_builder.has_xg(v), v["eventId"])
+        self.assertAlmostEqual(xg_slip["combined_odds"], 3.54, places=2)
         self.assertEqual(
             [v["eventId"] for v in xg_slip["legs"]],
-            ["sr:match:73018778", "sr:match:72758398", "sr:match:72204356",
-             "sr:match:72740902", "sr:match:72203998", "sr:match:72758392"])
+            ["sr:match:73018778", "sr:match:72204004", "sr:match:72201756",
+             "sr:match:72340112", "sr:match:72083170", "sr:match:72204000",
+             "sr:match:72201762", "sr:match:72340110", "sr:match:72346448",
+             "sr:match:72201754"])
 
     def test_board_has_12_slips_in_board_order_flag_off(self):
         # Flag OFF (default): top_5 builds only when the Phase 4 flag

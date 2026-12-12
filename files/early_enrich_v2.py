@@ -872,6 +872,38 @@ def find_table_row(ev, uid):
         return None
     return None
 
+def table_splits(table_row):
+    """Home/away table splits from stats_season_tables tablerows.
+
+    Mirror of enrich_v2.table_splits: the venue-split fields below
+    (F-344) read tsplits, which was never defined in this copy, so
+    every early enrich run crashed with NameError."""
+    if not isinstance(table_row, dict):
+        return None
+    try:
+        def _ppg(pts, played):
+            return round(pts / played, 2) if played else None
+        return {
+            "ppg_home": _ppg(table_row.get("pointsHome"), table_row.get("home")),
+            "ppg_away": _ppg(table_row.get("pointsAway"), table_row.get("away")),
+            "win_pct_home": round(100.0 * table_row["winHome"] / table_row["home"], 1)
+                            if table_row.get("home") else None,
+            "win_pct_away": round(100.0 * table_row["winAway"] / table_row["away"], 1)
+                            if table_row.get("away") else None,
+            "goal_diff_home": table_row.get("goalDiffHome"),
+            "goal_diff_away": table_row.get("goalDiffAway"),
+            "goals_for_home": table_row.get("goalsForHome"),
+            "goals_for_away": table_row.get("goalsForAway"),
+            "goals_against_home": table_row.get("goalsAgainstHome"),
+            "goals_against_away": table_row.get("goalsAgainstAway"),
+            "league_position_home": table_row.get("posHome"),
+            "league_position_away": table_row.get("posAway"),
+            "played_home": table_row.get("home"),
+            "played_away": table_row.get("away"),
+        }
+    except Exception:
+        return None
+
 def distill_additions(ev):
     s = ev.get("stats") or {}
     ids = s.get("ids") or {}
@@ -1152,6 +1184,7 @@ for ev in events:
         uid = ids.get(f"{side}_uid")
         row = find_table_row(ev, uid) if uid else None
         ou = ou_summary(ev, uid) if uid else None
+        tsplits = table_splits(row) if row else None
         rd, last_date = rest_days(ev, side)
         # form last 5 from gismo form doc
         form5 = None

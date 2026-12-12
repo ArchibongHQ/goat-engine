@@ -112,6 +112,23 @@ under every shipped pick, never compressed away.
   recorded age; booking live-verifies market existence and the
   kickoff buffer only.
 
+## F-351 audit fixes (Peter, 12 Dec 2026)
+
+- Push-market EV is unconditional everywhere:
+  EV = P(win)*odds + P(push) - 1. Headline confidence is true
+  win probability; win/push/lose printed for DNB/AH.
+- One aligned definition: exact or chosen same-side fall-through;
+  opposite-side/family-only is unaligned, labelled, penalty-ranked.
+- Halves/both-halves claims shrink toward implied (keep 35% of
+  excess) until 7 scored days prove otherwise.
+- Booking backfills after drops from the penalty-ranked pool;
+  shortfalls renamed to achieved odds on every surface; drop
+  counts report unique tuples/instances/fixtures.
+- Upstream batches carry no edge gate; cron bodies carry no gate
+  flags. R27 warns labelled selections, fails unlabelled ones.
+  Under legs pivot, never ship. Rationale regenerated from final
+  assigned market/fields; leg-level labels for non-verdict legs.
+
 ## Changing this register
 
 A new Peter directive that conflicts with a rule above is added

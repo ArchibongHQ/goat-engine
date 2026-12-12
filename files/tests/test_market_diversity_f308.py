@@ -40,8 +40,11 @@ class MaxEdgeStoryAlignedTests(unittest.TestCase):
             os.environ["GOAT_PHASE3_EDGE_GATE"] = self._saved
 
     def test_later_higher_edge_story_market_wins_over_or_over(self):
-        # Or-Over tried first in story order at +2; a later
-        # story-aligned market at +7 must win (F-308).
+        # F-351: C-plus exact story pick binds when priced; the
+        # F-308 max-edge-among-aligned rule is superseded (max-EDGE
+        # assignment deleted F-350). Or-Over concentration is now
+        # carried by labels/penalty ranking + diversity reporting,
+        # not by overriding the story selector.
         cands = [_cand("Draw Or Over X.5", "Yes", 2.0, 76.0),
                  _cand("Over/Under", "Over 2.5", 7.0, 58.0),
                  _cand("1X2", "Home", 9.0, 55.0)]
@@ -52,13 +55,13 @@ class MaxEdgeStoryAlignedTests(unittest.TestCase):
         d = gs.decide_pick(cands, {"market": "Draw Or Over X.5",
                                    "outcome": "Yes",
                                    "story_markets": sm})
-        self.assertIs(d["pick"], cands[1])
+        self.assertIs(d["pick"], cands[0])
         self.assertEqual(len(d["story_fallthrough"]), 2)
         self.assertTrue(all(e["matched"]
                             for e in d["story_fallthrough"]))
         chosen = [e for e in d["story_fallthrough"] if e.get("chosen")]
         self.assertEqual(len(chosen), 1)
-        self.assertEqual(chosen[0]["market"], "Over/Under")
+        self.assertEqual(chosen[0]["market"], "Draw Or Over X.5")
         self.assertFalse(d["story_disagrees"])
 
     def test_story_order_breaks_exact_ties_only(self):

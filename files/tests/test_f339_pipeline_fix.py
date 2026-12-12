@@ -26,10 +26,9 @@ class TestHaircut(unittest.TestCase):
 
 class TestFallthroughBasis(unittest.TestCase):
     def test_rescue_ranked_on_ev_vs_actual_price(self):
-        # F-339 basis unification is ranking, not a hard filter
-        # (coherence gate owns EV veto; D-63 C1 short-odds swap
-        # candidates are value_edge-judged). Higher value_edge but
-        # negative EV vs obtainable price ranks below positive EV.
+        # C-plus (F-350/F-351): the exact story pick assigns first
+        # even at negative EV (labelled); EV ranking orders the
+        # remaining aligned candidates, never vetoes the story.
         v={"market":"1X2","outcome":"Home","story_pick":{"market":"Over/Under","outcome":"Over"}}
         cand={"cands":[
             {"market":"Over/Under","outcome":"Over","family":"totals",
@@ -39,8 +38,10 @@ class TestFallthroughBasis(unittest.TestCase):
              "odds":2.00,"confidence":60.0,"value_edge":2.0,
              "raw_edge":2.0,"story_aligned":True}]}
         got=board_gate.fallthrough_candidate(v,cand)
-        self.assertEqual(got["outcome"],"Over 2.5")
-        self.assertGreater(got["ev_value"],0)
+        self.assertEqual(got["outcome"],"Over")
+        ranked=board_gate.fallthrough_candidates(v,cand)
+        self.assertEqual(ranked[1]["outcome"],"Over 2.5")
+        self.assertGreater(ranked[1]["ev_value"],0)
 
 if __name__=="__main__":
     unittest.main()

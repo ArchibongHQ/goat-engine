@@ -319,14 +319,16 @@ class TestEvMarkets(unittest.TestCase):
 
     def test_ev_ah_push_line(self):
         # AH +1.0: P(win) 0.60, P(push) 0.20, book 1.80.
-        # value = 0.70, fair = 1/0.70; raw EV = 0.60 x (1.80 - fair).
-        fair = 1.0 / (0.60 + 0.5 * 0.20)
+        # F-351: fair odds = (1-push)/win = 0.80/0.60 (the old
+        # 1/(win+0.5push) double-counted the push); raw EV =
+        # 0.60*1.80 + 0.20 - 1 = +28.0.
+        fair = (1.0 - 0.20) / 0.60
         raw_ev = gs.ev_edge(0.60, 1.80, fair)
         self.assertAlmostEqual(raw_ev, 0.60 * (1.80 - fair) * 100, places=9)
         cal = gs.calibrated_ev_edge(0.60, 1.80, 11.0, p_push=0.20, kind="ah")
         # Discount applies to P(win) only; the push probability is held.
         p_cal = 0.60 - 0.11
-        fair_cal = 1.0 / (p_cal + 0.5 * 0.20)
+        fair_cal = (1.0 - 0.20) / p_cal
         self.assertAlmostEqual(cal, p_cal * (1.80 - fair_cal) * 100, places=9)
         self.assertLess(cal, raw_ev)
 

@@ -1142,6 +1142,11 @@ def fair_dc_odds(p_outcome):
     return 1.0 / float(p_outcome)
 
 
+def fair_ah_odds(p_win, p_push):
+    """Fair whole-line AH odds = (1 - P(push)) / P(win). Fractions in."""
+    return (1.0 - float(p_push)) / float(p_win)
+
+
 def value_gate_passes(edge_pts, threshold=VALUE_GATE_THRESHOLD):
     """The v4 value gate: passes iff the edge passed in >= +3 (points).
 
@@ -1202,9 +1207,12 @@ def calibrated_ev_edge(p_win, book_odds, discount_pts, p_draw=None,
 
     kind "dnb": fair = (1 - P(draw)) / P(win_cal).
     kind "dc":  p_win is P(DC outcome); fair = 1 / P(outcome_cal).
-    kind "ah":  whole-line / AH push line: value = P(win) + 0.5 x
-                P(push); fair = 1 / value_cal, with the discount on
-                P(win) only and P(push) held fixed.
+    kind "ah":  whole-line / AH push line: fair odds are
+                (1 - P(push)) / P(win_cal) (F-351: EV = P(win)*odds
+                + P(push) - 1, so fair odds zero that identity;
+                1/(P(win)+0.5*P(push)) double-counts the push),
+                with the discount on P(win) only and P(push) held
+                fixed.
     Edge = P(win_cal) x (book - fair_cal) x 100 in every case.
 
     Exact identity for dnb/dc (no push): calibrated EV edge =
@@ -1253,8 +1261,7 @@ def calibrated_ev_edge(p_win, book_odds, discount_pts, p_draw=None,
     elif kind == "dc":
         fair_cal = 1.0 / p_cal
     elif kind == "ah":
-        value_cal = p_cal + 0.5 * float(p_push)
-        fair_cal = 1.0 / value_cal
+        fair_cal = (1.0 - float(p_push)) / p_cal
     else:
         raise ValueError("calibrated_ev_edge: unknown kind %r" % (kind,))
     return p_cal * (float(book_odds) - fair_cal) * 100.0
@@ -1764,17 +1771,50 @@ def _is_under_candidate(c):
     return False
 
 
+def _outcome_side(outcome):
+    text = " " + _norm_key(outcome) + " "
+    home, away = " home " in text, " away " in text
+    if home and away:
+        return None
+    if home:
+        return "home"
+    if away:
+        return "away"
+    for tok in ("over", "under", "yes", "no"):
+        if " %s " % tok in text:
+            return tok
+    return None
+
+
+def _same_side(a, b):
+    """F-351: False only when both outcomes name opposing sides."""
+    sa, sb = _outcome_side(a), _outcome_side(b)
+    if sa is None or sb is None:
+        return True
+    return {"home": "away", "away": "home", "over": "under",
+            "under": "over", "yes": "no", "no": "yes"}.get(sa) != sb
+
+
 def _decide_pick_story_binds(cands, story_verdict):
     """C-plus (Peter, 12 Dec 2026 16:18 WAT): every fixture analysed,
     the story selector assigns the market. Negative EV, value edge,
     confidence, data-thin and eligibility flags NEVER block analysis
-    or assignment; they are labels/ranking penalties downstream.
-    Assignment order: story pick, then story-aligned fall-through in
-    story order, then explicitly story-aligned candidates. Only an
-    Under-direction story market pivots (rule 17); if no story market
-    is priced at all, the best available non-Under candidate is
-    assigned and the disagreement is recorded truthfully (labelled),
-    never a No bet and never silently max-edge-as-story."""
+    or assignment; they are labels/ranking penalties downstream
+    (F-351). The exact story pick binds when priced; same-side
+    fall-through entries assign in story order only when the exact
+    pick is unpriced or pivoted; opposite-side and
+    family-only candidates are unaligned. Only an Under-direction
+    story market pivots (rule 17); if no story market is priced at
+    all, the best available non-Under candidate is assigned and the
+    disagreement is recorded truthfully (labelled story-unaligned),
+    never a No bet and never silently max-edge-as-story. The
+    fallback/pre-story ranking is penalty-ranked: an eligible
+    (unlabelled) candidate outranks a labelled one whatever the
+    labelled edge, then edge, then raw probability. When every
+    priced candidate is Under-direction there is no assignable
+    market: pick is None with no_bet_reason_code "no_markets"
+    (an Under selection never ships; it pivots or there is no
+    market to pivot to)."""
     def _edge(c):
         try:
             return float(c.get("edge"))
@@ -1785,12 +1825,17 @@ def _decide_pick_story_binds(cands, story_verdict):
             return float(c.get("raw_prob"))
         except (TypeError, ValueError):
             return 0.0
+    def _rank(c):
+        # F-351 penalty rank: labelled (eligible=False) candidates
+        # rank below unlabelled ones; labels never block assignment.
+        return (0 if c.get("eligible") is False else 1,
+                _edge(c), _raw(c))
     non_under=[c for c in cands if not _is_under_candidate(c)]
-    pool=non_under or list(cands)
-    pre=max(pool, key=lambda c: (_edge(c), _raw(c)))
-    pick=None; story_market_used=None; fallthrough=[]
+    fallthrough=[]
+    hits=[]  # (story-order index, entry, candidate, fallthrough record)
     if story_verdict:
-        for entry in _story_markets_in_order(story_verdict):
+        for idx, entry in enumerate(
+                _story_markets_in_order(story_verdict)):
             hit=next((c for c in cands if _candidate_matches_market(
                 c, entry["market"], entry["outcome"])), None)
             if hit is None:
@@ -1801,20 +1846,52 @@ def _decide_pick_story_binds(cands, story_verdict):
                 fallthrough.append(dict(entry, matched=False,
                     reason="Under-direction story market pivoted (rule 17)"))
                 continue
-            fallthrough.append(dict(entry, matched=True,
-                edge=round(_edge(hit),1), chosen=True))
-            pick=hit; story_market_used=entry
-            break
-        if pick is None:
-            aligned=[c for c in non_under if c.get("story_aligned") is True]
-            if aligned:
-                pick=max(aligned, key=lambda c: (_edge(c), _raw(c)))
-                story_market_used={"story": story_verdict.get("story"),
-                    "market": pick.get("market") or pick.get("market_name"),
-                    "outcome": pick.get("outcome")}
-                fallthrough.append(dict(story_market_used, matched=True,
-                    edge=round(_edge(pick),1), chosen=True,
-                    reason="story-aligned fall-through candidate"))
+            if not _same_side(story_verdict.get("outcome"),
+                              entry.get("outcome")):
+                # F-351: opposite-side fall-through is unaligned,
+                # never a story-aligned assignment.
+                fallthrough.append(dict(entry, matched=False,
+                    reason="opposite-side fall-through (story-unaligned)"))
+                continue
+            rec=dict(entry, matched=True, edge=round(_edge(hit),1),
+                     chosen=False)
+            fallthrough.append(rec)
+            hits.append((idx, entry, hit, rec))
+    if not non_under:
+        return {"pick": None, "pre_story_pick": None,
+                "pre_story_edge": None, "final_edge": None,
+                "story_applied": False, "story_candidate_found": False,
+                "story_disagrees": bool(story_verdict),
+                "story_abstains": False, "fallback_used": False,
+                "reason": ("only Under-direction / Or Under markets "
+                           "priced; no non-Under market to pivot to "
+                           "(rule 17)"),
+                "story_fallthrough": fallthrough,
+                "story_market_used": None, "gated_pool_size": 0,
+                "no_bet_reason_code": "no_markets"}
+    pre=max(non_under, key=_rank)
+    pick=None; story_market_used=None
+    if hits:
+        # C-plus/F-351: the exact story pick binds when priced --
+        # the story selector assigns, edge never overrides it
+        # (max-EDGE assignment deleted F-350; F-308 max-edge among
+        # aligned superseded). Fall-through entries assign in
+        # story order only when the exact pick is unpriced/pivoted.
+        _idx, entry, pick, rec=min(hits, key=lambda h: h[0])
+        rec["chosen"]=True
+        story_market_used=entry
+    elif story_verdict:
+        aligned=[c for c in non_under if c.get("story_aligned") is True
+                 and _same_side(story_verdict.get("outcome"),
+                                c.get("outcome"))]
+        if aligned:
+            pick=max(aligned, key=lambda c: (_edge(c), _raw(c)))
+            story_market_used={"story": story_verdict.get("story"),
+                "market": pick.get("market") or pick.get("market_name"),
+                "outcome": pick.get("outcome")}
+            fallthrough.append(dict(story_market_used, matched=True,
+                edge=round(_edge(pick),1), chosen=True,
+                reason="story-aligned fall-through candidate"))
     story_found=pick is not None
     if pick is None:
         pick=pre
@@ -1824,15 +1901,15 @@ def _decide_pick_story_binds(cands, story_verdict):
         if story_market_used:
             eff["market"]=story_market_used["market"]
             eff["outcome"]=story_market_used["outcome"]
+        # F-351 single aligned definition: exact or same-side chosen
+        # fall-through agrees; anything else (family-only,
+        # opposite-side, corners vs a non-corners story) is a
+        # truthful disagreement. No corners abstention.
         story_disagrees=not _candidate_matches_market(
             pick, eff.get("market"), eff.get("outcome"))
-        story_abstains=False
-        if story_disagrees:
-            story_abstains=_story_abstains(pick, eff)
-            if story_abstains:
-                story_disagrees=False
     else:
-        story_disagrees=False; story_abstains=False
+        story_disagrees=False
+    story_abstains=False
     if story_found and story_market_used:
         exact=_candidate_matches_market(
             pick, story_verdict.get("market"), story_verdict.get("outcome"))
@@ -1847,6 +1924,14 @@ def _decide_pick_story_binds(cands, story_verdict):
                 "story-unaligned (C-plus: assignment never blocked)")
     else:
         reason="best available non-Under candidate (no story input)"
+    # Fallback = assignment fell back past the story (story market
+    # unpriced) or past every unlabelled candidate (rule-21 pool:
+    # only labelled candidates priced). A story assignment itself
+    # is never a fallback, however labelled the story market is.
+    fallback_used=bool(
+        (story_verdict and not story_found)
+        or (not story_found
+            and all(c.get("eligible") is False for c in non_under)))
     return {"pick": pick, "pre_story_pick": pre,
             "pre_story_edge": round(_edge(pre),1),
             "final_edge": round(_edge(pick),1),
@@ -1854,10 +1939,10 @@ def _decide_pick_story_binds(cands, story_verdict):
             "story_candidate_found": story_found,
             "story_disagrees": story_disagrees,
             "story_abstains": story_abstains,
-            "fallback_used": bool(story_verdict and not story_found),
+            "fallback_used": fallback_used,
             "reason": reason, "story_fallthrough": fallthrough,
             "story_market_used": story_market_used,
-            "gated_pool_size": len(pool),
+            "gated_pool_size": len(non_under),
             "no_bet_reason_code": None}
 
 
@@ -1874,8 +1959,8 @@ def decide_pick(cands, story_verdict=None):
     negative EV / value / confidence are labels and ranking
     penalties downstream, never assignment blockers. Return keys as
     before plus story_fallthrough / story_market_used /
-    gated_pool_size / no_bet_reason_code (always None here: a priced
-    fixture always gets a market)."""
+    gated_pool_size / no_bet_reason_code (None when a market is
+    assigned; "no_markets" when nothing assignable is priced)."""
     if not cands:
         decision={"pick": None, "pre_story_pick": None,
                   "pre_story_edge": None, "final_edge": None,
@@ -1883,7 +1968,8 @@ def decide_pick(cands, story_verdict=None):
                   "story_disagrees": False, "story_abstains": False,
                   "fallback_used": False, "reason": "no candidates priced",
                   "story_fallthrough": [], "story_market_used": None,
-                  "gated_pool_size": 0, "no_bet_reason_code": None}
+                  "gated_pool_size": 0,
+                  "no_bet_reason_code": "no_markets"}
         if phase4_price_blind_ranking():
             decision["pattern_score"]=None
         return decision
@@ -1904,34 +1990,33 @@ def final_story_flags(pick, story_verdict, story_applied_before=False,
     (a dict with market/market_name, outcome and label, as
     ``decide_pick`` takes) and use its return values on the verdict.
 
-    ``story_disagrees`` is recomputed from the final pick alone:
-    True exactly when the final pick's market is not the story's
-    market — EXCEPT the corners abstention (fix round 3, F3, flag OFF
-    only): when the final pick is corners and the story market is not
-    corners, the story abstains, so story_disagrees is False and the
-    third return value, ``story_abstains``, is True. Phase 2 (flag
-    ON): the abstention is gone — a corners pick vs a non-corners
-    story market is a genuine disagreement. A corners pick vs a
-    corners story market is a genuine disagreement and still fires
-    under either flag.
-    ``story_applied`` stays True only when the story actually
-    drove the final pick: the final pick is the story market AND the
-    story won it in ``decide_pick`` (via the near-tie rule, or
-    outright under Phase 2) AND no pivot
-    replaced that pick afterwards. A pivot that happens to land on the
-    story market records applied=False (the pivot put it there, not
-    the story) with disagrees=False (the final pick agrees with the
-    story). With no story verdict all three flags are False.
+    F-351 single aligned definition: the final pick agrees exactly
+    when it is the story pick, or a same-side story fall-through
+    entry; family-only, opposite-side and corners-vs-non-corners
+    picks are truthful disagreements (the corners abstention is
+    gone under C-plus — labels rank, they never hide a
+    disagreement). ``story_applied`` stays True only when the story
+    actually drove the final pick: the final pick is aligned AND
+    the story won it in ``decide_pick`` AND no pivot replaced that
+    pick afterwards. With no story verdict all three flags are
+    False.
 
     Returns (story_applied, story_disagrees, story_abstains).
     """
-    if not story_verdict:
+    if not story_verdict or not pick:
         return False, False, False
-    matches = _story_matches(pick, story_verdict)
-    story_abstains = _story_abstains(pick, story_verdict)
-    story_disagrees = (not matches) and not story_abstains
-    story_applied = bool(matches and story_applied_before and not pivoted)
-    return story_applied, story_disagrees, story_abstains
+    matches=_story_matches(pick, story_verdict)
+    if not matches:
+        for entry in _story_markets_in_order(story_verdict):
+            if _same_side(story_verdict.get("outcome"),
+                          entry.get("outcome")) and \
+                    _candidate_matches_market(
+                        pick, entry["market"], entry["outcome"]):
+                matches=True
+                break
+    story_disagrees=not matches
+    story_applied=bool(matches and story_applied_before and not pivoted)
+    return story_applied, story_disagrees, False
 
 
 def score_from_raw(raw_pct, implied_pct, data, news, corner=False,
@@ -1961,7 +2046,8 @@ def score_from_raw(raw_pct, implied_pct, data, news, corner=False,
         elif kind == "dc":
             fair = fair_dc_odds(ev["p_win"])
         elif kind == "ah":
-            fair = 1.0 / (ev["p_win"] + 0.5 * ev.get("p_push", 0.0))
+            # F-351: fair AH odds zero P(win)*odds + P(push) - 1.
+            fair = (1.0 - ev.get("p_push", 0.0)) / ev["p_win"]
         else:
             raise ValueError("score_from_raw: unknown ev kind %r" % (kind,))
         re_ = ev_edge(ev["p_win"], ev["book_odds"], fair)

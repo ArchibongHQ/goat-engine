@@ -1,0 +1,809 @@
+{
+ "teams": {
+  "ac milan": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/ac-milan-461",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8564/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "africain": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/club-africain-4050",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/102102/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "al masry": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/al-masry-club-1132",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/101762/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "alaves": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/deportivo-alaves-277",
+   "via": "search"
+  },
+  "alkmaar": {
+   "aliases": [
+    "az alkmaar"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/alkmaar-zaanstreek-378",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/10229/overview/az-alkmaar",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "angers": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/angers-sporting-club-de-louest-444",
+   "via": "search"
+  },
+  "arsenal": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/arsenal-fc-59",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9825",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "atletico madrid": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/club-atletico-de-madrid-117",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9906",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "augsburg": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/fc-augsburg-ii-6753",
+   "via": "search"
+  },
+  "barcelona": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/fc-barcelona-83",
+   "via": "search"
+  },
+  "benfica": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/sl-benfica-78",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9772/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "besiktas istanbul": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/besiktas-109",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/10188/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "betis": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/real-betis-balompie-284",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8603/squad",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "bodoe glimt": {
+   "aliases": [
+    "bodoglimt"
+   ],
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/fk-bodo-glimt-332",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8402/overview/bodoglimt",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "bologna": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/bologna-fc-1909-467",
+   "via": "search"
+  },
+  "bolton wanderers": {
+   "fotmob_discovered": "2026-12-11",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8559",
+   "fotmob_via": "search"
+  },
+  "borussia dortmund": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/bvb-09-borussia-dortmund-33",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9789/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "borussia m gladbach": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/borussia-vfl-monchengladbach-39",
+   "via": "search"
+  },
+  "bournemouth": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/afc-bournemouth-148",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8678/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "brentford": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/brentford-fc-218",
+   "via": "search"
+  },
+  "brest": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/stade-brestois-29-491",
+   "via": "search"
+  },
+  "bristol city": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/bristol-city-fc-207",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8427",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "burnley": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/burnley-fc-145",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8191/squad",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "cagliari": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/cagliari-calcio-455",
+   "via": "search"
+  },
+  "celta": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/real-club-celta-de-vigo-281",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9910",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "celtic": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/celtic-fc-23",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9925",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "chelsea": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/chelsea-fc-152",
+   "via": "search"
+  },
+  "cologne": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/1-fc-koln-41",
+   "via": "search"
+  },
+  "como 1907": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/calcio-como-518",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/10171",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "copenhagen": {
+   "aliases": [
+    "fc kobenhavn"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/fc-kobenhavn-55",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8391/overview/fc-kobenhavn",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "cs universitatea craiova": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/cs-universitatea-craiova-12956",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/480286/fixtures",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "eintracht frankfurt": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/eintracht-frankfurt-44",
+   "via": "search"
+  },
+  "el qanah fc": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/olympic-el-qanah-17841",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/316488",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "enugu rangers international fc": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/enugu-rangers-international-fc-9098",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/102054/stats",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "es hammam sousse": {
+   "aliases": [
+    "es hamam sousse"
+   ],
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/espoir-sportif-de-hammam-sousse-4072",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/147865/overview/es-hamam-sousse",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "estac troyes": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/esperance-sportive-troyes-aube-champagne-486",
+   "via": "search"
+  },
+  "fc ararat armenia": {
+   "aliases": [
+    "ararat armenia"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_note": "No FootyStats page for FC Ararat-Armenia found (verified 11 Dec 2026). The URL previously here (footystats.org/clubs/fc-ararat-yerevan-885) is FC Ararat Yerevan, a different club - removed to prevent wrong-team xG rows. FotMob 866109 is the verified source.",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/866109/overview/ararat-armenia",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "fc kairat almaty": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/fk-kairat-almaty-5408",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8037/history",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "fenerbahce istanbul": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/fenerbahce-105",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8695",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "ferencvarosi budapest": {
+   "aliases": [
+    "ferencvaros"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/ferencvarosi-tc-119",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8222/overview/ferencvaros",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "frosinone": {
+   "fotmob_discovered": "2026-12-11",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9891",
+   "fotmob_via": "search"
+  },
+  "fulham": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/fulham-fc-162",
+   "via": "search"
+  },
+  "gnk dinamo zagreb": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/gnk-dinamo-zagreb-122",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/10156",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "hamburger sv": {
+   "fotmob_discovered": "2026-12-11",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9790",
+   "fotmob_via": "search"
+  },
+  "hapoel be er sheva fc": {
+   "aliases": [
+    "hapoel beer sheva"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/hapoel-beer-sheva-fc-58",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9754/overview/hapoel-beer-sheva",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "hoffenheim": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/tsg-1899-hoffenheim-ii-6760",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8226/table",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "inter": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/inter-club-descaldes-3289",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8636/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "ipswich town": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/ipswich-town-fc-220",
+   "via": "search"
+  },
+  "jagiellonia bialystok": {
+   "aliases": [
+    "jagiellonia biaystok"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/ssa-jagiellonia-bialystok-1224",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/1957/overview/jagiellonia-biaystok",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "juventus": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/juventus-fc-90",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9885",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "kks lech poznan": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/kks-lech-poznan-961",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/2182",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "kolos kovalivka": {
+   "aliases": [
+    "fc kolos kovalivka"
+   ],
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/fk-kolos-kovalivka-1699",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/599924/overview/fc-kolos-kovalivka",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "lask linz": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/lask-linz-595",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9977",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "le havre": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/le-havre-ac-493",
+   "via": "search"
+  },
+  "le mans fc": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/le-mans-fc-3906",
+   "via": "search"
+  },
+  "lecce": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/us-lecce-2330",
+   "via": "search"
+  },
+  "leeds united": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/leeds-united-fc-222",
+   "via": "search"
+  },
+  "lens": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/racing-club-de-lens-449",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8588",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "levante": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/levante-ud-292",
+   "via": "search"
+  },
+  "lille": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/lille-osc-metropole-441",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8639",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "lillestroem sk": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/lillestrom-sk-339",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8476",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "lincoln city": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/lincoln-city-fc-1021",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8430",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "liverpool": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/liverpool-fc-151",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8650",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "lugano": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/fc-lugano-894",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/7896",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "lyon": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/olympique-lyonnais-57",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9748",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "malaga cf": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/malaga-cf-283",
+   "via": "search"
+  },
+  "man city": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/manchester-city-fc-93",
+   "via": "search"
+  },
+  "marseille": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/olympique-de-marseille-443",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8592",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "nec nijmegen": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/nijmegen-eendracht-combinatie-379",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8464",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "new taipei hang yuan": {
+   "aliases": [
+    "hang yuen fc"
+   ],
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/hang-yuan-1605651",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/446686/overview/hang-yuen-fc",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "newcastle": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/newcastle-united-fc-157",
+   "via": "search"
+  },
+  "nk celje": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/nk-celje-1970",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/4622/stats",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "ofi crete": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/ofi-fc-5130",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/7753",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "olympiacos": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/olympiakos-cfp-116",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8638",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "paderborn": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/sc-paderborn-07-53",
+   "via": "search"
+  },
+  "paris fc": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/paris-fc-494",
+   "via": "search"
+  },
+  "persiku kudus": {
+   "discovered": "2026-12-11",
+   "quarantined": {
+    "date": "2026-12-11",
+    "footystats_team_url": "https://footystats.org/clubs/fiukungdomsklubben-odense-687546",
+    "reason": "wrong club page (Fiukungdomsklubben Odense, Denmark); row quarantined 11 Dec 2026"
+   },
+   "via": "search"
+  },
+  "pfc levski sofia": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/pfc-levski-sofia-3605",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8632",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "porto": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/fc-porto-82",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9773",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "portsmouth fc": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/portsmouth-fc-272",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8462",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "preston north end": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/preston-north-end-fc-210",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8411",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "psg": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/paris-saint-germain-fc-68",
+   "via": "search"
+  },
+  "psis semarang": {
+   "aliases": [
+    "psis"
+   ],
+   "discovered": "2026-12-11",
+   "footystats_team_url": "https://footystats.org/clubs/psis-semarang-7040",
+   "fotmob_discovered": "2026-12-11",
+   "fotmob_team_url": "https://www.fotmob.com/teams/165202/overview/psis",
+   "fotmob_via": "search+verify-alias",
+   "via": "search"
+  },
+  "psv eindhoven": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/psv-eindhoven-121",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8640",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "racing santander": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/real-racing-club-de-santander-319",
+   "via": "search"
+  },
+  "rayo vallecano": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/rayo-vallecano-291",
+   "via": "search"
+  },
+  "rb leipzig": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/rasen-ballsport-leipzig-46",
+   "via": "search"
+  },
+  "real madrid": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/real-madrid-cf-84",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8633/overview",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "real sociedad": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/real-sociedad-de-futbol-290",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8560/news",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "rennes": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/stade-rennais-fc-442",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9851",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "sassuolo": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/us-sassuolo-calcio-469",
+   "via": "search"
+  },
+  "scu torreense": {
+   "aliases": [
+    "torreense"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/sc-uniao-torreense-4835",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/212820/overview/torreense",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "sevilla": {
+   "fotmob_discovered": "2026-12-11",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8302",
+   "fotmob_via": "search"
+  },
+  "shakhtar d": {
+   "aliases": [
+    "shakhtar donetsk"
+   ],
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/fc-shakhtar-donetsk-80",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9728/overview/shakhtar-donetsk",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "slovan bratislava": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/fc-slovan-hlohovec-670093",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/6019",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "sparta prague": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/ac-sparta-praha-under-19-3720",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/10247",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "sporting lagos fc": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/sporting-lagos-fc-1024166",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/1533792",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "stoke city": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/stoke-city-fc-141",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/10194",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "strasbourg": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/rc-strasbourg-alsace-480",
+   "via": "search"
+  },
+  "sturm graz": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/sk-sturm-graz-582",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/10014",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "stuttgart": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/vfb-stuttgart-1893-51",
+   "via": "search"
+  },
+  "sunderland afc": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/sunderland-afc-156",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8472",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "sv 07 elversberg": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/sv-07-elversberg-6326",
+   "via": "search"
+  },
+  "toulouse": {
+   "fotmob_discovered": "2026-12-11",
+   "fotmob_team_url": "https://www.fotmob.com/teams/9941",
+   "fotmob_via": "search"
+  },
+  "udinese": {
+   "fotmob_discovered": "2026-12-11",
+   "fotmob_team_url": "https://www.fotmob.com/teams/8600/news",
+   "fotmob_via": "search"
+  },
+  "union berlin": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/1-fc-union-berlin-541",
+   "via": "search"
+  },
+  "union gilloise": {
+   "aliases": [
+    "union stgilloise"
+   ],
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/royal-union-saint-gilloise-2572",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/7978/overview/union-stgilloise",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "venezia fc": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/venezia-fc-1047",
+   "via": "search"
+  },
+  "viktoria plzen": {
+   "discovered": "2026-12-10",
+   "footystats_team_url": "https://footystats.org/clubs/fc-viktoria-plzen-77",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/6033",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  },
+  "villarreal": {
+   "discovered": "2026-12-12",
+   "footystats_team_url": "https://footystats.org/clubs/villarreal-cf-76",
+   "via": "search"
+  },
+  "zamalek sc": {
+   "discovered": "2026-12-09",
+   "footystats_team_url": "https://footystats.org/clubs/zamalek-sc-1126",
+   "fotmob_discovered": "2026-12-10",
+   "fotmob_team_url": "https://www.fotmob.com/teams/80591",
+   "fotmob_via": "search+verify",
+   "via": "search"
+  }
+ }
+}

@@ -38,9 +38,12 @@ def _line(conf):
 
 
 def test_best_line_confidence_floor():
-    assert sb._valid_best_line(_line(33.4)) is None   # Crotone
-    assert sb._valid_best_line(_line(19.8)) is None   # Club Aurora
-    assert sb._valid_best_line(_line(None)) is None
+    # C-plus (F-350/F-351): family best lines are never fenced by
+    # confidence; low confidence is a ranking-penalty label. The
+    # Tier-1 totals pool keeps its own 40 floor (_best_line_of).
+    assert sb._valid_best_line(_line(33.4)) is not None   # Crotone
+    assert sb._valid_best_line(_line(19.8)) is not None   # Club Aurora
+    assert sb._valid_best_line(_line(None)) is not None
     assert sb._valid_best_line(_line(40.0)) is not None
     v = {"evaluated_families": {"totals": {"best_line": _line(26.0)}}}
     line, why = sb._best_line_of(v)

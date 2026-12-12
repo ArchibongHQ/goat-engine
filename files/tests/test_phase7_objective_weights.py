@@ -179,9 +179,8 @@ class FloorTests(unittest.TestCase):
         # The story leg: raw 42%, calibrated edge +3.0. The rival:
         # raw 65%, edge +1.0. Phase 3 ON (the gate replaces the
         # floor as the pick gate), Phase 7 ON: the story leg ships.
-        # Phase 7 OFF: the floor excludes it; the rival is non-story,
-        # so the F-331 story gate ships NO pick (story_value_conflict)
-        # rather than letting a non-story fallback stand.
+        # C-plus (F-350/F-351): the floor is a label, not a fence;
+        # Phase 7 OFF the story leg still ships.
         story = _verdict("Over 2.5", "Yes")
         _set_flag(FLAG3, True)
         _set_flag(FLAG7, True)
@@ -197,13 +196,13 @@ class FloorTests(unittest.TestCase):
         cands_off = [_cand("Over 2.5", "Yes", 3.0, 42.0),
                      _cand("1X2", "Home", 1.0, 65.0)]
         dec_off = gs.decide_pick(cands_off, story)
-        self.assertIsNone(dec_off["pick"])
-        self.assertEqual(dec_off.get("no_bet_reason_code"),
-                         "story_value_conflict")
+        self.assertEqual((dec_off["pick"]["market"],
+                          dec_off["pick"]["outcome"]),
+                         ("Over 2.5", "Yes"))
 
     def test_floor_decide_pick_ungated(self):
-        # Same leg, Phase 3 OFF (the pre-Phase-3 path): the story
-        # leg ships with the flag ON and does not with it OFF.
+        # Same leg, Phase 3 OFF: C-plus assigns the story leg with
+        # the flag ON and OFF (sub-floor is a label).
         story = _verdict("Over 2.5", "Yes")
         _set_flag(FLAG3, False)
         _set_flag(FLAG7, True)
@@ -219,7 +218,7 @@ class FloorTests(unittest.TestCase):
         dec_off = gs.decide_pick(cands_off, story)
         self.assertEqual((dec_off["pick"]["market"],
                           dec_off["pick"]["outcome"]),
-                         ("1X2", "Home"))
+                         ("Over 2.5", "Yes"))
 
 
 class ReportingOnlyTests(unittest.TestCase):

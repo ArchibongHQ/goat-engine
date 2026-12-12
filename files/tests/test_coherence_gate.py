@@ -38,11 +38,17 @@ class TestCoherence(unittest.TestCase):
                                v["c_hat"] - v["implied_prob"], places=1)
         self.assertEqual(v["edge_basis"], "calibrated_ev")
 
-    def test_raw_nonpositive_blocked(self):
+    def test_raw_nonpositive_labelled_not_blocked(self):
+        # F-351 C-plus: coherence violations label + penalty-rank;
+        # the assigned story market stands, never No bet.
         v = sel(raw_prob=50.0, confidence=55.0, value_edge=3.0)
         board_gate.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
-        self.assertIn("coherence", v["no_bet_reason"])
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertIn("raw_edge_nonpositive", v["gate_labels"])
+        self.assertIn("negative_ev", v["gate_labels"])
+        self.assertGreater(v["ranking_penalty_pts"], 0)
+        self.assertTrue(v["slip_eligible"])
+        self.assertIsNone(v["no_bet_reason_code"])
 
     def test_negative_ev_blocked(self):
         # c_hat 65 at odds 1.4 -> EV negative despite positive edge pts
@@ -61,12 +67,17 @@ class TestCoherence(unittest.TestCase):
         self.assertLess(v["raw_prob"], 90.0)  # toward 0.65 prior
         self.assertEqual(v["raw_prob_unshrunk"], 90.0)
 
-    def test_evidence_delta_blocks(self):
+    def test_evidence_delta_labelled_not_blocked(self):
+        # F-351 C-plus: evidence delta is a label + ranking
+        # penalty, not a block.
         v = sel(goal_verifier={"evidence_audit": {"delta_pts": 12.0}})
         self.assertIn("evidence_delta_gt_10",
                       coherence_gate.coherence_violations(v))
         board_gate.apply_board_gate([v])
-        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertIn("evidence_delta_gt_10", v["gate_labels"])
+        self.assertGreater(v["ranking_penalty_pts"], 0)
+        self.assertTrue(v["slip_eligible"])
 
     def test_dc_single_basis_printed(self):
         v = sel(market_family="double_chance",
@@ -76,7 +87,8 @@ class TestCoherence(unittest.TestCase):
         coherence_gate.normalise(v)
         self.assertEqual(v["edge_basis"], "calibrated_ev")
         self.assertEqual(v["p_push"], 0.0)
-        self.assertIn("P(win)=75.0%", v["dc_basis"])
+        # F-351: 2nd-half claim shrunk toward implied (75 -> 71.8)
+        self.assertIn("P(win)=71.8%", v["dc_basis"])
 
     def test_odds_implied_only_blocked(self):
         v = sel(lambda_source="odds-implied")

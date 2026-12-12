@@ -132,9 +132,12 @@ class TestLowVar(unittest.TestCase):
 
 class TestDecidePick(unittest.TestCase):
     def test_max_edge_no_story(self):
+        # F-351 penalty rank: with no story, an unlabelled candidate
+        # outranks a labelled (ineligible) one whatever its edge;
+        # among unlabelled candidates max edge wins.
         d = gs.decide_pick([
             _cand(8.0, 60.0), _cand(12.0, 55.0, outcome="Over 3.5"),
-            # raw < 50: ineligible, even with the highest edge.
+            # raw < 50: labelled, even with the highest edge.
             _cand(20.0, 40.0, outcome="Over 4.5", eligible=False)])
         self.assertEqual(d["pick"]["outcome"], "Over 3.5")
         self.assertEqual(d["pre_story_pick"]["outcome"], "Over 3.5")
@@ -152,10 +155,9 @@ class TestDecidePick(unittest.TestCase):
         self.assertEqual(d["pre_story_pick"]["outcome"], "Over 3.5")
         self.assertFalse(d["story_disagrees"])  # consumed: pick IS story
 
-    def test_story_more_than_5_behind_loses(self):
-        # Phase 2 (10 Dec 2026): the 5-point cap is flag-gated. OFF
-        # pins the old behaviour (story >5pts behind loses); ON the
-        # cap is gone and the story pick binds.
+    def test_story_more_than_5_behind_still_binds(self):
+        # F-351 C-plus: the 5-point cap never blocks assignment
+        # under either flag; the story pick binds.
         _prev = os.environ.get("GOAT_PHASE2_STORY_FIRST")
         try:
             os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
@@ -163,9 +165,9 @@ class TestDecidePick(unittest.TestCase):
                      "confidence": 60, "findings": [], "disagrees": True}
             d = gs.decide_pick([_cand(12.0, 60.0, outcome="Over 3.5"),
                                 _cand(6.0, 62.0)], story)
-            self.assertEqual(d["pick"]["outcome"], "Over 3.5")
-            self.assertFalse(d["story_applied"])
-            self.assertTrue(d["story_disagrees"])  # surviving disagreement
+            self.assertEqual(d["pick"]["outcome"], "Over 2.5")
+            self.assertTrue(d["story_applied"])
+            self.assertFalse(d["story_disagrees"])
             os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
             d = gs.decide_pick([_cand(12.0, 60.0, outcome="Over 3.5"),
                                 _cand(6.0, 62.0)], story)
@@ -179,16 +181,20 @@ class TestDecidePick(unittest.TestCase):
             else:
                 os.environ["GOAT_PHASE2_STORY_FIRST"] = _prev
 
-    def test_story_market_ineligible_cannot_win(self):
+    def test_story_market_ineligible_binds_labelled(self):
+        # F-351 C-plus: a labelled story market (raw < 50) binds;
+        # eligibility is a ranking penalty, never a blocker.
         story = {"market": "Over/Under", "outcome": "Over 2.5",
                  "confidence": 60, "findings": [], "disagrees": True}
         d = gs.decide_pick([_cand(12.0, 60.0, outcome="Over 3.5"),
-                            _cand(11.0, 40.0, eligible=False)], story)  # story raw < 50
-        self.assertEqual(d["pick"]["outcome"], "Over 3.5")
-        self.assertFalse(d["story_applied"])
-        self.assertTrue(d["story_disagrees"])
+                            _cand(11.0, 40.0, eligible=False)], story)
+        self.assertEqual(d["pick"]["outcome"], "Over 2.5")
+        self.assertTrue(d["story_applied"])
+        self.assertFalse(d["story_disagrees"])
 
     def test_no_eligible_falls_back_rule21(self):
+        # F-351: only labelled candidates priced — assignment still
+        # happens (fallback pool), never a gated No bet.
         d = gs.decide_pick([_cand(5.0, 40.0, eligible=False),
                             _cand(9.0, 45.0, outcome="Over 3.5",
                                   eligible=False)])

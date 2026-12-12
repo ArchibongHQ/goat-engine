@@ -229,6 +229,27 @@ def good_board():
         "Double Chance", "11", "", "Home or Draw", 1.20, p_dc * 100,
         (p_dc * 1.20 - 1.0) * 100, p_win=round(p5[0], 4),
         p_draw=round(p5[1], 4)))
+    # F-351 C-plus board shape: the fair-priced legs carry truthful
+    # gate labels + ranking penalty and stay slip-eligible (labels
+    # rank, never block). 1001/1005: no story pick recorded.
+    # 1002-1004: de-vigged probabilities give slightly negative
+    # value/raw edges, plus no story pick.
+    _labels = {
+        "sr:match:1001": ["no_story_pick"],
+        "sr:match:1002": ["negative_value_edge",
+                          "raw_edge_nonpositive", "no_story_pick"],
+        "sr:match:1003": ["negative_value_edge",
+                          "raw_edge_nonpositive", "no_story_pick"],
+        "sr:match:1004": ["negative_value_edge",
+                          "raw_edge_nonpositive", "no_story_pick"],
+        "sr:match:1005": ["no_story_pick"],
+    }
+    for v in verdicts:
+        v["gate_labels"] = list(_labels[v["eventId"]])
+        v["ranking_penalty_pts"] = 25.0 * len(v["gate_labels"])
+        v["combined_score_labelled"] = round(
+            v["combined_score"] - v["ranking_penalty_pts"], 2)
+        v["slip_eligible"] = True
     slips = [
         {"name": "Top 10 singles", "legs": [v["eventId"] for v in verdicts]},
         {"name": "40 best", "legs": [v["eventId"] for v in verdicts]},
@@ -244,9 +265,11 @@ class GateTestCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
         self.params_path = os.path.join(STAGING, "verifier_params.json")
-        self.validator_path = os.path.join(
-            os.path.expanduser("~"), "workspace", "goals",
-            "daily-oracle-report-pipeline", "files", "validate_board.py")
+        # F-351: P1 is the repo validator beside the engine, not a
+        # live-tree copy -- the suite must exercise the code under
+        # test (the live path made CI red/green depend on a tree
+        # outside the repo and hid validator drift).
+        self.validator_path = os.path.join(STAGING, "validate_board.py")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -1053,28 +1076,40 @@ class TestConfigParity(GateTestCase):
         self.assertEqual(params["devig_method"], "power")
         self.assertTrue(os.path.exists(self.validator_path))
 
-    @requires_fixture("live_files")
     def test_good_board_is_p1_clean(self):
-        # Batch A R27 (11 Dec 2026): the fair-priced fixture legs carry
-        # slightly negative value_edge by construction (de-vigged
-        # probabilities), so R27 correctly flags exactly those three
-        # legs twice each (negative_value_edge + raw_edge_nonpositive,
-        # F-326 coherence gate); no other P1 finding may appear.
+        # F-351 C-plus: the labelled legs' gate violations are WARN
+        # findings (labelled, penalty-ranked), never FAIL. R27
+        # names each of the 11 label violations once; R29 names
+        # the 5 no-story-pick legs. P1-clean means zero FAIL.
         board = good_board()
         self.write_board(board)
         code, result, _out = self.run_gate()
         findings = result["p1_findings"]
-        # F-339: +5 R29 story-gate findings (synthetic board carries
-        # no story picks; story-directed rule F-331 correctly flags
-        # every leg). Composition pinned exactly, not just count.
-        self.assertEqual(len(findings), 11, findings)
+        self.assertEqual(len(findings), 16, findings)
         self.assertEqual(
             sorted(f["rule"] for f in findings),
-            ["R27"] * 6 + ["R29"] * 5, findings)
+            ["R27"] * 11 + ["R29"] * 5, findings)
+        self.assertTrue(
+            all(f["severity"] == "WARN" for f in findings), findings)
         for f in findings:
             if f["rule"] == "R27":
-                self.assertTrue("negative_value_edge" in f["text"]
-                                or "raw_edge_nonpositive" in f["text"], f)
+                self.assertTrue(
+                    any(label in f["text"] for label in (
+                        "negative_value_edge", "raw_edge_nonpositive",
+                        "no_story_pick")), f)
+
+    def test_unlabelled_gate_violation_fails_r27(self):
+        # F-351 C-plus: the same violation WITHOUT its gate label
+        # recorded is untruthful board state and stays an R27 FAIL.
+        board = good_board()
+        board["verdicts"][1]["gate_labels"] = []
+        board["verdicts"][1]["ranking_penalty_pts"] = 0.0
+        self.write_board(board)
+        code, result, _out = self.run_gate()
+        fails = [f for f in result["p1_findings"]
+                 if f["rule"] == "R27" and f["severity"] == "FAIL"]
+        self.assertEqual(len(fails), 3, result["p1_findings"])
+        self.assertTrue(all("sr:match:1002" in f["text"] for f in fails))
 
     def test_mixed_board_produces_verdict_with_full_coverage(self):
         """One board carrying the bare-string crash shape, a DC leg

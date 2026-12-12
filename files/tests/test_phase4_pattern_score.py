@@ -350,14 +350,16 @@ class TestPhase4FlagRecording(_FlagCase):
         finally:
             os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
 
-    def test_flag_on_gated_no_pick_records_none(self):
+    def test_flag_on_negative_edge_story_pick_still_assigned(self):
+        # C-plus (F-350/F-351): negative EV never prevents
+        # assignment; the story pick ships labelled.
         self.flag_on()
         os.environ["GOAT_PHASE3_EDGE_GATE"] = "1"
         try:
             dec = gs.decide_pick([_cand(-5.0, 65.0)], _story_verdict())
-            self.assertIsNone(dec["pick"])
+            self.assertIsNotNone(dec["pick"])
+            self.assertEqual(dec["pick"]["edge"], -5.0)
             self.assertIn("pattern_score", dec)
-            self.assertIsNone(dec["pattern_score"])
         finally:
             os.environ.pop("GOAT_PHASE3_EDGE_GATE", None)
 

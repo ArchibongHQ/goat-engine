@@ -40,14 +40,24 @@ class TestBatchC(unittest.TestCase):
         assert v["data_score_divergence"] == 30
         assert v["data_score_divergence_label"] is True
         assert v["data_score_published"] == 55
-        # Divergence with a thin lower score still gates.
+        # F-351 C-plus: divergence with a thin lower score labels
+        # (data_thin) and penalty-ranks; still assigned and
+        # slip-eligible, never gated to No bet / ineligible.
         thin = gate(sel(story_data_100=35, story_thin_data=True))
-        assert thin["verdict"] == "SELECTION" and thin["slip_eligible"] is False
+        assert thin["verdict"] == "SELECTION"
+        assert thin["slip_eligible"] is True
+        assert "data_thin" in thin["gate_labels"]
+        assert thin["ranking_penalty_pts"] > 0
 
-    def test_story_thin_propagates_and_gates(self):
+    def test_story_thin_propagates_and_labels(self):
+        # F-351 C-plus: thin propagates truthfully, labels and
+        # penalty-ranks; assignment and slip eligibility stand.
         v = gate(sel(story_data_100=39, story_thin_data=True,
                      score_breakdown={"data": 45, "news": 50}))
-        assert v["thin_data"] is True and v["verdict"] == "SELECTION" and v["slip_eligible"] is False
+        assert v["thin_data"] is True and v["verdict"] == "SELECTION"
+        assert v["slip_eligible"] is True
+        assert "data_thin" in v["gate_labels"]
+        assert v["ranking_penalty_pts"] > 0
 
     def test_story_disagrees_truthful_unaligned_gates(self):
         v = sel(story_pick={"market": "1X2", "outcome": "Home"})

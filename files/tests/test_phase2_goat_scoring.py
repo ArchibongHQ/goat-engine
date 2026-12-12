@@ -101,13 +101,15 @@ class TestPhase2CapGone(_FlagCase):
                  _cand(6.0, 62.0)]  # story market, 6 pts behind
         return cands, story
 
-    def test_flag_off_story_more_than_5_behind_loses(self):
+    def test_flag_off_story_more_than_5_behind_still_binds(self):
+        # F-351 C-plus: story assignment binds under either flag;
+        # the 5-point cap never blocks assignment (labels rank).
         self.flag_off()
         cands, story = self._board()
         d = gs.decide_pick(cands, story)
-        self.assertEqual(d["pick"]["outcome"], "Over 3.5")
-        self.assertFalse(d["story_applied"])
-        self.assertTrue(d["story_disagrees"])
+        self.assertEqual(d["pick"]["outcome"], "Over 2.5")
+        self.assertTrue(d["story_applied"])
+        self.assertFalse(d["story_disagrees"])
 
     def test_flag_on_story_far_behind_wins_outright(self):
         self.flag_on()
@@ -116,7 +118,7 @@ class TestPhase2CapGone(_FlagCase):
         self.assertEqual(d["pick"]["outcome"], "Over 2.5")
         self.assertTrue(d["story_applied"])
         self.assertFalse(d["story_disagrees"])
-        self.assertIn("wins outright", d["reason"])
+        self.assertIn("story selector assigns", d["reason"])  # F-351
 
     def test_flag_on_story_20_pts_behind_still_wins(self):
         self.flag_on()
@@ -128,18 +130,20 @@ class TestPhase2CapGone(_FlagCase):
         self.assertEqual(d["pick"]["outcome"], "Over 2.5")
         self.assertTrue(d["story_applied"])
 
-    def test_flag_on_ineligible_story_market_still_cannot_win(self):
-        # The cap is gone, the eligibility pool is not: a story
-        # market outside the eligible pool still cannot win.
+    def test_flag_on_ineligible_story_market_binds_labelled(self):
+        # F-351 C-plus: eligibility is a label/ranking penalty,
+        # never an assignment blocker — the story market binds
+        # even when labelled ineligible (sub-50 raw probability).
         self.flag_on()
         story = {"market": "Over/Under", "outcome": "Over 2.5",
                  "confidence": 60, "findings": [], "disagrees": True}
         cands = [_cand(12.0, 60.0, outcome="Over 3.5"),
                  _cand(11.0, 40.0, eligible=False)]
         d = gs.decide_pick(cands, story)
-        self.assertEqual(d["pick"]["outcome"], "Over 3.5")
-        self.assertFalse(d["story_applied"])
-        self.assertTrue(d["story_disagrees"])
+        self.assertEqual(d["pick"]["outcome"], "Over 2.5")
+        self.assertTrue(d["story_applied"])
+        self.assertFalse(d["story_disagrees"])
+        self.assertFalse(d["fallback_used"])
 
 
 class TestPhase2CornerDiscountGone(_FlagCase):
@@ -183,29 +187,26 @@ class TestPhase2CornerDiscountGone(_FlagCase):
 
 
 class TestPhase2CornersAbstentionGone(_FlagCase):
-    def test_flag_off_corners_pick_abstains(self):
+    def test_flag_off_corners_pick_yields_to_story(self):
+        # F-351 C-plus: no corners abstention and no cap under
+        # either flag; the story market is assigned.
         self.flag_off()
-        d = gs.decide_pick([CORNERS_PICK,
-                            _cand(-13.0, 70.0, "GG/NG", "Yes")],
-                           GG_STORY)
-        self.assertIs(d["pick"], CORNERS_PICK)
-        self.assertTrue(d["story_abstains"])
-        self.assertFalse(d["story_disagrees"])
-
-    def test_flag_on_corners_pick_is_genuine_disagreement(self):
-        # The story market must be INELIGIBLE here: under flag ON an
-        # eligible story market wins outright, so the pick could never
-        # be corners against it. With the story market outside the
-        # eligible pool the corners pick stands — and it is now a
-        # genuine disagreement, not an abstention.
-        self.flag_on()
-        d = gs.decide_pick([CORNERS_PICK,
-                            _cand(-13.0, 40.0, "GG/NG", "Yes",
-                                  eligible=False)],
-                           GG_STORY)
-        self.assertIs(d["pick"], CORNERS_PICK)
+        gg = _cand(-13.0, 70.0, "GG/NG", "Yes")
+        d = gs.decide_pick([CORNERS_PICK, gg], GG_STORY)
+        self.assertIs(d["pick"], gg)
         self.assertFalse(d["story_abstains"])
-        self.assertTrue(d["story_disagrees"])
+        self.assertFalse(d["story_disagrees"])
+        self.assertTrue(d["story_applied"])
+
+    def test_flag_on_ineligible_story_binds_over_corners(self):
+        # F-351 C-plus: an ineligible (labelled) story market still
+        # binds over the corners candidate; no abstention.
+        self.flag_on()
+        gg = _cand(-13.0, 40.0, "GG/NG", "Yes", eligible=False)
+        d = gs.decide_pick([CORNERS_PICK, gg], GG_STORY)
+        self.assertIs(d["pick"], gg)
+        self.assertFalse(d["story_abstains"])
+        self.assertFalse(d["story_disagrees"])
 
     def test_flag_on_final_story_flags_agree(self):
         self.flag_on()
@@ -216,26 +217,27 @@ class TestPhase2CornersAbstentionGone(_FlagCase):
         self.assertTrue(disagrees)
         self.assertFalse(abstains)
 
-    def test_flag_off_final_story_flags_abstain(self):
+    def test_flag_off_final_story_flags_disagree(self):
+        # F-351: corners vs a non-corners story is a truthful
+        # disagreement under either flag (no abstention).
         self.flag_off()
         applied, disagrees, abstains = gs.final_story_flags(
             CORNERS_PICK, GG_STORY, story_applied_before=False,
             pivoted=False)
         self.assertFalse(applied)
-        self.assertFalse(disagrees)
-        self.assertTrue(abstains)
+        self.assertTrue(disagrees)
+        self.assertFalse(abstains)
 
-    def test_flag_on_corners_vs_corners_still_disagrees(self):
-        # Same shape: the story corners candidate is ineligible, so
-        # the corners pick stands against a corners story market —
-        # a genuine disagreement under either flag.
+    def test_flag_on_corners_story_binds_labelled(self):
+        # F-351 C-plus: the labelled story corners market binds;
+        # assignment is never blocked by eligibility/edge labels.
         self.flag_on()
-        cands = [CORNERS_PICK,
-                 _cand(-20.0, 40.0, "Away Team Total Corners",
-                       "Over 4.5", eligible=False)]
-        d = gs.decide_pick(cands, CORNERS_STORY)
+        story_c = _cand(-20.0, 40.0, "Away Team Total Corners",
+                        "Over 4.5", eligible=False)
+        d = gs.decide_pick([CORNERS_PICK, story_c], CORNERS_STORY)
+        self.assertIs(d["pick"], story_c)
         self.assertFalse(d["story_abstains"])
-        self.assertTrue(d["story_disagrees"])
+        self.assertFalse(d["story_disagrees"])
 
 
 class TestPhase2MissingStoryStillFailClosed(_FlagCase):

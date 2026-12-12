@@ -1078,46 +1078,50 @@ class TestPhase4SlipRanking(ChecklistCase):
         leg.update(kw)
         return leg
 
-    def test_edge_ranked_top5_passes_despite_combined_order(self):
-        legs = [self._leg("sr:match:401", combined_score=50,
-                          score_breakdown={"edge": 9.0}),
-                self._leg("sr:match:402", combined_score=90,
-                          score_breakdown={"edge": 4.0})]
+    # F-351: slip-build verifies C-plus rank keys (penalty tier,
+    # then haircut ranking edge) -- the pre-C-plus edge /
+    # story_conviction expectation FAILed the correctly built
+    # 12 Dec board. Misordered under C-plus still FAILs.
+    def test_cplus_clean_before_labelled_passes_despite_edge(self):
+        legs = [self._leg("sr:match:401", ranking_penalty_pts=0,
+                          combined_score_labelled=50.0, value_edge=1.0),
+                self._leg("sr:match:402", ranking_penalty_pts=25,
+                          combined_score_labelled=124.0, value_edge=99.0)]
         self.slips = {"top_5": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
-        self.assertIn("top_5=edge", items["slip-build"]["evidence"])
+        self.assertIn("top_5=cplus", items["slip-build"]["evidence"])
 
-    def test_misordered_edge_slip_fails(self):
-        legs = [self._leg("sr:match:401", score_breakdown={"edge": 4.0}),
-                self._leg("sr:match:402", score_breakdown={"edge": 9.0})]
+    def test_misordered_cplus_slip_fails(self):
+        legs = [self._leg("sr:match:401", ranking_penalty_pts=25,
+                          combined_score_labelled=124.0, value_edge=99.0),
+                self._leg("sr:match:402", ranking_penalty_pts=0,
+                          combined_score_labelled=50.0, value_edge=1.0)]
         self.slips = {"top_5": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("edge", items["slip-build"]["evidence"])
+        self.assertIn("cplus", items["slip-build"]["evidence"])
 
-    def test_story_conviction_tuple_order_passes(self):
-        legs = [self._leg("sr:match:401", combined_score=50,
-                          story_conviction=[80, 5, 0.7, 3.0]),
-                self._leg("sr:match:402", combined_score=90,
-                          story_conviction=[80, 5, 0.7, 1.0]),
-                self._leg("sr:match:403", combined_score=99,
-                          story_conviction=None, raw_prob=95)]
+    def test_cplus_haircut_edge_order_passes(self):
+        legs = [self._leg("sr:match:401", ranking_penalty_pts=0,
+                          combined_score_labelled=80.0),
+                self._leg("sr:match:402", ranking_penalty_pts=0,
+                          combined_score_labelled=60.0)]
         self.slips = {"thousand_odds": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
 
-    def test_misordered_story_conviction_slip_fails(self):
-        legs = [self._leg("sr:match:401",
-                          story_conviction=[60, 5, 0.7, 3.0]),
-                self._leg("sr:match:402",
-                          story_conviction=[80, 5, 0.7, 1.0])]
+    def test_misordered_cplus_haircut_slip_fails(self):
+        legs = [self._leg("sr:match:401", ranking_penalty_pts=0,
+                          combined_score_labelled=60.0),
+                self._leg("sr:match:402", ranking_penalty_pts=0,
+                          combined_score_labelled=80.0)]
         self.slips = {"hundred_odds": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("story_conviction", items["slip-build"]["evidence"])
+        self.assertIn("cplus", items["slip-build"]["evidence"])
 
     def test_flag_off_reads_legacy_combined_score(self):
         os.environ.pop("GOAT_PHASE4_PRICE_BLIND_RANKING", None)

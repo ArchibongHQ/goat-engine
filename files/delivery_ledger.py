@@ -1383,6 +1383,22 @@ def _cli_resolve(args):
     return 0
 
 
+def record_main_chat_presentation(path, run_date, chat_id, artifacts,
+                                  evidence):
+    """F-351: record main-chat entries AFTER presentation.
+
+    The coordinator calls this only once the board/codes/report
+    have actually been presented in main chat -- never before
+    (a pre-recorded SENT would prove nothing). One entry per
+    artifact family; identical evidence deduplicates, so a
+    repeated close-out is safe. Returns {artifact: result}."""
+    if not artifacts:
+        raise ValueError("record_main_chat_presentation needs artifacts")
+    return {artifact: record_channel_delivery(
+        path, run_date, "main:%s" % chat_id, artifact, evidence)
+        for artifact in artifacts}
+
+
 def main(argv):
     parser = argparse.ArgumentParser(
         description="Delivery ledger for G.O.A.T. Telegram sends "

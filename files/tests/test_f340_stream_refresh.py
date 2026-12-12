@@ -404,7 +404,7 @@ class FetchEventTest(_TmpDir):
 
         sleeps = []
         cache_dir = os.path.join(self.dir, "raw", "odds")
-        payload = refresh_mod.fetch_event(
+        payload, _retrieved = refresh_mod.fetch_event(
             "sr:match:42", cache_dir, urlopen_fn=urlopen,
             sleep_fn=sleeps.append, backoff_base=60.0, backoff_cap=90.0)
         self.assertEqual(refresh_mod.find_price(payload,
@@ -426,12 +426,12 @@ class FetchEventTest(_TmpDir):
         def forbidden(request, timeout=None):
             raise AssertionError("network must not be touched")
 
-        payload = refresh_mod.fetch_event(
+        payload, _retrieved = refresh_mod.fetch_event(
             "sr:match:42", cache_dir, cache_max_age=3600,
             urlopen_fn=forbidden)
         self.assertEqual(refresh_mod.find_price(payload,
                                                 _selection()["bookAs"]), 1.50)
-        payload = refresh_mod.fetch_event(
+        payload, _retrieved = refresh_mod.fetch_event(
             "sr:match:42", cache_dir, cache_max_age=0,
             urlopen_fn=lambda req, timeout=None: _FakeResponse(
                 _payload(price=2.20)))
@@ -440,7 +440,7 @@ class FetchEventTest(_TmpDir):
 
     def test_dry_run_writes_no_cache(self):
         cache_dir = os.path.join(self.dir, "odds")
-        payload = refresh_mod.fetch_event(
+        payload, _retrieved = refresh_mod.fetch_event(
             "sr:match:42", cache_dir, dry_run=True,
             urlopen_fn=lambda req, timeout=None: _FakeResponse(_payload()))
         self.assertIsNotNone(payload)

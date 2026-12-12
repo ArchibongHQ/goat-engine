@@ -25,15 +25,39 @@ class DecidePickStoryGate(unittest.TestCase):
         else:
             os.environ["GOAT_PHASE3_EDGE_GATE"] = self._old
 
-    def test_no_story_market_gated_no_pick(self):
+    def test_story_market_negative_edge_assigned_labelled(self):
+        # F-351 C-plus: the story selector assigns its market even
+        # at negative edge; negative EV/value labels and
+        # penalty-ranks downstream, never gates assignment to a
+        # No bet. The positive-edge non-story market does not win.
         cands = [cand("1X2", "Home", 8.0),
                  cand("Both Teams To Score", "Yes", -2.0)]
         story = {"market": "Both Teams To Score", "outcome": "Yes",
                  "story": "goals"}
         d = gs.decide_pick(cands, story)
-        self.assertIsNone(d["pick"])
-        self.assertEqual(d["no_bet_reason_code"], "story_value_conflict")
+        self.assertEqual(
+            (d["pick"]["market"], d["pick"]["outcome"]),
+            ("Both Teams To Score", "Yes"))
+        self.assertIsNone(d["no_bet_reason_code"])
+        self.assertFalse(d["story_disagrees"])
+        self.assertEqual(d["final_edge"], -2.0)
+
+    def test_no_story_market_priced_assigns_best_labelled_unaligned(self):
+        # F-351 C-plus: with no story market priced, the best
+        # available non-Under market is assigned and the
+        # disagreement recorded truthfully (story-unaligned label
+        # downstream), never a No bet.
+        cands = [cand("1X2", "Home", 8.0),
+                 cand("Both Teams To Score", "Yes", -2.0)]
+        story = {"market": "Corners", "outcome": "Over 9.5",
+                 "story": "corners"}
+        d = gs.decide_pick(cands, story)
+        self.assertEqual(
+            (d["pick"]["market"], d["pick"]["outcome"]),
+            ("1X2", "Home"))
+        self.assertIsNone(d["no_bet_reason_code"])
         self.assertTrue(d["story_disagrees"])
+        self.assertTrue(d["fallback_used"])
 
     def test_story_aligned_fallthrough_ships(self):
         cands = [cand("1X2", "Home", 9.0),
