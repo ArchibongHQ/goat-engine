@@ -584,41 +584,54 @@ def reconcile_reasons(v):
         rec["reason"] = reason
 
 
-def reason_mismatches(verdicts):
-    """Board-level check: reason names shipped market/outcome or fail."""
+def reason_findings(verdicts):
+    """Board-level R27 findings as (severity, message) pairs.
+
+    F-351 C-plus severity, aligned with R29/R30: a gate violation
+    recorded in gate_labels is a labelled, penalty-ranked
+    selection -- WARN, never FAIL, and never silently skipped.
+    The same violation with no label recorded is untruthful board
+    state -- FAIL. Structural defects (NO_BET carrying a market,
+    missing no-bet reason, reason text naming another pick) are
+    always FAIL.
+    """
     out = []
     for v in verdicts:
+        if not isinstance(v, dict):
+            continue
         tag = "%s v %s (%s)" % (v.get("home"), v.get("away"),
                                 v.get("eventId"))
         if v.get("verdict") == "NO_BET":
             if v.get("market") is not None \
                     or v.get("confidence") is not None:
-                out.append("%s: NO_BET carries market/confidence "
-                           "(%r/%r)" % (tag, v.get("market"),
-                                        v.get("confidence")))
+                out.append(("FAIL", "%s: NO_BET carries market/confidence "
+                            "(%r/%r)" % (tag, v.get("market"),
+                                         v.get("confidence"))))
             if not (v.get("no_bet_reason") or "").strip():
-                out.append("%s: NO_BET with no written reason" % tag)
+                out.append(("FAIL",
+                            "%s: NO_BET with no written reason" % tag))
             fams = v.get("evaluated_families") or {}
             for fam, rec in (fams.items() if isinstance(fams, dict)
                              else []):
                 if isinstance(rec, dict) and "scores below the " \
                         "selected market" in (rec.get("reason") or ""):
-                    out.append("%s: stale 'scores below the selected "
-                               "market' text in %s with nothing "
-                               "selected" % (tag, fam))
+                    out.append(("FAIL", "%s: stale 'scores below the "
+                                "selected market' text in %s with "
+                                "nothing selected" % (tag, fam)))
         elif v.get("verdict") == "SELECTION":
+            labels = v.get("gate_labels") or []
             for viol in selection_violations(v):
-                # F-348: gate labels on a board-only (slip-ineligible)
-                # selection are the record, not a validator failure.
-                # A slip-eligible selection carrying a violation, or
-                # a violation with no label recorded, still fails.
-                if viol in (v.get("gate_labels") or []):  # C-plus label
-                    continue
-                out.append("%s: shipped selection violates %s "
-                           "(%s %s conf %s value_edge %s raw_edge %s)"
-                           % (tag, viol, v.get("market"),
-                              v.get("outcome"), v.get("confidence"),
-                              v.get("value_edge"), v.get("raw_edge")))
+                msg = ("%s: shipped selection violates %s "
+                       "(%s %s conf %s value_edge %s raw_edge %s)"
+                       % (tag, viol, v.get("market"),
+                          v.get("outcome"), v.get("confidence"),
+                          v.get("value_edge"), v.get("raw_edge")))
+                if viol in labels:
+                    out.append(("WARN", msg + " [labelled, "
+                                "penalty-ranked: %s]"
+                                % ",".join(str(x) for x in labels)))
+                else:
+                    out.append(("FAIL", msg + " [unlabelled violation]"))
             fam = v.get("market_family")
             fams = v.get("evaluated_families") or {}
             rec = fams.get(fam) if isinstance(fams, dict) else None
@@ -626,10 +639,21 @@ def reason_mismatches(verdicts):
                 else ""
             m = re.search(r"Selected: (.*?)(?:\.(?=\s|$)|$)", reason)
             if m and (v.get("market") or "") not in m.group(1):
-                out.append("%s: reason names %r, shipped %s %s"
-                           % (tag, m.group(1), v.get("market"),
-                              v.get("outcome")))
+                out.append(("FAIL", "%s: reason names %r, shipped %s %s"
+                            % (tag, m.group(1), v.get("market"),
+                               v.get("outcome"))))
     return out
+
+
+def reason_mismatches(verdicts):
+    """FAIL-severity R27 messages only (compat for gate callers).
+
+    Labelled C-plus violations are WARN findings in
+    reason_findings, not mismatches; unlabelled violations and
+    structural defects remain here.
+    """
+    return [msg for severity, msg in reason_findings(verdicts)
+            if severity == "FAIL"]
 
 
 def _swap_to(v, c, violations, reason=None):

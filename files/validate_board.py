@@ -564,8 +564,20 @@ def main():
                 fail(_msg)
     try:
         import board_gate as _board_gate
-        for _msg in _board_gate.reason_mismatches(vs):
-            fail("R27 " + _msg)
+        # F-351 C-plus: labelled gate violations WARN (penalty-
+        # ranked, aligned with R29/R30); unlabelled violations and
+        # structural defects FAIL. reason_findings is the single
+        # severity home; older board_gate copies fall back to
+        # FAIL-only reason_mismatches.
+        if hasattr(_board_gate, "reason_findings"):
+            for _severity, _msg in _board_gate.reason_findings(vs):
+                if _severity == "WARN":
+                    warns.append("R27 " + _msg)
+                else:
+                    fail("R27 " + _msg)
+        else:
+            for _msg in _board_gate.reason_mismatches(vs):
+                fail("R27 " + _msg)
     except ImportError:
         fail("R27 board_gate.py unavailable — Batch A gate cannot be "
              "verified, do not book")
