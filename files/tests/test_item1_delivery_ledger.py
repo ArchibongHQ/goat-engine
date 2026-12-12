@@ -22,8 +22,9 @@ import withheld_page as wp
 
 # Message B from ~/workspace/daily-runs/2026-12-01/
 # telegram_codes_message_measurement.md -- the full 22-category day
-# (measured 1,882 characters). Copied verbatim.
-MESSAGE_B = """GOAT AI — Tuesday 1 Dec 2026
+# (measured 1,882 characters). Copied verbatim -- historical header
+# kept as sent; rebranding it breaks the exact-length ground truth.
+MESSAGE_B = """G.O.A.T. — Tuesday 1 Dec 2026
 62 selections / 117 no-bets (179 fixtures)
 
 Strongest 5
@@ -65,7 +66,7 @@ Notes
 
 # Message A (v6 corrected board, 1,168 chars) -- fits a caption? No:
 # 1,168 > 1,024, so it must also refuse or truncate code-safely.
-MESSAGE_A = """GOAT AI — Tuesday 1 Dec 2026
+MESSAGE_A = """G.O.A.T. — Tuesday 1 Dec 2026
 123 selections / 1 no-bet (124 fixtures)
 
 Strongest 5
