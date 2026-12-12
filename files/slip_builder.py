@@ -796,15 +796,21 @@ def validate_product_identity(products, leg_key=None):
                     f"{by_cat_code[cat]} and {code}")
             else:
                 by_cat_code[cat] = code
+            legs = p.get("legs")
+            key = frozenset(key_fn(v) for v in legs) if legs else None
             if code in by_code and by_code[code] != cat:
-                problems.append(
-                    f"code {code} serves two products: "
-                    f"{by_code[code]} and {cat}")
+                # F-351 evening shape: backfill can make two categories
+                # the identical leg set; the share API then returns the
+                # same code deterministically. That is one product, not
+                # the 5 Dec accident -- allowed only when both leg sets
+                # are known and identical.
+                if key is None or code_legs.get(code) != key:
+                    problems.append(
+                        f"code {code} serves two products: "
+                        f"{by_code[code]} and {cat}")
             else:
                 by_code[code] = cat
-            legs = p.get("legs")
             if legs:
-                key = frozenset(key_fn(v) for v in legs)
                 if code in code_legs and code_legs[code] != key:
                     problems.append(
                         f"code {code} names two different leg sets "
@@ -2059,7 +2065,7 @@ def _family_synthetic_leg(v, fam, line):
         "sourced_from": "family_best_line:%s" % fam,
         "evaluated_not_selected": True,
     }
-    for _k in ("p_push", "p_win", "p_draw"):
+    for _k in ("p_push", "p_win", "p_draw", "raw_prob_unshrunk"):  # F-351: carry unshrunk claim so leg normalise is idempotent (no double halves shrink, R19)
         if line.get(_k) is not None:
             leg[_k] = line[_k]
     leg["gate_labels"]=list(v.get("gate_labels") or [])

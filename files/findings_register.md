@@ -4324,3 +4324,12 @@ with clean/labelled split, board-only labelled separate. Kept: halves
 35% guard, haircuts, raw-edge demotion, combined cap, leg caps, dedup
 (+Defensible keep-legs), senior routing, family/Tier-1 definitions,
 band ceilings, kickoff/gone-market booking integrity.
+
+
+### F-351 — C-plus audit recommendations implemented
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: independent audit `~/workspace/scratch/board-audit-cplus-2026-12-12/REPORT.md`; Peter approved all recommendations 18:58 WAT.
+- Claim: whole-line AH EV double-counted push (80/95 against-odds, not 67); booking evaporation no refill; upstream Phase-3 gate/cron flags contradicted F-350; push confidence overstated; two aligned definitions; halves probabilities implausible; rationale stale; xG prep refused; ledger/checklist close-out stale; sync debt; CI red 11 annotations.
+- Status: fixed, PR #213 merged dae7f26, live synced 12 Dec evening.
+- Fix: unconditional EV P(win)*odds+P(push)-1 + win/push/lose headline; booking backfill penalty-ranked + drop_summary + achieved-odds headings; upstream gate + cron flags removed, repo crons synced; single aligned definition; halves shrink keep 35% excess; rationale regenerated leg-level; xG chunk shrink on credit refusal + coverage gate; checklist C-plus rank keys/board-scoped/close-out; WhatsApp ledger self-record; live-only files synced, identifiers scrubbed; CI sweep stale tests to C-plus contract (base 144 CI-sim failures).

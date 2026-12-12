@@ -1668,9 +1668,20 @@ def main():
                 code_to_cats.setdefault(code, set()).add(cat)
         for code, cats in sorted(code_to_cats.items()):
             if len(cats) > 1:
-                problems.append(
-                    f"code {code} serves two products in codes.json: "
-                    f"{sorted(cats)}")
+                # F-351: identical booked leg sets share one share code
+                # deterministically -- one product, not a D-21 violation.
+                _sets = []
+                for _n, _b in (booking.get("slips", {}) or {}).items():
+                    if _b.get("code") == code:
+                        _sets.append(frozenset(
+                            (l.get("eventId"), str(l.get("bound_market_id")),
+                             str(l.get("bound_specifier") or ""),
+                             str(l.get("bound_outcome") or ""))
+                            for l in _b.get("booked_legs", [])))
+                if not _sets or len(set(_sets)) != 1:
+                    problems.append(
+                        f"code {code} serves two products in codes.json: "
+                        f"{sorted(cats)}")
         booking_names = set(booking.get("slips", {}).keys())
         booking_names_canon = {slip_canonical(n) for n in booking_names}
         for c in codes_list:
@@ -1962,6 +1973,8 @@ def main():
                 continue
             for n in names:
                 if not any(n.startswith(f"{pre}-{run_date}__runonce@")
+                           or (n.startswith(f"{pre}-{run_date}-")
+                               and "__runonce@" in n)  # supersession suffix e.g. -f351
                            for pre in prefixes):
                     continue
                 path = os.path.join(_d, n)
