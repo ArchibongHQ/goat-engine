@@ -4164,7 +4164,7 @@
 - Fix: `send_telegram.py --artifact` on send-text/send-document (bare-label validated; withheld notices pass all_fixtures_withheld, family all_fixtures); WhatsApp jobs self-record F-320 immediately before final reply (identical evidence deduplicates), withheld-notice variant job (`--fixtures-withheld`, auto-detected from all_fixtures_withheld_<date>.txt), feeling-lucky job created by the same script when its message exists; `pipeline_health.py validate-delivery` + `record-stage deliver --validate-delivery` validates the completeness plan (Telegram SENT families, scheduled self-recording WhatsApp jobs, main package) before deliver may record ok, gaps downgrade the stage naming them; builder writes determinism proof manifest (streaming SHA-256 of inputs/builder/outputs + generated_at) and verifier check 9 re-hashes against it with NO rebuild, checklist requires 9/9 (retired "8/9 proven elsewhere").
 - Verifier: `files/tests/test_f336_delivery_permanent.py` (10 tests) plus neighbouring whatsapp/health/completeness/telegram/fixtures suites.
 
-### F-337 — 12 Dec pipeline: suite 10 failures, checklist validator OOM, gate basis mismatch
+### F-338 — 12 Dec pipeline: suite 10 failures, checklist validator OOM, gate basis mismatch
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/run_checklist.py`, `files/validate_board.py`, `files/fixture_stream.py`, `files/goat_merge.py`, `files/slip_builder.py`, `files/board_gate.py`, `files/engine/goal_verifier.py`.
@@ -4172,4 +4172,4 @@
 - Evidence: `~/workspace/daily-runs/2026-12-12/suite_main_2026-12-12.log`, `checklist.json`, `~/workspace/scratch/pipeline-fix-2026-12-12/GATE-AUDIT.md`; validator streamed peak 122MB on 12 Dec board.
 - Status: fixed
 - Fix: fixture_stream.load_gate_events streamed slim rows for checklist+validator; merge pick-None converts to honest NO_BET story_value_conflict/no_positive_edge with gated_original_pick preserved; swap-revert only on R17/R24/R26/R27 target findings, never R29; halves guard re-sorts by configured rank_key; haircut demotes ranking edge only, raw_prob untouched; fallthrough rescue judged/ranked on EV vs actual odds; pins re-baselined at equal strength with composition asserted; golden promoted v7->v8 reviewed (validate 218->356 FAIL, board_hash unchanged). No threshold relaxed: EV/data/confidence floors unchanged, data=35 band shadow-only per gate audit.
-- Verifier: `files/tests/test_f337_pipeline_fix.py`.
+- Verifier: `files/tests/test_f338_pipeline_fix.py`.

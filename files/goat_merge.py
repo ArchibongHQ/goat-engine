@@ -2391,7 +2391,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         counts["under_unreplaced"] = \
             counts.get("under_unreplaced", 0) + 1
     if pick is None:
-        # F-337: decide_pick returned no pick (story gate F-331 or no
+        # F-338: decide_pick returned no pick (story gate F-331 or no
         # gated pool). The published driver pick must NOT stand: that
         # shipped non-story / Under picks the board gate then had to
         # veto downstream (phase8 replay, 12 Dec suite). Convert to

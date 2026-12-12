@@ -295,7 +295,7 @@ def fallthrough_candidate(v, cand_record, min_odds=None,
         _ev = _num(raw_c.get("ev_value"))
         if _ev is None and c["odds"] and c["confidence"] is not None \
                 and c["family"] not in ("double_chance", "draw_no_bet"):
-            # F-337 basis unification: upstream value_edge is vs
+            # F-338 basis unification: upstream value_edge is vs
             # de-vigged implied (median +5.6pts vs actual price on
             # 12 Dec, coherence vetoed 219). Judge rescue candidates
             # on EV vs the obtainable price, the gate's own basis.
@@ -396,7 +396,7 @@ def _strip_pick(v):
 
 def reconcile_reasons(v):
     """Family reason text must name the shipped pick; no stale text."""
-    # F-337: fresh-odds refresh labelled a gone shipped market
+    # F-338: fresh-odds refresh labelled a gone shipped market
     # no_markets, but the event offers hundreds of markets (R21
     # cross-check FAIL). Truthful code is odds_check_gate.
     if v.get("no_bet_reason_code") == "no_markets" and \
