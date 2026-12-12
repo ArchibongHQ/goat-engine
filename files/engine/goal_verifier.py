@@ -2128,7 +2128,13 @@ def run_goal_verifier(args, params, timestamp):
     reverted = []
     if p1b_exit != 0:
         swapped_ids = {r.get("event_id") for r in swap_records if r.get("kind") == "swap"}
-        failing_text = " ".join(f.get("text", "") for f in p1b_findings)
+        # F-335: only bindability/coherence findings on the swapped
+        # target revert a swap. R29 story findings mention every
+        # leg on a story-less board and reverting re-shipped the
+        # original Under leg (M1). Story gate handles R29 downstream.
+        failing_text = " ".join(
+            f.get("text", "") for f in p1b_findings
+            if f.get("rule") in ("R17", "R24", "R26", "R27"))
         bad_swapped = [eid for eid in swapped_ids if eid in failing_text]
         if bad_swapped:
             swapped_verdicts, swapped_slips = _revert_swaps(

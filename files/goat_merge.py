@@ -2391,20 +2391,40 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         counts["under_unreplaced"] = \
             counts.get("under_unreplaced", 0) + 1
     if pick is None:
-        # No gated story-aligned market (or no gated pool at all):
-        # no swap; the published pick stands, recorded as
-        # engine_stands with the gate reason. The published pick
-        # itself is a gated pick (the drivers gated it), so the leg
-        # stays bookable.
+        # F-335: decide_pick returned no pick (story gate F-331 or no
+        # gated pool). The published driver pick must NOT stand: that
+        # shipped non-story / Under picks the board gate then had to
+        # veto downstream (phase8 replay, 12 Dec suite). Convert to
+        # honest NO_BET here, original preserved for audit.
         reason = (decision.get("reason")
                   or "no story-aligned market with positive edge")
         _a, disagrees, abstains = _set_story_flags(
             v, eff_verdict, False, final_story_flags, False, reason)
-        if disagrees:
-            _record_engine_stands(v, eff_verdict, None, reason)
-            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
-        elif abstains:
-            counts["abstentions"] = counts.get("abstentions", 0) + 1
+        v["gated_original_pick"] = {
+            "market": v.get("market"), "outcome": v.get("outcome"),
+            "odds": v.get("odds"), "confidence": v.get("confidence"),
+            "value_edge": v.get("value_edge")}
+        code = decision.get("no_bet_reason_code") or "story_value_conflict"
+        v["verdict"] = "NO_BET"
+        v["market"] = None
+        v["market_family"] = None
+        v["market_id"] = None
+        v["outcome"] = None
+        v["odds"] = None
+        v["specifier"] = ""
+        v["combined_score"] = None
+        v["score_breakdown"] = None
+        v["confidence"] = None
+        v["pivoted"] = False
+        v["no_bet_reason_code"] = code
+        v["no_bet_reason"] = reason
+        v["rationale"] = reason
+        efs = v.get("evaluated_families")
+        if isinstance(efs, dict):
+            for fam in efs.values():
+                if isinstance(fam, dict) and fam.get("selected"):
+                    fam["selected"] = False
+        counts["story_gate_no_bet"] = counts.get("story_gate_no_bet", 0) + 1
         counts["story_ineligible"] = counts.get("story_ineligible", 0) + 1
         return "story_ineligible"
     if _same_pick(pick.get("market"), pick.get("outcome"),

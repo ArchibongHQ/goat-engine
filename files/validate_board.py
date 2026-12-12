@@ -447,9 +447,12 @@ def main():
     ev_by_id = {}
     if events_path:
         try:
-            with open(events_path, encoding="utf-8") as f:
-                ev = json.load(f)
-            ev_list = ev if isinstance(ev, list) else ev.get("events", [])
+            # F-335: stream slim rows; whole-loading 774MB events.json
+            # OOM-killed this validator under the checklist (exit -9).
+            import fixture_stream
+            ev_list = fixture_stream.load_gate_events(events_path)
+            if not ev_list:
+                raise ValueError("no events streamed from file")
             ev_by_id = {e.get("eventId"): e for e in ev_list
                         if isinstance(e, dict) and e.get("eventId")}
         except Exception as e:

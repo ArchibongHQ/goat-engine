@@ -328,7 +328,9 @@ class TestAsofPatch(unittest.TestCase):
             # unavailable" on every board, which is a harness artefact,
             # not the --as-of behaviour under test.
             for dep in ("board_gate.py", "goat_scoring.py",
-                        "story_gate.py"):
+                        "story_gate.py", "no_bet_codes.py",
+                        "coherence_gate.py", "data_honesty.py",
+                        "fixture_stream.py"):
                 dep_src = os.path.join(LIVE_FILES, dep)
                 if os.path.isfile(dep_src):
                     shutil.copy(dep_src, os.path.join(td, dep))

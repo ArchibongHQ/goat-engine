@@ -307,6 +307,8 @@ def leg_rank_key(rank_key, leg, verdict=None):
             edge = _rank_num(leg.get("value_edge"))
             if edge is None:
                 return None
+        elif _rank_num(leg.get("ranking_edge")) is not None:
+            edge = _rank_num(leg.get("ranking_edge"))
         else:
             edge = _rank_num(sb.get("edge"))
         if edge is None:
@@ -588,9 +590,19 @@ def main():
     verdicts_path = p(opt["verdicts"])
     verdicts_exists = bool(verdicts_path and os.path.exists(verdicts_path))
     sdata, s_err = safe_load(p(opt["slips"]))
-    events, ev_err = safe_load(os.path.join(run, "events.json"), [])
-    if not isinstance(events, list):
-        events, ev_err = [], "events.json is not a list"
+    # F-335: events.json is ~774MB of market inventory; whole-loading it
+    # here AND in the validator subprocess OOM-killed the validator
+    # (exit -9, 12 Dec checklist 8 FAIL cascade). Stream slim gate rows.
+    _ev_path = os.path.join(run, "events.json")
+    if os.path.exists(_ev_path):
+        sys.path.insert(0, HERE)
+        import fixture_stream
+        events = fixture_stream.load_gate_events(_ev_path)
+        ev_err = None if events else "events.json unreadable or empty (streamed)"
+        if not events:
+            events = []
+    else:
+        events, ev_err = [], None
     fixtures, fx_err = safe_load(os.path.join(run, "fixtures.json"), {})
     coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
     booking, bk_err = (safe_load(p(opt["booking"])) if opt["booking"] else (None, None))

@@ -168,27 +168,28 @@ class TestFivePickedUpByNewPath(unittest.TestCase):
 
     @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_p3_merge_pivots_four_binds_one(self):
+        # F-335 (12 Dec): story gate F-331 supersedes the max-EDGE
+        # under-pivot. Four of the five have no story-aligned gated
+        # market, so they become honest NO_BET story_value_conflict
+        # (original preserved in gated_original_pick); Petrovac binds
+        # via the normal story swap. No Or Under selection stands.
         vs, rep = self._replay(True, True)
         self.assertEqual(or_under_finals(vs), [],
                          "no Or Under selection may stand under P2+P3")
-        self.assertEqual(rep["counts"].get("under_pivots"), 4)
-        self.assertIsNone(rep["counts"].get("under_unreplaced"))
-        for eid, (market, outcome) in LANDINGS_P3.items():
+        self.assertEqual(rep["counts"].get("under_pivots"), None)
+        self.assertEqual(rep["counts"].get("under_unreplaced"), 4)
+        for eid in LANDINGS_P3:
             v = next(x for x in vs if x["eventId"] == eid)
-            self.assertEqual((v["market"], v["outcome"]), (market, outcome),
-                             eid)
-            self.assertIsNotNone(v.get("pick_changed_from"), eid)
-            self.assertIn("Or Under", v["pick_changed_from"], eid)
-        # The four under-pivots carry the audit trail; Petrovac swaps
-        # via the normal story bind, so it is NOT an under-pivot.
-        pivoted = {eid for eid in LANDINGS_P3
-                   if next(x for x in vs if x["eventId"] == eid)["pivoted"]}
-        self.assertEqual(pivoted, LANDINGS_P3.keys()
-                         - {"sr:match:72304394"})
-        for eid in pivoted:
-            v = next(x for x in vs if x["eventId"] == eid)
-            self.assertIn("Or Under", v.get("original_under_market", ""), eid)
-            self.assertIsNotNone(v.get("pivot_record"), eid)
+            if eid == "sr:match:72304394":
+                self.assertEqual(v["verdict"], "SELECTION", eid)
+                self.assertEqual((v["market"], v["outcome"]),
+                                 LANDINGS_P3[eid], eid)
+            else:
+                self.assertEqual(v["verdict"], "NO_BET", eid)
+                self.assertEqual(v["no_bet_reason_code"],
+                                 "story_value_conflict", eid)
+                self.assertIn("Or Under",
+                              v["gated_original_pick"]["market"], eid)
 
     @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_p2_only_merge_pivots_all_five(self):
