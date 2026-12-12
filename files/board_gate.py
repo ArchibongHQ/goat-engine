@@ -543,6 +543,13 @@ def reason_mismatches(verdicts):
                                "selected" % (tag, fam))
         elif v.get("verdict") == "SELECTION":
             for viol in selection_violations(v):
+                # F-348: gate labels on a board-only (slip-ineligible)
+                # selection are the record, not a validator failure.
+                # A slip-eligible selection carrying a violation, or
+                # a violation with no label recorded, still fails.
+                if v.get("slip_eligible") is False and \
+                        viol in (v.get("gate_labels") or []):
+                    continue
                 out.append("%s: shipped selection violates %s "
                            "(%s %s conf %s value_edge %s raw_edge %s)"
                            % (tag, viol, v.get("market"),
@@ -645,6 +652,95 @@ def _swap_to(v, c, violations, reason=None):
                        c["outcome"], c["confidence"], c["value_edge"]))
 
 
+def _is_srl(v):
+    league = (v.get("league") or "").lower()
+    return "srl" in league or (v.get("home") or "").endswith("Srl") \
+        or (v.get("away") or "").endswith("Srl")
+
+
+def _no_market_or_data(v, cand_record=None):
+    """F-348 exceptions: only no markets / no data / kicked / SRL
+    may remain NO_BET. Thin data is data (labelled, slip-ineligible);
+    no data means no published score and no story score at all."""
+    if _is_srl(v):
+        return "srl"
+    if v.get("no_bet_reason_code") in ("kicked_off", "buffer"):
+        return "kicked_off"
+    if not v.get("market") and not (
+            isinstance(cand_record, dict)
+            and (cand_record.get("cands") or cand_record.get("candidates"))):
+        return "no_markets"
+    if data_score(v) is None and _num(v.get("story_data_100")) is None:
+        return "no_data"
+    return None
+
+
+def _label_selection(v, violations):
+    """F-348 (Peter, 12 Dec): every analysed fixture with markets
+    and data carries its best story-aligned market. Gates are
+    labels + ranking penalty, not No bet. Slip eligibility is
+    separate: value/confidence/EV/story/data must all clear."""
+    labels = list(dict.fromkeys(violations or []))
+    v["gate_labels"] = labels
+    conf = _num(v.get("confidence"))
+    val = _num(v.get("value_edge"))
+    ev = _num(v.get("ev_value"))
+    raw = _num(v.get("raw_edge"))
+    slip_ok = (not labels and conf is not None
+               and conf >= CONFIDENCE_FLOOR and val is not None
+               and val > 0 and (ev is None or ev >= 0)
+               and raw is not None and 0 < raw <= RAW_EDGE_CAP)
+    v["slip_eligible"] = bool(slip_ok)
+    v["slip_ineligible_reason"] = None if slip_ok else (
+        "gate_labels:" + ",".join(labels) if labels else
+        "value_confidence_gate")
+    # Ranking penalty: labelled legs rank below clean legs.
+    v["ranking_penalty_pts"] = 25.0 * len(labels)
+    if isinstance(v.get("combined_score"), (int, float)):
+        v["combined_score_labelled"] = round(
+            v["combined_score"] - v["ranking_penalty_pts"], 2)
+    v["verdict"] = "SELECTION"
+    v["no_bet_bucket"] = None
+    v["no_bet_reason"] = None
+    v["no_bet_reason_code"] = None
+    return v
+
+
+def best_aligned_candidate(v, cand_record):
+    """Best story-aligned candidate at any confidence/value (F-348
+    market assignment when no candidate clears the value gate).
+    Ranked by EV on gate basis, then value edge, then confidence.
+    Under-direction never assigned."""
+    cands = []
+    if isinstance(cand_record, dict):
+        cands = cand_record.get("cands") or cand_record.get("candidates") or []
+    elif isinstance(cand_record, list):
+        cands = cand_record
+    pool = []
+    for raw_c in cands:
+        if not isinstance(raw_c, dict):
+            continue
+        c = _cand_fields(raw_c)
+        if c["under"] or not c["market"] or not c["outcome"]:
+            continue
+        if c["confidence"] is None or c["odds"] is None:
+            continue
+        if not _aligned(c, v):
+            continue
+        rawp = c.get("raw_prob")
+        if rawp is None and c["implied_prob"] is not None \
+                and c["raw_edge"] is not None:
+            rawp = c["implied_prob"] + c["raw_edge"]
+        ev = (rawp * c["odds"] - (100.0 - (c.get("p_push") or 0.0))
+              if rawp is not None and c["odds"] else None)
+        c["ev_value"] = ev
+        pool.append(c)
+    pool.sort(key=lambda c: (c.get("ev_value") or -999,
+                             c["value_edge"] or -999,
+                             c["confidence"] or 0), reverse=True)
+    return pool[0] if pool else None
+
+
 def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                      early_exempt=True, defer_odds_refresh=True):
     """Apply Batch A in place; return the gate report.
@@ -694,6 +790,10 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                     early_exempt and v.get("early_pass_done")):
                 coherence_gate.normalise(v)
             violations = selection_violations(v)
+            _exc = _no_market_or_data(v, cand_record)
+            if _exc in ("no_data", "srl", "kicked_off") and \
+                    "data_thin" not in violations:
+                violations = violations + ["data_thin"]
             if violations and early_exempt and v.get("early_pass_done"):
                 # Already booked in the overnight early pass: the merge
                 # must not rewrite a booked pick. Recorded, not gated.
@@ -725,11 +825,14 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 # the next aligned candidate was never tried.
                 _snapshot = dict(v)
                 _orig_violations = list(violations)
+                _first_aligned = None
                 for cand in fallthrough_candidates(
                         v, cand_record,
                         prefer_min_odds=SHORT_ODDS_THRESHOLD):
                     v.clear()
                     v.update(_snapshot)
+                    if _first_aligned is None:
+                        _first_aligned = cand
                     _swap_to(v, cand, _orig_violations)
                     violations = selection_violations(v)
                     if not violations:
@@ -756,6 +859,37 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                             v["fallthrough_rejections"] = _rej
                             v["fallthrough_pool_size"] = _pool
                         violations = _orig_violations
+                if violations and not _no_market_or_data(v, cand_record):
+                    # F-348: assign best story-aligned market, label
+                    # the gate failures, slip-ineligible. Prefer the
+                    # top aligned candidate over a non-aligned gated
+                    # pick; keep an aligned gated pick as-is.
+                    _cur = {"market": v.get("market"),
+                            "outcome": v.get("outcome"),
+                            "family": v.get("market_family"),
+                            "story_aligned": None}
+                    if _first_aligned is not None and \
+                            not _aligned(_cur, v):
+                        _rej = v.get("fallthrough_rejections")
+                        _pool = v.get("fallthrough_pool_size")
+                        _snap2 = dict(_snapshot)
+                        v.clear(); v.update(_snap2)
+                        _swap_to(v, _first_aligned, _orig_violations)
+                        if _rej is not None:
+                            v["fallthrough_rejections"] = _rej
+                            v["fallthrough_pool_size"] = _pool
+                        violations = selection_violations(v)
+                        counts["fallthroughs"] += 1
+                    elif _first_aligned is None:
+                        _best = best_aligned_candidate(v, cand_record)
+                        if _best is not None and not _aligned(_cur, v):
+                            _swap_to(v, _best, _orig_violations)
+                            violations = selection_violations(v)
+                            counts["fallthroughs"] += 1
+                    _label_selection(v, violations)
+                    counts["labelled_selections"] = counts.get(
+                        "labelled_selections", 0) + 1
+                    violations = []
                 if violations:
                     pick = {"eventId": v.get("eventId"),
                             "fixture": "%s v %s" % (v.get("home"),
@@ -868,6 +1002,22 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                                          v.get("away")),
                                  **v["board_gate_fallthrough"]})
             if v.get("verdict") == "SELECTION":
+                if "slip_eligible" not in v:
+                    _label_selection(v, selection_violations(v))
+                counts["selections_after"] += 1
+        if v.get("verdict") == "NO_BET" and \
+                not _no_market_or_data(v, cand_record):
+            # F-348: upstream No bet with markets+data gets its best
+            # story-aligned market assigned, gate-labelled.
+            _best = best_aligned_candidate(v, cand_record)
+            if _best is not None:
+                v["verdict"] = "SELECTION"
+                _swap_to(v, _best, ["upstream_no_bet_market_assigned"])
+                _label_selection(
+                    v, selection_violations(v)
+                    or ["upstream_no_bet_market_assigned"])
+                counts["labelled_selections"] = counts.get(
+                    "labelled_selections", 0) + 1
                 counts["selections_after"] += 1
         if v.get("verdict") == "NO_BET":
             if not v.get("no_bet_bucket"):

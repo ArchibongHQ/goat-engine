@@ -4274,3 +4274,13 @@
 - Status: fixed
 - Fix: rescue iterates ranked aligned pool with snapshot/restore until a candidate passes the full gate (gated pick restored truthfully if none); alignment targets story pick + story runner-up (propagated in goat_merge.propagate_story_data, preserved in data_honesty.reconcile with family/story/line); pool rejects negative-EV-on-gate-basis candidates with recorded reason. No threshold weakened. Replay reconstructed pre-gate board: selections 28 -> 33, no_value 203 -> 199, story 69 -> 68, no_data 52 unchanged (honest thin). Cron bodies: stale fresh-odds sentence removed (F-346), OOM guard paragraph added (stream/slim-index, never whole-load events/enrichment, serial suite).
 - Verifier: `files/tests/test_f347_rescue_iteration.py` (5 tests); neighbours 66 tests, same 2 pre-existing failures as live code.
+
+### F-348 — Every fixture carries a market; gates are labels, slip eligibility separate (Peter)
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: Peter directive 12 Dec ~15:02 WAT; `files/board_gate.py`, `files/story_gate.py`, `files/slip_eligibility.py`, `files/slip_builder.py`.
+- Claim: 18 selections from 352 remaining fixtures unacceptable; every analysed fixture with markets/data must carry its best story-aligned market. Gates become labels/ranking, not No bet, except no markets/no data/kicked/SRL. Slip eligibility separate value/confidence.
+- Evidence: replay reconstructed 12 Dec board: selections 352/352, slip-eligible 29, gate-labelled 310, families spread excluded-goals 78/halves 69/AH 32/goal-bounds 29/totals 29/team-totals 28/result-totals 24/DC 18+.
+- Status: fixed
+- Fix: board_gate assigns best story-aligned market (rescue pool first, then best aligned candidate any value/confidence, upstream No bet assigned too), records gate_labels + ranking_penalty_pts, slip_eligible only when no labels and conf>=40/value>0/EV>=0/raw 0-25. Validator R27/R29 fail only slip-eligible violations or unlabelled/untruthful; slip_builder + slip_eligibility exclude gate-labelled board-only legs. No-data/SRL/kicked/no-markets remain No bet.
+- Verifier: `files/tests/test_f348_every_fixture.py` (6 tests); neighbours updated to new rule, 2 pre-existing bucket failures unchanged.

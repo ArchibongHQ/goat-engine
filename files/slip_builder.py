@@ -1581,6 +1581,10 @@ def eligibility(v, cfg):
                                 "swap_target_audit")
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
+    # F-348: gate-labelled board-only selections are not slip legs.
+    if v.get("slip_eligible") is False:
+        return False, "gate_labelled_board_only:%s" % ",".join(
+            v.get("gate_labels") or ["value_confidence_gate"])
     gv = v.get("goal_verifier")
     if not isinstance(gv, dict):
         return False, "no_goal_verifier"

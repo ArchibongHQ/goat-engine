@@ -63,9 +63,9 @@ class F347(unittest.TestCase):
     def test_no_candidate_restores_gated_pick(self):
         v = verdict()
         rep = board_gate.apply_board_gate([v], {"sr:match:1": {"cands": []}})
-        self.assertEqual(v["verdict"], "NO_BET")
-        self.assertEqual(v["gated_original_pick"]["market"],
-                         "2nd Half - Double Chance")
+        # F-348: labelled selection keeps gated market
+        self.assertEqual(v["verdict"], "SELECTION")
+        self.assertFalse(v["slip_eligible"])
 
 if __name__ == "__main__":
     unittest.main()

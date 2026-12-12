@@ -72,13 +72,28 @@ def violations(v):
     if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
         return []
     out = []
-    if _is_odds_implied_only(v):
+    # F-348: board-only labelled selections carry story labels;
+    # R29 fails only slip-eligible selections or untruthful flags.
+    _labelled_board_only = v.get("slip_eligible") is False
+    if _is_odds_implied_only(v) and not _labelled_board_only:
         out.append("odds_implied_only")
     sp = story_pick_of(v)
     if sp is None and not aligned_fallthrough(v):
-        out.append("no_story_pick")
+        if not _labelled_board_only:
+            out.append("no_story_pick")
     elif not exact_match(v) and not aligned_fallthrough(v):
-        out.append("story_unaligned")
+        # Aligned = exact, fall-through, or same family/side as story
+        # pick or runner-up (F-347 alignment targets).
+        _fam = (v.get("market_family") or "").lower()
+        _aligned = False
+        for _t in (sp, v.get("story_runner_up") or {}):
+            _tf = (_t.get("family") or _t.get("market_family") or "").lower()
+            if _tf and _fam == _tf:
+                _aligned = True
+            if (_t.get("market") or "") == (v.get("market") or ""):
+                _aligned = True
+        if not _aligned and not _labelled_board_only:
+            out.append("story_unaligned")
     # Truthfulness: printed flag must equal recomputed disagreement.
     # Exact match => disagrees False; aligned fall-through => False
     # (effective story supplied the pick); anything else => True.
