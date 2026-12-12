@@ -22,7 +22,7 @@ import slip_builder  # noqa: E402
 
 
 def leg(eid, odds=1.5, penalty=0, edge=5.0, family="totals",
-        kickoff="2026-12-12T21:00:00+01:00", market="Over/Under",
+        kickoff="2027-12-12T21:00:00+01:00", market="Over/Under",
         outcome="Over 1.5", market_id="18", specifier="total=1.5"):
     return {
         "eventId": eid, "home": f"H{eid}", "away": f"A{eid}",
