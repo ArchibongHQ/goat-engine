@@ -4143,13 +4143,23 @@
 - Status: fixed
 - Verifier: `files/tests/test_fixture_stream.py` large synthetic fixture regression.
 
-### F-335 — Story corners mu constant 9.5; CORNERS story_pick lost/incomplete in merge
+### F-335 — Corners data present, drivers blind: side-id dropped by OOM compacting, lambda read only per_match
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/enrich_v2.py`, `files/early_enrich_v2.py`, `files/goat_scoring.py`, `files/analyse_batch1.py` (mirrored batch2/3/4, `files/build_batch5.py`), `files/corners_pricing.py`.
+- Claim: 12 Dec corners offered 123 fixtures, lastx data on 122/123, yet drivers priced 2 and Corners slip pool was 0. Root: run-folder OOM compacting of match_statistics/timeline docs dropped match.teams, so team_rates failed "team side not identified" x5,972 and matches_with_data=0 slate-wide; drivers then read only per_match corners_for gated n>=3, ignoring corners_lastxextended and season averages already in enrichment.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; recorded Fulham v Brentford (sr:match:72221484) uid 43, past match 72221454 teams Tottenham uid 33 / Fulham uid 43, per_match all unusable, lastx for 3.6/against 5.8 n=5.
+- Status: fixed
+- Fix: compacting ported into repo retaining slim team uids (stats+timeline, enrich+early); _identify_side normalises uid types and falls back to season-fixtures record; failures counted in coverage side_identification with warning. goat_scoring.non_goal_lambda fallback per_match -> corners_lastxextended (n>=3, shrunk n/(n+5)) -> season average labelled (stronger n/(n+15)), provenance per side in md; same chain SoT/cards; corners_pricing shadow path same fallback. NB selectable flag, haircut and quarantine unchanged.
+- Verifier: `files/tests/test_f335_corners_side_lambda.py` (6 tests, recorded fixture); replay recorded 12 Dec enrichment: 122/123 offered fixtures priced (was 2), 521/632 overall.
+
+### F-336 — Story corners mu constant 9.5; CORNERS story_pick lost/incomplete in merge
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/story_selector.py` (build_features counts), `files/goat_merge.py` (propagate_story_data, Phase 3 swap/engine-stands).
 - Claim: 12 Dec probe items 3-4: mu_corners was the constant 9.5 on all 633 story verdicts (last-5 count rates absent) while enrichment carried corners_lastxextended on 625 fixtures, 122 of 123 corners-offered; story CORNERS selections recorded story_pick outcome None and fall-through overwrote story_pick with the shipped market, losing the original story direction.
-- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; `files/tests/test_f335_corners_story_mu.py` Cardiff-like mu raw 13.40 shrunk, propagate CORNERS Over 2.5 complete.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; `files/tests/test_f336_corners_story_mu.py` Cardiff-like mu raw 13.40 shrunk, propagate CORNERS Over 2.5 complete.
 - Status: fixed
 - Fix: build_features reconciles corners mu last-5 -> corners_lastxextended for/against n>=3 (mu_side=(for+opp against)/2, shrunk n/(n+5)) -> season average labelled k=15, provenance on verdict (mu_corners_home/away, corners_mu_source, corners_rates_verified) and data_100 credit +10 verified; propagate_story_data records complete original story_pick (derived Over line, family, story) with displaced fall-through as story_market_used; Phase 3 swap/engine-stands preserve original story_pick. NB selectable flag GOAT_BATCHC_CORNERS_NB stays OFF, extended corner markets stay shadow, corners haircut 12.6 unchanged.
 - Research: corners overdispersed count data, NB/compound-Poisson (Yip et al.; Laurens & Palsson 2023); empirical-Bayes shrinkage vs hard n cliffs (probe report citations).
-- Verifier: `files/tests/test_f335_corners_story_mu.py` (8 tests).
+- Verifier: `files/tests/test_f336_corners_story_mu.py` (8 tests).

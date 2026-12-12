@@ -489,84 +489,15 @@ def build_model(eid):
         s2 = (lam * l2 / (l1 + l2)) / l2 if l2 > 0 else 0
         h1f *= s1; a1f *= s1; h2f *= s2; a2f *= s2
         l1 = h1f + a1f; l2 = h2f + a2f
-    # corners from last-5 non_goal_rates, shrunk to league mean 4.75/team
+    # F-335: corners/SoT lambda fallback chain (per_match -> lastx -> season
+    # labelled) via goat_scoring.non_goal_lambda; provenance in md.
     ngr = enr.get("non_goal_rates", {}) if isinstance(enr, dict) else {}
-    def corner_lam(side):
-        d = ngr.get(side) if isinstance(ngr, dict) else None
-        if not d: return None, 0
-        n = d.get("matches_with_data") or 0
-        pm = d.get("per_match") or []
-        if not pm: return None, 0
-        cf = sum(x.get("corners_for") or 0 for x in pm) / len(pm)
-        return cf, n
-    hc_for, hn = corner_lam("home")
-    ac_for, an = corner_lam("away")
-    # corners against: need opponent's conceded; use per_match corners_against
-    def corner_against(side):
-        d = ngr.get(side) if isinstance(ngr, dict) else None
-        if not d: return None
-        pm = d.get("per_match") or []
-        if not pm: return None
-        return sum(x.get("corners_against") or 0 for x in pm) / len(pm)
-    hc_ag = corner_against("home"); ac_ag = corner_against("away")
-    corners = None
-    if hc_for is not None and ac_for is not None:
-        # rule 23: min sample 5, shrunk to league mean below that; n=2 quarantined -
-        # corner rates are NOT priced at all when n<3 (the cup-only 'season' sample is the same matches)
-        nh = min(hn, an)
-        if nh >= 3:
-            w = nh / (nh + 5.0)
-            hcl = w * 0.5 * (hc_for + (ac_ag or hc_for)) + (1 - w) * 4.75
-            acl = w * 0.5 * (ac_for + (hc_ag or ac_for)) + (1 - w) * 4.75
-            # F1: move the split by the empirical home advantage; the
-            # total is unchanged. (F3 is already enforced by the nh>=3
-            # gate above; F2 is already satisfied — total corners are
-            # in-set in this driver.)
-            hcl, acl = gs.corner_venue_adjust(hcl, acl)
-            corners = (hcl, acl, hcl + acl, nh)
-    # Shots on target from last-5 non_goal_rates, shrunk to the league
-    # mean (Phase 1, 10 Dec 2026 — mirrors the corners construction
-    # above). The shrinkage target is the football-data league mean
-    # (per-match total / 2 = per team) when covered, else 4.5 — the
-    # midpoint of the 10 Dec derived.json league range (7.35-10.63 per
-    # match, i.e. 3.7-5.3 per team). Same n>=3 gate as corners (rule
-    # 23): no SoT candidates at all when either team's sample is < 3.
-    # No venue adjustment: no SoT home advantage has been measured
-    # (the corners +0.95 is measured); the split uses the raw blended
-    # rates. No confidence discount either: the corners -4 is
-    # corners-only, and no SoT discount exists yet.
-    def sot_lam(side):
-        d = ngr.get(side) if isinstance(ngr, dict) else None
-        if not d: return None, 0
-        n = d.get("matches_with_data") or 0
-        pm = d.get("per_match") or []
-        if not pm: return None, 0
-        sf = sum(x.get("shots_on_target_for") or 0 for x in pm) / len(pm)
-        return sf, n
-    hs_for, hsn = sot_lam("home")
-    as_for, asn = sot_lam("away")
-    def sot_against(side):
-        d = ngr.get(side) if isinstance(ngr, dict) else None
-        if not d: return None
-        pm = d.get("per_match") or []
-        if not pm: return None
-        return sum(x.get("shots_on_target_against") or 0 for x in pm) / len(pm)
-    hs_ag = sot_against("home"); as_ag = sot_against("away")
-    sot = None
-    if hs_for is not None and as_for is not None:
-        ns = min(hsn, asn)
-        if ns >= 3:
-            _sot_league = None
-            _st = (fd or {}).get("shrinkage_targets") or {}
-            _lg = _st.get("league_avg_shots_on_target_per_match")
-            if isinstance(_lg, (int, float)) and _lg > 0:
-                _sot_league = _lg / 2.0
-            if _sot_league is None:
-                _sot_league = 4.5
-            w = ns / (ns + 5.0)
-            hsl = w * 0.5 * (hs_for + (as_ag or hs_for)) + (1 - w) * _sot_league
-            asl = w * 0.5 * (as_for + (hs_ag or as_for)) + (1 - w) * _sot_league
-            sot = (hsl, asl, hsl + asl, ns)
+    corners, corners_provenance = gs.non_goal_lambda(ngr, "corners", 4.75, venue_adjust=True)
+    _sot_league = 4.5
+    _lg = ((fd or {}).get("shrinkage_targets") or {}).get("league_avg_shots_on_target_per_match")
+    if isinstance(_lg, (int, float)) and _lg > 0:
+        _sot_league = _lg / 2.0
+    sot, sot_provenance = gs.non_goal_lambda(ngr, "shots_on_target", _sot_league)
     # season over rates (for rationale)
     mp = enc.get("match_performance", {})
     over25_h = gv(mp, "home", "over25_pct"); over25_a = gv(mp, "away", "over25_pct")
@@ -595,7 +526,7 @@ def build_model(eid):
     thin = data < 40
     return dict(lh=lh, la=la, lam=lam, ph=ph, pd=pd, pa=pa, ph0=ph0, pd0=pd0, pa0=pa0,
                 margin=mdg, h1f=h1f, h1a=h1a, h2f=h2f, h2a=h2a, a1f=a1f, a1a=a1a, a2f=a2f, a2a=a2a,
-                l1=l1, l2=l2, corners=corners, sot=sot, over25_h=over25_h, over25_a=over25_a,
+                l1=l1, l2=l2, corners=corners, sot=sot, corners_provenance=corners_provenance, sot_provenance=sot_provenance, over25_h=over25_h, over25_a=over25_a,
                 form_h=form_h, form_a=form_a, ppg_h=ppg_h, ppg_a=ppg_a, pos_h=pos_h, pos_a=pos_a,
                 h2h=h2h, weather=weather, data=data, thin=thin, fd_covered=bool(fd and fd.get("covered")),
                 fd=fd, halves_n=wh[4], halves_quarantined=halves_quarantined,
