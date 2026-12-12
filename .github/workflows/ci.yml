@@ -1,4 +1,4 @@
-# G.O.A.T. — continuous integration.
+# GOAT AI — continuous integration.
 #
 # Runs the same regression suite the team runs locally
 # (python3 files/tests/run_tests.py) on every push and pull request
