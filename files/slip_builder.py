@@ -774,6 +774,7 @@ def validate_product_identity(products, leg_key=None):
     by_code = {}
     by_cat_code = {}
     code_legs = {}
+    code_shared_ok = {}
     for p in products or []:
         if not isinstance(p, dict):
             continue
@@ -799,12 +800,15 @@ def validate_product_identity(products, leg_key=None):
             legs = p.get("legs")
             key = frozenset(key_fn(v) for v in legs) if legs else None
             if code in by_code and by_code[code] != cat:
-                # F-351 evening shape: backfill can make two categories
-                # the identical leg set; the share API then returns the
-                # same code deterministically. That is one product, not
-                # the 5 Dec accident -- allowed only when both leg sets
-                # are known and identical.
-                if key is None or code_legs.get(code) != key:
+                # F-351 evening shape: backfill can converge two
+                # categories to the identical leg set and the share API
+                # returns the same code. Allowed ONLY when both products
+                # explicitly flag shared_identical_leg_set (driver set it
+                # and disclosed convergence); unflagged identical sets
+                # stay the 5 Dec YZ36X0 violation.
+                if (key is None or code_legs.get(code) != key
+                        or not (code_shared_ok.get(code)
+                                and p.get("shared_identical_leg_set"))):
                     problems.append(
                         f"code {code} serves two products: "
                         f"{by_code[code]} and {cat}")
@@ -817,6 +821,8 @@ def validate_product_identity(products, leg_key=None):
                         f"({by_code.get(code)} vs {cat})")
                 else:
                     code_legs[code] = key
+                    code_shared_ok[code] = bool(
+                        p.get("shared_identical_leg_set"))
     return problems
 
 
