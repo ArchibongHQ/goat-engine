@@ -414,7 +414,7 @@ def _resolve_story(v):
                 v.get("outcome")) == _norm(story_pick.get("outcome")):
             v["story_resolution"] = "moved_to_story"
             return "moved_to_story"
-    # F-337: shipped aligned fall-through entry (story_pick itself is
+    # F-338: shipped aligned fall-through entry (story_pick itself is
     # the original selection, preserved truthfully).
     _used = v.get("story_market_used") or {}
     if _used.get("market") and _norm(v.get("market")) == _norm(
@@ -1524,7 +1524,7 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
                 if sv.get(key) is not None:
                     v[key] = sv[key]
             sel = sv.get("selection") or {}
-            # F-337: story_pick is the ORIGINAL story selection, complete
+            # F-338: story_pick is the ORIGINAL story selection, complete
             # (market/outcome/family/story/line). Raw selection legs often
             # carry outcome=None (CORNERS Team Over 2.5 on 12 Dec); derive
             # "Over <line>" from direction+line, preferring the handoff's
@@ -2035,7 +2035,7 @@ def _record_engine_stands(v, story_verdict, story_candidate, reason,
     the leg. Only called when the final pick disagrees (never on a
     swap, an agreement, or an abstention).
     """
-    # F-337: story_pick is the ORIGINAL story selection; when the
+    # F-338: story_pick is the ORIGINAL story selection; when the
     # effective fall-through entry differs it rides separately.
     _orig = original_verdict or story_verdict
     fam = _infer_family(_orig.get("market") or "",
@@ -2517,7 +2517,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
     if _swap_pick(v, pick, model, event, reason, counts):
         _set_story_flags(v, eff_verdict, True,
                          final_story_flags, True, reason)
-        # F-337: story_pick stays the ORIGINAL story selection
+        # F-338: story_pick stays the ORIGINAL story selection
         # (truthful record; a CORNERS pick that fell through must not
         # be rewritten as the fall-through market). The shipped
         # fall-through entry rides as story_market_used; _resolve_story

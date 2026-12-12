@@ -1390,7 +1390,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                                 "seq_home": l5h.get("seq_" + fam),
                                 "seq_away": l5a.get("seq_" + fam)}
 
-    # --- Corners mu from reconciled rates (F-337, 12 Dec 2026) ----------
+    # --- Corners mu from reconciled rates (F-338, 12 Dec 2026) ----------
     # 12 Dec probe: mu_corners was the constant 9.5 on all 633 story
     # verdicts because last-5 count rates were absent, while enrichment
     # carried corners_lastxextended for/against on 625 fixtures (122 of
@@ -3368,7 +3368,7 @@ def data_score_100(feats):
     if feats.get("stats_present"):
         score += 10
     if feats.get("corners_rates_verified"):
-        # F-337: verified lastxextended corner rates (both sides n>=3)
+        # F-338: verified lastxextended corner rates (both sides n>=3)
         # are real data; credit them (thin cap below still applies).
         score += 10
     # V-T1 invariant (3 Dec 2026): thin_data <=> data_100 < 40. thin_data

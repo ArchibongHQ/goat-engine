@@ -4164,13 +4164,23 @@
 - Fix: `send_telegram.py --artifact` on send-text/send-document (bare-label validated; withheld notices pass all_fixtures_withheld, family all_fixtures); WhatsApp jobs self-record F-320 immediately before final reply (identical evidence deduplicates), withheld-notice variant job (`--fixtures-withheld`, auto-detected from all_fixtures_withheld_<date>.txt), feeling-lucky job created by the same script when its message exists; `pipeline_health.py validate-delivery` + `record-stage deliver --validate-delivery` validates the completeness plan (Telegram SENT families, scheduled self-recording WhatsApp jobs, main package) before deliver may record ok, gaps downgrade the stage naming them; builder writes determinism proof manifest (streaming SHA-256 of inputs/builder/outputs + generated_at) and verifier check 9 re-hashes against it with NO rebuild, checklist requires 9/9 (retired "8/9 proven elsewhere").
 - Verifier: `files/tests/test_f336_delivery_permanent.py` (10 tests) plus neighbouring whatsapp/health/completeness/telegram/fixtures suites.
 
-### F-337 — Story corners mu constant 9.5; CORNERS story_pick lost/incomplete in merge
+### F-337 — Corners shadows OOM/zero-row silent; board reason false blanket
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/corners_coverage_shadow.py`, `files/corners_pressure_shadow.py`, `files/fixture_stream.py`, `files/market_coverage.py`, `files/build_report.py`, `files/run_checklist.py`.
+- Claim: 12 Dec corners offered on 123 fixtures, priced on 2, Corners slip empty; coverage shadow OOM-killed whole-loading 774MB events.json + enrichment, pressure shadow 0 rows, neither banked a shadow day nor named the failure; board reason claimed "no corner data/market" where both existed.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; streaming replay on recorded 12 Dec inputs: offered 123/632, rows 0 (rates broken upstream, items 1-2), peak 84MB, named failure exit 2 both shadows.
+- Status: fixed
+- Fix: fixture_stream incremental array/object iterators + slim non_goal_rates loader; both shadows stream events one at a time and write rows incrementally; offered>0 with 0 rows is named failure `corners_shadow_zero_rows` in meta header, stderr and exit 2; board corners table prints reason split not-offered/offered-no-rates/offered-rates-not-priced/offered-priced-not-selected/offered-priced-selected with counts; checklist item an-corners-priced FAILs when corners offered>=20 and priced==0.
+- Verifier: `files/tests/test_corners_coverage.py` TestShadowStreamingAndReasonSplit.
+
+### F-338 — Story corners mu constant 9.5; CORNERS story_pick lost/incomplete in merge
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/story_selector.py` (build_features counts), `files/goat_merge.py` (propagate_story_data, Phase 3 swap/engine-stands).
 - Claim: 12 Dec probe items 3-4: mu_corners was the constant 9.5 on all 633 story verdicts (last-5 count rates absent) while enrichment carried corners_lastxextended on 625 fixtures, 122 of 123 corners-offered; story CORNERS selections recorded story_pick outcome None and fall-through overwrote story_pick with the shipped market, losing the original story direction.
-- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; `files/tests/test_f337_corners_story_mu.py` Cardiff-like mu raw 13.40 shrunk, propagate CORNERS Over 2.5 complete.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; `files/tests/test_f338_corners_story_mu.py` Cardiff-like mu raw 13.40 shrunk, propagate CORNERS Over 2.5 complete.
 - Status: fixed
 - Fix: build_features reconciles corners mu last-5 -> corners_lastxextended for/against n>=3 (mu_side=(for+opp against)/2, shrunk n/(n+5)) -> season average labelled k=15, provenance on verdict (mu_corners_home/away, corners_mu_source, corners_rates_verified) and data_100 credit +10 verified; propagate_story_data records complete original story_pick (derived Over line, family, story) with displaced fall-through as story_market_used; Phase 3 swap/engine-stands preserve original story_pick. NB selectable flag GOAT_BATCHC_CORNERS_NB stays OFF, extended corner markets stay shadow, corners haircut 12.6 unchanged.
 - Research: corners overdispersed count data, NB/compound-Poisson (Yip et al.; Laurens & Palsson 2023); empirical-Bayes shrinkage vs hard n cliffs (probe report citations).
-- Verifier: `files/tests/test_f337_corners_story_mu.py` (8 tests).
+- Verifier: `files/tests/test_f338_corners_story_mu.py` (8 tests).

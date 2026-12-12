@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F-337 corners items 3-4: story mu from reconciled rates (not the
+"""F-338 corners items 3-4: story mu from reconciled rates (not the
 constant 9.5), CORNERS story_pick survives merge truthfully, NB
 selectable flag OFF / extended shadow / haircut unchanged."""
 import os
