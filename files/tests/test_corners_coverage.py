@@ -149,7 +149,7 @@ if __name__ == "__main__":
 
 
 class TestShadowStreamingAndReasonSplit(unittest.TestCase):
-    """F-335 items 5-6: streaming shadow loaders, zero-row named
+    """F-336 items 5-6: streaming shadow loaders, zero-row named
     failure, board reason split."""
     def _run_dir(self, events, enrichment):
         import json, tempfile

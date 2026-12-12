@@ -1038,7 +1038,7 @@ def main():
             set_("an-checklist", "PASS",
                  f"evaluated_families on all {len(vs)} verdicts; canonical keys only; "
                  f"every offered family priced")
-        # F-335 corners pricing collapse: 12 Dec corners offered on
+        # F-336 corners pricing collapse: 12 Dec corners offered on
         # 123 fixtures, priced on 2, board shipped with an empty
         # Corners slip and a false "no corner data/market" reason.
         # Offered>=20 with priced==0 is a FAIL, never silence.
@@ -1055,7 +1055,7 @@ def main():
         if _corn_offered >= 20 and _corn_priced == 0:
             set_("an-corners-priced", "FAIL",
                  f"corners offered on {_corn_offered} fixtures but priced on 0 "
-                 f"(F-335: pricing collapse, see corners reason split)")
+                 f"(F-336: pricing collapse, see corners reason split)")
         elif _corn_offered >= 20:
             set_("an-corners-priced", "PASS",
                  f"corners offered {_corn_offered}, priced {_corn_priced}")

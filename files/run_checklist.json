@@ -60,7 +60,7 @@
     {
       "blocking": true,
       "id": "an-corners-priced",
-      "rule": "F-335 corners pricing collapse",
+      "rule": "F-336 corners pricing collapse",
       "stage": "B. Analysis correctness",
       "title": "Corners priced when offered: offered>=20 fixtures and priced==0 fails",
       "verify": "Count fixtures offering a corner market in events.json vs verdicts with priced corners evaluated_families (best_line or combined_score>0)."

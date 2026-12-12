@@ -308,6 +308,71 @@ for ev in target:
 print(f"  unique match_statistics ids needed: {len(need_stats)}", flush=True)
 print(f"  unique timeline ids needed: {len(need_timeline)}", flush=True)
 
+# F-336: side identification repair. 12 Dec root cause: a run-folder OOM
+# compacting of match_statistics/timeline docs dropped match.teams, so every
+# per_match row failed "team side not identified" (5,972) and matches_with_data
+# was 0 slate-wide while corner data existed. Compacting now retains slim team
+# uids; identification normalises uid types and falls back to the
+# season-fixtures record; failures are counted loudly in coverage.
+_side_id_stats = {"identified": 0, "season_fallback": 0, "failed": 0}
+
+def _norm_uid(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+def _slim_teams(teams):
+    out = {}
+    for s in ("home", "away"):
+        t = (teams or {}).get(s) or {}
+        out[s] = {"uid": t.get("uid"), "_id": t.get("_id"), "name": t.get("name")}
+    return out
+
+def _compact_stats_doc(data):
+    if not isinstance(data, dict):
+        return data
+    m = data.get("match") or {}
+    return {"statistics": data.get("statistics"),
+            "match": {"_seasonid": m.get("_seasonid"), "_id": m.get("_id"),
+                      "cards": m.get("cards"), "teams": _slim_teams(m.get("teams"))}}
+
+def _compact_timeline_doc(data):
+    if not isinstance(data, dict):
+        return data
+    m = data.get("match") or {}
+    return {"match": {"_id": m.get("_id"), "teams": _slim_teams(m.get("teams"))},
+            "events": [{"type": e.get("type"), "team": e.get("team"), "time": e.get("time")}
+                       for e in (data.get("events") or []) if isinstance(e, dict)]}
+
+def _identify_side(data, uid, season_teams_by_id=None, mid=None):
+    """home/away for uid in a past match: stats/timeline match.teams first
+    (uid type-normalised), then the season-fixtures record for mid."""
+    want = _norm_uid(uid)
+    if want is None:
+        _side_id_stats["failed"] += 1
+        return None
+    teams = ((data or {}).get("match") or {}).get("teams") or {}
+    for s in ("home", "away"):
+        if _norm_uid((teams.get(s) or {}).get("uid")) == want:
+            _side_id_stats["identified"] += 1
+            return s
+    if season_teams_by_id and mid is not None:
+        steams = season_teams_by_id.get(mid) or season_teams_by_id.get(_norm_uid(mid)) or {}
+        for s in ("home", "away"):
+            if _norm_uid((steams.get(s) or {}).get("uid")) == want:
+                _side_id_stats["season_fallback"] += 1
+                return s
+    _side_id_stats["failed"] += 1
+    return None
+
+def _season_teams_by_id(ev):
+    out = {}
+    for m in season_matches(ev):
+        if isinstance(m, dict) and m.get("_id") is not None:
+            out[m["_id"]] = m.get("teams") or {}
+    return out
+
 def gismo_cached(kind, mid, counters):
     """Fetch one gismo doc, cached forever under raw/gismo/. Returns doc[0].data or None."""
     fname = f"{kind}_{mid}.json"
@@ -356,7 +421,7 @@ for i, mid in enumerate(sorted(need_stats)):
         stats_calls["failed"] += 1
         note(f"match_statistics/{mid}: invalid match id, skipped")
         continue
-    stats_by_id[mid] = gismo_cached("match_statistics", mid, stats_calls)
+    stats_by_id[mid] = _compact_stats_doc(gismo_cached("match_statistics", mid, stats_calls))
     if (i + 1) % 100 == 0:
         print(f"  stats {i+1}/{len(need_stats)} fetched={stats_calls['fetched']} "
               f"cache={stats_calls['cache_hit']} failed={stats_calls['failed']}", flush=True)
@@ -374,7 +439,7 @@ for i, mid in enumerate(sorted(need_timeline)):
         timeline_calls["failed"] += 1
         note(f"timeline/{mid}: invalid match id, skipped")
         continue
-    timeline_by_id[mid] = gismo_cached("timeline", mid, timeline_calls)
+    timeline_by_id[mid] = _compact_timeline_doc(gismo_cached("timeline", mid, timeline_calls))
     if (i + 1) % 100 == 0:
         print(f"  timelines {i+1}/{len(need_timeline)} fetched={timeline_calls['fetched']} "
               f"cache={timeline_calls['cache_hit']} failed={timeline_calls['failed']}", flush=True)
@@ -587,11 +652,14 @@ def shrink(raw_avg, n, prior, target_n=5):
         return round(raw_avg, 2)
     return round((n * raw_avg + (target_n - n) * prior) / target_n, 2)
 
+
+
 def team_rates(ev, side):
     """Last-5 non-goal rates for one team in one fixture, from match_statistics."""
     entry = per_fixture_last.get(ev["eventId"], {}).get(side, {})
     last5 = entry.get("last5", [])
     uid = entry.get("uid")
+    _season_teams = _season_teams_by_id(ev)
     # which side was the team in each past match? (home/away flips)
     per_match = []
     for mid in last5:
@@ -599,16 +667,8 @@ def team_rates(ev, side):
         if st is None:
             per_match.append({"match_id": mid, "usable": False, "reason": "no match_statistics data"})
             continue
-        # find the team's side in that match from the timeline/stats match block
-        data = stats_by_id.get(mid) or {}
-        teams = (data.get("match") or {}).get("teams") or {}
-        tside = None
-        for s in ("home", "away"):
-            if (teams.get(s) or {}).get("uid") == uid:
-                tside = s
-                break
+        tside = _identify_side(stats_by_id.get(mid), uid, _season_teams, mid)
         if tside is None:
-            # fallback: match the team by the season-fixtures record
             per_match.append({"match_id": mid, "usable": False, "reason": "team side not identified"})
             continue
         oside = "away" if tside == "home" else "home"
@@ -681,6 +741,7 @@ def team_goal_timing(ev, side):
     entry = per_fixture_last.get(ev["eventId"], {}).get(side, {})
     last10 = entry.get("last10", [])
     uid = entry.get("uid")
+    _season_teams = _season_teams_by_id(ev)
     bands = {b: 0 for b in BANDS}
     bands_conceded = {b: 0 for b in BANDS}
     first_scored, first_conceded = [], []
@@ -691,13 +752,7 @@ def team_goal_timing(ev, side):
         tl = parsed_timeline.get(mid)
         if tl is None:
             continue
-        data = timeline_by_id.get(mid) or {}
-        teams = (data.get("match") or {}).get("teams") or {}
-        tside = None
-        for s in ("home", "away"):
-            if (teams.get(s) or {}).get("uid") == uid:
-                tside = s
-                break
+        tside = _identify_side(timeline_by_id.get(mid), uid, _season_teams, mid)
         if tside is None:
             continue
         matches_with_data += 1
@@ -1572,6 +1627,7 @@ coverage = {
                 "value for that match is excluded from aggregation (probe §3.1 caveat).",
     },
     "season_crosscheck_last5_vs_season_avg": dict(conflicts),
+    "side_identification": dict(_side_id_stats, warning=("F-336: side identification failures present - per_match rates degraded" if _side_id_stats["failed"] else None)),
     "sportlist_validation": sportlist_result,
     "families": cov_families,
     "not_acquired": {

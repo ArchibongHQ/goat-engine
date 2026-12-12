@@ -66,7 +66,7 @@ def main(argv=None):
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--date", default=None)
     args = ap.parse_args(argv)
-    # F-335: stream both inputs. Whole-loading 774MB events.json +
+    # F-336: stream both inputs. Whole-loading 774MB events.json +
     # enrichment OOM-killed this shadow on 12 Dec (123 fixtures
     # offered corners, no shadow day banked).
     rates = fixture_stream.load_non_goal_rates(
