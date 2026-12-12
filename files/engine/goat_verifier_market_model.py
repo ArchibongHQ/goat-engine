@@ -20,7 +20,7 @@ within the params' pmm_fit_tol (2 pp) on the fitted grid, else p_mm is
 CANNOT_DERIVE, not a number. Deterministic (fixed grid search, no random
 numbers, no wall-clock dependence). Stdlib only. ZERO imports from the
 analysis path, from validate_board.py, from verify_board.py, or from any
-other G.O.A.T. module — this file is self-contained so the verifier's
+other GOAT AI module — this file is self-contained so the verifier's
 independence (ORACLE D20) is structural, not a promise.
 
 Research grounding (see research_note.md): Pitcan 2026 (arXiv:2608.11505)

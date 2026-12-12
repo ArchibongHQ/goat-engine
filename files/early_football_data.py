@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Football-data step for the G.O.A.T. 2 Dec 2026 early pass.
+"""Football-data step for the GOAT AI 2 Dec 2026 early pass.
 
 Runs football_data_loader.load_football_data for run date 2026-12-05
 against early_events_enriched.json, writes early_football_data.json,

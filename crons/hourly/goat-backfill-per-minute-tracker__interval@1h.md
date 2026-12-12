@@ -1,6 +1,6 @@
 ---
 id: goat-backfill-per-minute-tracker
-title: G.O.A.T. backfill tracker — hourly summary in side chat
+title: GOAT AI backfill tracker — hourly summary in side chat
 enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -16,7 +16,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"5d1f7251-e353-4ba8-8030-97a0bc28e060","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-Hourly G.O.A.T. backfill progress summary for Peter, reporting ONLY to this side chat (delivery chat 5d1f7251-e353-4ba8-8030-97a0bc28e060). Peter ordered 3 Dec 2026 ~21:42 WAT per-minute tracking, then ~22:23 WAT replaced it with a 30-minute summary (per-minute was too noisy), then 5 Dec ~16:35 WAT ended the reminders, then ~16:39 WAT asked for them back hourly.
+Hourly GOAT AI backfill progress summary for Peter, reporting ONLY to this side chat (delivery chat 5d1f7251-e353-4ba8-8030-97a0bc28e060). Peter ordered 3 Dec 2026 ~21:42 WAT per-minute tracking, then ~22:23 WAT replaced it with a 30-minute summary (per-minute was too noisy), then 5 Dec ~16:35 WAT ended the reminders, then ~16:39 WAT asked for them back hourly.
 
 Check all four pieces every run, live from disk/processes — never guess, never reuse an old number:
 

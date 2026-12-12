@@ -1,4 +1,4 @@
-"""Batch 5 analysis for G.O.A.T. daily pipeline, 5 Dec 2026 (118 fixtures, 16:00-17:30 WAT).
+"""Batch 5 analysis for GOAT AI daily pipeline, 5 Dec 2026 (118 fixtures, 16:00-17:30 WAT).
 Rules: plan section 6 rules 13, 16-26. Poisson goals model (rule 20 attack/defence
 estimator, shrunk to league mean + book-implied lambda); blended 1X2 (Poisson +
 margin-removed book); rule-25 EV method for DNB/DC/refund markets; rule-22

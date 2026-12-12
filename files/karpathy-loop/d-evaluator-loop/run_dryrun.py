@@ -44,7 +44,7 @@ SPECS = [
          "Log-loss rises — the model is over-, not under-, confident.", "temperature", {"T": 0.8},
          "Sharpening pushes probabilities toward 0/1, which only helps if the model's confident picks are usually right; on 2 Dec they are not confident enough of being right, so losses get punished harder."),
     spec("EXP-005", "Shrink halfway toward the market price (alpha=0.5)",
-         "The market beat G.O.A.T. on Brier on 2 Dec; meeting the market halfway may borrow its calibration.",
+         "The market beat GOAT AI on Brier on 2 Dec; meeting the market halfway may borrow its calibration.",
          "Log-loss falls modestly.", "shrink_to_fair", {"alpha": 0.5},
          "Blending the model's probability 50/50 with the market's implied probability imports the market's better calibration on this day while keeping half the model's edge."),
     spec("EXP-006", "Shrink 20% toward the market price (alpha=0.8)",

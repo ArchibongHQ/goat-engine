@@ -140,7 +140,7 @@ class TestHealthCheck(unittest.TestCase):
             run = os.path.join(root, "2026-12-12")
             os.makedirs(run)
             with open(os.path.join(
-                    run, "G.O.A.T. Punter Report - Saturday - 12-12-2026.html"),
+                    run, "GOAT AI Punter Report - Saturday - 12-12-2026.html"),
                     "w") as f:
                 f.write("<html>board</html>")
             after = datetime(2026, 12, 12, 6, 30, tzinfo=WAT)

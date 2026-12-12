@@ -1,6 +1,6 @@
 ---
 id: daily-oracle-nightly-scorecard
-title: G.O.A.T. — Nightly Scorecard, 23:59 run
+title: GOAT AI — Nightly Scorecard, 23:59 run
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -19,7 +19,7 @@ metadata:
 C-PLUS SUPERSEDES (Peter, 12 Dec 2026 16:18 WAT; F-350): every fixture analysed, story selector assigns the market (story pick or story-aligned fall-through, no max-edge assignment). Negative EV/value/confidence/data-thin/story/evidence/raw-edge/M1 never prevent analysis, assignment or making slips: printed labels + ranking penalty only, slips fill penalty-ranked cleanest-first to category max/band with band ceilings enforced. Headline scoring = slip legs as shipped with clean/labelled split; board-only labelled scored separately. No bet only kicked-off/no-markets/no-data/SRL. This supersedes any slip-eligibility/board-only wording below. Directive register: files/DIRECTIVE_REGISTER.md.
 
 LABELLED SCORING (C-plus, F-350): headline scoring is shipped slip legs with a clean/labelled split; board-only labelled selections are graded separately and never enter headline/calibration/CLV/tracker. Labels rank, never block.
-G.O.A.T. Nightly Scorecard — grade today, every night at 23:59 WAT. This is the third daily board: it scores the day's picks so far (matches still playing stay PENDING; the morning scoring is the final word). It never picks, never books, never changes the morning board, never stakes money.
+GOAT AI Nightly Scorecard — grade today, every night at 23:59 WAT. This is the third daily board: it scores the day's picks so far (matches still playing stay PENDING; the morning scoring is the final word). It never picks, never books, never changes the morning board, never stakes money.
 
 Date and run folder: today in Africa/Lagos. Run folder ~/workspace/daily-runs/<today>/ (YYYY-MM-DD). All scripts live in ~/workspace/goals/daily-oracle-report-pipeline/files/ — run them from there with python3. Export GOAT_RUN_DIR to the run folder before running any script.
 

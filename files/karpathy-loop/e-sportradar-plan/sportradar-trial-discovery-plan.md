@@ -173,10 +173,10 @@ All figures are calls against the single Soccer API trial product (1,000 request
 
 | Do NOT call | Why |
 |---|---|
-| **Odds Comparison** (Prematch or Live) for backfill | Odds are removed from all OC endpoints **24 h after completion** (official OC FAQ, verified by Agent B). It can only capture live boards, which G.O.A.T. already captures via Bookie itself. Zero backfill value; ~180 calls per day's slate would burn the trial for nothing. |
+| **Odds Comparison** (Prematch or Live) for backfill | Odds are removed from all OC endpoints **24 h after completion** (official OC FAQ, verified by Agent B). It can only capture live boards, which GOAT AI already captures via Bookie itself. Zero backfill value; ~180 calls per day's slate would burn the trial for nothing. |
 | Per-match `Sport Event Summary` / `Timeline` at scale | Tens of thousands of calls. The only part of the archive that truly needs a production quota. A couple of spot-check calls (≤5) to validate shape are fine; a bulk pull is not. |
 | `Season Probabilities` | Model probabilities, not odds; needs the Probabilities package, whose trial is **sales-only** (not self-serve). Not needed for the outcomes/stats archive. |
-| Full-catalogue `Competition Seasons` (~650) | ~650 calls to enumerate seasons for competitions G.O.A.T. will never book, leaving no room for the Summaries that matter. |
+| Full-catalogue `Competition Seasons` (~650) | ~650 calls to enumerate seasons for competitions GOAT AI will never book, leaving no room for the Summaries that matter. |
 | `Daily Summaries` for multi-year backfill | ~1,095 calls for 3 years of days, exceeds the trial alone, and duplicates Season Summaries. |
 | Any `soccer-extended` path unless the key's product is Extended | Wrong product prefix = 403s that burn quota and confuse the log. See pre-flight P-02. |
 | Anything on the `liveResult`/Bookie side under this plan | Out of scope — Steps 1–2 (free routes) belong to other slices. This plan spends **only** Sportradar trial calls. |
@@ -282,7 +282,7 @@ For every call: sequence id (D-01, D-02-01…), timestamp (WAT), endpoint + para
 | Question | Answered by | Possible answers |
 |---|---|---|
 | Is NPFL in the Soccer API trial? | D-01 | **Yes** → NPFL stays in Tier 1; its 3 Summaries calls run at D-03-052…054 (sequence recomputed from D-02). **No** → §8.1 |
-| What are the exact competition ids for every league G.O.A.T. books? | D-01 | The resolved map (§7). Any league absent from D-01 is recorded absent — never substituted by name similarity |
+| What are the exact competition ids for every league GOAT AI books? | D-01 | The resolved map (§7). Any league absent from D-01 is recorded absent — never substituted by name similarity |
 | What is the 3-season window per league? | D-02 | Season ids + year labels per league; <3 seasons recorded with reason |
 | Do Season Summaries carry usable match stats? | D-03 spot-checks | Match counts + populated score/stat fields per season |
 | Can the full ~650-competition catalogue be pulled in-trial? | Budget arithmetic (§4) | No — ~1,950 calls vs 1,000. Production quota or a later trial decision (Step 4) |

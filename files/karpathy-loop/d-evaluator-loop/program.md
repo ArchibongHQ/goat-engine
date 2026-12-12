@@ -1,4 +1,4 @@
-# G.O.A.T. Karpathy Loop — program.md equivalent
+# GOAT AI Karpathy Loop — program.md equivalent
 
 **Status:** APPROVED (Peter, 3 Dec 2026 ~09:29 WAT — decision D1, all 18 cards as recommended).
 **Source:** Karpathy Loop Implementation Plan §1 (3 Dec 2026) + standing rules.
@@ -24,7 +24,7 @@ filter. There is no odds ceiling, no odds floor, no odds gate deciding a selecti
 > trend, pattern or expected event, bet market outcome."
 
 This is the **PRIMARY OBJECTIVE** for the engine, the story selector and the
-verifier, in line with G.O.A.T.'s story-first objective to target hit rates.
+verifier, in line with GOAT AI's story-first objective to target hit rates.
 Operative meaning: for each fixture, every market the pipeline acquired must be
 priced, analysed and considered before a selection is made, and the selection is
 the market the data best supports — a repeated trend, a pattern, or an expected
@@ -55,7 +55,7 @@ that were priced; it does not excuse a market that was never priced.
 ## 1.3 What "good" looks like (Karpathy's bar, translated)
 
 Karpathy's run kept ~20 of ~700 experiments (~2.9% keep rate) and every kept change
-was additive and transferred to a larger model. The G.O.A.T. analogue: most proposed
+was additive and transferred to a larger model. The GOAT AI analogue: most proposed
 changes will be discarded, a small number will survive, and a surviving change must
 (a) improve the metric on held-out scored picks, (b) survive the full test suite,
 and (c) be explainable in plain English in the experiment log. A loop that keeps

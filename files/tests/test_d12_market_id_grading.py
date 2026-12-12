@@ -277,7 +277,7 @@ class TestLoudFailure(unittest.TestCase):
 
     def test_oracle_market_type_with_no_rule_raises(self):
         # Second layer: a market type the oracle itself has no rule for
-        # (not just a G.O.A.T. family/shape gap) also fails loudly.
+        # (not just a GOAT AI family/shape gap) also fails loudly.
         import oracle_grading as og
         mr = og.MatchResult(home_goals=2, away_goals=1,
                             home_goals_ht=1, away_goals_ht=0,

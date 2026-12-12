@@ -1,4 +1,4 @@
-"""G.O.A.T. Phase 1 (D4) -- game-state-adjusted count model for corners/shots.
+"""GOAT AI Phase 1 (D4) -- game-state-adjusted count model for corners/shots.
 
 D4 (approved 3 Dec 2026): corners count model -- negative-binomial /
 geometric-Poisson, game-state adjusted. The count LAW itself (NB pmf,
@@ -74,7 +74,7 @@ __all__ = [
 # disadvantage suppresses production). Magnitudes: shrunk priors chosen
 # for this build -- the abstract reports no numbers, the full-text GAM
 # coefficients were not retrieved (the hosted full text returned 404 on
-# 3 Dec 2026), and G.O.A.T. has no minute-level state data to fit on yet.
+# 3 Dec 2026), and GOAT AI has no minute-level state data to fit on yet.
 # Every value is therefore labelled PRIOR and is replaced by the fitted
 # table from fit_state_factors() at the 30-day gate. The table is keyed by
 # (goal_diff, red_diff) buckets; goal_diff is the SUBJECT team's lead

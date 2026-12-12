@@ -608,12 +608,12 @@ def display_map(cfg):
 
 # ------------------------------------------- D-21 product identity (10 Dec 2026)
 #
-# One name, one definition, one code per product (ORACLE vs G.O.A.T.
+# One name, one definition, one code per product (ORACLE vs GOAT AI
 # decisions report D-21; ORACLE-AUDIT.md §6 item 15, A6 item 14).
 # The audit's evidence: on the 30 Nov board one code (TBH3MK) served
 # two different products (Top 20 and "1000 odds", both 19 legs at
 # 835.00), three different products were all called "Top 40", and the
-# two board files disagreed on basic counts. G.O.A.T. had its own
+# two board files disagreed on basic counts. GOAT AI had its own
 # instance on 5 Dec: twenty_thousand_odds and defensible_10 held the
 # same 10 legs and were booked twice under shared code YZ36X0
 # (hundred_odds / lottery_ticket shared Y1W4XM) — the Opp-1
@@ -1820,7 +1820,7 @@ def xg_coverage_gate(verdicts, eligible):
 # Classes: "senior" | "development" | "women_senior" | "women_club".
 # Routing: senior -> every slip; development / women_club -> NONSENIOR
 # only; women_senior with Data >= 40 -> senior slips (OD2, the
-# deliberate G.O.A.T. deviation from ORACLE); women_senior with Data
+# deliberate GOAT AI deviation from ORACLE); women_senior with Data
 # < 40 (or Data unknown) -> NONSENIOR only. One selection per fixture
 # is unchanged.
 #

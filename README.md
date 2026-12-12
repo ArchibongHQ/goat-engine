@@ -1,4 +1,4 @@
-# G.O.A.T. — Game Outcome Analysis Technology
+# GOAT AI — Game Outcome AI Technologies
 
 Maintained by Peter Archibong (ArchibongHQ).
 
@@ -12,7 +12,7 @@ Maintained by Peter Archibong (ArchibongHQ).
 
 ## The Short Version
 
-Every morning at 06:00 WAT, G.O.A.T. delivers a standalone HTML board of football selections: it takes every fixture a bookmaker in Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates the markets on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more.
+Every morning at 06:00 WAT, GOAT AI delivers a standalone HTML board of football selections: it takes every fixture a bookmaker in Nigeria offers that day, enriches each one with cross-verified data the bookmaker does not carry, evaluates the markets on offer, and books the selections as share codes. It never places a bet and never stakes money — booking means generating a share code, nothing more.
 
 The governing objective is **story-first**: for each fixture, the story the combined data tells is the pick. The engine falls through the story-aligned markets in order until it finds one with a positive calibrated edge; if none has one, the fixture is an honest **No bet** with a written reason. It is measured on that honestly — hit rate against claimed confidence first, closing-line value second, return third.
 
@@ -404,7 +404,7 @@ The code is proprietary (see Licence below). Data from a Nigerian bookmaker, Spo
 Proprietary. Copyright (c) 2026 Peter Archibong (ArchibongHQ). All
 rights reserved.
 
-G.O.A.T. is software for a strictly paid service. No licence is granted
+GOAT AI is software for a strictly paid service. No licence is granted
 to use, copy, modify, distribute, sublicense, sell, publish or run this
 software or its outputs as a service, except under a separate written
 agreement signed by the licensor. Access to this repository does not

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enrich join for livescore Phase A + B (G.O.A.T. overnight close-out).
+"""Enrich join for livescore Phase A + B (GOAT AI overnight close-out).
 
 Purpose: make enrich read livescore_prep_<date>.json (22:00 prep:
 referee season averages + season top cards) and

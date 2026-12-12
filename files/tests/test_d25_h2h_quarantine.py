@@ -1,6 +1,6 @@
 """D-25 regression tests: plausibility quarantine + H2H as a match list.
 
-Decision D-25 (ORACLE vs G.O.A.T. decisions report, 10 Dec 2026;
+Decision D-25 (ORACLE vs GOAT AI decisions report, 10 Dec 2026;
 ORACLE-AUDIT.md section 6 item 6, A6 item 19; 30 Nov audit Issues 4-5):
 per-competition bounds on every rate field (a field outside its bounds
 is quarantined and the fixture's data tier drops until cleared, never

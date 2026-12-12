@@ -1,6 +1,6 @@
 """Plausibility quarantine for rate fields + head-to-head as a match list.
 
-D-25 (ORACLE vs G.O.A.T. decisions report; ORACLE-AUDIT.md section 6
+D-25 (ORACLE vs GOAT AI decisions report; ORACLE-AUDIT.md section 6
 item 6, A6 item 19; 30 Nov audit Issues 4-5).
 
 Why this exists

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Staged tests for the G.O.A.T. Telegram agent. Fake transport, fake
+"""Staged tests for the GOAT AI Telegram agent. Fake transport, fake
 sender, fake recodes runner only — no live Bot API call, no real token,
 no live run folder touched. Run:
 
@@ -157,7 +157,7 @@ class AgentTestCase(unittest.TestCase):
         with open(os.path.join(self.run_dir,
                                "telegram_codes_message.txt"), "w",
                   encoding="utf-8") as f:
-            f.write("G.O.A.T. codes %s\nStrongest 5: PP9ZWE\n"
+            f.write("GOAT AI codes %s\nStrongest 5: PP9ZWE\n"
                     "Corners: QNBF9J\n" % TODAY)
 
     def handle(self, update_id, text, **kw):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verifier_agent.py — the G.O.A.T. verifier AGENT (operator, not decider).
+"""verifier_agent.py — the GOAT AI verifier AGENT (operator, not decider).
 
 Ordered by Peter 1 Dec 2026 ~20:01 WAT: the merged verifier (C1) is to be
 powered by a coding agent. This module is that agent's operator: it runs

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the day's G.O.A.T. board after a slips-config replacement.
+"""Regenerate the day's GOAT AI board after a slips-config replacement.
 
 NE14 (staged): the regen uses the APPROVED 10-slip structure
 (slips_config.json v2.0 next to this script) via the NE14 slip_builder,

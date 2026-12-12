@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""call_counter.py — per-run API call counting for the G.O.A.T. daily pipeline.
+"""call_counter.py — per-run API call counting for the GOAT AI daily pipeline.
 
 STAGED build (1 Dec 2026) — do NOT copy into the live files dir until the
 integration coordinator lands it. Live files are NOT edited by this module.
@@ -1860,7 +1860,7 @@ def _nonneg_int_arg(value):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(
-        description="Per-run API call counting for the G.O.A.T. pipeline.")
+        description="Per-run API call counting for the GOAT AI pipeline.")
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--run-date", required=True)
     ap.add_argument("--mtd", type=_nonneg_int_arg, default=None,

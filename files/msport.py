@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MSport odds comparison for the G.O.A.T. 2 Dec 2026 main pass.
+"""MSport odds comparison for the GOAT AI 2 Dec 2026 main pass.
 
 Proven route from the 1 Dec workspace (analyse_late.py / evaluate_late.py):
 POST https://www.msport.com/api/ng/facts-center/query/frontend/match/detail

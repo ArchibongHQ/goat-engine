@@ -298,7 +298,7 @@ def build_board_body(run_dir, date_str, corrected):
     text = (head + "\n\nSlips (load the code — the codes are verified):\n"
             + "\n".join(lines))
     return (
-        f"Send the {'corrected ' if corrected else ''}G.O.A.T. board for "
+        f"Send the {'corrected ' if corrected else ''}GOAT AI board for "
         f"{label} to this WhatsApp chat as your final reply, with the file "
         f"{report_path} attached. Send exactly this text and nothing else:\n\n"
         f"{text}\n\n"
@@ -386,7 +386,7 @@ def create(args):
     fx_missing = not os.path.exists(fx_path) and withheld is None
     try:
         board_path = write_job(args.crons_dir, board_id, board_at,
-                               f"G.O.A.T. — Board on WhatsApp, {date_str}",
+                               f"GOAT AI — Board on WhatsApp, {date_str}",
                                board_body, args.force)
     except FileExistsError as e:
         print(f"create_whatsapp_jobs: {e}", file=sys.stderr)
@@ -411,7 +411,7 @@ def create(args):
         fx_body = build_fixtures_body(run_dir, date_str,
                                       withheld_reason=withheld)
         fx_job = write_job(args.crons_dir, fx_id, fx_at,
-                           f"G.O.A.T. — All-fixtures on WhatsApp, {date_str}",
+                           f"GOAT AI — All-fixtures on WhatsApp, {date_str}",
                            fx_body, args.force)
     except FileExistsError as e:
         print(f"create_whatsapp_jobs: {e}", file=sys.stderr)
@@ -431,7 +431,7 @@ def create(args):
         try:
             fl_job = write_job(
                 args.crons_dir, f"goat-feeling-lucky-whatsapp-{date_str}",
-                fl_at, f"G.O.A.T. — Feeling Lucky on WhatsApp, {date_str}",
+                fl_at, f"GOAT AI — Feeling Lucky on WhatsApp, {date_str}",
                 build_feeling_lucky_body(run_dir, date_str), args.force)
             print(f"create_whatsapp_jobs: wrote {fl_job}")
         except (FileExistsError, OSError) as e:

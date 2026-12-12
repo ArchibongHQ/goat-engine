@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI entry for the G.O.A.T. livescore fetcher (Phase A + B: crosscheck + midday + prep + morning).
+"""CLI entry for the GOAT AI livescore fetcher (Phase A + B: crosscheck + midday + prep + morning).
 
 Usage:
   python3 livescore_fetch.py --date YYYY-MM-DD --run-dir <dir> \
@@ -455,7 +455,7 @@ def dry_run_plan(args):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="G.O.A.T. livescore fetcher (Phase A + B).")
+    ap = argparse.ArgumentParser(description="GOAT AI livescore fetcher (Phase A + B).")
     ap.add_argument("--date", required=True, help="WAT date YYYY-MM-DD")
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--step", required=True, choices=sorted(STEP_DISPATCH),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verifier_fixloop.py — WITHHELD fix-loop driver for the G.O.A.T. verifier agent.
+"""verifier_fixloop.py — WITHHELD fix-loop driver for the GOAT AI verifier agent.
 
 Design (C1 §8.2): WITHHELD event -> watcher -> fix -> re-gate, bounded.
 This module is the "fix -> re-gate" half. It is driven by the verifier

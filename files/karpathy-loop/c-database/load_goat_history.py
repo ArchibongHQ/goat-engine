@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G.O.A.T. Karpathy Loop Phase 1 — historical database loader (Slice C).
+"""GOAT AI Karpathy Loop Phase 1 — historical database loader (Slice C).
 
 ONE idempotent script. Canonical paths only:
   * run folders  ~/workspace/daily-runs/ (scored days discovered, see

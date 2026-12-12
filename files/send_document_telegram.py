@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send a document through the G.O.A.T. Telegram bot under a DISTINCT
+"""Send a document through the GOAT AI Telegram bot under a DISTINCT
 ledger artifact (not report.html / codes_text).
 
 Why this exists: the pipeline's send_telegram.py send-document hardcodes

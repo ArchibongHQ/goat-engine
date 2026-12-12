@@ -11,7 +11,7 @@ exactly:
   yellow/red splits, offsides, fouls, shots, SOT, 1H corners).
 
 Matched by sr:match: id ONLY, never by team name. Gismo base is the same
-host G.O.A.T. already uses. Transport: curl via subprocess with retries
+host GOAT AI already uses. Transport: curl via subprocess with retries
 (pipeline rule: curl, not urllib) and the Chrome/125 UA (a bare request
 gets HTTP 403 from Akamai -- verified live 1 Dec 2026).
 
@@ -46,7 +46,7 @@ its readers are first-hit-wins (sidecar -> gismo -> recorded). Agreement is
 enforced UPSTREAM here, in this fetcher. This module is that upstream.
 
 Output: <run-dir>/results.json with BOTH shapes:
-  - "fixtures": G.O.A.T. shape scoring.py reads (home_score, ht_home, ...,
+  - "fixtures": GOAT AI shape scoring.py reads (home_score, ht_home, ...,
     counts, source, confirmed_by, matched_by)
   - "results": ORACLE "recorded" shape (event_id, home_goals, ...,
     source, matched_by)
@@ -319,7 +319,7 @@ def _specials_fields(numeric, cache_dir, use_cache=True):
 def _fetch_one_gismo(ev, cache_dir, use_cache=True):
     """One fixture via the gismo chain. Returns (row_or_None, kind, reason).
 
-    kind: resolved | unplayed | error. row is the G.O.A.T.-shaped fixture row.
+    kind: resolved | unplayed | error. row is the GOAT AI-shaped fixture row.
     """
     event_id = ev.get("eventId")
     numeric = event_id.split(":")[-1]

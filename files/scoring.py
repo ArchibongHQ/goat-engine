@@ -758,7 +758,7 @@ def build_outcome_rows(verdicts, results_by_id, shipped_ids=None):
 
 
 def to_ledger_rows(date, picks, slips_out):
-    """Ledger rows (ORACLE C1 contract, adapted to G.O.A.T. fields).
+    """Ledger rows (ORACLE C1 contract, adapted to GOAT AI fields).
 
     Upsert key: (date, eventId, marketType). marketType is the canonical
     family + outcome (e.g. totals_over25, dc_1x).

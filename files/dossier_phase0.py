@@ -1,4 +1,4 @@
-"""G.O.A.T. team dossier — Phase 0 foundations (F10, 8 Dec 2026).
+"""GOAT AI team dossier — Phase 0 foundations (F10, 8 Dec 2026).
 
 Phase 0 (dossier plan §1A, Peter 3 Dec ~17:52 WAT) is the two
 data-integrity gates the dossier is built on — (a) a competition

@@ -3296,7 +3296,7 @@ test_oo_epc_matches_e5_when_available (test_story_selector.TestDevigP3.test_oo_e
 test_oo_epc_sums_to_one (test_story_selector.TestDevigP3.test_oo_epc_sums_to_one) ... ok
 test_dc_rho_raises_draw_probability (test_story_selector.TestGrid.test_dc_rho_raises_draw_probability) ... ok
 test_grid_matches_model_core (test_story_selector.TestGrid.test_grid_matches_model_core)
-Cross-check against G.O.A.T. model_core.scoreline_grid. ... ok
+Cross-check against GOAT AI model_core.scoreline_grid. ... ok
 test_grid_sums_to_one (test_story_selector.TestGrid.test_grid_sums_to_one) ... ok
 test_half_tensor_sums_to_one (test_story_selector.TestGrid.test_half_tensor_sums_to_one) ... ok
 test_time_weight_xi_confirmed (test_story_selector.TestGrid.test_time_weight_xi_confirmed) ... ok

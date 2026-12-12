@@ -12,8 +12,8 @@ outcomes.jsonl.
 ROW SCHEMA (one JSON object per line; key = (date, eventId, type_key))
 ---------------------------------------------------------------------
     date, eventId, home, away, league, kickoff_wat
-    type_key, market_type (G.O.A.T. canonical family + outcome), is_pick,
-    tier (None -- G.O.A.T. has no ORACLE tiers; the slip membership is
+    type_key, market_type (GOAT AI canonical family + outcome), is_pick,
+    tier (None -- GOAT AI has no ORACLE tiers; the slip membership is
     recorded in slip_kinds instead)
     p_raw            raw_prob / 100 (the board's stated chance, BEFORE the
                      band discount -- the fit input; the band-discounted
@@ -47,7 +47,7 @@ ROW SCHEMA (one JSON object per line; key = (date, eventId, type_key))
     outcome          1 win | 0 loss | "push" | "half_win" | "half_loss" |
                      null (ungradable)
     score, result_source, unsettleable_reason
-    combined_score   G.O.A.T. reporting-only score (Edge 40 / Confidence 20 /
+    combined_score   GOAT AI reporting-only score (Edge 40 / Confidence 20 /
                      Data 15 / LowVar 0 / News 10) — a number on the
                      verdict, never a ranking input (Phase 7)
     pivoted, thin_data, slip_kinds (slips this pick was a leg of)

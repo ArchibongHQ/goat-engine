@@ -1,4 +1,4 @@
-"""Build the G.O.A.T. EARLY PASS analysis for 6 Dec 2026 (24 fixtures, 00:00-06:00 WAT).
+"""Build the GOAT AI EARLY PASS analysis for 6 Dec 2026 (24 fixtures, 00:00-06:00 WAT).
 Rules: plan §6 rules 13, 16-26 and §15. Poisson goals model from rule-20
 attack/defence estimator; blended 1X2 probabilities (Poisson + preview models);
 margin removal per market group; rule-25 EV method for DNB/DC/refund markets;

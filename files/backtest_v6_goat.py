@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Backtest v6 for G.O.A.T. — snapshot replay + walk-forward (ORACLE import item 4).
+"""Backtest v6 for GOAT AI — snapshot replay + walk-forward (ORACLE import item 4).
 
 Adapted from ORACLE ``tools/backtest_v6.py`` (HEAD 184ce80d, 1242 lines;
 verified identical against the repo 1 Dec 2026) and
@@ -25,12 +25,12 @@ VERBATIM (structure + constants + decision rules):
   lines through the grading rules, as ORACLE does.
 
 ADAPTED (inputs, never the decision rules):
-- Inputs are G.O.A.T.'s archive, not ORACLE's ``.tmp``: per-date
+- Inputs are GOAT AI's archive, not ORACLE's ``.tmp``: per-date
   ``events.json`` (one snapshot per date, not gzipped archives) +
   ``results_<date>.json`` files. Results files come from item 5; until
   they exist, the Bookie-snapshot replay runs on SYNTHETIC results
   in temp dirs only — never invented real results.
-- ``event_legs_goat`` reads G.O.A.T.'s events.json market shape
+- ``event_legs_goat`` reads GOAT AI's events.json market shape
   (``markets: [{id, specifier, outcomes: {desc: odds}}]``) instead of
   ORACLE's ``allMarkets`` list shape. Same leg dicts out.
 - De-vig power/shin: the equations are copied from
@@ -42,13 +42,13 @@ ADAPTED (inputs, never the decision rules):
   2.5/97.5 — implemented with ``random.Random(seed)``.
 - ``run_v6``'s maps/costs come from ORACLE's ``hfpts_calibration`` +
   ``hfpts_pool_v6`` + ``hfpts_routing`` modules, which do not exist in
-  G.O.A.T. The G.O.A.T. walk-forward fits the §15 calibration band map
+  GOAT AI The GOAT AI walk-forward fits the §15 calibration band map
   on earlier days only (band gap = mean implied − observed win rate)
   and applies it as ``p_hat``; there is no routing and no v6 pool.
   The substitution is explicit in ``run_v6_goat``'s docstring.
 - The v6 pool / slips arms (``hfpts_slips_v6``, ``hfpts_flags``,
   ``_audit_report`` / ``_paired_report`` / D1 gate) are ORACLE-live
-  machinery, not imported: G.O.A.T.'s slip builders are the 22
+  machinery, not imported: GOAT AI's slip builders are the 22
   categories in the plan (§14), scored by ``backtest_harness.
   replay_snapshot``. This module scores legs and the Top-40 shape.
 
@@ -63,7 +63,7 @@ FOOTBALL-DATA ADAPTER (``fd_csv_to_days``):
 - METHOD VALIDATION ONLY, stamped on every output: football-data odds
   are Avg/Max/Betfair consensus closing odds, NOT Bookie prices.
   It validates the estimation method and calibrates the gate; it NEVER
-  validates G.O.A.T.'s actual prices.
+  validates GOAT AI's actual prices.
 
 WALKFORWARD LIMITATION (documented, not built): the walkforward gate
 (``significance_gate.significance_accept_gate``) CANNOT use
@@ -103,7 +103,7 @@ COMPARE_DEVIG_SEED = 7
 FD_LABEL = ("METHOD VALIDATION ONLY — football-data odds are Avg/Max/"
             "Betfair consensus closing odds, NOT Bookie prices. "
             "This corpus validates the estimation method and calibrates "
-            "the gate; it NEVER validates G.O.A.T.'s actual prices.")
+            "the gate; it NEVER validates GOAT AI's actual prices.")
 
 
 def _pair(a, b):
@@ -327,7 +327,7 @@ def grade_leg(market_id, result, line, desc, odds):
     return (outcome, pnl_units(outcome, odds))
 
 
-# market id -> family label (ORACLE family_of_mid equivalent, G.O.A.T. names)
+# market id -> family label (ORACLE family_of_mid equivalent, GOAT AI names)
 MARKET_FAMILY = {"1": "1x2", "10": "double_chance", "18": "totals",
                  "19": "team_goals", "20": "team_goals", "68": "halves",
                  "90": "halves", "166": "corners", "900300": "corners",
@@ -448,7 +448,7 @@ PROB_FNS = {"market": lambda leg: leg["p"], "power": _devig_p("power"),
             "shin": _devig_p("shin")}
 
 
-# ── Leg building (G.O.A.T. events.json shape) ───────────────────────
+# ── Leg building (GOAT AI events.json shape) ───────────────────────
 
 def _float(x):
     try:
@@ -458,9 +458,9 @@ def _float(x):
 
 
 def event_legs_goat(ev, res):
-    """All gradeable legs of one G.O.A.T. event.
+    """All gradeable legs of one GOAT AI event.
 
-    Reads G.O.A.T.'s events.json market shape — ``odds.markets`` is a
+    Reads GOAT AI's events.json market shape — ``odds.markets`` is a
     list of ``{id, specifier, outcomes: {desc: odds}}`` — and returns
     the same leg dicts ORACLE's ``event_legs`` returns: ``won`` is
     True/False, or None for a refund (push / half-settle carries no
@@ -532,7 +532,7 @@ def _parse_kickoff(ev):
 
 
 def _is_senior(ev):
-    """Senior filter (verbatim rule, G.O.A.T. shape): the packet's level
+    """Senior filter (verbatim rule, GOAT AI shape): the packet's level
     field says Senior, and the ORACLE SENIOR_EXCLUDE regex finds nothing
     in home/away/league. Junior (U21/U23), women's and reserve fixtures
     are excluded from the v6 replay — they are scored separately by the
@@ -547,7 +547,7 @@ def load_days_goat(archive_root, results_dir=None, d_from=None, d_to=None):
     """({date: [legs]}, {date: graded fixtures}) for days with >=
     MIN_FIXTURES graded senior fixtures.
 
-    Verbatim load_days rules, G.O.A.T. inputs: one events.json per dated
+    Verbatim load_days rules, GOAT AI inputs: one events.json per dated
     folder (the day's first — and only — snapshot); results from
     ``results_<date>.json`` in ``results_dir`` (default: the dated
     folder itself). A rescheduled fixture counts on its first date
@@ -815,7 +815,7 @@ def run(days, prob="market", floors=(1.0, 1.05, 1.10, 1.15, 1.20, 1.30),
     return out
 
 
-# ── Walk-forward (run_v6 shape, G.O.A.T. band-map fit) ─────────────
+# ── Walk-forward (run_v6 shape, GOAT AI band-map fit) ─────────────
 
 def _fit_band_map(train_legs):
     """Fit the §15 calibration band map on train legs only: per
@@ -849,12 +849,12 @@ def _apply_band_map(p, gaps):
 
 def run_v6_goat(days, min_train_days=7, window_days=120, top_k=40,
                 n_boot=COMPARE_DEVIG_BOOT, seed=COMPARE_DEVIG_SEED):
-    """Walk-forward replay of the G.O.A.T. board: the calibration band
+    """Walk-forward replay of the GOAT AI board: the calibration band
     map for day D is fitted on earlier days only.
 
     ORACLE's ``run_v6`` fits ``hfpts_calibration`` maps + costs on
     earlier days and reprices the pool; those modules do not exist in
-    G.O.A.T., so the fitted object here is the plan §15 band map
+    GOAT AI, so the fitted object here is the plan §15 band map
     (band gap = mean implied − observed win rate), applied as p_hat.
     Everything else is the run_v6 shape: ``min_train_days=7`` (a day is
     a test day only with ≥7 earlier days), ``window 120d`` (train dates
@@ -963,7 +963,7 @@ def run_v6_goat(days, min_train_days=7, window_days=120, top_k=40,
                  "last_date": dates[-1] if dates else None,
                  "note": ("Band map fitted on earlier days only (walk-forward). "
                           "ORACLE's hfpts_calibration maps/costs are NOT used: "
-                          "they do not exist in G.O.A.T.; the fitted object is "
+                          "they do not exist in GOAT AI; the fitted object is "
                           "the plan §15 band map.")},
         "pool_per_day": per_day,
         "calibration": cal,
@@ -1144,7 +1144,7 @@ def fd_csv_to_days(fd_dir, seasons=("2122", "2223", "2324", "2425", "2526"),
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="G.O.A.T. backtest v6 (ORACLE skeleton, adapted).")
+    ap = argparse.ArgumentParser(description="GOAT AI backtest v6 (ORACLE skeleton, adapted).")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("replay", help="replay the Bookie snapshot archive")
     p.add_argument("archive_root")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verifier_independence.py — G.O.A.T. Phase 1, D3 + D23 (approved 3 Dec 2026).
+"""verifier_independence.py — GOAT AI Phase 1, D3 + D23 (approved 3 Dec 2026).
 
 D3 Verifier independence. The verifier must NOT just recompute the same
 Poisson from the same data — that is a reproducibility check (already
@@ -236,7 +236,7 @@ def label_disagreement(engine_p, verifier_p, engine_best=None,
 # already uses, so re-using Poisson here would not be independent).
 #
 # Constants below are PRIORS to be fitted at the 30-day gate from
-# G.O.A.T.'s own scored population — they are not literature values
+# GOAT AI's own scored population — they are not literature values
 # and must not be quoted as such.
 
 PI_LEARNING_RATE = 0.05     # rating update per goal-difference error

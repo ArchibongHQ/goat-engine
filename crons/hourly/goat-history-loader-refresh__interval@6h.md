@@ -1,6 +1,6 @@
 ---
 id: goat-history-loader-refresh
-title: G.O.A.T. history DB refresh — re-run the loader as backfill lands
+title: GOAT AI history DB refresh — re-run the loader as backfill lands
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -16,7 +16,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","provider":"main","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-G.O.A.T. historical database refresh (Karpathy Loop Phase 1, Step 5). Peter ordered 3 Dec 2026 ~11:02 WAT: keep filling the database until everything is grabbed or all that can be got. The backfill lands new days continuously; this job folds them into the database.
+GOAT AI historical database refresh (Karpathy Loop Phase 1, Step 5). Peter ordered 3 Dec 2026 ~11:02 WAT: keep filling the database until everything is grabbed or all that can be got. The backfill lands new days continuously; this job folds them into the database.
 
 Loader: ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/load_goat_history.py — one idempotent script, full reload, ~4–6 min per run. Database: ~/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db (LIVE — landed in live files at the Phase 1 exit review, 3 Dec ~23:49 WAT). The loader reads the backfill inbox from the staging dir (read-only input) and writes ONLY the live DB.
 

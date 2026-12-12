@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Significance accept-gate for G.O.A.T. calibration changes.
+"""Significance accept-gate for GOAT AI calibration changes.
 
 ORACLE import item 4 (gate half) — built 1 Dec 2026, staging in
 ~/workspace/daily-runs/2026-12-01/builds/item4/.
@@ -17,18 +17,18 @@ identical against the repo 1 Dec 2026):
     ADVISORY ONLY — never auto-applies.
 
 The record source is adapted: ORACLE reads AnalysisRecord +
-ResolutionRecord pairs from the GBrain ledger; G.O.A.T. reads item 5's
+ResolutionRecord pairs from the GBrain ledger; GOAT AI reads item 5's
 outcomes dataset (``build_rows`` output — one row per candidate with
 1X2 probabilities + outcome). The gate function itself is unchanged.
 
 One deliberate deviation, documented: ORACLE's bootstrap uses the
-unseeded global ``random`` module. G.O.A.T. seeds it (``random.Random(7)``,
+unseeded global ``random`` module. GOAT AI seeds it (``random.Random(7)``,
 the same seed ``compare_devig`` uses) so the same inputs always give the
 same interval — a gate that changes its answer between runs is not a
 gate. At seed 7 the numbers are the ORACLE numbers; the seed only
 removes run-to-run jitter.
 
-A second, G.O.A.T.-only extension: ``trials``. Every weight/config
+A second, GOAT AI-only extension: ``trials``. Every weight/config
 variant the review tried counts as a trial; with trials > 1 the floor
 is multiplied by sqrt(trials) and the CI level is Bonferroni-adjusted
 to 1 - 0.05/trials. At trials=1 the function IS the ORACLE gate
@@ -174,7 +174,7 @@ def significance_accept_gate(baseline, candidate, min_n=MIN_N,
     }
 
 
-# ── Trial-count deflation (G.O.A.T. extension, trials=1 is verbatim) ─
+# ── Trial-count deflation (GOAT AI extension, trials=1 is verbatim) ─
 
 def deflated_floor(trials):
     """Effect floor after the trial-count adjustment.
@@ -516,7 +516,7 @@ def gate_check_for_review(scored_rows, candidate_rows=None, trials=1,
     config (new weights / new band map). Pairs are aligned by row order
     (the gate uses min(n_baseline, n_candidate), as ORACLE does).
     ``trials``: number of weight/config variants the review tried —
-    every variant tried counts (G.O.A.T. extension; trials=1 is the
+    every variant tried counts (GOAT AI extension; trials=1 is the
     verbatim ORACLE gate).
 
     DOCUMENTED: the 2 Dec 06:30 review scores ~263 rows (v3 62 + v4 70
@@ -664,7 +664,7 @@ def write_report(result, path):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(
-        description="Significance accept-gate for G.O.A.T. calibration changes.")
+        description="Significance accept-gate for GOAT AI calibration changes.")
     ap.add_argument("--results", required=True,
                     help="results JSON: list of scored rows, or {\"rows\": [...]}")
     ap.add_argument("--candidate-results", default=None,

@@ -39,7 +39,7 @@ from reader_constants import (
 )
 
 SYSTEM_PROMPT = (
-    "You are the G.O.A.T. second reader. You read ONE finished board "
+    "You are the GOAT AI second reader. You read ONE finished board "
     "leg and the evidence trail for that leg only. You may KEEP the "
     "leg, DOWNGRADE its displayed confidence (haircut 5, 10 or 15 "
     "points), or VETO it. A veto means the leg ships with a "

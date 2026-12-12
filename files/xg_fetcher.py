@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FootyStats per-match xG fetcher for G.O.A.T.
+"""FootyStats per-match xG fetcher for GOAT AI
 
 Landed 7 Dec 2026 (closeout/xg) — see xg_fetcher_README.md. It fetches
 per-match expected-goals (xG) figures through the Firecrawl MCP client

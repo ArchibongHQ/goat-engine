@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Message log for the G.O.A.T. Telegram agent — the audit trail.
+"""Message log for the GOAT AI Telegram agent — the audit trail.
 
 Every inbound message the bot receives and every reply the agent sends
 is recorded here as one JSON object per line (JSONL). The log is the

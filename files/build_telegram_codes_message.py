@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Telegram codes-text companion message for a G.O.A.T. run.
+"""Build the Telegram codes-text companion message for a GOAT AI run.
 
 Reads a run folder (codes.json, slips.json, verdicts.json, optionally
 booking_<date>.json) and writes <run folder>/telegram_codes_message.txt
@@ -244,7 +244,7 @@ def build(run_dir, date):
                                    day.strftime("%b"), day.year)
 
     lines = []
-    lines.append("G.O.A.T. — %s" % header_date)
+    lines.append("GOAT AI — %s" % header_date)
     lines.append("%d selections / %d no-bets (%d fixtures)"
                  % (len(selections), len(no_bets), len(verdicts)))
     lines.append("")
@@ -419,7 +419,7 @@ def build(run_dir, date):
 
 def main(argv):
     parser = argparse.ArgumentParser(
-        description="Build telegram_codes_message.txt for a G.O.A.T. run "
+        description="Build telegram_codes_message.txt for a GOAT AI run "
                     "folder (staged E4 patch 02).")
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--date", default=None,

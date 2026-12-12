@@ -3,9 +3,9 @@
 
 Adapted from ORACLE `tools/settlement/closing_odds.py` + `tools/
 closing_odds_snapshot.py` (verbatim copies in oracle_closing_odds.py and
-oracle_closing_odds_snapshot.py). G.O.A.T. adaptations: the Bookie
+oracle_closing_odds_snapshot.py). GOAT AI adaptations: the Bookie
 factsCenter/event endpoint is read with curl (pipeline transport rule)
-against G.O.A.T.'s own E2 endpoint, and candidates come from a verdicts
+against GOAT AI's own E2 endpoint, and candidates come from a verdicts
 file (one row per SELECTION verdict) instead of a method file.
 
 HOW IT RUNS (pipeline step, closing capture):
@@ -126,7 +126,7 @@ analysis-time odds, retrieved_at ~00:37 on 1 Dec) is the FALLBACK when
 no stamp exists yet. The board price is NOT a substitute for odds_open
 against the same close (it would make movement a function of CLV).
 Movement = (odds_open - close) / odds_open, null without a stamped open.
-[G.O.A.T. docstring correction, A5 ratification 1 Dec 2026: the previous
+[GOAT AI docstring correction, A5 ratification 1 Dec 2026: the previous
 paragraph claimed the stamper could not be located. That was stale the
 day item 4 located it; this paragraph replaces it. No code changes.]
 
@@ -1141,7 +1141,7 @@ def latest_closing(rows, event_id, market_id=None, specifier=None, outcome=None)
 def movement(odds_open, odds_close):
     """Price movement from the OPENING price to the close.
 
-    (odds_open - close) / odds_open. odds_open is G.O.A.T.'s own
+    (odds_open - close) / odds_open. odds_open is GOAT AI's own
     opening price (the stamped odds_open -- see odds_open.py -- falling
     back to the events.json first scrape), NOT the board price. None when
     either price is unusable; never 0 by default.

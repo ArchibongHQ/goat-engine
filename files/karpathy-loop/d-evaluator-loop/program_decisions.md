@@ -28,7 +28,7 @@ and before "## 1.2 Standing rules the loop must respect".
 > trend, pattern or expected event, bet market outcome."
 
 This is the **PRIMARY OBJECTIVE** for the engine, the story selector and the
-verifier, in line with G.O.A.T.'s story-first objective to target hit rates.
+verifier, in line with GOAT AI's story-first objective to target hit rates.
 Operative meaning: for each fixture, every market the pipeline acquired must be
 priced, analysed and considered before a selection is made, and the selection is
 the market the data best supports — a repeated trend, a pattern, or an expected

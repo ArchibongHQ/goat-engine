@@ -1,6 +1,6 @@
 ---
 id: goat-backfill-watchdog
-title: G.O.A.T. backfill watchdog — restart the results backfill if it died
+title: GOAT AI backfill watchdog — restart the results backfill if it died
 enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -16,7 +16,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"5d1f7251-e353-4ba8-8030-97a0bc28e060","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-G.O.A.T. SportyBet results backfill watchdog (Karpathy Loop Phase 1, Step 1). Peter ordered 3 Dec 2026 ~11:02 WAT: keep filling the historical database with retries, respecting platform limits, until everything is grabbed or all that can be got.
+GOAT AI SportyBet results backfill watchdog (Karpathy Loop Phase 1, Step 1). Peter ordered 3 Dec 2026 ~11:02 WAT: keep filling the historical database with retries, respecting platform limits, until everything is grabbed or all that can be got.
 
 Staging: ~/workspace/scratch/karpathy-loop-phase1-2026-12-03/a-backfill/
 Runner: one day at a time — `python3 backfill_e2.py --dates <next day>` (never --all, never ./run_backfill.sh). The list sweep is complete (364 ids files in ids/); only the E2 sweep still advances, one day per tick, newest unfinished day first. Resumable from state_e2.json and the per-event files; safe to re-run. Single-instance guard: flock on ~/workspace/scratch/karpathy-loop-phase1-2026-12-03/a-backfill/backfill.lock — NEVER start a second runner. The scripts already pace themselves (2.0 s between requests, 3.0 s in the 04:00–06:30 and 11:30–13:00 pipeline windows) and retry rate-limit (bizCode 19411) with escalating backoff. Do not change the pacing or the retry logic.

@@ -93,7 +93,7 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
         self.assertEqual(existing, dl.SENT)
 
     def test_resend_after_superseded_keeps_old_entry(self):
-        text = "G.O.A.T. codes\nStrongest 5 — P7ZY29 — 5 legs @8.09\n"
+        text = "GOAT AI codes\nStrongest 5 — P7ZY29 — 5 legs @8.09\n"
         proof = dl.proof_for_text(text)
         key = dl.record_intent(self.ledger, self.date,
                                dl.ARTIFACT_CODES_TEXT, self.chat,
@@ -164,7 +164,7 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
         self.assertNotEqual(key4, key3)
 
     def test_content_hash_and_length(self):
-        text = "G.O.A.T. — Wednesday 10 Dec 2026\nSlip codes — QV2EF0\n"
+        text = "GOAT AI — Wednesday 10 Dec 2026\nSlip codes — QV2EF0\n"
         proof = dl.proof_for_text(text)
         # The hash recomputes from the source bytes.
         self.assertEqual(proof["byte_length"], len(text.encode("utf-8")))

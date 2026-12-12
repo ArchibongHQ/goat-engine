@@ -57,7 +57,7 @@ separable, individually reported corrections:
 
         p_i* = (1 - s) * ĉ_i + s * a_i,   a_i = 1 / odds_i (raw implied)
 
-    s = SHRINK_TO_MARKET (default 0.20, INTERIM — fitted on G.O.A.T.'s
+    s = SHRINK_TO_MARKET (default 0.20, INTERIM — fitted on GOAT AI's
     own scored picks at the 30-day gate; it may go to 0 if scored data
     shows confidence is already honest).
 
@@ -85,7 +85,7 @@ separable, individually reported corrections:
         honest = copula_product * (1 - h) ** (n - 1)
 
     h = HAIRCUT_PER_LEG (default 0.005, INTERIM — measured on
-    G.O.A.T.'s own booked codes at the 30-day gate, per the plan's
+    GOAT AI's own booked codes at the 30-day gate, per the plan's
     proof test: "the acca gap is measured, not assumed from another
     market").
 
@@ -160,7 +160,7 @@ except ImportError:  # pragma: no cover - staging without the verifier
     screen_outcome = None
     _P8_AVAILABLE = False
 
-# Interim parameters — ALL unfitted. Each is measured on G.O.A.T.'s own
+# Interim parameters — ALL unfitted. Each is measured on GOAT AI's own
 # scored picks / booked codes at the 30-day gate (D10/D11 territory);
 # until then they are stated defaults, not fitted constants.
 SHRINK_TO_MARKET = 0.20   # (a) shrink of each leg claim toward 1/odds

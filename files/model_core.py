@@ -1,4 +1,4 @@
-"""G.O.A.T. fitted-model foundation (ORACLE import item 8) — model_core.py.
+"""GOAT AI fitted-model foundation (ORACLE import item 8) — model_core.py.
 
 PURE functions only: no I/O, no clock, no network, stdlib ``math`` only
 (no numpy / scipy). This module is the FOUNDATION for the fitted model
@@ -79,7 +79,7 @@ so coverage stays honest — that pricing lives outside this module.
 
 NO-FLIP GATE — READ BEFORE FITTING ANYTHING
 --------------------------------------------
-The FIT itself is NOT run until 30 scored days of G.O.A.T.'s own picks
+The FIT itself is NOT run until 30 scored days of GOAT AI's own picks
 exist AND the entry-4 significance gate PASSES. ``evaluate_vs_market``
 is a stub that enforces that: it returns "insufficient-data" below
 minN 300, "no-flip" unless the model beats the market on BOTH Brier
@@ -106,8 +106,8 @@ Limits (stated plainly)
   (<= 2.5) and is reported as ``grid_total`` wherever it matters.
 - ``fit_rho`` is a SCAFFOLD: a grid search over rho on supplied matches
   with model lambdas attached. It needs >= 30 matches and is provisional
-  until fitted on G.O.A.T.'s own scored ledger after 30 days.
-- Nothing here is calibrated on G.O.A.T.'s live picks yet — there are
+  until fitted on GOAT AI's own scored ledger after 30 days.
+- Nothing here is calibrated on GOAT AI's live picks yet — there are
   none. The interim calibration map (SS15) remains the live map until
   the fitted layer clears the gate.
 """
@@ -967,7 +967,7 @@ def fit_rho(league_matches):
     matches — returns rho 0.0, log_likelihood None). The 0-0 / 1-0 /
     0-1 / 1-1 matches are counted as n_low_scorelines because rho
     only moves those four cells.
-    Limits: scaffold only. The production rho is fitted on G.O.A.T.'s
+    Limits: scaffold only. The production rho is fitted on GOAT AI's
     own scored ledger after 30 scored days (per-league, from outcome
     rows for every candidate), NOT on football-data history. A rho
     fitted on < 30 matches, or on a league whose lambda estimator
@@ -990,7 +990,7 @@ def fit_rho(league_matches):
                       "max log-likelihood over Dixon-Coles pmf",
             "note": (
                 "scaffold — needs >= %d matches with model lambdas; "
-                "production rho is fitted per league on G.O.A.T.'s own "
+                "production rho is fitted per league on GOAT AI's own "
                 "scored ledger after 30 scored days" % _MIN_FIT_RHO_MATCHES
             ),
         }
@@ -1042,7 +1042,7 @@ def fit_rho(league_matches):
                   "max log-likelihood over Dixon-Coles pmf",
         "note": (
             "scaffold — provisional until fitted per league on "
-            "G.O.A.T.'s own scored ledger after 30 scored days"
+            "GOAT AI's own scored ledger after 30 scored days"
         ),
     }
 
