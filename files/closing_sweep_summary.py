@@ -64,7 +64,10 @@ def _parse_date(name):
         return None
 
 
-def _load_json_list(path):
+def _load_json_list(path, slim=False):
+    if slim:
+        import fixture_stream
+        return fixture_stream.load_slim_fixtures(path)
     """A verdicts/events file -> list. Missing or corrupt degrades to
     [] (a missing board is normal before it exists)."""
     try:
@@ -186,7 +189,7 @@ def load_next_day_early(run_dir):
     fx_path, v_path = next_day_early_paths(run_dir)
     if fx_path is None:
         return [], []
-    return _load_json_list(fx_path), _load_json_list(v_path)
+    return _load_json_list(fx_path, slim=True), _load_json_list(v_path)
 
 
 def append_tick_record(run_dir, record):
@@ -272,8 +275,8 @@ def compute_summary(run_dir, now=None):
 
     verdicts = _load_json_list(os.path.join(run_dir, "verdicts.json"))
     verdicts += _load_json_list(os.path.join(run_dir, "early_verdicts.json"))
-    fixtures = _load_json_list(os.path.join(run_dir, "events.json"))
-    fixtures += _load_json_list(os.path.join(run_dir, "early_events.json"))
+    fixtures = _load_json_list(os.path.join(run_dir, "events.json"), slim=True)
+    fixtures += _load_json_list(os.path.join(run_dir, "early_events.json"), slim=True)
 
     scored = {}
     for v in verdicts:
@@ -458,8 +461,8 @@ def maybe_finalize(run_dir, now=None):
     # has passed.
     verdicts = _load_json_list(os.path.join(run_dir, "verdicts.json"))
     verdicts += _load_json_list(os.path.join(run_dir, "early_verdicts.json"))
-    fixtures = _load_json_list(os.path.join(run_dir, "events.json"))
-    fixtures += _load_json_list(os.path.join(run_dir, "early_events.json"))
+    fixtures = _load_json_list(os.path.join(run_dir, "events.json"), slim=True)
+    fixtures += _load_json_list(os.path.join(run_dir, "early_events.json"), slim=True)
     kos = [_kickoff_of(r) for r in verdicts + fixtures
            if isinstance(r, dict)]
     kos = [ko for ko in kos if ko is not None]
