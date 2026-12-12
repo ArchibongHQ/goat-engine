@@ -65,22 +65,18 @@ class TestBatchC(unittest.TestCase):
         assert gate(v)["verdict"] == "SELECTION"
         assert v["story_disagrees"] is True
 
-    def test_missing_or_stale_odds_check_gates(self):
+    def test_missing_or_stale_odds_check_no_longer_gates_f346(self):
+        # Peter 12 Dec: stale-odds gate removed; acquired day odds
+        # ship, booking live-verifies gone/buffer only.
         v = gate(sel(odds_check=None))
-        # F-345: odds-only violation is provisional pending refresh;
-        # remaining_violations still blocks slips/booking, and a
-        # re-gate without refresh makes it a truthful NO_BET.
-        assert v["verdict"] == "SELECTION" and v["needs_odds_refresh"]
-        assert bg.remaining_violations([v])
-        bg.apply_board_gate([v], {}, {}, defer_odds_refresh=False)
-        assert v["verdict"] == "NO_BET"
+        assert v["verdict"] == "SELECTION"
+        assert "needs_odds_refresh" not in v
+        assert not bg.remaining_violations([v])
         stale = sel(odds_retrieved_at=(datetime.now(timezone.utc)
                                        - timedelta(hours=18)).isoformat())
         v = gate(stale)
-        assert v["needs_odds_refresh"]
-        bg.apply_board_gate([v], {}, {}, defer_odds_refresh=False)
-        assert v["verdict"] == "NO_BET"
-        assert v["no_bet_reason_code"] == "odds_check_gate"
+        assert v["verdict"] == "SELECTION"
+        assert v["odds_age_hours"] > 17  # age still recorded truthfully
 
     def test_xg_basis_and_news_cap(self):
         v = sel(news_rows_verified=0); dh.reconcile(v, now=NOW)
