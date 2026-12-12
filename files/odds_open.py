@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opening-odds stamping + movement for G.O.A.T. (ORACLE import item 4).
+"""Opening-odds stamping + movement for GOAT AI (ORACLE import item 4).
 
 LOCATED, not deviated: ORACLE's ``run._stamp_odds_open`` was found at
 ``tools/oracle_engine/run.py:960`` (HEAD 184ce80d, fetched live 1 Dec
@@ -24,9 +24,9 @@ What it does (ORACLE WS8 / D9, verbatim semantics):
 - Unreadable store/file = start empty. Returns the number of
   candidates stamped.
 
-G.O.A.T. adaptations (shape only, never the rule):
+GOAT AI adaptations (shape only, never the rule):
 - ORACLE keys candidates ``eventId|type_key`` from method-file records
-  (``records[].candidates[]``). G.O.A.T. has no ``type_key``; the key
+  (``records[].candidates[]``). GOAT AI has no ``type_key``; the key
   is ``eventId|market_family|market|outcome`` from a verdicts file
   (``verdicts[_v6_corrected].json`` — a list of verdict dicts). The
   first-write-wins rule is unchanged.
@@ -44,7 +44,7 @@ entry-4 brief asked for the locate-or-deviate answer and the movement
 metric; the significance gate reads RPS/ROI only. Item 5's build_rows
 consumes ``odds_open``/``movement`` per candidate.
 
-Where it is called in G.O.A.T. (integration note for the coordinator):
+Where it is called in GOAT AI (integration note for the coordinator):
 after the analysis step writes the day's verdicts file, and again on
 any later run of the same date (midday refresh / re-run) — the second
 run stamps the first run's prices. It is a post-analysis step, NOT an

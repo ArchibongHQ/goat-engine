@@ -1,4 +1,4 @@
-"""engine — the G.O.A.T. engine's internal self-check (Phase 5, 10 Dec 2026).
+"""engine — the GOAT AI engine's internal self-check (Phase 5, 10 Dec 2026).
 
 The standalone Goal Verifier is gone. Its eleven files moved here, into
 the engine, and are now engine-internal modules — not a separate checker

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Early-pass stats acquisition for the G.O.A.T. 2 Dec 2026 early pass.
+"""Early-pass stats acquisition for the GOAT AI 2 Dec 2026 early pass.
 
 Replicates acquire.py stages 2-3 (gismo stats + external enrichment)
 for the 6 early fixtures in early_events.json (odds already acquired by

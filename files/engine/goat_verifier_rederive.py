@@ -10,7 +10,7 @@ checks the arithmetic, which was never the broken part).
 
 INDEPENDENCE (ORACLE D20): stdlib only. ZERO imports from the analysis
 path, from validate_board.py, from verify_board.py, or from any other
-G.O.A.T. module. Every formula is implemented from scratch in this file
+GOAT AI module. Every formula is implemented from scratch in this file
 (Poisson probabilities, margin-removed de-vig, the rule-25 EV edge,
 half-win rates, shrinkage). The p_mm model lives in
 goat_verifier_market_model.py, which is itself self-contained; this file

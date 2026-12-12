@@ -41,7 +41,7 @@ gate is run per family (the ``family`` label is carried in every report)
 and a w ≈ 0 on 1X2 says nothing about corners.
 
 06:30 REVIEW FRAMING (Pitcan): report calibration slope separately from
-sharpness, and report the pool weight of G.O.A.T.'s own judgement vs the
+sharpness, and report the pool weight of GOAT AI's own judgement vs the
 market fair price. ``review_block`` does exactly that: slope/intercept
 from an OLS recalibration regression, sharpness (spread of the forecasts),
 and w for the judgement probabilities vs the market fair triple.

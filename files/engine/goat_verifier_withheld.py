@@ -8,7 +8,7 @@ and fixed via a withheld-event + watcher + fix loop.
 
 SAFE SHAPE (copied from ORACLE's withheldBoardView, per correction C2 —
 ORACLE retired its page on 22 Nov 2026 after it leaked 12 unchecked
-booking codes; G.O.A.T. sends the page anyway, so the page must be
+booking codes; GOAT AI sends the page anyway, so the page must be
 provably code-free):
 - Every list is emptied: no selections, no slips, no codes, no odds, no
   markets.
@@ -78,7 +78,7 @@ def build_withheld_page(verdict, fix_note=None):
     if self_check_page("<p>%s</p>" % _escape(follow)):
         follow = default_follow
     html = (
-        "<h2>G.O.A.T. board withheld — %s</h2>\n"
+        "<h2>GOAT AI board withheld — %s</h2>\n"
         "<p>The morning board could not be certified by the verifier, so no picks "
         "are published in this delivery.</p>\n"
         "<p><b>Failing checks:</b> %s</p>\n"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Off-machine backup of the G.O.A.T. archive to Dropbox.
+"""Off-machine backup of the GOAT AI archive to Dropbox.
 
 Approved 7 Dec 2026: compress and keep it there, best
 compression / best practice.

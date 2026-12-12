@@ -1,4 +1,4 @@
-# Heartbeat + stage-lock contract — G.O.A.T. pipeline watchdog
+# Heartbeat + stage-lock contract — GOAT AI pipeline watchdog
 
 **Status:** contract only — the signals defined here DO NOT EXIST today.
 Verified 6 Dec 2026: the 6 Dec run folder has no `coordinator_heartbeat.json`,

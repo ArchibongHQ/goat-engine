@@ -1,4 +1,4 @@
-# G.O.A.T. — Day-30 fit runbook (A8)
+# GOAT AI — Day-30 fit runbook (A8)
 
 **Status:** RUNBOOK ONLY — a document, not code execution. No fit is run by
 writing this runbook. The fit runs only when every prerequisite in §1 is
@@ -14,7 +14,7 @@ model exists to serve calibration. NO-FLIP is a legitimate outcome, not
 a failure.
 
 **Time gate (absolute):** the fit runs **only after 30 scored days** of
-G.O.A.T.'s own picks exist. It is never run on the 1-day archive, never
+GOAT AI's own picks exist. It is never run on the 1-day archive, never
 run early "to see", and never run on football-data history as the
 production fit (D3 is method validation only). If day 30 arrives and a
 prerequisite is unmet, the fit waits — the gate is a floor, not a deadline.
@@ -46,7 +46,7 @@ promotion (A7) before any live use.
 
 ## 1. Prerequisites (all must hold; if any fails, the fit waits)
 
-1. **30 scored days** of G.O.A.T.'s own daily boards exist (2 Dec 2026
+1. **30 scored days** of GOAT AI's own daily boards exist (2 Dec 2026
    through day 30), each with `results.json` settled from gismo +
    BetExplorer under the A5 score path.
 2. **A5 all-candidate outcome rows** are complete: `learning.py` has
@@ -152,7 +152,7 @@ Design: `catboost_pi_ratings_design.md`. Steps:
    - RPS in the realistic band **0.1925–0.21** and competitive with the
      market's ~0.19 bar (the model must be within striking distance of
      the market, not merely better than a coin flip; if it cannot beat
-     the 0.2054–0.2087 ceiling band on G.O.A.T.'s leagues, the verdict
+     the 0.2054–0.2087 ceiling band on GOAT AI's leagues, the verdict
      is NO-FLIP — keep judgement + market);
    - pool weight **w > 0** with the A4 harness's paired-score CI
      excluding zero (w = 0.000 fails however good the RPS looks —

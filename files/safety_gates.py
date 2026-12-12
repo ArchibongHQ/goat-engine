@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safety gates for the G.O.A.T. Telegram agent.
+"""Safety gates for the GOAT AI Telegram agent.
 
 The agent may answer and report, but it may NOT book, re-book, or
 change the board on its own. Any booking action needs BOTH:

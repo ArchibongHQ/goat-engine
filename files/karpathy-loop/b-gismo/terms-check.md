@@ -43,7 +43,7 @@ all of it.
 Source: `https://developer.sportradar.com/sportradar-updates/page/terms-and-conditions`
 — "SPORTRADAR US - MASTER TERMS AND CONDITIONS", last updated 13 Nov 2026,
 read 3 Dec 2026. These terms govern (1) any free trial registered on the
-Sportradar developer website and (2) any Order Form. G.O.A.T. holds neither:
+Sportradar developer website and (2) any Order Form. GOAT AI holds neither:
 we are not a registered trial Customer and have no Order Form, so **no
 licence has been granted to us at all** for Sportradar data or products —
 including the widget backend, which §1.18 defines as a "Product"
@@ -57,7 +57,7 @@ for a non-customer harvesting the backend directly):
   Services/Rights or any related data, content or outputs **for any prediction
   market, trading platform, financial product or similar offering without
   Company's prior written consent**... Any breach shall constitute a material
-  breach." G.O.A.T. is a game-outcome prediction system whose output is
+  breach." GOAT AI is a game-outcome prediction system whose output is
   betting selections — squarely the use pattern this clause reserves to
   written consent.
 - **§2.2(vii)** — Customer must not "reproduce, modify, display, perform,
@@ -137,7 +137,7 @@ site, so Bookie's own terms also govern the data as presented there:
 | Source | What it says | Effect on Step 2 |
 |---|---|---|
 | `stats.fn.sportradar.com/robots.txt` | `User-agent: * / Disallow: /` | All automated access to the gismo host is disallowed |
-| Sportradar Master T&Cs §2.1 | No prediction-market/trading use without prior written consent (material breach) | G.O.A.T. is a prediction system for betting — needs consent it does not have |
+| Sportradar Master T&Cs §2.1 | No prediction-market/trading use without prior written consent (material breach) | GOAT AI is a prediction system for betting — needs consent it does not have |
 | Sportradar Master T&Cs §2.2(vii), §2.3 | Data use only as display on authorised Properties under an Order Form | No Order Form exists; bulk download/store/analyse is outside the grant |
 | Sportradar Master T&Cs §2.10 | No gambling/betting-related use without express written approval | No approval exists |
 | Widget T&Cs for Publishers §2.2(a) | Widget displayed as provided, not edited/changed; licence runs to the publisher | No third-party grant to call the backend directly |
@@ -152,7 +152,7 @@ site, so Bookie's own terms also govern the data as presented there:
   licensed source for the same stats/outcomes data, and it is already the
   plan's system of record. Step 3 should proceed as planned; its trial terms
   (§3 above) permit internal evaluation only, so any trial data used for
-  G.O.A.T. analysis must be re-checked against the trial's internal-use-only
+  GOAT AI analysis must be re-checked against the trial's internal-use-only
   limit before it is relied on beyond evaluation.
 - **Flag for the coordinator / Peter (out of this slice's authority to change):
   the daily pipeline already uses gismo for per-match enrichment** (plan §9

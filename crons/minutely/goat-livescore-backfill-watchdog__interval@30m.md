@@ -1,6 +1,6 @@
 ---
 id: goat-livescore-backfill-watchdog
-title: G.O.A.T. livescore backfill watchdog — restart dead jobs (DISABLED until trial clears)
+title: GOAT AI livescore backfill watchdog — restart dead jobs (DISABLED until trial clears)
 enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -14,7 +14,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-G.O.A.T. Livescore deep-history backfill watchdog (S1 slice, built 6 Dec 2026). Keeps the 364-day backfill jobs alive until everything is grabbed or all that can be got.
+GOAT AI Livescore deep-history backfill watchdog (S1 slice, built 6 Dec 2026). Keeps the 364-day backfill jobs alive until everything is grabbed or all that can be got.
 
 **STATUS: created DISABLED. Do NOT enable until S4 clears the rate trial.** S4 enables it after the trial report is accepted. Never let this watchdog start the backfill before the trial is cleared.
 

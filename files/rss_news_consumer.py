@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rss_news_consumer.py — G.O.A.T. RSS news consumer (Slice B of the RSS adapt).
+"""rss_news_consumer.py — GOAT AI RSS news consumer (Slice B of the RSS adapt).
 
 Implements ORACLE's consumer rules VERBATIM, as proven in
 ~/workspace/scratch/oracle-rss-probe-2026-12-05/ORACLE-RSS-PROBE.md §1.3:

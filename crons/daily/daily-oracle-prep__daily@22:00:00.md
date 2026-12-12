@@ -1,6 +1,6 @@
 ---
 id: daily-oracle-prep
-title: G.O.A.T. — night-before prep, 22:00
+title: GOAT AI — night-before prep, 22:00
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -16,7 +16,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"15bce10d-346d-4696-a656-14e3888a5131","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-Night-before prep for tomorrow's G.O.A.T. daily board (Peter, 5 Dec 2026). Tomorrow is the date after the run starts, in Africa/Lagos. This job warms the slow, date-independent work so the 02:00 run starts warm — it does NOT analyse, book, or deliver anything, and it must never touch the 22:00 early pass's own fixtures or book anything.
+Night-before prep for tomorrow's GOAT AI daily board (Peter, 5 Dec 2026). Tomorrow is the date after the run starts, in Africa/Lagos. This job warms the slow, date-independent work so the 02:00 run starts warm — it does NOT analyse, book, or deliver anything, and it must never touch the 22:00 early pass's own fixtures or book anything.
 
 1. Create tomorrow's run folder ~/workspace/daily-runs/<tomorrow's date>/ if missing. Export GOAT_RUN_DIR to it before running any script. Copy msport.py and early_msport.py from the live files dir (~/workspace/goals/daily-oracle-report-pipeline/files/) into tomorrow's run folder — the 7–8 Dec 2026 folders had no msport.py at all, so the main capture step could not run even if invoked.
 2. Warm the Sportradar gismo season cache: every season in the guide's season list — stats_season_goals, stats_season_topscorers/topassists, stats_season_standings, stats_season_referees, stats_team_squad and the other season-level queries the acquire step reuses. Reuse valid cached raw files; fetch only what is missing or stale. Never invent a value; a query that fails is logged and retried by the 02:00 run, never faked.

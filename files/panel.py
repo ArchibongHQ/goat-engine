@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Results-tally panel for G.O.A.T. boards (ORACLE import item 5b).
+"""Results-tally panel for GOAT AI boards (ORACLE import item 5b).
 
 Thin adapter over ORACLE `tools/settlement/panel.py`, copied VERBATIM
 into oracle_panel.py in this directory (HEAD 184ce80d). The ORACLE module
 is DISPLAY ONLY: nothing in it changes a weight, a gate or a threshold.
-This adapter converts G.O.A.T. scoring rows (from scoring.py) into the
+This adapter converts GOAT AI scoring rows (from scoring.py) into the
 ledger vocabulary oracle_panel reads and re-exports its Brier / log-loss
 / Brier-skill arithmetic.
 
@@ -20,14 +20,14 @@ literature reports it; the P4 benchmark band is stated in RPS) — it
 decides nothing. ``headline_metrics`` below prints log-loss first.
 
 RPS TARGETS KEPT (D15 rule): no RPS target is deleted until a backtest
-on G.O.A.T.'s own picks confirms log-loss separates the engine from a
+on GOAT AI's own picks confirms log-loss separates the engine from a
 placebo better than RPS does (Q1's "What it needs"). Only 1 scored day
 exists, so that backtest CANNOT run yet — ``discrimination_backtest``
 returns "insufficient_data" with the TODO below min_n=300, and the RPS
 targets in significance_gate.py stay, with the TODO recorded. See
 PATCHES.md.
 
-G.O.A.T. ADAPTATIONS:
+GOAT AI ADAPTATIONS:
   * `fair` is the raw implied probability of the price actually taken
     (1/odds), NOT a de-vigged fair -- a pick row carries only its own
     odds, not the full 1X2 ladder, so the market bar is "the price we
@@ -39,7 +39,7 @@ G.O.A.T. ADAPTATIONS:
     probability scores exactly as in ORACLE (p is the NO-PUSH
     conditional win probability); ROI uses every settled row.
   * MIN_SHOW_N stays 20 (a per-family hit rate below n=20 shows "too
-    few"). MIN_REWEIGHT_N is 300 for G.O.A.T. -- the significance gate
+    few"). MIN_REWEIGHT_N is 300 for GOAT AI -- the significance gate
     from the ORACLE import review (minN 300 blocks any weight move;
     ~263 scored rows at the 2 Dec 06:30 review are measurement-only).
     The panel still never acts on it; it is a flag a human reads.
@@ -75,7 +75,7 @@ singles_phrase = op.singles_phrase
 
 MIN_SHOW_N = 20
 #: Below this many decisive rows no weight may ever be changed on the
-#: evidence (G.O.A.T. significance gate, import review minN 300).
+#: evidence (GOAT AI significance gate, import review minN 300).
 MIN_REWEIGHT_N = 300
 
 
@@ -105,9 +105,9 @@ def calibration_block_for_picks(picks):
     """Brier / log-loss of p vs the taken price, claimed vs realised edge.
 
     Returns oracle_panel.calibration_block output over the pick rows,
-    plus G.O.A.T. threshold notes. `fair` here is 1/odds (see the module
+    plus GOAT AI threshold notes. `fair` here is 1/odds (see the module
     docstring) -- the verdict text still reads "ORACLE" inside
-    oracle_panel; the wrapper rewrites it to "G.O.A.T.".
+    oracle_panel; the wrapper rewrites it to "GOAT AI".
     """
     rows = [ledger_row_for_pick(p) for p in picks]
     block = op.calibration_block(rows)
@@ -119,7 +119,7 @@ def calibration_block_for_picks(picks):
                                 "(1/odds), not a de-vigged fair -- a pick row "
                                 "carries only its own odds")
     if block.get("verdict"):
-        block["verdict"] = block["verdict"].replace("ORACLE", "G.O.A.T.")
+        block["verdict"] = block["verdict"].replace("ORACLE", "GOAT AI")
     return block
 
 
@@ -235,7 +235,7 @@ def discrimination_backtest(model_probs, market_probs, placebo_probs,
                             outcomes, min_n=GATE_METRIC_MIN_N,
                             n_bootstrap=1000, seed=GATE_METRIC_SEED):
     """Backtest: does log-loss separate the engine from a placebo better
-    than RPS does, on G.O.A.T.'s own picks? (D15/Q1 "What it needs".)
+    than RPS does, on GOAT AI's own picks? (D15/Q1 "What it needs".)
 
     ``model_probs`` / ``market_probs`` / ``placebo_probs``: parallel
     lists of 1X2 triples; ``outcomes``: parallel "home"/"draw"/"away".
@@ -263,7 +263,7 @@ def discrimination_backtest(model_probs, market_probs, placebo_probs,
         result["status"] = "insufficient_data"
         result["verdict"] = (
             "Backtest cannot run yet: n=%d < min_n=%d scored 1X2 rows. "
-            "No claim is made about log-loss vs RPS on G.O.A.T.'s own "
+            "No claim is made about log-loss vs RPS on GOAT AI's own "
             "picks." % (n, min_n))
         result["todo"] = (
             "TODO (D15): do NOT delete any RPS target until this backtest "
@@ -301,7 +301,7 @@ def discrimination_backtest(model_probs, market_probs, placebo_probs,
     if ll["standardised_separation"] is not None and rp["standardised_separation"] is not None:
         if ll["standardised_separation"] > rp["standardised_separation"]:
             result["verdict"] = (
-                "CONFIRMED on G.O.A.T.'s own picks (n=%d): log-loss "
+                "CONFIRMED on GOAT AI's own picks (n=%d): log-loss "
                 "separates the engine from the placebo better than RPS "
                 "(standardised separation %.2f vs %.2f). RPS targets may "
                 "now be deleted, by human decision." % (
@@ -309,7 +309,7 @@ def discrimination_backtest(model_probs, market_probs, placebo_probs,
                     rp["standardised_separation"]))
         else:
             result["verdict"] = (
-                "NOT CONFIRMED on G.O.A.T.'s own picks (n=%d): RPS "
+                "NOT CONFIRMED on GOAT AI's own picks (n=%d): RPS "
                 "separates at least as well as log-loss (standardised "
                 "%.2f vs %.2f). RPS targets STAY; Wheatcroft's claim "
                 "does not reproduce here — record the negative result." % (

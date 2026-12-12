@@ -1,7 +1,7 @@
-"""G.O.A.T. merged story engine + story-market selector (holistic plan item B1).
+"""GOAT AI merged story engine + story-market selector (holistic plan item B1).
 
 Port (not vendored copy) of ORACLE's live stats-v1 story engine + story-market
-selector, merged with G.O.A.T. rules 17-22. Design doc:
+selector, merged with GOAT AI rules 17-22. Design doc:
 ``goat_story_selector_merge_design.md`` (design only, 1 Dec 2026); plan item B1
 in ``goat_holistic_implementation_plan.md``.
 
@@ -32,7 +32,7 @@ function cites its source file and the adaptation made:
   * ``tools/hfpts_availability.py`` -- adjustment arithmetic only (step 4).
   * ``tools/settlement/grading.py`` -- win/push indicator vectors; Over 2.25
     at exactly 2 goals grades HALF-LOSS (correction C3), never half-win.
-G.O.A.T. counterparts reused by reference (not duplicated): ``model_core.py``
+GOAT AI counterparts reused by reference (not duplicated): ``model_core.py``
 Dixon-Coles grid / Skellam / AH probabilities -- this module carries its own
 small grid implementation so it runs standalone, and ``tests/test_story_selector.py``
 cross-checks the two grids agree (see ``test_grid_matches_model_core``).
@@ -200,12 +200,12 @@ STRONG_GD = 1.50          # goal difference that makes a team strong
 NIL_MU = 0.80             # win-to-nil threshold
 CORNERS_MU = 9.50         # corners total threshold
 PIVOT_CUSHION = 0.25      # ORACLE PR #291 option B -- owner judgement
-PIVOT_MIN_EDGE_PTS = 3.0  # G.O.A.T. rule 18 -- raw edge >= +3 (points)
+PIVOT_MIN_EDGE_PTS = 3.0  # GOAT AI rule 18 -- raw edge >= +3 (points)
 BLEND_W = 0.20            # final_p = 0.2 * p_stats + 0.8 * p_fair (OD3: keep)
 CAL_MIN_N = 300           # story calibration map applies at >=300 settled legs
 COUNT_P_CAP = 0.9         # count-story p_stats cap until a settled map exists
 MIN_VENUE_N = 5           # CONTRACT value -- see findings entry B1-F1 below
-MIN_PLAYED = 5            # ORACLE min_played -- flag threshold in G.O.A.T.
+MIN_PLAYED = 5            # ORACLE min_played -- flag threshold in GOAT AI
 SHRINK_K = 6              # shrunk_rate k (hfpts_cs_model.py SHRINK_N)
 ELO_MIN_N = 5             # Elo blend needs n >= 5 rated games
 H1_SHARE = 0.45           # half_tensor default first-half share
@@ -225,7 +225,7 @@ D5_OVER_CAP = 0.50        # expected total exceeds price-implied by > 0.50
 D5_MEDIUM_STRENGTH = 0.7499
 SIGNAL_CV = 0.25          # percentile approx Phi((r-1)/0.25)
 TOP_CELL_TYPICAL = 0.12   # CORRECT_SCORE signal denominator
-MAX_SLIP_LEGS = 40        # G.O.A.T. ceiling (ORACLE nonsenior_max was 50)
+MAX_SLIP_LEGS = 40        # GOAT AI ceiling (ORACLE nonsenior_max was 50)
 PROMOTION_MIN_N = 50      # per-story promotion bar (OD4)
 PROMOTION_MIN_N_FAMILY = 150  # new market families keep the 150 bar
 KILL_SWITCH_GAP_PTS = 5.0     # suspend if hit rate > 5 pts below final_p
@@ -236,12 +236,12 @@ KILL_SWITCH_GAP_PTS = 5.0     # suspend if hit rate > 5 pts below final_p
 # current-engine report records min_venue_n = 5, citing the CONTRACT
 # (contract/method_params.json, slips.stats;
 # oracle_current_engine.md:72). The CONTRACT value binds: MIN_VENUE_N = 5.
-# In G.O.A.T. it is a FLAG threshold, not a filter (design C6): a fixture
+# In GOAT AI it is a FLAG threshold, not a filter (design C6): a fixture
 # below it takes the thin-data path (league-mean rates, thin_data: true,
 # Data < 40 by construction), never a no-bet.
 
 # Interim band-discount map (plan SS15, approved 1 Dec 2026; fitted on the
-# mechanical Poisson model, NOT on G.O.A.T.'s own picks -- interim only,
+# mechanical Poisson model, NOT on GOAT AI's own picks -- interim only,
 # replaced by a fitted calibration after 30 scored days). Keyed by the band
 # of the implied probability; value is the discount in probability points.
 BAND_DISCOUNT = [
@@ -276,14 +276,14 @@ COUNT_VARIANCE_RATIO = {
 # --- P2 (approved 1 Dec 2026 ~19:50 WAT): compound-Poisson corners ------
 # Yip et al. 2021 (arXiv:2112.13001). First step (NOW): NB regression with
 # the paper's variance/mean diagnostic (1.1856) as the check that
-# overdispersion is real on G.O.A.T.'s leagues. Second step (design now,
+# overdispersion is real on GOAT AI's leagues. Second step (design now,
 # validate on scored corners): the Bayesian hierarchical geometric-Poisson
 # with a varying shape parameter for serial correlation between matches.
 # COUNT_MODEL = "nb" is the live first step; "geo_poisson" is implemented
 # and selectable for the scored-corners comparison. The paper's
 # parameters are NEVER imported as fitted values (HKJC odds/leagues !=
 # Bookie Nigeria leagues): CORNERS_VR_START is a starting value only,
-# re-fit per league on G.O.A.T.'s own data via fit_variance_ratio().
+# re-fit per league on GOAT AI's own data via fit_variance_ratio().
 # The paper's betting simulation ($5,707 profit / Sharpe 2.762 under its
 # own staking) is NOT imported. P6 (game-state adjustment) is built in
 # Phase 1 Slice C (D4, 3 Dec 2026) as corners_model.py: the per-match
@@ -310,7 +310,7 @@ CORNERS_MARKET_BLEND_W = 0.20  # cross-market odds input weight (paper)
 TIME_DECAY_XI = 0.002  # per day; half-life ln(2)/0.002 ~= 347 days
 
 # Adapted story list (design SS4). CORRECT_SCORE is signal-only, never a
-# selection; PLAYER_SHOTS is dropped (no player-level data in G.O.A.T.).
+# selection; PLAYER_SHOTS is dropped (no player-level data in GOAT AI).
 # FIX PLAN §3 Stage 1 (5 Dec 2026, market-level whitelist D-b B2) as
 # revised by Amendments A2 + A3 (5 Dec ~09:50/09:52 WAT):
 # CARDS / SHOTS / FOULS / OFFSIDES are RETIRED — their family
@@ -402,7 +402,7 @@ E5_DEVIG_HOOK_DOC = "devig_hook(odds, market_kind) -> list[float] | None (non-la
 # 1X2-only and not universal -- Shin/power beat it for Bet365, power for
 # William Hill (Goto et al. 2026, Table 1). The per-family log-loss
 # comparison (compare_devig_methods / validate_devig_default) runs on
-# G.O.A.T.'s own scored fixtures; OO-EPC must win on 1X2, and any family
+# GOAT AI's own scored fixtures; OO-EPC must win on 1X2, and any family
 # where it loses REVERTS to the legacy mapping via
 # set_family_devig_method(). Until that validation runs (first scored
 # morning: 3 Dec 2026), the OO-EPC default is APPROVED-BUT-UNVALIDATED
@@ -579,7 +579,7 @@ def legacy_devig_market(odds, market_kind="two_way"):
     """The pre-P3 ORACLE mapping (``hfpts_devig.devig_market``):
     proportional for two-way / multi-winner, Shin for three-way, power
     for many-way. The comparison arm of the per-family validation and
-    the fallback a family reverts to if OO-EPC loses on scored G.O.A.T.
+    the fallback a family reverts to if OO-EPC loses on scored GOAT AI
     fixtures (see devig_method_for_family / set_family_devig_method).
     NOT the default."""
     if not odds or any(o is None or o <= 1.0 for o in odds):
@@ -656,7 +656,7 @@ def devig_oo_epc(odds):
     (P3 approval; coordinator ruling 1 Dec 2026 ~20:08 WAT, patch
     P-E5-B1-1); the per-family log-loss validation (compare_devig_methods
     / validate_devig_default) can revert a family to the legacy mapping
-    if OO-EPC loses on scored G.O.A.T. fixtures -- see E5 findings entry
+    if OO-EPC loses on scored GOAT AI fixtures -- see E5 findings entry
     F-E5-1. Until that validation runs, the default is
     approved-but-unvalidated on Bookie Nigeria prices.
     """
@@ -897,7 +897,7 @@ def validate_devig_default(scored_by_family):
     where it loses REVERTS to the legacy mapping -- but the reversion
     is APPLIED only by apply_family_devig_reversions(), never here, so
     the A4 gate / owner review acts on the decision, not an automatic
-    switch. Until this runs on scored G.O.A.T. fixtures (first scored
+    switch. Until this runs on scored GOAT AI fixtures (first scored
     morning: 3 Dec 2026), the default is approved-but-unvalidated.
 
     Interface notes (fixed 1 Dec 2026): E5's compare_devig_logloss takes
@@ -959,11 +959,11 @@ def implied_prob(odds):
 # ---------------------------------------------------------------- features
 # ORACLE ``tools/hfpts_cs_model.py::stats_lambdas`` + ``blended`` +
 # ``shrunk_rate`` + ``rest_factor`` + ``count_lambda`` (design step 2).
-# ADAPTATION: the feature row comes from the G.O.A.T. packet (Bookie NG
+# ADAPTATION: the feature row comes from the GOAT AI packet (Bookie NG
 # inventory + gismo + football-data row + FotMob xG + last-5
 # match_statistics), not ORACLE's football_data_features.py row. And where
 # ORACLE returns None -> NO BET when any of the four rates is missing, the
-# G.O.A.T. thin-data path (design C6) substitutes the league mean, flags
+# GOAT AI thin-data path (design C6) substitutes the league mean, flags
 # thin_data: true, and lets the Data component + confidence discount carry
 # the weakness -- never a no-bet for thin data (rule 21).
 def shrunk_rate(v, n, lg, k=SHRINK_K):
@@ -1024,7 +1024,7 @@ def _first(d, *keys):
 
 
 def build_features(event, fd_row=None, last5=None, enrichment=None):
-    """Build the venue-split features row from the G.O.A.T. packet.
+    """Build the venue-split features row from the GOAT AI packet.
 
     Inputs (all optional except the event itself -- every missing input is
     a recorded fallback, never a crash):
@@ -1939,7 +1939,7 @@ def stats_lambdas(feats):
 # ORACLE ``tools/hfpts_cs_model.py::grid_for`` + ``di_grid`` (design step 3):
 # M2-calibrated 11x11 Dixon-Coles-type grid (rho + diagonal inflation).
 # M2 calibration constants live in ORACLE's ``.tmp/cs_model.json``, which
-# G.O.A.T. does not have -- so the grid is M0 (rho = -0.13) unless the
+# GOAT AI does not have -- so the grid is M0 (rho = -0.13) unless the
 # caller supplies fitted constants via ``m2`` (findings entry B1-F2). The
 # diagonal-inflation term is implemented with p_infl = 0.0 by default and a
 # documented hook: a fitted p_infl spreads (theta = 1/3, 1/3, 1/3) over the
@@ -1966,7 +1966,7 @@ def dc_grid(lh, la, rho=RHO_M0, p_infl=0.0, max_goals=GRID_MAX_GOALS):
 
     Returns (grid, version) where version is "M0" (rho only) or "M2" when
     fitted constants were supplied by the caller. Cross-checked against
-    G.O.A.T. ``model_core.scoreline_grid`` in the test suite.
+    GOAT AI ``model_core.scoreline_grid`` in the test suite.
     """
     grid = [[0.0] * (max_goals + 1) for _ in range(max_goals + 1)]
     for h in range(max_goals + 1):
@@ -2340,7 +2340,7 @@ def fit_variance_ratio(totals):
     """Sample variance/mean of a league's historical count totals.
 
     P2 first-step diagnostic: the check that overdispersion is real on
-    G.O.A.T.'s own leagues. ``totals`` is a list of per-match totals for
+    GOAT AI's own leagues. ``totals`` is a list of per-match totals for
     one league (corners, or any count family). Returns the measured VR,
     or None when the sample is too small (< 30 matches -- never fit on
     noise). The fitted VR replaces CORNERS_VR_START per league; the
@@ -2402,7 +2402,7 @@ def count_distribution(mu_home, mu_away, family, cap=40, model=None,
     compound Poisson, validated on scored corners), "poisson" (the
     baseline the comparison must beat). ``var_ratio`` overrides the
     per-family default -- pass the per-league fitted value from
-    fit_variance_ratio() when G.O.A.T.'s own data supplies one.
+    fit_variance_ratio() when GOAT AI's own data supplies one.
     """
     vr = var_ratio or COUNT_VARIANCE_RATIO[family]
     model = model or COUNT_MODEL
@@ -2477,7 +2477,7 @@ def compare_count_models(scored_legs):
     "nb_wins": bool, "geo_wins": bool, "tail_win": {...}} where the tail
     split reports log-loss on high-count legs (total >= 13) separately --
     the paper's win is expected to concentrate in the tails. A model
-    wins only on the scored G.O.A.T. data, never by assertion.
+    wins only on the scored GOAT AI data, never by assertion.
     """
     models = ("poisson", "nb", "geo_poisson")
     acc = {m: [0.0, 0] for m in models}
@@ -2580,7 +2580,7 @@ def apply_elo_blend(grid, elo_home, elo_away, n_home, n_away):
 
 
 # ORACLE ``tools/hfpts_availability.py`` -- adjustment arithmetic only
-# (design step 4). Inputs come from G.O.A.T.'s injury/news enrichment
+# (design step 4). Inputs come from GOAT AI's injury/news enrichment
 # (FotMob + team news + rule-16 previews), NOT Kaggle Transfermarkt.
 # Top scorer out -> own attack x0.94; each absent usual starter beyond the
 # first -> own attack x0.98, opponent attack x1.015; clamped [0.90, 1.10];
@@ -2747,7 +2747,7 @@ def central_estimate(feats, lh, la, mu_corners_total=None):
                  "Q7 off-target-inclusive shot rate in the attack rate "
                  "(counts, not trajectories)")
 
-    # Availability (0.90-1.10), from G.O.A.T. injury/news enrichment.
+    # Availability (0.90-1.10), from GOAT AI injury/news enrichment.
     inj = feats.get("injuries") or {}
     if isinstance(inj, dict):
         for side, key in (("home", "home"), ("away", "away")):
@@ -3403,7 +3403,7 @@ def pool_price(idx, feats, devig_hook=None, devig_method=None):
 # Confidence is the BAND-DISCOUNTED final_p (interim map, plan SS15).
 def band_discount(prob):
     """Interim band-map discount (probability points) for a claimed
-    probability. Fitted on a mechanical Poisson model, NOT on G.O.A.T.'s
+    probability. Fitted on a mechanical Poisson model, NOT on GOAT AI's
     own picks -- interim only, replaced by a fitted calibration after 30
     scored days (P5 temperature scaling is the 30-day target)."""
     for edge, disc in BAND_DISCOUNT:
@@ -4365,7 +4365,7 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
 # Unified pivot (design C3): an Under / BTTS-No story pivots to the AH of
 # the side the data backs. BOTH tests must pass: (a) ORACLE's 0.25 cushion
 # test -- the backed side's expected goal difference must exceed the
-# handicap line by >= 0.25; (b) G.O.A.T.'s raw edge >= +3 (rule 18).
+# handicap line by >= 0.25; (b) GOAT AI's raw edge >= +3 (rule 18).
 # Count-family Unders do NOT pivot (no AH equivalent) -- they fall through
 # to the next story. The pivot names the original Under story/market, is
 # flagged pivoted: true, and records the cushion result and the edge
@@ -4501,7 +4501,7 @@ def _line_rules_selectable(leg, legs):
 # Non-senior routing (design C5 / OD2): one selector for all fixtures;
 # senior -> all slips; development/reserve/youth -> Non-senior slip only
 # (max 40); women's SENIOR INTERNATIONALS with Data >= 40 -> senior-slip
-# eligible (deliberate G.O.A.T. deviation from ORACLE); any non-senior
+# eligible (deliberate GOAT AI deviation from ORACLE); any non-senior
 # fixture with Data < 40 -> Non-senior only. One selection per fixture
 # is unchanged.
 def classify_fixture(event):
@@ -6618,7 +6618,7 @@ def main(argv=None):
     is available; --last5, when given, still wins over the
     adapter-built last-5."""
     import argparse
-    ap = argparse.ArgumentParser(description="G.O.A.T. story selector (B1, NE2 live)")
+    ap = argparse.ArgumentParser(description="GOAT AI story selector (B1, NE2 live)")
     ap.add_argument("events")
     ap.add_argument("--football-data", default=None)
     ap.add_argument("--last5", default=None)

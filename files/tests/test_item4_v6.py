@@ -264,7 +264,7 @@ class TestFootballDataAdapter(unittest.TestCase):
     def test_adapter_replays_only_1x2_ou25_ah(self):
         days, counts, meta = v6.fd_csv_to_days(FD_DIR, seasons=("2526",))
         self.assertIn("METHOD VALIDATION ONLY", meta["label"])
-        self.assertIn("NEVER validates G.O.A.T.'s actual prices", meta["label"])
+        self.assertIn("NEVER validates GOAT AI's actual prices", meta["label"])
         self.assertEqual(meta["markets"], ["1X2", "O/U 2.5", "AH"])
         self.assertGreater(meta["matches"], 5000)
         mids = {g["mid"] for legs in days.values() for g in legs}

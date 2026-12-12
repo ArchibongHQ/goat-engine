@@ -1,4 +1,4 @@
-"""Load G.O.A.T. credentials from the project .env — the single source of truth.
+"""Load GOAT AI credentials from the project .env — the single source of truth.
 
 Best practices enforced here:
 - ONE file: <goal-root>/.env (chmod 0600, never committed, never copied).

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the G.O.A.T. Nightly Scorecard board (plan: nightly-scorecard-plan-2026-12-05).
+"""Build the GOAT AI Nightly Scorecard board (plan: nightly-scorecard-plan-2026-12-05).
 
 Renders scorecard.html for one day from that day's run folder. Same design
 as the live morning report (build_report.py) so the boards look like one
@@ -1747,7 +1747,7 @@ def build(data):
                   "graded.</b> Fixtures and markets are listed below, but no "
                   "grades were computed.</p>\n")
     doc = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<title>G.O.A.T. Nightly Scorecard - {esc(date_long)}</title>
+<title>GOAT AI Nightly Scorecard - {esc(date_long)}</title>
 <style>{CSS}</style></head>
 <body><main>
 <nav><a href="#glance">At a glance</a><a href="#slips">Slips</a><a href="#fixtures">Fixtures</a>
@@ -1755,8 +1755,8 @@ def build(data):
 <a href="#confidence">Confidence</a><a href="#clv">Closing value</a><a href="#lessons">Lessons</a>
 <a href="#pending">Pending</a></nav>
 
-<h1>G.O.A.T. Nightly Scorecard</h1>
-<p class="sub">Game Outcome Analysis Technology — {esc(date_long)}</p>
+<h1>GOAT AI Nightly Scorecard</h1>
+<p class="sub">Game Outcome AI Technologies — {esc(date_long)}</p>
 <p class="sub">Built {datetime.now(ZoneInfo("Africa/Lagos")).strftime("%d %b %Y %H:%M")} WAT · cut-off 23:59 WAT</p>
 <p class="sub">The night board grades the day: what won, what lost, and what the
 day teaches. Anything still playing is marked pending, never guessed.</p>
@@ -1791,7 +1791,7 @@ Sportradar gismo (results), the day's scores file. Anything not acquired is
 marked as not available — nothing was invented to fill a gap.</p>
 <p><b>Final word.</b> The morning scoring settles the pending legs and is the
 final word on the day.</p>
-<p class="meta">Built by G.O.A.T. from the day's codes, slips and scores file.
+<p class="meta">Built by GOAT AI from the day's codes, slips and scores file.
 Grading: scoring.py — the same grader the morning scoring uses.</p>
 </footer>
 </main></body></html>"""
@@ -1799,7 +1799,7 @@ Grading: scoring.py — the same grader the morning scoring uses.</p>
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build the G.O.A.T. Nightly Scorecard board.")
+    parser = argparse.ArgumentParser(description="Build the GOAT AI Nightly Scorecard board.")
     parser.add_argument("--run-dir", required=True, help="Day's run folder, e.g. ~/workspace/daily-runs/2026-12-04")
     parser.add_argument("--out", default=None, help="Output HTML path (default: <run-dir>/scorecard.html)")
     parser.add_argument("--flavour", default="main", choices=["main", "whatsapp"],

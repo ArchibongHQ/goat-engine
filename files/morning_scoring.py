@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Morning scoring loop for G.O.A.T. (Idea: "Each morning, I can score your
-G.O.A.T. board").
+"""Morning scoring loop for GOAT AI (Idea: "Each morning, I can score your
+GOAT AI board").
 
 Runs on its own each morning, AFTER the previous day's fixtures have
 finished. It is the FINAL word on yesterday's board: the 23:59 nightly
@@ -283,9 +283,9 @@ def brier_block(calibration):
     if model is None or market is None:
         return None
     if skill is not None and skill > 0:
-        verdict = "G.O.A.T. beat the de-vigged market"
+        verdict = "GOAT AI beat the de-vigged market"
     elif skill is not None and skill < 0:
-        verdict = "the market beat G.O.A.T."
+        verdict = "the market beat GOAT AI"
     else:
         verdict = "level with the de-vigged market"
     note = f"{verdict} (n={n} decisive)"
@@ -507,7 +507,7 @@ def upsert_tracker_day(tracker_path, day_record):
     tracker = load_json(tracker_path) or {"description": "", "days": []}
     if not tracker.get("description"):
         tracker["description"] = (
-            "Rolling 30-day calibration tracker for the G.O.A.T. daily board. "
+            "Rolling 30-day calibration tracker for the GOAT AI daily board. "
             "One row per scored board date. After 30 scored days this replaces "
             "the interim implied-probability band map.")
     days = list(tracker.get("days") or [])
@@ -879,9 +879,9 @@ def tracker_doc_html(tracker, runs_root, latest_strip, generated_at):
 
     out = [f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>G.O.A.T. Calibration Tracker — 30-day record</title><style>{CSS}</style></head>
+<title>GOAT AI Calibration Tracker — 30-day record</title><style>{CSS}</style></head>
 <body><main>
-<h1>G.O.A.T. Calibration Tracker</h1>
+<h1>GOAT AI Calibration Tracker</h1>
 <p class="sub">A running record of claimed confidence against what actually landed.
 Updated each morning by the morning scoring loop. Generated {esc(generated_at)}.</p>
 <div class="card"><p><b>{n_days} of {TARGET_DAYS} scored days.</b> After 30 scored days
@@ -1000,7 +1000,7 @@ Fitted calibration uses only comparable delivered-board rows, judged on held-out
 Fixtures with no final result stay unscored, never guessed. Profit is notional: 1 unit per
 leg, for measuring only — no money was staked. Source: the scored boards in the daily run
 folders and hidden_files/calibration_tracker.json.</p>
-<footer>G.O.A.T. — Game Outcome Analysis Technology. Confidence is agent judgement until
+<footer>GOAT AI — Game Outcome AI Technologies. Confidence is agent judgement until
 30 scored days exist.</footer>
 </main></body></html>""")
     return "\n".join(out)
@@ -1068,7 +1068,7 @@ def results_fetch_argv(run_dir, date_iso):
 
 # ---------------------------------------------------------------- main
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="G.O.A.T. morning scoring loop")
+    ap = argparse.ArgumentParser(description="GOAT AI morning scoring loop")
     ap.add_argument("--date", default=None, help="YYYY-MM-DD (default: yesterday, WAT)")
     ap.add_argument("--run-dir", default=None)
     ap.add_argument("--no-fetch", action="store_true",

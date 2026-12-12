@@ -5,7 +5,7 @@ referee-bias flag (Phase 1, Q17).
 Qi et al. 2025 (arXiv:2506.11399, DYNAMO): time-varying, team-specific
 home-field advantage influenced by referee bias, differing
 significantly with and without crowd support; learned structures
-improve goal prediction. What G.O.A.T. adopts NOW is the REGIME
+improve goal prediction. What GOAT AI adopts NOW is the REGIME
 SPLIT, not the DYNAMO machinery (DYNAMO needs high-resolution event
 data and a causal-discovery implementation — later, if ever).
 

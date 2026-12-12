@@ -34,7 +34,7 @@ change ships only when it clears the entry-4 significance gate (minN
 
 P1 review framing (Pitcan 2026): the 06:30 review also reports the
 calibration slope separately from sharpness, and the log-opinion-pool
-weight of G.O.A.T.'s own judgement vs the market fair price — the
+weight of GOAT AI's own judgement vs the market fair price — the
 numbers the pool-weight gate consumes. annotate_outcomes() stamps every
 settled leg with verifier_swap_id / verifier_label so the calibration
 loop can slice swapped vs kept legs without joining files.
@@ -175,7 +175,7 @@ def score_swaps(settled_legs, params, n_resamples=1000, seed=7):
 
 
 def pool_weight_and_slope(settled_legs, params):
-    """P1 review framing: the log-opinion-pool weight of G.O.A.T.'s own
+    """P1 review framing: the log-opinion-pool weight of GOAT AI's own
     judgement vs the market fair price, and the calibration slope
     separately from sharpness.
 

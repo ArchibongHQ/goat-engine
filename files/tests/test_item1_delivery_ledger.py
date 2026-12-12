@@ -22,7 +22,8 @@ import withheld_page as wp
 
 # Message B from ~/workspace/daily-runs/2026-12-01/
 # telegram_codes_message_measurement.md -- the full 22-category day
-# (measured 1,882 characters). Copied verbatim.
+# (measured 1,882 characters). Copied verbatim -- historical header
+# kept as sent; rebranding it breaks the exact-length ground truth.
 MESSAGE_B = """G.O.A.T. — Tuesday 1 Dec 2026
 62 selections / 117 no-bets (179 fixtures)
 
@@ -418,13 +419,13 @@ class TestCaptionFitting(unittest.TestCase):
         self.assertIn("truncated", fitted)
 
     def test_caption_fitting_short_text_passes_through(self):
-        short = "G.O.A.T. — 2 Dec 2026\nTop Best 10 — QV2EF0 — 10 legs"
+        short = "GOAT AI — 2 Dec 2026\nTop Best 10 — QV2EF0 — 10 legs"
         self.assertEqual(dl.fit_caption(short), short)
 
     def test_caption_fitting_truncates_only_code_free_notes(self):
         # Long caption whose only excess is trailing code-free notes:
         # safe truncation keeps every code and appends a note.
-        lines = ["G.O.A.T. — 2 Dec 2026",
+        lines = ["GOAT AI — 2 Dec 2026",
                  "Top Best 10 — QV2EF0 — 10 legs @72.73"]
         lines += ["note line %d: filler text with no codes at all" % i
                   for i in range(40)]
@@ -524,7 +525,7 @@ class TestWithheldPage(unittest.TestCase):
 
 class TestPicksTextFlag(unittest.TestCase):
     """Correction C6 (1 Dec 2026): ORACLE_ALLOW_PICKS_TEXT is doc-only in
-    ORACLE — no code enforces it. G.O.A.T. enforces its own flag:
+    ORACLE — no code enforces it. GOAT AI enforces its own flag:
     picks-as-text is refused unless GOAT_ALLOW_PICKS_TEXT=on or
     --allow-picks-text is passed. The approved codes-text companion
     passes the flag; nothing else may send picks as text."""
@@ -532,7 +533,7 @@ class TestPicksTextFlag(unittest.TestCase):
     def _text_file(self, tmp):
         path = os.path.join(tmp, "codes.txt")
         with open(path, "w", encoding="utf-8") as f:
-            f.write("G.O.A.T. codes\nQV2EF0\n")
+            f.write("GOAT AI codes\nQV2EF0\n")
         return path
 
     def test_refused_without_flag_and_leaves_no_ledger_trace(self):

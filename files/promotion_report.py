@@ -1,4 +1,4 @@
-"""promotion_report.py — nightly promotion / demotion report for G.O.A.T.
+"""promotion_report.py — nightly promotion / demotion report for GOAT AI
 (ORACLE import item 7; companion to shadow.py).
 
 Reads the scored history and recommends, per market family, whether a

@@ -41,7 +41,7 @@ WHAT IT DOES NOT DO
     them later.
   * It never touches the ORACLE settlement file (``oracle_settlement.json``,
     1,717 rows Oct–Dec). That file's historical backfill is D-11's work;
-    this module writes the G.O.A.T. nightly record going forward.
+    this module writes the GOAT AI nightly record going forward.
   * It never books, never picks, never changes the board.
 
 GRADING

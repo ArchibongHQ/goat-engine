@@ -1,4 +1,4 @@
-"""goat_errors.py — typed error taxonomy for G.O.A.T. (ORACLE import item 2).
+"""goat_errors.py — typed error taxonomy for GOAT AI (ORACLE import item 2).
 
 Every error the pipeline raises must carry one of the top-level codes in
 ERROR_CODES. The taxonomy is deliberately CAPPED at 6-10 top-level classes:

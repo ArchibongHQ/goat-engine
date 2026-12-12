@@ -1,4 +1,4 @@
-# Directive Register — G.O.A.T. board, labels, slips, scoring
+# Directive Register — GOAT AI board, labels, slips, scoring
 
 Consolidated 12 Dec 2026 (Peter, option A); C-plus amendment 12 Dec 2026 16:18 WAT (Peter approved penalty ranking + story assignment fix): every fixture analysed, story selector assigns, negative EV never blocks analysis/assignment/slips.
 This file is the one place where directive precedence is stated.

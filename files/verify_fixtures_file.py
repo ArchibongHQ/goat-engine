@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent dry-run verifier for the G.O.A.T. All-Fixtures HTML file (v1).
+"""Independent dry-run verifier for the GOAT AI All-Fixtures HTML file (v1).
 
 Implements the 9 checks from plan section 6
 (~/workspace/your_files/daily-oracle-plan/goat-fixtures-html-plan-2026-12-02.md),

@@ -1,4 +1,4 @@
-"""run_checklist.py — execute the G.O.A.T. run checklist (plan §16).
+"""run_checklist.py — execute the GOAT AI run checklist (plan §16).
 
 Usage:
   python3 run_checklist.py <run_dir> [--verdicts f] [--slips f] [--booking f]

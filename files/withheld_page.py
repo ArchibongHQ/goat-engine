@@ -15,11 +15,11 @@ sent regardless of the fix outcome — never silently missing. That policy
 lives in plan §16; this module only builds the page, with the failing
 checks named from the checklist evidence -- never invented.
 
-G.O.A.T.-OWN DESIGN (correction C2, 1 Dec 2026): ORACLE RETIRED their
+GOAT AI-OWN DESIGN (correction C2, 1 Dec 2026): ORACLE RETIRED their
 WITHHELD page on 2026-11-22 after it leaked 12 unchecked booking codes;
 at HEAD a harness FAIL sends one short Telegram text plus a JSON
 diagnostic on disk, with no ledger notice write. Peter's decision to
-SEND the page stands, but it is a G.O.A.T.-own design, not a copy of
+SEND the page stands, but it is a GOAT AI-own design, not a copy of
 ORACLE's current behaviour. Only the SAFE shape is copied:
 ``withheldBoardView`` empties every list and strips slips — this page
 carries NO selections, NO slip codes and NO prices (the sub-line says so
@@ -170,7 +170,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
     if failing:
         headline = "Board withheld — %d failing check%s" % (
             len(failing), "" if len(failing) == 1 else "s")
-        sub = ("The %s G.O.A.T. board did not pass its run checklist, so "
+        sub = ("The %s GOAT AI board did not pass its run checklist, so "
                "the %s was NOT delivered. The failing checks are listed "
                "below, with the evidence the checklist recorded. Nothing "
                "on this page is a selection, a slip code, or a price."
@@ -187,7 +187,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
         fix_html = "<p class=\"fix\">%s</p>" % esc(strip_codes(fix_note))
     else:
         headline = "Nothing withheld — no failing checks"
-        sub = ("The %s G.O.A.T. run checklist recorded no FAIL items, so "
+        sub = ("The %s GOAT AI run checklist recorded no FAIL items, so "
                "no artifact was withheld on checklist grounds. This page "
                "was generated as a no-withhold record."
                % esc(run_date))
@@ -229,7 +229,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>G.O.A.T. — Board withheld (%s)</title>
+<title>GOAT AI — Board withheld (%s)</title>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -263,7 +263,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
 </div>
 %s
 %s
-<p class="foot">Generated %s (UTC) by the G.O.A.T. WITHHELD page generator
+<p class="foot">Generated %s (UTC) by the GOAT AI WITHHELD page generator
 (ORACLE import item 1). This page names failing checks only; it is not
 a board, and it carries no selections or slip codes. Delivery policy
 (Peter, 1 Dec 2026): on a failed gate this page IS sent, to the same

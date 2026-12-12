@@ -1,4 +1,4 @@
-"""ladder.py — ladder-aware de-vig for G.O.A.T. (holistic plan item E5, STAGED).
+"""ladder.py — ladder-aware de-vig for GOAT AI (holistic plan item E5, STAGED).
 
 Status: staged build for coordinator review. NOT wired into the live
 pipeline; live files are untouched. The B1 builder consumes this module
@@ -11,7 +11,7 @@ An adaptation of the CLASSIFICATION in ORACLE's
 ``oracle_methodology_pricing_selection.md`` §2.1) — which markets are
 ladders and how their booksum behaves — NOT of ORACLE's anchor path.
 ORACLE's anchor path serves 0 rungs today (plan correction L5d), so it
-is deliberately not copied: G.O.A.T.'s anchored path is built here from
+is deliberately not copied: GOAT AI's anchored path is built here from
 first principles and documented where it differs.
 
 The problem
@@ -67,7 +67,7 @@ What is NOT in this module
   and Power for the majority of bookmakers — with two honest limits
   carried in the code. (a) The evidence is 1X2 only; corners/totals
   de-vig behaviour is untested, so the per-family log-loss comparison
-  (``compare_devig_logloss``) must be run on G.O.A.T.'s own scored
+  (``compare_devig_logloss``) must be run on GOAT AI's own scored
   fixtures and any family where OO-EPC does not win reverts to the
   legacy B1 mapping, with the negative result recorded. (b) OO-EPC is
   NOT universally best even on 1X2: Goto's own Table 1 has Shin/Power
@@ -87,7 +87,7 @@ What is NOT in this module
 
 ORACLE deviations (deliberate, recorded here and in the interface doc)
 -----------------------------------------------------------------------
-D-E5-1  ORACLE refuses a ladder with a missing rung. G.O.A.T. does not
+D-E5-1  ORACLE refuses a ladder with a missing rung. GOAT AI does not
         refuse the anchored path on a gap (Bookie bookings ladders
         skip lines, e.g. Over 1.5/2.5/3.5/5.5): the ratio-chain needs
         no adjacency, and each rung still has its own two-way anchor.
@@ -95,14 +95,14 @@ D-E5-1  ORACLE refuses a ladder with a missing rung. G.O.A.T. does not
         listed rungs. The refusal survives for the unanchored
         conditional-share path.
 D-E5-2  ORACLE gates the ladder path on booksum > 1.15 (``<= 1.15``
-        keeps the existing de-vig untouched). G.O.A.T. classifies a
+        keeps the existing de-vig untouched). GOAT AI classifies a
         nested set as ``cumulative`` whatever its booksum, because the
         per-line anchor price is the same maths either way; the
         ``margin_small`` flag records when the booksum is <= 1.15 so
         callers can see the gate would not have fired in ORACLE.
 D-E5-3  ORACLE's ``ladder_levels`` recovers absolute level
         probabilities from the conditional shares plus a two-way
-        anchor. G.O.A.T.'s ``ladder_levels`` instead ratio-chains the
+        anchor. GOAT AI's ``ladder_levels`` instead ratio-chains the
         raw implied probabilities from the anchor (see layer 3 above).
         Same inputs, same refusal when unanchored; different arithmetic,
         chosen because it is exact under the proportional-margin
@@ -520,7 +520,7 @@ def naive_ladder_fair(rungs):
 
 
 # ---------------------------------------------------------------------------
-# Anchored ladder pricing (the G.O.A.T. path; ORACLE's anchor serves 0
+# Anchored ladder pricing (the GOAT AI path; ORACLE's anchor serves 0
 # rungs today, so this is a fresh build, not a port)
 # ---------------------------------------------------------------------------
 
@@ -869,7 +869,7 @@ def compare_devig_logloss(rows, methods=("oo_epc", "proportional",
     ``rows``: scored (odds_list, winner_index) rows of ONE family
     (single-winner books, k = 1). Returns mean log-loss per method,
     the winner, and whether OO-EPC wins. THE P3 validation test:
-    run this on G.O.A.T.'s own scored fixtures per family; OO-EPC
+    run this on GOAT AI's own scored fixtures per family; OO-EPC
     must win on 1X2 before it becomes the default anywhere else, and
     any family where it does not win reverts to the legacy B1 method
     for that family, with the negative result recorded. A deliberately

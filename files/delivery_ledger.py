@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Delivery ledger for G.O.A.T. Telegram sends (ORACLE import item 1).
+"""Delivery ledger for GOAT AI Telegram sends (ORACLE import item 1).
 
-ORACLE's delivery failures, adapted to G.O.A.T. (review H2, MANDATORY):
+ORACLE's delivery failures, adapted to GOAT AI (review H2, MANDATORY):
   1. No document dedupe -- a crashed-then-restarted 06:00 run could
      double-post the board.
   2. A 2xx logged as DELIVERED on a non-``{"ok": true}`` body -- 2xx is
@@ -13,7 +13,7 @@ ORACLE's delivery failures, adapted to G.O.A.T. (review H2, MANDATORY):
 
 Adaptation (review H2): ORACLE's verbatim single-delivery law ("one HTML
 document, picks-as-text suppressed") is NOT imported -- it conflicts
-with the delivery Peter already chose. In G.O.A.T.:
+with the delivery Peter already chose. In GOAT AI:
 
   * the HTML document (``report.html``) is the CANONICAL delivery and
     the dedupe key that matters most;
@@ -1006,7 +1006,7 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
 # --------------------------------------- delivery completeness (F-317) ---
 # Expected artifact families per channel for a delivered board. Names
 # in the ledger vary by sender vintage (codes_text_regen,
-# report_regen_v2.html, "G.O.A.T. Punter Report - ... .html",
+# report_regen_v2.html, "GOAT AI Punter Report - ... .html",
 # all_fixtures_replacement), so completeness is judged on the family,
 # never the exact label.
 EXPECTED_FAMILIES = ("codes", "report", "all_fixtures")
@@ -1401,7 +1401,7 @@ def record_main_chat_presentation(path, run_date, chat_id, artifacts,
 
 def main(argv):
     parser = argparse.ArgumentParser(
-        description="Delivery ledger for G.O.A.T. Telegram sends "
+        description="Delivery ledger for GOAT AI Telegram sends "
                     "(ORACLE import item 1).")
     parser.add_argument("--ledger", default=DEFAULT_LEDGER_PATH,
                         help="ledger file (default: %(default)s)")

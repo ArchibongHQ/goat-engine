@@ -1,4 +1,4 @@
-"""G.O.A.T. Phase 1 (D17) -- formation as a quantified lambda input.
+"""GOAT AI Phase 1 (D17) -- formation as a quantified lambda input.
 
 D17 (approved 3 Dec 2026) / Q4: Ruiz-Menarguez & Badiella 2026
 (arXiv:2602.16830), Double Machine Learning on 22,000+ matches from top

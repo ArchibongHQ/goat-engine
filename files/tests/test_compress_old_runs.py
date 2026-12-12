@@ -1,4 +1,4 @@
-"""Tests for compress_old_runs.py (G.O.A.T. storage fix, Gap A).
+"""Tests for compress_old_runs.py (GOAT AI storage fix, Gap A).
 
 Hermetic: everything runs in tmp dirs, never touches ~/workspace/daily-runs.
 Run: python3 -m unittest tests.test_compress_old_runs -v

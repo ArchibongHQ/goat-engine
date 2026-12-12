@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pi_ratings.py — pi-ratings enrichment for G.O.A.T. (D5, Phase 1).
+"""pi_ratings.py — pi-ratings enrichment for GOAT AI (D5, Phase 1).
 
 Pi-ratings (Constantinou & Fenton 2013, JQAS) as enrichment in every
 packet. This module is the E1 publication the CatBoost design

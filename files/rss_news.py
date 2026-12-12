@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rss_news.py — G.O.A.T. RSS news fetcher (Slice A of the RSS adapt).
+"""rss_news.py — GOAT AI RSS news fetcher (Slice A of the RSS adapt).
 
 Fetches the two public football RSS feeds (BBC Sport football, The Athletic
 football/soccer), parses RSS 2.0 items, matches each item to the teams in a
@@ -489,7 +489,7 @@ def fetch_feeds(run_dir, date, fixtures_name="fixtures.json", delta_from=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="G.O.A.T. RSS news fetcher (Slice A).")
+    ap = argparse.ArgumentParser(description="GOAT AI RSS news fetcher (Slice A).")
     ap.add_argument("--run-dir", required=True, help="Run folder holding fixtures.json")
     ap.add_argument("--date", required=True, help="Run date YYYY-MM-DD")
     ap.add_argument("--fixtures", default="fixtures.json",

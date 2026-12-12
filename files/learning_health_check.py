@@ -9,7 +9,7 @@ learning loop is healthy enough to trust. Exit codes:
       coverage below 50%, or no graded picks at all).
 
 CHECKS (thresholds adapted from ORACLE learning_health_check.py, with
-G.O.A.T. volumes -- see oracle_learning_health_check.py in this dir):
+GOAT AI volumes -- see oracle_learning_health_check.py in this dir):
   - outcomes coverage (graded picks / selections) >= 80% (below = FAIL).
   - closing-price coverage: >= 80% OK / 50-80% WARN / < 50% FAIL.
   - CLV mean (log form): |mean CLV| > 30% = WARN "suspicious" (almost
@@ -18,7 +18,7 @@ G.O.A.T. volumes -- see oracle_learning_health_check.py in this dir):
     "suspicious". PRIMARY SCORE: Brier score. Log-loss is reported
     alongside, never as an interchangeable substitute (it punishes
     confident misses far more and answers a different question).
-  - outcomes_min_n: 1500 (ORACLE's absolute threshold; at G.O.A.T.'s
+  - outcomes_min_n: 1500 (ORACLE's absolute threshold; at GOAT AI's
     ~180 fixtures/day that is ~8 days of scored rows). A class with
     enough rows but no fit = FAIL; no fit while below threshold = OK
     (the interim defaults run). H2H skill_min_n stays 300.

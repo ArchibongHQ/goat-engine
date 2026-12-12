@@ -1,4 +1,4 @@
-"""validate_board.py — regression tests for a G.O.A.T. board (plan §6 rules 11/13/17/19/21/22/24/25/26).
+"""validate_board.py — regression tests for a GOAT AI board (plan §6 rules 11/13/17/19/21/22/24/25/26).
 
 Usage:
   python3 validate_board.py verdicts.json [--slips slips.json] [--events events.json]

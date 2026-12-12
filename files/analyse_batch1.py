@@ -1,4 +1,4 @@
-"""Batch 1 analysis for G.O.A.T. 5 Dec 2026 (119 fixtures, 06:00-12:45 WAT).
+"""Batch 1 analysis for GOAT AI 5 Dec 2026 (119 fixtures, 06:00-12:45 WAT).
 Rules: plan section 6 rules 13, 16-26. Poisson goals model (rule 20) from
 book-implied totals + preview xG + enrichment; margin removal per market
 group; rule-25 EV method for DNB/DC/refund markets; rule-22 combined score.
@@ -625,7 +625,7 @@ def build_cands(eid, md):
                               ev=False, conf_extra=0, in_set=True, not_lose=pout, market_name="2nd Half - Double Chance"))
     # Half-scoped 1X2 — D-27 (10 Dec 2026): the book offers 1st/2nd
     # Half 1X2 on ~167 fixtures and ORACLE prices it (audit A6 item
-    # 22); G.O.A.T. never built it. Priced off the half win
+    # 22); GOAT AI never built it. Priced off the half win
     # probabilities (p_half_win on the half lambdas), de-vigged like
     # the full-match 1X2. Family "halves". Flag-gated.
     if gs.d27_new_markets_enabled():
@@ -709,7 +709,7 @@ def build_cands(eid, md):
     # Half-scoped team totals — D-27 (10 Dec 2026): the book offers
     # 1st/2nd-half team totals (1st Half - Home/Away O/U, 2nd Half -
     # Home/Away Team Total) and ORACLE prices them (audit A6 item 22:
-    # half DC/1X2/team goals priced but 0 legs); G.O.A.T. never built
+    # half DC/1X2/team goals priced but 0 legs); GOAT AI never built
     # them. Same Poisson team-total pricing as the full-match loop,
     # off the half lambdas (h1f/a1f for 1H, h2f/a2f for 2H). Over only
     # (Under is Under-direction, banned by rule 17). Flag-gated.

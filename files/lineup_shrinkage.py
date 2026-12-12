@@ -4,7 +4,7 @@
 Peters & Pacheco 2022 (arXiv:2210.06327), EPL 2020–22: line-ups plus
 historical player data do NOT improve score prediction. The correct
 response is to SHRINK lineup-based lambda adjustments hard toward
-zero until G.O.A.T.'s own scored data shows they help (P1 gate) —
+zero until GOAT AI's own scored data shows they help (P1 gate) —
 not to delete team news, and not to keep full-strength adjustments
 on the assumption that team news moves lambda materially.
 
@@ -36,7 +36,7 @@ Stdlib only. No I/O, no odds.
 """
 
 # Interim prior (Q11): keep 10% of any lineup-based lambda adjustment.
-# Fitted at the 30-day gate on G.O.A.T.'s own scored data (D23).
+# Fitted at the 30-day gate on GOAT AI's own scored data (D23).
 LINEUP_KEEP_FRACTION = 0.10
 
 # Keeper feature: per-match goals prevented above expected, shrunk by

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Batch 6 analysis engine — G.O.A.T. 5 Dec 2026.
+"""Batch 6 analysis engine — GOAT AI 5 Dec 2026.
 Reads analysis_results/batch_6_packets.json, prices every canonical family,
 picks the best low-variance selection per fixture (rule 18 pivot when the
 best market is Under-direction), writes analysis_results/batch_6.json.

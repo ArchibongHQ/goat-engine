@@ -1,6 +1,6 @@
 ---
 id: goat-pipeline-watchdog
-title: G.O.A.T. pipeline watchdog — alert when a pipeline stage dies (alert-only)
+title: GOAT AI pipeline watchdog — alert when a pipeline stage dies (alert-only)
 enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -16,7 +16,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"4b605817-1a42-4e53-8365-fcb533247bb7"}'
   presentation_locale: en-US
 ---
-G.O.A.T. daily-pipeline watchdog — ALERT-ONLY (amended plan §D, CEO review).
+GOAT AI daily-pipeline watchdog — ALERT-ONLY (amended plan §D, CEO review).
 DRAFT — do NOT enable. The coordinator lands this after the heartbeat +
 stage-lock contract (docs/heartbeat_lock_contract.md) is in force
 and the current day's board is delivered. `enabled: false` above is deliberate.

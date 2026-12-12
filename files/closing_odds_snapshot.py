@@ -2,9 +2,9 @@
 """Odds-only T-30m re-snapshot for already-analysed Bookie fixtures.
 
 Adapted from ORACLE `tools/closing_odds_snapshot.py` (verbatim copy in
-oracle_closing_odds_snapshot.py). G.O.A.T. adaptations: the Bookie
+oracle_closing_odds_snapshot.py). GOAT AI adaptations: the Bookie
 factsCenter/event endpoint is read with curl (pipeline transport rule) and
-the odds are parsed from G.O.A.T.'s own events.json market shape
+the odds are parsed from GOAT AI's own events.json market shape
 (markets: [{id, name, desc, outcomes: {desc: odds}}]) instead of ORACLE's
 _parse_odds.
 
@@ -109,7 +109,7 @@ def _fetch_event(event_id, timeout=25):
 def parse_odds_snapshot(data):
     """Subset of an event's markets relevant to CLV capture.
 
-    Input: the event `data` object (G.O.A.T. events.json shape). Output:
+    Input: the event `data` object (GOAT AI events.json shape). Output:
     {field: {outcome: odds} or None}. Market lookup is by id first, then
     by name/desc, so a renamed market still resolves.
     """
@@ -141,7 +141,7 @@ def parse_odds_snapshot(data):
 
     def ou(line):
         # Over/Under market id 18 carries every line in separate market rows;
-        # G.O.A.T. events.json flattens them under one id with all outcomes,
+        # GOAT AI events.json flattens them under one id with all outcomes,
         # so select by outcome desc.
         block = pick("Over/Under", market_id="18")
         if not block:

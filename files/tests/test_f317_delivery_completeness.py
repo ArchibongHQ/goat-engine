@@ -69,7 +69,7 @@ class CompletenessTest(unittest.TestCase):
             _entry("2026-12-11", "codes_text", "SUPERSEDED"),
             _entry("2026-12-11", "codes_text", "SENT", attempt=4),
             _entry("2026-12-11",
-                   "G.O.A.T. Punter Report - Friday - 11-12-2026.html",
+                   "GOAT AI Punter Report - Friday - 11-12-2026.html",
                    "SENT"),
             _entry("2026-12-11", "all_fixtures_replacement", "SENT"))
         self.assertTrue(

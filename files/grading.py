@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""G.O.A.T. settlement grading (ORACLE import item 5b).
+"""GOAT AI settlement grading (ORACLE import item 5b).
 
 The grading arithmetic is ORACLE's `tools/settlement/grading.py`, copied
 VERBATIM into oracle_grading.py in this directory (HEAD 184ce80d, fetched
 via the GitHub MCP read tool; the `ref` parameter accepts branches/tags
 only, so the copy is from the default branch at that HEAD). This module is
-the G.O.A.T. ADAPTER: it maps G.O.A.T.'s 17 canonical market families onto
+the GOAT AI ADAPTER: it maps GOAT AI's 17 canonical market families onto
 ORACLE's market-type vocabulary and converts ORACLE's Grade into the
 (letter, profit_fraction, pnl) rows scoring.py needs.
 
@@ -31,7 +31,7 @@ must OUTSCORE the opponent in the 1st half or in the 2nd half. The legacy
 `grade_either_half` ("led at HT or at FT") is NOT used -- it mis-grades a
 side that only wins the 2nd half and refunds a bet that lost.
 
-Fair-odds / EV helpers (plan SS6 rule 25) are G.O.A.T.'s own and live here
+Fair-odds / EV helpers (plan SS6 rule 25) are GOAT AI's own and live here
 because the validator already asserts them: devig_1x2 (single de-vig only),
 dnb_fair_odds, dc_fair_odds_from_1x2 (the DC de-vig x2 trap is tested in
 tests/test_item5_grading.py), ev_edge in points.
@@ -346,7 +346,7 @@ def _digits_line(value):
 
 
 def _grade_via_leg(market_type, mr, odds, line=None):
-    """grade_leg wrapper -> G.O.A.T. grade dict.
+    """grade_leg wrapper -> GOAT AI grade dict.
 
     A leg the oracle cannot settle for lack of data returns
     not_gradeable with the oracle's reason. A leg the oracle has NO
@@ -380,7 +380,7 @@ def _not_gradeable(reason):
 
 
 def grade_goat_pick(pick, result_row):
-    """Grade one G.O.A.T. selection against one results.json fixture row.
+    """Grade one GOAT AI selection against one results.json fixture row.
 
     Returns {"outcome": W/V/P/U/L | "not_gradeable" | "no_result",
              "outcome_word": ..., "profit_fraction": ..., "profit_units": ...,

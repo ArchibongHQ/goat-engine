@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G.O.A.T. pipeline watchdog — ALERT-ONLY (observe and log, never restart).
+"""GOAT AI pipeline watchdog — ALERT-ONLY (observe and log, never restart).
 
 Landed 7 Dec 2026 in the files dir beside acquire.py / enrich_v2.py.
 
@@ -199,7 +199,7 @@ def append_daily_log(log_path, line):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="G.O.A.T. pipeline watchdog (alert-only)")
+    ap = argparse.ArgumentParser(description="GOAT AI pipeline watchdog (alert-only)")
     ap.add_argument("--run-dir", required=True, help="run folder, e.g. ~/workspace/daily-runs/2026-12-06")
     ap.add_argument("--date", default=None, help="run date YYYY-MM-DD (default: today in WAT)")
     ap.add_argument("--alerts-dir", default=None, help="alert records dir (default: <run-dir>/watchdog_alerts)")

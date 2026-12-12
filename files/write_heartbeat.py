@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the coordinator heartbeat file for the G.O.A.T. daily pipeline.
+"""Write the coordinator heartbeat file for the GOAT AI daily pipeline.
 
 Staging copy. This is a COORDINATOR-BEHAVIOR helper, not landed code: the
 01:00 run coordinator calls it (or does the equivalent inline) every ~5 min

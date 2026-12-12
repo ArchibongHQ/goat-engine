@@ -1,6 +1,6 @@
 ---
 id: goat-calibration-dashboard-refresh
-title: G.O.A.T. — calibration dashboard morning refresh, daily 07:30
+title: GOAT AI — calibration dashboard morning refresh, daily 07:30
 enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
@@ -14,7 +14,7 @@ metadata:
   originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false}'
   presentation_locale: en-US
 ---
-G.O.A.T. calibration dashboard — morning refresh (goal-owned, daily ~07:30 WAT, after the morning scoring of yesterday's board).
+GOAT AI calibration dashboard — morning refresh (goal-owned, daily ~07:30 WAT, after the morning scoring of yesterday's board).
 
 Each run:
 1. Run the dashboard generator (read-only against the scored archive): `python3 ~/workspace/.agent/idea-executions/97e8c526-4daf-48f6-a817-51ca282b57e3/scratch/generate_calibration_dashboard.py`. It recomputes every figure on the dashboard from goat_history.db + the evaluator baseline and writes dashboard_data.json next to itself. Never edit the generator to change a figure; if it errors, report the failure in the main chat and leave the dashboard exactly as it is.

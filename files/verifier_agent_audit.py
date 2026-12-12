@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verifier_agent_audit.py — audit log + replay for the G.O.A.T. verifier agent.
+"""verifier_agent_audit.py — audit log + replay for the GOAT AI verifier agent.
 
 The agent's own work must be auditable and replayable (task §3). This module
 owns the log schema and the replay procedure; it decides nothing about
