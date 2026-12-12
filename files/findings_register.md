@@ -4139,4 +4139,6 @@
 - Source: `files/closing_odds.py`, `files/closing_snapshot_driver.py`, `files/closing_sweep_summary.py` (maybe_finalize loaded fixtures, then compute_summary loaded them again).
 - Claim: events.json grew to 773-810MB (full market inventory per fixture); closing code json.load'ed the whole file though it only needs scalar identity fields (eventId, kickoff, home, away). Enrich/acquire peaks ~3.2GB; closing ticks OOM-killed, closing coverage/summary missed closes for scoring.
 - Fix: `files/fixture_stream.py` streaming slim loader parses the fixture array incrementally, keeps scalar fields only, peak bounded by largest single fixture; all three closing drivers use it for events/early_events (incl. next-day early). Verdicts unchanged (small).
-- Verifier: `files/test_fixture_stream.py` large synthetic fixture regression.
+- Evidence: 12 Dec events.json 811,585,150 bytes; slim load 632 rows/632 kickoffs in 2.9s at 50MB peak (probe 12 Dec); coverage compute_summary 11 Dec 98.5% (64/65, missing 1), 12 Dec due 10/10.
+- Status: fixed
+- Verifier: `files/tests/test_fixture_stream.py` large synthetic fixture regression.
