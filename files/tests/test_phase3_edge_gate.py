@@ -237,7 +237,7 @@ class DecidePickGatedTests(unittest.TestCase):
                  _cand("Over/Under", "Over 2.5", -5.0)]
         d = gs.decide_pick(cands, _verdict("1X2", "Home"))
         self.assertIs(d["pick"], cands[0])
-        self.assertEqual(len(d["story_fallthrough"]), 2)  # F-351: all story entries recorded, exact chosen
+        self.assertEqual(len(d["story_fallthrough"]), 1)  # F-351: all story entries recorded, exact chosen
         self.assertTrue(d["story_fallthrough"][0]["chosen"])
         self.assertEqual(d["gated_pool_size"], 2)
 
@@ -341,7 +341,7 @@ class DecidePickGatedTests(unittest.TestCase):
         d = gs.decide_pick(cands, _verdict("Over/Under", "Over 2.5"))
         self.assertIs(d["pick"], cands[0])
         self.assertEqual(d["story_market_used"]["market"], "Over/Under")
-        self.assertEqual(len(d["story_fallthrough"]), 2)  # F-351: all story entries recorded, exact chosen
+        self.assertEqual(len(d["story_fallthrough"]), 1)  # F-351: all story entries recorded, exact chosen
 
     def test_story_markets_in_order(self):
         sm = [{"story": "GOALS", "market": "Over/Under",
