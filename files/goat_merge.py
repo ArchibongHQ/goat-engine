@@ -414,6 +414,14 @@ def _resolve_story(v):
                 v.get("outcome")) == _norm(story_pick.get("outcome")):
             v["story_resolution"] = "moved_to_story"
             return "moved_to_story"
+    # F-338: shipped aligned fall-through entry (story_pick itself is
+    # the original selection, preserved truthfully).
+    _used = v.get("story_market_used") or {}
+    if _used.get("market") and _norm(v.get("market")) == _norm(
+            _used.get("market")) and _norm(v.get("outcome")) == _norm(
+            _used.get("outcome")):
+        v["story_resolution"] = "moved_to_story"
+        return "moved_to_story"
     reason = (v.get("story_resolution_reason")
               or v.get("story_stand_reason"))
     if not reason and isinstance(v.get("story"), dict):
@@ -1516,9 +1524,29 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
                 if sv.get(key) is not None:
                     v[key] = sv[key]
             sel = sv.get("selection") or {}
-            if sel.get("market"):
-                v["story_pick"] = {"market": sel.get("market"),
-                                   "outcome": sel.get("outcome")}
+            # F-338: story_pick is the ORIGINAL story selection, complete
+            # (market/outcome/family/story/line). Raw selection legs often
+            # carry outcome=None (CORNERS Team Over 2.5 on 12 Dec); derive
+            # "Over <line>" from direction+line, preferring the handoff's
+            # engine outcome. A fall-through market that shipped is kept
+            # separately as story_market_used, never overwriting this.
+            _mkt = sv.get("market") or sel.get("market")
+            if _mkt:
+                _out = sv.get("outcome") or sel.get("outcome")
+                if not _out and sel.get("line") is not None:
+                    _dir = (sel.get("direction") or "over").capitalize()
+                    _out = "%s %g" % (_dir, float(sel["line"]))
+                _orig = {"market": _mkt, "outcome": _out,
+                         "family": _infer_family(_mkt, _out or ""),
+                         "story": sv.get("story") or sel.get("story"),
+                         "line": sel.get("line")}
+                _existing = v.get("story_pick") or {}
+                if (_existing.get("market")
+                        and (_existing.get("market"), _existing.get("outcome"))
+                        != (_orig["market"], _orig["outcome"])
+                        and not v.get("story_market_used")):
+                    v["story_market_used"] = _existing
+                v["story_pick"] = _orig
             counts["propagated"] += 1
         ev = (events_by_id or {}).get(v.get("eventId")) or {}
         retrieved = (ev.get("odds") or {}).get("retrieved_at")
@@ -1998,7 +2026,8 @@ def _set_story_flags(v, story_verdict, story_applied_before,
     return applied, disagrees, abstains
 
 
-def _record_engine_stands(v, story_verdict, story_candidate, reason):
+def _record_engine_stands(v, story_verdict, story_candidate, reason,
+                          original_verdict=None):
     """Record a genuine disagreement the engine stands on: story_pick
     + story_resolution_reason, so normalise_board's _resolve_story
     (which runs after this application) records
@@ -2006,15 +2035,22 @@ def _record_engine_stands(v, story_verdict, story_candidate, reason):
     the leg. Only called when the final pick disagrees (never on a
     swap, an agreement, or an abstention).
     """
-    fam = None
-    if story_candidate is not None:
-        fam = story_candidate.get("family")
-    if not fam:
-        fam = _infer_family(story_verdict.get("market") or "",
-                            story_verdict.get("outcome") or "")
-    v["story_pick"] = {"market": story_verdict.get("market"),
-                       "outcome": story_verdict.get("outcome"),
-                       "family": fam}
+    # F-338: story_pick is the ORIGINAL story selection; when the
+    # effective fall-through entry differs it rides separately.
+    _orig = original_verdict or story_verdict
+    fam = _infer_family(_orig.get("market") or "",
+                        _orig.get("outcome") or "")
+    v["story_pick"] = {"market": _orig.get("market"),
+                       "outcome": _orig.get("outcome"),
+                       "family": fam, "story": _orig.get("story")}
+    if (story_verdict.get("market"), story_verdict.get("outcome")) != (
+            _orig.get("market"), _orig.get("outcome")):
+        v["story_market_used"] = {
+            "market": story_verdict.get("market"),
+            "outcome": story_verdict.get("outcome"),
+            "family": (story_candidate or {}).get("family")
+            or _infer_family(story_verdict.get("market") or "",
+                             story_verdict.get("outcome") or "")}
     v["story_resolution_reason"] = reason
 
 
@@ -2401,7 +2437,8 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         _a, disagrees, abstains = _set_story_flags(
             v, eff_verdict, False, final_story_flags, False, reason)
         if disagrees:
-            _record_engine_stands(v, eff_verdict, None, reason)
+            _record_engine_stands(v, eff_verdict, None, reason,
+                                      original_verdict=story_verdict)
             counts["engine_stands"] = counts.get("engine_stands", 0) + 1
         elif abstains:
             counts["abstentions"] = counts.get("abstentions", 0) + 1
@@ -2428,7 +2465,8 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         _a, disagrees, abstains = _set_story_flags(
             v, eff_verdict, False, final_story_flags, False, reason)
         if disagrees:
-            _record_engine_stands(v, eff_verdict, pick, reason)
+            _record_engine_stands(v, eff_verdict, pick, reason,
+                                      original_verdict=story_verdict)
             counts["engine_stands"] = counts.get("engine_stands", 0) + 1
         elif abstains:
             counts["abstentions"] = counts.get("abstentions", 0) + 1
@@ -2465,7 +2503,8 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         _a, disagrees, abstains = _set_story_flags(
             v, eff_verdict, False, final_story_flags, True, reason)
         if disagrees:
-            _record_engine_stands(v, eff_verdict, pick, reason)
+            _record_engine_stands(v, eff_verdict, pick, reason,
+                                      original_verdict=story_verdict)
             counts["engine_stands"] = counts.get("engine_stands", 0) + 1
         elif abstains:
             counts["abstentions"] = counts.get("abstentions", 0) + 1
@@ -2478,14 +2517,24 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
     if _swap_pick(v, pick, model, event, reason, counts):
         _set_story_flags(v, eff_verdict, True,
                          final_story_flags, True, reason)
-        # Belt and braces for _resolve_story: record the
-        # fall-through market as the story pick, so a later
-        # resolution compares against the market that shipped.
-        v["story_pick"] = {
+        # F-338: story_pick stays the ORIGINAL story selection
+        # (truthful record; a CORNERS pick that fell through must not
+        # be rewritten as the fall-through market). The shipped
+        # fall-through entry rides as story_market_used; _resolve_story
+        # and story_gate's aligned-fallthrough check use it.
+        v["story_market_used"] = {
             "market": pick.get("market"),
             "outcome": pick.get("outcome"),
             "family": pick.get("family") or _infer_family(
                 pick.get("market") or "", pick.get("outcome") or "")}
+        if not (v.get("story_pick") or {}).get("market"):
+            v["story_pick"] = {
+                "market": story_verdict.get("market"),
+                "outcome": story_verdict.get("outcome"),
+                "family": _infer_family(
+                    story_verdict.get("market") or "",
+                    story_verdict.get("outcome") or ""),
+                "story": story_verdict.get("story")}
         counts["swaps"] = counts.get("swaps", 0) + 1
         counts["story_first_binds"] = \
             counts.get("story_first_binds", 0) + 1
@@ -2509,7 +2558,8 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
     _a, disagrees, abstains = _set_story_flags(
         v, eff_verdict, False, final_story_flags, True, reason)
     if disagrees:
-        _record_engine_stands(v, eff_verdict, pick, reason)
+        _record_engine_stands(v, eff_verdict, pick, reason,
+                                      original_verdict=story_verdict)
         counts["engine_stands"] = counts.get("engine_stands", 0) + 1
     elif abstains:
         counts["abstentions"] = counts.get("abstentions", 0) + 1
