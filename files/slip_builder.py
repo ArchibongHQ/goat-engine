@@ -1977,6 +1977,12 @@ def _family_synthetic_leg(v, fam, line):
     for _k in ("p_push", "p_win", "p_draw"):
         if line.get(_k) is not None:
             leg[_k] = line[_k]
+    leg["gate_labels"]=list(v.get("gate_labels") or [])
+    leg["ranking_penalty_pts"]=penalty_pts(v)
+    leg["combined_score_labelled"]=round(
+        leg["combined_score"]-leg["ranking_penalty_pts"], 2)
+    leg["ev_value"]=_num(line.get("ev_value"))
+    leg["rationale"]=v.get("rationale")
     leg["story_pick"]=v.get("story_pick")
     _leg_truth(leg, v)
     if v.get("track") is not None:
@@ -3939,6 +3945,57 @@ def haircut_copy(v):
     return c
 
 
+def haircut_pts(v):
+    """Family haircut + raw-edge-over-10 excess (F-333/F-351)."""
+    excess = max(0.0, (_num(v.get("raw_edge")) or 0)
+                 - RAW_EDGE_QUARANTINE_PTS)
+    return family_haircut_pts(v) + excess
+
+
+def haircut_ranking_edge(v):
+    """The C-plus ranking edge: base ranking edge minus haircut.
+
+    Generic legs rank on ranking_edge / combined_score_labelled
+    (board_gate sets both to the labelled score); family best-line
+    and Tier 1 synthetic legs rank on their own value_edge, which
+    differs from the verdict selection's. A leg already carrying a
+    family_haircut record has the haircut inside ranking_edge, so
+    it is never subtracted twice. None when no base edge exists.
+    """
+    if not isinstance(v, dict):
+        return None
+    ranking_edge = _num(v.get("ranking_edge"))
+    if isinstance(v.get("family_haircut"), dict) and ranking_edge is not None:
+        return ranking_edge
+    sourced = str(v.get("sourced_from") or "")
+    if sourced.startswith("family_") or sourced == "tier1_calibrated_pool":
+        base = _num(v.get("value_edge"))
+        if base is None:
+            base = ranking_edge
+    elif ranking_edge is not None:
+        base = ranking_edge
+    elif _num(v.get("combined_score_labelled")) is not None:
+        base = _num(v.get("combined_score_labelled"))
+    else:
+        base = _num(v.get("value_edge"))
+    if base is None:
+        return None
+    return round(base - haircut_pts(v), 4)
+
+
+def cplus_rank_key(v):
+    """C-plus slip rank (F-350/F-351): penalty tier first (clean
+    before labelled, 25 pts per gate label), then haircut ranking
+    edge descending, then labelled score, kickoff, eventId.
+    Labels rank, never block."""
+    edge = haircut_ranking_edge(v)
+    return (penalty_pts(v),
+            -(edge if edge is not None else -999.0),
+            -labelled_score(v),
+            str(v.get("kickoff_wat") or ""),
+            str(v.get("eventId") or ""))
+
+
 def _is_halves_leg(leg):
     if (leg.get("market_family") in HALVES_SUPERFAMILY
             or leg.get("family") in HALVES_SUPERFAMILY):
@@ -4015,14 +4072,14 @@ def apply_halves_guard(built, eligible, cfg=None):
                 if isinstance(_cat, dict) and _cat.get("name") == name:
                     _rank = _cat.get("rank_key")
                     break
-        if _rank == "story_conviction":
-            legs.sort(key=lambda l: tuple(l.get("story_conviction")
-                                          or ()), reverse=True)
-        elif _rank == "calibrated_p":
+        if _rank == "calibrated_p":
             legs.sort(key=lambda l: -(_num(l.get("c_hat"))
                                       or _num(l.get("raw_prob")) or 0))
         else:
-            legs.sort(key=lambda l: -_edge_of(l))
+            # F-351: C-plus rank keys (penalty tier, then haircut
+            # ranking edge) -- the pre-C-plus story_conviction /
+            # printed-edge resort broke cleanest-first order.
+            legs.sort(key=cplus_rank_key)
         slip["combined_odds"] = combined_odds(legs)
         note = ("halves guard (F-333): %s halves+both_halves capped "
                 "at %.0f%% (%d swapped for non-halves, %d dropped, "
@@ -4543,12 +4600,27 @@ LEG_FIELDS = (
     "market_id", "odds", "outcome", "p_model_pct", "pivoted",
     "raw_edge", "raw_prob", "score_breakdown", "sourced_from",
     "specifier", "thin_data", "value_edge", "c_hat",
+    # F-351: penalty ranking must be auditable from slips.json alone.
+    "ranking_penalty_pts", "combined_score_labelled",
 )
 
 
 def leg_object(v):
-    """One slip leg as a full object in the Overnight shape."""
-    return {k: v.get(k) for k in LEG_FIELDS}
+    """One slip leg as a full object in the Overnight shape.
+
+    F-351: ranking_penalty_pts / combined_score_labelled are always
+    populated (computed from gate_labels / combined_score when the
+    leg does not carry them) so penalty order can be audited from
+    slips.json without re-joining verdicts."""
+    out = {k: v.get(k) for k in LEG_FIELDS}
+    if out.get("ranking_penalty_pts") is None:
+        out["ranking_penalty_pts"] = penalty_pts(v)
+    if out.get("combined_score_labelled") is None:
+        combined = _num(v.get("combined_score"))
+        out["combined_score_labelled"] = (
+            round(combined - out["ranking_penalty_pts"], 2)
+            if combined is not None else None)
+    return out
 
 
 def slips_document(built, display=None):

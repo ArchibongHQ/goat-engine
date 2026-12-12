@@ -145,12 +145,12 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
             continue
         # V-S2: no Under-direction selection in any family.
         if _is_under_leg(sel):
-            (warns.append if _off_board else fail)("V-S2: %s selects an Under-direction market (%s)"
-                 % (eid, sel.get("market")))
+            (warns.append if _off_board else fail)("V-S2: %s selects an Under-direction market (%s)%s"
+                 % (eid, sel.get("market"), _gate_note))
         for leg in v.get("legs") or []:
             if leg.get("eligible") and _is_under_leg(leg):
-                (warns.append if _off_board else fail)("V-S2: %s has an eligible Under-direction leg (%s)"
-                     % (eid, leg.get("market")))
+                (warns.append if _off_board else fail)("V-S2: %s has an eligible Under-direction leg (%s)%s"
+                     % (eid, leg.get("market"), _gate_note))
         # V-P1 / V-P2: pivot completeness + both tests, recomputed.
         if sel.get("pivoted") or v.get("pivoted"):
             rec = sel.get("pivot_record") or v.get("pivot_record") or {}

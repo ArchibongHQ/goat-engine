@@ -135,7 +135,13 @@ def slip_lines(run_dir, date_str):
         if code:
             legs = entry.get("legs", "?")
             odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
-            lines.append(f"- {name}: {code} — {legs} legs @{odds}")
+            # F-351: achieved-odds display name, never the internal
+            # category / target name over a sub-band slip.
+            heading = entry.get("display_name") or name
+            line = f"- {heading}: {code} — {legs} legs @{odds}"
+            if entry.get("shortfall"):
+                line += f" — {entry['shortfall']}"
+            lines.append(line)
         else:
             # F-344: empty_reason verbatim, never generic unbooked text.
             reason = entry.get("empty_reason")
@@ -270,7 +276,12 @@ def self_record_instruction(date_str, job_id, artifact, source_file=None):
         f"`python3 {LEDGER_CLI} record-delivery --run-date {date_str} "
         f"--channel whatsapp:{WHATSAPP_CHAT_ID} --artifact {artifact} "
         f'--evidence "whatsapp job {job_id} fired; final reply is the '
-        f'delivery"{src}`. If that command fails, say so in one line '
+        f'delivery"{src}`. Then verify it landed: run '
+        f"`python3 {LEDGER_CLI} completeness --run-date {date_str} "
+        "--expect-channel whatsapp` and check this artifact is no "
+        "longer named missing (F-351: WhatsApp deliveries went "
+        "unrecorded on fire). If the record or completeness check "
+        "fails, retry the record once, then say so in one line "
         "after the message; never resend because of it.\n")
 
 
