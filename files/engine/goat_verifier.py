@@ -944,11 +944,28 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             gv = item.get("goal_verifier") or {}
             if isinstance(gv, dict) and gv.get("swap_target_audit"):
                 target_audit_by_id[item["eventId"]] = gv["swap_target_audit"]
+    # F-351: swap ids are scoped to THIS pass. Stale ids from an
+    # earlier pass (12 Dec: 26 verdicts carried cumulative
+    # GV-...-001..030 while this pass made 4 swaps) are cleared
+    # first; current records stamp verifier_pass_id beside the
+    # swap id so a reader can tell which pass acted.
+    _pass_ids = {r.get("run_id") or r.get("timestamp")
+                 for r in swap_records or [] if isinstance(r, dict)}
+    _pass_ids.discard(None)
+    _current_ids = {r.get("event_id") for r in swap_records or []
+                    if isinstance(r, dict)}
+    for _eid, _v in by_id.items():
+        if _eid not in _current_ids:
+            for _k in ("verifier_swap_id", "verifier_pass_id",
+                       "verifier_swap_trigger"):
+                _v.pop(_k, None)
     for record in swap_records:
         event_id = record.get("event_id")
         verdict = by_id.get(event_id)
         if verdict is None:
             continue
+        record.setdefault("pass_id", record.get("run_id")
+                          or record.get("timestamp"))
         kind = record.get("kind")
         if kind == "swap":
             swapped = record["swapped"]
@@ -974,6 +991,7 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
                     "market_id": swapped["market_id"],
                 }
             verdict["verifier_swap_id"] = record["swap_id"]
+            verdict["verifier_pass_id"] = record.get("pass_id")
             verdict["verifier_swap_trigger"] = record["trigger"]
             if swapped.get("probability") is not None:
                 verdict["verifier_probability"] = swapped["probability"]
@@ -1060,9 +1078,11 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             if corrected.get("combined_score") is not None:
                 verdict["verifier_combined_score"] = corrected["combined_score"]
             verdict["verifier_swap_id"] = record["swap_id"]
+            verdict["verifier_pass_id"] = record.get("pass_id")
         elif kind == "label":
             verdict["verifier_label"] = record.get("label")
             verdict["verifier_swap_id"] = record.get("swap_id")
+            verdict["verifier_pass_id"] = record.get("pass_id")
     for item in results:
         verdict = by_id.get(item.get("eventId"))
         if verdict is None:
@@ -1138,7 +1158,8 @@ def _revert_swaps(verdicts, slips_raw, swapped_verdicts, swapped_slips,
                 verdict[key] = copy.deepcopy(orig[key])
             elif key in ("market_family", "bookAs"):
                 verdict.pop(key, None)
-        for key in ("verifier_swap_id", "verifier_swap_trigger",
+        for key in ("verifier_swap_id", "verifier_pass_id",
+                    "verifier_swap_trigger",
                     "verifier_probability", "verifier_edge",
                     "verifier_combined_score"):
             verdict.pop(key, None)

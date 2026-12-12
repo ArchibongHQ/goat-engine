@@ -782,6 +782,31 @@ def best_aligned_candidate(v, cand_record, require_aligned=True):
     return pool[0] if pool else None
 
 
+def _record_fallthrough(report, v):
+    """F-351: name every fallthrough fixture in the gate artefact.
+
+    Count and list must always agree: the 12 Dec post-selfcheck
+    artefact said fallthroughs=1 with an empty list and no named
+    fixture (the F-348 labelled-assignment branches incremented
+    the count without appending). Deduped by eventId -- a fixture
+    fallthroughs once per gate pass however many branches touch
+    it."""
+    counts = report.setdefault("counts", {})
+    lst = report.setdefault("fallthroughs", [])
+    eid = v.get("eventId")
+    if any(isinstance(x, dict) and x.get("eventId") == eid
+           for x in lst):
+        counts["fallthroughs"] = len(lst)
+        return False
+    entry = {"eventId": eid,
+             "fixture": "%s v %s" % (v.get("home"), v.get("away"))}
+    if isinstance(v.get("board_gate_fallthrough"), dict):
+        entry.update(v["board_gate_fallthrough"])
+    lst.append(entry)
+    counts["fallthroughs"] = len(lst)
+    return True
+
+
 def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                      early_exempt=True, defer_odds_refresh=True):
     """Apply Batch A in place; return the gate report.
@@ -888,12 +913,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                     _swap_to(v, cand, _orig_violations)
                     violations = selection_violations(v)
                     if not violations:
-                        counts["fallthroughs"] += 1
-                        report["fallthroughs"].append(
-                            {"eventId": v.get("eventId"),
-                             "fixture": "%s v %s" % (v.get("home"),
-                                                     v.get("away")),
-                             **v["board_gate_fallthrough"]})
+                        _record_fallthrough(report, v)
                         break
                 else:
                     # No candidate passed: restore the gated pick so
@@ -931,13 +951,13 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                             v["fallthrough_rejections"] = _rej
                             v["fallthrough_pool_size"] = _pool
                         violations = selection_violations(v)
-                        counts["fallthroughs"] += 1
+                        _record_fallthrough(report, v)
                     elif _first_aligned is None:
                         _best = best_aligned_candidate(v, cand_record)
                         if _best is not None and not _aligned(_cur, v):
                             _swap_to(v, _best, _orig_violations)
                             violations = selection_violations(v)
-                            counts["fallthroughs"] += 1
+                            _record_fallthrough(report, v)
                     _label_selection(v, violations)
                     counts["labelled_selections"] = counts.get(
                         "labelled_selections", 0) + 1
@@ -1045,14 +1065,9 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                             v.clear()
                             v.update(snapshot)
                         else:
-                            counts["fallthroughs"] += 1
                             counts["short_odds_swaps"] = \
                                 counts.get("short_odds_swaps", 0) + 1
-                            report["fallthroughs"].append(
-                                {"eventId": v.get("eventId"),
-                                 "fixture": "%s v %s" % (v.get("home"),
-                                                         v.get("away")),
-                                 **v["board_gate_fallthrough"]})
+                            _record_fallthrough(report, v)
             if v.get("verdict") == "SELECTION":
                 # F-349: refresh labels/eligibility on every selection
                 # (self-check swaps included), except booked early picks.
@@ -1104,6 +1119,8 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
         # shadow tier. Neither changes a verdict or a threshold.
         report["root_causes"] = gate_shadow.annotate_root_causes(verdicts)
         report["shadow_tier"] = gate_shadow.annotate_shadow_tier(verdicts)
+    # F-351: count and named list always agree in the artefact.
+    counts["fallthroughs"] = len(report["fallthroughs"])
     return report
 
 
