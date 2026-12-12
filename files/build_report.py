@@ -38,6 +38,10 @@ try:
 except ImportError:
     board_honesty = None
 try:
+    import coherence_gate
+except Exception:
+    coherence_gate = None
+try:
     import data_honesty  # Batch C: rates + xG basis
 except Exception:
     data_honesty = None
@@ -130,6 +134,20 @@ def load(name, default=None):
 
 def esc(x):
     return html.escape("" if x is None else str(x), quote=True)
+
+
+def push_split_text(v):
+    """Win/push/lose split for push markets (F-351), else ''.
+
+    Headline confidence is the true win probability; the push
+    (refund) share is printed beside it, never folded into it."""
+    if coherence_gate is None or not isinstance(v, dict):
+        return ""
+    split = coherence_gate.push_split(v)
+    if not split or not split["push"]:
+        return ""
+    return ("win %.1f%%, push %.1f%%, lose %.1f%%"
+            % (split["win"], split["push"], split["lose"]))
 
 
 def fmt_odds(o):
@@ -1999,7 +2017,8 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                     f"<span class='{edge_cls}'>{fmt_edge(v.get('value_edge'))}</span>).</p>")
     else:
         body = (f"<p class='market-line'>Selection: <b>{market_line}</b> @ "
-                f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> · "
+                f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> "
+                f"({esc(push_split_text(v))}) · "
                 f"Implied {v['implied_prob']:.1f}% · Value edge "
                 f"<span class='{edge_cls}'>{fmt_edge(v['value_edge'])}</span> "
                 f"({esc(v.get('edge_basis', 'implied'))})</p>")
@@ -2259,9 +2278,11 @@ def ad_wiring_section(verdicts, slips, events):
     if data_honesty is not None:
         _r = data_honesty.board_rates(verdicts)
         parts.append(
-            "<p>Story exact-match %s/%s, self-check agree %s/%s "
+            "<p>Story exact-match %s/%s, story-aligned %s/%s, "
+            "self-check agree %s/%s "
             "(contradicted %s) — %s.</p>" % (
                 _r["story_exact_match"], _r["selections"],
+                _r.get("story_aligned"), _r["selections"],
                 _r["selfcheck_agree"], _r["selections"],
                 _r["selfcheck_contradicted"], esc(_r["label"])))
         _xg = {}

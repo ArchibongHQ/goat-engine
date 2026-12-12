@@ -13,9 +13,14 @@ pick stood. That path now returns No bet (story_value_conflict).
 
 This module is the board-level checker (validator R29): it recomputes
 agreement from the shipped market/outcome, never trusting the printed
-story_disagrees flag. A selection ships only if it is the story pick
-exactly, or the chosen+matched entry of story_fallthrough (a
-story-aligned fall-through). Odds-implied-only basis never ships:
+story_disagrees flag. ONE aligned definition (F-351), identical for
+the flag, the gate label and the R29 rate: aligned iff the shipped
+leg is the story pick exactly, or the chosen+matched entry of
+story_fallthrough AND on the same side as the story pick.
+Family-only (same family, different line/outcome, no chosen
+fall-through record) and opposite-side fall-throughs are unaligned
+and carry the story_unaligned label/penalty (C-plus: labels rank,
+never block). Odds-implied-only basis never ships:
 a probability derived from the book's own prices carries no
 independent information, so its "edge" is margin arithmetic, not
 value (closing-line/value audit 5 Dec; Shin 1993 margin removal
@@ -51,14 +56,40 @@ def story_pick_of(v):
     return None
 
 
-def aligned_fallthrough(v):
-    for e in v.get("story_fallthrough") or []:
-        if isinstance(e, dict) and e.get("chosen") and e.get("matched"):
-            # chosen entry must be the shipped leg, not just any entry
-            if _norm(e.get("market")) == _norm(v.get("market")) and \
-                    _norm(e.get("outcome")) == _norm(v.get("outcome")):
-                return True
-    return False
+
+_SIDE_TOKENS = ("home", "away", "over", "under", "yes", "no")
+
+
+def side_of(outcome):
+    """Primary side token of an outcome, or None.
+
+    Home/Away win over the rest (\"Home Team Or Over\" is a home
+    leg); a double-chance outcome naming both sides has no single
+    side and returns None, so it is never judged opposite."""
+    text = " " + _norm(outcome) + " "
+    home, away = " home " in text, " away " in text
+    if home and away:
+        return None
+    if home:
+        return "home"
+    if away:
+        return "away"
+    for tok in ("over", "under", "yes", "no"):
+        if " %s " % tok in text or text.strip() == tok:
+            return tok
+    return None
+
+
+_OPPOSITE = {"home": "away", "away": "home", "over": "under",
+             "under": "over", "yes": "no", "no": "yes"}
+
+
+def same_side(outcome_a, outcome_b):
+    """False only when both outcomes name a side and they oppose."""
+    a, b = side_of(outcome_a), side_of(outcome_b)
+    if a is None or b is None:
+        return True
+    return _OPPOSITE.get(a) != b
 
 
 def exact_match(v):
@@ -67,40 +98,50 @@ def exact_match(v):
         and _norm(v.get("outcome")) == _norm(sp.get("outcome"))
 
 
+def aligned_fallthrough(v):
+    """Chosen+matched fall-through entry IS the shipped leg and is
+    on the same side as the story pick (F-351 single definition)."""
+    sp = story_pick_of(v)
+    for e in v.get("story_fallthrough") or []:
+        if isinstance(e, dict) and e.get("chosen") and e.get("matched"):
+            if _norm(e.get("market")) == _norm(v.get("market")) and \
+                    _norm(e.get("outcome")) == _norm(v.get("outcome")):
+                if sp is None or same_side(sp.get("outcome"),
+                                           v.get("outcome")):
+                    return True
+    return False
+
+
+def is_aligned(v):
+    """The single aligned definition: exact, or same-side chosen
+    fall-through. Family-only and opposite-side are unaligned."""
+    return exact_match(v) or aligned_fallthrough(v)
+
+
 def violations(v):
-    """Story-gate violations for one SELECTION verdict."""
+    """Story-gate labels for one SELECTION verdict (C-plus: labels
+    rank by penalty, never block assignment)."""
     if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
         return []
     out = []
-    # F-348: board-only labelled selections carry story labels;
-    # R29 fails only slip-eligible selections or untruthful flags.
-    _labelled_board_only = v.get("slip_eligible") is False
-    if _is_odds_implied_only(v) and not _labelled_board_only:
+    if _is_odds_implied_only(v):
         out.append("odds_implied_only")
     sp = story_pick_of(v)
     if sp is None and not aligned_fallthrough(v):
-        if not _labelled_board_only:
-            out.append("no_story_pick")
-    elif not exact_match(v) and not aligned_fallthrough(v):
-        # Aligned = exact, fall-through, or same family/side as story
-        # pick or runner-up (F-347 alignment targets).
-        _fam = (v.get("market_family") or "").lower()
-        _aligned = False
-        for _t in (sp, v.get("story_runner_up") or {}):
-            _tf = (_t.get("family") or _t.get("market_family") or "").lower()
-            if _tf and _fam == _tf:
-                _aligned = True
-            if (_t.get("market") or "") == (v.get("market") or ""):
-                _aligned = True
-        if not _aligned and not _labelled_board_only:
-            out.append("story_unaligned")
-    # Truthfulness: printed flag must equal recomputed disagreement.
-    # Exact match => disagrees False; aligned fall-through => False
-    # (effective story supplied the pick); anything else => True.
-    recomputed = not (exact_match(v) or aligned_fallthrough(v))
-    if "story_disagrees" in v and bool(v.get("story_disagrees")) != recomputed:
+        out.append("no_story_pick")
+    elif not is_aligned(v):
+        out.append("story_unaligned")
+    # Truthfulness: printed flags must equal the recomputed single
+    # definition (disagrees = not aligned; fallthrough flag = the
+    # aligned fall-through record, not any chosen entry).
+    if "story_disagrees" in v and \
+            bool(v.get("story_disagrees")) != (not is_aligned(v)):
         out.append("story_disagrees_untruthful")
-    return out
+    if "story_aligned_fallthrough" in v and \
+            bool(v.get("story_aligned_fallthrough")) != \
+            aligned_fallthrough(v):
+        out.append("story_disagrees_untruthful")
+    return list(dict.fromkeys(out))
 
 
 def board_rates(verdicts):
@@ -108,8 +149,7 @@ def board_rates(verdicts):
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
     n = len(sels)
     exact = sum(1 for v in sels if exact_match(v))
-    aligned = sum(1 for v in sels
-                  if exact_match(v) or aligned_fallthrough(v))
+    aligned = sum(1 for v in sels if is_aligned(v))
     outcomes = [str((v.get("engine_selfcheck") or {}).get("outcome")
                     or "").upper() for v in sels]
     agree = sum(1 for o in outcomes

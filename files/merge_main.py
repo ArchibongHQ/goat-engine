@@ -277,7 +277,9 @@ def main():
                     lg = (v.get('league') or '').lower()
                     _text = " ".join([v.get('league') or '', v.get('home') or '',
                                       v.get('away') or '']).lower()
-                    v['level'] = ('U21' if re.search(r"\bu21\b", _text) else 'U23' if re.search(r"\bu23\b", _text)
+                    _age = re.search(r"\bu-?(1[5-9]|2[0-3])\b", _text)
+                    v['level'] = (('U' + _age.group(1)) if _age
+                                  else 'Youth' if re.search(r"\b(juvenil|juvenile|youth|junior|academy)\b", lg)
                                   else "Women's" if ('women' in lg or "women's" in lg) else 'Senior')
                     corrections.append((eid, 'level derived', v['level']))
                 else:
@@ -370,7 +372,9 @@ def main():
             lg = (v.get('league') or '').lower()
             _text = " ".join([v.get('league') or '', v.get('home') or '',
                               v.get('away') or '']).lower()
-            v['level'] = ('U21' if re.search(r"\bu21\b", _text) else 'U23' if re.search(r"\bu23\b", _text)
+            _age = re.search(r"\bu-?(1[5-9]|2[0-3])\b", _text)
+            v['level'] = (('U' + _age.group(1)) if _age
+                          else 'Youth' if re.search(r"\b(juvenil|juvenile|youth|junior|academy)\b", lg)
                           else "Women's" if ('women' in lg or "women's" in lg) else 'Senior')
             corrections.append((v['eventId'], 'level derived (early)', v['level']))
         if v['eventId'] in seen:

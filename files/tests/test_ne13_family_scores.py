@@ -316,7 +316,13 @@ class TestRecordedEqualsDriverScore(unittest.TestCase):
                         p_win, 1.8, disc, kind=kind, **kw)
                     b = stg_gs.calibrated_ev_edge(
                         p_win, 1.8, disc, kind=kind, **kw)
-                    self.assertEqual(a, b, (kind, p_win, disc))
+                    if kind == "ah":
+                        # F-351: staged AH fair odds corrected to
+                        # (1-push)/win; NE1 copy keeps the push
+                        # double-count, so AH intentionally differs.
+                        self.assertNotEqual(a, b, (kind, p_win, disc))
+                    else:
+                        self.assertEqual(a, b, (kind, p_win, disc))
         # Crash region: NE1 raises, staged returns the identity / limit.
         with self.assertRaises(ValueError):
             ne1_gs.calibrated_ev_edge(0.15, 1.5, 18.0, p_draw=0.22,

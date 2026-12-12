@@ -253,10 +253,16 @@ def build(run_dir, date):
     if not top5:
         lines.append("(none qualifying under the current rules)")
     for i, v in enumerate(top5, 1):
-        lines.append("%d. %s v %s — %s %s @%s (conf %s%%)"
+        _split = ""
+        if v.get("p_push_pct"):
+            _split = ("; win %s%%, push %s%%, lose %s%%"
+                      % (v.get("p_win_pct"), v.get("p_push_pct"),
+                         v.get("p_lose_pct")))
+        lines.append("%d. %s v %s — %s %s @%s (conf %s%%%s)"
                      % (i, v.get("home", "?"), v.get("away", "?"),
                         v.get("market", "?"), v.get("outcome", ""),
-                        fmt_odds(v.get("odds")), v.get("confidence", "?")))
+                        fmt_odds(v.get("odds")), v.get("confidence", "?"),
+                        _split))
     lines.append("")
     lines.append("Slip codes — Bookie Nigeria (load via share code)")
 

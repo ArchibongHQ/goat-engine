@@ -135,7 +135,7 @@ class TestInlineLevelDerivations(unittest.TestCase):
         self.assertEqual(
             src.count('" ".join([v.get(\'league\') or \'\', '
                       'v.get(\'home\') or \'\','), 2)
-        self.assertEqual(src.count('re.search(r"\\bu21\\b", _text)'), 2)
+        self.assertEqual(src.count('re.search(r"\\bu-?(1[5-9]|2[0-3])\\b", _text)'), 2)  # F-351 youth ages
 
 
 if __name__ == "__main__":

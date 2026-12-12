@@ -612,10 +612,15 @@ def answer_fixture(run_dir, date, query):
             flag = ""
             if gates.is_under_direction(market, outcome):
                 flag = " [rule-17 flag: this record is Under-direction]"
-            out.append("%s v %s (%s): %s %s @ %s, confidence %s%%, "
+            _split = ""
+            if v.get("p_push_pct"):
+                _split = (" (win %s%%, push %s%%, lose %s%%)"
+                          % (v.get("p_win_pct"), v.get("p_push_pct"),
+                             v.get("p_lose_pct")))
+            out.append("%s v %s (%s): %s %s @ %s, confidence %s%%%s, "
                        "value edge %s.%s\nRationale: %s" % (
                            home, away, v.get("league"), market, outcome,
-                           v.get("odds"), v.get("confidence"),
+                           v.get("odds"), v.get("confidence"), _split,
                            v.get("value_edge"), flag,
                            (v.get("rationale") or "")[:400]))
         else:

@@ -100,11 +100,23 @@ def story_runner_up_of(v, story=None):
 
 
 def story_aligned_fallthrough(v):
-    """Chosen entry in story_fallthrough matched a story entry."""
-    for e in v.get("story_fallthrough") or []:
-        if isinstance(e, dict) and e.get("chosen") and e.get("matched"):
-            return True
-    return False
+    """F-351 single definition (story_gate): the chosen+matched
+    fall-through entry IS the shipped leg, same side as story pick.
+    Any chosen entry elsewhere no longer counts (that printed
+    aligned on 95/95 while the R29 rate said 82/95)."""
+    try:
+        import story_gate
+        return story_gate.aligned_fallthrough(v)
+    except Exception:
+        return False
+
+
+def story_is_aligned(v):
+    try:
+        import story_gate
+        return story_gate.is_aligned(v)
+    except Exception:
+        return bool(v.get("story_exact_match"))
 
 
 def odds_age_hours(v, now=None, event=None):
@@ -203,8 +215,8 @@ def reconcile(v, story=None, now=None, event=None):
         exact = (_norm(v.get("market")) == _norm(sp["market"])
                  and _norm(v.get("outcome")) == _norm(sp["outcome"]))
         v["story_exact_match"] = exact
-        v["story_disagrees"] = not exact
         v["story_aligned_fallthrough"] = story_aligned_fallthrough(v)
+        v["story_disagrees"] = not story_is_aligned(v)
     # Fresh-odds re-derivation: exact shipped market+outcome in the
     # event inventory is the odds_check (story check describes a
     # different leg on mismatch and must not be inherited).
@@ -265,6 +277,7 @@ def board_rates(verdicts):
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
     exact = sum(1 for v in sels if v.get("story_exact_match"))
+    aligned = sum(1 for v in sels if story_is_aligned(v))
     outcomes = [str((v.get("engine_selfcheck") or {}).get("outcome")
                     or "").upper() for v in sels]
     agree = sum(1 for o in outcomes if o in ("AGREE", "AGREED", "SUPPORTED"))
@@ -272,6 +285,8 @@ def board_rates(verdicts):
     n = len(sels)
     return {"selections": n, "story_exact_match": exact,
             "story_exact_match_rate": round(exact / n, 4) if n else None,
+            "story_aligned": aligned,
+            "story_aligned_rate": round(aligned / n, 4) if n else None,
             "selfcheck_agree": agree,
             "selfcheck_agree_rate": round(agree / n, 4) if n else None,
             "selfcheck_contradicted": contradicted,

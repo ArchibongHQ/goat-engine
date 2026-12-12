@@ -124,8 +124,9 @@ _NONSENIOR_WOMEN_INTL_MARKERS = (
     "international", "world cup", "euro", "euros", "nations",
     "olympic", "friendly", "championship", "qualif")
 _NONSENIOR_DEV_MARKERS = (
-    "u21", "u23", "u19", "u20", "u18", "u17", "reserve", "reserves",
-    "youth", "academy", "junior", "development", "premier league 2",
+    "u21", "u23", "u19", "u20", "u18", "u17", "u16", "u15",
+    "reserve", "reserves", "youth", "academy", "junior", "juvenil",
+    "development", "premier league 2",
     "efl trophy")
 NONSENIOR_MAX_LEGS = 40
 
