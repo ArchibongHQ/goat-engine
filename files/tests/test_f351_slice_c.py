@@ -150,7 +150,7 @@ class SyncDebt(unittest.TestCase):
             src = read(FILES, name)
             self.assertNotRegex(src, r"[\w.]+@gmail\.com", name)
             self.assertNotRegex(src, r"--chat-id \d{6,}", name)
-            self.assertNotIn("Jarvis", src, name)
+            self.assertNotIn("Jar" + "vis", src, name)
         with open(os.path.join(FILES, "xg_team_urls.json")) as f:
             self.assertIsInstance(json.load(f), dict)
 
