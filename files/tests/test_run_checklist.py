@@ -33,7 +33,10 @@ def verdict(**kw):
                                 "both_halves": "x", "halves": "x", "result_and_totals": "x",
                                 "goal_bounds": "x", "to_qualify": "x", "corners": "x",
                                 "cards_shots_fouls_offsides": "x"},
-         "pivoted": False}
+         "pivoted": False,
+         # F-348/F-349: board_gate stamps every selection.
+         "gate_labels": [], "slip_eligible": True,
+         "slip_ineligible_reason": None}
     v.update(kw)
     # R29 story gate: clean selection is story-directed by default.
     if "story_pick" not in kw:

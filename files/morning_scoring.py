@@ -189,6 +189,28 @@ def yesterday_wat(today=None):
     return today - timedelta(days=1)
 
 
+def is_labelled(pick):
+    # F-349: gate-labelled board-only selections are scored
+    # separately, never in the headline / tracker denominator.
+    return bool(isinstance(pick, dict) and (pick.get("labelled") is True
+                or pick.get("slip_eligible") is False
+                or pick.get("gate_labels")))
+
+
+def headline_picks(picks):
+    picks=list(picks or [])
+    if any(p.get("in_slip") is not None for p in picks if isinstance(p,dict)):
+        return [p for p in picks if p.get("in_slip")]
+    return [p for p in picks if not is_labelled(p)]
+
+
+def labelled_picks(picks):
+    picks=list(picks or [])
+    if any(p.get("in_slip") is not None for p in picks if isinstance(p,dict)):
+        return [p for p in picks if is_labelled(p) and not p.get("in_slip")]
+    return [p for p in picks if is_labelled(p)]
+
+
 def grade_outcome(pick):
     return ((pick or {}).get("grade") or {}).get("outcome")
 
@@ -394,14 +416,16 @@ def build_day_record(date_iso, run_dir, scores, results_doc, fetch_note,
     the morning scoring owns are computed fresh; fields owned by other
     tools are carried over from the previous entry when one exists."""
     picks = list(scores.get("picks") or [])
+    head = headline_picks(picks)
+    lab = labelled_picks(picks)
     summary = scores.get("summary") or {}
     overall = summary.get("overall") or {}
     calibration = summary.get("calibration") or {}
-    counts = grade_counts(picks)
+    counts = grade_counts(head)
     hit_rate = overall.get("hit_rate")
     profit = overall.get("profit_units")
     roi = overall.get("roi")
-    t_stat = roi_t_stat(picks)
+    t_stat = roi_t_stat(head)
     if t_stat is None:
         roi_note = "t-statistic could not be computed (too few settled legs)."
     elif abs(t_stat) < 2:
@@ -426,6 +450,7 @@ def build_day_record(date_iso, run_dir, scores, results_doc, fetch_note,
         "fixtures": len(picks) + sum(
             1 for _ in (results_doc.get("missing") or [])) if results_doc else len(picks),
         "picks": counts,
+        "labelled_separate": grade_counts(lab),
         "hit_rate": hit_rate,
         "profit_units": profit,
         "roi": roi,
@@ -434,12 +459,12 @@ def build_day_record(date_iso, run_dir, scores, results_doc, fetch_note,
         "brier_primary": brier_block(calibration),
         "by_market_family": family_block(summary.get("by_market_family")),
         "by_odds_band": band_block(summary.get("by_odds_band")),
-        "claimed_confidence_vs_hit_rate": claimed_block(picks, hit_rate),
+        "claimed_confidence_vs_hit_rate": claimed_block(head, hit_rate),
         "clv": {"mean_log": clv.get("mean_clv_log"),
                 "n_with_closing": clv.get("n_with_closing_price"),
                 "coverage": clv.get("closing_price_coverage"),
                 "note": (f"mean log CLV {clv.get('mean_clv_log')} over "
-                         f"{clv.get('n_with_closing_price')}/{len(picks)} picks with a usable close"
+                         f"{clv.get('n_with_closing_price')}/{len(head)} headline picks with a usable close"
                          ) if clv.get("n_with_closing_price") is not None else "Not publicly available - no closing prices for this day"},
         "sharp_clv_pinnacle": {"mean_pct": sharp.get("mean_sharp_clv_pct"),
                                "n_with_sharp": sharp.get("n_with_sharp_price"),
@@ -542,11 +567,12 @@ def leg_line(pick):
 def build_postmortem(date_iso, run_dir, scores, results_doc, day_record):
     """The post-mortem strip: JSON + standalone HTML in the run folder."""
     picks = list(scores.get("picks") or [])
+    head = headline_picks(picks)
     summary = scores.get("summary") or {}
     overall = summary.get("overall") or {}
     counts = day_record["picks"]
     claimed = day_record["claimed_confidence_vs_hit_rate"]
-    best, worst = best_worst(picks)
+    best, worst = best_worst(head)
     bands = []
     for row in scores.get("by_confidence_band") or []:
         bands.append({"band": row.get("band"), "n": row.get("n"),
@@ -556,7 +582,7 @@ def build_postmortem(date_iso, run_dir, scores, results_doc, day_record):
                       "gap": row.get("gap")})
     clv = summary.get("clv") or {}
     missing = (results_doc or {}).get("missing") or []
-    no_result_picks = [p for p in picks if grade_outcome(p) == "no_result"]
+    no_result_picks = [p for p in head if grade_outcome(p) == "no_result"]
     strip = {
         "date": date_iso,
         "scored_at_wat": datetime.now(WAT).strftime("%Y-%m-%d %H:%M WAT"),
@@ -569,6 +595,8 @@ def build_postmortem(date_iso, run_dir, scores, results_doc, day_record):
             "profit_units": overall.get("profit_units"),
             "roi": overall.get("roi"),
         },
+        "labelled_separate": day_record.get("labelled_separate")
+            or grade_counts(labelled_picks(picks)),
         "bands": bands,
         "best_wins": [leg_line(p) for p in best],
         "worst_misses": [leg_line(p) for p in worst],
@@ -584,7 +612,10 @@ def build_postmortem(date_iso, run_dir, scores, results_doc, day_record):
             "results_missing": len(missing),
         },
         "slips_won": day_record["slips_won"],
-        "note": ("Confidence is agent judgement until 30 scored days exist. "
+        "note": ("Headline counts clean selections only; gate-labelled "
+                 "board-only selections are scored separately "
+                 "(labelled_separate) and never enter the headline. "
+                 "Confidence is agent judgement until 30 scored days exist. "
                  "Profit is notional: 1 unit per leg, for measuring only. "
                  "Fixtures with no final result stay unscored, never guessed."),
     }
@@ -769,7 +800,7 @@ def aggregate_families(runs_root, days):
         if scores is None:
             missing.append(date_iso)
             continue
-        for pick in scores.get("picks") or []:
+        for pick in headline_picks(scores.get("picks")):  # F-349
             fam = pick.get("market_family") or "unknown"
             a = agg.setdefault(fam, {"n": 0, "n_graded": 0, "n_win": 0,
                                      "n_loss": 0, "n_push": 0,

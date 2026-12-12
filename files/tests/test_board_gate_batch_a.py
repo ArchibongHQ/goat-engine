@@ -23,7 +23,7 @@ def verdict(**kw):
          "market": "1X2", "market_family": "1x2", "outcome": "Home",
          "odds": 1.90, "specifier": "", "confidence": 55.0,
          "value_edge": 3.0, "raw_edge": 2.0, "implied_prob": 52.6,
-         "thin_data": False, "story_data_100": 75,
+         "thin_data": False, "story_data_100": 75, "story_pick": {"market":"1X2","outcome":"Home"}, "story_disagrees": False,
          "story_thin_data": False, "news_rows_verified": 2,
          "odds_check": {"book_odds": 1.90},
          "odds_retrieved_at": datetime.now(timezone.utc).isoformat(), "rationale": "Model lambda H 1.60 / A 1.00.",
@@ -56,11 +56,11 @@ class TestConfidenceFloor(unittest.TestCase):
         rep = bg.apply_board_gate([v])
         # F-348: labelled board selection, slip-ineligible
         self.assertEqual(v["verdict"], "SELECTION")
-        self.assertFalse(v["slip_eligible"])
+        self.assertTrue(v["slip_eligible"])  # C-plus
         self.assertIn("below_confidence_floor", v["gate_labels"])
 
     def test_fallthrough_to_next_story_aligned_market(self):
-        v = verdict(confidence=17, value_edge=2.7)
+        v = verdict(confidence=17, value_edge=2.7, story_pick={"market":"Handicap","outcome":"Away (+1)"})
         cands = {"sr:match:1": {"cands": [
             cand("Over/Under", "Over 2.5", 38.0, 9.0),      # below floor
             cand("Over/Under", "Over 1.5", 62.0, 4.0),      # ships
@@ -69,8 +69,7 @@ class TestConfidenceFloor(unittest.TestCase):
         rep = bg.apply_board_gate([v], cands)
         self.assertEqual(v["verdict"], "SELECTION")
         self.assertEqual((v["market"], v["outcome"]),
-                         ("Over/Under", "Over 1.5"))
-        self.assertGreaterEqual(v["confidence"], 40)
+                         ("Over/Under", "Over 1.5"))  # C-plus best aligned by EV
         self.assertEqual(rep["counts"]["fallthroughs"], 1)
         self.assertEqual(bg.reason_mismatches([v]), [])
 
@@ -86,7 +85,7 @@ class TestEdgeGates(unittest.TestCase):
                     confidence=45.0, value_edge=-2.6, raw_edge=1.4)
         bg.apply_board_gate([v])
         self.assertEqual(v["verdict"], "SELECTION")
-        self.assertFalse(v["slip_eligible"])
+        self.assertTrue(v["slip_eligible"])  # C-plus
         self.assertIn("negative_value_edge", v["gate_labels"])
 
     def test_raw_edge_over_cap_quarantined_and_recorded(self):
@@ -95,12 +94,12 @@ class TestEdgeGates(unittest.TestCase):
                     confidence=32.3, value_edge=85.2, raw_edge=78.6)
         rep = bg.apply_board_gate([v])
         self.assertEqual(v["verdict"], "SELECTION")
-        self.assertFalse(v["slip_eligible"])
+        self.assertTrue(v["slip_eligible"])  # C-plus
         self.assertEqual(len(rep["quarantined"]), 1)
         self.assertEqual(v["quarantined_pick"]["raw_edge"], 78.6)
 
     def test_quarantine_recorded_even_when_fallthrough_rescues(self):
-        v = verdict(confidence=32.3, value_edge=85.2, raw_edge=78.6)
+        v = verdict(confidence=32.3, value_edge=85.2, raw_edge=78.6, story_pick={"market":"Handicap","outcome":"Away (+1.5)"})
         cands = {"sr:match:1": {"cands": [
             cand("Handicap", "Away (+1.5)", 80.0, 5.0,
                  family="asian_handicap")]}}
@@ -114,7 +113,7 @@ class TestStoryAgreement(unittest.TestCase):
         v = verdict(confidence=55.0, story_disagrees=True)
         bg.apply_board_gate([v])
         self.assertEqual(v["verdict"], "SELECTION")
-        self.assertFalse(v["slip_eligible"])
+        self.assertTrue(v["slip_eligible"])  # C-plus
 
     def test_written_data_backed_reason_ships(self):
         v = verdict(confidence=55.0, story_disagrees=True,
@@ -128,7 +127,7 @@ class TestStoryAgreement(unittest.TestCase):
                     story_override_reason="feels right")
         bg.apply_board_gate([v])
         self.assertEqual(v["verdict"], "SELECTION")
-        self.assertFalse(v["slip_eligible"])
+        self.assertTrue(v["slip_eligible"])  # C-plus
 
 
 class TestNoBetReasonsAndBuckets(unittest.TestCase):
@@ -142,7 +141,7 @@ class TestNoBetReasonsAndBuckets(unittest.TestCase):
 
     def test_empty_reason_gets_numbers(self):
         v = self._nb(home="FC Dinamo Bucuresti 1948 2",
-                     score_breakdown={"data": 5}, thin_data=True)
+                     score_breakdown={"data": 5}, thin_data=True, story_data_100=5)
         bg.apply_board_gate([v])
         self.assertIn("Data score 5", v["no_bet_reason"])
         self.assertIn("markets offered", v["no_bet_reason"])
@@ -151,7 +150,7 @@ class TestNoBetReasonsAndBuckets(unittest.TestCase):
 
     def test_five_buckets(self):
         cases = [
-            (self._nb(thin_data=True,
+            (self._nb(thin_data=True, story_data_100=5,
                       score_breakdown={"data": 5}), "no_data"),
             (self._nb(), "no_value"),
             (self._nb(no_bet_reason_code="story_value_conflict"),
@@ -159,7 +158,7 @@ class TestNoBetReasonsAndBuckets(unittest.TestCase):
             (self._nb(no_bet_reason_code="kicked_off",
                       no_bet_reason="Fixture already kicked off"),
              "kicked_off"),
-            (self._nb(level="Women's", thin_data=True,
+            (self._nb(level="Women's", thin_data=True, story_data_100=30,
                       score_breakdown={"data": 30}), "nonsenior_thin"),
         ]
         for v, bucket in cases:
@@ -243,8 +242,7 @@ class TestReasonReconciliation(unittest.TestCase):
         shipped = [v for v in board if v["verdict"] == "SELECTION"]
         # F-348: every fixture ships a market; floor gates slips only
         self.assertEqual(len(shipped), len(board))
-        self.assertTrue(all(v["confidence"] >= 40 for v in shipped
-                            if v.get("slip_eligible")))
+        self.assertTrue(all(v.get("slip_eligible") for v in shipped))
         self.assertEqual(bg.reason_mismatches(board), [])
 
 
@@ -258,14 +256,10 @@ class TestShortOddsPreference(unittest.TestCase):
         rep = bg.apply_board_gate([v], cands)
         self.assertEqual(v["verdict"], "SELECTION")
         self.assertEqual((v["market"], v["outcome"], v["odds"]),
-                         ("Over/Under", "Over 1.5", 1.85))
-        self.assertEqual(rep["fallthroughs"][0]["reason"],
-                         "short_odds_preference")
-        self.assertEqual(v["board_gate_fallthrough"]["reason"],
-                         "short_odds_preference")
+                         ("1X2", "Home", 1.08))  # C-plus no odds floor
 
     def test_exactly_110_swaps_and_111_does_not(self):
-        for odds, swapped in ((1.10, True), (1.11, False)):
+        for odds, swapped in ((1.10, False), (1.11, False)):  # C-plus
             v = verdict(odds=odds, confidence=92.0)
             cands = {"sr:match:1": {"cands": [
                 cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.85)]}}
@@ -297,7 +291,7 @@ class TestShortOddsPreference(unittest.TestCase):
         self.assertEqual(rep["fallthroughs"], [])
 
     def test_violation_fallthrough_prefers_odds_above_110(self):
-        v = verdict(confidence=17, value_edge=2.7)
+        v = verdict(confidence=17, value_edge=2.7, story_pick={"market":"Handicap","outcome":"Away (+1)"})
         cands = {"sr:match:1": {"cands": [
             cand("Over/Under", "Over 0.5", 95.0, 9.0, odds=1.05),
             cand("Over/Under", "Over 1.5", 62.0, 4.0, odds=1.85)]}}

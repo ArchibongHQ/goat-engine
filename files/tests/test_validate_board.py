@@ -568,7 +568,7 @@ class TestR19(unittest.TestCase):
 
 class TestR21(unittest.TestCase):
     def _nobet(self, **kw):
-        v = verdict(verdict="NO_BET", market=None, market_family=None, outcome=None)
+        v = verdict(verdict="NO_BET", market=None, market_family=None, outcome=None, confidence=None)
         v.update(kw)
         return v
 
@@ -596,12 +596,12 @@ class TestR21(unittest.TestCase):
         code, out = run_validator([v])
         self.assertEqual(code, 1, out)
 
-    def test_three_data_voids_fail(self):
+    def test_three_data_voids_warn_cplus(self):
         vs = [self._nobet(eventId=f"sr:match:{i}", no_bet_reason_code="data_void",
                           no_bet_reason="data void") for i in range(3)]
         code, out = run_validator(vs)
-        self.assertEqual(code, 1, out)
-        self.assertIn("max 2", out)
+        self.assertEqual(code, 0, out)  # C-plus: warn, truthful no-data
+        self.assertIn("data-void", out)
 
     def test_no_markets_cross_check(self):
         v = self._nobet(no_bet_reason_code="no_markets", no_bet_reason="no markets")
@@ -956,8 +956,8 @@ class TestR27UnverifiedStoryOdds(unittest.TestCase):
     def test_no_bet_with_unverified_odds_check_does_not_fail(self):
         v = verdict(verdict="NO_BET", market=None, outcome=None,
                     confidence=None, odds=None, market_family=None,
-                    no_bet_reason_code="no_value",
-                    no_bet_reason="No bet (no_value): Data score 80, "
+                    no_bet_reason_code="data_void",
+                    no_bet_reason="No bet (data_void): Data score 80, "
                                   "markets offered 10, best edge -1 "
                                   "pts; rule: no value.",
                     no_bet_bucket="no_value",

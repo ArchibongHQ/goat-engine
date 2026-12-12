@@ -71,6 +71,41 @@ DECIDED = ("W", "L", "V", "U")
 SETTLED = ("W", "L", "P", "V", "U")
 
 
+def is_labelled(row):
+    """F-348/F-349 (Peter, 12 Dec 2026, option A): a gate-labelled
+    board-only selection. Every analysed fixture carries a market;
+    gate failures are labels and slip eligibility is separate.
+    Labelled selections are graded and reported SEPARATELY and never
+    enter the headline denominator (overall / splits / CLV /
+    calibration). Legacy rows carrying neither field are headline,
+    so history is not rewritten."""
+    if not isinstance(row, dict):
+        return False
+    if row.get("labelled") is True:
+        return True
+    if row.get("slip_eligible") is False:
+        return True
+    labels = row.get("gate_labels")
+    return isinstance(labels, (list, tuple)) and len(labels) > 0
+
+
+def headline_rows(rows):
+    """C-plus: headline = slip legs as shipped (clean+labelled split
+    printed). Legacy rows with no in_slip stamp keep F-349 basis."""
+    rows=list(rows or [])
+    if any(r.get("in_slip") is not None for r in rows if isinstance(r,dict)):
+        return [r for r in rows if r.get("in_slip")]
+    return [r for r in rows if not is_labelled(r)]
+
+
+def labelled_rows(rows):
+    """Board-only labelled selections, scored separately."""
+    rows=list(rows or [])
+    if any(r.get("in_slip") is not None for r in rows if isinstance(r,dict)):
+        return [r for r in rows if is_labelled(r) and not r.get("in_slip")]
+    return [r for r in rows if is_labelled(r)]
+
+
 # ---------------------------------------------------------------- helpers
 def load_verdicts(path):
     opener = gzip.open if str(path).endswith(".gz") else open
@@ -341,7 +376,9 @@ def by_confidence_band_split(rows):
 def build_scorecard_splits(rows):
     """The three Nightly Scorecard splits for a list of graded pick
     rows. Returns {"by_league": [...], "by_age_group": [...],
-    "by_confidence_band": [...]}."""
+    "by_confidence_band": [...]}. Headline only: gate-labelled
+    board-only rows are excluded (scored separately, F-349)."""
+    rows = headline_rows(rows)
     return {
         "by_league": by_league_split(rows),
         "by_age_group": by_age_group_split(rows),
@@ -389,7 +426,7 @@ def closing_entry_for_pick(pick, closing_prices, closing_rows):
     return None, None
 
 
-def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=None,
+def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=None, shipped_ids=None,
                 sharp_config=None, sharp_fetch=None, sharp_history=None,
                 sharp_quota=None, sharp_counter=None, sharp_date_iso=None):
     """Score every SELECTION verdict. Returns (pick_rows, summary).
@@ -486,6 +523,10 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             "raw_edge": v.get("raw_edge"), "combined_score": v.get("combined_score"),
             "pivoted": bool(v.get("pivoted")),
             "thin_data": bool(v.get("thin_data")),
+            "gate_labels": list(v.get("gate_labels") or []),
+            "slip_eligible": v.get("slip_eligible"),
+            "labelled": is_labelled(v),
+            "in_slip": (v.get("eventId") in shipped_ids) if shipped_ids is not None else v.get("in_slip"),
             "result": (f"{result['home_score']}-{result['away_score']}"
                        if result else None),
             "ht_result": (f"{result['ht_home']}-{result['ht_away']}"
@@ -495,29 +536,56 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             "sharp_clv": sharp_row,
         }
         rows.append(row)
-    supported = [r for r in rows if r["grade"]["outcome"] in SETTLED]
-    unsettleable = [r for r in rows if r["grade"]["outcome"] not in SETTLED]
-    overall = _split_stats(rows)
+    # F-349: headline = clean (slip-eligible / unlabelled) selections
+    # only. Gate-labelled board-only selections keep their market and
+    # grade, scored separately under labelled_separate, and never
+    # enter overall, any split, CLV or calibration denominators.
+    head = headline_rows(rows)
+    lab = labelled_rows(rows)
+    supported = [r for r in head if r["grade"]["outcome"] in SETTLED]
+    unsettleable = [r for r in head if r["grade"]["outcome"] not in SETTLED]
+    overall = _split_stats(head)
     summary = {
         "overall": overall,
+        "headline_basis": ("slip legs as shipped, clean/labelled split "
+                           "printed; board-only labelled separate (C-plus)"),
+        "headline_split": {
+            "clean": _split_stats([r for r in head if not is_labelled(r)]),
+            "labelled": _split_stats([r for r in head if is_labelled(r)]),
+        },
+        "labelled_separate": {
+            **_split_stats(lab),
+            "clv": clv_mod.mean_clv([r["clv"] for r in lab]),
+            "sharp_clv": clv_mod.mean_sharp_clv(
+                [r["sharp_clv"] for r in lab]),
+            "calibration": panel_mod.calibration_block_for_picks(lab),
+            "gate_label_counts": {
+                c: sum(1 for r in lab if c in (r.get("gate_labels") or []))
+                for c in sorted({c for r in lab
+                                 for c in (r.get("gate_labels") or [])})},
+        },
+        "all_selections": _split_stats(rows),
         "supported": _split_stats(supported),
         "unsettleable": {"n": len(unsettleable),
                          "n_no_result": sum(1 for r in unsettleable if r["grade"]["outcome"] == "no_result"),
                          "n_not_gradeable": sum(1 for r in unsettleable if r["grade"]["outcome"] == "not_gradeable")},
-        "by_odds_band": _split(rows, lambda r: odds_band(r["odds"])),
-        "by_market_family": _split(rows, lambda r: r["market_family"] or "unknown"),
-        "by_direction": _split(rows, lambda r: direction_of(r)),
-        "by_data_tier": _split(rows, lambda r: "thin_data" if r["thin_data"] else "data_rich"),
-        "by_pivot": _split(rows, lambda r: "pivoted" if r["pivoted"] else "non_pivot"),
-        "clv": clv_mod.mean_clv([r["clv"] for r in rows]),
-        "sharp_clv": clv_mod.mean_sharp_clv([r["sharp_clv"] for r in rows]),
-        "calibration": panel_mod.calibration_block_for_picks(rows),
+        "by_odds_band": _split(head, lambda r: odds_band(r["odds"])),
+        "by_market_family": _split(head, lambda r: r["market_family"] or "unknown"),
+        "by_direction": _split(head, lambda r: direction_of(r)),
+        "by_data_tier": _split(head, lambda r: "thin_data" if r["thin_data"] else "data_rich"),
+        "by_pivot": _split(head, lambda r: "pivoted" if r["pivoted"] else "non_pivot"),
+        "clv": clv_mod.mean_clv([r["clv"] for r in head]),
+        "sharp_clv": clv_mod.mean_sharp_clv([r["sharp_clv"] for r in head]),
+        "calibration": panel_mod.calibration_block_for_picks(head),
         "coverage": {
             "n_selections": len(rows),
+            "n_headline": len(head),
+            "n_labelled": len(lab),
             "n_graded": overall["n_graded"],
-            "n_no_result": sum(1 for r in rows if r["grade"]["outcome"] == "no_result"),
-            "n_not_gradeable": sum(1 for r in rows if r["grade"]["outcome"] == "not_gradeable"),
-            "outcomes_coverage": round(overall["n_graded"] / len(rows), 4) if rows else 0.0,
+            "n_labelled_graded": sum(1 for r in lab if r["grade"]["outcome"] in SETTLED),
+            "n_no_result": sum(1 for r in head if r["grade"]["outcome"] == "no_result"),
+            "n_not_gradeable": sum(1 for r in head if r["grade"]["outcome"] == "not_gradeable"),
+            "outcomes_coverage": round(overall["n_graded"] / len(head), 4) if head else 0.0,
         },
     }
     # F5a named WARN (same code as the pull): the sharp tier is active
@@ -640,6 +708,10 @@ def build_outcome_rows(verdicts, results_by_id):
                          "picked": v.get("verdict") == "SELECTION",
                          "market_family": v.get("market_family"), "market": v.get("market"),
                          "outcome": v.get("outcome"), "odds": v.get("odds"),
+                         "labelled": is_labelled(v),
+            "in_slip": (v.get("eventId") in shipped_ids) if shipped_ids is not None else v.get("in_slip"),
+                         "gate_labels": list(v.get("gate_labels") or []),
+                         "slip_eligible": v.get("slip_eligible"),
                          "result": None, "grade": "no_result"})
             continue
         hg, ag = result["home_score"], result["away_score"]
@@ -650,6 +722,10 @@ def build_outcome_rows(verdicts, results_by_id):
                          "candidate": "selected_market", "picked": True,
                          "market_family": v.get("market_family"), "market": v.get("market"),
                          "outcome": v.get("outcome"), "odds": v.get("odds"),
+                         "labelled": is_labelled(v),
+            "in_slip": (v.get("eventId") in shipped_ids) if shipped_ids is not None else v.get("in_slip"),
+                         "gate_labels": list(v.get("gate_labels") or []),
+                         "slip_eligible": v.get("slip_eligible"),
                          "result": score, "grade": grade["outcome"],
                          "profit_units": grade["profit_units"]})
         else:
@@ -709,6 +785,9 @@ def to_ledger_rows(date, picks, slips_out):
             "q": (100.0 / p["odds"] / 100.0) if p.get("odds") else None,
             "pivoted": p.get("pivoted"),
             "thin_data": p.get("thin_data"),
+            "labelled": is_labelled(p),
+            "gate_labels": list(p.get("gate_labels") or []),
+            "slip_eligible": p.get("slip_eligible"),
             "combined_score": p.get("combined_score"),
             "source": "gismo-lastx+betexplorer",
             "unsettleable_reason": g.get("reason"),
@@ -897,7 +976,17 @@ def main(argv=None):
         except Exception as exc:
             print("scoring: could not create sharp quota tracker (%s: %s)"
                   % (type(exc).__name__, exc), file=sys.stderr)
-    rows, summary = score_board(verdicts, results_by_id, closing_prices,
+    _shipped_ids=None
+    _slips_path=args.slips if (args.slips and os.path.exists(args.slips)) else os.path.join(args.run_dir,"slips.json")
+    if os.path.exists(_slips_path):
+        try:
+            _doc=json.load(open(_slips_path)); _shipped_ids=set()
+            for _name,_slip in _slips_iter(_doc):
+                for _leg in (_slip.get("legs") or []):
+                    _shipped_ids.add(_leg.get("eventId") if isinstance(_leg,dict) else _leg)
+        except Exception:
+            _shipped_ids=None
+    rows, summary = score_board(verdicts, results_by_id, closing_prices, shipped_ids=_shipped_ids,
                                 closing_rows=closing_rows, fd=fd,
                                 sharp_config=sharp_cfg,
                                 sharp_history=(json.load(open(args.sharp_history))
@@ -980,7 +1069,11 @@ def main(argv=None):
     ledger_rows = to_ledger_rows(date_iso, rows, slips_out)
 
     s = summary["overall"]
-    print(f"scored {s['n']} selections: {s['n_win']}W {s['n_loss']}L {s['n_push']}P "
+    _lab = summary.get("labelled_separate") or {}
+    print(f"labelled board-only (separate, never headline): "
+          f"{_lab.get('n', 0)} selections, {_lab.get('n_graded', 0)} graded, "
+          f"hit_rate={_lab.get('hit_rate')}")
+    print(f"scored {s['n']} headline selections: {s['n_win']}W {s['n_loss']}L {s['n_push']}P "
           f"{s['n_half']} half, hit_rate={s['hit_rate']}, profit={s['profit_units']}u, "
           f"roi={s['roi']}, coverage={summary['coverage']['outcomes_coverage']}")
     print(f"CLV (log): mean {summary['clv']['mean_clv_pct']}% "

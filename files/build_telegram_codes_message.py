@@ -284,8 +284,18 @@ def build(run_dir, date):
               if n not in order and isinstance(c, str) and c.strip()]
     # An unbooked slip is present even when it has no code string.
     order += [n for n in unbooked if n not in order]
+    # Achieved-name codes (2.72 odds) key by category in slips list;
+    # slip names are targets (3 odds). Resolve via category too.
+    for _s in codes_slips:
+        if isinstance(_s, dict) and _s.get("category") and _s.get("code"):
+            codes.setdefault(_s["category"], _s["code"])
+    _emitted_codes = set()
     for name in order:
         raw_code = codes.get(name)
+        if not raw_code:
+            _sl = slips_by_name.get(name) or {}
+            if _sl.get("category"):
+                raw_code = codes.get(_sl["category"])
         code = raw_code.strip() if isinstance(raw_code, str) else ""
         slip = slips_by_name.get(name) or {}
         legs = slip.get("legs", [])
@@ -302,7 +312,7 @@ def build(run_dir, date):
         slip_cat = slip.get("category")
         booked_key = (slip_cat if isinstance(slip_cat, str) and slip_cat
                       else BOOKING_KEYS.get(name) or _norm_key(name))
-        booked = booking.get(booked_key) or {}
+        booked = booking.get(booked_key) or booking.get(name) or {}
         if not slip_cat and booked_key in cats_in_slips:
             booked = {}
         n_legs = n_intended
@@ -321,6 +331,10 @@ def build(run_dir, date):
             and hit_rate < LOTTERY_HIT_RATE
         if is_lottery:
             lottery_names.append(name)
+        if code and code in _emitted_codes and name not in slips_by_name:
+            continue
+        if code:
+            _emitted_codes.add(code)
         if not code:
             # F-267: an explicitly unbooked slip renders its reason
             # instead of refusing — checked before the no-legs branch,

@@ -2073,8 +2073,23 @@ def run_goal_verifier(args, params, timestamp):
     # count toward the withhold cap. Legs the audit judges
     # NOT_SUPPORTED are judged — they are labelled, not withheld.
     unjudged = cap_unjudged_legs(results)
-    cannot_share = (len(unjudged) / legs_total) if legs_total else 0.0
-    top10_cannot = [eid for eid in unjudged
+    # F-348: labelled board-only legs (gate_labels +
+    # slip_eligible=False, not in a slip) are scored separately;
+    # verifier blindness on them does not withhold the shipping
+    # board. Denominator is shipping legs, matching the numerator.
+    _labelled_cap_ids = {v.get("eventId") for v in verdicts
+                         if isinstance(v, dict)
+                         and v.get("verdict") == "SELECTION"
+                         and v.get("slip_eligible") is False
+                         and isinstance(v.get("gate_labels"), list)
+                         and v.get("gate_labels")
+                         and v.get("eventId") not in slip_of}
+    _shipping_total = legs_total - len(_labelled_cap_ids)
+    _unjudged_shipping = [eid for eid in unjudged
+                          if eid not in _labelled_cap_ids]
+    cannot_share = (len(_unjudged_shipping) / _shipping_total
+                    if _shipping_total else 0.0)
+    top10_cannot = [eid for eid in _unjudged_shipping
                     if slip_of.get(eid) in top10_names]
 
     hard = []
@@ -2223,7 +2238,21 @@ def run_goal_verifier(args, params, timestamp):
     selection_ids = [v.get("eventId") for v in verdicts
                      if isinstance(v, dict)
                      and v.get("verdict") == "SELECTION"]
-    integrity = board_integrity_summary(results, selection_ids)
+    # F-348 consolidation (12 Dec 2026): labelled board-only
+    # selections (gate_labels + slip_eligible=False, not in a slip)
+    # are scored separately — their disagreement/hard codes are
+    # reported under labelled_* and never withhold or block the
+    # shipping board. In-slip ineligible legs are NOT labelled here:
+    # that inconsistency stays in the shipping accounting.
+    labelled_ids = [v.get("eventId") for v in verdicts
+                    if isinstance(v, dict)
+                    and v.get("verdict") == "SELECTION"
+                    and v.get("slip_eligible") is False
+                    and isinstance(v.get("gate_labels"), list)
+                    and v.get("gate_labels")
+                    and v.get("eventId") not in slip_of]
+    integrity = board_integrity_summary(results, selection_ids,
+                                        labelled_ids=labelled_ids)
     reporting_share = params.get("disagreement_reporting_share",
                                  DISAGREEMENT_REPORTING_SHARE)
     hard_cap = params.get("hard_integrity_cap_share",
@@ -2232,6 +2261,13 @@ def run_goal_verifier(args, params, timestamp):
     if phase5:
         engine_mismatch = bool(
             integrity["disagreement_share_selections"] > reporting_share)
+    elif labelled_ids:
+        # F-348: legacy blocking share over shipping selections
+        # only; the all-legs disagree_share stays in the summary
+        # for reporting. Labelled disagreement is separate scoring.
+        engine_mismatch = bool(
+            integrity["disagreement_share_selections"]
+            > params["disagreement_share"])
     else:
         engine_mismatch = bool(disagree_share is not None
                                and disagree_share

@@ -1883,7 +1883,7 @@ def _raw_to_dp(c):
          "edge_basis": "EV" if ev_flag else "implied",
          "in_set": (c.get("in_set") if c.get("in_set") is not None
                     else c.get("inset")),
-         "market_id": c.get("market_id") or c.get("_mid"),
+         "market_id": c.get("_mid") or c.get("market_id"),
          "ref": c}
     d["eligible"] = _dp_eligible(raw_prob, c)
     return d
@@ -1931,8 +1931,12 @@ def normalise_candidates(entry):
             d.setdefault("specifier", ref.get("specifier"))
             d.setdefault("odds", ref.get("odds"))
             d.setdefault("in_set", ref.get("in_set"))
-            d.setdefault("market_id",
-                         ref.get("_mid") or ref.get("market_id"))
+            # ref._mid is live market id; top-level market_id may be
+            # first-match wrong id (Handicap 90 vs live 16, BOOK_AS_NOT_OFFERED)
+            if ref.get("_mid"):
+                d["market_id"] = ref["_mid"]
+            else:
+                d.setdefault("market_id", ref.get("market_id"))
             d.setdefault("confidence", _ref_conf(ref))
             d.setdefault("implied_prob", _ref_imp_pct(ref))
             d.setdefault("combined_score", _ref_combined(ref))
@@ -2053,10 +2057,8 @@ def _set_story_flags(v, story_verdict, story_applied_before,
     applied, disagrees, abstains = final_story_flags(
         pick, story_verdict, story_applied_before=story_applied_before,
         pivoted=False)
-    if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
-            "1", "true", "yes"):
-        abstains = False
-        disagrees = not _story_matches(pick, story_verdict)
+    abstains = False  # C-plus: flags recomputed vs effective story
+    disagrees = not _story_matches(pick, story_verdict)
     v["story_applied"] = applied
     v["story_disagrees"] = disagrees
     v["story_abstains"] = abstains
@@ -2142,11 +2144,8 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
     new_outcome = story_cand.get("outcome")
     new_family = story_cand.get("family") or _infer_family(
         new_market or "", new_outcome or "")
-    if not new_family or new_family in CUT_FAMILIES \
-            or new_family not in WHITELIST_FAMILIES:
-        counts["swap_blocked_cut_family"] = \
-            counts.get("swap_blocked_cut_family", 0) + 1
-        return False
+    if not new_family:
+        new_family = "unclassified"  # C-plus: story wins, labelled downstream
     if _is_under_candidate(ref):
         counts["swap_blocked_under"] = \
             counts.get("swap_blocked_under", 0) + 1
@@ -2167,12 +2166,9 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
         counts["swap_blocked_no_implied"] = \
             counts.get("swap_blocked_no_implied", 0) + 1
         return False
-    if model is None or _num(model.get("ph")) is None \
-            or _num(model.get("pd")) is None or _num(model.get("pa")) is None:
-        counts["swap_blocked_no_model"] = \
-            counts.get("swap_blocked_no_model", 0) + 1
-        return False
-    mid = story_cand.get("market_id") or ref.get("_mid") \
+    if model is None:
+        model = {}  # C-plus: missing model labels, never blocks
+    mid = ref.get("_mid") or story_cand.get("market_id") \
         or ref.get("market_id") \
         or _market_id_from_event(event, new_market, new_outcome, odds)
     if mid is None:
@@ -2218,8 +2214,8 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
     v["flag_for_oddsportal"] = bool(
         value_edge is not None and abs(value_edge) > 10)
     v["in_low_variance_set"] = bool(story_cand.get("in_set"))
-    v["p_win"] = _p_win_for_pick(ref, model)
-    v["p_draw"] = round(model["pd"], 3)
+    v["p_win"] = _p_win_for_pick(ref, model) if model else None
+    v["p_draw"] = round(model["pd"], 3) if _num(model.get("pd")) is not None else None
     if "p_win_h1" in ref:
         v["p_win_h1"] = ref["p_win_h1"]
         v["p_win_h2"] = ref["p_win_h2"]
@@ -2264,19 +2260,7 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
                               "combined_score": combined}
     v["pick_changed_from"] = old_pick
     rat = v.get("rationale") or ""
-    if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
-            "1", "true", "yes"):
-        # Phase 2 (story-first): the swap is a binding re-pick to the
-        # story's market, not a near-tie break — the 5-point sentence
-        # below would be false for a story pick further than 5 points
-        # behind the max-EDGE line.
-        v["rationale"] = rat + (" Story pick binds under story-first "
-                                "(Phase 2): the story's market is the "
-                                "pick.")
-    else:
-        v["rationale"] = rat + (" Story verdict broke a value near-tie "
-                                "(within 5 calibrated-edge points of the "
-                                "max-EDGE line — Amendment A1).")
+    v["rationale"] = rat + (" Story selector assigns this market (C-plus: story binds; negative EV/value/confidence never block assignment).")
     v["decision_reason"] = decision_reason
     return True
 
@@ -2516,21 +2500,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
             counts["abstentions"] = counts.get("abstentions", 0) + 1
         return "agrees"
     if not decision.get("story_candidate_found"):
-        # No story market is gated: the max-EDGE gated pick stands,
-        # recorded as engine_stands (the story's markets fail the
-        # edge gate, so there is nothing to bind to).
-        reason = (decision.get("reason")
-                  or "no story market is a gated candidate")
-        _a, disagrees, abstains = _set_story_flags(
-            v, eff_verdict, False, final_story_flags, False, reason)
-        if disagrees:
-            _record_engine_stands(v, eff_verdict, pick, reason,
-                                      original_verdict=story_verdict)
-            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
-        elif abstains:
-            counts["abstentions"] = counts.get("abstentions", 0) + 1
-        counts["story_ineligible"] = counts.get("story_ineligible", 0) + 1
-        return "story_ineligible"
+        counts["story_not_priced_assigned"] = counts.get("story_not_priced_assigned", 0) + 1
     # The gated story pick differs from the board pick: the story
     # binds (the pick came from the gated pool, so no further
     # eligibility check is needed — decide_pick already gated it).
@@ -2554,20 +2524,8 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
                                   v.get("outcome") or ""),
              "story": "%s %s" % (pick.get("market") or "",
                                  pick.get("outcome") or "")})
-        reason = ("coherence: engine pick %s %s and story pick "
-                  "%s %s are disjoint scoreline views; published "
-                  "pick stands"
-                  % (v.get("market"), v.get("outcome"),
-                     pick.get("market"), pick.get("outcome")))
-        _a, disagrees, abstains = _set_story_flags(
-            v, eff_verdict, False, final_story_flags, True, reason)
-        if disagrees:
-            _record_engine_stands(v, eff_verdict, pick, reason,
-                                      original_verdict=story_verdict)
-            counts["engine_stands"] = counts.get("engine_stands", 0) + 1
-        elif abstains:
-            counts["abstentions"] = counts.get("abstentions", 0) + 1
-        return "swap_blocked"
+        reason = reason + "; coherence label: disjoint scoreline views (story assignment wins, C-plus)"
+        counts["coherence_labelled"] = counts.get("coherence_labelled", 0) + 1
     fell_through = not _same_pick(
         pick.get("market"), pick.get("outcome"),
         story_verdict.get("market"), story_verdict.get("outcome"))
@@ -2635,8 +2593,7 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
     """
     eid = v.get("eventId")
     decision = decide_pick(dp_list, story_verdict)
-    if os.environ.get("GOAT_PHASE3_EDGE_GATE", "").strip().lower() in (
-            "1", "true", "yes"):
+    if True:  # C-plus: story-binds always
         # Phase 3 (10 Dec 2026): the swap target is decide_pick's
         # pick (gated at calibrated edge > 0, fallen through the
         # story order), not the top-story candidate; the Phase 2
@@ -3005,9 +2962,8 @@ _D42_DEV_MARKERS = (
 
 
 def d42_exclusion_on():
-    """True when the D-42 exclusion is enabled (env flag, default OFF)."""
-    return os.environ.get(D42_FLAG_ENV, "").strip().lower() in (
-        "1", "true", "yes")
+    """C-plus: thin/non-senior/no-story never exclude analysis/assignment."""
+    return False
 
 
 def d42_classify(v):

@@ -507,7 +507,7 @@ def _leg_action(leg):
     return gv.get("action")
 
 
-def board_integrity_summary(results, selection_ids):
+def board_integrity_summary(results, selection_ids, labelled_ids=None):
     """Hard-integrity vs model-label accounting for one board.
 
     results: per-leg result dicts (checks + goal_verifier action).
@@ -517,23 +517,39 @@ def board_integrity_summary(results, selection_ids):
     (KEEP / KEEP_LABELLED keep the original pick; KEEP_LABELLED is
     excluded from slips, plain KEEP would ship — the caller forces
     KEEP_LABELLED, and ``shipping_hard_legs`` catches any miss).
+
+    F-348 consolidation (12 Dec 2026): labelled_ids are board-only
+    selections (gate_labels recorded, slip_eligible=False, not in a
+    slip). They are scored separately, so they leave the shipping
+    denominator entirely: their mismatches/hard codes are counted
+    under labelled_* for the separate scorecard and can neither
+    withhold the board nor count as shipping. Eligible/in-slip and
+    legacy (unlabelled) selections keep the old accounting exactly.
     """
-    sel = set(selection_ids or [])
+    labelled = set(labelled_ids or []) & set(selection_ids or [])
+    sel = set(selection_ids or []) - labelled
     denom = len(sel)
-    code_counts = {}
-    hard_legs, unrepaired, shipping = [], [], []
-    mismatch = 0
+    code_counts, labelled_code_counts = {}, {}
+    hard_legs, unrepaired, shipping, labelled_hard = [], [], [], []
+    mismatch = labelled_mismatch = 0
     for leg in results or []:
-        if not isinstance(leg, dict) or leg.get("eventId") not in sel:
+        if not isinstance(leg, dict):
+            continue
+        is_labelled = leg.get("eventId") in labelled
+        if leg.get("eventId") not in sel and not is_labelled:
             continue
         if leg.get("verdict") == "MISMATCH":
-            mismatch += 1
+            if is_labelled:
+                labelled_mismatch += 1
+            else:
+                mismatch += 1
         checks = _leg_checks(leg)
         disagree = sorted(
             code for code, c in checks.items()
             if isinstance(c, dict) and c.get("status") == "DISAGREE")
+        counts = labelled_code_counts if is_labelled else code_counts
         for code in disagree:
-            code_counts[code] = code_counts.get(code, 0) + 1
+            counts[code] = counts.get(code, 0) + 1
         hard = [c for c in disagree if c in HARD_INTEGRITY_CODES]
         if hard:
             entry = {"eventId": leg.get("eventId"),
@@ -542,6 +558,9 @@ def board_integrity_summary(results, selection_ids):
                      "outcome": leg.get("outcome"),
                      "codes": hard,
                      "action": _leg_action(leg)}
+            if is_labelled:
+                labelled_hard.append(entry)
+                continue
             hard_legs.append(entry)
             if entry["action"] != "SWAP":
                 unrepaired.append(entry)
@@ -551,13 +570,19 @@ def board_integrity_summary(results, selection_ids):
         return (n / denom) if denom else 0.0
     return {
         "selections": denom,
+        "labelled_selections": len(labelled),
         "mismatch_legs": mismatch,
+        "labelled_mismatch_legs": labelled_mismatch,
         "disagreement_share_selections": share(mismatch),
+        "labelled_disagreement_share": (
+            labelled_mismatch / len(labelled)) if labelled else 0.0,
         "code_counts": code_counts,
+        "labelled_code_counts": labelled_code_counts,
         "code_shares": {k: share(v) for k, v in code_counts.items()},
         "model_label_counts": {c: code_counts.get(c, 0)
                                for c in MODEL_LABEL_CODES},
         "hard_legs": hard_legs,
+        "labelled_hard_legs": labelled_hard,
         "unrepaired_hard_legs": unrepaired,
         "shipping_hard_legs": shipping,
         "unrepaired_hard_share": share(len(unrepaired)),

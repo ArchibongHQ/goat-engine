@@ -51,8 +51,19 @@ def _parse_date(value):
         return None
 
 
+def _is_labelled(p):
+    # F-349: gate-labelled board-only rows never enter headline.
+    return bool(isinstance(p, dict) and (p.get("labelled") is True
+                or p.get("slip_eligible") is False
+                or p.get("gate_labels")))
+
+
 def _overall_from_picks(picks):
-    """summary.overall equivalent, recomputed from graded pick rows."""
+    """summary.overall equivalent, recomputed from graded pick rows.
+    Headline only (labelled rows excluded, F-349)."""
+    picks = ([p for p in picks if p.get("in_slip")]
+             if any(p.get("in_slip") is not None for p in picks if isinstance(p,dict))
+             else [p for p in picks if not _is_labelled(p)])
     graded = [p for p in picks
               if isinstance(p, dict)
               and isinstance(p.get("grade"), dict)
@@ -110,7 +121,7 @@ def _mean_clv(picks):
     """(mean log-form CLV, n usable) over a day's picks, or (None, 0)."""
     clv_logs = []
     for p in picks:
-        if not isinstance(p, dict):
+        if not isinstance(p, dict) or _is_labelled(p):
             continue
         clv = p.get("clv")
         if (isinstance(clv, dict) and clv.get("clv") == "available"

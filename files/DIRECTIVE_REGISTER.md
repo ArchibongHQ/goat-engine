@@ -1,0 +1,120 @@
+# Directive Register — G.O.A.T. board, labels, slips, scoring
+
+Consolidated 12 Dec 2026 (Peter, option A); C-plus amendment 12 Dec 2026 16:18 WAT (Peter approved penalty ranking + story assignment fix): every fixture analysed, story selector assigns, negative EV never blocks analysis/assignment/slips.
+This file is the one place where directive precedence is stated.
+When two rules appear to conflict, the higher number below wins;
+the lower rule still applies everywhere it does not conflict.
+Rule text lives in the code and docs named under each entry — this
+register fixes their order, it does not replace them. Slip
+definitions and parameters live only in `slips_config.json`.
+Pipeline rules live in `~/workspace/daily-runs/AGENTS.md`.
+All times WAT (Africa/Lagos).
+
+## The consolidated directive (F-348 + C-plus F-350, Peter, 12 Dec 2026)
+
+Every fixture is analysed and the story selector assigns its bet
+market (story pick, else story-aligned fall-through). Negative EV,
+value edge, confidence, data-thin, story labels, evidence delta and
+raw edge never prevent analysis, assignment, or making the slips:
+they are printed labels and ranking penalties only. Slips fill up
+from all assigned selections, penalty-ranked cleanest-first.
+Headline scoring is slip legs as shipped with clean/labelled split
+printed; board-only labelled selections are scored separately.
+
+## Precedence
+
+### 1. Exclusions that beat everything
+
+SRL fixtures are never acquired, analysed or booked. A fixture
+with no markets offered, no data at all, or a kickoff already
+passed / inside the booking buffer is No bet with a structured
+reason code. These are the only No bet outcomes.
+Sources: `board_gate.py` `_no_market_or_data`, `acquire.py` SRL guard.
+
+### 2. Every fixture analysed; story assigns the market
+
+Every other fixture is analysed and is a SELECTION carrying the
+story selector's market: story pick first, then story-aligned
+fall-through in story order, then explicitly story-aligned
+candidates. No max-edge assignment, no near-tie bar, no edge gate,
+no eligibility veto, no odds ceiling/floor, no probability bar.
+Under-direction story markets pivot to the next story-aligned
+market (rule 17); if no story market is priced, the best available
+non-Under market is assigned and labelled story-unaligned.
+Thin/non-senior/no-story fixtures are analysed, labelled, and
+routed (NONSENIOR), never excluded.
+Sources: `goat_scoring.decide_pick`, `goat_merge._apply_story_phase3`,
+`board_gate.py`, `story_gate.py`.
+
+### 3. Labels + ranking penalty, never deletion or fencing
+
+Every gate a selection fails is recorded in `gate_labels`
+(negative EV/value, confidence, data-thin, story unaligned/against,
+evidence delta, raw edge, M1, NOT_SUPPORTED audit, missing
+verifier, coherence) with `ranking_penalty_pts` (25 per label).
+Labels rank a selection below cleaner selections on every slip;
+they never delete it, never make it board-only, and are printed
+truthfully on board and slip legs.
+
+### 4. Slips fill from all assigned selections
+
+Every assigned SELECTION may make slips (Under-direction and
+cut-family product definitions excepted). Penalty ranking
+cleanest-first fills each category to its max/band: Top 5 = 5,
+family/defensible = 10, Lottery/NONSENIOR/Overnight = 40 quota/max,
+band slips accumulate into [3,4) / [100,200) / [1000,2000) /
+[20000,30000) with ceilings enforced (skip legs that overshoot;
+rename only when the floor is genuinely unreachable, reason
+recorded). M1 and evidence-delta are penalties, not blockers.
+Sources: `slip_builder.eligibility`, `slip_eligibility.eligibility_v2`.
+
+### 5. Integrity and balance rules kept
+
+Halves at most 35% of non-lottery generic slip legs (guard swaps
+for non-halves replacements; never empties a leg with no
+replacement), family haircuts, raw-edge-over-10 demotion,
+combined-odds cap 1000 where configured, leg caps (40 pipeline,
+50 site), one leg per fixture per slip, dedup with F-342
+keep-legs treatment for family products and Defensible, senior
+routing, family definitions, Tier-1 calibrated-pool spec,
+30-minute kickoff buffer and gone-market drop at booking, exact
+bookAs matching, Nigeria share-code API only, never login/stake.
+
+### 6. Scoring honest
+
+Headline = slip legs as shipped, clean/labelled split printed
+beside it; calibration/CLV/tracker follow shipped legs with the
+labelled subset reported. Board-only labelled selections (assigned
+but on no slip) are scored separately, never headline. Validator
+R29 fails only untruthful story flags; unaligned/odds-implied are
+labels (WARN). R30: every SELECTION is slip-eligible. R21: No bet
+only kicked-off/no-markets/no-data/SRL.
+
+### 7. Honesty rules bind every layer
+
+No invented data; "Not publicly available" is valid. Figures carry
+source/timestamp. Label counts, story exact/aligned rates, slip
+fill and shortfalls are printed, not smoothed. Rationale appears
+under every shipped pick, never compressed away.
+
+## Superseded — do not reintroduce
+
+- No bet / board-only fencing for negative EV or value, low
+  confidence, story conflict, thin data, M1, evidence delta
+  (superseded by C-plus F-350). Max-edge assignment and the
+  5-point near-tie bar are deleted.
+- KEEP_LABELLED never eligible (superseded 11 Dec 2026, rule 5).
+- Tier 1 sourced from all fixtures regardless of board labels
+  (superseded by the 12 Dec 2026 consolidation fix, rule 4).
+- AGREE / MODIFY / REJECT board labels; Agree-only / Modify-only
+  slips; nesting / exposure caps (retired 1–7 Dec 2026).
+- Stale-odds gate (removed F-346): acquired day odds ship at any
+  recorded age; booking live-verifies market existence and the
+  kickoff buffer only.
+
+## Changing this register
+
+A new Peter directive that conflicts with a rule above is added
+here with its date and the rule it supersedes, in the same change
+that lands the code. A code change that alters precedence without
+updating this file is incomplete.

@@ -172,6 +172,18 @@ def normalise(v):
     p_push = push_prob(v)
     ev = round(c_hat / 100.0 * odds * 100.0 - (100.0 - p_push), 1) \
         if odds else None
+    # R25: DNB/DC ev_value is rule-25 EV from p_win/p_draw, not c_hat EV
+    # (c_hat is not-lose prob; using it inflated DNB EV and failed R25).
+    _fam = (v.get("market_family") or "").lower()
+    _pw, _pd = _num(v.get("p_win")), _num(v.get("p_draw"))
+    if odds and _pw and _pd is not None and 0 < _pw <= 1 and 0 <= _pd < 1:
+        if _fam == "draw_no_bet":
+            ev = round(_pw * (odds - (1 - _pd) / _pw) * 100, 1)
+        elif _fam == "double_chance":
+            _out = v.get("outcome") or ""
+            _p = (1 - _pd) if _out in ("Home or Away", "12") else (_pw + _pd)
+            if 0 < _p < 1:
+                ev = round(_p * (odds - 1 / _p) * 100, 1)
     v["c_hat"] = c_hat
     v["calibration_discount_pts"] = discount
     v["calibration_fitted_discount_pts"] = fitted_discount(implied)

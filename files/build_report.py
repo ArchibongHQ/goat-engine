@@ -2407,6 +2407,13 @@ def main(argv=None):
         codes = codes_raw.get("codes") or codes_raw
         if not isinstance(codes, dict):
             codes = None
+        elif isinstance(codes_raw.get("slips"), list):
+            # Achieved-name keys (2.72 odds) don't match slip names
+            # (3 odds); category keying resolves every booked slip.
+            codes = dict(codes)
+            for _s in codes_raw["slips"]:
+                if isinstance(_s, dict) and _s.get("category") and _s.get("code"):
+                    codes.setdefault(_s["category"], _s["code"])
     elif isinstance(codes_raw, list):
         # D-21: a bare-list codes.json keys by the booked display
         # name (achieved name when renamed); "category" is the
