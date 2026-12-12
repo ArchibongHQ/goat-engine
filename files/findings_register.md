@@ -4334,3 +4334,13 @@ band ceilings, kickoff/gone-market booking integrity.
 - Evidence: `files/slip_builder.py`, `files/book_slips_api.py`; PR #213 merged dae7f26, live synced 12 Dec evening; evening board 18/18 selections, codes reload-verified.
 - Status: fixed
 - Fix: unconditional EV P(win)*odds+P(push)-1 + win/push/lose headline; booking backfill penalty-ranked + drop_summary + achieved-odds headings; upstream gate + cron flags removed, repo crons synced; single aligned definition; halves shrink keep 35% excess; rationale regenerated leg-level; xG chunk shrink on credit refusal + coverage gate; checklist C-plus rank keys/board-scoped/close-out; WhatsApp ledger self-record; live-only files synced, identifiers scrubbed; CI sweep stale tests to C-plus contract (base 144 CI-sim failures).
+
+
+### F-352 — Goals-rich league prioritisation Option A, shadow-first
+- Date: 2026-12-12
+- Severity: MEDIUM
+- Source: Peter approved Option A 12 Dec 21:55 WAT; plan `~/workspace/scratch/goals-rich-leagues-plan-2026-12-12/PLAN.md`.
+- Claim: goals-rich leagues were researched/planned only; no registry, enrichment priority or slip ranking bonus existed.
+- Evidence: verified tiers in plan (Tier A OBOS-ligaen..Danish Superliga; Tier B 2. Bundesliga/A-League/Premier League; Austria watch 2.70; PL2 non-senior); market-efficiency caveat (Over 2.5 -5.3% backing all) bars hard curation.
+- Status: fixed (shadow)
+- Fix: league_goals_registry.json (13 canonical leagues, sourced seasons, version+hash) + goals_rich.py (ambiguous-name-safe resolve, dynamic tier thresholds/shrinkage, bonus, cap-relax, enrichment order, rationale) + refresh/validation script; slip_builder shadow/promoted paths for three_odds/top_5 inside penalty tier with notes + goals_rich leg audit; enrich_v2 Tier-A-first ordering; slips_config global.goals_rich shadow=true + kill switch. Promotion gated on backtest + 14 scored shadow days + Peter decision.
