@@ -3859,7 +3859,7 @@ def haircut_copy(v):
     c["family_haircut"] = {"pts": h,
                            "value_edge_before": _num(v.get("value_edge")),
                            "raw_prob_before": _num(v.get("raw_prob"))}
-    # F-335: haircut demotes RANKING edge only. Mutating raw_prob
+    # F-337: haircut demotes RANKING edge only. Mutating raw_prob
     # broke R19, mutating score_breakdown.edge broke R22 combined
     # recomputation, mutating value_edge falsified the claimed edge.
     base = _edge_of(v)
@@ -3935,7 +3935,7 @@ def apply_halves_guard(built, eligible, cfg=None):
                 swapped += 1
             else:
                 dropped += 1
-        # F-335: re-sort by the category's configured rank_key after
+        # F-337: re-sort by the category's configured rank_key after
         # guard swaps (checklist slip-build FAIL 12 Dec: edge-ranked
         # slips were re-sorted by story_conviction tuples).
         _rank = None

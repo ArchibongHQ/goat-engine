@@ -168,7 +168,7 @@ class TestFivePickedUpByNewPath(unittest.TestCase):
 
     @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_p3_merge_pivots_four_binds_one(self):
-        # F-335 (12 Dec): story gate F-331 supersedes the max-EDGE
+        # F-337 (12 Dec): story gate F-331 supersedes the max-EDGE
         # under-pivot. Four of the five have no story-aligned gated
         # market, so they become honest NO_BET story_value_conflict
         # (original preserved in gated_original_pick); Petrovac binds

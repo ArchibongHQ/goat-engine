@@ -159,7 +159,7 @@ def load_slim_fixtures(path):
 
 
 def _gate_row(item):
-    """Slim event row for checklist/validator (F-335).
+    """Slim event row for checklist/validator (F-337).
 
     Keeps exactly what the gates read: identity, market NAMES (family
     coverage + inventory presence), statscoverage, and half/H2H

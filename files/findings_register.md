@@ -4143,7 +4143,28 @@
 - Status: fixed
 - Verifier: `files/tests/test_fixture_stream.py` large synthetic fixture regression.
 
-### F-335 — 12 Dec pipeline: suite 10 failures, checklist validator OOM, gate basis mismatch
+### F-335 — Corners data present, drivers blind: side-id dropped by OOM compacting, lambda read only per_match
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/enrich_v2.py`, `files/early_enrich_v2.py`, `files/goat_scoring.py`, `files/analyse_batch1.py` (mirrored batch2/3/4, `files/build_batch5.py`), `files/corners_pricing.py`.
+- Claim: 12 Dec corners offered 123 fixtures, lastx data on 122/123, yet drivers priced 2 and Corners slip pool was 0. Root: run-folder OOM compacting of match_statistics/timeline docs dropped match.teams, so team_rates failed "team side not identified" x5,972 and matches_with_data=0 slate-wide; drivers then read only per_match corners_for gated n>=3, ignoring corners_lastxextended and season averages already in enrichment.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; recorded Fulham v Brentford (sr:match:72221484) uid 43, past match 72221454 teams Tottenham uid 33 / Fulham uid 43, per_match all unusable, lastx for 3.6/against 5.8 n=5.
+- Status: fixed
+- Fix: compacting ported into repo retaining slim team uids (stats+timeline, enrich+early); _identify_side normalises uid types and falls back to season-fixtures record; failures counted in coverage side_identification with warning. goat_scoring.non_goal_lambda fallback per_match -> corners_lastxextended (n>=3, shrunk n/(n+5)) -> season average labelled (stronger n/(n+15)), provenance per side in md; same chain SoT/cards; corners_pricing shadow path same fallback. NB selectable flag, haircut and quarantine unchanged.
+- Verifier: `files/tests/test_f335_corners_side_lambda.py` (6 tests, recorded fixture); replay recorded 12 Dec enrichment: 122/123 offered fixtures priced (was 2), 521/632 overall.
+
+### F-336 — 12 Dec delivery incomplete: artifact clash, unrecorded WhatsApp, determinism rebuild OOM
+
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/send_telegram.py`, `files/create_whatsapp_jobs.py`, `files/pipeline_health.py`, `files/build_fixtures_file.py`, `files/verify_fixtures_file.py`, `files/run_checklist.py`.
+- Claim: 12 Dec board booked/delivered but 06:05 health alerted delivery incomplete (all_fixtures NEVER_ATTEMPTED Telegram; board/all_fixtures/feeling_lucky NEVER_ATTEMPTED WhatsApp; main unrecorded). Causes: send-text hardcoded ledger artifact codes_text, so the all-fixtures withheld notice clashed with the already-SENT codes text and was refused; WhatsApp jobs said "do nothing else" and relied on a coordinator F-320 recording step that never ran; deliver stage recorded ok with no completeness validation; all-fixtures withheld 8/9 because determinism check 9 demanded a second full build, which OOM-killed at 632 fixtures.
+- Evidence: `files/tests/test_f336_delivery_permanent.py`; 12 Dec ledger entries (codes_text/report SENT Telegram, withheld notice only after manual distinct-artifact send; WhatsApp delivered 05:11-05:12 WAT, recorded only in recovery); health alert 06:05 WAT exit 2.
+- Status: fixed
+- Fix: `send_telegram.py --artifact` on send-text/send-document (bare-label validated; withheld notices pass all_fixtures_withheld, family all_fixtures); WhatsApp jobs self-record F-320 immediately before final reply (identical evidence deduplicates), withheld-notice variant job (`--fixtures-withheld`, auto-detected from all_fixtures_withheld_<date>.txt), feeling-lucky job created by the same script when its message exists; `pipeline_health.py validate-delivery` + `record-stage deliver --validate-delivery` validates the completeness plan (Telegram SENT families, scheduled self-recording WhatsApp jobs, main package) before deliver may record ok, gaps downgrade the stage naming them; builder writes determinism proof manifest (streaming SHA-256 of inputs/builder/outputs + generated_at) and verifier check 9 re-hashes against it with NO rebuild, checklist requires 9/9 (retired "8/9 proven elsewhere").
+- Verifier: `files/tests/test_f336_delivery_permanent.py` (10 tests) plus neighbouring whatsapp/health/completeness/telegram/fixtures suites.
+
+### F-337 — 12 Dec pipeline: suite 10 failures, checklist validator OOM, gate basis mismatch
 - Date: 2026-12-12
 - Severity: HIGH
 - Source: `files/run_checklist.py`, `files/validate_board.py`, `files/fixture_stream.py`, `files/goat_merge.py`, `files/slip_builder.py`, `files/board_gate.py`, `files/engine/goal_verifier.py`.
@@ -4151,4 +4172,4 @@
 - Evidence: `~/workspace/daily-runs/2026-12-12/suite_main_2026-12-12.log`, `checklist.json`, `~/workspace/scratch/pipeline-fix-2026-12-12/GATE-AUDIT.md`; validator streamed peak 122MB on 12 Dec board.
 - Status: fixed
 - Fix: fixture_stream.load_gate_events streamed slim rows for checklist+validator; merge pick-None converts to honest NO_BET story_value_conflict/no_positive_edge with gated_original_pick preserved; swap-revert only on R17/R24/R26/R27 target findings, never R29; halves guard re-sorts by configured rank_key; haircut demotes ranking edge only, raw_prob untouched; fallthrough rescue judged/ranked on EV vs actual odds; pins re-baselined at equal strength with composition asserted; golden promoted v7->v8 reviewed (validate 218->356 FAIL, board_hash unchanged). No threshold relaxed: EV/data/confidence floors unchanged, data=35 band shadow-only per gate audit.
-- Verifier: `files/tests/test_f335_pipeline_fix.py`.
+- Verifier: `files/tests/test_f337_pipeline_fix.py`.

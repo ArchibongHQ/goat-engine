@@ -1643,7 +1643,7 @@ class TestFullBoardDec2(unittest.TestCase):
         # the swapped board and the swap is reverted; summary counts
         # above are unchanged, leg ships labelled. Fail-closed is
         # the intended F-326 behaviour (no negative-value ships).
-        # F-335: swap-revert triggers only on R17/R24/R26/R27 target
+        # F-337: swap-revert triggers only on R17/R24/R26/R27 target
         # findings (R29 story mentions reverted all five); only
         # 68380682's target fails R27 coherence, so only it reverts.
         self.assertEqual(result.get("reverted_swaps"),

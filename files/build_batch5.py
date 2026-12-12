@@ -512,48 +512,17 @@ def build_model(eid):
     h1s = shrink_half(h1, lh, 0.45); h2s = shrink_half(h2, lh, 0.55)
     a1s = shrink_half(a1, la, 0.45); a2s = shrink_half(a2, la, 0.55)
     halves_quarantined = halves_n < 3  # no halves signal on either side
-    # corners: last-5 rates, shrunk toward league mean 5.0 per team
+    # F-335: corners/SoT lambda fallback chain via goat_scoring.
     ng = en.get("non_goal_rates", {})
-    def corner_exp(side):
-        r = ng.get(side) or {}
-        pm = r.get("per_match", []) or []
-        f = avg_rate(pm, "corners_for"); a = avg_rate(pm, "corners_against")
-        return f, a, len([m for m in pm if isinstance(m.get("corners_for"), (int, float))])
-    hcf, hca, hn = corner_exp("home"); acf, aca, an = corner_exp("away")
-    def corner_lam(for_, against, n):
-        if for_ is None or against is None: return None
-        if n < 3: return None  # quarantined: min sample 3 per team (rule 23)
-        raw = (for_ + against) / 2.0
-        w = min(1.0, n / 5.0)
-        return w * raw + (1 - w) * 5.0
-    ch = corner_lam(hcf, aca, min(hn, an)); ca = corner_lam(acf, hca, min(hn, an))
-    # F1: move the split by the empirical home advantage; the total is
-    # unchanged. (F3 is already enforced by corner_lam's n<3
-    # quarantine above.)
-    if ch is not None and ca is not None:
-        ch, ca = gs.corner_venue_adjust(ch, ca)
-    # shots on target: last-5 rates, shrunk toward the football-data
-    # league mean per team (Phase 1). Same n>=3 gate as corners
-    # (rule 23); no venue adjustment and no confidence discount —
-    # neither has been measured for SoT.
-    def sot_exp(side):
-        r = ng.get(side) or {}
-        pm = r.get("per_match", []) or []
-        f = avg_rate(pm, "shots_on_target_for"); a = avg_rate(pm, "shots_on_target_against")
-        return f, a, len([m for m in pm if isinstance(m.get("shots_on_target_for"), (int, float))])
-    hsf, hsa, hsn = sot_exp("home"); asf, asa, asn = sot_exp("away")
+    _corners, corners_provenance = gs.non_goal_lambda(ng, "corners", 5.0, venue_adjust=True)
+    ch, ca = (_corners[0], _corners[1]) if _corners else (None, None)
     _sot_league = 4.5
     try:
         _sot_league = float(fd["shrinkage_targets"]["league_avg_shots_on_target_per_match"]) / 2
     except (KeyError, TypeError, ValueError):
         pass
-    def sot_lam(for_, against, n):
-        if for_ is None or against is None: return None
-        if n < 3: return None  # quarantined: min sample 3 per team (rule 23)
-        raw = (for_ + against) / 2.0
-        w = n / (n + 5.0)
-        return w * raw + (1 - w) * _sot_league
-    sh = sot_lam(hsf, asa, min(hsn, asn)); sa = sot_lam(asf, hsa, min(hsn, asn))
+    _sot, sot_provenance = gs.non_goal_lambda(ng, "shots_on_target", _sot_league)
+    sh, sa = (_sot[0], _sot[1]) if _sot else (None, None)
     # cards/shots/fouls/offsides last-5 rates (for pricing only, never selected)
     def rate_pair(side, key):
         r = ng.get(side, {})
@@ -596,7 +565,7 @@ def build_model(eid):
                 bh_measured=bh_measured,
                 halves_n=halves_n, halves_quarantined=halves_quarantined,
                 ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note,
-                h1=h1s, h2=h2s, a1=a1s, a2=a2s, ch=ch, ca=ca, sh=sh, sa=sa,
+                h1=h1s, h2=h2s, a1=a1s, a2=a2s, ch=ch, ca=ca, sh=sh, sa=sa, corners_provenance=corners_provenance, sot_provenance=sot_provenance,
                 precip=precip, wind=wind, bad_weather=bad_weather,
                 elo_h=elo_h, elo_a=elo_a, covered=covered, adequate=adequate,
                 h_gf=h_gf, a_gf=a_gf, h_ga=h_ga, a_ga=a_ga,

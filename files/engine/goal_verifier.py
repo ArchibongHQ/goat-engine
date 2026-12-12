@@ -2128,7 +2128,7 @@ def run_goal_verifier(args, params, timestamp):
     reverted = []
     if p1b_exit != 0:
         swapped_ids = {r.get("event_id") for r in swap_records if r.get("kind") == "swap"}
-        # F-335: only bindability/coherence findings on the swapped
+        # F-337: only bindability/coherence findings on the swapped
         # target revert a swap. R29 story findings mention every
         # leg on a story-less board and reverting re-shipped the
         # original Under leg (M1). Story gate handles R29 downstream.

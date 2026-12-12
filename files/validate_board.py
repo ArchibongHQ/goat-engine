@@ -447,7 +447,7 @@ def main():
     ev_by_id = {}
     if events_path:
         try:
-            # F-335: stream slim rows; whole-loading 774MB events.json
+            # F-337: stream slim rows; whole-loading 774MB events.json
             # OOM-killed this validator under the checklist (exit -9).
             import fixture_stream
             ev_list = fixture_stream.load_gate_events(events_path)
