@@ -1,0 +1,413 @@
+{
+ "version": "2026-12-12.1",
+ "frozen_for_board": "registry version+hash recorded in shadow log per board",
+ "thresholds": {
+  "A": {
+   "goals_per_match": 3.0,
+   "over25_pct": 58,
+   "sample": 150
+  },
+  "B": {
+   "goals_per_match": 2.8,
+   "over25_pct": 54,
+   "sample": 150
+  }
+ },
+ "season_weights": [
+  0.5,
+  0.3,
+  0.2
+ ],
+ "global_mean_goals": 2.7,
+ "leagues": [
+  {
+   "key": "Norway|OBOS-ligaen|senior",
+   "competition": "OBOS-ligaen",
+   "country": "Norway",
+   "seniority": "senior",
+   "aliases": [
+    "OBOS-ligaen",
+    "OBOS Ligaen",
+    "1. divisjon"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2026",
+     "goals_per_match": 3.79,
+     "over25_pct": 72.0,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://bookmakers.market/football/norway/1-division/"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.79,
+    "over25_pct": 72.0,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Norway|Eliteserien|senior",
+   "competition": "Eliteserien",
+   "country": "Norway",
+   "seniority": "senior",
+   "aliases": [
+    "Eliteserien"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2026",
+     "goals_per_match": 3.44,
+     "over25_pct": 66.0,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://www.oddalerts.com/leagues/norway/eliteserien"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.44,
+    "over25_pct": 66.0,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Switzerland|Swiss Super League|senior",
+   "competition": "Swiss Super League",
+   "country": "Switzerland",
+   "seniority": "senior",
+   "aliases": [
+    "Swiss Super League",
+    "Super League Switzerland"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 3.27,
+     "over25_pct": 66.5,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://predictstats.com/en/stats/switzerland-super-league/goals/2025-2026"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.27,
+    "over25_pct": 66.5,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Germany|Bundesliga|senior",
+   "competition": "Bundesliga",
+   "country": "Germany",
+   "seniority": "senior",
+   "aliases": [
+    "Bundesliga"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 3.24,
+     "over25_pct": 63.7,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://escored.com/features/which-football-leagues-have-the-most-goals-2025-26-ranked/"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.24,
+    "over25_pct": 63.7,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "USA|Major League Soccer|senior",
+   "competition": "Major League Soccer",
+   "country": "USA",
+   "seniority": "senior",
+   "aliases": [
+    "MLS",
+    "Major League Soccer"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2026",
+     "goals_per_match": 3.23,
+     "over25_pct": 64.0,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://www.oddalerts.com/leagues/united-states/major-league-soccer"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.23,
+    "over25_pct": 64.0,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Netherlands|Eerste Divisie|senior",
+   "competition": "Eerste Divisie",
+   "country": "Netherlands",
+   "seniority": "senior",
+   "aliases": [
+    "Eerste Divisie"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 3.19,
+     "over25_pct": 63.0,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://predictstats.com/en/stats/eerste-divisie/goals/2025-2026"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.19,
+    "over25_pct": 63.0,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Netherlands|Eredivisie|senior",
+   "competition": "Eredivisie",
+   "country": "Netherlands",
+   "seniority": "senior",
+   "aliases": [
+    "Eredivisie"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 3.18,
+     "over25_pct": 61.8,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://escored.com/features/which-football-leagues-have-the-most-goals-2025-26-ranked/"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.18,
+    "over25_pct": 61.8,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Denmark|Danish Superliga|senior",
+   "competition": "Danish Superliga",
+   "country": "Denmark",
+   "seniority": "senior",
+   "aliases": [
+    "Danish Superliga",
+    "Superligaen",
+    "Denmark Superliga"
+   ],
+   "tier": "A",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 3.1,
+     "over25_pct": 60.1,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://predictstats.com/en/stats/denmark-superliga/goals/2025-2026"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.1,
+    "over25_pct": 60.1,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Germany|2. Bundesliga|senior",
+   "competition": "2. Bundesliga",
+   "country": "Germany",
+   "seniority": "senior",
+   "aliases": [
+    "2. Bundesliga",
+    "2 Bundesliga"
+   ],
+   "tier": "B",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 2.93,
+     "over25_pct": 57.8,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://www.soccerstats.com/en-gb/leagues/germany/2-bundesliga/germany2/season/2025-2026/timing"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 2.93,
+    "over25_pct": 57.8,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "Australia|A-League Men|senior",
+   "competition": "A-League Men",
+   "country": "Australia",
+   "seniority": "senior",
+   "aliases": [
+    "A-League",
+    "A-League Men"
+   ],
+   "tier": "B",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 2.82,
+     "over25_pct": 55.8,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://www.oddalerts.com/leagues/australia/a-league-men?id=1035414"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 2.82,
+    "over25_pct": 55.8,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "England|Premier League|senior",
+   "competition": "Premier League",
+   "country": "England",
+   "seniority": "senior",
+   "aliases": [
+    "Premier League"
+   ],
+   "tier": "B",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 2.75,
+     "over25_pct": 55.0,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://nofluffpicks.com/uk/england/premier-league/season/2025-2026"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 2.75,
+    "over25_pct": 55.0,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added.",
+   "requires_country": true
+  },
+  {
+   "key": "Austria|Bundesliga|senior",
+   "competition": "Bundesliga",
+   "country": "Austria",
+   "seniority": "senior",
+   "aliases": [
+    "Bundesliga",
+    "Austrian Bundesliga"
+   ],
+   "tier": "watch",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 2.7,
+     "over25_pct": 51.3,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://predictstats.com/en/stats/austria-bundesliga/goals/2025-2026"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 2.7,
+    "over25_pct": 51.3,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  },
+  {
+   "key": "England|Premier League 2|non-senior",
+   "competition": "Premier League 2",
+   "country": "England",
+   "seniority": "non-senior",
+   "aliases": [
+    "Premier League 2",
+    "PL2"
+   ],
+   "tier": "non-senior",
+   "seasons": [
+    {
+     "season": "2025/26",
+     "goals_per_match": 3.58,
+     "over25_pct": 69.0,
+     "over15_pct": null,
+     "btts_pct": null,
+     "sample": null,
+     "source": "https://xgoalspro.com/football/england/premier-league-2-division-one/2025-2026/stats/goals/"
+    }
+   ],
+   "metrics": {
+    "goals_per_match": 3.58,
+    "over25_pct": 69.0,
+    "over15_pct": null,
+    "btts_pct": null,
+    "sample": null
+   },
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+  }
+ ],
+ "hash": "7d51c38034b0255b"
+}

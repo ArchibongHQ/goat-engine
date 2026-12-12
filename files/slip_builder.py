@@ -161,6 +161,10 @@ except Exception:  # noqa: BLE001 — eligibility must never crash on this
         return None
 
 try:
+    import goals_rich as _goals_rich  # F-352 Option A shadow bonus
+except Exception:  # noqa: BLE001 — ranking bonus must never crash slips
+    _goals_rich = None
+try:
     import coherence_gate as _coherence_gate
 except Exception:  # noqa: BLE001
     _coherence_gate = None
@@ -969,6 +973,57 @@ def penalty_pts(v):
         extra = [label for label in verifier_labels(v)
                  if label not in gate and label != "no_goal_verifier"]
     return base + 25.0 * len(extra)
+
+
+def _goals_rich_cfg(cfg):
+    g = ((cfg or {}).get("global") or {}).get("goals_rich") or {}
+    if _goals_rich is None or not g.get("enabled") or g.get("kill_switch"):
+        return None
+    return g
+
+
+def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
+    """F-352: compute goals-rich order; shadow logs, promoted applies.
+
+    ranked: current penalty-ranked pool. take(ranked)->legs applies
+    the category's own selection (top-n / accumulate) so shadow and
+    shipped differ only by ranking. Returns legs to ship. Bonus is
+    inside the penalty tier and pool is already eligible, so no
+    gated/labelled leg is rescued past a clean leg; probability,
+    EV, confidence and labels are untouched and printed as before."""
+    g = _goals_rich_cfg(cfg)
+    if g is None or cat_name not in ("three_odds", "top_5"):
+        return take(ranked)
+    weights = g.get("weights") or None
+    shadow_ranked = _goals_rich.shadow_rank(
+        cat_name, ranked, penalty_fn=penalty_pts, edge_fn=_edge_of,
+        weights=weights)
+    shadow_ranked = _goals_rich.apply_league_cap(
+        shadow_ranked, len(shadow_ranked),
+        max_per_league=int(g.get("max_per_league") or 2))
+    shadow_legs = take(shadow_ranked)
+    shipped = take(ranked) if g.get("shadow", True) else shadow_legs
+    for v in shipped:
+        _goals_rich.annotate(cat_name, v, weights=weights)
+    reg = _goals_rich.load_registry()
+    mode = "shadow" if g.get("shadow", True) else "promoted"
+    notes.append(
+        "goals-rich %s (F-352, registry %s/%s): pool %d, bonused %d; "
+        "would-be legs %s; shipped legs %s; ranking-only bonus "
+        "inside penalty tier, max %d/league relax, "
+        "labels/probability/EV unchanged"
+        % (mode, reg["version"], reg["hash"], len(ranked),
+           sum(1 for v in ranked
+               if _goals_rich.bonus(cat_name, v, weights=weights)),
+           [v.get("eventId") for v in shadow_legs],
+           [v.get("eventId") for v in shipped],
+           int(g.get("max_per_league") or 2)))
+    for v in shipped:
+        line = _goals_rich.rationale_line(
+            cat_name, v, bonus_applied=(mode == "promoted"))
+        if line:
+            notes.append(line)
+    return shipped
 
 
 def labelled_score(v):
@@ -2201,7 +2256,9 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
     n = _effective_top_n(cat)
-    legs = ranked[:n]
+    notes = []
+    legs = _goals_rich_shadow(cat["name"], ranked, cfg, notes,
+                              lambda r: r[:n])
     qualified = len(pool)
     shortfall = None
     if build.get("quota") and len(legs) < n:
@@ -2231,7 +2288,6 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         shortfall = ("empty: no eligible leg in the pool"
                      + (" (early fixtures kicked off)" if build["pool"] ==
                         "eligible_early" else ""))
-    notes = []
     legs = _apply_combined_odds_cap(cat, legs, cfg, notes)
     return legs, qualified, shortfall, notes
 
@@ -3507,6 +3563,34 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         exclude_event_ids=exclude_event_ids,
         enforce_strict_tier=enforce_strict_tier)
     qualified = len(ranked)
+    # F-352 goals-rich: shadow logs would-be accumulate, shipped
+    # ranking unchanged; promoted (shadow=false, post-proof + Peter
+    # decision) accumulates from the bonus order. Dead-rubber
+    # demotion stays a penalty tier the bonus cannot cross.
+    _gr = _goals_rich_cfg(cfg)
+    if _gr is not None and ranked:
+        _shadow_ranked = _goals_rich.apply_league_cap(
+            _goals_rich.shadow_rank(
+                "three_odds", ranked,
+                penalty_fn=lambda r: 25.0 if r.get(
+                    "dead_rubber_demoted") else 0.0,
+                weights=_gr.get("weights") or None),
+            len(ranked),
+            max_per_league=int(_gr.get("max_per_league") or 2))
+        _shadow_legs = _tier1_accumulate(_shadow_ranked, build)["legs"]
+        _mode = "shadow" if _gr.get("shadow", True) else "promoted"
+        notes.append(
+            "goals-rich %s (F-352): pool %d, bonused %d; would-be "
+            "three_odds legs %s; ranking-only bonus inside penalty "
+            "tier, max %d/league relax, c_hat/probability/EV unchanged"
+            % (_mode, len(ranked),
+               sum(1 for r in ranked
+                   if _goals_rich.bonus("three_odds", r,
+                                        weights=_gr.get("weights"))),
+               [r.get("eventId") for r in _shadow_legs],
+               int(_gr.get("max_per_league") or 2)))
+        if _mode == "promoted":
+            ranked = _shadow_ranked
     acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
     would_be = acc["legs"]
@@ -3562,6 +3646,12 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  sharp_missing_reason=sharp_missing_reason,
                                  sharp_include_raw_close=sharp_include_raw_close)
             for r in would_be]
+    if _goals_rich_cfg(cfg) is not None:
+        for _leg in legs:
+            _goals_rich.annotate("three_odds", _leg)
+            _line = _goals_rich.rationale_line("three_odds", _leg)
+            if _line:
+                notes.append(_line)
     notes.append(
         "three_odds sourced from the Tier 1 calibrated pool: "
         "%d leg(s), combined odds %.2f; pool %d fixture(s), ranked by "
@@ -4704,6 +4794,8 @@ LEG_FIELDS = (
     "specifier", "thin_data", "value_edge", "c_hat",
     # F-351: penalty ranking must be auditable from slips.json alone.
     "ranking_penalty_pts", "combined_score_labelled",
+    # F-352: goals-rich tier/bonus audit (None outside 3 odds/Top 5).
+    "goals_rich",
 )
 
 

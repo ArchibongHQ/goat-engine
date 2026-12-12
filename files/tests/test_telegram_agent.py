@@ -123,7 +123,12 @@ class AgentTestCase(unittest.TestCase):
             runs_dir=self.runs_dir, log_path=self.log_path,
             state_path=self.state_path, approvals_path=self.approvals_path,
             expected_chat_id=PETER_CHAT, sender=self.sender,
-            recodes_runner=self.recodes)
+            recodes_runner=self.recodes,
+            # Pin the run date to the fixture date. TODAY is captured
+            # at import; a suite imported before WAT midnight reaching
+            # these tests after it must not read the next day's folder
+            # (CI run 415, 12 Dec 2026: 8 answer/rebook failures).
+            today_fn=lambda: TODAY)
 
     def _write_run_fixtures(self):
         codes = {"date": TODAY,
@@ -314,7 +319,7 @@ class TestRebookGated(AgentTestCase):
             runs_dir=self.runs_dir, log_path=self.log_path,
             state_path=self.state_path, approvals_path=self.approvals_path,
             expected_chat_id=PETER_CHAT, sender=self.sender,
-            recodes_runner=None,
+            recodes_runner=None, today_fn=lambda: TODAY,
             recodes_path=os.path.join(self.tmp.name, "nope", "recodes.py"))
         out = ta.handle_message(ctx, make_update(114, "Please re-book goals"))
         self.assertEqual(self.recodes.calls, [])
@@ -574,7 +579,7 @@ class TestLogging(AgentTestCase):
             runs_dir=self.runs_dir, log_path=self.log_path,
             state_path=self.state_path, approvals_path=self.approvals_path,
             expected_chat_id=None, sender=self.sender,
-            recodes_runner=self.recodes)
+            recodes_runner=self.recodes, today_fn=lambda: TODAY)
         out = ta.handle_message(ctx, make_update(310, "what is the status?"))
         self.assertEqual(out["action"], "ignored_foreign_chat")
         self.assertEqual(len(self.sender.calls), 0)
@@ -595,6 +600,17 @@ class TestLogging(AgentTestCase):
 # ---------------------------------------------------------------- answers
 
 class TestAnswers(AgentTestCase):
+    def test_pinned_run_date_survives_wat_midnight_rollover(self):
+        # Regression (CI run 415, 12 Dec 2026): the suite was imported
+        # before WAT midnight and reached these tests after it, so the
+        # wall-clock run date no longer matched the fixture folder and
+        # 8 answer/rebook tests failed. The injected today_fn must win
+        # over the wall clock.
+        with mock.patch.object(ta, "today_wat",
+                               return_value="2099-01-01"):
+            out = self.handle(400, "what is the status?")
+        self.assertIn("13 PASS, 0 FAIL", out["reply_text"])
+
     def test_status_answer_from_checklist(self):
         out = self.handle(401, "what is the status?")
         self.assertIn("13 PASS, 0 FAIL", out["reply_text"])

@@ -135,3 +135,23 @@ A new Peter directive that conflicts with a rule above is added
 here with its date and the rule it supersedes, in the same change
 that lands the code. A code change that alters precedence without
 updating this file is incomplete.
+
+## F-352 goals-rich leagues Option A (Peter, 12 Dec 2026 21:55 WAT)
+
+- Soft dynamic prioritisation: Tier A/B goals-rich leagues get
+  earlier enrichment/preview order and a ranking-only bonus in
+  three_odds (A +1.50/B +0.75) and top_5 (A +1.00/B +0.50,
+  goals-aligned markets only), inside the C-plus penalty tier.
+- Never changes confidence/probability/EV/story/eligibility;
+  cannot rescue a labelled/gated leg past a clean leg; labels
+  printed as before. Max 2 legs/league/slip, relaxes rather than
+  shipping short. No quota.
+- Canonical country+competition+seniority registry
+  (league_goals_registry.json); ambiguous bare names (Bundesliga,
+  Premier League) get no bonus without a country hint. Austria
+  watch = no boost. Premier League 2 non-senior, never bonused
+  on senior slips.
+- SHADOW-FIRST: shipped ranking unchanged, would-be legs logged
+  in slip notes; promotion only after recorded-board backtest +
+  14 scored shadow days + Peter decision. Kill switch in
+  slips_config global.goals_rich.

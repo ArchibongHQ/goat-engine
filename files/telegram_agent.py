@@ -678,7 +678,7 @@ class AgentContext:
                  expected_chat_id=None, sender=None,
                  recodes_runner=None, recodes_path=DEFAULT_RECODES_PATH,
                  codes_builder_path=DEFAULT_CODES_BUILDER_PATH,
-                 clock=None):
+                 clock=None, today_fn=None):
         self.runs_dir = runs_dir
         self.log_path = log_path
         self.state_path = state_path
@@ -689,6 +689,11 @@ class AgentContext:
         self.recodes_path = recodes_path
         self.codes_builder_path = codes_builder_path
         self.clock = clock or _now_iso
+        # Injectable run-date source (default: wall clock WAT). Tests
+        # pin this to their fixture date: a suite imported before WAT
+        # midnight but reaching these tests after it otherwise reads
+        # the next day's (missing) run folder — CI run 415, 12 Dec.
+        self.today_fn = today_fn  # None -> wall-clock today_wat()
 
 
 def load_expected_chat_id(chat_file=DEFAULT_CHAT_FILE):
@@ -792,7 +797,7 @@ def handle_message(ctx, update):
     sender_name = "%s (@%s)" % (
         sender.get("first_name") or "", sender.get("username") or "")
     text = message.get("text")
-    run_date = today_wat()
+    run_date = ctx.today_fn() if ctx.today_fn else today_wat()
     run_dir = run_dir_for(run_date, ctx.runs_dir)
 
     def log_inbound(intent, action, reply_text=None, gates_checked=None,
