@@ -1685,19 +1685,46 @@ def has_xg(v):
     (different methods); the slip only checks presence, it never reads
     the numbers. (5 Dec 2026, Peter-ordered, issue #12.)
     """
-    xg = v.get("xg")
-    if not isinstance(xg, dict):
-        return False
-    home = xg.get("home")
-    away = xg.get("away")
-    if isinstance(home, bool) or isinstance(away, bool):
-        return False
-    if not isinstance(home, (int, float)):
-        return False
-    if not isinstance(away, (int, float)):
-        return False
-    source = xg.get("source")
-    return isinstance(source, str) and bool(source.strip())
+    # FootyStats joins under "xg", FotMob under "xg_fotmob"
+    # (xg_join.py, no-mix rule). Either field counts for presence;
+    # the numbers are never blended. F-351: checking only "xg"
+    # made every FotMob-only fixture invisible to the xG slip.
+    for field in ("xg", "xg_fotmob"):
+        xg = v.get(field)
+        if not isinstance(xg, dict):
+            continue
+        home, away = xg.get("home"), xg.get("away")
+        if isinstance(home, bool) or isinstance(away, bool):
+            continue
+        if not isinstance(home, (int, float)):
+            continue
+        if not isinstance(away, (int, float)):
+            continue
+        source = xg.get("source")
+        if isinstance(source, str) and source.strip():
+            return True
+    return False
+
+
+# Minimum eligible xG legs before the xG slip may book (F-351).
+# Below this the slip is empty with a disclosed coverage reason
+# rather than a 1-2 leg slip sold as "xG 10".
+XG_10_MIN_ELIGIBLE = 3
+
+
+def xg_coverage_gate(verdicts, eligible):
+    """(ok, empty_reason_or_None, pool_counts) for the xG slip."""
+    with_xg = sum(1 for v in verdicts if isinstance(v, dict) and has_xg(v))
+    elig_xg = sum(1 for v in eligible if has_xg(v))
+    counts = {"fixtures_with_xg": with_xg, "eligible_with_xg": elig_xg,
+              "xg_min_eligible_threshold": XG_10_MIN_ELIGIBLE}
+    if elig_xg >= XG_10_MIN_ELIGIBLE:
+        return True, None, counts
+    return False, (
+        "%d/%d fixtures with xG values; %d eligible leg(s) with xG "
+        "data, below the %d-leg coverage threshold — xG slip empty "
+        "rather than padding or booking a token slip"
+        % (with_xg, len(verdicts), elig_xg, XG_10_MIN_ELIGIBLE)), counts
 
 
 # ------------------------------------------------- non-senior routing (D-17)
@@ -2067,10 +2094,15 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         shortfall = (f"books short: {len(legs)} of {n} — only "
                      f"{qualified} eligible leg(s) in the pool; "
                      f"supported-only wins, never pads with a weak leg")
+    elif build.get("require_xg") and len(legs) < XG_10_MIN_ELIGIBLE:
+        # F-351 coverage threshold: below the minimum eligible xG
+        # legs the slip is empty with the disclosed reason from
+        # _empty_reason_and_counts, never a token 1-2 leg slip.
+        shortfall = (f"empty: {qualified} eligible leg(s) with xG "
+                     f"data, below the {XG_10_MIN_ELIGIBLE}-leg "
+                     f"coverage threshold")
+        legs = []
     elif build.get("require_xg") and 0 < len(legs) < n:
-        # xG slip: the pool is small by construction (xG coverage is
-        # partial until the fetchers land), so booking short is the
-        # expected outcome, not a failure — say so on the board.
         shortfall = (f"books short: {len(legs)} of {n} — only "
                      f"{qualified} eligible leg(s) with xG data; "
                      f"books short, never pads")
@@ -3783,13 +3815,9 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
     if info.get("legs"):
         return None, counts
     if name == "xg_10":
-        with_xg = sum(1 for v in verdicts if has_xg(v))
-        elig_xg = sum(1 for v in eligible if has_xg(v))
-        counts.update({"fixtures_with_xg": with_xg,
-                       "eligible_with_xg": elig_xg})
-        return ("%d/%d fixtures with xG values; %d eligible leg(s) "
-                "with xG data — xG coverage gap, books empty rather "
-                "than padding" % (with_xg, len(verdicts), elig_xg)), counts
+        _ok, _reason, _counts = xg_coverage_gate(verdicts, eligible)
+        counts.update(_counts)
+        return _reason, counts
     if name == "overnight":
         early = [v for v in verdicts if isinstance(v, dict)
                  and v.get("early_pass_done")]
