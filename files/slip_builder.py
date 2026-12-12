@@ -995,11 +995,14 @@ def _rank_edge(legs):
     # tie-break is gone — equal-edge legs break the tie on raw
     # probability, then kickoff. The score decides nothing about
     # slip order. Flag OFF keeps the old tie-break byte-identically.
+    # C-plus: penalty tier first (clean before labelled) on the
+    # edge rank too; _edge_of stays the unpenalised base because
+    # haircut_copy builds ranking_edge from it.
     if _phase7_on():
-        return sorted(legs, key=lambda x: (-_edge_of(x),
+        return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
                                             -(x.get("raw_prob") or 0),
                                             x["kickoff_wat"]))
-    return sorted(legs, key=lambda x: (-_edge_of(x),
+    return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
                                         -(x.get("combined_score") or 0),
                                         x["kickoff_wat"]))
 
@@ -4100,7 +4103,11 @@ def apply_halves_guard(built, eligible, cfg=None):
     lines = []
     pool = sorted(
         [haircut_copy(v) for v in eligible or []
-         if not _is_halves_leg(v)],
+         # D-17: guard replacements obey senior routing too; the
+         # unfiltered pool swapped non-senior legs onto generic
+         # slips (7 Dec replay: U21 leg on hundred_odds).
+         if not _is_halves_leg(v) and not is_nonsenior_leg(v)
+         and not v.get("early_pass_done")],
         key=lambda v: (penalty_pts(v),
                        -(_num(v.get("ranking_edge")) or 0)))
     # Raw-edge quarantine applies at ranking/eligibility (pool

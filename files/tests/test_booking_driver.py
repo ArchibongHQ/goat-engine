@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import requires_fixture, requires_path
 from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -108,7 +108,9 @@ def fake_create_code(selections):
             "ticket_legs": len(selections)}, {"bizCode": 10000}
 
 
-@requires_fixture("scratch_neural_engine", "runs_2026_12_02")
+@requires_path(
+    "~/workspace/scratch/neural-engine/ne5-goal-verifier/fullboard4/swapped_verdicts_2026-12-02.json",
+    "/home/hatch/workspace/daily-runs/2026-12-02")
 class TestBookingDriverRegenWiring(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="ne14-book-")
@@ -386,11 +388,9 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                              "Over 1.5")
             defen = {b["eventId"]: b for b in
                      log["slips"]["hundred_odds"]["booked_legs"]}
-            # F10 Opp-1 (option b): on this 3-fixture board hundred_odds
-            # takes all 3 legs (first in slip order keeps) and
-            # defensible_10 holds the same set, so it is a marked
-            # duplicate — the 1X2/Home booking assertions move to the
-            # keeper (hundred_odds); the duplicate books nothing.
+            # F-342 keep-legs (C-plus): defensible_10 holds the same
+            # 3-leg set as hundred_odds and books it under its own
+            # category; the 1X2/Home assertions read hundred_odds.
             self.assertEqual(defen["sr:match:90000001"]["bound_market"],
                              "1X2")
             self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
@@ -411,25 +411,16 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 defen["sr:match:90000001"]["bound_specifier"], "")
             self.assertEqual(
                 defen["sr:match:90000001"]["bound_outcome_id"], "1")
-            # F-245: a slip with no mappable legs is a faithful drop —
-            # booked_legs [] and no error, not the old error shape.
             dup = log["slips"]["defensible_10"]
-            # F-245: a slip whose legs all vanished is a faithful drop —
-            # booked_legs [], no error, note records why.
-            self.assertEqual(dup.get("booked_legs"), [])
-            self.assertEqual(dup["requested"], 0)
-            self.assertEqual(dup["booked"], 0)
+            self.assertEqual(len(dup.get("booked_legs") or []), 3)
+            self.assertEqual(dup["requested"], 3)
+            self.assertEqual(dup["booked"], 3)
             self.assertIsNone(dup.get("error"))
-            self.assertEqual(dup.get("note"),
-                             "no picks could be mapped — slip dropped, no code")
             built = booker.slip_builder.build_slips(
                 self._verdicts(), {"verdicts": self._verdicts()}, cfg,
                 regen_time=REGEN_TIME, events=self._events())
-            self.assertEqual(built["defensible_10"]["legs"], [])
-            self.assertEqual(built["defensible_10"]["duplicate_of"],
-                             "hundred_odds")
-            self.assertEqual(len(built["defensible_10"]["duplicate_legs"]),
-                             3)
+            self.assertEqual(len(built["defensible_10"]["legs"]), 3)
+            self.assertNotIn("duplicate_of", built["defensible_10"])
             self.assertEqual(len(built["hundred_odds"]["legs"]), 3)
         finally:
             shutil.rmtree(parent, ignore_errors=True)

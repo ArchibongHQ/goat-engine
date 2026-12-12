@@ -690,7 +690,7 @@ def score_slips(slips_doc, results_by_id, verdicts_by_id=None):
     return out
 
 
-def build_outcome_rows(verdicts, results_by_id):
+def build_outcome_rows(verdicts, results_by_id, shipped_ids=None):
     """Anti-selection-bias outcome rows for the day-30 fit.
 
     One row per verdict's selected market (picked=true, odds recorded),
@@ -1066,7 +1066,8 @@ def main(argv=None):
             "days_missing": [], "status": "error",
             "reason": "%s: %s" % (type(e).__name__, e),
         }
-    outcome_rows = build_outcome_rows(verdicts, results_by_id)
+    outcome_rows = build_outcome_rows(verdicts, results_by_id,
+                                      shipped_ids=_shipped_ids)
     ledger_rows = to_ledger_rows(date_iso, rows, slips_out)
 
     s = summary["overall"]

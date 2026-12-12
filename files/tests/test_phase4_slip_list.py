@@ -424,7 +424,7 @@ class TestOvernightUncapped(unittest.TestCase):
 
 
 class TestVerifierFlag(unittest.TestCase):
-    def test_flagged_leg_ineligible_when_flag_on(self):
+    def test_flagged_leg_labelled_eligible_when_flag_on(self):
         # Phase 5 alignment (11 Dec 2026): VERIFIER_FLAG alone never
         # excludes — only a hard trigger does, flag ON or OFF.
         cfg = load_cfg()
@@ -433,17 +433,19 @@ class TestVerifierFlag(unittest.TestCase):
             with Phase4On(on):
                 ok, reason = slip_builder.eligibility(flagged, cfg)
             self.assertTrue(ok, reason)
+        # C-plus (F-350/F-351): even a hard M1 trigger is a
+        # ranking-penalty label, never exclusion, flag ON or OFF.
         hard = mk(2, verifier_label="VERIFIER_FLAG")
         hard["goal_verifier"]["action"] = "KEEP_LABELLED"
         hard["goal_verifier"]["trigger"] = "M1"
         hard["goal_verifier"]["reason"] = "M1: synthetic hard"
         with Phase4On(True):
             ok, reason = slip_builder.eligibility(hard, cfg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "hard_trigger:M1")
+        self.assertTrue(ok, reason)
 
-    def test_flagged_leg_never_on_a_flag_on_slip(self):
-        # A hard-flagged leg is on no slip; a model-flagged leg is.
+    def test_flagged_leg_ranked_last_on_flag_on_slips(self):
+        # C-plus: a hard-flagged leg still makes slips, penalty-
+        # ranked behind clean legs (never fenced off).
         cfg = load_cfg()
         hard = mk(1, verifier_label="VERIFIER_FLAG")
         hard["goal_verifier"]["action"] = "KEEP_LABELLED"
@@ -452,9 +454,8 @@ class TestVerifierFlag(unittest.TestCase):
         vs = [hard, mk(2), mk(3)]
         with Phase4On(True):
             out = slip_builder.build_slips(vs, None, cfg)
-        for name, slip in out.items():
-            ids = {v["eventId"] for v in slip["legs"]}
-            self.assertNotIn("sr:match:91000001", ids, name)
+        top = [v["eventId"] for v in out["top_5"]["legs"]]
+        self.assertEqual(top[-1], "sr:match:91000001")
 
 
 class TestDedupRemoved(unittest.TestCase):
