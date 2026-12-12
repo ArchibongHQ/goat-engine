@@ -345,7 +345,8 @@
     "btts_pct": null,
     "sample": null
    },
-   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
+   "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added.",
+   "requires_country": true
   },
   {
    "key": "Austria|Bundesliga|senior",
@@ -408,5 +409,5 @@
    "notes": "Latest verified season from approved plan 12 Dec 2026; over15/btts/sample Not publicly available in plan sources; weekly refresh recomputes dynamic tier when season rows are added."
   }
  ],
- "hash": "71b716b9a4b3bc5c"
+ "hash": "7d51c38034b0255b"
 }

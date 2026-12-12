@@ -54,6 +54,20 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(gr.bonus("top_5", v), 0.0)
         self.assertEqual(gr.resolve(v)["seniority"], "non-senior")
 
+    def test_bare_premier_league_no_bonus_england_hint_bonuses(self):
+        self.assertIsNone(gr.resolve(leg("1", "Premier League")))
+        self.assertEqual(gr.bonus("top_5", leg("1", "Premier League")), 0.0)
+        en = leg("2", "Premier League", country="England")
+        self.assertEqual(gr.resolve(en)["tier"], "B")
+        self.assertEqual(gr.bonus("top_5", en), 0.50)
+
+    def test_three_odds_bonus_is_percentage_points_on_percent_chat(self):
+        a = leg("a", "Ligue 1", c_hat=92.5)
+        b = leg("b", "Eredivisie", c_hat=91.5)  # +1.50 lifts past a
+        ranked = gr.shadow_rank("three_odds", [a, b],
+                                penalty_fn=lambda v: 0)
+        self.assertEqual(ranked[0]["eventId"], "b")
+
     def test_unique_names_resolve(self):
         for name in ("Eliteserien", "Eredivisie", "OBOS-ligaen",
                      "Eerste Divisie", "Swiss Super League",

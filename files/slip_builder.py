@@ -1008,10 +1008,13 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     reg = _goals_rich.load_registry()
     mode = "shadow" if g.get("shadow", True) else "promoted"
     notes.append(
-        "goals-rich %s (F-352, registry %s/%s): would-be legs %s; "
-        "shipped legs %s; ranking-only bonus inside penalty tier, "
-        "max %d/league relax, labels/probability/EV unchanged"
-        % (mode, reg["version"], reg["hash"],
+        "goals-rich %s (F-352, registry %s/%s): pool %d, bonused %d; "
+        "would-be legs %s; shipped legs %s; ranking-only bonus "
+        "inside penalty tier, max %d/league relax, "
+        "labels/probability/EV unchanged"
+        % (mode, reg["version"], reg["hash"], len(ranked),
+           sum(1 for v in ranked
+               if _goals_rich.bonus(cat_name, v, weights=weights)),
            [v.get("eventId") for v in shadow_legs],
            [v.get("eventId") for v in shipped],
            int(g.get("max_per_league") or 2)))
@@ -3577,10 +3580,14 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         _shadow_legs = _tier1_accumulate(_shadow_ranked, build)["legs"]
         _mode = "shadow" if _gr.get("shadow", True) else "promoted"
         notes.append(
-            "goals-rich %s (F-352): would-be three_odds legs %s; "
-            "ranking-only bonus inside penalty tier, max %d/league "
-            "relax, c_hat/probability/EV unchanged"
-            % (_mode, [r.get("eventId") for r in _shadow_legs],
+            "goals-rich %s (F-352): pool %d, bonused %d; would-be "
+            "three_odds legs %s; ranking-only bonus inside penalty "
+            "tier, max %d/league relax, c_hat/probability/EV unchanged"
+            % (_mode, len(ranked),
+               sum(1 for r in ranked
+                   if _goals_rich.bonus("three_odds", r,
+                                        weights=_gr.get("weights"))),
+               [r.get("eventId") for r in _shadow_legs],
                int(_gr.get("max_per_league") or 2)))
         if _mode == "promoted":
             ranked = _shadow_ranked

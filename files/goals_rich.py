@@ -75,6 +75,10 @@ def resolve(leg, registry=None):
     if not matches:
         return None
     if len(matches) == 1:
+        # Bare names that exist in several countries (Premier League)
+        # carry requires_country: no hint, no bonus, never a guess.
+        if matches[0].get("requires_country") and not _country_hint(leg):
+            return None
         return matches[0]
     hint = _country_hint(leg)
     if hint:
@@ -183,12 +187,15 @@ def shadow_rank(category, legs, penalty_fn, edge_fn=None,
                 registry=None, weights=None):
     """Penalty-tier-first ranking with the bonus inside the tier.
 
-    top_5: edge + bonus. three_odds: c_hat + bonus/100 (points to
-    probability-points). Deterministic: kickoff, then eventId."""
+    top_5: edge + bonus. three_odds: c_hat (percent) + bonus
+    percentage points. Deterministic: kickoff, then eventId."""
     def key(v):
         pts = bonus(category, v, registry, weights)
         if category == "three_odds":
-            score = (v.get("c_hat") or 0) + pts / 100.0
+            # Live c_hat is percent (e.g. 92.5); bonus points are
+            # percentage points. Fraction-scale c_hat is normalised.
+            c = v.get("c_hat") or 0
+            score = (c * 100.0 if 0 < c <= 1 else c) + pts
         else:
             score = (edge_fn(v) if edge_fn else 0) + pts
         return (penalty_fn(v), -score, v.get("kickoff_wat") or "",
