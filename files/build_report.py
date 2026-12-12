@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build report.html for the daily G.O.A.T. run, 1 Dec 2026.
+"""Build report.html for the daily GOAT AI run, 1 Dec 2026.
 
 Reads verdicts.json, events.json, msport_comparison.json, coverage.json and
 optionally codes.json from this directory. Writes report.html and slips.json
@@ -2749,7 +2749,7 @@ def main(argv=None):
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>G.O.A.T. — Daily report — {report_date_long}</title>
+<title>GOAT AI — Daily report — {report_date_long}</title>
 <style>{CSS}</style></head>
 <body><main>
 <nav><a href="#dashboard">Dashboard</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
@@ -2757,9 +2757,9 @@ def main(argv=None):
 <a href="#block-afternoon">Afternoon</a><a href="#block-evening">Evening</a>
 <a href="#notes">Notes</a></nav>
 
-<h1>G.O.A.T.</h1>
-<p class="sub">Game Outcome Analysis Technology — Daily report — {report_date_long}</p>
-<p class="sub">G.O.A.T. (Game Outcome Analysis Technology), run 2. {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
+<h1>GOAT AI</h1>
+<p class="sub">Game Outcome AI Technologies — Daily report — {report_date_long}</p>
+<p class="sub">GOAT AI (Game Outcome AI Technologies), run 2. {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
 calibrated engine (true implied probability, half-level Both Halves data, combined-score ranking).
 Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
 {postmortem_html}

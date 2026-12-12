@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared HTTP layer for the G.O.A.T. livescore fetcher (Phase A).
+"""Shared HTTP layer for the GOAT AI livescore fetcher (Phase A).
 
 Provenance: LIVESCORE-REA-AUDIT.md §4.1 (working call), §10.3 (rate
 pacing, failure handling, do-not-use list), §11.1 (script proposal).

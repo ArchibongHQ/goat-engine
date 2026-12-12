@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""acceptance.py — reviewer-runnable acceptance script for one G.O.A.T. run folder.
+"""acceptance.py — reviewer-runnable acceptance script for one GOAT AI run folder.
 
 DELTA vs the 152-test regression suite (one sentence, per import-proposal review finding L1): the suite tests code behaviour; the acceptance script proves a whole RUN's artifacts are present, consistent and reproducible, AND it proves the gate can go red — it builds a deliberately broken copy of the board (one mutated DNB verdict using the banned not-lose edge, one Under-direction selection) and requires the validator to FAIL it (exit 1); if the validator passes the mutant, the acceptance script FAILS.
 

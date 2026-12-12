@@ -1,5 +1,5 @@
 """shadow.py — shadow picks, promotion gates, demotion and kill switches
-for G.O.A.T. (ORACLE import item 7; proposal §2.7, review finding L4).
+for GOAT AI (ORACLE import item 7; proposal §2.7, review finding L4).
 
 Stdlib only. No live calls, no network, no booking. This module never books,
 never flips a flag on its own, and never auto-promotes: every promotion /

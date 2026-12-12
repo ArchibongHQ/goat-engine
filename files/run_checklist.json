@@ -260,7 +260,7 @@
       "verify": "report.html carries one class='story-line' per story verdict; N/A when story_verdicts.json or report.html is absent."
     }
   ],
-  "name": "G.O.A.T. run checklist",
+  "name": "GOAT AI run checklist",
   "note": "The run's todo list AND its verification record. The coordinator works through it during the run; run_checklist.py verifies each item from the run folder's files and writes checklist.json; build_report.py appends the section to the end of the report. An item is PASS only with evidence named in the evidence field. A FAIL on a blocking item stops the run (no booking, no delivery of that part). Statuses: PASS, FAIL, WARN, PENDING, N/A.",
   "version": "3"
 }

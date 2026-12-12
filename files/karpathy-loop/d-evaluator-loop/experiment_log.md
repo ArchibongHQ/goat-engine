@@ -1,4 +1,4 @@
-# G.O.A.T. Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)
+# GOAT AI Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)
 
 Plain-English record of every experiment. Evaluator evaluator-v1.0.5-2026-12-06. Held-out: 2026-12-02 + 2026-12-03 + 2026-12-04 + 2026-12-05 cumulative (n=926 decisive). Baseline log-loss (current engine): **0.456485** (market 0.459155). Gate MET (n=926 ≥ 300, gate minN 300): keeps are no longer provisional on n grounds; they still queue for the Sunday weekly review.
 Log merged 6 Dec 2026 (Karpathy Loop restart, slice 2): 25 Phase 1 dry-run entries + 11 Phase 2 staging-run entries (P2-000–P2-203), 0 KEEPs. Phase 2 entries P2-000–P2-103 ran under evaluator v1.0.1 on the 2 Dec held-out only (n=96); P2-201–P2-203 ran under evaluator v1.0.4 on the cumulative held-out (n=183).
@@ -113,7 +113,7 @@ ZeroDivisionError: float division by zero
 ### EXP-005 — DISCARD — noise
 
 - **Change:** Shrink halfway toward the market price (alpha=0.5)
-- **Why it was tried:** The market beat G.O.A.T. on Brier on 2 Dec; meeting the market halfway may borrow its calibration.
+- **Why it was tried:** The market beat GOAT AI on Brier on 2 Dec; meeting the market halfway may borrow its calibration.
 - **Expected:** Log-loss falls modestly.
 - **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
 - **After log-loss:** 0.582675 (Brier 0.192999)

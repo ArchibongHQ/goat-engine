@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single documented 19411 retry budget for the G.O.A.T. pipeline (F-robustness, 3a).
+"""Single documented 19411 retry budget for the GOAT AI pipeline (F-robustness, 3a).
 
 PROBLEM (5 Dec 2026): every Bookie fetch path hardcoded its own retry
 numbers, so the same rate-limit (bizCode 19411 inside an HTTP 200 body) was

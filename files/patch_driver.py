@@ -32,8 +32,8 @@ s = open(SRC).read()
 
 # --- 1. header / base date ---
 s = rep(s,
-        'Build the G.O.A.T. EARLY PASS analysis for 2 Dec 2026 (6 fixtures, 00:00-06:00 WAT).',
-        'Build the G.O.A.T. EARLY PASS analysis for 6 Dec 2026 (24 fixtures, 00:00-06:00 WAT).',
+        'Build the GOAT AI EARLY PASS analysis for 2 Dec 2026 (6 fixtures, 00:00-06:00 WAT).',
+        'Build the GOAT AI EARLY PASS analysis for 6 Dec 2026 (24 fixtures, 00:00-06:00 WAT).',
         "docstring date")
 s = rep(s, 'Writes /home/hatch/workspace/daily-runs/2026-12-02/early_analysis.json',
         'Writes /home/hatch/workspace/daily-runs/2026-12-06/early_analysis.json',

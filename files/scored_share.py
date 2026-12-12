@@ -1,12 +1,12 @@
 """Scored-share census for the daily board (D-20, 10 Dec 2026).
 
-Decision D-20 (ORACLE vs G.O.A.T. decisions report, ORACLE-AUDIT.md
+Decision D-20 (ORACLE vs GOAT AI decisions report, ORACLE-AUDIT.md
 section 6 item 14 / A6 item 13): publish the share of markets actually
 scored in the board header, with a 95% floor, and list any "logged only"
 residue. The audit found only 29.9% of markets scored on ORACLE's
 8 and 9 Dec boards (8 Dec: 5,471 scored of 18,287; 9 Dec: 4,925 of
 16,453, as printed in ORACLE's Top39 census) — most ingested data was
-never used. The G.O.A.T. equivalent, computed from G.O.A.T. run files
+never used. The GOAT AI equivalent, computed from GOAT AI run files
 with the definitions below, was 10.3% on 9 Dec 2026 (3,206 of 31,089
 entries) and 3.3% on 8 Dec — the 8 Dec figure is a lower bound, because
 only batch 6 persisted its scored-candidate list that day.

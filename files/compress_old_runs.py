@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compress big text files in finished G.O.A.T. run folders.
+"""Compress big text files in finished GOAT AI run folders.
 
 Policy (approved 6 Dec 2026, Gap A of the storage fix):
   * Run folders are ~/workspace/daily-runs/YYYY-MM-DD/ (one per day).

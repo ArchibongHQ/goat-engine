@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""football-data wiring module for G.O.A.T. (ORACLE import item 4).
+"""football-data wiring module for GOAT AI (ORACLE import item 4).
 
 Runs football_data/refresh.py for a run date (subprocess, with a timeout),
 loads the dry-run blocks + derived tables + parsed rows, and returns the
@@ -49,7 +49,7 @@ Use 3 — PROPER SHRINKAGE TARGETS.
 Use 4 — xG WHERE LACKING.
   ``xg``: HxG/AxG season rates (home/away, for/against) for every
   covered division, plus the league average home/away xG and the
-  xg_populated count. Without it, G.O.A.T.'s xG coverage is 26.7%;
+  xg_populated count. Without it, GOAT AI's xG coverage is 26.7%;
   football-data xG fills the gap where FotMob has none (flagged per
   fixture by ``fotmob_xg_already_present``).
 

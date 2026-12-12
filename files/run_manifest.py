@@ -1,4 +1,4 @@
-"""run_manifest.py — build manifest.json for a G.O.A.T. run folder
+"""run_manifest.py — build manifest.json for a GOAT AI run folder
 (ORACLE import item 2).
 
 The manifest is the machine-readable contract *of* a run: per-fixture
@@ -68,7 +68,7 @@ CALIBRATION_INTERIM = {
                    "never anchor a slip (excluded from Strongest 5, Top 3 "
                    "treble and the 3 odds slip)",
     "honest_limit": "bands come from the mechanical Poisson model, not "
-                    "from G.O.A.T.'s own live picks — interim only, "
+                    "from GOAT AI's own live picks — interim only, "
                     "replaced by a calibration fitted on our own results "
                     "after 30 scored days",
 }

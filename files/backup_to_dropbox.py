@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Off-machine backup of the G.O.A.T. archive to Dropbox.
+"""Off-machine backup of the GOAT AI archive to Dropbox.
 
 Approved 7 Dec 2026: compress and keep it there, best
 compression / best practice.
 
 Layout in Dropbox (account from the connected Dropbox
 connector / GOAT_DROPBOX_ACCOUNT env, free plan ~2 GB):
-  /G.O.A.T.-backup/runs/<YYYY-MM-DD>.tar.xz   one archive per run day
-  /G.O.A.T.-backup/goat_history.db.xz         latest DB snapshot (overwritten)
+  /GOAT AI-backup/runs/<YYYY-MM-DD>.tar.xz   one archive per run day
+  /GOAT AI-backup/goat_history.db.xz         latest DB snapshot (overwritten)
 
 Policy:
   * Only date folders strictly older than today are backed up, and only
@@ -67,7 +67,7 @@ LOG = HIDDEN / "backup.log"
 LOCK = HIDDEN / "backup_to_dropbox.lock"
 DROPBOX = "/opt/hatch/bin/dropbox"
 
-REMOTE_ROOT = "/G.O.A.T.-backup"
+REMOTE_ROOT = "/GOAT AI-backup"
 REMOTE_RUNS = REMOTE_ROOT + "/runs"
 REMOTE_DB = REMOTE_ROOT + "/goat_history.db.xz"
 BUDGET_BYTES = 1_600_000_000  # ~1.6 GB of the ~2 GB free plan
@@ -119,8 +119,8 @@ def dropbox_create_file(remote_path, local_path):
 
 def _plain_path(p):
     """Dropbox list_folder returns namespace-prefixed paths like
-    "ns:14225295841//G.O.A.T.-backup/runs/2026-12-01.tar.xz"; lookups
-    elsewhere in this script use the plain "/G.O.A.T.-backup/..." form.
+    "ns:14225295841//GOAT AI-backup/runs/2026-12-01.tar.xz"; lookups
+    elsewhere in this script use the plain "/GOAT AI-backup/..." form.
     Found 9 Dec 2026: the un-normalised keys made every remote
     existence check miss, so re-runs would re-upload files already up."""
     if p and p.startswith("ns:"):

@@ -1,4 +1,4 @@
--- G.O.A.T. Karpathy Loop — historical database schema, v1
+-- GOAT AI Karpathy Loop — historical database schema, v1
 -- Engine: SQLite (stdlib, zero dependencies; DuckDB not installed on this machine).
 -- File: ~/workspace/scratch/karpathy-loop-phase1-2026-12-03/goat_history.db
 -- Loader: load_goat_history.py (one idempotent script, canonical paths only).

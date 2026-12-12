@@ -698,7 +698,7 @@ def run_reader(args, model=None):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="LLM second reader for the G.O.A.T. verifier (P2R, advisory).")
+        description="LLM second reader for the GOAT AI verifier (P2R, advisory).")
     parser.add_argument("--verdicts", required=True,
                         help="verdicts file (verdicts.json)")
     parser.add_argument("--slips", required=True,

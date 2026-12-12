@@ -1,4 +1,4 @@
-"""G.O.A.T. Phase 1 (D18) -- off-target shots carry skill signal.
+"""GOAT AI Phase 1 (D18) -- off-target shots carry skill signal.
 
 D18 (approved 3 Dec 2026) / Q7: Baron et al. 2023 (arXiv:2308.01523),
 "Miss It Like Messi". All existing shooting-skill metrics assign a value
@@ -31,7 +31,7 @@ What ships in Phase 1 (COUNTS, not trajectories):
 What does NOT ship (Q7's own limits, recorded here):
   * The full trajectory model (mixture of truncated bivariate Gaussians
     over shot endpoints) -- it needs (x, y) shot endpoints for every
-    shot, which no G.O.A.T. feed carries. Counts now; trajectories wait
+    shot, which no GOAT AI feed carries. Counts now; trajectories wait
     on a shot-endpoint feed.
   * Player-level metrics applied directly to teams -- the paper is
     player-level; the team-level aggregation here is a shrunk rate, so
@@ -62,7 +62,7 @@ __all__ = [
 SHOTS_PRIOR_PROVENANCE = (
     "Baron et al. 2023 (arXiv:2308.01523) -- off-target shots carry "
     "shooting-skill signal; counts version only (trajectory model needs "
-    "shot endpoints G.O.A.T. does not have). Team-level aggregation is "
+    "shot endpoints GOAT AI does not have). Team-level aggregation is "
     "a shrunk rate, not a player metric."
 )
 

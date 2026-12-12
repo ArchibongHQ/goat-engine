@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hard gate: analysis must NOT start without complete v2 enrichment.
 
-G.O.A.T. daily pipeline, enrich-v2 fix package (6 Dec 2026, landed
+GOAT AI daily pipeline, enrich-v2 fix package (6 Dec 2026, landed
 7 Dec 2026). Lives in the files dir beside acquire.py / enrich_v2.py.
 Run as an explicit step in the daily-oracle-pipeline cron stage plan,
 between the enrich re-run slot and analysis (see

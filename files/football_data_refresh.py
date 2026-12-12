@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""football-data.co.uk refresh module for G.O.A.T.
+"""football-data.co.uk refresh module for GOAT AI
 
 Downloads the 22 current-season division CSVs, checks staleness, parses and
 normalises them, builds the Sportradar team-name mapping, derives the

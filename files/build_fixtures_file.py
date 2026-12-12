@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the G.O.A.T. All-Fixtures HTML file (v1).
+"""Build the GOAT AI All-Fixtures HTML file (v1).
 
 One self-contained HTML file with every fixture acquired on the run date:
 a header (home v away, league, day, date, kickoff WAT, level, eventId)
@@ -823,9 +823,9 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
            stats["msport_priced"], stats["xg_covered"], stats["markets"],
            stats["outcomes"], esc(generated_at)))
     doc = ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
-           "<title>G.O.A.T. — All fixtures %s%s</title><style>%s</style>"
+           "<title>GOAT AI — All fixtures %s%s</title><style>%s</style>"
            "</head><body><main>"
-           "<h1>G.O.A.T. — All fixtures, %s%s</h1>"
+           "<h1>GOAT AI — All fixtures, %s%s</h1>"
            "<p class='sub'>Every fixture acquired on %s, in kickoff order, "
            "with its enriched stats, odds comparison, xG &amp; missing "
            "info, and full market inventory. %d fixtures.</p>"
@@ -918,7 +918,7 @@ def write_determinism_manifest(run_dir, date, generated_at, written,
 # --------------------------------------------------------------------- main
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Build the G.O.A.T. All-Fixtures HTML file (v1).")
+        description="Build the GOAT AI All-Fixtures HTML file (v1).")
     ap.add_argument("--run-dir", default=".",
                     help="Run folder holding the input JSON files.")
     ap.add_argument("--out", default=None,

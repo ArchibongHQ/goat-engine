@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""engine_selfcheck.py — the G.O.A.T. engine's internal self-check.
+"""engine_selfcheck.py — the GOAT AI engine's internal self-check.
 
 Phase 5 of the story-first redesign (10 Dec 2026): the standalone
 Goal Verifier is gone. Its eleven files moved into ``files/engine/``

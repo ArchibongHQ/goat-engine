@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""goat_verifier_void.py — G.O.A.T.'s own void rule (C1 §9, correction C8).
+"""goat_verifier_void.py — GOAT AI's own void rule (C1 §9, correction C8).
 
 ORACLE supplies no void rule to copy ("void" in ORACLE settlement means
-push, letter P). This module defines G.O.A.T.'s void rule from scratch:
+push, letter P). This module defines GOAT AI's void rule from scratch:
 
 - Void is an EXPLICIT FEED SIGNAL, never an inference. A fixture or
   market is void only when a feed SAYS so: postponed, abandoned,

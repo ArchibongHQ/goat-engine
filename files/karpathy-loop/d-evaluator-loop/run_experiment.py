@@ -110,7 +110,7 @@ def rebuild_md_log():
               f"repair_experiment_log.py to quarantine them",
               file=sys.stderr)
     lines = [
-        "# G.O.A.T. Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)",
+        "# GOAT AI Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)",
         "",
         "Plain-English record of every experiment. Evaluator "
         "evaluator-v1.0.5-2026-12-06. Held-out: 2026-12-02 + 2026-12-03 + "

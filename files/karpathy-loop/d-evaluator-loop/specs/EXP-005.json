@@ -1,7 +1,7 @@
 {
  "id": "EXP-005",
  "change": "Shrink halfway toward the market price (alpha=0.5)",
- "why": "The market beat G.O.A.T. on Brier on 2 Dec; meeting the market halfway may borrow its calibration.",
+ "why": "The market beat GOAT AI on Brier on 2 Dec; meeting the market halfway may borrow its calibration.",
  "expected": "Log-loss falls modestly.",
  "transform": "shrink_to_fair",
  "params": {

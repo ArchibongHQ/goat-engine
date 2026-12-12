@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""history_lookup.py — read-only history lookup for G.O.A.T. (F4a).
+"""history_lookup.py — read-only history lookup for GOAT AI (F4a).
 
 The daily analysis never queried the backfill database (verified 8 Dec
 2026: zero hits in all 14 daily-path modules; only a comment at

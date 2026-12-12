@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verify_board.py — INDEPENDENT re-derivation verifier for a G.O.A.T. board.
+"""verify_board.py — INDEPENDENT re-derivation verifier for a GOAT AI board.
 
 Goal Verifier (NE5, 2 Dec 2026): the default slice is still the Top 10
 and Top 40 slips' legs (ORACLE import item 6, first slice), but
@@ -61,7 +61,7 @@ FOOTBALL-DATA CROSS-CHECK (Use 2, ORACLE import item 6 addition):
   for coverage); the dry-run file is produced by item 4's loader
   (football_data/refresh.py) — see evidence_item6.md integration notes.
 
-REVIEW_PASSES = 2 (review M1 — the defined referent in G.O.A.T.):
+REVIEW_PASSES = 2 (review M1 — the defined referent in GOAT AI):
   Pass 1 = validate_board.py rule checks (plan §6 rules 13/17/19/21/22/
   24/25/26, machine-asserted on the merged board).
   Pass 2 = THIS verifier's re-derivation (this file).

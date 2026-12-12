@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Send G.O.A.T. board deliveries through the dedicated Telegram bot.
+"""Send GOAT AI board deliveries through the dedicated Telegram bot.
 
 Reads the bot token from the project .env (TELEGRAM_BOT_TOKEN) via
-goat_env.py — the single source of truth for all G.O.A.T. credentials
+goat_env.py — the single source of truth for all GOAT AI credentials
 (1 Dec 2026, Peter's direction: store all in env, call from there).
 The token is never in this file, never in an argument, never printed
 and never in a log. The one exception is --token, which exists for the
@@ -381,7 +381,7 @@ def cmd_send_text(args):
     artifact = resolve_artifact(getattr(args, "artifact", None),
                                 dl.ARTIFACT_CODES_TEXT)
     # Correction C6 (1 Dec 2026): ORACLE_ALLOW_PICKS_TEXT is doc-only in
-    # ORACLE (daily_run.md:59) — no code enforces it. G.O.A.T. enforces
+    # ORACLE (daily_run.md:59) — no code enforces it. GOAT AI enforces
     # its own flag: picks-as-text (the codes-text companion) is REFUSED
     # unless GOAT_ALLOW_PICKS_TEXT=on (env) or --allow-picks-text is
     # passed. The HTML report is the canonical delivery; the codes-text
@@ -581,7 +581,7 @@ def cmd_send_document(args):
 
 def main(argv):
     parser = argparse.ArgumentParser(
-        description="Send G.O.A.T. board deliveries via the Telegram bot. "
+        description="Send GOAT AI board deliveries via the Telegram bot. "
                     "The token comes from the project .env "
                     "(TELEGRAM_BOT_TOKEN) unless --token is given.")
     parser.add_argument(

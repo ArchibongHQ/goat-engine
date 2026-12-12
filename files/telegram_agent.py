@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G.O.A.T. Telegram agent — a coding agent operating the bot as a
+"""GOAT AI Telegram agent — a coding agent operating the bot as a
 two-way channel. STAGED — not live. See integration_note.md.
 
 What this is
@@ -884,7 +884,7 @@ def handle_message(ctx, update):
                 "there is no path from a chat message to a pick, market "
                 "or slip edit.",
             INTENT_PLACE_BET:
-                "I never place bets or stake money — G.O.A.T. is codes "
+                "I never place bets or stake money — GOAT AI is codes "
                 "only, flat 1 unit.",
             INTENT_BOOK_WHOLE_DAY:
                 "I never book the whole day at once — re-books are one "
@@ -1254,7 +1254,7 @@ def _build_ctx(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="G.O.A.T. Telegram agent: poll the bot, handle "
+        description="GOAT AI Telegram agent: poll the bot, handle "
                     "Peter's messages, reply through the bot. The token "
                     "is never an argument — it comes from the project "
                     ".env (TELEGRAM_BOT_TOKEN) via goat_env.")

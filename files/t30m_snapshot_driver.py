@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T-30m odds-only snapshot driver for the G.O.A.T. daily pipeline.
+"""T-30m odds-only snapshot driver for the GOAT AI daily pipeline.
 
 Closes the known gap recorded in the goat-closing-sweep cron and in the
 8-imports build (entry 5): the odds-only T-30m re-snapshot tool

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Frozen evaluator for the G.O.A.T. Karpathy Loop inner-loop dry run (Slice D).
+"""Frozen evaluator for the GOAT AI Karpathy Loop inner-loop dry run (Slice D).
 
 EVALUATOR VERSION: evaluator-v1.0.5-2026-12-06 (see evaluator_pin.json).
 

@@ -1,9 +1,9 @@
-"""G.O.A.T. Phase 1 (D19) -- game-state priors for the halves story.
+"""GOAT AI Phase 1 (D19) -- game-state priors for the halves story.
 
 D19 (approved 3 Dec 2026) / Q8: Maia et al. 2023 (arXiv:2312.04338),
 "Stochastic modelling of football matches". Events modelled as Cox
 processes on eight years of Campeonato Brasileiro Serie A. Headline
-numbers (from the abstract -- quoted, not fitted by G.O.A.T.):
+numbers (from the abstract -- quoted, not fitted by GOAT AI):
   * a team that receives a red card sees its goal intensity fall by
     MORE THAN 30%;
   * a team's goal rate rises by 10% when losing by one goal and by 20%
@@ -13,7 +13,7 @@ numbers (from the abstract -- quoted, not fitted by G.O.A.T.):
     in matches with a two-goal difference.
 
 What ships in Phase 1 (PRIORS -- re-fit per league at the 30-day gate;
-Brasileirao numbers are not G.O.A.T. league numbers):
+Brasileirao numbers are not GOAT AI league numbers):
   * ``state_goal_multiplier`` -- the conditional, in-game intensity
     multiplier for a team at a given scoreline with/without a red card.
   * ``expected_half_multipliers`` -- the PRE-MATCH expectation: integrate

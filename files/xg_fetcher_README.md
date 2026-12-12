@@ -50,7 +50,7 @@ model difference, not a calibration offset. Therefore:
   `xg_fotmob`) in the merged record. There is NO combined/averaged xG
   field anywhere in the output. A match with one source has the other
   as null. Never average, blend, or substitute one for the other.
-- Which model helps G.O.A.T. picks is a separate held-out question —
+- Which model helps GOAT AI picks is a separate held-out question —
   this fetcher does not answer it and must not be wired to change a
   pick until that test exists.
 
@@ -238,7 +238,7 @@ later days' picks with xG fetched before kickoff. Issue #4 stays open.
 
 ## What is still unverified
 
-- Which xG model (if either) helps G.O.A.T. picks — needs a held-out
+- Which xG model (if either) helps GOAT AI picks — needs a held-out
   test, not more fetching.
 - Lower-league coverage beyond Chile Primera B.
 - Live billing: the meter moved for the first time in the smoke test

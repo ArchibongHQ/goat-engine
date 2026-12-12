@@ -58,7 +58,7 @@ res["booksum"]                      # sum(1/odds)
   truth, `method_requested` is the ask.
 - **Validation condition (binding):** OO-EPC's evidence is 1X2-only
   and not universal (Goto Table 1: Shin/power beat it for Bet365).
-  The per-family log-loss comparison (§5) must be run on G.O.A.T.'s
+  The per-family log-loss comparison (§5) must be run on GOAT AI's
   own scored fixtures; any family where OO-EPC does not win reverts
   to the legacy mapping for that family. Until that run, the default
   is approved-but-unvalidated on Bookie Nigeria prices
@@ -280,7 +280,7 @@ out = compare_devig_logloss(rows)   # rows: scored (odds, winner) of ONE family
 #         "power": ..., "winner": ..., "oo_epc_wins": bool}
 ```
 
-- Run per family on G.O.A.T.'s scored fixtures when they exist
+- Run per family on GOAT AI's scored fixtures when they exist
   (first scored morning: 3 Dec 2026). OO-EPC must win on 1X2 before
   it is treated as settled anywhere; a family where it loses reverts
   to `legacy_b1_method_for` for that family, with the negative result
@@ -294,17 +294,17 @@ out = compare_devig_logloss(rows)   # rows: scored (odds, winner) of ONE family
 ## 8. Deviations from ORACLE (recorded, deliberate)
 
 - **D-E5-1** Missing rung: ORACLE refuses a ladder with a missing
-  rung. G.O.A.T. does not refuse the anchored path on a gap
+  rung. GOAT AI does not refuse the anchored path on a gap
   (Bookie bookings ladders skip lines). Ratio-chaining needs no
   adjacency; exact-level masses are still only between adjacent
   listed rungs.
 - **D-E5-2** Booksum ≤ 1.15: ORACLE keeps the existing de-vig path
-  untouched. G.O.A.T. classifies a nested set as `cumulative`
+  untouched. GOAT AI classifies a nested set as `cumulative`
   whatever its booksum (the per-line anchor price is the same maths
   either way); `margin_small` flags when the ORACLE gate would not
   have fired.
 - **D-E5-3** Anchor arithmetic: ORACLE's `ladder_levels` recovers
-  absolute levels from conditional shares + anchor. G.O.A.T.
+  absolute levels from conditional shares + anchor. GOAT AI
   ratio-chains raw implied probabilities from the anchor instead —
   exact under the proportional-margin assumption the pipeline
   already makes, and needing no adjacency. Same refusal when

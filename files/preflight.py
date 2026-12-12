@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""preflight.py — the pre-flight gate for the G.O.A.T. daily pipeline.
+"""preflight.py — the pre-flight gate for the GOAT AI daily pipeline.
 
 Usage:
   python3 preflight.py [--run-dir <run folder>] [--live-dir <live files dir>]

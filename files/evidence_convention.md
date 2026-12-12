@@ -1,4 +1,4 @@
-# Evidence convention (G.O.A.T., ORACLE import item 3)
+# Evidence convention (GOAT AI, ORACLE import item 3)
 
 **Date:** 1 Dec 2026 · **Companion files:** `findings_register.md` (the register),
 `acceptance.py` (the reviewer-runnable acceptance script).

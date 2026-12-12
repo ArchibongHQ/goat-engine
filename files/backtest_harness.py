@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Backtest harness for G.O.A.T. — snapshot replay + walk-forward.
+"""Backtest harness for GOAT AI — snapshot replay + walk-forward.
 
 ORACLE import item 4 (harness half) — built 1 Dec 2026, staging in
 ~/workspace/daily-runs/2026-12-01/builds/item4/.
@@ -12,7 +12,7 @@ questions with different data:
     folder's raw snapshot (events.json + a verdicts file) and, when a
     results file exists, scores the outcome (hit rate, ROI overall and
     by odds band / market family). This is the ONLY replay that can ever
-    speak about G.O.A.T.'s own prices, because it replays G.O.A.T.'s own
+    speak about GOAT AI's own prices, because it replays GOAT AI's own
     Bookie snapshot.
 
     ARCHIVE LIMIT, stated plainly: the snapshot archive is ONE day deep
@@ -34,7 +34,7 @@ questions with different data:
     corpus carries NO Bookie odds — only Avg/Max/Betfair consensus
     closing odds — and covered only 26/180 fixtures on 1 Dec. It
     validates the ESTIMATION METHOD and calibrates the gate; it NEVER
-    validates G.O.A.T.'s actual prices. Any output that mixed the two
+    validates GOAT AI's actual prices. Any output that mixed the two
     corpora would be a fabrication.
 
 Walk-forward: as dated snapshots accumulate, ``replay_archive`` runs
@@ -263,13 +263,13 @@ def football_data_method_validation(fd_dir, seasons=("2122", "2223", "2324",
     METHOD VALIDATION ONLY: the football-data corpus carries NO Bookie
     odds — only Avg/Max/Betfair consensus closing odds — and covered
     only 26/180 fixtures on 1 Dec. This validates the estimation method
-    and calibrates the gate. It NEVER validates G.O.A.T.'s actual
+    and calibrates the gate. It NEVER validates GOAT AI's actual
     prices. That sentence is stamped on every output of this function.
     """
     label = ("METHOD VALIDATION ONLY — football-data odds are Avg/Max/"
              "Betfair consensus closing odds, NOT Bookie prices. "
              "This corpus validates the estimation method and calibrates "
-             "the gate; it NEVER validates G.O.A.T.'s actual prices.")
+             "the gate; it NEVER validates GOAT AI's actual prices.")
     backtest_path = os.path.join(fd_dir, "backtest.py")
     if not os.path.exists(backtest_path):
         return {"corpus": "football-data",
@@ -324,7 +324,7 @@ def football_data_method_validation(fd_dir, seasons=("2122", "2223", "2324",
 
 def main(argv=None):
     import argparse
-    ap = argparse.ArgumentParser(description="G.O.A.T. backtest harness.")
+    ap = argparse.ArgumentParser(description="GOAT AI backtest harness.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("replay", help="replay one run folder's snapshot")
     p.add_argument("run_dir")
@@ -339,7 +339,7 @@ def main(argv=None):
     p.add_argument("--results-dir", default=None)
     p.add_argument("--out", default=None)
     p = sub.add_parser("fd-validate",
-                       help="football-data method validation (NOT G.O.A.T. prices)")
+                       help="football-data method validation (NOT GOAT AI prices)")
     p.add_argument("fd_dir")
     p.add_argument("--seasons", default="2122,2223,2324,2425,2526")
     p.add_argument("--out", default=None)

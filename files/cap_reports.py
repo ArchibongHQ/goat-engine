@@ -1,4 +1,4 @@
-"""Cap-enforcement reporting for the G.O.A.T. daily pipeline (STAGED).
+"""Cap-enforcement reporting for the GOAT AI daily pipeline (STAGED).
 
 Gap closed
 ----------

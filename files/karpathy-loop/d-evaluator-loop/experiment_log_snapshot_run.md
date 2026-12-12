@@ -1,4 +1,4 @@
-# G.O.A.T. Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)
+# GOAT AI Karpathy Loop — Experiment Log (Slice D, Phase 1 Step 6 dry run)
 
 > **NON-CANONICAL — DO NOT USE AS THE EXPERIMENT RECORD.**
 >
@@ -134,7 +134,7 @@ sqlite3.OperationalError: no such column: date
 ### EXP-005 — DISCARD — noise
 
 - **Change:** Shrink halfway toward the market price (alpha=0.5)
-- **Why it was tried:** The market beat G.O.A.T. on Brier on 2 Dec; meeting the market halfway may borrow its calibration.
+- **Why it was tried:** The market beat GOAT AI on Brier on 2 Dec; meeting the market halfway may borrow its calibration.
 - **Expected:** Log-loss falls modestly.
 - **Before log-loss:** 0.595985 (Brier 0.199919, n=96)
 - **After log-loss:** 0.582675 (Brier 0.192999)

@@ -1,4 +1,4 @@
-# G.O.A.T. NOTE (correction C3, 1 Dec 2026): ORACLE's own docstring in this
+# GOAT AI NOTE (correction C3, 1 Dec 2026): ORACLE's own docstring in this
 # file is WRONG where it says an Over 2.25 half-wins at exactly 2 goals —
 # the CODE grades HALF-LOSS (push + loss averages to -0.5) and the code is
 # right. The live adapter (grading.py) and tests/test_item5_grading.py
@@ -289,7 +289,7 @@ def grade_asian_total(total: float, line: float, side: Literal["over", "under"])
     into its two surrounding half lines, which is how an Over 2.25 half-LOSES at
     exactly 2 goals (the 2.0 split pushes, the 2.5 split loses; push + loss
     averages to -0.5) — the case `calibrationFeed.settlePick` grades as a push.
-    [G.O.A.T. docstring correction, A5 ratification 1 Dec 2026: the previous
+    [GOAT AI docstring correction, A5 ratification 1 Dec 2026: the previous
     sentence said "half-wins", contradicting the code, `_combine`, the
     adapter (grading.py) and the tests. DOCSTRING ONLY — the code below is
     unchanged and was always right. See plan correction C3.]

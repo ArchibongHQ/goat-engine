@@ -3,7 +3,7 @@
 
 The CLV arithmetic is ORACLE's `tools/settlement/clv.py`, copied VERBATIM
 into oracle_clv.py in this directory (HEAD 184ce80d). This module is the
-G.O.A.T. adapter: it resolves a closing price for a G.O.A.T. pick (Bookie
+GOAT AI adapter: it resolves a closing price for a GOAT AI pick (Bookie
 re-read first, football-data consensus second) and reports CLV in ORACLE's
 forms.
 

@@ -1,4 +1,4 @@
-# A8 — P4 design: CatBoost on pi-ratings as G.O.A.T.'s first fitted model
+# A8 — P4 design: CatBoost on pi-ratings as GOAT AI's first fitted model
 
 **Status:** DESIGN ONLY — no fit is run, no model is trained, no library is
 installed. The fit happens only at the 30-day gate, under the A4 gate, per
@@ -28,7 +28,7 @@ foundational paper, not on arXiv). Full citations in `research_note.md`.
   A model that beats the RPS band but earns pool weight 0.000 does not ship.
 - **Realistic ceiling:** the 2017 Soccer Prediction Challenge head-to-head
   puts the ceiling for any goals-only rating at **RPS 0.2054–0.2087**. If
-  CatBoost+pi-ratings cannot beat that band on G.O.A.T.'s leagues, the
+  CatBoost+pi-ratings cannot beat that band on GOAT AI's leagues, the
   honest outcome is to **keep judgement + market** (NO-FLIP for the
   learner, recorded as such — not a failure).
 - **Deep-learning rule:** deep-learning alternatives are NOT built unless

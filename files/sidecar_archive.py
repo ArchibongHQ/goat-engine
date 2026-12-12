@@ -26,7 +26,7 @@ to the same bytes.
 Retention — which rule applies where (D-16 settles this, it does not
 leave two rules fighting):
 
-* This module (the G.O.A.T. side): ``SIDECAR_KEEP_DAYS = None`` means
+* This module (the GOAT AI side): ``SIDECAR_KEEP_DAYS = None`` means
   keep indefinitely. D-16 adopts the *mechanism*, not the 45-day
   policy, because run data is kept, compressed, and used indefinitely
   by standing rule. There is no pruning function here on purpose.
@@ -54,7 +54,7 @@ import os
 import re
 from datetime import datetime, timezone
 
-# Retention for G.O.A.T. sidecars: None = keep indefinitely (D-16).
+# Retention for GOAT AI sidecars: None = keep indefinitely (D-16).
 # See the module docstring for why this is None and where the 45-day
 # rule does apply (ORACLE side, D-09). There is deliberately no
 # pruning function in this module.
