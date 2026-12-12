@@ -73,7 +73,11 @@ import re
 import sys
 
 CONFIDENCE_FLOOR = 40.0
-RAW_EDGE_CAP = 25.0
+RAW_EDGE_CAP = 25.0  # legacy maths-error cap, kept for callers
+# F-351: quarantine label fires on any claimed raw edge above 10
+# (8 audit picks, 1 labelled under the old 25-point label line;
+# the ranking haircut already used 10).
+RAW_EDGE_QUARANTINE_PTS = 10.0
 SHORT_ODDS_THRESHOLD = 1.10
 BUCKETS = ("no_data", "no_value", "story_value_conflict", "kicked_off",
            "nonsenior_thin")
@@ -95,6 +99,34 @@ def _num(x):
 def is_reserve_team(name):
     """True for reserve-side team names: trailing 2/3/II/III/B/Reserves."""
     return bool(name) and bool(_RESERVE_RE.search(str(name).strip()))
+
+
+_YOUTH_AGE_RE = re.compile(r"\bu-?(1[5-9]|2[0-3])\b", re.IGNORECASE)
+_YOUTH_WORD_RE = re.compile(
+    r"\b(juvenil|juvenile|youth|junior|academy)\b", re.IGNORECASE)
+
+
+def classify_level(league, home="", away=""):
+    """Fixture level from competition/team names (F-351).
+
+    U17-U23 / Juvenil / Junior / Youth competitions are youth,
+    never Senior (the U19 Division de Honor Juvenil fixture was
+    levelled Senior). Age markers count in league or team names;
+    youth words count in the league name only, so a senior club
+    whose name contains Juniors stays Senior."""
+    league = league or ""
+    text = " ".join([league, home or "", away or ""])
+    m = _YOUTH_AGE_RE.search(text)
+    if m:
+        return "U%s" % m.group(1)
+    if _YOUTH_WORD_RE.search(league):
+        return "Youth"
+    low = league.lower()
+    if "women" in low or "female" in low or "ladies" in low:
+        return "Women's"
+    if is_reserve_team(home) or is_reserve_team(away):
+        return "Reserve"
+    return "Senior"
 
 
 def data_score(v):
@@ -155,8 +187,12 @@ def _side_of(outcome):
 
 def story_against(v):
     """True when previews/model strongly favour the other side."""
-    if v.get("story_disagrees") and not v.get(
-            "story_aligned_fallthrough"):
+    # F-351: unaligned (family-only) is its own label; "against"
+    # is reserved for an opposite-side pick vs the story side.
+    _sp = v.get("story_pick") or {}
+    if story_gate is not None and _sp.get("outcome") and \
+            not story_gate.same_side(_sp.get("outcome"),
+                                     v.get("outcome")):
         return True
     lean = _side_of(v.get("preview_majority") or v.get("previews_lean")
                     or v.get("story_lean") or "")
@@ -195,8 +231,9 @@ def has_override_reason(v):
 def selection_violations(v):
     """Gate violations on a SELECTION verdict, in gate order."""
     out = []
-    raw = _num(v.get("raw_edge"))
-    if raw is not None and raw > RAW_EDGE_CAP:
+    claimed = coherence_gate.claimed_raw_edge(v) \
+        if coherence_gate is not None else _num(v.get("raw_edge"))
+    if claimed is not None and claimed > RAW_EDGE_QUARANTINE_PTS:
         out.append("raw_edge_quarantine")
     val = _num(v.get("value_edge"))
     if val is not None and val <= 0:
@@ -209,9 +246,9 @@ def selection_violations(v):
     if data_honesty is not None and "data_score_published" in v:
         for viol in data_honesty.honesty_violations(v):
             if viol == "story_disagrees_unaligned":
-                if "story_against_without_reason" not in out \
-                        and not has_override_reason(v):
-                    out.append("story_against_without_reason")
+                # F-351: covered by the story_unaligned label from
+                # story_gate; not a second story-against penalty.
+                pass
             elif viol not in out:
                 out.append(viol)
     # F-326 coherence: one calibrated basis; uplift/raw<=0/negative
@@ -234,10 +271,12 @@ def selection_violations(v):
         _probe = dict(v); _probe["slip_eligible"] = True
         for viol in story_gate.violations(_probe):
             if viol == "story_disagrees_untruthful":
-                # Truthfulness is repaired below, not a label.
-                v["story_disagrees"] = not (
-                    story_gate.exact_match(v)
-                    or story_gate.aligned_fallthrough(v))
+                # Truthfulness is repaired here, not a label: one
+                # aligned definition for flag, label and R29 rate.
+                v["story_exact_match"] = story_gate.exact_match(v)
+                v["story_aligned_fallthrough"] = \
+                    story_gate.aligned_fallthrough(v)
+                v["story_disagrees"] = not story_gate.is_aligned(v)
             elif viol not in out:
                 out.append(viol)
     return out
@@ -286,6 +325,12 @@ def _cand_fields(c):
 
 
 def _aligned(c, v):
+    # F-351: an opposite-side candidate is never story-aligned,
+    # whatever flag the upstream candidate record carries.
+    _sp = v.get("story_pick") or {}
+    if story_gate is not None and _sp.get("outcome") and \
+            not story_gate.same_side(_sp.get("outcome"), c.get("outcome")):
+        return False
     if c["story_aligned"] is True:
         return True
     if c["story_aligned"] is False:
@@ -355,19 +400,12 @@ def fallthrough_candidates(v, cand_record, min_odds=None,
                                "raw_edge": c["raw_edge"],
                                "odds": c["odds"], "reasons": reasons})
             continue
-        _ev = _num(raw_c.get("ev_value"))
-        if _ev is None and c["odds"] and c["confidence"] is not None \
-                and c["family"] not in ("double_chance", "draw_no_bet"):
-            # F-339 basis unification: upstream value_edge is vs
-            # de-vigged implied (median +5.6pts vs actual price on
-            # 12 Dec, coherence vetoed 219). Judge rescue candidates
-            # on EV vs the obtainable price, the gate's own basis.
-            _ev = c["confidence"] * c["odds"] - 100.0
-        # F-347: coherence re-judges on raw_prob (c_hat), not the
-        # candidate confidence. When raw_prob is recorded, EV on
-        # that basis is the gate's own number: a candidate negative
-        # there can never ship, so reject it here with the reason
-        # recorded instead of wasting the single rescue attempt.
+        # F-351: EV always recomputed unconditional
+        # (P(win)*odds + P(push) - 100); a stored upstream ev_value
+        # may carry the whole-line push double-count, and candidate
+        # confidence may be conditional / win+half-push.
+        _ev = coherence_gate.candidate_ev(c) \
+            if coherence_gate is not None else _num(raw_c.get("ev_value"))
         c["ev_value"] = _ev
         if min_odds is not None and (c["odds"] is None
                                      or c["odds"] <= min_odds):
@@ -599,10 +637,12 @@ def _swap_to(v, c, violations, reason=None):
     if raw_prob is not None:
         v["raw_prob"] = round(raw_prob, 1)
     for stale in ("raw_prob_unshrunk", "both_halves_shrunk_prob",
+                  "halves_shrunk_prob", "claimed_raw_edge_pts",
                   "both_halves_rate", "p_win", "p_draw", "p_win_dc",
+                  "p_win_pct", "p_push_pct", "p_lose_pct", "p_lose",
                   "dc_basis", "ranking_edge", "family_haircut"):
         v.pop(stale, None)
-    v["p_push"] = c.get("p_push") or 0.0
+    v["p_push"] = (c.get("p_push") or 0.0) / 100.0  # candidate % -> fraction
     # C-plus swap must move EV basis too (stale ev_value/p_win failed R25).
     _pw, _pd = c.get("p_win"), c.get("p_draw")
     _rawf = (v["raw_prob"] / 100.0) if v.get("raw_prob") is not None else None
@@ -615,15 +655,10 @@ def _swap_to(v, c, violations, reason=None):
         v["p_win"] = _pw
     if _pd is not None:
         v["p_draw"] = _pd
-    _o = c["odds"]
-    if c["family"] == "draw_no_bet" and _pw and _pd is not None and _o:
-        v["ev_value"] = round(_pw * (_o - (1 - _pd) / _pw) * 100, 1)
-    elif c["family"] == "double_chance" and _pd is not None and _o:
-        _p = (1 - _pd) if (c["outcome"] or "") in ("Home or Away", "12") else ((_pw or 0) + _pd)
-        if 0 < _p < 1:
-            v["ev_value"] = round(_p * (_o - 1 / _p) * 100, 1)
-    elif v.get("raw_prob") is not None and _o:
-        v["ev_value"] = round(v["raw_prob"] * _o / 100.0 * 100 - (100.0 - v["p_push"]), 1) if False else round(v["raw_prob"] * _o - (100.0 - v["p_push"]), 1)
+    # F-351: unconditional EV only; normalise below recomputes it
+    # on the same basis from the swapped fields.
+    if coherence_gate is not None:
+        v["ev_value"] = coherence_gate.candidate_ev(v)
     if v.get("ev_value") is not None:
         v["negative_ev"] = bool(v["ev_value"] < 0)
     # Odds check belongs to a market, not a fixture: never inherit
@@ -671,16 +706,20 @@ def _swap_to(v, c, violations, reason=None):
                                    "to": "%s %s conf %s"
                                    % (c["market"], c["outcome"],
                                       c["confidence"])}
-    v["story_aligned_fallthrough"] = True
-    sp = v.get("story_pick") or {}
-    v["story_exact_match"] = bool(sp.get("market") == c["market"]
-                                  and sp.get("outcome") == c["outcome"])
-    v["story_disagrees"] = not v["story_exact_match"]
+    # F-351 single aligned definition: a gate swap does not
+    # fabricate a story fall-through record.
+    if story_gate is not None:
+        v["story_exact_match"] = story_gate.exact_match(v)
+        v["story_aligned_fallthrough"] = \
+            story_gate.aligned_fallthrough(v)
+        v["story_disagrees"] = not story_gate.is_aligned(v)
     v["decision_reason"] = (
-        "board gate fall-through (%s): %s replaced by next "
-        "story-aligned market %s %s at %.1f%% confidence, value edge "
-        "%+.1f pts" % (", ".join(violations), old, c["market"],
-                       c["outcome"], c["confidence"] or 0, c["value_edge"] or 0))
+        "board gate fall-through (%s): %s replaced by %s %s at "
+        "%.1f%% confidence, value edge %+.1f pts, EV %+.1f pts"
+        % (", ".join(violations), old, v.get("market"),
+           v.get("outcome"), _num(v.get("confidence")) or 0,
+           _num(v.get("value_edge")) or 0,
+           _num(v.get("ev_value")) or 0))
 
 
 def _is_srl(v):
@@ -742,6 +781,29 @@ def _label_selection(v, violations):
     v["no_bet_bucket"] = None
     v["no_bet_reason"] = None
     v["no_bet_reason_code"] = None
+    # F-351: rationale + decision_reason regenerated from the
+    # final assigned fields (assigned market, current data date,
+    # THIN wording iff thin flag, final numbers). The upstream
+    # pre-assignment text is preserved for audit, never printed
+    # as the pick rationale.
+    if coherence_gate is not None and v.get("market"):
+        if v.get("rationale_basis") != "regenerated_final_fields_f351":
+            if v.get("rationale"):
+                v.setdefault("rationale_pre_assignment", v["rationale"])
+        v["rationale"] = coherence_gate.regenerate_rationale(v, labels)
+        v["rationale_basis"] = "regenerated_final_fields_f351"
+        _aligned_txt = "story-aligned" if (
+            story_gate is not None and story_gate.is_aligned(v)) \
+            else "story-unaligned (labelled)"
+        v["decision_reason"] = (
+            "Assigned %s %s @ %s; confidence %.1f%% (true win), "
+            "value edge %+.1f pts, EV %+.1f pts; %s; labels: %s"
+            % (v.get("market"), v.get("outcome"),
+               ("%.2f" % v["odds"]) if _num(v.get("odds")) else "?",
+               _num(v.get("confidence")) or 0,
+               _num(v.get("value_edge")) or 0,
+               _num(v.get("ev_value")) or 0, _aligned_txt,
+               ", ".join(labels) or "none"))
     return v
 
 
@@ -766,13 +828,12 @@ def best_aligned_candidate(v, cand_record, require_aligned=True):
             continue
         if require_aligned and not _aligned(c, v):
             continue
-        rawp = c.get("raw_prob")
-        if rawp is None and c["implied_prob"] is not None \
+        if c.get("raw_prob") is None and c["implied_prob"] is not None \
                 and c["raw_edge"] is not None:
-            rawp = c["implied_prob"] + c["raw_edge"]
-        ev = (rawp * c["odds"] - (100.0 - (c.get("p_push") or 0.0))
-              if rawp is not None and c["odds"] else None)
-        c["ev_value"] = ev
+            c["raw_prob"] = c["implied_prob"] + c["raw_edge"]
+        # F-351 unconditional EV (see fallthrough_candidates).
+        c["ev_value"] = coherence_gate.candidate_ev(c) \
+            if coherence_gate is not None else None
         pool.append(c)
     _sp=v.get("story_pick") or {}
     pool.sort(key=lambda c: ((c["market"],c["outcome"])==(_sp.get("market"),_sp.get("outcome")),
@@ -811,13 +872,16 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             continue
         cand_record = candidates_by_id.get(v.get("eventId"))
         event = events_by_id.get(v.get("eventId"))
-        # Reserve classification first: it feeds the no-bet bucket.
-        if (v.get("level") or "Senior") == "Senior" and (
-                is_reserve_team(v.get("home"))
-                or is_reserve_team(v.get("away"))):
+        # Level classification first: it feeds routing and buckets.
+        # F-351: youth/Juvenil/U17-U23 never levelled Senior.
+        _lvl = classify_level(v.get("league"), v.get("home"),
+                              v.get("away"))
+        if _lvl != "Senior" and (v.get("level") or "Senior") == "Senior":
             v["original_level"] = v.get("level")
-            v["level"] = "Reserve"
+            v["level"] = _lvl
             counts["reserve_reclassified"] += 1
+            counts["level_reclassified"] = \
+                counts.get("level_reclassified", 0) + 1
         if data_honesty is not None:
             data_honesty.reconcile(v, event=event)
         eq, pair = equal_lambda(v, cand_record)
@@ -972,10 +1036,11 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                     v.get("thin_data")))
                         bucket, code = "no_data", "data_honesty_gate"
                     elif "raw_edge_quarantine" in violations:
-                        rule = ("edge sanity cap: raw edge %s pts > %g "
-                                "is a maths error, quarantined"
-                                % (_fmt(_num(v.get("raw_edge"))),
-                                   RAW_EDGE_CAP))
+                        rule = ("raw-edge quarantine: claimed raw "
+                                "edge %s pts > %g, labelled"
+                                % (_fmt(coherence_gate.claimed_raw_edge(v)
+                                        if coherence_gate else None),
+                                   RAW_EDGE_QUARANTINE_PTS))
                         bucket = "no_value"
                         code = "edge_quarantine"
                     elif any(x in violations for x in (

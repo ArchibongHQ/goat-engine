@@ -69,13 +69,16 @@ class TestWholeLineAhEv(unittest.TestCase):
                                    msg=(raw, push, odds))
             self.assertNotAlmostEqual(v["ev_value"], stored, delta=1.0)
             # headline confidence is the true (unconditional) win prob
+            # calibrated headline: true win prob less any band discount
+            self.assertLessEqual(v["confidence"], raw - 0.5 * push + 0.15)
             self.assertAlmostEqual(v["confidence"], raw - 0.5 * push,
-                                   delta=0.6)
+                                   delta=1.0)
             self.assertAlmostEqual(v["p_win"] * 100, raw - 0.5 * push,
                                    delta=0.6)
-            self.assertAlmostEqual(v["p_push"], push, delta=0.11)
+            self.assertAlmostEqual(v["p_push"] * 100, push, delta=0.11)
+            self.assertAlmostEqual(v["p_push_pct"], push, delta=0.11)
             self.assertAlmostEqual(
-                v["p_win"] * 100 + v["p_push"] + v["p_lose"] * 100,
+                v["p_win"] * 100 + v["p_push_pct"] + v["p_lose"] * 100,
                 100.0, delta=0.3)
             if stored > 0 > corrected:
                 flips += 1
@@ -132,7 +135,7 @@ class TestPushConfidenceSplit(unittest.TestCase):
         coherence_gate.normalise(v)
         self.assertAlmostEqual(v["confidence"], 83.9, delta=0.6)
         self.assertAlmostEqual(v["p_win"] * 100, 83.9, delta=0.6)
-        self.assertAlmostEqual(v["p_push"], 10.3, delta=0.6)
+        self.assertAlmostEqual(v["p_push_pct"], 10.3, delta=0.6)
         self.assertAlmostEqual(v["p_lose"] * 100, 5.8, delta=0.6)
         # EV = win*odds + push - 100
         self.assertAlmostEqual(v["ev_value"],
@@ -269,7 +272,8 @@ class TestRationaleRegeneration(unittest.TestCase):
         self.assertNotIn("99.0", v["decision_reason"])
 
     def test_thin_flag_prints_thin_wording(self):
-        v = sel(thin_data=True)
+        v = sel(thin_data=True, story_thin_data=True,
+                story_data_100=30)
         board_gate.apply_board_gate([v])
         self.assertIn("THIN DATA", v["rationale"])
 

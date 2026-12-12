@@ -714,6 +714,26 @@ def dc_ev(p_win, p_draw, odds, outcome):
     return p * (o - 1 / p) * 100
 
 
+def ah_ev(raw_prob_pct, p_push, odds):
+    """Whole-line AH EV in points (F-351): raw_prob is the value
+    probability P(win)+0.5*P(push), so P(win)=raw-0.5*push and
+    EV = P(win)*odds + P(push) - 100. Adding the push to
+    raw_prob*odds double-counts it (12 Dec audit, 14/14 picks)."""
+    raw, push, o = _num(raw_prob_pct), _num(p_push), _num(odds)
+    if raw is None or o is None:
+        return None
+    if push is None:
+        push = 0.0
+    if push > 1.0:
+        push /= 100.0
+    if not (0 <= push < 1):
+        return None
+    win = raw / 100.0 - 0.5 * push
+    if not (0 <= win <= 1):
+        return None
+    return (win * o + push - 1.0) * 100.0
+
+
 def _corner_rates(non_goal_rates):
     """Venue-split last-5 corner rates from enrichment, as a list of
     (label, value) pairs to match a rationale citation against. Empty
@@ -1165,6 +1185,26 @@ def normalise_verdict(v, event=None, enrichment=None):
             if ev < 0:
                 flags.append("negative-EV %s selection (EV %+.1f) — kept, labelled"
                              % ("DNB" if is_dnb else "DC", ev))
+    elif _num(v.get("p_push")):
+        # F-351: whole-line push markets (AH/totals) get the same
+        # unconditional EV correction at merge, not only at the
+        # board gate, so no stored ev_value carries the double-count.
+        ev = ah_ev(v.get("raw_prob"), v.get("p_push"), odds)
+        if ev is not None:
+            ev = round(ev, 1)
+            if _num(v.get("ev_value")) is None or \
+                    abs(_num(v["ev_value"]) - ev) > 1.5:
+                corrections.append(
+                    "%s: ev_value %s -> %s (unconditional push EV)"
+                    % (tag, v.get("ev_value"), ev))
+            v["ev_value"] = ev
+            v["negative_ev"] = bool(ev < 0)
+            _push = _num(v.get("p_push"))
+            _push = _push / 100.0 if _push and _push > 1 else (_push or 0)
+            _win = (_num(v.get("raw_prob")) or 0) / 100.0 - 0.5 * _push
+            v["p_win"] = round(_win, 4)
+            v["p_push"] = round(_push, 4)
+            v["p_lose"] = round(max(0.0, 1.0 - _win - _push), 4)
 
     # --- Fix 5: corners rationale must cite the corner data ---
     if fam == "corners":
@@ -2956,8 +2996,9 @@ _D42_WOMEN_INTL_MARKERS = (
     "international", "world cup", "euro", "euros", "nations",
     "olympic", "friendly", "championship", "qualif")
 _D42_DEV_MARKERS = (
-    "u21", "u23", "u19", "u20", "u18", "u17", "reserve", "reserves",
-    "youth", "academy", "junior", "development", "premier league 2",
+    "u21", "u23", "u19", "u20", "u18", "u17", "u16", "u15",
+    "reserve", "reserves", "youth", "academy", "junior", "juvenil",
+    "development", "premier league 2",
     "efl trophy")
 
 

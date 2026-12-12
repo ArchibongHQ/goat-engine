@@ -4523,8 +4523,9 @@ def classify_fixture(event):
         return {"class": "women_senior" if intl else "women_club",
                 "reason": "women's %s competition"
                 % ("senior international" if intl else "club")}
-    dev_markers = ("u21", "u23", "u19", "u20", "u18", "u17", "reserve",
-                   "reserves", "youth", "academy", "junior", "development",
+    dev_markers = ("u21", "u23", "u19", "u20", "u18", "u17", "u16",
+                   "u15", "reserve", "reserves", "youth", "academy",
+                   "junior", "juvenil", "development",
                    "premier league 2", "efl trophy")
     # F-227: whole-word matching only. A substring check misclassified
     # "Boca Juniors" as development ("junior" inside "juniors"); a marker

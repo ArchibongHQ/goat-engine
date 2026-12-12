@@ -169,6 +169,14 @@ except Exception:  # noqa: BLE001 — eligibility must never crash on this
         return None
 
 try:
+    import coherence_gate as _coherence_gate
+except Exception:  # noqa: BLE001
+    _coherence_gate = None
+try:
+    import story_gate as _story_gate
+except Exception:  # noqa: BLE001
+    _story_gate = None
+try:
     # D8 slip honesty checks. The import is defensive: if
     # slip_honesty.py is not beside this module (e.g. a partial
     # landing), slips still build and each slip records
@@ -1730,8 +1738,9 @@ _NONSENIOR_WOMEN_INTL_MARKERS = (
     "international", "world cup", "euro", "euros", "nations",
     "olympic", "friendly", "championship", "qualif")
 _NONSENIOR_DEV_MARKERS = (
-    "u21", "u23", "u19", "u20", "u18", "u17", "reserve", "reserves",
-    "youth", "academy", "junior", "development", "premier league 2",
+    "u21", "u23", "u19", "u20", "u18", "u17", "u16", "u15",
+    "reserve", "reserves", "youth", "academy", "junior", "juvenil",
+    "development", "premier league 2",
     "efl trophy")
 
 
@@ -1904,6 +1913,36 @@ def _valid_best_line(line):
     return line
 
 
+def _leg_truth(leg, v, normalise=True):
+    """F-351: a non-verdict leg carries labels, penalty and
+    rationale computed for THAT leg, never inherited from the
+    fixture verdict (26/61 booked legs inherited both)."""
+    leg.setdefault("odds_retrieved_at", v.get("odds_retrieved_at"))
+    if _coherence_gate is not None:
+        if normalise and leg.get("raw_prob") is not None \
+                and leg.get("implied_prob") is not None:
+            _coherence_gate.normalise(leg)
+        elif leg.get("ev_value") is None:
+            leg["ev_value"] = _coherence_gate.candidate_ev(leg)
+        aligned = None
+        if _story_gate is not None and (v.get("story_pick") or {}).get(
+                "market"):
+            probe = dict(leg)
+            probe["story_pick"] = v.get("story_pick")
+            probe["story_fallthrough"] = v.get("story_fallthrough")
+            aligned = _story_gate.is_aligned(probe)
+        labels = _coherence_gate.leg_labels(leg, aligned=aligned)
+        leg["gate_labels"] = labels
+        leg["ranking_penalty_pts"] = 25.0 * len(labels)
+        if isinstance(leg.get("combined_score"), (int, float)):
+            leg["combined_score_labelled"] = round(
+                leg["combined_score"] - leg["ranking_penalty_pts"], 2)
+        leg["rationale"] = _coherence_gate.regenerate_rationale(
+            leg, labels)
+        leg["rationale_basis"] = "regenerated_leg_fields_f351"
+    return leg
+
+
 def _family_synthetic_leg(v, fam, line):
     """A verdict-shaped leg for a family best line. Carries the exact
     bookAs triple (market_id / market_name / specifier /
@@ -1935,12 +1974,11 @@ def _family_synthetic_leg(v, fam, line):
         "sourced_from": "family_best_line:%s" % fam,
         "evaluated_not_selected": True,
     }
-    leg["gate_labels"]=list(v.get("gate_labels") or [])
-    leg["ranking_penalty_pts"]=v.get("ranking_penalty_pts")
-    leg["combined_score_labelled"]=leg["combined_score"]-(v.get("ranking_penalty_pts") or 0)
-    leg["ev_value"]=_num(line.get("ev_value"))
-    leg["rationale"]=v.get("rationale")
+    for _k in ("p_push", "p_win", "p_draw"):
+        if line.get(_k) is not None:
+            leg[_k] = line[_k]
     leg["story_pick"]=v.get("story_pick")
+    _leg_truth(leg, v)
     if v.get("track") is not None:
         leg["track"] = v["track"]
     return leg
@@ -2421,6 +2459,7 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
         leg["raw_edge"] = line["raw_edge"]
     if v.get("track") is not None:
         leg["track"] = v["track"]
+    _leg_truth(leg, v)
     # F5b: a synthetic totals leg gets its sharp edge + report-only
     # flag exactly like a selected leg (the line is an Over 1.5
     # totals leg, so the Pinnacle 1X2 mapping covers it). With
@@ -2854,9 +2893,11 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         # (excluded in _tier1_rate_board), so this is [] / True on
         # every shipped Tier 1 leg; anything else is a defect the
         # scorer can see, not silently absorb.
-        "gate_labels": list(v.get("gate_labels") or []),
+        "gate_labels": [],
         "board_slip_eligible": v.get("slip_eligible"),
     }
+    leg["raw_edge"] = leg["value_edge"]
+    _leg_truth(leg, v, normalise=False)
     if v.get("track") is not None:
         leg["track"] = v["track"]
     # F5b: a Tier 1 synthetic leg is an Over 1.5 totals leg, so the
