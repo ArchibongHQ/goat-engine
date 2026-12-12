@@ -4142,3 +4142,13 @@
 - Evidence: 12 Dec events.json 811,585,150 bytes; slim load 632 rows/632 kickoffs in 2.9s at 50MB peak (probe 12 Dec); coverage compute_summary 11 Dec 98.5% (64/65, missing 1), 12 Dec due 10/10.
 - Status: fixed
 - Verifier: `files/tests/test_fixture_stream.py` large synthetic fixture regression.
+
+### F-335 — Corners data present, drivers blind: side-id dropped by OOM compacting, lambda read only per_match
+- Date: 2026-12-12
+- Severity: HIGH
+- Source: `files/enrich_v2.py`, `files/early_enrich_v2.py`, `files/goat_scoring.py`, `files/analyse_batch1.py` (mirrored batch2/3/4, `files/build_batch5.py`), `files/corners_pricing.py`.
+- Claim: 12 Dec corners offered 123 fixtures, lastx data on 122/123, yet drivers priced 2 and Corners slip pool was 0. Root: run-folder OOM compacting of match_statistics/timeline docs dropped match.teams, so team_rates failed "team side not identified" x5,972 and matches_with_data=0 slate-wide; drivers then read only per_match corners_for gated n>=3, ignoring corners_lastxextended and season averages already in enrichment.
+- Evidence: `~/workspace/scratch/corners-12dec-probe/REPORT.md`; recorded Fulham v Brentford (sr:match:72221484) uid 43, past match 72221454 teams Tottenham uid 33 / Fulham uid 43, per_match all unusable, lastx for 3.6/against 5.8 n=5.
+- Status: fixed
+- Fix: compacting ported into repo retaining slim team uids (stats+timeline, enrich+early); _identify_side normalises uid types and falls back to season-fixtures record; failures counted in coverage side_identification with warning. goat_scoring.non_goal_lambda fallback per_match -> corners_lastxextended (n>=3, shrunk n/(n+5)) -> season average labelled (stronger n/(n+15)), provenance per side in md; same chain SoT/cards; corners_pricing shadow path same fallback. NB selectable flag, haircut and quarantine unchanged.
+- Verifier: `files/tests/test_f335_corners_side_lambda.py` (6 tests, recorded fixture); replay recorded 12 Dec enrichment: 122/123 offered fixtures priced (was 2), 521/632 overall.
