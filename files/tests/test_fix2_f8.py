@@ -263,8 +263,12 @@ class TestF8EndToEndDec02(unittest.TestCase):
                                  "EV" if best["ev"] else "implied")
                 self.assertEqual(v["fallback_below_floor"], bool(
                     fallback and best["score"]["value_edge"] < -5.0))
-                self.assertEqual(v["decision_reason"].startswith(
-                    "max-EDGE among raw_prob >= 50%"), not fallback)
+                # F-351 C-plus decision_reason: penalty-ranked best
+                # available non-Under candidate (no story input on
+                # the early pass); labels never block assignment.
+                self.assertTrue(v["decision_reason"].startswith(
+                    "best available non-Under candidate"),
+                    v["decision_reason"])
 
     def test_verdict_schema_intact_plus_new_fields(self):
         for v in self.out["verdicts"]:

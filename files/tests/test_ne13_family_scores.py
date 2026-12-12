@@ -337,21 +337,26 @@ class TestRecordedEqualsDriverScore(unittest.TestCase):
                                places=9)
         got_ah = stg_gs.calibrated_ev_edge(0.10, 1.9, 18.0, p_push=0.10,
                                            kind="ah")
-        self.assertLessEqual(got_ah, 0.0)
+        # F-351 unconditional AH EV: EV pts = P(win_cal)*odds +
+        # P(push) - 1 (x100). With P(win_cal) floored at 0.001 and
+        # P(push)=0.10 the honest limit is -89.81 pts (win ~0%,
+        # push 10%, lose ~90%) — the old -1.77 came from the
+        # push double-count in 1/(P(win)+0.5*P(push)) fair odds.
+        self.assertAlmostEqual(got_ah, -89.81, places=9)
         self.assertTrue(got_ah == got_ah)  # finite, not NaN
         # Signed Edge (FIX 5 Dec 2026, §2(a), D-c/C1): the Edge component
         # no longer clips negatives to 0 — calibrated edge in [-20, +20]
         # maps linearly to [0, 100], so a fallback value scores BELOW
         # the 0-edge midpoint (50) and can never win on Edge; values
-        # <= -20 still floor at 0. The dnb/dc fallbacks are far below
-        # -20 (0.0); the ah fallback (-1.77) scores (val + 20) * 2.5.
+        # <= -20 still floor at 0. The dnb/dc fallbacks and the
+        # F-351 unconditional-EV ah fallback (-89.81) are all far
+        # below -20, so all score 0 on Edge.
         for val in (got, got_dc, got_ah):
             self.assertLess(stg_gs.edge_component(val), 50.0)
         self.assertEqual(stg_gs.edge_component(got), 0.0)
         self.assertEqual(stg_gs.edge_component(got_dc), 0.0)
         self.assertEqual(stg_gs.EDGE_CLIP, 20.0)
-        self.assertAlmostEqual(stg_gs.edge_component(got_ah),
-                               (got_ah + 20.0) * 2.5, places=9)
+        self.assertEqual(stg_gs.edge_component(got_ah), 0.0)
 
 
 class TestEarlyLabelMap(unittest.TestCase):

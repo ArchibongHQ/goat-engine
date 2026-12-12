@@ -1637,17 +1637,13 @@ class TestFullBoardDec2(unittest.TestCase):
         self.assertEqual(result["summary"]["swaps"], 5)
         self.assertEqual(result["summary"]["labels"], 51)
         self.assertEqual(result["summary"]["keep"], 128)
-        # F-326 re-pin (11 Dec 2026, coherence gate): the 68380682
-        # swap target (1X2 - 2UP Away @1.17, audited 83.1 vs implied
-        # 85.5) has negative calibrated value, so P1/R27 now fails
-        # the swapped board and the swap is reverted; summary counts
-        # above are unchanged, leg ships labelled. Fail-closed is
-        # the intended F-326 behaviour (no negative-value ships).
-        # F-339: swap-revert triggers only on R17/R24/R26/R27 target
-        # findings (R29 story mentions reverted all five); only
-        # 68380682's target fails R27 coherence, so only it reverts.
-        self.assertEqual(result.get("reverted_swaps"),
-                         ["sr:match:68380682"])
+        # F-351 C-plus supersedes the F-326/F-339 revert: the
+        # 68380682 swap target (1X2 - 2UP Away @1.17, audited 83.1
+        # vs implied 85.5) has negative calibrated value, which is
+        # now a label/ranking penalty only — it never reverts a
+        # swap or blocks a leg. Summary counts above are unchanged
+        # and no swap is reverted.
+        self.assertEqual(result.get("reverted_swaps"), [])
         # NE21: the frozen-clock leg — Sporting CP v Uniao de Leiria,
         # Goal Bounds 3-5+ @1.38, kickoff 12:00 WAT. At the frozen
         # 08:45 WAT D7 agrees and the leg stays UNVERIFIABLE (D4/D5/D6
