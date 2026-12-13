@@ -39,11 +39,11 @@ import slip_builder  # noqa: E402
 CONFIG = os.path.join(STAGE, "slips_config.json")
 LEAGUE_TABLE_PATH = os.path.join(STAGE, "league_base_rates.json")
 
-APPROVED_OFF = ["three_odds", "hundred_odds", "thousand_odds",
+APPROVED_OFF = ["three_odds", "goal_rush", "hundred_odds", "thousand_odds",
                 "lottery_ticket", "twenty_thousand_odds", "defensible_10",
                 "match_result_10", "halves_10", "corners_10", "xg_10",
                 "nonsenior", "overnight"]
-APPROVED_ON = ["three_odds", "top_5", "hundred_odds", "thousand_odds",
+APPROVED_ON = ["three_odds", "goal_rush", "top_5", "hundred_odds", "thousand_odds",
                "lottery_ticket", "twenty_thousand_odds", "defensible_10",
                "match_result_10", "halves_10", "corners_10", "xg_10",
                "nonsenior", "overnight"]
@@ -246,9 +246,9 @@ class TestTop5(unittest.TestCase):
                           "sr:match:91000002"])
         self.assertIsNone(top5["shortfall"])
         self.assertEqual(top5["category"]["display"], "Top 5")
-        # Board order: Top 5 sits right after three_odds.
+        # Board order: Goal Rush after three_odds, then Top 5.
         self.assertEqual(list(out).index("top_5"),
-                         list(out).index("three_odds") + 1)
+                         list(out).index("three_odds") + 2)
 
     def test_ships_short_with_a_reason_never_pads(self):
         cfg = load_cfg()

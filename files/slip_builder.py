@@ -982,6 +982,16 @@ def _goals_rich_cfg(cfg):
     return g
 
 
+def _goals_rich_promoted(g, cat_name):
+    """Peter 13 Dec 2026: active only on promoted_categories
+    (three_odds/goal_rush); other categories stay shadow even
+    when shadow=false. No list = legacy shadow flag governs."""
+    cats = (g or {}).get("promoted_categories")
+    if cats is not None:
+        return cat_name in cats
+    return not (g or {}).get("shadow", True)
+
+
 def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     """F-352: compute goals-rich order; shadow logs, promoted applies.
 
@@ -1002,11 +1012,12 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
         shadow_ranked, len(shadow_ranked),
         max_per_league=int(g.get("max_per_league") or 2))
     shadow_legs = take(shadow_ranked)
-    shipped = take(ranked) if g.get("shadow", True) else shadow_legs
+    promoted = _goals_rich_promoted(g, cat_name)
+    shipped = shadow_legs if promoted else take(ranked)
     for v in shipped:
         _goals_rich.annotate(cat_name, v, weights=weights)
     reg = _goals_rich.load_registry()
-    mode = "shadow" if g.get("shadow", True) else "promoted"
+    mode = "promoted" if promoted else "shadow"
     notes.append(
         "goals-rich %s (F-352, registry %s/%s): pool %d, bonused %d; "
         "would-be legs %s; shipped legs %s; ranking-only bonus "
@@ -3353,11 +3364,12 @@ def _tier1_accumulate(ranked, build):
     fifth_key = build.get("fifth_key", "p_model_pct")
     fifth_min = build.get("fifth_min", 75.0)
     cap = build["cap"]
+    no_band = bool(build.get("no_band_stop"))  # Goal Rush (Peter 13 Dec)
     legs, prod = [], 1.0
     acc_notes = []
     i = 0
     while i < len(ranked) and len(legs) < cap:
-        if len(legs) >= 4 and prod >= stop4_floor:
+        if not no_band and len(legs) >= 4 and prod >= stop4_floor:
             break
         cand = ranked[i]
         i += 1
@@ -3412,11 +3424,9 @@ def _tier1_accumulate(ranked, build):
                 break
         legs.append(cand)
         prod *= odds
-        if prod >= target and len(legs) >= 4:
+        if not no_band and prod >= target and len(legs) >= 3:
             break
-        if prod >= target and len(legs) >= 3:
-            break
-    if legs and prod < target:
+    if legs and prod < target and not no_band:
         # Band-fit swap (Peter 11 Dec, leading-digit band [3,4)):
         # safest-first accumulation can stall below the floor at
         # the cap; swap lowest-odds legs for higher-odds supported
@@ -3578,15 +3588,17 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             len(ranked),
             max_per_league=int(_gr.get("max_per_league") or 2))
         _shadow_legs = _tier1_accumulate(_shadow_ranked, build)["legs"]
-        _mode = "shadow" if _gr.get("shadow", True) else "promoted"
+        _mode = ("promoted" if _goals_rich_promoted(
+            _gr, cat["name"]) else "shadow")
         notes.append(
             "goals-rich %s (F-352): pool %d, bonused %d; would-be "
-            "three_odds legs %s; ranking-only bonus inside penalty "
+            "%s legs %s; ranking-only bonus inside penalty "
             "tier, max %d/league relax, c_hat/probability/EV unchanged"
             % (_mode, len(ranked),
                sum(1 for r in ranked
                    if _goals_rich.bonus("three_odds", r,
                                         weights=_gr.get("weights"))),
+               cat["name"],
                [r.get("eventId") for r in _shadow_legs],
                int(_gr.get("max_per_league") or 2)))
         if _mode == "promoted":

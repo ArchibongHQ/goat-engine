@@ -432,6 +432,7 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
 # with the config if a slip is added or renamed.
 _FALLBACK_DISPLAY_TO_INTERNAL = {
     "3 odds": "three_odds",
+    "Goal Rush": "goal_rush",
     "Top 5": "top_5",
     "100 odds": "hundred_odds",
     "1000 odds": "thousand_odds",

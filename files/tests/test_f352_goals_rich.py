@@ -156,6 +156,10 @@ class TestSlipBuilderShadow(unittest.TestCase):
         cfg = copy.deepcopy(cfg)
         cfg["global"]["goals_rich"]["shadow"] = shadow
         cfg["global"]["goals_rich"]["kill_switch"] = kill
+        # Peter 13 Dec: live config promotes three_odds/goal_rush only;
+        # explicit shadow=False in a test means promote top_5 too.
+        cfg["global"]["goals_rich"]["promoted_categories"] = (
+            [] if shadow else ["three_odds", "goal_rush", "top_5"])
         return cfg
 
     def pool(self):
@@ -166,10 +170,14 @@ class TestSlipBuilderShadow(unittest.TestCase):
         return legs
 
     def test_config_shadow_default_on(self):
+        # Peter 13 Dec 2026 21:43 WAT: active on three_odds/goal_rush,
+        # top_5 remains shadow.
         cfg = sb.load_config()
         g = cfg["global"]["goals_rich"]
         self.assertTrue(g["enabled"])
-        self.assertTrue(g["shadow"])
+        self.assertFalse(g["shadow"])
+        self.assertEqual(g["promoted_categories"],
+                         ["three_odds", "goal_rush"])
         self.assertFalse(g["kill_switch"])
 
     def test_shadow_does_not_change_shipped_top5(self):
