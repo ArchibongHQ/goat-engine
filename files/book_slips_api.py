@@ -697,7 +697,7 @@ def _leg_kickoff_dt(leg):
 
 def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 floor=None, ceiling=None, halves_exempt=False,
-                rank_mode="cplus", now=None,
+                rank_mode="cplus", now=None, exclude_event_ids=None,
                 buffer_min=KICKOFF_BUFFER_MIN):
     """Refill one slip after booking drops (F-351 P0).
 
@@ -737,7 +737,11 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 _penalty_rank_key(l)))
     else:
         ranked = sorted(pool or [], key=_penalty_rank_key)
+    # F-354: original bind drops are never re-tried from the pool;
+    # re-trying recorded the same drop twice (bind + backfill) and
+    # broke drop reconciliation on 13 Dec NONSENIOR.
     seen_events = {str(l.get("eventId") or "") for l, _ in legs}
+    seen_events |= {str(e) for e in (exclude_event_ids or set())}
     seen_keys = {_leg_key(l) for l, _ in legs}
     for cand in ranked:
         if satisfied() or len(legs) >= max_legs:
@@ -2103,7 +2107,9 @@ def main():
                         want_legs=want, max_legs=max_legs,
                         floor=floor, ceiling=ceiling,
                         halves_exempt=halves_exempt,
-                        rank_mode=rank_mode)
+                        rank_mode=rank_mode,
+                        exclude_event_ids={
+                            d.get("eventId") for d in original_drops})
                     current = result["legs"]
                     info["added"] = result["added"]
                     info["drops"] = [dict(d, slip=name)
@@ -2630,9 +2636,15 @@ def main():
                           f"{(e or {}).get('code') or 'unknown'} stands)")
                     continue
                 if not e or not e.get("code"):
+                    # F-354: the legs' drops ride in unmatched so
+                    # slip-merge/book-live/book-verify reconcile
+                    # (faithful drop shape); the error stays loud.
+                    _od = list((slip_backfill.get(name) or {})
+                               .get("original_drops") or [])
                     log["slips"][name] = {
                         "code": None, "requested": len(legs), "booked": 0,
-                        "totalOdds": None, "booked_legs": [], "unmatched": [],
+                        "totalOdds": None, "booked_legs": [],
+                        "unmatched": _od,
                         "error": "never_rebook but no standing code in "
                                  "early_codes.json — refusing to guess"}
                     print(f"{name}: NO STANDING CODE — not re-booked")

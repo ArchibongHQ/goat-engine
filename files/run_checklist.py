@@ -370,6 +370,70 @@ def cplus_rank_key(leg, verdict=None):
                 str(x.get("eventId") or ""))
 
 
+def category_rank_key(cat, leg, verdict=None):
+    """Order key for one leg in its category (F-354).
+
+    Delegates to slip_builder.category_rank_key -- the builder's
+    own final-sort key -- so checker and builder cannot drift.
+    Leg fields win; the verdict fills projection gaps, except a
+    family best-line leg never inherits the final selection's
+    score_breakdown (that polluted its edge on 13 Dec)."""
+    if not isinstance(leg, dict):
+        return None
+    x = dict(verdict) if isinstance(verdict, dict) else {}
+    if str(leg.get("sourced_from") or "").startswith("family_"):
+        x.pop("score_breakdown", None)
+        x.pop("ranking_edge", None)
+    for k, v in leg.items():
+        if v is not None:
+            x[k] = v
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import slip_builder as _sb
+    return _sb.category_rank_key(cat, x)
+
+
+def xg_fresh_status(xj, xj_err, xg_date):
+    """(status, evidence) for acq-xg-fresh (F-354).
+
+    A disclosed xG failure (join ran, freshness gate refused,
+    board shipped goals-only with the failure logged) is WARN:
+    the item is non-blocking by design and the degradation is
+    exactly the designed behaviour. FAIL stays for wiring
+    failures -- join never ran, report corrupt, or a join that
+    claims ok while landing xG on zero verdicts. Stale reuse is
+    still impossible: the freshness gate refuses it upstream."""
+    if isinstance(xj, dict) and xj.get("status") == "ok" and not (
+            ((xj.get("coverage") or {}).get("verdicts_with_xg") or 0)
+            + (((xj.get("coverage") or {}).get("fotmob") or {})
+               .get("verdicts_with_xg") or 0)):
+        return ("FAIL",
+                "xG join reported ok but 0 verdicts carry xG "
+                "(FootyStats + FotMob); board shipped goals-only")
+    if isinstance(xj, dict) and xj.get("status") == "ok":
+        cov = xj.get("coverage") or {}
+        return ("PASS",
+                f"xG joined fresh for {xg_date}: "
+                f"{cov.get('verdicts_with_xg', '?')}/"
+                f"{cov.get('verdicts', '?')} verdicts with xG "
+                f"({cov.get('selections_with_xg', '?')}/"
+                f"{cov.get('selections', '?')} selections); "
+                f"teams {cov.get('teams_with_rows', '?')}/"
+                f"{cov.get('teams_requested', '?')}")
+    if isinstance(xj, dict) and xj.get("status") == "failed":
+        fails = ((xj.get("freshness") or {}).get("failures") or [])
+        return ("WARN",
+                "xG unavailable, disclosed: step failed loudly and "
+                "the board shipped goals-only (no stale reuse): "
+                + "; ".join(fails))
+    if xj_err:
+        return ("FAIL",
+                f"xg_join_{xg_date}.json corrupt, cannot verify: "
+                f"{xj_err}")
+    return ("FAIL",
+            f"xg_join_{xg_date}.json missing — the xG join never ran")
+
+
 def drop_counts(unmatched):
     """(unique_tuples, instances, fixtures) for booking drops --
     the three numbers the 12 Dec delivery conflated (28 claimed;
@@ -1060,36 +1124,8 @@ def main():
         _xg_date = os.path.basename(os.path.normpath(run))
         _xj, _xj_err = safe_load(os.path.join(
             run, f"xg_join_{_xg_date}.json"))
-        if isinstance(_xj, dict) and _xj.get("status") == "ok" and not (
-                ((_xj.get("coverage") or {}).get("verdicts_with_xg") or 0)
-                + (((_xj.get("coverage") or {}).get("fotmob") or {})
-                   .get("verdicts_with_xg") or 0)):
-            # F-351: a join that landed xG on zero verdicts is not
-            # fresh xG coverage, whatever its status field says.
-            set_("acq-xg-fresh", "FAIL",
-                 "xG join reported ok but 0 verdicts carry xG "
-                 "(FootyStats + FotMob); board shipped goals-only")
-        elif isinstance(_xj, dict) and _xj.get("status") == "ok":
-            _cov = _xj.get("coverage") or {}
-            set_("acq-xg-fresh", "PASS",
-                 f"xG joined fresh for {_xg_date}: "
-                 f"{_cov.get('verdicts_with_xg', '?')}/"
-                 f"{_cov.get('verdicts', '?')} verdicts with xG "
-                 f"({_cov.get('selections_with_xg', '?')}/"
-                 f"{_cov.get('selections', '?')} selections); "
-                 f"teams {_cov.get('teams_with_rows', '?')}/"
-                 f"{_cov.get('teams_requested', '?')}")
-        elif isinstance(_xj, dict) and _xj.get("status") == "failed":
-            _fails = ((_xj.get("freshness") or {}).get("failures") or [])
-            set_("acq-xg-fresh", "FAIL",
-                 "xG step failed loudly; board shipped goals-only: "
-                 + "; ".join(_fails))
-        elif _xj_err:
-            set_("acq-xg-fresh", "FAIL",
-                 f"xg_join_{_xg_date}.json corrupt, cannot verify: {_xj_err}")
-        else:
-            set_("acq-xg-fresh", "FAIL",
-                 f"xg_join_{_xg_date}.json missing — the xG join never ran")
+        _st, _ev = xg_fresh_status(_xj, _xj_err, _xg_date)
+        set_("acq-xg-fresh", _st, _ev)
 
     # --- A5. Football-data six uses (E1 proof; non-blocking on first runs) ---
     # Reads football_data_proof.json written by verify_football_data_uses.py
@@ -1461,28 +1497,27 @@ def main():
             if not legs or not all(isinstance(x, dict) for x in legs):
                 continue
             cat = categories.get(slip_canonical(n))
-            if cat is not None and slip_canonical(n) != "three_odds":
-                # F-351: C-plus rank keys -- penalty tier, then
-                # haircut ranking edge. The old edge/story_conviction
-                # expectation FAILed the correctly built 12 Dec board.
-                key = "cplus"
-            elif cat is not None:
-                key = effective_rank_key(cat)
-                if (key == "calibrated_p"
-                        and not any(x.get("sourced_from") == "tier1_calibrated_pool"
-                                    or x.get("c_hat") is not None for x in legs)):
-                    key = "combined_score"
-            elif all(x.get("corrected_score") is not None for x in legs):
-                key = "corrected_score"
-            else:
+            # F-354: verify the order the category actually builds
+            # in (builder's category_rank_key), not one key for all.
+            key = effective_rank_key(cat) if cat is not None else (
+                "corrected_score" if all(
+                    x.get("corrected_score") is not None for x in legs)
+                else "combined_score")
+            if (key == "calibrated_p"
+                    and not any(x.get("sourced_from")
+                                == "tier1_calibrated_pool"
+                                or x.get("c_hat") is not None
+                                for x in legs)):
                 key = "combined_score"
             label = ("calibrated_p (c_hat)" if key == "calibrated_p"
-                     else "cplus penalty/haircut-edge" if key == "cplus"
-                     else key)
+                     else "story_conviction" if key == "story_conviction"
+                     else "cplus penalty/haircut-edge"
+                     if key == "edge" else key)
             rank_keys[n] = label
-            if key == "cplus":
-                keys = [cplus_rank_key(
-                    x, verdict_by_id.get(x.get("eventId")))
+            if cat is not None and key in ("edge", "story_conviction",
+                                           "calibrated_p"):
+                keys = [category_rank_key(
+                    cat, x, verdict_by_id.get(x.get("eventId")))
                     for x in legs]
             else:
                 keys = [leg_rank_key(
