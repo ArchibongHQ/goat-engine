@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/core-types",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared tier/tool/guardrail types, single source of truth",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}

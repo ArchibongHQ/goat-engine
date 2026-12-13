@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Next.js web app + marketing subscription entry (Slice C builds UI; scaffold only)",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}

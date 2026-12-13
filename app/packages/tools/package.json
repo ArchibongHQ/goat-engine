@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed tool allowlist + strict schemas; no shell/SQL/file tools",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}

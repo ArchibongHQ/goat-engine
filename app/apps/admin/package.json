@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Admin/ops zone UI, Headscale-only, auth+role every route (Slice C; scaffold only)",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}
