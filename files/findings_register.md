@@ -4375,3 +4375,13 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: shared flattener keeps specifier/favourite/early-payout and excludes inactive outcomes (recorded in outcomes_inactive); merge key includes specifier; injuries adapter decision shape with top-scorer match; book probability/last-change signals consumed; listing identity + snapshot kept with freshness cross-check and live retry; referees/topcards wired or resolved per slice entry; avg-squad formation fed unconfirmed at half prior, player markets explicit non-goal; coverage payload-share honesty in coverage/report/checklist; endpoint decisions recorded in docs/endpoint-decisions.md.
 - Verifier: files/tests/test_f353_audit_fixes.py, test_audit_4_5_stored_fields.py, test_audit_fix_6_7.py, test_audit_8_9_coverage_endpoints.py.
+
+### F-355 — APWin season xG/xGA wired shadow-first (13 Dec 2026)
+- Date: 2026-12-13
+- Severity: MEDIUM
+- Source: Peter 13 Dec 09:53 WAT "Wire APWin xG in free, shadow first"; probe `~/workspace/scratch/firecrawl-xg-probe-2026-12-13/REPORT.md` (23/30 valid, senior 84.6%, method undocumented, differs from Football Charts; Firecrawl subscription rejected — fetcher, not source).
+- Claim: xG coverage 0% on 13 Dec board (FotMob 401, FBref dead, no gismo xG); APWin public team pages carry season xG/xGA for most senior teams free.
+- Status: fixed (shadow)
+- Fix: `files/apwin_xg.py` + `apwin_xg_config.json` (shadow=true, kill switch) + `apwin_aliases.json` (probe-verified seed). Identity gate (alias + seniority match, exact slug only), freshness gate (current season, matches played, as-of), provenance source=APWin method-unknown, separate `apwin_xg`/`apwin_xga` fields in enrich_v2 — never blended into `xg`, never overwrites FotMob/Football Charts. 22:00 prep step writes `apwin_xg_shadow.json` sidecar with coverage (teams/fixtures, senior vs non-senior, misses by league) + would-be shadow lambdas; selections/probabilities/confidence unchanged. Cache 3-day TTL, bounded budget, failure = disclosed unavailable, never blocks board.
+- Promotion: >=14 scored shadow days + agreement vs Football Charts/FotMob where both exist + hit/CLV bar + Peter decision. APWin ToS/counsel call required before subscriber-facing reliance.
+- Verifier: `files/tests/test_apwin_xg_shadow.py` (11 tests).
