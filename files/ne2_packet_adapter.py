@@ -264,6 +264,8 @@ def enrichment_for(enr_entry, as_of=None):
             blk = (sa.get(side) or {}).get("confirmed_injuries_fotmob") or {}
             vals = blk.get("value")
         vals = vals if isinstance(vals, list) else []
+        # Normalise legacy bare-name rows to dicts.
+        vals = [{"player": v} if isinstance(v, str) else v for v in vals]
         missing = [v for v in vals if isinstance(v, dict)
                    and v.get("missing") not in (0, False, "0")
                    and not v.get("doubtful")]

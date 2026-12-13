@@ -75,7 +75,9 @@ class TestAdapterAsOf(unittest.TestCase):
     def test_enrichment_stamped_and_injuries_kept(self):
         enr = enrichment_for(ENR, as_of=AS_OF)
         self.assertEqual(enr["as_of"], AS_OF)
-        self.assertEqual(enr["injuries"], ["Striker X"])
+        # F-353 decision shape; name kept in confirmed_missing.
+        self.assertEqual(enr["injuries"]["home"]["confirmed_missing"],
+                         ["Striker X"])
 
     def test_as_of_defaults_to_now(self):
         row = fd_row_for(FD_BLOCK, ENR)
