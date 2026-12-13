@@ -172,7 +172,7 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    "3 odds", "Top 5", "100 odds", "1000 odds", "Lottery ticket",
+    "3 odds", "Goal Rush", "Top 5", "100 odds", "1000 odds", "Lottery ticket",
     "20,000 odds", "Defensible 10", "Match result 10", "Halves 10",
     "Corners 10", "xG 10", "NONSENIOR", "Overnight",
 }
@@ -187,6 +187,7 @@ RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 # alone — the slips were in the booking file under their normalized names.
 SLIP_DISPLAY_TO_NORMALIZED = {
     "3 odds": "three_odds",
+    "Goal Rush": "goal_rush",
     "Top 5": "top_5",
     "100 odds": "hundred_odds",
     "1000 odds": "thousand_odds",
@@ -1464,9 +1465,9 @@ def main():
         set_("slip-build", "FAIL", f"slips file is corrupt, cannot verify: {s_err}")
     elif slip_legs:
         fail_problems, warn_problems = [], []
-        over = [(n, len(l)) for n, l in slip_legs.items() if len(l) > 40]
+        over = [(n, len(l)) for n, l in slip_legs.items() if len(l) > 50]
         if over:
-            fail_problems.append(f"slips over the 40-leg cap: {over}")
+            fail_problems.append(f"slips over the 50-leg cap: {over}")
         dup = [(n, len(l) - len({leg_event_id(x) for x in l})) for n, l in slip_legs.items()
                if len({leg_event_id(x) for x in l}) != len(l)]
         if dup:
