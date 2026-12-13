@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Family calibration haircuts (F-333, updated F-356 Slice 5 P1).
+"""Family calibration haircuts (F-333, updated F-358 Slice 5 P1).
 
 Ranking-only shrinkage: a haircut demotes a leg's ranking edge in
 slip building; it never changes probability, confidence, EV or the
@@ -9,7 +9,7 @@ and haircuts rank, clean legs first).
 Method (unchanged from F-333): haircut pts = claimed-vs-realised
 gap (mean confidence minus hit rate, points) shrunk by partial
 pooling, gap * n/(n+100). Negative gaps floor at 0 (no bonus).
-F-356 folds the 13 Dec 2026 scored board into the 11 Dec prior
+F-358 folds the 13 Dec 2026 scored board into the 11 Dec prior
 (n-weighted combined gap, same pooling) with a no-relax rule: one
 scored day never lowers an existing haircut. Relax bar stays the
 F-333 bar (>=7 scored days, ROI>=0, realised edge>=0, usable
