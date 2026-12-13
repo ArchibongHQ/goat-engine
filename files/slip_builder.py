@@ -4162,10 +4162,13 @@ def haircut_ranking_edge(v):
             base = ranking_edge
     elif ranking_edge is not None:
         base = ranking_edge
-    elif _num(v.get("combined_score_labelled")) is not None:
-        base = _num(v.get("combined_score_labelled"))
     else:
-        base = _num(v.get("value_edge"))
+        # F-354: the base is the edge the pool actually ranked by
+        # (_edge_of: score_breakdown.edge / value_edge), NOT
+        # combined_score_labelled. The labelled-score base made the
+        # checklist recompute a different order than the builder
+        # built and FAIL 8 correctly built slips on 13 Dec.
+        base = _edge_of(v)
     if base is None:
         return None
     return round(base - haircut_pts(v), 4)
@@ -4182,6 +4185,58 @@ def cplus_rank_key(v):
             -labelled_score(v),
             str(v.get("kickoff_wat") or ""),
             str(v.get("eventId") or ""))
+
+
+def category_rank_key(cat, v):
+    """The exact order a category's legs are built in (F-354).
+
+    Single home for builder final sort AND checklist slip-build:
+    three_odds calibrated_p, 100/1000 story_conviction, family
+    best-line penalty-then-value-edge, everything else C-plus
+    penalty-then-haircut-edge. The checklist previously verified
+    every category against the C-plus key alone, which the
+    story_conviction and family slips never claimed to follow.
+    """
+    if not isinstance(v, dict):
+        return None
+    build = (cat or {}).get("build") or {}
+    rk = _effective_rank_key(cat) if cat else "edge"
+    if rk == "calibrated_p":
+        # Delivered Tier 1 legs carry c_hat as confidence.
+        _chat = _num(v.get("c_hat"))
+        if _chat is None and v.get("sourced_from") == "tier1_calibrated_pool":
+            _chat = _num(v.get("confidence"))
+        return (-(_chat or _num(v.get("p_model_pct"))
+                  or _num(v.get("raw_prob")) or 0.0),
+                str(v.get("kickoff_wat") or ""),
+                str(v.get("eventId") or ""))
+    if rk == "story_conviction":
+        conv = _story_conviction_key(v)
+        pen = penalty_pts(v)
+        if conv is None:
+            return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+                    -(_num(v.get("raw_prob")) or 0.0),
+                    str(v.get("kickoff_wat") or ""),
+                    str(v.get("eventId") or ""))
+        return (pen, 0, -conv[0], -conv[1], -conv[2], -conv[3],
+                str(v.get("kickoff_wat") or ""),
+                str(v.get("eventId") or ""))
+    if build.get("best_line_families"):
+        return (penalty_pts(v),
+                -(_num(v.get("value_edge")) or 0.0),
+                -labelled_score(v),
+                str(v.get("kickoff_wat") or ""),
+                str(v.get("eventId") or ""))
+    return cplus_rank_key(v)
+
+
+def sort_slip_legs(name, legs, cfg=None):
+    """Legs in the category's rank order (presentation contract)."""
+    if cfg is None:
+        cfg = load_config()
+    cat = next((c for c in cfg.get("categories") or []
+                if c.get("name") == name), None)
+    return sorted(legs or [], key=lambda v: category_rank_key(cat, v))
 
 
 def _is_halves_leg(leg):
@@ -4658,6 +4713,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # sees the same board; later duplicates are emptied with the
     # recorded reason, so no duplicate code can be minted.
     apply_halves_guard(out, eligible, cfg)
+    # F-354: printed leg order is the category rank order, whatever
+    # take/guard path assembled the slip (accumulate skips, guard
+    # swaps and the overnight pool all disturbed it on 13 Dec).
+    for _name, _info in out.items():
+        if _info.get("legs"):
+            _info["legs"] = sort_slip_legs(_name, _info["legs"], cfg)
     for _name, _info in out.items():
         if not _info.get("legs") and not _info.get("empty_reason"):
             _info["empty_reason"] = (
@@ -4794,6 +4855,11 @@ LEG_FIELDS = (
     "specifier", "thin_data", "value_edge", "c_hat",
     # F-351: penalty ranking must be auditable from slips.json alone.
     "ranking_penalty_pts", "combined_score_labelled",
+    # F-354: the haircut ranking edge rides too, so the checklist
+    # verifies the order the builder built without re-deriving it
+    # from a different base.
+    "ranking_edge", "family_haircut",
+    "story_conviction",
     # F-352: goals-rich tier/bonus audit (None outside 3 odds/Top 5).
     "goals_rich",
 )
@@ -4807,6 +4873,13 @@ def leg_object(v):
     leg does not carry them) so penalty order can be audited from
     slips.json without re-joining verdicts."""
     out = {k: v.get(k) for k in LEG_FIELDS}
+    # Always the FINAL haircut edge: an inherited ranking_edge may
+    # be pre-haircut (board gate stamps labelled score there).
+    out["ranking_edge"] = haircut_ranking_edge(v)
+    if not isinstance(out.get("family_haircut"), dict):
+        # ranking_edge above already has the haircut inside; stamp
+        # the record so no consumer subtracts it a second time.
+        out["family_haircut"] = {"pts": haircut_pts(v)}
     if out.get("ranking_penalty_pts") is None:
         out["ranking_penalty_pts"] = penalty_pts(v)
     if out.get("combined_score_labelled") is None:

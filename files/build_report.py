@@ -563,12 +563,24 @@ _LEG_FIELDS = (
     "bookAs", "value_edge", "score_breakdown", "level",
     # F-351: penalty ranking auditable from slips.json alone.
     "ranking_penalty_pts", "combined_score_labelled",
+    # F-354: haircut ranking edge auditable from slips.json alone.
+    "ranking_edge", "family_haircut",
 )
 
 
 def _leg_object(v):
     """One slip leg as a full object in the Overnight shape."""
     out = {k: v.get(k) for k in _LEG_FIELDS}
+    try:
+        out["ranking_edge"] = slip_builder.haircut_ranking_edge(v)
+    except Exception:
+        out["ranking_edge"] = None
+    if not isinstance(out.get("family_haircut"), dict):
+        try:
+            out["family_haircut"] = {
+                "pts": slip_builder.haircut_pts(v)}
+        except Exception:
+            out["family_haircut"] = {"pts": 0.0}
     # F-351: always populate the penalty fields (computed when the
     # leg does not carry them), mirroring slip_builder.leg_object.
     if out.get("ranking_penalty_pts") is None:

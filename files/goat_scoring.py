@@ -1523,7 +1523,15 @@ def combined_score(calibrated_edge_pts, confidence_pct, data, lowvar,
              + w_n * float(news))
     breakdown = {"edge": round(e, 1), "confidence": round(float(confidence_pct), 1),
                  "data": data, "lowvar": lowvar, "news": news,
-                 "total": round(total, 2)}
+                 "total": round(total, 2),
+                 # F-354: stamp the weights actually used so R22
+                 # recomputes with the scorer's weights, never the
+                 # validator shell's env flag (13 Dec watcher ran
+                 # without GOAT_PHASE7_OBJECTIVE and FAILed 4 clean
+                 # verdicts on the LowVar weight alone).
+                 "weights": {"edge": w_e, "confidence": w_c,
+                             "data": w_d, "lowvar": w_l,
+                             "news": w_n}}
     return round(total, 2), breakdown
 
 

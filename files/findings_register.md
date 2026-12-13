@@ -4375,3 +4375,23 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: shared flattener keeps specifier/favourite/early-payout and excludes inactive outcomes (recorded in outcomes_inactive); merge key includes specifier; injuries adapter decision shape with top-scorer match; book probability/last-change signals consumed; listing identity + snapshot kept with freshness cross-check and live retry; referees/topcards wired or resolved per slice entry; avg-squad formation fed unconfirmed at half prior, player markets explicit non-goal; coverage payload-share honesty in coverage/report/checklist; endpoint decisions recorded in docs/endpoint-decisions.md.
 - Verifier: files/tests/test_f353_audit_fixes.py, test_audit_4_5_stored_fields.py, test_audit_fix_6_7.py, test_audit_8_9_coverage_endpoints.py.
+
+### F-354 — WhatsApp job files never registered; main-chat package never written (13 Dec 2026)
+- Date: 2026-12-13
+- Severity: HIGH
+- Source: Peter 13 Dec 08:50 WAT "address these issues" (WhatsApp unproven, deliver stage failed).
+- Claim: create_whatsapp_jobs.py wrote job .md files into crons/runonce/ and reported "verified — both WhatsApp jobs exist", but files there are read-only copies of saved definitions; writing one does not register it with the scheduler. The 06:10 board and 07:15 all-fixtures jobs were never in cron.list, had no runs, and never sent. Feeling Lucky sent only because that job was created via cron.add. Same delivery step also never wrote main_chat_board_delivery.txt (previously hand-written by an agent), so validate_delivery_plan failed the deliver stage at 05:40 WAT. Board body also duplicated every slip line ('? legs') because slips use snake_case categories + display_name while codes{} is keyed by display name.
+- Evidence: cron.list/cron.runs empty for both ids 13 Dec ~08:51 WAT; WhatsApp chat history newest board-related message = Feeling Lucky 05:43 WAT, no board/all-fixtures; stage_results.json deliver=failed 05:40:52 WAT; ledger untouched 05:29 WAT until repair records.
+- Status: fixed (live; repo PR pending connector fallback, SSH fetch blocked)
+- Fix: slip_lines dedupes display-name codes keys; delivery step writes main_chat_board_delivery.txt and whatsapp_job_specs.json (registered:false) and prints NOT-registered warning requiring cron.add + cron.list confirmation; pipeline_health validate_delivery_plan names a gap when a WhatsApp job file is 30m past fire time with no ledger SENT. Repair sends 13 Dec registered via cron.add 08:54/08:56 WAT; Feeling Lucky + main codes/report ledger-recorded from proven evidence.
+- Verifier: tests/test_create_whatsapp_jobs.py F354DeliveryRegistration; tests/test_f336_delivery_permanent.py F354PostFireWhatsAppGapTest.
+
+### F-354 — 13 Dec gate FAILs root-caused (checklist/booking accounting drift)
+- Date: 2026-12-13
+- Severity: HIGH
+- Source: Peter order 13 Dec 08:50 WAT; main board shipped 18 PASS / 6 FAIL / 7 WARN, early board withheld, watcher validator 4 R22 FAILs, suite killed.
+- Claim: (1) slip-build: checklist verified every category against C-plus haircut key while builder ranks 100/1000 by story_conviction, family slips by value_edge, and haircut base was combined_score_labelled not the builder edge; leg projection dropped ranking_edge. (2) book-live/book-verify/slip-merge: backfill pool re-tried original bind drops, recording each drop twice; never_rebook Overnight entry carried unmatched=[] while its 16 kickoff drops sat only in the global list. (3) st-story-rules: selector prices DRAW_OR_BTTS (canonical family) but neither selectable list named it. (4) R22: validator recomputed with its shell env weights; watcher ran without rollout flags. (5) acq-xg-fresh: disclosed refused xG + goals-only (designed degradation, non-blocking) reported FAIL.
+- Evidence: `~/workspace/daily-runs/2026-12-13/checklist.json`, `booking_2026-12-13.json` (drop_summary 20 vs unmatched 4; NONSENIOR dup bind/backfill), watcher logs in goal hidden_files.
+- Status: fixed
+- Fix: builder `category_rank_key` single home + final leg sort + ranking_edge/family_haircut in leg projection; checklist verifies category key; refill excludes original drops; Overnight unmatched carries drops (faithful-drop shape, error stays loud); DRAW_OR_BTTS selectable in both lists; score_breakdown stamps weights, R22 uses stamped; xG disclosed failure WARN, wiring failure still FAIL. Gate not weakened: misordered slips, missing xG join, unaccounted drops still FAIL.
+- Verifier: `files/tests/test_f354_gate_repair.py` (8 tests).

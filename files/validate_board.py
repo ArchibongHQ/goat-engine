@@ -689,8 +689,8 @@ def main():
             if not bd:
                 report(f"R22 {tag}: SELECTION has a combined_score but no score_breakdown (cannot verify)", in_slip)
             else:
-                bad = [k for k, vv in bd.items()
-                       if not isinstance(vv, (int, float)) or isinstance(vv, bool) or not (0 <= vv <= 100)]
+                bad = [k for k, vv in bd.items() if k != "weights"
+                       and (not isinstance(vv, (int, float)) or isinstance(vv, bool) or not (0 <= vv <= 100))]
                 cs = _num(x.get("combined_score"))
                 if bad:
                     report(f"R22 {tag}: score_breakdown components out of range [0,100]: {bad}", in_slip)
@@ -706,7 +706,17 @@ def main():
                     # (_r22_weights, i.e. goat_scoring.combined_weights)
                     # — LowVar 0.15 with the flag OFF, 0.00 with it ON.
                     # Never a local copy: the F-212 desync must not recur.
-                    w_e, w_c, w_d, w_l, w_n = r22_weights
+                    # F-354: stamped weights win over the shell env.
+                    _sw = bd.get("weights") if isinstance(
+                        bd.get("weights"), dict) else None
+                    if _sw and all(isinstance(_sw.get(k), (int, float))
+                                   for k in ("edge", "confidence",
+                                             "data", "lowvar", "news")):
+                        w_e, w_c, w_d, w_l, w_n = (
+                            _sw["edge"], _sw["confidence"], _sw["data"],
+                            _sw["lowvar"], _sw["news"])
+                    else:
+                        w_e, w_c, w_d, w_l, w_n = r22_weights
                     recomputed = (w_e * bd.get("edge", 0) + w_c * bd.get("confidence", 0)
                                   + w_d * bd.get("data", 0) + w_l * bd.get("lowvar", 0)
                                   + w_n * bd.get("news", 0))

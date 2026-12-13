@@ -1020,12 +1020,14 @@ class TestXgFresh(ChecklistCase):
         self.assertFalse(items["acq-xg-fresh"]["blocking"])
         self.assertIn("40/166", items["acq-xg-fresh"]["evidence"])
 
-    def test_failed_report_fails_but_does_not_block(self):
+    def test_failed_report_warns_disclosed_not_fail(self):
+        # F-354: disclosed xG failure + goals-only is the designed
+        # degradation (WARN); wiring failures still FAIL below.
         self._write_xg_join(
             "failed", failures=["stale: manifest run_date '2026-12-01' "
                                 "!= run date '2026-12-02'"])
         _code, items = self.check()
-        self.assertEqual(items["acq-xg-fresh"]["status"], "FAIL")
+        self.assertEqual(items["acq-xg-fresh"]["status"], "WARN")
         self.assertFalse(items["acq-xg-fresh"]["blocking"])
         self.assertIn("goals-only", items["acq-xg-fresh"]["evidence"])
 
@@ -1142,7 +1144,7 @@ class TestPhase4SlipRanking(ChecklistCase):
                           combined_score_labelled=60.0),
                 self._leg("sr:match:402", ranking_penalty_pts=0,
                           combined_score_labelled=80.0)]
-        self.slips = {"hundred_odds": {"legs": legs}}
+        self.slips = {"lottery_ticket": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
         self.assertIn("cplus", items["slip-build"]["evidence"])
