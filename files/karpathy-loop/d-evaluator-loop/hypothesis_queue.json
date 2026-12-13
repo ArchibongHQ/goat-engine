@@ -1,0 +1,54 @@
+{
+ "note": "Class-level hypothesis queue (program.md 1.10.2). One entry per hypothesis family; status/falsifier/next_step are mandatory. Keeps never land from this file alone: promotion follows program.md 1.9/1.11.",
+ "queue": [
+  {
+   "evidence": "KEEP at every re-pin from n=1334 to n=2177 (delta -0.013737, CI [-0.019329,-0.007872] at n=2177, checker CONFIRM); re-tested as P2-201-R2193 after the 13 Dec re-pin to 12 Dec scored day. P2-203 shrink-only is its component and must not double-land; P2-202 temperature-only is DISCARD (worsened log-loss six straight re-tests). Re-test P2-201-R2193 KEEP delta -0.013488 CI [-0.019230,-0.007857], checker CONFIRM, heldout digest match.",
+   "falsifier": "Delta >= 0 or bootstrap CI including zero on a re-pinned held-out, or the landing-surface test showing the transform applied to shipped confidence/ranking worsens slip-leg log-loss.",
+   "hypothesis": "Combined soften (T=1.5) + shrink halfway to market (alpha=0.5) improves held-out log-loss; softening corrects overconfidence and shrinkage imports market calibration, and the two stack.",
+   "id": "P2-201",
+   "next_step": "Landing-surface test (confidence vs ranking vs both) with full suite + golden-master evidence attached; only then land. Until then no live engine change.",
+   "status": "KEEP, APPROVED under standing delegation 13 Dec 2026, landing HELD"
+  },
+  {
+   "evidence": "Staged STAGED_FOR_REVIEW since 4 Dec 2026 because the transform was not in ALLOWED_TRANSFORMS. Map uses prior-day outcomes only (no same-day leakage, unit-tested). Result 13 Dec: delta -0.001669 CI [-0.004329,+0.000813]; global T=1.5 delta +0.003366 on same rows, so conditional beats global but not significantly vs raw.",
+   "falsifier": "Per its own proposal: if conditional_temperature does not beat global T=1.5 and does not beat raw on the cumulative held-out, retire it and propose no further temperature variant from these days alone.",
+   "hypothesis": "Walk-forward conditional temperature (T from the prior scored day's calibration gap, shrunk, clipped) beats both raw probabilities and global T=1.5.",
+   "id": "H7-RT01",
+   "next_step": "Re-test once after canonical 13 Dec scoring re-pin (n grows ~570 decisive); retire if CI still includes zero or delta >=0.",
+   "status": "GRADED DISCARD-noise at n=2193 (H7-RT01-R2193, checker CONFIRM); not retired - point estimate beat raw and global T=1.5, CI includes zero"
+  },
+  {
+   "evidence": "H7-P03 refuted as stated in Window 1; band variants barely moved log-loss while global soften moved it -0.024608 on the same snapshot.",
+   "falsifier": "A within-day band split showing a real band effect on a single scored day re-opens the family.",
+   "hypothesis": "band_temperature has no mechanism: overconfidence is spread across odds bands, not concentrated under 1.30.",
+   "id": "H7-RT02",
+   "next_step": "No further band_temperature sweeps; window budget to shrink/conditional families.",
+   "status": "DROP ACCEPTED 13 Dec 2026 (budget redirect to shrink family)"
+  },
+  {
+   "evidence": "Family calibration analysis 11 Dec 2026; guard halves <=35% of non-lottery legs, quarantine raw edge >10 from slip ranking.",
+   "falsifier": "Seven scored days per family with ROI, realised edge and CLV all non-negative relaxes the haircut.",
+   "hypothesis": "Halves and corners claimed edges are miscalibrated (halves ROI -9.1% n=253; corners claimed +16.5 realised -16.4) and need family-level haircuts until seven scored days show ROI, realised edge and CLV all non-negative.",
+   "id": "FAMILY-CAL",
+   "next_step": "Track by_family log-loss/Brier in every v1.1 report; propose haircut change only as a gated experiment.",
+   "status": "QUEUED - measured by evaluator v1.1 by_family split"
+  },
+  {
+   "evidence": "13 Dec board audit: 576 decisive, hit 58.2%, ROI -7.7% on a partial-cutoff audit (not canonical scoring, not in held-out).",
+   "falsifier": "Regime log-loss vs market within noise of legacy over >=300 decisive C-plus rows.",
+   "hypothesis": "Story-first (6-11 Dec) and C-plus every-fixture (>=12 Dec) regimes score differently from the legacy regime; pooled log-loss hides regime regressions.",
+   "id": "REGIME-STORY",
+   "next_step": "Re-pin after canonical 13 Dec scoring lands; compare cplus_every_fixture regime before any C-plus rule change.",
+   "status": "QUEUED - measured by evaluator v1.1 by_regime/by_story/by_shadow splits"
+  },
+  {
+   "evidence": "Baseline CLV was a pooled tracker value (coverage 22.4% at n=926); evaluator rows carry clv_log=None.",
+   "falsifier": "Joined CLV coverage >=80% with mean log CLV indistinguishable from zero would show no price edge to optimise.",
+   "hypothesis": "Per-pick CLV joined into evaluator rows separates price skill from probability skill; today evaluator CLV coverage is 0 because closing prices are not joined per pick.",
+   "id": "CLV-COVERAGE",
+   "next_step": "Join closing_prices into the evaluator pick rows (human evaluator change, versioned) or keep reporting coverage 0 - never impute.",
+   "status": "QUEUED - v1.1 reports CLV mean + coverage honestly (None at zero coverage)"
+  }
+ ],
+ "updated": "2026-12-13 WAT (Slice 6 disposition)"
+}

@@ -1,0 +1,55 @@
+{
+ "id": "H7-RT02",
+ "source": "h7_gepa_proposer",
+ "window_id": "trigger-run-2026-12-08",
+ "created_at": "2026-12-08T06:58:21.634492+01:00",
+ "title": "Research-derived candidate for band_temperature: drop_band_temperature",
+ "change": "Remove the band_temperature family from future calibration sweeps; redirect its window budget to the shrink family (which improves log-loss on both scored days). No new transform is proposed \u2014 the finding is that the family has no mechanism. No allow-list change is needed (a drop removes a sweep direction, it does not add a transform).",
+ "why": "Research trigger T3_hypothesis_refuted fired for band_temperature (parents P2-001, P2-003). Research question: the component is stuck on a method question, not on thin data. Sources: Guo et al. 2017, reliability diagrams \u2014 Calibration is assessed by binning predictions by CLAIMED CONFIDENCE, not by an external feature such as the odds. A binning by odds is a different partition and need not track the calibration error.; Window 1 report, H7-P03 refuted as stated \u2014 Banded softening (H7-P03) is refuted as stated: overconfidence is spread across odds bands, not concentrated under 1.30; do not re-run without a new diagnosis.",
+ "expected": "Window budget stops being spent on a refuted family: no further noise discards from band variants; the shrink family (the only family that improves on both days) gets the budget instead. This is a negative result \u2014 its value is measured in budget saved, not in log-loss moved.",
+ "mechanism": "Research-derived mechanism (see candidate transform drop_band_temperature). Falsifier: If a new diagnosis gives a positive reason to re-test a band variant \u2014 e.g. a within-day band split showing a band effect on a single scored day \u2014 re-open the family.",
+ "family": "temperature",
+ "parent_experiment_ids": [
+  "P2-001",
+  "P2-003"
+ ],
+ "evidence": {
+  "trigger_condition": "T3_hypothesis_refuted",
+  "trigger_evidence": {
+   "distinct_attempts": 2,
+   "n_current": 1279,
+   "largest_n_delta": -0.002009,
+   "largest_n_id": "P2-001",
+   "hypothesis_id": "H7-P03",
+   "reason": "Banded softening refuted as stated in Window 1: overconfidence is spread across odds bands, not concentrated under 1.30; do not re-run without a new diagnosis.",
+   "refutation_evidence": "P2-001 delta -0.002009 and P2-003 delta -0.005458 on n=96 \u2014 the band variants barely move log-loss, while the global soften moved it -0.024608 on the same snapshot; the band is not where the miscalibration lives."
+  },
+  "research_sources": [
+   {
+    "paper": "Guo et al. 2017, reliability diagrams",
+    "identifier": "Guo et al. 2017"
+   },
+   {
+    "paper": "Window 1 report, H7-P03 refuted as stated",
+    "identifier": "WINDOW1_REPORT.md, 3 Dec 2026"
+   }
+  ]
+ },
+ "blocklist_check": "pass",
+ "ladder_action": "add_support",
+ "evaluation_spec": {
+  "evaluator_version": "evaluator-v1.0.5-2026-12-06",
+  "metric": "log_loss",
+  "gate_minN": 300
+ },
+ "status": "DROP_ACCEPTED_2026-12-13",
+ "provenance": {
+  "origin": "research_trigger",
+  "window_id": "trigger-run-2026-12-08",
+  "created_at": "2026-12-08T06:58:21.634527+01:00",
+  "author": "autonomous-pass",
+  "pinned": false,
+  "lifecycle": "active"
+ },
+ "research_candidate_id": "RT-band_temperature-01"
+}

@@ -237,8 +237,12 @@ def repin(picks: list, source: str, pin_path: Path = PIN_PATH,
                  f"now {new_base['n_decisive']} decisive "
                  f"({w} W / {l} L)."),
     }
-    per_day = dict(old_baseline.get("per_day", {}))
-    per_day[new_day] = _per_day_score(picks, new_day)
+    # Slice 6 (13 Dec 2026): recompute EVERY held-out day. The old code
+    # refreshed only the new day, so corrected/reloaded earlier days went
+    # stale in baseline.json (per_day summed to 1,827 decisive against a
+    # 2,177 held-out total at the 12 Dec re-pin).
+    per_day = {day: _per_day_score(picks, day)
+               for day in sorted({p.get("date") for p in held if p.get("date")})}
     overall = dict(old_baseline.get("overall_scored_days", {}))
     overall[f"dec_{new_day[8:10]}"] = _day_summary(picks, new_day)
     overall["graded_picks_total"] = (

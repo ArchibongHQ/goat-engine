@@ -1,9 +1,9 @@
 {
  "baseline_name": "pinned baseline \u2014 current engine, cumulative held-out archive",
  "brier": {
-  "model": 0.175692,
-  "market": 0.173424,
-  "skill": -0.013077,
+  "model": 0.180964,
+  "market": 0.175051,
+  "skill": -0.033777,
   "note": "Log-loss stays primary and Brier is co-reported, as before."
  },
  "calibration_hit_rate_vs_confidence": {
@@ -64,14 +64,14 @@
   "projected": "gate first met at this re-pin (6 Dec 2026 Sunday review); held-out grows by one scored day at a time from here"
  },
  "held_out_n": {
-  "decisive_win_loss": 1334,
-  "win": 988,
-  "loss": 346,
-  "picks": 1814,
-  "push_excluded": 6,
-  "ungraded_excluded": 415,
-  "no_result_excluded": 59,
-  "note": "Cumulative held-out from 2 Dec 2026 (approved 4 Dec 2026). Re-pinned 2026-12-08 WAT (Decision 9 re-pin workflow): new scored day 2026-12-07 landed; held-out now 1334 decisive (988 W / 346 L)."
+  "decisive_win_loss": 2193,
+  "win": 1598,
+  "loss": 595,
+  "picks": 2291,
+  "push_excluded": 8,
+  "ungraded_excluded": 16,
+  "no_result_excluded": 74,
+  "note": "Cumulative held-out from 2 Dec 2026 (approved 4 Dec 2026). Re-pinned 2026-12-13 WAT (Decision 9 re-pin workflow): new scored day 2026-12-12 landed; held-out now 2193 decisive (1598 W / 595 L)."
  },
  "overall_scored_days": {
   "dec_1": "65 W / 61 L / 2 push, hit rate 51.6%, ROI -12.0%",
@@ -79,83 +79,138 @@
   "dec_3": "76 W / 11 L / 0 push, hit rate 87.4%, ROI +1.7% (morning board; 37 not_gradeable = 11 halves + 26 unknown market_family)",
   "dec_4": "161 W / 38 L / 1 push, hit rate 80.9%, ROI -4.2% (228 selections; 20 not_gradeable = 18x halves sh_over5 + 2x fh_over5)",
   "dec_5": "450 W / 94 L / 2 push, hit rate 82.7%, ROI -3.0% (615 selections; 55 not_gradeable = 42x halves sh_over5 + 7x unknown market_family + 4x fh_over5 + 2x unparseable)",
-  "graded_picks_total": 1460,
+  "graded_picks_total": 2319,
   "dec_06": "202 W / 151 L / 0 push, hit rate 57.2%, ROI -12.0% (flat 1 unit, recomputed at re-pin)",
-  "dec_07": "31 W / 24 L / 1 push, hit rate 56.4%, ROI -21.5% (flat 1 unit, recomputed at re-pin)"
+  "dec_07": "65 W / 41 L / 1 push, hit rate 61.3%, profit -12.81 units (flat 1 unit, corrected grades folded in at the D-55 re-pin 10 Dec 2026 \u2014 supersedes the delivered-grades note 31 W / 24 L). 109 selections, 1 not_gradeable (Diriangen, total unrecoverable), 1 no_result (Mardin, no played result in the feed).",
+  "dec_08": "100 W / 56 L / 1 push, hit rate 64.1%, profit -12.91 units (flat 1 unit, D-12 market-id grading, recomputed at the D-55 re-pin 10 Dec 2026). 166 selections, 0 not_gradeable, 9 no_result. Supersedes the stale note (61 W / 41 L, the 102 decisive graded when the 9 Dec re-pin ran, before the D-12 re-score landed).",
+  "dec_09": "91 W / 49 L / 0 push, hit rate 65.0%, ROI -9.2% (flat 1 unit, recomputed at re-pin)",
+  "dec_10": "59 W / 38 L / 1 push, hit rate 60.8%, ROI -15.9% (flat 1 unit, recomputed at re-pin)",
+  "dec_11": "31 W / 18 L / 0 push, hit rate 63.3%, ROI -10.6% (flat 1 unit, recomputed at re-pin)",
+  "dec_12": "9 W / 5 L / 0 push, hit rate 64.3%, ROI -1.1% (flat 1 unit, recomputed at re-pin)"
  },
  "per_day": {
   "2026-12-02": {
-   "brier_market": 0.196696,
-   "brier_model": 0.199919,
-   "hit_rate": 0.708333,
-   "logloss_market": 0.598242,
-   "logloss_model": 0.595985,
-   "loss": 28,
-   "n_decisive": 96,
-   "win": 68
+   "n_decisive": 121,
+   "win": 90,
+   "loss": 31,
+   "logloss_model": 0.552362,
+   "logloss_market": 0.556304,
+   "brier_model": 0.181694,
+   "brier_market": 0.179929,
+   "hit_rate": 0.743802
   },
   "2026-12-03": {
-   "brier_market": 0.100903,
-   "brier_model": 0.1099,
-   "hit_rate": 0.873563,
-   "logloss_market": 0.346841,
-   "logloss_model": 0.373423,
-   "loss": 11,
-   "n_decisive": 87,
-   "win": 76
+   "n_decisive": 115,
+   "win": 97,
+   "loss": 18,
+   "logloss_model": 0.4167,
+   "logloss_market": 0.36452,
+   "brier_model": 0.127616,
+   "brier_market": 0.109068,
+   "hit_rate": 0.843478
   },
   "2026-12-04": {
-   "brier_market": 0.152316,
-   "brier_model": 0.149538,
-   "hit_rate": 0.809045,
-   "logloss_market": 0.477046,
-   "logloss_model": 0.47065,
-   "loss": 38,
-   "n_decisive": 199,
-   "win": 161
+   "n_decisive": 219,
+   "win": 175,
+   "loss": 44,
+   "logloss_model": 0.490612,
+   "logloss_market": 0.499202,
+   "brier_model": 0.157203,
+   "brier_market": 0.160577,
+   "hit_rate": 0.799087
   },
   "2026-12-05": {
-   "brier_market": 0.136802,
-   "brier_model": 0.136028,
-   "hit_rate": 0.827206,
-   "logloss_market": 0.446028,
-   "logloss_model": 0.43997,
-   "loss": 94,
-   "n_decisive": 544,
-   "win": 450
+   "n_decisive": 595,
+   "win": 489,
+   "loss": 106,
+   "logloss_model": 0.4486,
+   "logloss_market": 0.454282,
+   "brier_model": 0.1397,
+   "brier_market": 0.140322,
+   "hit_rate": 0.821849
   },
   "2026-12-06": {
-   "n_decisive": 353,
-   "win": 202,
-   "loss": 151,
-   "logloss_model": 0.699999,
-   "logloss_market": 0.691263,
-   "brier_model": 0.251732,
-   "brier_market": 0.247604,
-   "hit_rate": 0.572238
+   "n_decisive": 578,
+   "win": 389,
+   "loss": 189,
+   "logloss_model": 0.582015,
+   "logloss_market": 0.578662,
+   "brier_model": 0.202055,
+   "brier_market": 0.199816,
+   "hit_rate": 0.67301
   },
   "2026-12-07": {
-   "n_decisive": 55,
-   "win": 31,
-   "loss": 24,
-   "logloss_model": 0.66365,
-   "logloss_market": 0.603684,
-   "brier_model": 0.236377,
-   "brier_market": 0.210015,
-   "hit_rate": 0.563636
+   "n_decisive": 106,
+   "win": 65,
+   "loss": 41,
+   "logloss_model": 0.639897,
+   "logloss_market": 0.603088,
+   "brier_model": 0.224887,
+   "brier_market": 0.209135,
+   "hit_rate": 0.613208
+  },
+  "2026-12-08": {
+   "n_decisive": 156,
+   "win": 100,
+   "loss": 56,
+   "logloss_model": 0.615327,
+   "logloss_market": 0.580657,
+   "brier_model": 0.21507,
+   "brier_market": 0.200116,
+   "hit_rate": 0.641026
+  },
+  "2026-12-09": {
+   "n_decisive": 140,
+   "win": 91,
+   "loss": 49,
+   "logloss_model": 0.606852,
+   "logloss_market": 0.577404,
+   "brier_model": 0.214221,
+   "brier_market": 0.200669,
+   "hit_rate": 0.65
+  },
+  "2026-12-10": {
+   "n_decisive": 98,
+   "win": 60,
+   "loss": 38,
+   "logloss_model": 0.671394,
+   "logloss_market": 0.599542,
+   "brier_model": 0.236772,
+   "brier_market": 0.205948,
+   "hit_rate": 0.612245
+  },
+  "2026-12-11": {
+   "n_decisive": 51,
+   "win": 33,
+   "loss": 18,
+   "logloss_model": 0.699274,
+   "logloss_market": 0.622373,
+   "brier_model": 0.247256,
+   "brier_market": 0.216562,
+   "hit_rate": 0.647059
+  },
+  "2026-12-12": {
+   "n_decisive": 14,
+   "win": 9,
+   "loss": 5,
+   "logloss_model": 0.553143,
+   "logloss_market": 0.555312,
+   "brier_model": 0.190131,
+   "brier_market": 0.193798,
+   "hit_rate": 0.642857
   }
  },
- "pinned": "2026-12-08 WAT by the Decision 9 re-pin workflow (new scored day 2026-12-07 landed; evaluator v1.0.5, expected-value advance only \u2014 no scoring arithmetic, gate, bootstrap, or seed change)",
+ "pinned": "2026-12-13 WAT by the Decision 9 re-pin workflow (new scored day 2026-12-12 landed; evaluator v1.0.5, expected-value advance only \u2014 no scoring arithmetic, gate, bootstrap, or seed change)",
  "previous_baseline": {
-  "held_out_n_decisive": 1279,
-  "logloss_model": 0.523694,
-  "logloss_market": 0.523216,
-  "pinned": "2026-12-07 WAT by the Decision 9 re-pin workflow (new scored day 2026-12-06 landed; evaluator v1.0.5, expected-value advance only \u2014 no scoring arithmetic, gate, bootstrap, or seed change)"
+  "held_out_n_decisive": 2177,
+  "logloss_model": 0.539425,
+  "logloss_market": 0.526995,
+  "pinned": "2026-12-12 WAT by the Decision 9 re-pin workflow (new scored day 2026-12-11 landed; evaluator v1.0.5, expected-value advance only \u2014 no scoring arithmetic, gate, bootstrap, or seed change)"
  },
  "primary_gate_metric_log_loss": {
-  "model": 0.529465,
-  "market_raw_implied_1_over_odds": 0.526534,
-  "skill_vs_market": -0.002931,
+  "model": 0.539674,
+  "market_raw_implied_1_over_odds": 0.52756,
+  "skill_vs_market": -0.012114,
   "reproduced_from": "evaluator.py score_picks() over cumulative held-out p_raw vs fair=1/odds; recomputed at re-pin"
  },
  "retrospective_halves_sensitivity": {

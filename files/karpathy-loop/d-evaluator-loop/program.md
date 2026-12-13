@@ -290,3 +290,50 @@ Primary objective §1.1.1 and weekly-review delegation §1.11 added 3 Dec 2026
 per Peter's decisions (~12:34 WAT and ~11:47 WAT); staged in
 ~/workspace/scratch/karpathy-exit-review-prep-2026-12-03/program.md, landing in
 live files only at the Phase 1 exit review.*
+
+## 1.13 Current rules addendum (13 Dec 2026, Slice 6 re-pin disposition)
+
+This addendum brings program.md level with the rules the engine actually
+runs under. Where it conflicts with earlier sections, this section wins;
+the loop still never edits this file.
+
+- **C-plus every-fixture rule (Peter, 12 Dec 2026).** every fixture is
+  analysed and the story selector assigns its market. Negative EV, value,
+  confidence, thin-data, story or evidence labels are ranking penalties
+  only — they never block analysis, assignment or slip fill-up; slips fill
+  cleanest-first. A no-bet is only for kicked-off, no-markets, no-data or
+  SRL fixtures. The loop must never propose reintroducing a blocking gate
+  the C-plus rule removed; it may propose better penalty weights, measured
+  on labelled vs clean rows (evaluator v1.1 by_shadow split).
+- **Stale-odds gate removed (12 Dec 2026).** Analysis uses the day's
+  acquired odds however old; booking live-checks only market-gone and the
+  kickoff buffer. The stale-odds gate is not a loop variable.
+- **Story-first, measured by regime.** Selections are story-assigned
+  across every offered family; the same market may ship on two fixtures
+  that genuinely tell the same story, but false concentration is a defect.
+  Evaluator v1.1 reports legacy / story-first / C-plus regimes separately
+  so a pooled improvement cannot hide a regime regression.
+- **Evaluator v1.1 (13 Dec 2026).** evaluator v1.1 is a reporting layer
+  over the frozen v1.0.5 arithmetic: regime, family, story (pivoted),
+  shadow (thin-data), CLV with coverage, binary RPS (equal to Brier on
+  win/lose rows, labelled as such) and counterfactual transforms. The
+  gate is unchanged: log-loss primary, n >= 300, bootstrap 1,000 seed 7,
+  checker confirmation, weekly-review promotion. CLV with zero joined
+  coverage reports None — never imputed, never zero.
+- **P2-201 disposition.** P2-201 (temp_shrink T=1.5, alpha=0.5) is a
+  checker-confirmed KEEP, approved under standing delegation, landing
+  HELD until a landing-surface test (confidence vs ranking) plus full
+  suite and golden-master evidence exist. P2-203 is its component, never
+  double-landed. P2-202 temperature-only is discarded. The queue of record
+  is hypothesis_queue.json; every entry carries status, falsifier and
+  next step.
+- **H7 disposition.** H7-RT01 conditional_temperature is implemented as
+  an allow-listed walk-forward transform (prior-day gap only, no
+  same-day leakage) and graded by the same frozen evaluator; its own
+  falsifier retires it if it beats neither raw nor global T=1.5.
+  H7-RT02 (drop band_temperature) is accepted.
+- **Re-pin disposition, 12-13 Dec.** The 12 Dec scored day (18 picks, 14
+  decisive) is re-pinned into the held-out on 13 Dec 2026. The 13 Dec
+  board is NOT in the held-out until canonical scoring lands in the DB;
+  partial-cutoff audits never enter the evaluator. Per-day baseline rows
+  are recomputed for every held-out day at each re-pin.
