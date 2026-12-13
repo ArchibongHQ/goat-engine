@@ -1,5 +1,3 @@
-# @goat-ai/payments
-
-Paystack + Bachs entitlement; money gated, skeleton only.
-
-Phase 1 foundations scaffold (P1-05). No accounts, no spend, no subscriber data. Money/launch surfaces stay unbuilt until counsel + registration gates clear.
+# Payments local stub (Paystack hosted + Bachs)
+No live money, keys, network, or subscriber data. Paystack: hosted-checkout payload (kobo, NGN, callback, tier metadata; no card fields ever), webhook HMAC-SHA512 verify. Bachs: checkout stub + HMAC-SHA256 webhook mock — scheme unconfirmed, replace with provider spec before live use. Activation: verified-success + exact plan amount only, idempotent by reference, expiry = plan days. Plans: JJC ₦200/1d; Ọbọñg Owo ₦1,899/7d, ₦5,999/30d; Òdógwú ₦599/1d, ₦3,499/7d, ₦9,999/30d. Live wiring gated: counsel opinion, company registration, Paystack/Bachs merchant approval, Secure Vault keys.
+Run: node --test tests/
