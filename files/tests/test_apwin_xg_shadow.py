@@ -87,5 +87,21 @@ class ShadowRun(unittest.TestCase):
                                       slug_index=set(), fetch=lambda s: None)
             self.assertEqual(out["status"], "kill_switch")
 
+class SlugVariants(unittest.TestCase):
+    def test_suffix_prefix_variants(self):
+        s = {"everton-fc", "everton-de-vina-del-mar", "ss-lazio", "molde-fk",
+             "real-madrid-cf", "real-madrid-castilla-cf", "afc-bournemouth", "bournemouth-fc"}
+        self.assertEqual(apwin_xg.resolve_slug("Everton", s), "everton-fc")
+        self.assertEqual(apwin_xg.resolve_slug("Lazio", s), "ss-lazio")
+        self.assertEqual(apwin_xg.resolve_slug("Molde", s), "molde-fk")
+        self.assertEqual(apwin_xg.resolve_slug("Real Madrid", s), "real-madrid-cf")
+        self.assertEqual(apwin_xg.resolve_slug("Bournemouth", s), "bournemouth-fc")
+    def test_unique_token_superset(self):
+        s = {"brighton-hove-albion-fc", "brighton-and-hove-albion-u23"}
+        self.assertEqual(apwin_xg.resolve_slug("Brighton", s), "brighton-hove-albion-fc")
+    def test_ambiguous_superset_rejected(self):
+        s = {"norwich-city-fc", "norwich-united", "norwich-cbs-fc"}
+        self.assertIsNone(apwin_xg.resolve_slug("Norwich", s))
+
 if __name__ == "__main__":
     unittest.main()

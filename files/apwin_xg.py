@@ -84,8 +84,23 @@ def resolve_slug(team, slug_index, aliases=None):
     if cand and cand in slug_index:
         return cand
     exact = slugify(team)
-    if exact in slug_index and identity_ok(team, exact)[0]:
-        return exact
+    # Deterministic affix variants (APWin slugs carry fc/cf/sc/fk/ss/as
+    # affixes SportyBet names omit). Order fixed; seniority must match.
+    variants = [exact, f"{exact}-fc", f"fc-{exact}", f"afc-{exact}",
+                f"{exact}-cf", f"{exact}-sc", f"{exact}-fk", f"{exact}-sk",
+                f"ss-{exact}", f"as-{exact}"]
+    for v in variants:
+        if v in slug_index and identity_ok(team, v)[0]:
+            return v
+    # Unique token-superset candidate with matching seniority; ambiguous
+    # (e.g. Norwich City vs Norwich United) is rejected, never guessed.
+    toks = set(exact.split("-")) - {"fc", "cf", "sc", "afc"}
+    if toks:
+        cands = [s for s in slug_index
+                 if toks <= set(s.split("-")) and identity_ok(team, s)[0]
+                 and not (set(s.split("-")) & {"women", "girls", "femenino"})]
+        if len(cands) == 1:
+            return cands[0]
     return None
 
 def parse_team_page(md):
