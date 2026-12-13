@@ -60,7 +60,15 @@ def event(**kw):
 
 def coverage(**kw):
     c = {"odds_present_share": 1.0, "stats_present_share": 1.0, "xg_share": 1.0,
-         "weather_share": 1.0, "elo_share": 1.0, "leagues_total": 1}
+         "weather_share": 1.0, "elo_share": 1.0, "leagues_total": 1,
+         # Audit fix 8: non-empty payload share per family.
+         "payload_coverage": {
+             "avg_squad": {"unit": "team", "total": 2, "present": 2,
+                           "nonempty": 1, "empty_shell": 1,
+                           "present_share": 1.0, "nonempty_share": 0.5},
+             "funfacts": {"unit": "fixture", "total": 1, "present": 1,
+                          "nonempty": 1, "empty_shell": 0,
+                          "present_share": 1.0, "nonempty_share": 1.0}}}
     c.update(kw)
     return c
 
@@ -81,7 +89,8 @@ class ChecklistCase(unittest.TestCase):
         with open(os.path.join(self.dir, "events.json"), "w") as f:
             json.dump(self.ev, f)
         with open(os.path.join(self.dir, "coverage.json"), "w") as f:
-            json.dump(coverage(), f)
+            json.dump(getattr(self, "coverage_override", None)
+                      or coverage(), f)
         if self.slips is not None:
             with open(os.path.join(self.dir, "slips.json"), "w") as f:
                 json.dump(self.slips, f)
@@ -551,6 +560,21 @@ class TestAcquisition(ChecklistCase):
             out = json.load(f)
         items = {i["id"]: i for i in out["items"]}
         self.assertEqual(items["acq-enrich"]["status"], "WARN")
+
+    def test_enrich_missing_payload_coverage_warns(self):
+        # Audit fix 8: file-count shares alone must not PASS —
+        # usable non-empty payload share is unverified without
+        # payload_coverage.
+        self.coverage_override = coverage(payload_coverage=None)
+        code, items = self.check()
+        self.assertEqual(items["acq-enrich"]["status"], "WARN")
+        self.assertIn("non-empty", items["acq-enrich"]["evidence"])
+
+    def test_enrich_pass_quotes_nonempty_share(self):
+        code, items = self.check()
+        self.assertEqual(items["acq-enrich"]["status"], "PASS")
+        self.assertIn("avg_squad 1/2 (50% usable, 100% present)",
+                      items["acq-enrich"]["evidence"])
 
 
 class TestAnalysis(ChecklistCase):

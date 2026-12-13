@@ -2363,7 +2363,57 @@ def market_diversity_section(verdicts, events=None):
 
 
 
-def ad_wiring_section(verdicts, slips, events):
+def _payload_coverage_html(coverage):
+    """Audit fix 8: non-empty payload share per acquired family.
+
+    Present/file-count coverage overstates usable data (empty
+    shells: averagesquad 911/1250 empty on 13 Dec 2026), so the
+    board quotes usable share first. Fail-open with a plain
+    unavailable line when coverage.json predates payload_coverage.
+    """
+    payload = (coverage or {}).get("payload_coverage")
+    if not isinstance(payload, dict) or not payload:
+        return ("<h3>Payload coverage (non-empty share)</h3>"
+                "<p class='note'>Payload coverage unavailable: "
+                "coverage.json carries no payload_coverage "
+                "(non-empty payload share per family); present/"
+                "file-count shares overstate usable coverage.</p>")
+    rows = []
+    for family, row in sorted(
+            payload.items(),
+            key=lambda kv: (kv[1] or {}).get("nonempty_share", 0.0)
+            if isinstance(kv[1], dict) else 0.0):
+        if not isinstance(row, dict):
+            continue
+        rows.append(
+            f"<tr><td>{esc(family)}</td><td>{esc(row.get('unit', ''))}</td>"
+            f"<td>{row.get('nonempty', '?')}/{row.get('total', '?')}</td>"
+            f"<td>{(row.get('nonempty_share') or 0) * 100:.1f}%</td>"
+            f"<td>{row.get('present', '?')}/{row.get('total', '?')} "
+            f"({(row.get('present_share') or 0) * 100:.1f}%)</td>"
+            f"<td>{row.get('empty_shell', '?')}</td></tr>")
+    decisions = (coverage or {}).get("known_not_called_endpoints") or []
+    decision_line = ""
+    if decisions:
+        decision_line = (
+            "<p class='note'>Known-not-called endpoints (decision on "
+            "record, reference-only/unavailable, never pick inputs): "
+            + esc("; ".join(
+                f"{d.get('id')}={d.get('status')}"
+                for d in decisions if isinstance(d, dict)))
+            + ".</p>")
+    return ("<h3>Payload coverage (non-empty share)</h3>"
+            "<p class='note'>Usable = payload carries the section "
+            "analysis reads; present = a doc was stored. Empty "
+            "shells are a book-side data limit, recorded not "
+            "invented.</p>"
+            "<table><thead><tr><th>Family</th><th>Unit</th>"
+            "<th>Non-empty</th><th>Usable share</th><th>Present</th>"
+            "<th>Empty shells</th></tr></thead><tbody>"
+            + "".join(rows) + "</tbody></table>" + decision_line)
+
+
+def ad_wiring_section(verdicts, slips, events, coverage=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
     board honesty (coherence, odds age, category contents), market
     pricing coverage table, and selection family distribution.
@@ -2446,6 +2496,11 @@ def ad_wiring_section(verdicts, slips, events):
         except Exception as exc:
             parts.append(f"<p class='note'>Market coverage unavailable: "
                          f"{esc(str(exc))}</p>")
+    try:
+        parts.append(_payload_coverage_html(coverage))
+    except Exception as exc:
+        parts.append(f"<p class='note'>Payload coverage unavailable: "
+                     f"{esc(str(exc))}</p>")
     return "\n".join(parts)
 
 
@@ -2817,7 +2872,8 @@ def main(argv=None):
     # D-19 (10 Dec 2026): publish the frozen calibration (fit sample
     # size + Brier score) in the board header.
     calibration_html = _calibration_line_html(BASE)
-    ad_html = ad_wiring_section(verdicts_sorted, slips, events)
+    ad_html = ad_wiring_section(verdicts_sorted, slips, events,
+                                coverage=coverage)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">

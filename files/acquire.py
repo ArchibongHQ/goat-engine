@@ -1044,6 +1044,32 @@ cov = {
 # enrich_v2.py / the coordinator — see odds_coverage_gate above).
 odds_gate = odds_coverage_gate(n, cov["odds_present_count"])
 cov["odds_coverage_gate"] = odds_gate
+# Audit fix 8 (13 Dec 2026): coverage honesty. The shares above are
+# present/file-count shares; most gismo families arrive as empty
+# shells on a large share of fixtures/teams/seasons (13 Dec:
+# averagesquad 911/1250 empty, funfacts 390/625, topgoals 262/334,
+# topassists 303/334, injuries 273/334), so present-share overstates
+# usable coverage. payload_coverage records the NON-EMPTY payload
+# share per family next to the present share. This adds reporting
+# only: the odds-coverage gate above is unchanged and remains the
+# only analysis-blocking coverage gate.
+# Audit fix 9: known-not-called endpoints (KE/GH/ZM sister odds,
+# flexiblebet getOddsKey, livescore statistics-tab API) carry a
+# recorded reference-only/unavailable decision in coverage.json so
+# "not called" is a decision on record, not an oversight; the
+# independent cross-book reference is MSport, already wired.
+try:
+    import coverage_honesty as _ch
+    cov["payload_coverage"] = _ch.family_coverage(events)
+    cov["known_not_called_endpoints"] = _ch.ENDPOINT_DECISIONS
+    cov["cross_book_reference"] = _ch.CROSS_BOOK_REFERENCE
+except Exception as _e:
+    # Fail-open for acquisition, fail-visible for honesty: the run
+    # checklist WARNs when payload_coverage is absent, so a missing
+    # module in the run folder cannot silently restore file-count
+    # coverage claims.
+    note("coverage_honesty", f"payload coverage failed: {_e}")
+    cov["payload_coverage"] = None
 # worst 5 leagues by coverage
 from collections import defaultdict
 by_league = defaultdict(lambda: {"n": 0, "odds": 0, "stats": 0, "xg": 0, "weather": 0, "elo": 0})
@@ -1070,6 +1096,15 @@ report.append(f"Total events analysed: {n} (Bookie fixtures kicking off 2 Dec WA
 report.append(f"Odds coverage: {cov['odds_present_count']}/{n} = {cov['odds_present_share']:.1%}")
 report.append(f"Odds-coverage gate (Stage 4, Fix 2): {odds_gate['status']} — coverage {odds_gate['odds_coverage']:.1%} vs threshold {odds_gate['threshold']:.0%} (analysis may proceed: {odds_gate['analysis_may_proceed']})")
 report.append(f"Stats (gismo match_info) coverage: {cov['stats_present_count']}/{n} = {cov['stats_present_share']:.1%}")
+if cov.get("payload_coverage"):
+    # Fix 8: usable (non-empty) share per family, worst first —
+    # present/file-count share alone overstates coverage.
+    report.extend(_ch.summary_lines(cov["payload_coverage"]))
+    report.append("Known-not-called endpoints (fix 9, decision on record in coverage.json): "
+                  + "; ".join(f"{d['id']}={d['status']}" for d in cov["known_not_called_endpoints"])
+                  + f"; cross-book reference: {cov['cross_book_reference']['source']} (reference-only, never a pick input)")
+else:
+    report.append("Payload coverage (non-empty share per family): UNAVAILABLE — coverage_honesty module failed; present/file-count shares above overstate usable coverage")
 report.append(f"xG enrichment: {cov['xg_share']:.1%} | Weather: {cov['weather_share']:.1%} | Elo: {cov['elo_share']:.1%}")
 report.append(f"Leagues: {cov['leagues_total']} | FotMob teams indexed: {cov['fotmob_teams_indexed']} | beyondELO teams: {cov['beyondelo_teams_indexed']} | FootyMetrics leagues matched: {cov['footymetrics_leagues_matched']}")
 report.append(f"Bookable on Bookie Mexico: yes={cov['bookable_on_mexico']['yes']} no={cov['bookable_on_mexico']['no']} unknown={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; no fixture dropped from analysis)")

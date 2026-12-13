@@ -982,14 +982,63 @@ def main():
                     actual = (sum(1 for e in events if (e.get("statscoverage") or {}).get(key)) / n) if n else 0
                     if abs(actual - coverage[cov_key]) > 0.02:
                         mismatches.append(f"{cov_key} claimed {coverage[cov_key]:.3f} vs actual {actual:.3f}")
+                # Audit fix 8 (13 Dec 2026): present/file-count shares
+                # overstate usable coverage — most gismo families
+                # arrive as empty shells on a large share of slots
+                # (averagesquad 911/1250 empty on 13 Dec). PASS now
+                # also requires payload_coverage (non-empty payload
+                # share per family, written by acquire.py via
+                # coverage_honesty) and quotes the worst families'
+                # usable share. Missing/inconsistent payload coverage
+                # WARNs (non-blocking item; the odds gate is
+                # unchanged) instead of passing on file counts alone.
+                payload = coverage.get("payload_coverage")
+                payload_problem = None
+                worst_payload = []
+                if not isinstance(payload, dict) or not payload:
+                    payload_problem = (
+                        "payload_coverage missing from coverage.json: "
+                        "usable non-empty payload share per family "
+                        "unverified (present/file-count shares "
+                        "overstate coverage)")
+                else:
+                    for fam, row in payload.items():
+                        if not isinstance(row, dict) or not all(
+                                isinstance(row.get(k), (int, float))
+                                and not isinstance(row.get(k), bool)
+                                for k in ("total", "present", "nonempty",
+                                          "nonempty_share")) or not (
+                                0 <= row["nonempty"] <= row["present"]
+                                <= row["total"]) or not (
+                                0 <= row["nonempty_share"] <= 1):
+                            payload_problem = (
+                                f"payload_coverage[{fam}] inconsistent: "
+                                f"{row!r}")
+                            break
+                    else:
+                        worst_payload = sorted(
+                            payload.items(),
+                            key=lambda kv: kv[1]["nonempty_share"])[:3]
                 if mismatches:
                     set_("acq-enrich", "WARN", "coverage share mismatch: " + "; ".join(mismatches))
+                elif payload_problem:
+                    set_("acq-enrich", "WARN", payload_problem)
                 else:
                     set_("acq-enrich", "PASS",
                          f"odds {coverage['odds_present_share'] * 100:.0f}% · stats {coverage['stats_present_share'] * 100:.0f}% · "
                          f"xG {coverage['xg_share'] * 100:.1f}% · weather {coverage['weather_share'] * 100:.1f}% · "
                          f"Elo {coverage['elo_share'] * 100:.1f}% · {coverage.get('leagues_total', '?')} leagues "
-                         f"(spot-checked against events.json statscoverage)")
+                         f"(spot-checked against events.json statscoverage) · "
+                         f"non-empty payload share, worst families: "
+                         + ", ".join(
+                             f"{fam} {row['nonempty']}/{row['total']} "
+                             f"({row['nonempty_share'] * 100:.0f}% usable, "
+                             f"{row['present_share'] * 100:.0f}% present)"
+                             if isinstance(row.get("present_share"),
+                                           (int, float))
+                             else f"{fam} {row['nonempty']}/{row['total']} "
+                                  f"({row['nonempty_share'] * 100:.0f}% usable)"
+                             for fam, row in worst_payload))
         else:
             set_("acq-enrich", "WARN", "coverage.json missing")
     else:

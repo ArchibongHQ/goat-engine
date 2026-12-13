@@ -4354,3 +4354,14 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed (branch fix/audit-6-7; fold-in renumbers if needed)
 - Fix: adapter + story_selector feed avg-squad formation as UNCONFIRMED lineups (half prior, present-only, per-side provenance; confirmed XI wins); formation_input carries `source`. `players[]` distilled to identity+position in enrich/early-enrich `distill_additions.avg_squad_players` + tactical val cell + report row stating player markets not priced; `market_register.NON_GOALS` records player_props/anytime_goalscorer as explicit non-goals (record_only, never priced without a player model). Sweep keeps `listing_markets` snapshot + timestamp in fixtures.json; acquire records `odds.listing_freshness` cross-check (recorded, never overwrites detail) and the retry reads the fixtures shape via `listing_snapshot.listing_market_count`.
 - Verifier: `files/tests/test_audit_fix_6_7.py` (14 tests).
+
+
+### F-353 — Coverage honesty + known-not-called endpoint decisions (audit fixes 8-9)
+- Date: 2026-12-13
+- Severity: MEDIUM
+- Source: SportyBet + Sportradar data-completeness audit 13 Dec 2026, recommended fixes 8-9.
+- Claim: coverage gates/reports quoted present/file-count shares while most gismo families arrived as empty shells (averagesquad 911/1250 empty, funfacts 390/625, topgoals 262/334, topassists 303/334, injuries 273/334, season-goals 197/334); KE/GH/ZM sister odds, flexiblebet getOddsKey and the livescore statistics-tab API were known but not called with no decision on record.
+- Evidence: audit report endpoint inventory + empty-shell counts (predicates in coverage_honesty reproduce them exactly from the 13 Dec raw cache); getOddsKey logged-out probe 13 Dec 2026 HTTP 200 bizCode 10000 returning the flexi-bet oddsKey ladder; build_consensus.py sister-country exclusion; enrich_v2.py parse_livescore_html docstring.
+- Status: fixed
+- Fix: files/coverage_honesty.py (per-family non-empty payload share, fixture/team/season units deduped) wired into acquire.py coverage.json payload_coverage + report.md, build_report.py board payload-coverage table, run_checklist.py acq-enrich (PASS requires payload_coverage, quotes worst usable shares; odds gate unchanged). ENDPOINT_DECISIONS register (sister odds reference-only, getOddsKey reference-only, livescore stats API unavailable; none a pick input or independent book) copied into coverage.json; MSport remains the wired independent cross-book reference. Record: docs/endpoint-decisions.md.
+- Verifier: files/tests/test_audit_8_9_coverage_endpoints.py; files/tests/test_run_checklist.py acq-enrich payload tests.
