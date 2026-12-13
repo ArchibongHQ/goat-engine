@@ -4221,7 +4221,14 @@ def category_rank_key(cat, v):
         return (pen, 0, -conv[0], -conv[1], -conv[2], -conv[3],
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
-    if build.get("best_line_families"):
+    if rk not in ("edge", "story_conviction", "calibrated_p"):
+        # Legacy combined_score (flag OFF) and any locked-out key
+        # (sharp_edge, D-13) keep the combined-score order.
+        return (-labelled_score(v),
+                -(_num(v.get("raw_prob")) or 0.0),
+                str(v.get("kickoff_wat") or ""),
+                str(v.get("eventId") or ""))
+    if build.get("best_line_families") and rk == "edge":
         return (penalty_pts(v),
                 -(_num(v.get("value_edge")) or 0.0),
                 -labelled_score(v),
