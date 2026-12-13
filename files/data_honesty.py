@@ -172,6 +172,17 @@ def reconcile(v, story=None, now=None, event=None):
                   else None)
     v["data_score_published"] = published
     v["data_score_divergence"] = divergence
+    # Slice 3 P0 item 5: divergence resolved on the record, not just
+    # labelled. The two rubrics differ by construction (F-345), so
+    # the resolution is one authoritative score with the other
+    # preserved and printed — never averaged, never cherry-picked.
+    v["data_score_divergence_resolution"] = (
+        "published = story core-enrichment score %.0f; legacy "
+        "verdict score %.0f preserved for audit, not averaged; "
+        "thin judged on the published score"
+        % (story_data, verdict_data)
+        if story_data is not None and verdict_data is not None else
+        "single score present; no divergence to resolve")
     if published is not None:
         bd["data"] = published
     story_thin = bool(story.get("thin_data", v.get("story_thin_data")))

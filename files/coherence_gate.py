@@ -70,6 +70,12 @@ RAW_EDGE_QUARANTINE_PTS = 10.0
 # the family (halves claimed edge has repeatedly not realised).
 HALVES_SHRINK_KEEP = 0.35
 HALVES_FAMILIES = ("halves", "both_halves", "second_half_goals")
+# Slice 3 P0 (13 Dec audit item 5): the NE28 thin-data -5 discount
+# (goat_scoring.THIN_DISCOUNT) must survive this normalise. Before,
+# confidence was recomputed as raw - band only, silently refunding
+# the discount: thin median confidence printed 60.1 on 13 Dec.
+THIN_DISCOUNT_PTS = 5.0
+DATA_FLOOR = 40.0
 
 
 def _num(x):
@@ -136,6 +142,17 @@ def shrunk_both_halves(v):
     shrunk = (rate * n + prior * BH_PRIOR_WEIGHT) / (n + BH_PRIOR_WEIGHT)
     return round(shrunk * 100.0, 1)
 
+
+
+def is_thin(v):
+    """Thin on the published (story core-enrichment) basis: the flag,
+    the story flag, or a published score under the floor. The legacy
+    verdict score alone does not make a fixture thin (F-345: that
+    rubric never saw the core enrichment)."""
+    if v.get("thin_data") or v.get("story_thin_data"):
+        return True
+    published = _num(v.get("data_score_published"))
+    return published is not None and published < DATA_FLOOR
 
 
 def _family(v):
@@ -330,8 +347,11 @@ def normalise(v):
     v["raw_prob"] = round(raw, 1)
     split = push_split(v, raw=raw)
     discount = band_discount(implied)
+    thin_discount = THIN_DISCOUNT_PTS if is_thin(v) else 0.0
+    v["thin_discount_pts"] = thin_discount
     win_cal = round(min(split["win"],
-                        max(0.0, split["win"] - discount)), 1)
+                        max(0.0, split["win"] - discount
+                            - thin_discount)), 1)
     odds = _num(v.get("odds"))
     ev = ev_pts(split["win"], split["push"], odds)
     if is_dnb(v) and split["push"] < 100.0:
@@ -344,7 +364,8 @@ def normalise(v):
     v["calibration_fitted_discount_pts"] = fitted_discount(implied)
     v["calibration_basis"] = (
         "f7_interim_fitted_discount_applied" if discount > 0 else
-        "f7_interim_fitted_uplift_not_credited")
+        "f7_interim_fitted_uplift_not_credited") + (
+        "+thin_discount_5" if thin_discount else "")
     v["confidence"] = win_cal
     v["confidence_basis"] = "calibrated_unconditional_win_prob"
     v["raw_edge"] = round(raw - implied, 1)
@@ -415,6 +436,127 @@ def _data_date_text(v):
     return None
 
 
+_NARRATIVE_RE = re.compile(
+    r"\b(form|h2h|head[- ]to[- ]head|season|elo|weather|venue|"
+    r"preview|expected goals|model rates|lambda|injuries|lineup|"
+    r"news|last[- ](?:5|10)|home record|away record|unbeaten|"
+    r"clean sheets?|both teams|over 2\.5 h)\b", re.IGNORECASE)
+_PICK_SENTENCE_RE = re.compile(
+    r"^\s*(pick|runner-up|research pick)\b|raw probability|"
+    r"combined score|calibrated (?:value )?edge|research pick was|"
+    r"@\s*\d+\.\d+", re.IGNORECASE)
+
+
+def fixture_narrative(v):
+    """Fixture-level data sentences restored from the pre-assignment
+    rationale (Slice 3 P0 item 4). The F-351 template dropped the
+    whole data story (0/625 final rationales mentioned form/xG/H2H/
+    news/gaps on 13 Dec; median 371 vs 916 chars pre-assignment).
+    Only market-independent sentences ride along: pick/runner-up
+    sentences, stale odds and old-market text never do."""
+    src = v.get("rationale_pre_assignment") or ""
+    if not src:
+        return ""
+    old = str(v.get("pick_changed_from") or "").strip().lower()
+    kept, total = [], 0
+    for sent in re.split(r"(?<=\.)\s+(?=[A-Z(])", src.strip()):
+        s = sent.strip()
+        if not s or _PICK_SENTENCE_RE.search(s):
+            continue
+        if old and old in s.lower():
+            continue
+        if not _NARRATIVE_RE.search(s):
+            continue
+        if total + len(s) > 700 or len(kept) >= 5:
+            break
+        kept.append(s if s.endswith(".") else s + ".")
+        total += len(s)
+    return " ".join(kept)
+
+
+def audit_stale(v):
+    """(stale, described) for the evidence audit vs the final market.
+
+    Stale when the audit carries a market/outcome that is not the
+    assigned one, or its evidence text names the pre-assignment pick
+    and never the assigned outcome. A stale audit is labelled and
+    excluded from the rationale, never printed as if it judged the
+    shipped leg (13 Dec audit item 4)."""
+    ea = (v.get("goal_verifier") or {}).get("evidence_audit") or {}
+    if not ea:
+        return False, ""
+    market, outcome = v.get("market") or "", v.get("outcome") or ""
+    a_market, a_outcome = ea.get("market"), ea.get("outcome")
+    if a_market or a_outcome:
+        described = "%s %s" % (a_market or "", a_outcome or "")
+        stale = bool((a_market and a_market != market)
+                     or (a_outcome and a_outcome != outcome))
+        return stale, described.strip()
+    old = str(v.get("pick_changed_from") or "").strip()
+    evidence = str(ea.get("evidence") or "")
+    if old and old.lower() in evidence.lower() and (
+            not outcome or outcome.lower() not in evidence.lower()):
+        return True, old
+    return False, "%s %s" % (market, outcome)
+
+
+def gaps_and_sources(v):
+    """Data score, divergence resolution, thin discount, and the
+    xG/news/preview absence printed on every rationale (item 5:
+    xG 0/625, previews 0/625, news rows 23/625 on 13 Dec, none of
+    it printed). Absence is stated, never silently omitted."""
+    bits = []
+    published = _num(v.get("data_score_published"))
+    if published is None:
+        published = _num((v.get("score_breakdown") or {}).get("data"))
+    if published is not None:
+        bits.append("Data score %.0f/100 (%s)" % (
+            published, v.get("data_score_basis")
+            or "story core-enrichment"))
+    story = _num(v.get("story_data_100"))
+    legacy = _num(v.get("verdict_data_score"))
+    div = _num(v.get("data_score_divergence"))
+    if div is None and story is not None and legacy is not None:
+        div = abs(story - legacy)
+    if div is not None and story is not None and legacy is not None:
+        bits.append("score divergence %.0f pts (story %.0f vs legacy "
+                    "verdict %.0f; published is the story score, "
+                    "not averaged)" % (div, story, legacy))
+    if is_thin(v):
+        bits.append("thin discount -%.1f pts applied to confidence"
+                    % (_num(v.get("thin_discount_pts"))
+                       or THIN_DISCOUNT_PTS))
+    kind = str(v.get("xg_kind") or "none").lower()
+    if kind in ("", "none"):
+        bits.append("xG: Not publicly available (no engine xG input)")
+    else:
+        bits.append("xG: %s (source %s)" % (
+            kind, v.get("xg_source") or "Not publicly available"))
+    rows = _num(v.get("news_rows_verified"))
+    if rows is None or rows <= 0:
+        bits.append("news: no verified news rows")
+    else:
+        bits.append("news: %.0f verified row(s)" % rows)
+    previews = _num(v.get("previews_found"))
+    bits.append("previews found: %.0f" % previews
+                if previews is not None
+                else "previews found: Not publicly available")
+    sources = []
+    oc = v.get("odds_check") or {}
+    if oc.get("odds_source"):
+        sources.append("odds %s" % oc["odds_source"])
+    for key in ("data_sources", "sources_used", "sources"):
+        val = v.get(key)
+        if isinstance(val, (list, tuple)) and val:
+            sources.extend(str(x) for x in val)
+        elif isinstance(val, str) and val:
+            sources.append(val)
+    bits.append("sources: %s" % (", ".join(dict.fromkeys(sources))
+                                 if sources
+                                 else "Not publicly available"))
+    return "Data & gaps: " + "; ".join(bits) + "."
+
+
 def regenerate_rationale(v, labels=None):
     """Canonical rationale from the final assigned fields (F-351).
 
@@ -462,8 +604,27 @@ def regenerate_rationale(v, labels=None):
     if isinstance(sp, dict) and sp.get("market"):
         parts.append("Story pick: %s %s." % (sp.get("market"),
                                              sp.get("outcome") or ""))
-    if v.get("thin_data"):
+    if is_thin(v):
         parts.append("THIN DATA: thin-data flag is set for this fixture.")
+    narrative = fixture_narrative(v)
+    if narrative:
+        parts.append("Fixture data: " + narrative)
+    parts.append(gaps_and_sources(v))
+    stale, described = audit_stale(v)
+    v["evidence_audit_stale"] = stale
+    ea = (v.get("goal_verifier") or {}).get("evidence_audit") or {}
+    if ea and stale:
+        parts.append("Evidence audit stale: described %s, not the "
+                     "assigned %s %s; excluded from this rationale."
+                     % (described, v.get("market") or "",
+                        v.get("outcome") or ""))
+    elif ea and ea.get("verdict"):
+        delta = _num(ea.get("delta_pts"))
+        parts.append("Evidence audit (%s %s): %s%s."
+                     % (v.get("market") or "", v.get("outcome") or "",
+                        ea["verdict"],
+                        (" (delta %.1f pts)" % delta)
+                        if delta is not None else ""))
     date = _data_date_text(v)
     parts.append("Data date: %s." % (date or "Not publicly available"))
     if labels:
