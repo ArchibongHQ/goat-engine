@@ -34,7 +34,8 @@ Adaptations:
     on-target + off-target + blocked; cards = yellow + red), "n" =
     matches_with_data, and seq_<family> from the usable per-match
     sequences. Sides with no usable data get n=0 (league-mean path).
-  * enrichment: {"injuries": <gismo confirmed-injuries list or []>,
+  * enrichment: {"injuries": {side: {top_scorer_out,
+    missing_usual_starters, confirmed_missing}} (F-353),
     "previews": [], "half_timeline": None}. Previews are not in the
     archive (they live in the analysis batches); half-level RAW
     timelines are not in the archive either (goal_timing_halves is
@@ -228,12 +229,54 @@ def enrichment_for(enr_entry, as_of=None):
         return {}
     nested = enr_entry.get("enrichment") or {}
     sa = nested.get("squad_availability") or {}
-    injuries = []
+    # F-353 fix 3: story_selector consumes injuries as
+    # {side: {top_scorer_out, missing_usual_starters}}; the adapter
+    # used to pass a flat name list, so the availability factor was
+    # shape-dead (always 1.0). Build the decision shape from the
+    # confirmed gismo list (FotMob as fallback only, never summed --
+    # sources overlap). missing_usual_starters counts confirmed
+    # missing (missing flag set, not doubtful); usual-starter status
+    # is not in the payload, so the count is confirmed absences and
+    # the factor's own excess-beyond-first rule carries the caution.
+    # top_scorer_out matches a confirmed-missing player against the
+    # season top-scorers list by surname + first initial (payload
+    # name formats differ: "Segal, Gabe" vs "Segal, Gabriel North").
+    leaders = (((nested.get("season_leaders") or {}).get("top_scorers")
+                or {}).get("value") or [])
+
+    def _name_key(name):
+        if not name:
+            return None
+        parts = [p.strip().lower() for p in str(name).replace(",", " ").split()
+                 if p.strip()]
+        if not parts:
+            return None
+        return (parts[0], parts[1][0] if len(parts) > 1 else "")
+
+    leader_keys = {_name_key(l.get("name")) for l in leaders
+                   if isinstance(l, dict)}
+    leader_keys.discard(None)
+    injuries = {}
     for side in ("home", "away"):
         blk = (sa.get(side) or {}).get("confirmed_injuries_gismo") or {}
         vals = blk.get("value")
-        if isinstance(vals, list):
-            injuries.extend(vals)
+        if not isinstance(vals, list) or not vals:
+            blk = (sa.get(side) or {}).get("confirmed_injuries_fotmob") or {}
+            vals = blk.get("value")
+        vals = vals if isinstance(vals, list) else []
+        missing = [v for v in vals if isinstance(v, dict)
+                   and v.get("missing") not in (0, False, "0")
+                   and not v.get("doubtful")]
+        # FotMob rows carry no missing flag: listed = injured there.
+        if vals and all(v.get("missing") is None for v in vals
+                        if isinstance(v, dict)):
+            missing = [v for v in vals if isinstance(v, dict)]
+        injuries[side] = {
+            "top_scorer_out": any(
+                _name_key(v.get("player")) in leader_keys for v in missing),
+            "missing_usual_starters": len(missing),
+            "confirmed_missing": [v.get("player") for v in missing],
+        }
     # Slice C (D17): pass lineups through when a future enrichment
     # step populates them (no "lineups" key exists in the 2 Dec archive).
     lineups = enr_entry.get("lineups")  # or None

@@ -324,31 +324,10 @@ GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
 # carry both through. `outcomes` keeps its old shape (desc -> odds) so every
 # existing consumer is unaffected.
 def _flatten_markets(mkts):
-    flat = []
-    for m in mkts:
-        outs = {}
-        out_probs = {}
-        for o in m.get("outcomes") or []:
-            desc = o.get("desc", "")
-            try:
-                outs[desc] = float(o.get("odds"))
-            except (TypeError, ValueError):
-                outs[desc] = None
-            # FIX-FIRST (review F9): omit a missing probability instead
-            # of storing None — an all-None market used to read as
-            # "present" in enrich and got marked Verified with no real
-            # number behind it. B's reader skips an empty dict.
-            try:
-                _pb = float(o.get("probability"))
-            except (TypeError, ValueError):
-                _pb = None
-            if _pb is not None:
-                out_probs[desc] = _pb
-        flat.append({"id": m.get("id"), "name": m.get("name"), "desc": m.get("desc"),
-                     "group": m.get("group"), "status": m.get("status"), "outcomes": outs,
-                     "outcomes_probability": out_probs,
-                     "lastOddsChangeTime": m.get("lastOddsChangeTime")})
-    return flat
+    """Shared flattener (market_flatten.py, F-353): specifier kept,
+    inactive outcomes excluded from priced outcomes."""
+    from market_flatten import flatten_markets as _flat
+    return _flat(mkts)
 
 
 def _latest_odds_change(flat):
