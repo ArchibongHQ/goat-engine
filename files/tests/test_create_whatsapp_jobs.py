@@ -124,3 +124,50 @@ class JobsCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class F354DeliveryRegistration(JobsCase):
+    """F-354 (13 Dec 2026): job files written to crons/runonce/ are NOT
+    registered with the scheduler (read-only copies); the 06:10/07:15
+    WhatsApp jobs never fired. Also snake_case slip categories vs
+    display-name codes keys duplicated every slip line, and no
+    main_chat package was written, failing the deliver stage."""
+
+    def _snake_case_codes(self):
+        with open(os.path.join(self.run, "codes.json"), "w") as f:
+            json.dump({"date": DATE,
+                       "codes": {"3 odds": "J01G9U", "100 odds": "TH43UT",
+                                 "xG 10": ""},
+                       "slips": [{"category": "three_odds",
+                                  "display_name": "3 odds",
+                                  "code": "J01G9U", "status": "booked",
+                                  "legs": 5, "combined_odds": 2.42},
+                                 {"category": "hundred_odds",
+                                  "display_name": "100 odds",
+                                  "code": "TH43UT", "status": "booked",
+                                  "legs": 11, "combined_odds": 56.99}]}, f)
+
+    def test_snake_case_categories_do_not_duplicate_slip_lines(self):
+        self._snake_case_codes()
+        lines = cw.slip_lines(self.run, DATE)
+        self.assertEqual(lines.count("- 3 odds: J01G9U — 5 legs @2.42"), 1)
+        self.assertFalse(any("? legs" in ln for ln in lines), lines)
+        self.assertTrue(any(ln.startswith("- xG 10:") for ln in lines))
+
+    def test_main_chat_package_and_job_specs_written(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        pkg = os.path.join(self.run, "main_chat_board_delivery.txt")
+        self.assertTrue(os.path.exists(pkg))
+        text = open(pkg, encoding="utf-8").read()
+        self.assertIn("J01G9U", text)
+        self.assertIn("report.html", text)
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
+        ids = [s["id"] for s in specs["jobs"]]
+        self.assertEqual(ids, [f"goat-board-whatsapp-{DATE}",
+                               f"goat-all-fixtures-whatsapp-{DATE}"])
+        for s in specs["jobs"]:
+            self.assertEqual(s["delivery_chat_id"],
+                             "63900d8c-9e95-41f7-9cae-791f1141a763")
+            self.assertIn("body", s)
+        self.assertFalse(specs["registered"])

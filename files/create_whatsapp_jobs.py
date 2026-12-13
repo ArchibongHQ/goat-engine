@@ -91,9 +91,18 @@ def board_order(config, codes_slips, codes_dict):
         order = []
     names = [s.get("category") for s in codes_slips
              if isinstance(s, dict) and s.get("category")]
+    # F-354: slips carry snake_case categories + display_name, while
+    # codes{} is keyed by display name -- the same slip under two
+    # names. A codes key matching a slip's display_name is that slip,
+    # never a second line (13 Dec duplicated every slip with '? legs').
+    display_to_category = {
+        s["display_name"]: s["category"] for s in codes_slips
+        if isinstance(s, dict) and s.get("display_name")
+        and s.get("category")}
     for name in list(codes_dict.keys()):
-        if name not in names:
+        if name not in names and name not in display_to_category:
             names.append(name)
+    order = [display_to_category.get(n, n) for n in order]
     ordered = [n for n in order if n in names]
     ordered += [n for n in names if n not in ordered]
     return ordered
@@ -358,6 +367,52 @@ def build_feeling_lucky_body(run_dir, date_str):
     )
 
 
+def write_main_chat_package(run_dir, date_str, corrected):
+    """F-354: the main-chat presentation package, written by the
+    delivery step itself. Previously an agent wrote
+    main_chat_board_delivery.txt by hand; on 13 Dec nobody did, so
+    validate_delivery_plan failed the deliver stage even though the
+    board was presented in chat."""
+    n_fx, n_sel, n_nb = counts(run_dir)
+    lines = slip_lines(run_dir, date_str)
+    label = day_label(date_str)
+    text = (
+        f"{'Corrected board' if corrected else 'Board'} for {label} — "
+        f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets.\n\n"
+        "Slips (load the code — the codes are verified):\n"
+        + "\n".join(lines)
+        + f"\n\nReport: {os.path.join(run_dir, 'report.html')}"
+        + f"\nAll fixtures: "
+          f"{os.path.join(run_dir, f'all_fixtures_{date_str}.html')}\n")
+    path = os.path.join(run_dir, "main_chat_board_delivery.txt")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    return path
+
+
+def write_job_specs(run_dir, date_str, jobs):
+    """F-354: job files under crons/runonce/ are read-only copies of
+    saved definitions -- writing one does NOT register it with the
+    scheduler (13 Dec: both WhatsApp jobs 'verified' on disk, neither
+    ever fired). Emit the exact specs so the coordinator registers
+    each with cron.add and confirms via cron.list; until then the
+    jobs are explicitly unregistered."""
+    doc = {"run_date": date_str, "registered": False,
+           "note": "Register each job with cron.add (runonce, "
+                   "Africa/Lagos, delivery to delivery_chat_id) and "
+                   "confirm in cron.list. Job files on disk alone "
+                   "never fire.",
+           "jobs": jobs}
+    path = os.path.join(run_dir, "whatsapp_job_specs.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+    os.replace(tmp, path)
+    return path
+
+
 def create(args):
     run_dir = args.run_dir
     date_str = args.date or os.path.basename(os.path.normpath(run_dir))
@@ -396,11 +451,23 @@ def create(args):
               file=sys.stderr)
         return 1
     print(f"create_whatsapp_jobs: wrote {board_path}")
+    specs = [{"id": board_id,
+              "title": f"GOAT AI — Board on WhatsApp, {date_str}",
+              "at": board_at, "timezone": "Africa/Lagos",
+              "delivery_chat_id": WHATSAPP_CHAT_ID, "body": board_body}]
+    try:
+        pkg = write_main_chat_package(run_dir, date_str, args.corrected)
+        print(f"create_whatsapp_jobs: wrote {pkg}")
+    except (OSError, ValueError) as e:
+        print(f"create_whatsapp_jobs: main-chat package failed: {e}",
+              file=sys.stderr)
+        return 1
     if fx_missing:
         print(f"create_whatsapp_jobs: WARNING — all-fixtures file missing "
               f"({fx_path}); all-fixtures WhatsApp job NOT created. "
               f"Re-run this script once the file exists (exit 2).",
               file=sys.stderr)
+        write_job_specs(run_dir, date_str, specs)
         board_ok, _ = verify_jobs(args.crons_dir, date_str)
         if not board_ok:
             print("create_whatsapp_jobs: verification FAILED — board job "
@@ -421,6 +488,10 @@ def create(args):
               file=sys.stderr)
         return 1
     print(f"create_whatsapp_jobs: wrote {fx_job}")
+    specs.append({"id": fx_id,
+                  "title": f"GOAT AI — All-fixtures on WhatsApp, {date_str}",
+                  "at": fx_at, "timezone": "Africa/Lagos",
+                  "delivery_chat_id": WHATSAPP_CHAT_ID, "body": fx_body})
     # Feeling Lucky job (F-336): created here too when its message
     # exists, self-recording -- hand-created jobs never recorded.
     fl_path = os.path.join(run_dir, "feeling_lucky_message.txt")
@@ -438,10 +509,14 @@ def create(args):
             print(f"create_whatsapp_jobs: feeling-lucky job: {e}",
                   file=sys.stderr)
             return 1
+    write_job_specs(run_dir, date_str, specs)
     board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
     if board_ok and fx_ok:
-        print(f"create_whatsapp_jobs: verified — both WhatsApp jobs exist "
-              f"for {date_str} (wa-deliver)")
+        print(f"create_whatsapp_jobs: job files written for {date_str} "
+              f"but NOT registered with the scheduler — register each "
+              f"spec in whatsapp_job_specs.json with cron.add and "
+              f"confirm in cron.list before calling wa-deliver done "
+              f"(F-354: files on disk never fire)")
         return 0
     print("create_whatsapp_jobs: verification FAILED — "
           f"board={board_ok} all-fixtures={fx_ok}", file=sys.stderr)

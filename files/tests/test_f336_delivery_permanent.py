@@ -193,3 +193,38 @@ class DeterminismManifestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class F354PostFireWhatsAppGapTest(DeliverValidationTest):
+    """F-354: a WhatsApp job FILE is not a scheduled job. After its
+    fire time + grace with no ledger SENT, validate must name a gap
+    instead of 'job scheduled (self-records)' forever."""
+
+    def test_past_fire_job_file_without_ledger_is_gap(self):
+        from datetime import datetime, timedelta, timezone
+        wat = timezone(timedelta(hours=1))
+        for artifact in ("codes_text", "report.html", "all_fixtures"):
+            self._sent(artifact)
+        open(os.path.join(self.crons,
+                          f"goat-board-whatsapp-{DATE}"
+                          f"__runonce@{DATE}T06:10:00.md"), "w").write("x")
+        open(os.path.join(self.crons,
+                          f"goat-all-fixtures-whatsapp-{DATE}"
+                          f"__runonce@{DATE}T07:15:00.md"), "w").write("x")
+        open(os.path.join(self.run, "main_chat_board_delivery.txt"),
+             "w").write("codes")
+        y, m, d = map(int, DATE.split("-"))
+        before = datetime(y, m, d, 5, 50, tzinfo=wat)
+        plan = health.validate_delivery_plan(
+            self.run, ledger_path=self.ledger, crons_dir=self.crons,
+            now=before)
+        self.assertTrue(plan["ok"], plan)
+        after = datetime(y, m, d, 8, 0, tzinfo=wat)
+        plan = health.validate_delivery_plan(
+            self.run, ledger_path=self.ledger, crons_dir=self.crons,
+            now=after)
+        self.assertFalse(plan["ok"], plan)
+        self.assertTrue(any("whatsapp/board" in g and "no ledger" in g
+                            for g in plan["gaps"]), plan)
+        self.assertTrue(any("whatsapp/all_fixtures" in g
+                            for g in plan["gaps"]), plan)
