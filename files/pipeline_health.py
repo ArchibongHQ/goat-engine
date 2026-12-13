@@ -107,7 +107,7 @@ DEFAULT_CRONS_DIR = os.path.expanduser(
 
 
 def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
-                           date=None):
+                           date=None, now=None):
     """F-336 deliver-stage completeness validation, run BEFORE the
     deliver stage may record ok -- not discovered at 06:05.
 
@@ -157,12 +157,35 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
                            f"goat-whatsapp-all-fixtures-{date}__runonce@"),
           "feeling_lucky": (f"goat-feeling-lucky-whatsapp-{date}__runonce@",
                             f"goat-whatsapp-feeling-lucky-{date}__runonce@")}
+    now_wat = _now_wat(now)
     for family, prefixes in wa.items():
         if family in wa_sent:
             covered[f"whatsapp/{family}"] = "SENT (ledger)"
         elif any(n.startswith(prefix) for n in names
                  for prefix in prefixes):
-            covered[f"whatsapp/{family}"] = "job scheduled (self-records)"
+            # F-354: a job file is not a scheduled job (files under
+            # crons/runonce/ are read-only copies; 13 Dec both jobs
+            # existed on disk and never fired). Cover only until
+            # fire time + grace; after that, no ledger SENT is a gap.
+            fire = None
+            for n in names:
+                if any(n.startswith(prefix) for prefix in prefixes) \
+                        and "__runonce@" in n:
+                    stamp = n.split("__runonce@", 1)[1].removesuffix(".md")
+                    try:
+                        fire = datetime.fromisoformat(stamp).replace(
+                            tzinfo=WAT)
+                    except ValueError:
+                        fire = None
+                    break
+            if fire is not None and now_wat > fire + timedelta(minutes=30):
+                gaps.append(
+                    f"whatsapp/{family}: job file exists but no ledger "
+                    f"SENT 30m after fire time {fire:%H:%M} WAT "
+                    f"(unregistered or never fired)")
+            else:
+                covered[f"whatsapp/{family}"] = \
+                    "job scheduled (self-records)"
         elif family == "feeling_lucky" and not os.path.exists(
                 os.path.join(run_dir, "feeling_lucky_message.txt")):
             covered[f"whatsapp/{family}"] = "no feeling-lucky message"
@@ -199,7 +222,8 @@ def record_stage(run_dir, stage, status, detail="", now=None,
             return False
         if validate_delivery and stage == "deliver" and status == "ok":
             plan = validate_delivery_plan(
-                run_dir, ledger_path=ledger_path, crons_dir=crons_dir)
+                run_dir, ledger_path=ledger_path, crons_dir=crons_dir,
+                now=now)
             if not plan["ok"]:
                 status = "failed"
                 detail = (detail + " " if detail else "") + \
