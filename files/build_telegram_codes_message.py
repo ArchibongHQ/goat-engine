@@ -84,6 +84,7 @@ CATEGORY_ORDER = [
 # map is explicit. Unknown names still fall back to _norm_key().
 BOOKING_KEYS = {
     "3 odds": "three_odds",
+    "Goal Rush": "goal_rush",
     "100 odds": "hundred_odds",
     "1000 odds": "thousand_odds",
     "20,000 odds": "twenty_thousand_odds",
