@@ -26,14 +26,14 @@ import slip_builder  # noqa: E402
 CONFIG = os.path.join(STAGE, "slips_config.json")
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
 
-APPROVED = ["three_odds", "hundred_odds", "thousand_odds", "lottery_ticket",
+APPROVED = ["three_odds", "goal_rush", "hundred_odds", "thousand_odds", "lottery_ticket",
             "twenty_thousand_odds", "defensible_10", "match_result_10",
             "halves_10", "corners_10", "xg_10", "nonsenior", "overnight"]
 # Phase 4 (adopted slip list, 10 Dec 2026): the config carries 13
 # categories — the 12 above plus the new top_5 after three_odds.
 # Flag OFF the builder outputs the 12 (APPROVED); flag ON it outputs
 # all 13 (APPROVED_CONFIG).
-APPROVED_CONFIG = ["three_odds", "top_5", "hundred_odds", "thousand_odds",
+APPROVED_CONFIG = ["three_odds", "goal_rush", "top_5", "hundred_odds", "thousand_odds",
                    "lottery_ticket", "twenty_thousand_odds",
                    "defensible_10", "match_result_10", "halves_10",
                    "corners_10", "xg_10", "nonsenior", "overnight"]
