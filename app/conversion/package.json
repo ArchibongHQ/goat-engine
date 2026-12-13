@@ -1,0 +1,1 @@
+{"description":"Conversion adapter framework (local stub): equivalent-market mapping, flagged conversion, logged-out human-pace design, quota charged on any attempt. No live bookmaker calls.","name":"@goat-ai/conversion","private":true,"scripts":{"test":"node --test"},"type":"module","version":"0.1.0"}
