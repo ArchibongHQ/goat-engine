@@ -104,3 +104,14 @@ def test_injuries_empty_is_neutral_shape():
     out = adapter.enrichment_for(_enr([], []))
     assert out["injuries"]["home"]["missing_usual_starters"] == 0
     assert out["injuries"]["home"]["top_scorer_out"] is False
+
+def test_suspended_market_outcomes_not_priced():
+    flat = iw.flatten_markets([{"id": 1, "name": "1X2", "desc": "", "status": 1,
+                             "outcomes": [{"desc": "Home", "odds": 2.0, "isActive": 1}]}])
+    assert flat[0]["outcomes"] == {}
+    assert flat[0]["outcomes_inactive"] == ["Home"]
+
+def test_coverage_families_include_referees_topcards():
+    import coverage_honesty
+    assert "stats_season_referees" in coverage_honesty.FAMILIES
+    assert "stats_season_topcards" in coverage_honesty.FAMILIES

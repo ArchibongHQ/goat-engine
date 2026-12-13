@@ -62,11 +62,12 @@ def flatten_markets(mkts):
         if not isinstance(m, dict):
             continue
         outs, probs, inactive = {}, {}, []
+        suspended = m.get("status") not in (0, "0", None) or bool(m.get("banned"))
         for o in m.get("outcomes") or []:
             if not isinstance(o, dict):
                 continue
             desc = o.get("desc", "")
-            if not outcome_is_active(o):
+            if suspended or not outcome_is_active(o):
                 inactive.append(desc)
                 continue
             try:

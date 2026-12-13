@@ -138,16 +138,11 @@ for i, k in enumerate(kept, 1):
     js = json.load(open(raw_path, encoding="utf-8"))
     data = js.get("data") or {}
     mkts = data.get("markets") or []
-    flat = []
-    for m in mkts:
-        outs = {}
-        for o in m.get("outcomes") or []:
-            try:
-                outs[o.get("desc", "")] = float(o.get("odds"))
-            except (TypeError, ValueError):
-                outs[o.get("desc", "")] = None
-        flat.append({"id": m.get("id"), "name": m.get("name"), "desc": m.get("desc"),
-                     "group": m.get("group"), "status": m.get("status"), "outcomes": outs})
+    try:
+        from market_flatten import flatten_markets
+        flat = flatten_markets(mkts)
+    except ImportError:
+        flat = []
     rec = dict(k)
     rec["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                    "market_count": len(flat), "markets": flat}

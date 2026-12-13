@@ -104,6 +104,10 @@ FAMILIES = {
                                 _dict_with("players")),
     "stats_season_injuries": (("stats_season_injuries",), "season",
                               _list_nonempty),
+    "stats_season_referees": (("stats_season_referees",), "season",
+                              _dict_with("referees")),
+    "stats_season_topcards": (("stats_season_topcards",), "season",
+                              _dict_with("players")),
 }
 
 

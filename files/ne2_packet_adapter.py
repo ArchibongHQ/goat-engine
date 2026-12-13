@@ -260,7 +260,9 @@ def enrichment_for(enr_entry, as_of=None):
     for side in ("home", "away"):
         blk = (sa.get(side) or {}).get("confirmed_injuries_gismo") or {}
         vals = blk.get("value")
-        if not isinstance(vals, list) or not vals:
+        if not isinstance(vals, list):
+            # Gismo list present-but-empty means nobody out: trust it.
+            # FotMob only when gismo shape absent entirely.
             blk = (sa.get(side) or {}).get("confirmed_injuries_fotmob") or {}
             vals = blk.get("value")
         vals = vals if isinstance(vals, list) else []
@@ -276,7 +278,8 @@ def enrichment_for(enr_entry, as_of=None):
         injuries[side] = {
             "top_scorer_out": any(
                 _name_key(v.get("player")) in leader_keys for v in missing),
-            "missing_usual_starters": len(missing),
+            # Cap: payload has no usual-starter flag; bound invented semantics.
+            "missing_usual_starters": min(len(missing), 4),
             "confirmed_missing": [v.get("player") for v in missing],
         }
     # Slice C (D17): pass lineups through when a future enrichment

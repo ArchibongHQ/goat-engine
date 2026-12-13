@@ -447,6 +447,10 @@ def _stage1_odds(ev, mno, url, raw_path):
         note("bookie:event",
              f"{ev['eventId']}: detail empty but listing marketCount="
              f"{_listing_n}; retrying once")
+        try:
+            os.remove(raw_path)  # else retry re-reads cached empty body
+        except OSError:
+            pass
         js = curl_get_json(url, raw_path, source="bookie:event")
     if not _has_markets(js):
         # F-256: live fetch yielded no usable odds — fall back to the
@@ -928,6 +932,11 @@ for ev in today:
             "weather": ev.get("weather"),
             "footymetrics_league": fm_rates.get(norm(ev["league"])),
         },
+        **{k: ev.get(k) for k in (
+            "tournament_id", "tournament_name", "category_id",
+            "category_name", "home_team_id", "away_team_id", "game_id",
+            "venue", "booking_status", "event_source", "top_team",
+            "listing_markets", "listing_snapshot_at") if ev.get(k) is not None},
         "sources_used": ["bookie:listing", "bookie:event", "gismo", "fotmob",
                          "beyondelo", "open-meteo"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
     }
