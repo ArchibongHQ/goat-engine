@@ -152,10 +152,20 @@ def _normalised_copy(v):
 _LABEL_REASONS = ("verifier_flag", "selfcheck_contradicted")
 
 
+# Slice 2 P0 board-only quarantine (single home: slip_builder, so
+# report and booker exclude identically); re-exported here.
+quarantine_reasons = slip_builder.quarantine_reasons
+board_only = slip_builder.board_only
+CONFIDENCE_FLOOR = slip_builder.CONFIDENCE_FLOOR
+LONGSHOT_ODDS_CAP_DEFAULT = slip_builder.LONGSHOT_ODDS_CAP_DEFAULT
+
+
 def eligibility_v2(v, cfg):
-    """C-plus: identical to slip_builder.eligibility. Labels,
-    negative EV, value, confidence, evidence delta, M1/hard codes
-    are ranking penalty only, never slip exclusion."""
+    """Identical to slip_builder.eligibility, including the Slice 2
+    P0 board-only quarantine: conf<40, edge<=0 with negative EV,
+    NOT_SUPPORTED/UNVERIFIABLE audit, lambda<line, equal lambda and
+    odds above the longshot cap ship on the board, never on a slip.
+    Other labels remain ranking penalty only."""
     ok, reason = slip_builder.eligibility(v, cfg)
     if ok and classify_flag(v)["scope"] == "model_disagreement":
         return True, "eligible_model_label"
@@ -288,7 +298,12 @@ def eligibility_report(verdicts, cfg, regen_time=None,
         categories[name] = entry
     scopes = Counter(classify_flag(v)["scope"] for v in verdicts
                      if v.get("verdict") == "SELECTION")
+    quarantine = Counter()
+    for v in verdicts:
+        for reason in quarantine_reasons(v, cfg):
+            quarantine[reason] += 1
     return {
+        "board_only_quarantine": dict(quarantine.most_common()),
         "categories": categories,
         "eligible_total": len(eligible),
         "ineligible_total": len(ineligible),

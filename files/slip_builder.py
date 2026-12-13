@@ -1692,6 +1692,9 @@ def _post_audit_vetoes(v, cfg):
     Returns (True, "eligible") or (False, reason)."""
     if is_under_direction(v):
         return False, "under_direction"
+    quarantined = quarantine_reasons(v, cfg)
+    if quarantined:
+        return False, "board_only_quarantine:" + "+".join(quarantined)
     ok, reason = whitelist_check(v, cfg)
     if not ok:
         return False, reason
@@ -1732,6 +1735,100 @@ def _hard_trigger_of(v, cfg=None):
     return trigger if trigger in hard else None
 
 
+# ------------------------------------------------- unsupported quarantine
+# Slice 2 P0 (13 Dec 2026): a selection the evidence does not support
+# stays on the board (C-plus assignment stands, labelled) but is
+# BOARD-ONLY: excluded from every slip. Quarantine triggers:
+#   conf_below_40        confidence < 40%
+#   edge_nonpos_neg_ev   value_edge <= 0 AND EV < 0 (both: one alone
+#                        is a ranking penalty, not unsupported)
+#   unsupported_audit    evidence audit NOT_SUPPORTED or UNVERIFIABLE
+#                        (incl. a SWAP target audit)
+#   lambda_below_line    Over line above the model's expected total
+#                        (lambda < line: the model itself expects the
+#                        Over to miss)
+#   equal_lambda         lambda H == lambda A (model knows nothing)
+#   longshot_cap         odds above the cap (default 4.00, implied
+#                        25%; favourite-longshot bias loads margin on
+#                        longshots). Override:
+#                        global.eligibility.longshot_odds_cap.
+# Missing numbers never quarantine on their own (absence is labelled
+# upstream); a present number that fails does.
+CONFIDENCE_FLOOR = 40.0
+LONGSHOT_ODDS_CAP_DEFAULT = 4.0
+_UNSUPPORTED_AUDITS = ("NOT_SUPPORTED", "UNVERIFIABLE")
+
+
+def _lambda_pair(v):
+    """(lh, la) from structured fields, else the rationale record."""
+    for src in (v.get("model") or {}, v.get("xg") or {}):
+        if isinstance(src, dict):
+            lh = _num(src.get("lh", src.get("home")))
+            la = _num(src.get("la", src.get("away")))
+            if lh is not None and la is not None:
+                return lh, la
+    m = re.search(r"lambda H (\d+(?:\.\d+)?) / A (\d+(?:\.\d+)?)",
+                  v.get("rationale") or "")
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    return None, None
+
+
+def quarantine_reasons(v, cfg=None):
+    """Board-only quarantine reasons for one selection ([] = clean)."""
+    if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+        return []
+    reasons = []
+    conf = _num(v.get("confidence"))
+    if conf is not None and conf < CONFIDENCE_FLOOR:
+        reasons.append("conf_below_40")
+    edge = _num(v.get("value_edge"))
+    ev = _num(v.get("ev_value"))
+    if edge is not None and ev is not None and edge <= 0 and ev < 0:
+        reasons.append("edge_nonpos_neg_ev")
+    gv = v.get("goal_verifier") or {}
+    if isinstance(gv, dict):
+        target = gv.get("swap_target_audit")
+        if gv.get("action") == "SWAP" and isinstance(target, dict):
+            # The shipped leg is the swap target; its audit decides,
+            # never the original pick's.
+            audits = [target.get("verdict")]
+        else:
+            audits = [(gv.get("evidence_audit") or {}).get("verdict")]
+        if any(a in _UNSUPPORTED_AUDITS for a in audits):
+            reasons.append("unsupported_audit")
+    lh, la = _lambda_pair(v)
+    if lh is not None and la is not None:
+        if abs(lh - la) <= 0.01:
+            reasons.append("equal_lambda")
+        outcome = (v.get("outcome") or "").strip()
+        m = re.match(r"(?i)over\s+(\d+(?:\.\d+)?)$", outcome)
+        market = (v.get("market") or "").lower()
+        if m and "corner" not in market:
+            line = float(m.group(1))
+            if "home" in market:
+                lam = lh
+            elif "away" in market:
+                lam = la
+            else:
+                lam = lh + la
+            if lam < line:
+                reasons.append("lambda_below_line")
+    cap = LONGSHOT_ODDS_CAP_DEFAULT
+    elig_cfg = ((cfg or {}).get("global") or {}).get("eligibility") or {}
+    if isinstance(elig_cfg, dict):
+        cap = _num(elig_cfg.get("longshot_odds_cap")) or cap
+    odds = _num(v.get("odds"))
+    if odds is not None and odds > cap:
+        reasons.append("longshot_cap")
+    return reasons
+
+
+def board_only(v, cfg=None):
+    """True when the pick ships on the board but on no slip."""
+    return bool(quarantine_reasons(v, cfg))
+
+
 def eligibility(v, cfg):
     """C-plus (Peter 12 Dec 2026): every assigned selection may make
     slips. Negative EV, value, confidence, data-thin, story labels,
@@ -1739,11 +1836,16 @@ def eligibility(v, cfg):
     verifier and value floor are labels + ranking penalty only,
     never exclusion. Only product/integrity definitions remain:
     SELECTION verdict, non-Under direction (rule 17 pivot upstream),
-    cut-family whitelist."""
+    cut-family whitelist. Slice 2 P0 supersedes the slip half of
+    C-plus: unsupported picks (quarantine_reasons) are board-only,
+    excluded from every slip; board assignment is unchanged."""
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
     if is_under_direction(v):
         return False, "under_direction"
+    quarantined = quarantine_reasons(v, cfg)
+    if quarantined:
+        return False, "board_only_quarantine:" + "+".join(quarantined)
     ok, reason = whitelist_check(v, cfg)
     if not ok:
         return False, reason

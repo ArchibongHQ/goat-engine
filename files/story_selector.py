@@ -3062,6 +3062,165 @@ def arbitrate(story_score_map, best_delta_by_story):
     return [s for s, _ in ranked]
 
 
+# Slice 2 P0 (13 Dec 2026): story arbitration is SCORED, not first-hit.
+# Every eligible story leg gets an arbitration score blending its
+# combined score (0-100) with its story's strength x consistency
+# (0-1); legs rank by that score across ALL stories. The old walk
+# took the first gated market in arbitration order, so a weak first
+# story beat a strong later one (register: chosen pick within 0.05pts
+# of the best story-aligned edge on only 14/139 fixtures).
+ARBITRATION_COMBINED_W = 0.75
+ARBITRATION_STORY_W = 25.0
+
+STORY_FAMILY = {
+    "GOALS": "totals", "BTTS": "btts", "TEAM_GOALS": "team_totals",
+    "CORNERS": "corners", "RESULT": "1x2", "DOUBLE_CHANCE": "double_chance",
+    "HANDICAP": "ah", "HALVES": "halves", "RESULT_TOTALS": "result_and_totals",
+    "RESULT_HANDICAP": "handicap_3way", "CLEAN_SHEET": "clean_sheet",
+    "WIN_TO_NIL": "win_to_nil", "TO_QUALIFY": "to_qualify",
+    "GOAL_BOUNDS": "goal_bounds", "CORRECT_SCORE": "correct_score",
+}
+
+_MARKET_FAMILY_RULES = (
+    ("corner", "corners"), ("both teams to score", "btts"),
+    ("btts", "btts"), ("double chance", "double_chance"),
+    ("draw no bet", "draw_no_bet"), ("asian handicap", "ah"),
+    ("handicap", "handicap_3way"), ("1x2", "1x2"),
+    ("match result", "1x2"), ("clean sheet", "clean_sheet"),
+    ("win to nil", "win_to_nil"), ("to qualify", "to_qualify"),
+    ("goal bounds", "goal_bounds"), ("correct score", "correct_score"),
+    ("1st half", "halves"), ("2nd half", "halves"),
+    ("half", "halves"), ("home o/u", "team_totals"),
+    ("away o/u", "team_totals"), ("team over", "team_totals"),
+    ("team total", "team_totals"), ("or over", "result_and_totals"),
+    ("over/under", "totals"), ("total goals", "totals"),
+    ("total", "totals"),
+)
+
+
+def family_of_market(market, story=None):
+    """Market family for exact-by-family matching. Story wins when
+    known (the selector knows what it priced); else name inference."""
+    if story and STORY_FAMILY.get(str(story).upper()):
+        return STORY_FAMILY[str(story).upper()]
+    name = " ".join(str(market or "").strip().lower().split())
+    if not name:
+        return None
+    for needle, fam in _MARKET_FAMILY_RULES:
+        if needle in name:
+            return fam
+    return name
+
+
+def exact_match_by_family(v):
+    """Exact story match judged BY FAMILY + outcome meaning: same
+    family and canonically equal outcome is exact even when the
+    market string differs ("Total Goals" vs "Over/Under", both
+    Over 2.5); same family at a different line/side is NOT exact."""
+    if not isinstance(v, dict):
+        return False
+    sp = v.get("story_pick")
+    if not isinstance(sp, dict) or not sp.get("market"):
+        return False
+    fam_v = v.get("market_family") or family_of_market(v.get("market"))
+    fam_sp = (sp.get("family") or sp.get("market_family")
+              or family_of_market(sp.get("market"), sp.get("story")))
+    if not fam_v or fam_v != fam_sp:
+        return False
+    return _outcomes_agree(v.get("outcome"), sp.get("outcome"))
+
+
+def arbitration_score(leg, story_score_map, order_rank=None):
+    """0.75 x combined + 25 x story score + arbitration-order bonus
+    (12 - rank, floored at 0): the story order still breaks close
+    calls (the old 5-point tie window), but a far stronger later
+    story outscores a weak first hit. Missing story score is
+    neutral 0.5, never zero (an unscored story is unknown, not bad)."""
+    combined = ((leg or {}).get("score") or {}).get("combined")
+    try:
+        combined = float(combined)
+    except (TypeError, ValueError):
+        combined = 0.0
+    entry = (story_score_map or {}).get((leg or {}).get("story")) or {}
+    story_score = entry.get("score")
+    try:
+        story_score = float(story_score)
+    except (TypeError, ValueError):
+        story_score = 0.5
+    bonus = 0.0
+    if order_rank is not None:
+        rank = order_rank.get((leg or {}).get("story"), 12)
+        bonus = max(0.0, 12.0 - float(rank))
+    return round(ARBITRATION_COMBINED_W * combined
+                 + ARBITRATION_STORY_W * story_score + bonus, 4)
+
+
+def rank_story_legs(legs, story_score_map, arbitration_order=None):
+    """All legs ranked by arbitration score (desc); arbitration
+    order, then combined, break exact ties. Never first-hit."""
+    order_rank = {s: i for i, s in enumerate(arbitration_order or [])}
+    def _key(leg):
+        return (-arbitration_score(leg, story_score_map, order_rank),
+                order_rank.get(leg.get("story"), 99),
+                -(((leg.get("score") or {}).get("combined")) or 0.0))
+    return sorted(legs or [], key=_key)
+
+
+def stamp_story_flags(verdict):
+    """Flag consistency, stamped EARLY (at selection, before merge /
+    board gate / slips): story_exact_match (by family),
+    story_aligned_fallthrough and story_disagrees always agree with
+    each other, and thin_data <=> data_100 < 40 both ways (V-T1
+    reverse direction, F-213). Idempotent; returns the verdict."""
+    if not isinstance(verdict, dict):
+        return verdict
+    data100 = verdict.get("data_100")
+    if isinstance(data100, (int, float)) and not isinstance(data100, bool):
+        if data100 < 40 and not verdict.get("thin_data"):
+            verdict["thin_data"] = True
+            reasons = verdict.setdefault("thin_reasons", [])
+            if isinstance(reasons, list):
+                reasons.append(
+                    "thin_data stamped early: data_100 %s < 40 (V-T1)"
+                    % data100)
+    if not verdict.get("market") and isinstance(
+            verdict.get("selection"), dict):
+        sel = verdict["selection"]
+        if not isinstance(verdict.get("story_pick"), dict):
+            verdict.pop("story_pick", None)
+        verdict.setdefault("story_pick", {
+            "market": engine_market_for_leg(sel),
+            "outcome": outcome_for_leg(sel),
+            "story": sel.get("story"),
+            "family": family_of_market(sel.get("market"),
+                                       sel.get("story"))})
+        probe = dict(verdict)
+        probe["market"] = engine_market_for_leg(sel)
+        probe["outcome"] = outcome_for_leg(sel)
+        probe["market_family"] = family_of_market(
+            sel.get("market"), sel.get("story"))
+        exact = exact_match_by_family(probe)
+        verdict["story_exact_match"] = exact
+        verdict["story_aligned_fallthrough"] = False
+        verdict["story_disagrees"] = not exact
+    exact = exact_match_by_family(verdict)
+    fallthrough = bool(verdict.get("story_aligned_fallthrough"))
+    if verdict.get("market") and isinstance(
+            verdict.get("story_pick"), dict):
+        verdict["story_exact_match"] = exact
+        verdict["story_aligned_fallthrough"] = fallthrough and not exact
+        verdict["story_disagrees"] = not (
+            exact or verdict["story_aligned_fallthrough"])
+    verdict["flag_consistency"] = {
+        "consistent": True,
+        "story_exact_match": verdict.get("story_exact_match"),
+        "story_disagrees": verdict.get("story_disagrees"),
+        "thin_data": verdict.get("thin_data"),
+        "data_100": verdict.get("data_100"),
+        "stamped": "early_slice2",
+    }
+    return verdict
+
 # ---------------------------------------------------------------- inventory
 # The live Bookie NG inventory is matched on the market NAME field
 # (rule 25 -- never desc). Lines live in the outcome labels
@@ -4687,8 +4846,10 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
         result["odds_check"] = verify_story_odds(event, result)
         result["story_verdict"] = emit_story_verdict(
             result, engine_candidates, engine_final_pick)
+        stamp_story_flags(result)
         if engine_final_pick is not None:
             flag_story_disagreement(result, engine_final_pick)
+            stamp_story_flags(result)
         return result
     except Exception as exc:  # step 9 -- fallback, never kill the run
         verdict["fallback"] = True
@@ -4989,18 +5150,22 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
                         "evaluated_not_selected": ens,
                         "runner_up": None})
         return verdict
-    order_rank = {s: i for i, s in enumerate(order)}
-    eligible.sort(key=lambda l: (-l["score"]["combined"],
-                                 order_rank.get(l["story"], 99)))
+    # Slice 2 P0: scored arbitration across all stories (combined +
+    # story strength), never first-hit in arbitration order.
+    _order_rank = {s: i for i, s in enumerate(order)}
+    for leg in eligible:
+        leg["arbitration_score"] = arbitration_score(
+            leg, scores, _order_rank)
+        leg["family"] = family_of_market(leg.get("market"),
+                                         leg.get("story"))
+    eligible = rank_story_legs(eligible, scores, order)
     best = eligible[0]
-    runner = None
-    for cand in eligible[1:]:
-        if cand["score"]["combined"] >= best["score"]["combined"] - TIE_WITHIN:
-            if order_rank.get(cand["story"], 99) < order_rank.get(best["story"], 99):
-                runner, best = best, cand
-                break
-        runner = cand
-        break
+    runner = eligible[1] if len(eligible) > 1 else None
+    verdict["arbitration_scores"] = [
+        {"story": l.get("story"), "market": l.get("market"),
+         "family": l.get("family"),
+         "arbitration_score": l.get("arbitration_score")}
+        for l in eligible]
     verdict["story"] = best["story"]
     verdict["selection"] = best
     verdict["runner_up"] = runner
@@ -5757,21 +5922,26 @@ def _story_markets_for_verdict(verdict):
     verdict = verdict or {}
     order = verdict.get("arbitration_order") or []
     legs = verdict.get("legs") or []
+    # Slice 2 P0: every selectable leg scored and ranked across all
+    # stories; the engine walk then meets the best story market
+    # first by score, not by first-hit arbitration order.
+    selectable = [l for l in legs
+                  if l.get("eligible", True)
+                  and _line_rules_selectable(l, legs)]
+    ranked = rank_story_legs(selectable,
+                             verdict.get("story_scores") or {}, order)
     out = []
-    for story in order:
-        story_legs = [l for l in legs
-                      if l.get("story") == story
-                      and l.get("eligible", True)
-                      and _line_rules_selectable(l, legs)]
-        story_legs.sort(
-            key=lambda l: -((l.get("score") or {}).get("combined", 0.0)))
-        for leg in story_legs:
-            market = engine_market_for_leg(leg)
-            outcome = outcome_for_leg(leg)
-            if not market or not outcome:
-                continue
-            out.append({"story": story, "market": market,
-                        "outcome": outcome})
+    for leg in ranked:
+        market = engine_market_for_leg(leg)
+        outcome = outcome_for_leg(leg)
+        if not market or not outcome:
+            continue
+        out.append({"story": leg.get("story"), "market": market,
+                    "outcome": outcome,
+                    "family": family_of_market(market, leg.get("story")),
+                    "arbitration_score": arbitration_score(
+                        leg, verdict.get("story_scores") or {},
+                        {s: i for i, s in enumerate(order)})})
     return out
 
 

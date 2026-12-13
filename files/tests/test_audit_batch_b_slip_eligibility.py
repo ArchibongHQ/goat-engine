@@ -124,7 +124,10 @@ class TestFlagScope(unittest.TestCase):
             self.assertTrue(ok, reason)
             v = flagged(4, audit="NOT_SUPPORTED")
             ok, reason = se.eligibility_v2(v, self.cfg)
-            self.assertTrue(ok, reason)  # C-plus penalty
+            # Slice 2 P0 supersedes C-plus slip eligibility:
+            # unsupported audit is board-only, excluded from slips.
+            self.assertFalse(ok, reason)
+            self.assertIn("unsupported_audit", reason)
 
     def test_selfcheck_contradicted_without_hard_code_labels_only(self):
         with Phase4On():
