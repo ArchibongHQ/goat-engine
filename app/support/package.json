@@ -1,0 +1,1 @@
+{"description":"Local support-system stub: instant acknowledgement, tier response windows, drafter/owner-approval queue. No live sending.","engines":{"node":">=20"},"name":"@goat-ai/support","private":true,"scripts":{"test":"node --test"},"type":"module","version":"0.1.0"}
