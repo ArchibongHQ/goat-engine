@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""F-355 APWin season xG/xGA — SHADOW ONLY.
+
+Peter approved 13 Dec 2026 09:53 WAT "Wire APWin xG in free, shadow first".
+Probe: ~/workspace/scratch/firecrawl-xg-probe-2026-12-13/REPORT.md
+(23/30 valid, senior 84.6%, method undocumented, differs from Football
+Charts). Rules enforced here:
+- separate fields apwin_xg/apwin_xga, NEVER blended into `xg`, never
+  overwrites FotMob/Football Charts values;
+- identity gate: alias map + seniority match (no senior page for
+  youth/reserve, no II/B page for senior), exact slug only, no guessing;
+- freshness gate: current season only, matches played + as-of stored;
+- shadow flag ON: fetch/store/log coverage + would-be lambda diffs;
+  selections/probabilities/confidence unchanged. Kill switch in config.
+- failure = disclosed unavailable, never blocks the board, never invents.
+APWin ToS for paid-service reliance is a Peter/counsel call (shadow now).
+"""
+import argparse, concurrent.futures, datetime, json, math, os, re
+import subprocess, sys, time, unicodedata
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = "APWin"
+METHOD = "APWin season xG/xGA (method unknown, shadow)"
+
+def load_config(path=None):
+    p = path or os.path.join(HERE, "apwin_xg_config.json")
+    try:
+        return json.load(open(p))
+    except Exception:
+        return {"enabled": True, "shadow": True, "kill_switch": False,
+                "cache_ttl_days": 3, "budget_seconds": 2700,
+                "concurrency": 4, "pace_seconds": 0.5}
+
+def load_aliases(path=None):
+    p = path or os.path.join(HERE, "apwin_aliases.json")
+    try:
+        d = json.load(open(p))
+        return {k: v for k, v in d.items() if not k.startswith("_")}
+    except Exception:
+        return {}
+
+def norm(name):
+    s = unicodedata.normalize("NFKD", str(name or ""))
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+def slugify(name):
+    return norm(name).replace(" ", "-")
+
+_YOUTH = re.compile(r"\b(u1[5-9]|u2[0-3]|under[- ]?\d+|youth|academy|juvenil|primavera)\b")
+_RESERVE = re.compile(r"\b(ii|b|reserve|reserves|castilla|atletic|atletico b)\b$")
+_WOMEN = re.compile(r"\b(women|ladies|femenino|feminin|frauen|dames)\b")
+
+def seniority(name):
+    n = norm(name)
+    if _YOUTH.search(n):
+        return "youth"
+    if _WOMEN.search(n):
+        return "women"
+    if _RESERVE.search(n) or n.endswith(" ii"):
+        return "reserve"
+    return "senior"
+
+def _slug_seniority(slug):
+    s = slug.replace("-", " ")
+    if _YOUTH.search(s):
+        return "youth"
+    if _WOMEN.search(s):
+        return "women"
+    if re.search(r"\b(ii|reserve|reserves)\b$", s):
+        return "reserve"
+    return "senior"
+
+def identity_ok(team, slug, league=""):
+    """Seniority of page must match seniority of fixture team."""
+    want, got = seniority(team), _slug_seniority(slug)
+    if want != got:
+        return False, f"identity_seniority_mismatch team={want} page={got} slug={slug}"
+    return True, "ok"
+
+def resolve_slug(team, slug_index, aliases=None):
+    aliases = load_aliases() if aliases is None else aliases
+    cand = aliases.get(norm(team))
+    if cand and cand in slug_index:
+        return cand
+    exact = slugify(team)
+    if exact in slug_index and identity_ok(team, exact)[0]:
+        return exact
+    return None
+
+def parse_team_page(md):
+    md = md or ""
+    xg = re.search(r"Expected goals \(xG\):\**\s*([0-9.]+)", md)
+    xga = re.search(r"Expected goals against \(xGA\):\**\s*([0-9.]+)", md)
+    mp = re.search(r"Matches played:\**\s*(\d+)", md)
+    perf = re.search(r"### Performance in (.+?)\n", md)
+    seas = re.search(r"(20\d\d/\d\d|20\d\d) Season", md)
+    title = re.search(r"^# (.+)$", md, re.M)
+    return {
+        "apwin_xg": float(xg.group(1)) if xg else None,
+        "apwin_xga": float(xga.group(1)) if xga else None,
+        "matches_played": int(mp.group(1)) if mp else None,
+        "performance": perf.group(1).strip() if perf else None,
+        "season": seas.group(1) if seas else None,
+        "page_title": title.group(1).strip() if title else None,
+        "source": SOURCE, "method": METHOD,
+    }
+
+def freshness_ok(row, run_date):
+    """Current season only. Split seasons 2026/27 from Aug 2026;
+    calendar seasons carry the run year (or year-1 in Jan-Feb)."""
+    season = row.get("season")
+    if not season:
+        return False, "stale_no_season"
+    try:
+        d = datetime.date.fromisoformat(str(run_date)[:10])
+    except Exception:
+        d = datetime.date.today()
+    if "/" in season:
+        start = int(season[:4])
+        cur_start = d.year if d.month >= 7 else d.year - 1
+        if start != cur_start:
+            return False, f"stale_season {season} expected {cur_start}/{str(cur_start+1)[2:]}"
+    else:
+        y = int(season)
+        if y not in (d.year, d.year - 1 if d.month <= 2 else d.year):
+            return False, f"stale_season {season} run {d.year}"
+    if not row.get("matches_played"):
+        return False, "stale_no_matches"
+    return True, "ok"
+
+def fetch_slug(slug, timeout=75):
+    """Firecrawl Local markdown (free), curl fallback. Public pages only."""
+    url = f"https://www.apwin.com/team/{slug}/"
+    env = dict(os.environ, FIRECRAWL_CLOUD="off")
+    for k in ("http_proxy", "https_proxy", "all_proxy",
+              "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        env.setdefault(k, "http://127.0.0.1:18080")
+    fc = os.path.expanduser("~/.cargo/bin/firecrawl-local")
+    if os.path.exists(fc):
+        try:
+            p = subprocess.run([fc, "scrape", url, "--markdown", "--browser", "never"],
+                               capture_output=True, text=True, timeout=timeout, env=env)
+            if p.returncode == 0 and len(p.stdout) > 1000:
+                return p.stdout
+        except Exception:
+            pass
+    try:
+        p = subprocess.run(["curl", "-sL", "--max-time", str(timeout),
+                            "-A", "Mozilla/5.0", url],
+                           capture_output=True, text=True, timeout=timeout + 10, env=env)
+        if p.returncode == 0 and len(p.stdout) > 1000:
+            return _html_to_text(p.stdout)
+    except Exception:
+        pass
+    return None
+
+def _html_to_text(html):
+    t = re.sub(r"<script.*?</script>|<style.*?</style>", " ", html, flags=re.S | re.I)
+    t = re.sub(r"<[^>]+>", "\n", t)
+    t = re.sub(r"Expected goals \(xG\)\s*:?\s*\n?\s*([0-9.]+)",
+               r"Expected goals (xG):** \1", t)
+    t = re.sub(r"Expected goals against \(xGA\)\s*:?\s*\n?\s*([0-9.]+)",
+               r"Expected goals against (xGA):** \1", t)
+    t = re.sub(r"Matches played\s*:?\s*\n?\s*(\d+)", r"Matches played: \1", t)
+    t = re.sub(r"(20\d\d/\d\d|20\d\d) Season", r"\1 Season", t)
+    return t
+
+def load_slug_index(cache_path, fetch_text=None, ttl_days=7):
+    """Team slug index from APWin sitemaps, cached. Empty set on failure
+    (disclosed miss for every team, board never blocked)."""
+    try:
+        if os.path.exists(cache_path):
+            age = time.time() - os.path.getmtime(cache_path)
+            if age < ttl_days * 86400:
+                return set(json.load(open(cache_path)))
+    except Exception:
+        pass
+    slugs = set()
+    fetch_text = fetch_text or (lambda u: _curl_text(u))
+    for i in range(1, 7):
+        txt = fetch_text(f"https://www.apwin.com/sitemap_teams_{i}.xml") or ""
+        found = set(re.findall(r"apwin\.com/team/([a-z0-9-]+)", txt))
+        if not found:
+            break
+        slugs |= found
+    if slugs:
+        try:
+            json.dump(sorted(slugs), open(cache_path, "w"))
+        except Exception:
+            pass
+    return slugs
+
+def _curl_text(url, timeout=60):
+    env = dict(os.environ)
+    for k in ("http_proxy", "https_proxy", "all_proxy",
+              "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        env.setdefault(k, "http://127.0.0.1:18080")
+    try:
+        p = subprocess.run(["curl", "-sL", "--max-time", str(timeout), url],
+                           capture_output=True, text=True, timeout=timeout + 10, env=env)
+        return p.stdout if p.returncode == 0 else ""
+    except Exception:
+        return ""
+
+def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
+               fetch=None, budget_s=None, aliases=None):
+    cfg = config or load_config()
+    os.makedirs(run_dir, exist_ok=True)
+    out_path = os.path.join(run_dir, "apwin_xg_shadow.json")
+    base = {"shadow": True, "affects_selections": False, "source": SOURCE,
+            "method": METHOD, "run_date": str(run_date),
+            "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if cfg.get("kill_switch") or not cfg.get("enabled", True):
+        out = dict(base, status="kill_switch", fixtures={}, coverage={})
+        json.dump(out, open(out_path, "w"), indent=1)
+        return out
+    fetch = fetch or fetch_slug
+    if slug_index is None:
+        slug_index = load_slug_index(os.path.join(run_dir, "apwin_slug_index.json"))
+    aliases = load_aliases() if aliases is None else aliases
+    budget = budget_s if budget_s is not None else cfg.get("budget_seconds", 2700)
+    deadline = time.time() + budget
+    # unique teams with league + seniority
+    teams = {}
+    for f in fixtures:
+        for side in ("home", "away"):
+            name = f.get(side)
+            if name and name not in teams:
+                teams[name] = f.get("league", "")
+    # cache
+    cache_path = os.path.join(run_dir, "apwin_xg_cache.json")
+    try:
+        cache = json.load(open(cache_path))
+    except Exception:
+        cache = {}
+    ttl = cfg.get("cache_ttl_days", 3) * 86400
+    results, misses, rejects = {}, [], []
+    todo = []
+    for name, league in teams.items():
+        slug = resolve_slug(name, slug_index, aliases)
+        if not slug:
+            misses.append({"team": name, "league": league, "reason": "no_slug"})
+            continue
+        ok, why = identity_ok(name, slug, league)
+        if not ok:
+            rejects.append({"team": name, "league": league, "reason": why})
+            continue
+        c = cache.get(slug)
+        if c and time.time() - c.get("_fetched_epoch", 0) < ttl:
+            row = dict(c)
+            if freshness_ok(row, run_date)[0] and row.get("apwin_xg") is not None:
+                results[name] = row
+                continue
+        todo.append((name, league, slug))
+    def work(item):
+        name, league, slug = item
+        if time.time() > deadline:
+            return name, league, slug, None, "budget_exceeded"
+        md = fetch(slug)
+        if not md:
+            return name, league, slug, None, "fetch_fail"
+        row = parse_team_page(md)
+        row.update(slug=slug, url=f"https://www.apwin.com/team/{slug}/",
+                   as_of=str(run_date), _fetched_epoch=time.time())
+        if row["apwin_xg"] is None or row["apwin_xga"] is None:
+            return name, league, slug, row, "page_no_xg"
+        ok, why = freshness_ok(row, run_date)
+        if not ok:
+            return name, league, slug, row, why
+        return name, league, slug, row, "hit"
+    if todo:
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=max(1, cfg.get("concurrency", 4))) as ex:
+            for name, league, slug, row, status in ex.map(work, todo):
+                if row:
+                    cache[slug] = row
+                if status == "hit":
+                    results[name] = row
+                elif status.startswith(("stale", "identity")):
+                    rejects.append({"team": name, "league": league, "reason": status})
+                else:
+                    misses.append({"team": name, "league": league, "reason": status})
+                time.sleep(cfg.get("pace_seconds", 0.5) / max(1, cfg.get("concurrency", 4)))
+    try:
+        json.dump(cache, open(cache_path, "w"))
+    except Exception:
+        pass
+    # per-fixture sidecar + would-be lambda (shadow only)
+    fx_out, both, any_side = {}, 0, 0
+    for f in fixtures:
+        eid = f.get("eventId") or f"{f.get('home')} v {f.get('away')}"
+        h, a = results.get(f.get("home")), results.get(f.get("away"))
+        if h and a:
+            both += 1
+        if h or a:
+            any_side += 1
+        row = {"home_team": f.get("home"), "away_team": f.get("away"),
+               "league": f.get("league"),
+               "home": _public(h), "away": _public(a)}
+        if h and a:
+            row["shadow_lambda_home"] = round(math.sqrt(h["apwin_xg"] * a["apwin_xga"]), 3)
+            row["shadow_lambda_away"] = round(math.sqrt(a["apwin_xg"] * h["apwin_xga"]), 3)
+        fx_out[eid] = row
+    def cov(names):
+        n = len(names)
+        c = sum(1 for t in names if t in results)
+        return {"teams": n, "covered": c, "pct": round(100 * c / n, 1) if n else 0.0}
+    senior = [t for t in teams if seniority(t) == "senior"]
+    nonsenior = [t for t in teams if seniority(t) != "senior"]
+    miss_by_league = {}
+    for m in misses + rejects:
+        miss_by_league[m["league"]] = miss_by_league.get(m["league"], 0) + 1
+    coverage = {
+        "fixtures": len(fixtures), "fixtures_both_teams": both,
+        "fixtures_any_team": any_side,
+        "fixtures_both_pct": round(100 * both / len(fixtures), 1) if fixtures else 0.0,
+        "teams": len(teams), "teams_covered": len(results),
+        "teams_pct": round(100 * len(results) / len(teams), 1) if teams else 0.0,
+        "senior": cov(senior), "non_senior": cov(nonsenior),
+        "identity_or_freshness_rejections": len(rejects),
+        "misses": len(misses),
+        "misses_by_league_top": dict(sorted(miss_by_league.items(),
+                                            key=lambda kv: -kv[1])[:20]),
+    }
+    out = dict(base, status="ok", coverage=coverage, fixtures=fx_out,
+               misses=misses, rejections=rejects)
+    json.dump(out, open(out_path, "w"), indent=1)
+    return out
+
+def _public(row):
+    if not row:
+        return None
+    return {k: row.get(k) for k in
+            ("apwin_xg", "apwin_xga", "matches_played", "season",
+             "performance", "slug", "url", "as_of", "source", "method")}
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="APWin xG shadow fetch (F-355)")
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--date", required=True)
+    ap.add_argument("--fixtures", default=None)
+    ap.add_argument("--budget-seconds", type=int, default=None)
+    a = ap.parse_args(argv)
+    fx_path = a.fixtures or os.path.join(a.run_dir, "fixtures.json")
+    try:
+        fixtures = json.load(open(fx_path))
+        if isinstance(fixtures, dict):
+            fixtures = fixtures.get("fixtures", [])
+    except Exception as e:
+        print(f"apwin_xg: fixtures unreadable ({e}); disclosed unavailable")
+        return 0  # never block prep/board
+    out = run_shadow(fixtures, a.run_dir, a.date, budget_s=a.budget_seconds)
+    print("apwin_xg shadow:", json.dumps(out.get("coverage", {})))
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
