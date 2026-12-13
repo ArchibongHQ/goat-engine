@@ -787,9 +787,11 @@ for eid in ORDER:
             conf_raw = c['p_win'] * 100.0
         else:
             conf_raw = c['raw']
-        conf = gs.confidence_from_raw(conf_raw, c['imp'] * 100,
-                                      corner=(c['family'] == 'corners'),
-                                      extra_discount_pts=wx_pen, thin=thin)
+        conf = gs.confidence_from_raw(
+            conf_raw, c['imp'] * 100,
+            corner=(c['family'] == 'corners'),
+            extra_discount_pts=wx_pen + c.get('conf_extra', 0.0),
+            thin=thin)
         conf = max(1.0, conf)
         # v4 (NE1): value_edge is the CALIBRATED edge — one definition
         # (adjudication defect 3). Non-EV: confidence - margin-removed
@@ -1329,9 +1331,22 @@ for eid in ORDER:
                     line = float(mm.group(2)); over = mm.group(1) == 'Over'
                     win, push = (_cp.nb_over_prob(lamx, line) if _cp.enabled() else p_over(lamx, line))
                     val = win + 0.5*push if over else (1 - win - push) + 0.5*push
-                    inset = over and line in (3.5, 4.5)
+                    _offered = sorted({float(re.match(
+                        r'(?:Over|Under)\s+(\d+(?:\.\d+)?)', o).group(1))
+                        for o in m['outcomes']
+                        if re.match(r'(?:Over|Under)\s+\d', o)})
+                    _pen = _cp.low_line_penalty_pts(
+                        lamx, line, _offered) if over else 0.0
+                    inset = (over and line in (2.5, 3.5, 4.5)
+                             and _cp.distance_selectable(
+                                 lamx, line, _offered))
                     add('corners', m, oc, val, (val - margin_removed(m['outcomes'])[0][oc])*100,
-                        under=not over, inset=inset)
+                        under=not over, inset=inset,
+                        extra={'conf_extra': _pen,
+                               'low_line_penalty_pts': _pen,
+                               'distance_line': _cp.distance_line(
+                                   lamx, _offered),
+                               'corners_lambda': round(lamx, 3)})
         for m in find_markets(p, 'Corners - Over/Under'):
             for oc in list(m['outcomes'].keys()):
                 mm = re.match(r'(Over|Under)\s+(\d+(?:\.\d+)?)', oc)
@@ -1343,8 +1358,21 @@ for eid in ORDER:
                 val = win + 0.5*push if over else (1 - win - push) + 0.5*push
                 # F2: total corners in-set for Over lines (Under stays
                 # out, rule 17 — same pattern as the team-total lines).
+                _toffered = sorted({float(re.match(
+                    r'(?:Over|Under)\s+(\d+(?:\.\d+)?)', o).group(1))
+                    for o in m['outcomes']
+                    if re.match(r'(?:Over|Under)\s+\d', o)})
+                _tpen = _cp.low_line_penalty_pts(
+                    corn['total'], line, _toffered) if over else 0.0
                 add('corners', m, oc, val, (val - margin_removed(m['outcomes'])[0][oc])*100,
-                    under=not over, inset=over)
+                    under=not over,
+                    inset=(over and _cp.distance_selectable(
+                        corn['total'], line, _toffered)),
+                    extra={'conf_extra': _tpen,
+                           'low_line_penalty_pts': _tpen,
+                           'distance_line': _cp.distance_line(
+                               corn['total'], _toffered),
+                           'corners_lambda': round(corn['total'], 3)})
     # Shots on Target (Phase 1): team + match Over lines off the
     # offered market, priced off the SoT lambdas — the corners block
     # above is the template, except lines are read off the offered

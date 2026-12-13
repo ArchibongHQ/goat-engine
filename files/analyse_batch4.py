@@ -922,23 +922,46 @@ def build_cands(eid, md):
             _c.pop("model_mu"); _c.pop("p_win"); _c.pop("p_push")
             cands.append(_c)
     elif md["corners"]:
+        # Slice 4 P0: batch parity -- team 2.5 priced in every batch
+        # (was batch6-only, so story 2.5 converted to 3.5 here), and
+        # the distance/low-line penalty rides conf_extra on top of
+        # the corner -4; >1 rung below the distance line is priced
+        # but not in_set (anti-trivial, flag-independent).
         hcl, acl, tcl, cn = md["corners"]
         for mname, lam_c, side in (("Home Team Total Corners", hcl, "Home"),
                                    ("Away Team Total Corners", acl, "Away")):
             m = get_markets(eid, mname)
-            for line in (3.5, 4.5):
+            for line in (2.5, 3.5, 4.5):
                 k = "Over %s" % line
                 if k in m and ("Under %s" % line) in m:
                     p = 1 - sum(pois(lam_c, kk) for kk in range(int(line) + 1))
+                    _pen = _cp.low_line_penalty_pts(lam_c, line,
+                                                    (2.5, 3.5, 4.5))
                     add(f"{side} Corners Over {line}", "corners", mname, spec_total(line), k,
-                        p, [m[k], m["Under %s" % line]], 0, conf_extra=4)
+                        p, [m[k], m["Under %s" % line]], 0,
+                        conf_extra=4 + _pen,
+                        in_set=_cp.distance_selectable(
+                            lam_c, line, (2.5, 3.5, 4.5)),
+                        extra={"low_line_penalty_pts": _pen,
+                               "distance_line": _cp.distance_line(
+                                   lam_c, (2.5, 3.5, 4.5)),
+                               "corners_lambda": round(lam_c, 3)})
         m = get_markets(eid, "Corners - Over/Under")
         for line in (7.5, 8.5, 9.5):
             k = "Over %s" % line
             if k in m and ("Under %s" % line) in m:
                 p = 1 - sum(pois(tcl, kk) for kk in range(int(line) + 1))
+                _pen = _cp.low_line_penalty_pts(tcl, line,
+                                                (7.5, 8.5, 9.5))
                 add(f"Total Corners Over {line}", "corners", "Corners - Over/Under", spec_total(line), k,
-                    p, [m[k], m["Under %s" % line]], 0, conf_extra=4)
+                    p, [m[k], m["Under %s" % line]], 0,
+                    conf_extra=4 + _pen,
+                    in_set=_cp.distance_selectable(
+                        tcl, line, (7.5, 8.5, 9.5)),
+                    extra={"low_line_penalty_pts": _pen,
+                           "distance_line": _cp.distance_line(
+                               tcl, (7.5, 8.5, 9.5)),
+                           "corners_lambda": round(tcl, 3)})
     # Shots on Target (Phase 1, 10 Dec 2026): team + match SoT Over
     # lines from the SoT lambdas (build_model), Poisson on the lambdas
     # — the corners block above is the template, except lines are read

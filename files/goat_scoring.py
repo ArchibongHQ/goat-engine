@@ -522,11 +522,21 @@ _SEASON_FALLBACK_KEYS = {"corners": "corner_kicks",
                          "shots_on_target": "shots_on_goal",
                          "cards": "cards_given"}
 
-def _ng_side_rates(d, family):
-    """(for_avg, against_avg, n, source) for one side, or (None,None,0,None)."""
+def _ng_side_rates(d, family, side=None):
+    """(for_avg, against_avg, n, source) for one side, or (None,None,0,None).
+
+    Corners (Slice 4 P0, 13 Dec audit): rows with corners excluded
+    never count, an implausible per-game average (>15, rate_quarantine
+    bound) quarantines the per-match source, and venue rows
+    (team_side == side) are partial-pooled toward the overall rate
+    (weight nv/(nv+3)) so home/away rates are venue rates, not one
+    overall average split by a constant -- the overall average
+    overrated away sides."""
     if not isinstance(d, dict):
         return None, None, 0, None
-    pm = [r for r in (d.get("per_match") or []) if isinstance(r, dict) and r.get("usable")]
+    pm = [r for r in (d.get("per_match") or []) if isinstance(r, dict) and r.get("usable")
+          and not (family == "corners"
+                   and "corners" in (r.get("excluded_families") or []))]
     keys = (["yellow_cards", "red_cards"] if family == "cards" else [family])
     def _avg(rows, suffix):
         vals = []
@@ -537,7 +547,19 @@ def _ng_side_rates(d, family):
         return (sum(vals) / len(vals), len(vals)) if vals else (None, 0)
     f, nf = _avg(pm, "_for"); a, na = _avg(pm, "_against")
     n = min(nf, na) if a is not None else nf
+    if family == "corners" and f is not None and (
+            f > 15.0 or (a is not None and a > 15.0)):
+        f = None  # quarantined: fall through to labelled sources
     if f is not None and n >= 3:
+        if family == "corners" and side in ("home", "away"):
+            venue = [r for r in pm if r.get("team_side") == side]
+            vf, vnf = _avg(venue, "_for")
+            va, vna = _avg(venue, "_against")
+            if vf is not None and vnf:
+                w = vnf / (vnf + 3.0)
+                f = w * vf + (1.0 - w) * f
+                if va is not None and a is not None and vna:
+                    a = w * va + (1.0 - w) * a
         return f, a, n, "per_match_last5"
     if family == "corners":
         lx = d.get("corners_lastxextended") or {}
@@ -561,7 +583,7 @@ def non_goal_lambda(ngr, family, prior, venue_adjust=False):
     labelled source exists."""
     sides = {}
     for side in ("home", "away"):
-        sides[side] = _ng_side_rates((ngr or {}).get(side), family)
+        sides[side] = _ng_side_rates((ngr or {}).get(side), family, side)
     prov = {s: sides[s][3] for s in sides}
     if sides["home"][0] is None or sides["away"][0] is None:
         return None, prov

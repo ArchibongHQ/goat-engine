@@ -74,6 +74,8 @@ def main(argv=None):
     path = os.path.join(args.run_dir, LOG_NAME)
     tmp = path + ".rows.tmp"
     offered = total = nrows = would = 0
+    tvt = {"total": 0, "team": 0, "none": 0}
+    tvt_total_ev_pos = tvt_team_ev_pos = 0
     fixtures = set()
     with open(tmp, "w") as fh:
         for event in fixture_stream.iter_json_array(
@@ -90,6 +92,12 @@ def main(argv=None):
                 nrows += 1
                 fixtures.add(row["eventId"])
                 would += 1 if row.get("would_select") else 0
+                if row.get("kind") == "corners_total_vs_team":
+                    tvt[row.get("shadow_nb_ev_winner") or "none"] += 1
+                    if (row.get("best_total") or {}).get("ev_pts", 0) > 0:
+                        tvt_total_ev_pos += 1
+                    if (row.get("best_team") or {}).get("ev_pts", 0) > 0:
+                        tvt_team_ev_pos += 1
     failure = None
     if offered > 0 and nrows == 0:
         failure = ("corners_shadow_zero_rows: corners offered on %d "
@@ -98,6 +106,12 @@ def main(argv=None):
                 date=args.date, rows=nrows, fixtures=len(fixtures),
                 corners_offered_fixtures=offered, total_fixtures=total,
                 would_select=would, failure=failure,
+                total_vs_team_shadow=dict(
+                    winner_counts=tvt,
+                    best_total_ev_positive=tvt_total_ev_pos,
+                    best_team_ev_positive=tvt_team_ev_pos),
+                nb_flag_enabled=cp.enabled(),
+                proof_bar=cp.PROOF_BAR,
                 note="record-only; new corner markets never "
                      "select/book/ship until NB proof passes "
                      "(January retest bar)")

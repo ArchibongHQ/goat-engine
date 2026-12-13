@@ -48,7 +48,9 @@ import goat_scoring as gs
 
 __all__ = [
     "VARIANCE_RATIO", "LEAGUE_MEAN_PER_TEAM", "CONFIDENCE_FLOOR",
-    "enabled", "nb_over_prob", "team_expectations", "price_corners",
+    "PROOF_BAR", "enabled", "proof_bar_passes", "nb_over_prob",
+    "distance_line", "low_line_penalty_pts", "distance_selectable",
+    "team_expectations", "price_corners", "price_all_corner_markets",
 ]
 
 # Yip et al. 2021 measured corners variance/mean (story_selector
@@ -61,6 +63,28 @@ SHRINKAGE_K = 15.0           # mu refit: n/(n+k), was n/(n+5)
 SEASON_BLEND = 0.5           # weight on season corner average vs last-5
 BOOKIE_MU_BLEND = 0.85       # expectation blend toward bookie-implied mu
 EDGE_CAP_PTS = 8.0           # winner's-curse cap on claimed cal edge
+# Slice 4 P0 (13 Dec board audit): venue rates are partial-pooled
+# toward the team's overall rate with weight nv/(nv+K) -- a 5-match
+# venue sample moves the rate most of the way, never all of it.
+VENUE_POOL_K = 3.0
+# Distance/low-line penalty: 4 confidence points per rung the line
+# sits below the distance line (largest offered line under mu, the
+# story selector's V-L1 convention), capped at 12. Same magnitude as
+# the corner -4 by definition, not a fitted parameter; it exists so a
+# trivially low team line (Over 2.5 at mu 5.5) cannot win on raw
+# probability alone, and it applies even when the Phase 2 story-first
+# flag removes the corner -4 / V-L1 exclusion for corners.
+LOW_LINE_PENALTY_PER_RUNG = 4.0
+LOW_LINE_PENALTY_CAP = 12.0
+# Rate plausibility bound (rate_quarantine corners_pg): a per-game
+# average above 15 is corruption, quarantined never used.
+RATE_MAX_PG = 15.0
+# NB promotion proof bar (11 Dec refit failed it: held-out ROI -4.4%,
+# fair CLV -7.2%, Brier 0.2080 vs implied 0.2070). GOAT_BATCHC_CORNERS_NB
+# stays OFF until every leg passes on >=7 held days; shadow rows are
+# record-only regardless of the flag.
+PROOF_BAR = {"held_days_min": 7, "brier_lte_implied": True,
+             "roi_pct_min": 0.0, "fair_clv_pct_min": 0.0}
 
 _TOTAL_MARKET = "Corners - Over/Under"
 _TEAM_MARKETS = (("home", "Home Team Total Corners"),
@@ -72,6 +96,59 @@ def enabled():
     """True when the Batch C NB corners pricing may be used."""
     return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
         in ("1", "true", "yes")
+
+
+def proof_bar_passes(held_days=None, brier=None, brier_implied=None,
+                     roi_pct=None, fair_clv_pct=None):
+    """True only when every NB promotion leg passes (see PROOF_BAR).
+    Missing metrics fail closed -- an unmeasured leg is not a pass."""
+    vals = (held_days, brier, brier_implied, roi_pct, fair_clv_pct)
+    if any(not isinstance(v, (int, float)) for v in vals):
+        return False
+    return (held_days >= PROOF_BAR["held_days_min"]
+            and brier <= brier_implied
+            and roi_pct >= PROOF_BAR["roi_pct_min"]
+            and fair_clv_pct >= PROOF_BAR["fair_clv_pct_min"])
+
+
+def distance_line(mu, offered_lines):
+    """Largest offered line under mu (story V-L1 convention); the
+    smallest offered line when none sits under mu; None if no lines."""
+    lines = sorted({float(x) for x in (offered_lines or [])
+                    if isinstance(x, (int, float))})
+    if not lines:
+        return None
+    under = [x for x in lines if x < float(mu)]
+    return max(under) if under else min(lines)
+
+
+def _rungs_below_distance(mu, line, offered_lines=None):
+    lines = sorted({float(x) for x in (offered_lines or [])
+                    if isinstance(x, (int, float))})
+    dist = distance_line(mu, lines) if lines else None
+    if dist is None:
+        # No ladder known: one rung per whole corner below mu-1.
+        return max(0.0, (float(mu) - 1.0) - float(line))
+    if float(line) >= dist:
+        return 0.0
+    if float(line) in lines:
+        return float(lines.index(dist) - lines.index(float(line)))
+    return max(0.0, dist - float(line))
+
+
+def low_line_penalty_pts(mu, line, offered_lines=None):
+    """Confidence penalty (points) for a line below the distance
+    line. Zero at/above the distance line, growing per rung below."""
+    return min(LOW_LINE_PENALTY_CAP,
+               LOW_LINE_PENALTY_PER_RUNG
+               * _rungs_below_distance(mu, line, offered_lines))
+
+
+def distance_selectable(mu, line, offered_lines=None):
+    """V-L1 distance rule for corners, flag-independent: a line more
+    than one rung below the distance line is priced/recorded but
+    never selectable (anti-trivial guard)."""
+    return _rungs_below_distance(mu, line, offered_lines) <= 1.0
 
 
 def nb_over_prob(mu, line, variance_ratio=VARIANCE_RATIO):
@@ -106,59 +183,111 @@ def nb_over_prob(mu, line, variance_ratio=VARIANCE_RATIO):
     return max(0.0, min(1.0, 1.0 - cdf)), push
 
 
+def _verified_rows(d):
+    """Per-match rows that may carry a corners rate: usable, corners
+    not excluded for that match, finite for+against counts. Anything
+    else is unverified and never averaged in (13 Dec audit: live mu
+    came from unverified last-5 rows)."""
+    rows = []
+    for x in (d or {}).get("per_match") or []:
+        if not isinstance(x, dict) or x.get("usable") is False:
+            continue
+        if "corners" in (x.get("excluded_families") or []):
+            continue
+        f, a = x.get("corners_for"), x.get("corners_against")
+        if not (isinstance(f, (int, float))
+                and isinstance(a, (int, float))
+                and 0 <= f <= 30 and 0 <= a <= 30):
+            continue
+        rows.append(x)
+    return rows
+
+
 def _side_rates(ngr, side):
+    """Verified (for, against) rates for one side, or None.
+
+    Returns a dict: f/a rates, n = verified row count (never the
+    inflated matches_with_data), prior, verified (for AND against
+    measured), venue_n, source. Venue rows (team_side == side) are
+    partial-pooled toward the overall rate, so a home team's rate is
+    mostly its home rate and an away team's mostly its away rate --
+    the overall average alone overrated away sides (13 Dec audit).
+    Season-average fallback carries no against rate: against stays
+    None (league prior downstream), verified=False, never invented
+    as against=for."""
     d = (ngr or {}).get(side) or {}
-    pm = d.get("per_match") or []
-    rows = [x for x in pm
-            if isinstance(x.get("corners_for"), (int, float))
-            and isinstance(x.get("corners_against"), (int, float))]
-    if not rows:
-        # F-335 fallback: lastxextended -> season labelled (provenance in gs)
-        f, a, n, _src = gs._ng_side_rates(d, "corners")
-        if f is None:
-            return None
-        prior = (d.get("corners") or {}).get("league_mean_prior")
-        return (f, a if a is not None else f, int(n),
-                prior if isinstance(prior, (int, float)) and 2.0 < prior < 8.0 else None)
-    n = d.get("matches_with_data") or len(rows)
-    f = sum(x["corners_for"] for x in rows) / len(rows)
-    saf = (d.get("season_average_fallback") or {}).get("corner_kicks") or {}
-    if isinstance(saf.get("avg"), (int, float)):
-        sn = saf.get("matches") or 9
-        f = (f * len(rows) + SEASON_BLEND * sn * saf["avg"]) / \
-            (len(rows) + SEASON_BLEND * sn)
     prior = (d.get("corners") or {}).get("league_mean_prior")
-    return (f, sum(x["corners_against"] for x in rows) / len(rows),
-            int(n), prior if isinstance(prior, (int, float))
-            and 2.0 < prior < 8.0 else None)
+    prior = prior if isinstance(prior, (int, float)) \
+        and 2.0 < prior < 8.0 else None
+    rows = _verified_rows(d)
+    if rows:
+        f = sum(x["corners_for"] for x in rows) / len(rows)
+        a = sum(x["corners_against"] for x in rows) / len(rows)
+        if f <= RATE_MAX_PG and a <= RATE_MAX_PG:
+            saf = (d.get("season_average_fallback") or {}) \
+                .get("corner_kicks") or {}
+            if isinstance(saf.get("avg"), (int, float)) \
+                    and saf["avg"] <= RATE_MAX_PG:
+                sn = saf.get("matches") or 9
+                f = (f * len(rows) + SEASON_BLEND * sn * saf["avg"]) / \
+                    (len(rows) + SEASON_BLEND * sn)
+            venue = [x for x in rows if x.get("team_side") == side]
+            if venue:
+                w = len(venue) / (len(venue) + VENUE_POOL_K)
+                f = w * (sum(x["corners_for"] for x in venue)
+                         / len(venue)) + (1.0 - w) * f
+                a = w * (sum(x["corners_against"] for x in venue)
+                         / len(venue)) + (1.0 - w) * a
+            return dict(f=f, a=a, n=len(rows), prior=prior,
+                        verified=True, venue_n=len(venue),
+                        source="per_match_verified")
+        # Implausible average: quarantined, fall through to labelled
+        # sources rather than pricing on corruption.
+    # F-335 fallback: lastxextended -> season labelled (provenance in gs)
+    f, a, n, src = gs._ng_side_rates(d, "corners")
+    if f is None or f > RATE_MAX_PG \
+            or (a is not None and a > RATE_MAX_PG):
+        return None
+    return dict(f=f, a=a, n=int(n), prior=prior,
+                verified=a is not None, venue_n=0, source=src)
 
 
 def team_expectations(ngr, league_mean=LEAGUE_MEAN_PER_TEAM):
-    """Expected corners per team from last-5 non_goal_rates, or None.
+    """Expected corners per team from verified venue+against rates.
 
-    Multiplicative winning x conceding / league mean, shrunk with
-    weight n/(n+15) toward the per-league mean, then venue split. None when either
-    team's sample is under CORNER_MIN_SAMPLE (rule 23 quarantine).
-    """
+    Multiplicative winning x conceding / league mean (against falls
+    back to the league prior only when unmeasured, flagged
+    rates_verified=False), shrunk n/(n+15) toward the per-league
+    mean, then the measured home-advantage venue split. None when
+    either team's verified sample is under CORNER_MIN_SAMPLE."""
     home = _side_rates(ngr, "home")
     away = _side_rates(ngr, "away")
     if home is None or away is None:
         return None
-    n = min(home[2], away[2])
+    n = min(home["n"], away["n"])
     if n < gs.CORNER_MIN_SAMPLE:
         return None
-    priors = [x for x in (home[3], away[3]) if x]
+    priors = [x for x in (home["prior"], away["prior"]) if x]
     if priors:
         league_mean = sum(priors) / len(priors)
     w = n / (n + SHRINKAGE_K)
-    raw_h = home[0] * away[1] / league_mean
-    raw_a = away[0] * home[1] / league_mean
+    raw_h = home["f"] * (away["a"] if away["a"] is not None
+                         else league_mean) / league_mean
+    raw_a = away["f"] * (home["a"] if home["a"] is not None
+                         else league_mean) / league_mean
     lam_h = w * raw_h + (1.0 - w) * league_mean
     lam_a = w * raw_a + (1.0 - w) * league_mean
     lam_h, lam_a = gs.corner_venue_adjust(lam_h, lam_a)
     lam_h = max(0.1, lam_h)
     lam_a = max(0.1, lam_a)
-    return {"home": lam_h, "away": lam_a, "total": lam_h + lam_a, "n": n}
+    return {"home": lam_h, "away": lam_a, "total": lam_h + lam_a,
+            "n": n,
+            "rates_verified": bool(home["verified"]
+                                   and away["verified"]),
+            "venue_n": {"home": home["venue_n"],
+                        "away": away["venue_n"]},
+            "rate_sources": {"home": home["source"],
+                             "away": away["source"]}}
 
 
 def _devig_pair(over_odds, under_odds):
@@ -210,6 +339,8 @@ def price_corners(markets, ngr, thin=False):
     cands = []
     for mname, mu, tag in plan:
         book = markets.get(mname) or {}
+        offered = [float(_OVER_RE.match(o).group(1)) for o in book
+                   if _OVER_RE.match(o)]
         for outcome in sorted(book):
             m = _OVER_RE.match(outcome)
             if not m:
@@ -224,9 +355,11 @@ def price_corners(markets, ngr, thin=False):
             win, push = nb_over_prob(mu, line)
             raw = win + 0.5 * push
             imp = _devig_pair(odds, under_odds)
+            penalty = low_line_penalty_pts(mu, line, offered)
             conf = round(gs.confidence_from_raw(
                 raw * 100.0, imp * 100.0,
-                extra_discount_pts=gs.CORNER_DISCOUNT, thin=thin), 1)
+                extra_discount_pts=gs.CORNER_DISCOUNT + penalty,
+                thin=thin), 1)
             cal_edge = round(gs.calibrated_edge(conf, imp * 100.0), 1)
             cands.append(dict(
                 label="%s Over %s" % (tag, m.group(1)),
@@ -234,8 +367,14 @@ def price_corners(markets, ngr, thin=False):
                 specifier="total=%s" % m.group(1), outcome=outcome,
                 raw=raw, odds=odds, imp=imp,
                 edge=(raw - imp) * 100.0, ev=False,
-                conf_extra=gs.CORNER_DISCOUNT,
-                in_set=(conf >= CONFIDENCE_FLOOR and 0.0 < cal_edge <= EDGE_CAP_PTS),
+                conf_extra=gs.CORNER_DISCOUNT + penalty,
+                low_line_penalty_pts=penalty,
+                distance_line=distance_line(mu, offered),
+                corners_rates_verified=exp["rates_verified"],
+                in_set=(exp["rates_verified"]
+                        and distance_selectable(mu, line, offered)
+                        and conf >= CONFIDENCE_FLOOR
+                        and 0.0 < cal_edge <= EDGE_CAP_PTS),
                 not_lose=raw, market_name=mname,
                 confidence=conf, calibrated_edge=cal_edge,
                 model_mu=round(mu, 3), p_win=win, p_push=push))
@@ -331,7 +470,8 @@ def price_all_corner_markets(markets, ngr):
     pmf["total"] = tot
     rows = []
 
-    def add(market, outcome, odds, raw, imp, mu, line=None, push=0.0):
+    def add(market, outcome, odds, raw, imp, mu, line=None, push=0.0,
+            offered=None):
         edge = (raw - imp) * 100.0 if imp is not None else None
         # push-aware EV: raw carries 0.5*push, so raw-vs-implied
         # flatters both handicap sides; would_select uses EV.
@@ -340,17 +480,26 @@ def price_all_corner_markets(markets, ngr):
         if line is not None:
             rung = ("above_mu" if line > mu else
                     "at_mu" if line > mu - 1.0 else "below_mu")
+        penalty = (low_line_penalty_pts(mu, line, offered)
+                   if line is not None else 0.0)
         rows.append(dict(
             record_only=True, market=market, outcome=outcome, line=line,
+            distance_line=(distance_line(mu, offered)
+                           if line is not None else None),
+            low_line_penalty_pts=penalty,
+            corners_rates_verified=exp["rates_verified"],
             odds=odds, raw=round(raw, 6), p_push=round(push, 6),
             imp=round(imp, 6) if imp is not None else None,
             edge_pts=round(edge, 2) if edge is not None else None,
             model_mu=round(mu, 4), rung_vs_mu=rung,
             ev_pts=round(ev, 2),
             would_select=bool(ev > 0
+                              and exp["rates_verified"]
                               and raw >= CONFIDENCE_FLOOR / 100.0
                               and not (line is not None
                                        and line < mu - 2.0)
+                              and (line is None or distance_selectable(
+                                  mu, line, offered))
                               and not outcome.startswith("Under"))))
 
     for mname, book in sorted((markets or {}).items()):
@@ -380,7 +529,12 @@ def price_all_corner_markets(markets, ngr):
                 if m.group(1) == "Under":
                     raw = 1.0 - raw
                 add(mname, outcome, book[outcome], raw,
-                    imp_all.get(outcome), mus[key], line, push)
+                    imp_all.get(outcome), mus[key], line, push,
+                    offered=[float(re.match(
+                        r"^(?:Over|Under)\s+(\d+(?:\.\d+)?)$", o
+                    ).group(1)) for o in book
+                        if re.match(r"^(?:Over|Under)\s+"
+                                    r"(\d+(?:\.\d+)?)$", o)])
         elif mname == "Corner Handicap":
             for outcome in sorted(book):
                 m = _HCP_RE.match(outcome)
@@ -429,6 +583,45 @@ def price_all_corner_markets(markets, ngr):
                              outcome=None, priced=False,
                              reason="not priced — no count model "
                                     "(first/last corner)"))
+    # Total-vs-team shadow comparison (13 Dec audit): the live pool
+    # let team lines win story ranking 70/72 while total value sat
+    # uncompared and shadow NB total EV>0 on 0/348. Every fixture now
+    # records best total Over vs best team Over on the same NB EV, so
+    # the January proof can score which side of the market the model
+    # actually prices better. Record-only; never a selection input
+    # until the proof bar passes.
+    overs = [r for r in rows if (r.get("outcome") or "")
+             .startswith("Over")]
+    best_total = max((r for r in overs
+                      if r["market"] == _TOTAL_MARKET),
+                     key=lambda r: r["ev_pts"], default=None)
+    best_team = max((r for r in overs
+                     if r["market"] in dict(_TEAM_MARKETS).values()),
+                    key=lambda r: r["ev_pts"], default=None)
+
+    def _best(r):
+        return None if r is None else {
+            "market": r["market"], "outcome": r["outcome"],
+            "line": r["line"], "odds": r["odds"],
+            "ev_pts": r["ev_pts"], "edge_pts": r["edge_pts"],
+            "model_mu": r["model_mu"],
+            "would_select": r["would_select"]}
+    winner = None
+    if best_total is not None and best_team is not None:
+        winner = ("total" if best_total["ev_pts"]
+                  >= best_team["ev_pts"] else "team")
+    rows.append(dict(
+        record_only=True, kind="corners_total_vs_team",
+        market="Corners Total vs Team (shadow)", outcome=None,
+        corners_rates_verified=exp["rates_verified"],
+        venue_n=exp["venue_n"], rate_sources=exp["rate_sources"],
+        best_total=_best(best_total), best_team=_best(best_team),
+        shadow_nb_ev_winner=winner,
+        ev_margin_pts=(round(best_total["ev_pts"]
+                             - best_team["ev_pts"], 2)
+                       if winner else None),
+        nb_flag_enabled=enabled(),
+        proof_bar=PROOF_BAR))
     return rows
 
 

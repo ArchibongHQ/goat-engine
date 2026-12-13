@@ -597,7 +597,7 @@ def cal_edge_for(c):
 def cand(family, market, spec, outcome, odds, raw, imp, is_ev, conf_basis=None,
          in_set=True, direction=None, note="", fair_odds=None,
          p_draw=None, p_win=None, p_push=0.0, thin=False, ev_basis=None,
-         ev_kind=None):
+         ev_kind=None, conf_extra=0.0, extra=None):
     """raw: probability of winning (refund-adjusted for whole lines). imp: margin-removed
     implied prob of the outcome. is_ev: edge by EV method (DNB/DC/refund).
     fair_odds: model fair odds for the EV edge (rule 25); defaults to 1/imp (book fair).
@@ -621,7 +621,8 @@ def cand(family, market, spec, outcome, odds, raw, imp, is_ev, conf_basis=None,
     # NE28 (F4): single confidence path — band gap, corner -4 and
     # thin -5 all subtracted here, nowhere else.
     conf = gs.confidence_from_raw(conf_raw, imp * 100,
-                                  corner=("Corners" in market), thin=thin)
+                                  corner=("Corners" in market), thin=thin,
+                                  extra_discount_pts=conf_extra)
     conf = round(min(90.0, max(5.0, conf)), 1)
     if is_ev:
         fair = fair_odds if fair_odds is not None else (1.0 / max(imp, 1e-6) if imp > 0 else None)
@@ -640,7 +641,8 @@ def cand(family, market, spec, outcome, odds, raw, imp, is_ev, conf_basis=None,
              ev_kind=(ev_kind if ev_kind is not None else
                       {"draw_no_bet": "dnb", "double_chance": "dc"}.get(family, "ah")),
              ev_p_win=(p_win if p_win is not None else raw),
-             ev_p_draw=p_draw, ev_p_push=p_push)
+             ev_p_draw=p_draw, ev_p_push=p_push,
+             conf_extra=conf_extra, **(extra or {}))
     c["value_edge"] = round(cal_edge_for(c), 1)
     return c
 
@@ -1302,7 +1304,7 @@ def build_cands(eid, M):
         for side, mname, lam in (("home", "Home Team Total Corners", M["ch"]),
                                  ("away", "Away Team Total Corners", M["ca"])):
             cm = get_markets(eid, mname)
-            for line in [3.5, 4.5, 5.5]:
+            for line in [2.5, 3.5, 4.5, 5.5]:
                 for dirc, oc_key in (("Over", f"Over {line:g}"), ("Under", f"Under {line:g}")):
                     if oc_key not in cm: continue
                     other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
@@ -1310,8 +1312,18 @@ def build_cands(eid, M):
                     po, _ = (_cp.nb_over_prob(lam, line) if _cp.enabled() else p_over(lam, line))
                     raw = po if dirc == "Over" else 1 - po
                     imp = ti([float(cm[oc_key]), float(cm[other])])[0][0]
+                    _pen = _cp.low_line_penalty_pts(
+                        lam, line, (2.5, 3.5, 4.5, 5.5)) if dirc == "Over" else 0.0
                     add(cand("corners", mname, f"total={line:g}", oc_key, cm[oc_key], raw, imp, False,
-                             in_set=(dirc == "Over" and line in (3.5, 4.5)), direction=side if dirc == "Over" else "under"))
+                             in_set=(dirc == "Over" and line in (2.5, 3.5, 4.5)
+                                     and _cp.distance_selectable(
+                                         lam, line, (2.5, 3.5, 4.5, 5.5))),
+                             direction=side if dirc == "Over" else "under",
+                             conf_extra=_pen,
+                             extra={"low_line_penalty_pts": _pen,
+                                    "distance_line": _cp.distance_line(
+                                        lam, (2.5, 3.5, 4.5, 5.5)),
+                                    "corners_lambda": round(lam, 3)}))
         tcm = get_markets(eid, "Corners - Over/Under")
         for line in [7.5, 8.5, 9.5, 10.5]:
             for dirc, oc_key in (("Over", f"Over {line:g}"), ("Under", f"Under {line:g}")):
@@ -1323,8 +1335,19 @@ def build_cands(eid, M):
                 imp = ti([float(tcm[oc_key]), float(tcm[other])])[0][0]
                 # F2: total corners in-set for Over lines (Under stays
                 # out, rule 17).
+                _tpen = _cp.low_line_penalty_pts(
+                    M["ch"] + M["ca"], line,
+                    (7.5, 8.5, 9.5, 10.5)) if dirc == "Over" else 0.0
                 add(cand("corners", "Corners - Over/Under", f"total={line:g}", oc_key, tcm[oc_key],
-                         raw, imp, False, in_set=(dirc == "Over"), direction="goals" if dirc == "Over" else "under"))
+                         raw, imp, False,
+                         in_set=(dirc == "Over" and _cp.distance_selectable(
+                             M["ch"] + M["ca"], line, (7.5, 8.5, 9.5, 10.5))),
+                         direction="goals" if dirc == "Over" else "under",
+                         conf_extra=_tpen,
+                         extra={"low_line_penalty_pts": _tpen,
+                                "distance_line": _cp.distance_line(
+                                    M["ch"] + M["ca"], (7.5, 8.5, 9.5, 10.5)),
+                                "corners_lambda": round(M["ch"] + M["ca"], 3)}))
     # ---- Shots on Target (Phase 1): team + match Over lines off the
     # offered market, priced off the SoT lambdas (M["sh"]/M["sa"]) —
     # the corners block above is the template, except lines are read
