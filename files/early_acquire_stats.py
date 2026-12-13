@@ -109,9 +109,13 @@ os.makedirs(os.path.join(RAW, "gismo"), exist_ok=True)
 os.makedirs(os.path.join(RAW, "fotmob"), exist_ok=True)
 
 GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
+# Audit fix 5: stats_season_referees + stats_season_topcards were
+# orphaned dead cache (fetched by a warm step, never stored or read);
+# they are season queries now and enrich distils them.
 SEASON_QUERIES = ["stats_season_tables", "stats_season_goals", "stats_season_overunder",
                   "stats_season_fixtures", "stats_season_uniqueteamstats",
-                  "stats_season_topgoals", "stats_season_topassists", "stats_season_injuries"]
+                  "stats_season_topgoals", "stats_season_topassists", "stats_season_injuries",
+                  "stats_season_referees", "stats_season_topcards"]
 season_cache = {}
 gismo_counts = {"cache_hit": 0, "fetched": 0, "failed": 0}
 

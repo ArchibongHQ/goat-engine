@@ -1327,6 +1327,59 @@ def _enrichment_rows(enrich, event):
     rows.append(("Fun facts", val, "sportradar gismo match_funfacts",
                  ts_enr, val is not None))
 
+    # Audit fixes 4-5 rows: book-probability cross-check, odds
+    # staleness, early payout, season card leaders, referee roster.
+    bm = enr_inner.get("betting_market") or {}
+    xc_v, xc_src, xc_ts = _cell(bm.get("book_probability_crosscheck"))
+    xc_val = None
+    if isinstance(xc_v, dict):
+        xc_val = ("%d markets checked · median book margin %.3f · "
+                  "%d flagged (max deviation %.3f on %s)"
+                  % (xc_v.get("markets_checked", 0),
+                     xc_v.get("median_book_margin") or 0,
+                     xc_v.get("flagged_markets", 0),
+                     xc_v.get("max_deviation") or 0,
+                     xc_v.get("worst_market") or "?"))
+    rows.append(("Book probability cross-check", xc_val, xc_src, xc_ts,
+                 xc_val is not None))
+    st_v, st_src, st_ts = _cell(bm.get("odds_staleness"))
+    st_val = None
+    if isinstance(st_v, dict):
+        st_val = ("%s · last odds change %.2fh before fetch%s"
+                  % (st_v.get("bucket") or "?",
+                     st_v.get("age_hours_at_retrieval") or 0,
+                     " · recently moved" if st_v.get("recently_moved")
+                     else ""))
+    rows.append(("Odds staleness", st_val, st_src, st_ts,
+                 st_val is not None))
+    ep_v, ep_src, ep_ts = _cell(bm.get("early_payout"))
+    ep_val = None
+    if isinstance(ep_v, dict) and ep_v.get("supported"):
+        ep_val = "; ".join("%s %s" % (e.get("market"), e.get("name"))
+                           for e in ep_v["supported"][:6])
+    rows.append(("Early payout supported", ep_val, ep_src, ep_ts,
+                 ep_val is not None))
+    tc = da.get("season_topcards") or []
+    tc_val = None
+    if isinstance(tc, list) and tc:
+        tc_val = "; ".join(
+            "%s %sY/%sR in %s" % (p.get("name"), p.get("yellow_cards"),
+                                  p.get("red_cards"), p.get("matches"))
+            for p in tc[:3] if isinstance(p, dict))
+    rows.append(("Season card leaders", tc_val,
+                 "sportradar gismo stats_season_topcards", ts_enr,
+                 tc_val is not None))
+    sr = da.get("season_referees") or {}
+    sr_val = None
+    if isinstance(sr, dict) and sr.get("roster_size"):
+        sr_val = "roster %d" % sr["roster_size"]
+        if sr.get("match_referee_in_roster") is not None:
+            sr_val += (" · match referee on roster: %s"
+                       % ("yes" if sr["match_referee_in_roster"] else "no"))
+    rows.append(("Season referee roster", sr_val,
+                 "sportradar gismo stats_season_referees (identity-only)",
+                 ts_enr, sr_val is not None))
+
     # Next-5 fixtures (congestion context, per side).
     nx = da.get("next5") or {}
     for side, key in (("Home", "home"), ("Away", "away")):

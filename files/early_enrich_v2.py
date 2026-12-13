@@ -1447,7 +1447,7 @@ for ev in events:
     sc = add["statscoverage"]
     fam["referee"] = {
         "referee": val(None, "none", NPA,
-                       note_text="gismo match_info carries no referee identity; statscoverage.referee=true for 65/173 fixtures only means referee data exists in Sportradar, not that it is exposed via gismo. FootyMetrics league page fetch on 1 Dec returned only a redirect body ('Found', 5 bytes) - referee averages not acquirable via that route in this run. No keyless referee source found."),
+                       note_text="Referee identity: gismo match_info.data.referee where present, plus the stats_season_referees season roster (identity-only, no cards/game). Referee averages (cards/game) come from the livescore prep join where the prep resolved the referee."),
         "referee_coverage_flag_gismo": val(sc.get("referee") if sc else None,
                                            "sportradar gismo match_info.statscoverage",
                                            "Verified" if sc else NPA),
@@ -1570,7 +1570,7 @@ cov_families["injuries_fotmob"] = {
         or enr(e, "enrichment", "squad_availability", "away", "confirmed_injuries_fotmob", "value"))), N)}
 cov_families["referee"] = {"count": 0, "of_6": N, "pct_of_6": 0.0,
                            "note": "Not publicly available - see enrichment[].enrichment.referee.referee.note. "
-                                   "gismo statscoverage.referee=true for 65/173 fixtures, but no referee identity/averages are exposed via gismo."}
+                                   "referee identity via gismo match_info/season roster (identity-only); averages via the livescore prep join."}
 cov_families["weather"] = {
     "count": cnt(lambda e: enr(e, "enrichment", "match_context", "weather", "value") is not None),
     "of_6": N, "pct_of_6": pct_of(cnt(lambda e: enr(e, "enrichment", "match_context", "weather", "value") is not None), N)}
@@ -1670,7 +1670,7 @@ coverage = {
     "sportlist_validation": sportlist_result,
     "families": cov_families,
     "not_acquired": {
-        "referee_averages": "No keyless source: gismo exposes no referee identity/averages; FootyMetrics league page returned only a redirect body in this run; Sportradar official API referee data needs a trial key (Peter's call).",
+        "referee_averages": "Cards/game come from the livescore prep join where the prep resolved the referee; gismo stats_season_referees is identity-only.",
         "suspensions": "No keyless source for this slate; API-Football has no key in the workspace (checked custom-connectors/ + run folder).",
         "npxg_psxg_big_chances_field_tilt_ppda_set_piece_xg_progressive": "No keyless source for this slate (Understat returns HTML not JSON; FBref no longer an xG source; FotMob team pages expose season xG/xGA only).",
         "xg_gaps": "FotMob covers 0% of the early fixtures (matches API returned HTTP 401 on 1 Dec 2026; cached team pages for Real Potosi and Deportivo Cali carry no xG table). No second keyless xG source exists for this slate; gaps are Not publicly available, never estimated.",

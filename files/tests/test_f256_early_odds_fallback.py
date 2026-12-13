@@ -50,7 +50,9 @@ def _load_stage1():
     def note(source, msg):
         state["notes"].append((source, msg))
 
+    from datetime import datetime, timezone
     ns = {"os": os, "SB_BIZCODE_OK": SB_BIZCODE_OK,
+          "datetime": datetime, "timezone": timezone,
           "RAW": "/tmp/f256-raw",
           "EARLY_IDS": {"sr:match:early"},
           "load_raw_json": load_raw_json,
@@ -58,7 +60,7 @@ def _load_stage1():
           "note": note}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in (
-                "_has_markets", "_stage1_odds"):
+                "_has_markets", "_odds_fetched_at", "_stage1_odds"):
             code = ast.Module(body=[node], type_ignores=[])
             exec(compile(code, "acquire.py", "exec"), ns)
     return ns, state
@@ -83,7 +85,7 @@ class TestStage1EarlyFallback(unittest.TestCase):
         self.state["live_body"] = _markets_body(0)
         self.state["cache"]["/tmp/f256-raw/early_odds_77435264.json"] = \
             _markets_body(223)
-        js, st = self._call()
+        js, st, _fetched_at = self._call()
         self.assertEqual(st, 200)
         self.assertEqual(len(js["data"]["markets"]), 223)
         self.assertTrue(any("early-pass cache" in m for _, m in self.state["notes"]))
@@ -92,7 +94,7 @@ class TestStage1EarlyFallback(unittest.TestCase):
         self.state["live_body"] = _markets_body(186)
         self.state["cache"]["/tmp/f256-raw/early_odds_77435264.json"] = \
             _markets_body(223)
-        js, st = self._call()
+        js, st, _fetched_at = self._call()
         self.assertEqual(len(js["data"]["markets"]), 186)
         self.assertFalse(any("early-pass cache" in m for _, m in self.state["notes"]))
 
@@ -100,13 +102,13 @@ class TestStage1EarlyFallback(unittest.TestCase):
         self.state["live_body"] = None
         self.state["cache"]["/tmp/f256-raw/early_odds_77435264.json"] = \
             _markets_body(225)
-        js, st = self._call()
+        js, st, _fetched_at = self._call()
         self.assertEqual(st, 200)
         self.assertEqual(len(js["data"]["markets"]), 225)
 
     def test_live_zero_markets_without_cache_returns_live_body(self):
         self.state["live_body"] = _markets_body(0)
-        js, st = self._call()
+        js, st, _fetched_at = self._call()
         self.assertEqual(st, 200)
         self.assertEqual(js["data"]["markets"], [])
 
@@ -115,7 +117,7 @@ class TestStage1EarlyFallback(unittest.TestCase):
         self.state["live_body"] = _markets_body(0)
         self.state["cache"]["/tmp/f256-raw/early_odds_77435264.json"] = \
             {"bizCode": 19411, "data": {"markets": [{"id": 1}]}}
-        js, st = self._call()
+        js, st, _fetched_at = self._call()
         self.assertEqual(js["data"]["markets"], [])
 
     def test_early_pass_fixture_still_uses_cache_directly(self):
@@ -123,5 +125,5 @@ class TestStage1EarlyFallback(unittest.TestCase):
         self.state["cache"]["/tmp/f256-raw/early_odds_77435264.json"] = \
             _markets_body(223)
         ev = {"eventId": "sr:match:early"}
-        js, st = self.ns["_stage1_odds"](ev, "77435264", "http://x", "/tmp/raw")
+        js, st, _fetched_at = self.ns["_stage1_odds"](ev, "77435264", "http://x", "/tmp/raw")
         self.assertEqual(len(js["data"]["markets"]), 223)

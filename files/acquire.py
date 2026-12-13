@@ -360,6 +360,29 @@ def _has_markets(js):
         return False
     data = js.get("data") or {}
     return bool(data.get("markets"))
+def _odds_fetched_at(path):
+    """True fetch time of a cached odds body: the raw file's mtime.
+    Audit fix 4: retrieved_at used to be stamped at flatten time, so
+    prep-age cached odds read as fresh. A live fetch writes the file,
+    a cache hit leaves its original mtime — either way mtime is when
+    the body was actually fetched. None when the file is absent."""
+    try:
+        return datetime.fromtimestamp(
+            os.path.getmtime(path), timezone.utc).isoformat(
+                timespec="seconds").replace("+00:00", "Z")
+    except OSError:
+        return None
+
+
+try:
+    from book_signals import (early_payout_summary as _early_payout_summary,
+                              listing_identity as _listing_identity,
+                              main_line_markets as _main_line_markets)
+except ImportError:  # run folder predates book_signals sync
+    _early_payout_summary = _main_line_markets = lambda markets: None
+    _listing_identity = lambda tournament, event: {}
+
+
 def _stage1_odds(ev, mno, url, raw_path):
     """Fetch one fixture's Bookie event odds (Fix 1 + red-team RT4).
 
@@ -380,7 +403,9 @@ def _stage1_odds(ev, mno, url, raw_path):
     cache exists for the fixture, fall back to that cache. The live
     fetch is still tried first (fresh odds preferred); the cache is
     only a fallback for a fixture the early pass completed.
-    Returns (js, st) where st is 200 when a body was returned.
+    Returns (js, st, fetched_at): st is 200 when a body was
+    returned; fetched_at is the true fetch time of that body
+    (raw cache mtime), or None.
     """
     if ev["eventId"] in EARLY_IDS:
         early_path = os.path.join(RAW, f"early_odds_{mno}.json")
@@ -400,7 +425,8 @@ def _stage1_odds(ev, mno, url, raw_path):
                  f"bizCode={js.get('bizCode')}; evicted, retrying live")
             js = curl_get_json(url, raw_path, source="bookie:event")
             st = 200 if js is not None else None
-        return js, st
+            return js, st, _odds_fetched_at(raw_path)
+        return js, st, _odds_fetched_at(early_path)
     js = curl_get_json(url, raw_path, source="bookie:event")
     if not _has_markets(js) and (ev.get("marketCount_listing") or 0):
         # Listing priced this fixture but detail returned empty
@@ -420,15 +446,15 @@ def _stage1_odds(ev, mno, url, raw_path):
                  f"{ev['eventId']}: live fetch yielded no odds; "
                  f"using early-pass cache "
                  f"({len(early_js['data']['markets'])} markets)")
-            return early_js, 200
-    return js, 200 if js is not None else None
+            return early_js, 200, _odds_fetched_at(early_path)
+    return js, 200 if js is not None else None, _odds_fetched_at(raw_path)
 
 
 for ev in today:
     mno = ev["eventId"].split(":")[-1]
     url = SB.format(quote(ev["eventId"], safe=""))
     raw_path = os.path.join(RAW, "odds", f"{mno}.json")
-    js, st = _stage1_odds(ev, mno, url, raw_path)
+    js, st, fetched_at = _stage1_odds(ev, mno, url, raw_path)
     ev["_match_no"] = mno
     # Fix 1 (defense in depth): a non-10000 bizCode body is never odds, even
     # if it reached here via the early-pass cache (which loads raw JSON
@@ -445,8 +471,18 @@ for ev in today:
                 json.dump(js, f)
         mkts = data.get("markets") or []
         flat = _flatten_markets(mkts)
-        ev["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
+        # Audit fix 4: identity fields from the detail payload fill any
+        # gap the listing sweep left; early-payout + main-line flags are
+        # stored at event level from the raw markets (per-market copies
+        # belong to the shared flattener).
+        for _k, _v in _listing_identity(None, data).items():
+            if ev.get(_k) is None and _v is not None:
+                ev[_k] = _v
+        ev["odds"] = {"retrieved_at": fetched_at or TS(),
+                      "source": "bookie:event",
                       "market_count": len(flat), "markets": flat,
+                      "early_payout": _early_payout_summary(mkts),
+                      "main_line_markets": _main_line_markets(mkts),
                       "market_names": [m["name"] for m in flat],
                       # F-328: corners offered on 23/189 fixtures
                       # 11 Dec; record per fixture so the inventory
@@ -513,9 +549,13 @@ except Exception as _e:
 
 # ---------------------------------------------------------------- stage 2: gismo
 print("STAGE 2: Sportradar gismo stats", flush=True)
+# Audit fix 5: stats_season_referees + stats_season_topcards were
+# orphaned dead cache (fetched by a warm step, never stored or read);
+# they are season queries now and enrich distils them.
 SEASON_QUERIES = ["stats_season_tables", "stats_season_goals", "stats_season_overunder",
                   "stats_season_fixtures", "stats_season_uniqueteamstats",
-                  "stats_season_topgoals", "stats_season_topassists", "stats_season_injuries"]
+                  "stats_season_topgoals", "stats_season_topassists", "stats_season_injuries",
+                  "stats_season_referees", "stats_season_topcards"]
 season_cache = {}
 
 def gismo(query, source="gismo"):
