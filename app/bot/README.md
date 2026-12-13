@@ -1,0 +1,17 @@
+# GOAT AI Telegram bot — skeleton (Phase 1 foundations)
+
+Local-only skeleton. **No token, no live bot, no accounts, no spend.**
+Payments and launch remain gated (counsel/company/Paystack/Bachs).
+
+## Shape
+- `src/config.js` — token from env at deploy (Secure Vault route); absent/malformed = stub mode; token never logged or summarised.
+- `src/commands.js` — `/start /help /today /slips /convert /account /support` honest stubs; no invented picks/codes/wins; 18+ carried.
+- `src/billing-gate.js` — **billing verified before any LLM call**: no/expired entitlement or spent quota means the LLM is never invoked. Tiers: Free Trial, JJC, Ọbọñg Owo, Òdógwú.
+- `src/rate-limit.js` — per-user limiter stub (Upstash in production).
+- `src/bot.js` — testable `handle({userId, text})` dispatch; `start()` lazily loads grammY and refuses without a token.
+
+## Run tests
+`node --test` (zero install needed; grammY is only imported by `start()`).
+
+## Later phases
+Signed-bundle consumer for /today + /slips, Clerk-linked identity, real entitlement provider from payments, conversion adapters, webhook deploy on Oracle host. Conversion quota charged on any attempt (decided) — copy already states it.
