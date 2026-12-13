@@ -1,0 +1,1 @@
+{"description":"Local LLM assistant guardrails: typed tools, injection containment, geo-fence routing, quotas. No live model calls.","engines":{"node":">=20"},"name":"@goat-ai/assistant-guardrails","private":true,"scripts":{"test":"node --test"},"type":"module","version":"0.1.0"}
