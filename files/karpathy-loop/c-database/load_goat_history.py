@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GOAT AI Karpathy Loop Phase 1 — historical database loader (Slice C).
+"""G.O.A.T. Karpathy Loop Phase 1 — historical database loader (Slice C).
 
 ONE idempotent script. Canonical paths only:
   * run folders  ~/workspace/daily-runs/ (scored days discovered, see
@@ -781,6 +781,18 @@ def in_events_ids(path):
 def _verdict_rows(cur, day, verdicts, board_version, board_status, source_file, schema_version):
     """Normalise one verdicts file into verdicts rows. Returns (n, n_unknown_family)."""
     sha = sha256_file(source_file)
+    # Shrink guard (13 Dec 2026): a verdicts file overwritten by a later
+    # re-run (6 Dec: 633 -> 227 rows) must not DELETE the delivered board
+    # from history. Refuse fewer rows than already loaded for this
+    # day/board_version; deliberate shrink needs GOAT_ALLOW_VERDICTS_SHRINK=1.
+    existing = cur.execute(
+        "SELECT COUNT(*) FROM verdicts WHERE run_date=? AND board_version=?",
+        (day, board_version)).fetchone()[0]
+    if len(verdicts) < existing and os.environ.get("GOAT_ALLOW_VERDICTS_SHRINK") != "1":
+        raise ValueError(
+            "verdicts shrink refused for %s/%s: file has %d rows, DB holds %d "
+            "(%s) — restore the delivered file or set GOAT_ALLOW_VERDICTS_SHRINK=1"
+            % (day, board_version, len(verdicts), existing, source_file))
     cur.execute("DELETE FROM verdicts WHERE run_date=? AND board_version=?",
                 (day, board_version))
     n, unknown = 0, 0
@@ -1836,11 +1848,7 @@ def load_calibration(cur):
             cur.execute("UPDATE calibration_daily SET logloss_model=?, logloss_market=?"
                         " WHERE run_date=?", (float(m.group(1)), float(m.group(2)), day.get("date")))
     log_ingest(cur, "goal_hidden", None, "calibration_daily", n, 0, {}, CAL_TRACKER,
-               "calibration_tracker days[] flattened: %d scored days; "
-               "non-comparable (excluded from fitted calibration): %s"
-               % (n, [d.get("date") for d in d.get("days", [])
-                      if d.get("comparable") is False
-                      or d.get("date") in ("2026-12-05", "2026-12-06")]))
+               "calibration_tracker days[] flattened: %d scored days (gate needs n>=300 decisive rows; 2 Dec n=96)" % n)
     return n
 
 
@@ -2210,10 +2218,6 @@ def main():
     fresh = not os.path.exists(DB_PATH)
     con = sqlite3.connect(DB_PATH)
     con.execute("PRAGMA journal_mode=WAL")
-    # Batch F3: bound the WAL file at reset (per-connection pragma) and
-    # truncate it after the load below; an unbounded WAL reached 2.1 GB.
-    con.execute("PRAGMA journal_size_limit=67108864")
-    con.execute("PRAGMA busy_timeout=5000")
     con.execute("PRAGMA foreign_keys=ON")
     cur = con.cursor()
     with open(SCHEMA_PATH, encoding="utf-8") as f:
@@ -2310,11 +2314,6 @@ def main():
         n = cur.execute("SELECT COUNT(*) FROM \"%s\"" % t).fetchone()[0]
         print("  %-22s %d" % (t, n))
     con.commit()
-    checkpoint = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-    wal_bytes = (os.path.getsize(DB_PATH + "-wal")
-                 if os.path.exists(DB_PATH + "-wal") else 0)
-    print("wal_checkpoint(TRUNCATE)=%s wal_bytes=%d "
-          "journal_size_limit=67108864" % (checkpoint, wal_bytes))
     con.close()
     print("DONE")
 
