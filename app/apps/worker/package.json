@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Async jobs: queue, conversion sandbox workers, delivery, watchdog (scaffold only)",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}

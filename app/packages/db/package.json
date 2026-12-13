@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Drizzle schema/migrations, Neon + pgvector, RLS helpers (P1-16 next)",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}

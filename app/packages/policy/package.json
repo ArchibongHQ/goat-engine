@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/policy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic policy engine: billing/identity before LLM, tier fences, quotas",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}

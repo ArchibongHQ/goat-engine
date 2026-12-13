@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/conversion",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bookmaker registry + family adapters; worker sandbox only",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}

@@ -1,0 +1,32 @@
+# GOAT AI app CI (P1-07). Code only — GitHub is never a release target.
+name: App CI
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/app-ci.yml']
+  pull_request:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/app-ci.yml']
+concurrency:
+  group: app-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Test
+        run: npm test
+      - name: Lint (secret-pattern + forbidden-term gate)
+        run: npm run lint
+      - name: Typecheck gate
+        run: npm run typecheck
+      - name: Dependency audit (once lockfile lands)
+        run: if [ -f package-lock.json ]; then npm audit --audit-level=high; else echo 'no lockfile yet — zero dependencies'; fi

@@ -1,0 +1,20 @@
+{
+  "name": "@goat-ai/app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GOAT AI subscriber app workspace (inside goat-engine, app/). Foundations scaffold P1-05/06/07.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22 <27",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "test": "node --test tests/",
+    "lint": "node scripts/lint.mjs",
+    "typecheck": "node scripts/typecheck.mjs"
+  }
+}

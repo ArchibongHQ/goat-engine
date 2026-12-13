@@ -1,0 +1,11 @@
+# 27-point checklist — admin skeleton slice
+- 1 Auth: Verified (injected verifier, mock local; Clerk live Slice D — Open: Peter keys)
+- 6 Server validation: Verified (switch name/engaged/reason, cost lines, JSON, body cap)
+- 7 XSS: N/A JSON-only responses, nosniff; no HTML surface yet
+- 8 Logging: Verified (audit stub: auth/authz/CSRF denials, toggles; secrets stripped)
+- 9 Admin lockdown: Verified (role on every route, tests iterate ROUTES; Headscale live Slice D)
+- 12 Rate limiting: Verified stub (auth-failure limiter; durable store Slice D)
+- 14 Headers: Verified (nosniff, DENY frame, no-referrer, no-store; CSP/HSTS at edge Slice D)
+- 15/16 Cookies/CSRF: CSRF token verified on state change; session cookies with Clerk Slice D
+- 26/27 Review + tests: 7/7 green, red-first
+- Rest: N/A this slice (no uploads, payments, public surface, subscriber data)

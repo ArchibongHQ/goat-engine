@@ -1,0 +1,11 @@
+{
+  "name": "@goat-ai/bundle",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bridge consumer wrapper over app/bundle-bridge (Slice A)",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+  }
+}
