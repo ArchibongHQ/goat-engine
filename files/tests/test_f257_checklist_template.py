@@ -50,8 +50,8 @@ class TestChecklistTemplateThirteenSlips(unittest.TestCase):
     def test_template_says_thirteen(self):
         template = _load_json("run_checklist.json")
         slip_build = _template_item(template["items"], "slip-build")
-        self.assertIn("13 categories", slip_build["title"])
-        self.assertIn("approved 13", slip_build["verify"])
+        self.assertIn("14 categories", slip_build["title"])
+        self.assertIn("approved 14", slip_build["verify"])
         self.assertNotIn("approved 11", slip_build["verify"])
         self.assertNotIn("11 categories", slip_build["title"])
 
@@ -59,13 +59,13 @@ class TestChecklistTemplateThirteenSlips(unittest.TestCase):
         # run_checklist.py code list (display names) -> normalized names
         # must equal slips_config.json approved_slips exactly, in order.
         cfg = _load_json("slips_config.json")
-        self.assertEqual(len(rc.APPROVED_CATEGORIES), 13)
+        self.assertEqual(len(rc.APPROVED_CATEGORIES), 14)
         self.assertIn("Top 5", rc.APPROVED_CATEGORIES)
         self.assertIn("NONSENIOR", rc.APPROVED_CATEGORIES)
         self.assertIn("xG 10", rc.APPROVED_CATEGORIES)
         self.assertIn("Overnight", rc.APPROVED_CATEGORIES)
         normalized = [rc.SLIP_DISPLAY_TO_NORMALIZED[d]
-                      for d in ("3 odds", "Top 5", "100 odds",
+                      for d in ("3 odds", "Goal Rush", "Top 5", "100 odds",
                                 "1000 odds", "Lottery ticket",
                                 "20,000 odds", "Defensible 10",
                                 "Match result 10", "Halves 10",
