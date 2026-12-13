@@ -28,10 +28,11 @@ Reads events.json (180 fixtures, S4 odds + gismo stats already cached) and:
  (e) ENRICHMENT STANDARD (Stats_to_acquire.txt) for EVERY fixture:
      xG (FotMob, cached team pages), injuries (FotMob squad + gismo
      season-injury list filtered by team + date), referee (identity from
-     gismo match_info.data.referee AND from livescore; referee AVERAGES
-     stay "Not publicly available" — no gismo query returns them; referee
-     AVERAGES (cards/game) now come from the 22:00 livescore prep file
-     via livescore_join.py where the prep resolved the referee), goal
+     gismo match_info.data.referee AND from livescore, plus the season
+     referee roster from stats_season_referees — identity-only, it
+     carries no cards/game; referee AVERAGES (cards/game) come from the
+     22:00 livescore prep file via livescore_join.py where the prep
+     resolved the referee), goal
      timing, weather, Elo, rest
      days, PPG/form/positions/H2H, MSport odds comparison. Every value
      carries source + retrieved_at + status (Verified / Conflicting /
@@ -100,6 +101,14 @@ try:
 except ImportError:  # pragma: no cover - module lands with this file
     _rq = None
     _RATE_QUARANTINE_AVAILABLE = False
+
+# Audit fixes 4-5: pure derivations over stored-but-unused fields
+# (book probability cross-check, odds staleness, season referees/
+# topcards distil, typed funfacts). Guarded like rate_quarantine.
+try:
+    import book_signals as _bs
+except ImportError:  # pragma: no cover - module lands with this file
+    _bs = None
 
 WORK = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
 RAW = os.path.join(WORK, "raw")
@@ -570,7 +579,8 @@ def extract_referee_gismo(match_info_data):
     nationality). The old code read match.referee (null) and hardcoded None
     with the false note 'gismo match_info carries no referee identity'.
     Returns {"name","id","nationality"} or None. Referee AVERAGES are a
-    separate matter: no gismo query returns them, so they stay NPA."""
+    separate matter: stats_season_referees is identity-only (no
+    cards/game), so averages come from the livescore prep join."""
     try:
         ref = (match_info_data or {}).get("referee") or {}
         if not ref or not ref.get("name"):
@@ -1838,7 +1848,7 @@ def distill_additions(ev):
     ids = s.get("ids") or {}
     out = {"uniqueteamstats_extra": {}, "funfacts": [],
            "manager": {},
-           "formation": {}, "xi_age": {}, "statscoverage": {}, "statscoverage_missing": [],
+           "formation": {}, "xi_age": {}, "avg_squad_players": {}, "statscoverage": {}, "statscoverage_missing": [],
            "first_half_corner_markets": [], "next5": {},
            # FIX2: distilled from already-cached payloads (never distilled before)
            "season_goals_bands": {}, "top_scorers_season": [],
@@ -1850,13 +1860,30 @@ def distill_additions(ev):
         out["statscoverage_missing"] = sorted(k for k, v in sc.items() if not v)
     except Exception:
         pass
-    # funfacts (strings + the structured facts sentences, FIX2: the typed
-    # `facts` array was dropped before — only the plain strings were kept)
+    # funfacts strings + typed facts[] kept typed (audit fix 5: the
+    # comment claimed the typed array was kept; it was dropped).
     try:
         ff = (s.get("funfacts") or [{}])[0].get("data") or {}
         out["funfacts"] = ff.get("funfacts") or []
     except Exception:
         pass
+    out["funfacts_typed"] = (_bs.distil_funfacts_typed(s.get("funfacts"))
+                             if _bs else None)
+    # Audit fix 5: season referee roster + card leaders (formerly
+    # orphaned dead cache). Referee id from match_info for the roster
+    # membership check; identity-only, no cards/game invented.
+    _ref_id = None
+    try:
+        _ref_id = (((s.get("match_info") or [{}])[0].get("data") or {})
+                   .get("referee") or {}).get("_id")
+    except Exception:
+        pass
+    out["season_referees"] = (
+        _bs.distil_season_referees(s.get("stats_season_referees"), _ref_id)
+        if _bs else None)
+    out["season_topcards"] = (
+        _bs.distil_season_topcards(s.get("stats_season_topcards"))
+        if _bs else None)
     for side in ("home", "away"):
         uid = ids.get(f"{side}_uid")
         # ignored uniqueteamstats families (+ the ones distill already had, for cross-check)
@@ -1892,18 +1919,31 @@ def distill_additions(ev):
                                     "id": mgr.get("_id")} if mgr else None
         except Exception:
             out["manager"][side] = None
-        # formation + XI age
+        # formation + XI age + avg-squad players (audit fix 6,
+        # 13 Dec 2026: players[] was acquired verbatim and dropped
+        # here. Distilled to identity+position for the report only --
+        # player markets are an explicit non-goal (market_register
+        # NON_GOALS, no player model), so this never prices anything.)
         try:
             aq = (s.get(f"avg_squad_{side}") or [{}])[0].get("data") or {}
             if isinstance(aq, dict):
                 out["formation"][side] = aq.get("formation")
                 out["xi_age"][side] = aq.get("averagestartingxiage")
+                out["avg_squad_players"][side] = [
+                    {"name": p.get("fullname") or p.get("name"),
+                     "position": (p.get("position") or {}).get("shortname")
+                     or (p.get("position") or {}).get("name")}
+                    for p in (aq.get("players") or [])
+                    if isinstance(p, dict) and (p.get("name")
+                                                 or p.get("fullname"))]
             else:
                 out["formation"][side] = None
                 out["xi_age"][side] = None
+                out["avg_squad_players"][side] = []
         except Exception:
             out["formation"][side] = None
             out["xi_age"][side] = None
+            out["avg_squad_players"][side] = []
         # next 5 (congestion context)
         try:
             nx = (s.get(f"next5_{side}") or [{}])[0].get("data") or {}
@@ -2629,6 +2669,13 @@ for ev in events:
                            "Verified" if add["formation"].get(side) else NPA),
             "xi_avg_age": val(add["xi_age"].get(side), "sportradar gismo stats_team_averagesquad",
                             "Verified" if add["xi_age"].get(side) is not None else NPA),
+            "avg_squad_players": val(
+                add.get("avg_squad_players", {}).get(side) or None,
+                "sportradar gismo stats_team_averagesquad",
+                "Verified" if add.get("avg_squad_players", {}).get(side) else NPA,
+                note_text="Avg-squad identity+position only, report-only. "
+                          "Player markets are an explicit non-goal "
+                          "(no player-level model) and are not priced."),
             "manager": val((add["manager"].get(side) or {}).get("name") if add["manager"].get(side) else None,
                          "sportradar gismo stats_team_info",
                          "Verified" if add["manager"].get(side) else NPA),
@@ -2666,6 +2713,20 @@ for ev in events:
     # + lastOddsChangeTime through events.json for these cells to populate.
     # Until then they stay NPA with the reason — never invented.
     _book = book_probabilities_from_event(ev)
+    # Audit fix 4: consume the stored book probability + lastOddsChangeTime
+    # instead of merely storing them — devig cross-check (flag markets
+    # whose book probabilities disagree with their own odds) and an
+    # odds-staleness bucket aged against the true fetch time.
+    _odds = ev.get("odds") or {}
+    _xcheck = (_bs.book_probability_crosscheck(_odds.get("markets"))
+               if _bs else None)
+    _stale = (_bs.odds_staleness(_odds.get("lastOddsChangeTime"),
+                                 _odds.get("retrieved_at"))
+              if _bs else None)
+    _early_payout = _odds.get("early_payout") or (
+        _bs.early_payout_summary(_odds.get("markets")) if _bs else None)
+    _main_line = _odds.get("main_line_markets") or (
+        _bs.main_line_markets(_odds.get("markets")) if _bs else None)
     mkt = {
         "current_odds_1x2_bookie": val(x12, "bookie:event (Nigeria)",
                                          "Verified" if x12 else NPA,
@@ -2680,6 +2741,23 @@ for ev in events:
                                      "Verified" if _book and _book.get("last_odds_change_time") is not None else NPA,
                                      note_text=None if (_book and _book.get("last_odds_change_time") is not None) else
                                      "Not carried by acquire.py (flatten drops lastOddsChangeTime; Agent A fix 1 dependency)"),
+        "book_probability_crosscheck": val(
+            _xcheck, "computed: book outcomes_probability devig vs odds devig",
+            "Verified" if _xcheck else NPA,
+            note_text=("Flagged markets: book probabilities disagree with "
+                       "their own odds beyond the deviation threshold "
+                       "(stale/mispriced sanity flag)"
+                       if _xcheck and _xcheck["flagged_markets"] else None)),
+        "odds_staleness": val(
+            _stale, "computed: lastOddsChangeTime aged at true fetch time",
+            "Verified" if _stale else NPA),
+        "early_payout": val(
+            _early_payout, "bookie:event earlyPayoutMarkets (supported only)",
+            "Verified" if _early_payout else NPA),
+        "main_line_markets": val(
+            _main_line or None,
+            "bookie:event favourite/farNearOdds main-line flags",
+            "Verified" if _main_line else NPA),
         "market_margin_vig_pct": val(round(margin * 100, 2) if margin is not None else None,
                                      "computed from Bookie 1X2 odds (sum 1/odds - 1)",
                                      "Verified" if margin is not None else NPA),
@@ -2712,14 +2790,14 @@ for ev in events:
     fam["referee"] = {
         "referee": val(_ref_gismo, "sportradar gismo match_info.data.referee",
                        "Verified" if _ref_gismo else NPA,
-                       note_text="Identity only. Referee averages (cards/game) are not in any gismo payload — see referee_averages."),
+                       note_text="Identity only. Referee averages (cards/game) come from the livescore prep join — see referee_averages; the gismo season roster is identity-only."),
         "referee_gismo": val(_ref_gismo, "sportradar gismo match_info.data.referee",
                              "Verified" if _ref_gismo else NPA),
         "referee_livescore": val(_ls_ref, "livescore.sportybet.com match page (SSR)",
                                  "Verified" if _ls_ref else NPA,
                                  note_text="Kept side-by-side with referee_gismo; agreement flagged, never silently replaced."),
         "referee_averages": val(None, "none", NPA,
-                                note_text="No gismo query returns per-referee card averages; stats_season_referees is identity-only. Genuinely unavailable."),
+                                note_text="Awaiting the livescore prep join (referee season averages); stats_season_referees is identity-only and carries no cards/game."),
         "referee_coverage_flag_gismo": val(sc.get("referee") if sc else None,
                                            "sportradar gismo match_info.statscoverage",
                                            "Verified" if sc else NPA),
@@ -3067,7 +3145,7 @@ coverage = {
     "sportlist_validation": sportlist_result,
     "families": cov_families,
     "not_acquired": {
-        "referee_averages": "FIX2 (corrected): referee IDENTITY is available — gismo match_info.data.referee (~20% of fixtures) and livescore match pages. Per-referee AVERAGES (cards/game) now come from the 22:00 livescore prep file (livescore_join) where the prep resolved the referee; no gismo query returns them, so fixtures without a resolved referee still have no averages.",
+        "referee_averages": "FIX2 (corrected): referee IDENTITY is available — gismo match_info.data.referee (~20% of fixtures) and livescore match pages. Per-referee AVERAGES (cards/game) now come from the 22:00 livescore prep file (livescore_join) where the prep resolved the referee; the gismo season roster (stats_season_referees) is identity-only, so fixtures without a resolved referee still have no averages.",
         "suspensions": "No keyless source for this slate; API-Football has no key in the workspace (checked custom-connectors/ + run folder).",
         "npxg_psxg_big_chances_field_tilt_ppda_set_piece_xg_progressive": "No keyless source for this slate (Understat returns HTML not JSON; FBref no longer an xG source; FotMob team pages expose season xG/xGA only).",
         "xg_gaps": "FotMob covers 26.7% of fixtures (v1). No second keyless xG source exists for the lower-league slate; gaps are 'Not publicly available', never estimated.",

@@ -33,7 +33,7 @@
       "rule": "Plan \u00a76, enrichment standard (1 Dec 2026)",
       "stage": "A. Acquisition & identity",
       "title": "Enrichment: every fixture enriched (gismo stats; xG/Elo/weather where available); gaps recorded 'Not publicly available', never invented",
-      "verify": "coverage.json shares; spot-check nulls are recorded, not filled."
+      "verify": "coverage.json shares AND payload_coverage non-empty payload share per family (audit fix 8: present/file-count shares overstate usable coverage \u2014 empty shells); spot-check nulls are recorded, not filled."
     },
     {
       "blocking": false,

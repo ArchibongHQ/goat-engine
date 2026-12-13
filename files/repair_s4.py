@@ -130,34 +130,10 @@ ENRICH_TIMEOUT_S = 3600
 
 
 def _flatten_markets(mkts):
-    """Flatten one event's markets the way acquire.py Stage 1 does.
-
-    Keeps desc -> odds plus the per-outcome `probability` and each
-    market's `lastOddsChangeTime` (Agent B's enrich reads exactly those).
-    """
-    flat = []
-    for m in mkts or []:
-        if not isinstance(m, dict):
-            continue
-        outs, out_probs = {}, {}
-        for o in m.get("outcomes") or []:
-            desc = o.get("desc", "")
-            try:
-                outs[desc] = float(o.get("odds"))
-            except (TypeError, ValueError):
-                outs[desc] = None
-            try:
-                _pb = float(o.get("probability"))
-            except (TypeError, ValueError):
-                _pb = None
-            if _pb is not None:
-                out_probs[desc] = _pb
-        flat.append({"id": m.get("id"), "name": m.get("name"),
-                     "desc": m.get("desc"), "group": m.get("group"),
-                     "status": m.get("status"), "outcomes": outs,
-                     "outcomes_probability": out_probs,
-                     "lastOddsChangeTime": m.get("lastOddsChangeTime")})
-    return flat
+    """Shared flattener (market_flatten.py, F-353): specifier kept,
+    inactive outcomes excluded from priced outcomes."""
+    from market_flatten import flatten_markets as _flat
+    return _flat(mkts)
 
 
 def _latest_odds_change(flat):

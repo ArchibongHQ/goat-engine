@@ -481,7 +481,10 @@ class TestPacketAdapter(unittest.TestCase):
                 "value": [{"player": "X"}]}},
             "away": {"confirmed_injuries_gismo": {"value": None}}}}}
         out = adapter.enrichment_for(enr)
-        self.assertEqual(out["injuries"], [{"player": "X"}])
+        # F-353: decision shape, not flat list (was shape-dead).
+        self.assertEqual(out["injuries"]["home"]["confirmed_missing"], ["X"])
+        self.assertEqual(out["injuries"]["home"]["missing_usual_starters"], 1)
+        self.assertEqual(out["injuries"]["away"]["missing_usual_starters"], 0)
         self.assertEqual(out["previews"], [])
         self.assertIsNone(out["half_timeline"])
 

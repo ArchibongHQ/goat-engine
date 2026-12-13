@@ -1315,6 +1315,26 @@ def _enrichment_rows(enrich, event):
         rows.append((f"Manager — {side}",
                      str(mgr_v) if mgr_v else None, mgr_src, mgr_ts, mgr_v is not None))
 
+    # Avg-squad players (audit fix 6): identity+position surfaced from
+    # distill_additions; player markets are an explicit non-goal (no
+    # player-level model, market_register.NON_GOALS) -- stated on the
+    # row so coverage never implies they were priced.
+    _asp = da.get("avg_squad_players") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        plist = _asp.get(key) or []
+        val = None
+        if isinstance(plist, list) and plist:
+            names = [str(p.get("name")) for p in plist
+                     if isinstance(p, dict) and p.get("name")]
+            if names:
+                val = (f"{len(names)} listed: " + ", ".join(names[:11])
+                       + (" …" if len(names) > 11 else "")
+                       + " · player markets not priced (explicit "
+                         "non-goal, no player model)")
+        rows.append((f"Avg-squad players — {side}", val,
+                     "sportradar gismo stats_team_averagesquad",
+                     ts_enr, val is not None))
+
     # Fun facts (gismo match_funfacts, distilled; capped at 3 sentences).
     facts = da.get("funfacts") or []
     if isinstance(facts, list) and facts:
@@ -1326,6 +1346,59 @@ def _enrichment_rows(enrich, event):
         val = None
     rows.append(("Fun facts", val, "sportradar gismo match_funfacts",
                  ts_enr, val is not None))
+
+    # Audit fixes 4-5 rows: book-probability cross-check, odds
+    # staleness, early payout, season card leaders, referee roster.
+    bm = enr_inner.get("betting_market") or {}
+    xc_v, xc_src, xc_ts = _cell(bm.get("book_probability_crosscheck"))
+    xc_val = None
+    if isinstance(xc_v, dict):
+        xc_val = ("%d markets checked · median book margin %.3f · "
+                  "%d flagged (max deviation %.3f on %s)"
+                  % (xc_v.get("markets_checked", 0),
+                     xc_v.get("median_book_margin") or 0,
+                     xc_v.get("flagged_markets", 0),
+                     xc_v.get("max_deviation") or 0,
+                     xc_v.get("worst_market") or "?"))
+    rows.append(("Book probability cross-check", xc_val, xc_src, xc_ts,
+                 xc_val is not None))
+    st_v, st_src, st_ts = _cell(bm.get("odds_staleness"))
+    st_val = None
+    if isinstance(st_v, dict):
+        st_val = ("%s · last odds change %.2fh before fetch%s"
+                  % (st_v.get("bucket") or "?",
+                     st_v.get("age_hours_at_retrieval") or 0,
+                     " · recently moved" if st_v.get("recently_moved")
+                     else ""))
+    rows.append(("Odds staleness", st_val, st_src, st_ts,
+                 st_val is not None))
+    ep_v, ep_src, ep_ts = _cell(bm.get("early_payout"))
+    ep_val = None
+    if isinstance(ep_v, dict) and ep_v.get("supported"):
+        ep_val = "; ".join("%s %s" % (e.get("market"), e.get("name"))
+                           for e in ep_v["supported"][:6])
+    rows.append(("Early payout supported", ep_val, ep_src, ep_ts,
+                 ep_val is not None))
+    tc = da.get("season_topcards") or []
+    tc_val = None
+    if isinstance(tc, list) and tc:
+        tc_val = "; ".join(
+            "%s %sY/%sR in %s" % (p.get("name"), p.get("yellow_cards"),
+                                  p.get("red_cards"), p.get("matches"))
+            for p in tc[:3] if isinstance(p, dict))
+    rows.append(("Season card leaders", tc_val,
+                 "sportradar gismo stats_season_topcards", ts_enr,
+                 tc_val is not None))
+    sr = da.get("season_referees") or {}
+    sr_val = None
+    if isinstance(sr, dict) and sr.get("roster_size"):
+        sr_val = "roster %d" % sr["roster_size"]
+        if sr.get("match_referee_in_roster") is not None:
+            sr_val += (" · match referee on roster: %s"
+                       % ("yes" if sr["match_referee_in_roster"] else "no"))
+    rows.append(("Season referee roster", sr_val,
+                 "sportradar gismo stats_season_referees (identity-only)",
+                 ts_enr, sr_val is not None))
 
     # Next-5 fixtures (congestion context, per side).
     nx = da.get("next5") or {}
@@ -2290,7 +2363,57 @@ def market_diversity_section(verdicts, events=None):
 
 
 
-def ad_wiring_section(verdicts, slips, events):
+def _payload_coverage_html(coverage):
+    """Audit fix 8: non-empty payload share per acquired family.
+
+    Present/file-count coverage overstates usable data (empty
+    shells: averagesquad 911/1250 empty on 13 Dec 2026), so the
+    board quotes usable share first. Fail-open with a plain
+    unavailable line when coverage.json predates payload_coverage.
+    """
+    payload = (coverage or {}).get("payload_coverage")
+    if not isinstance(payload, dict) or not payload:
+        return ("<h3>Payload coverage (non-empty share)</h3>"
+                "<p class='note'>Payload coverage unavailable: "
+                "coverage.json carries no payload_coverage "
+                "(non-empty payload share per family); present/"
+                "file-count shares overstate usable coverage.</p>")
+    rows = []
+    for family, row in sorted(
+            payload.items(),
+            key=lambda kv: (kv[1] or {}).get("nonempty_share", 0.0)
+            if isinstance(kv[1], dict) else 0.0):
+        if not isinstance(row, dict):
+            continue
+        rows.append(
+            f"<tr><td>{esc(family)}</td><td>{esc(row.get('unit', ''))}</td>"
+            f"<td>{row.get('nonempty', '?')}/{row.get('total', '?')}</td>"
+            f"<td>{(row.get('nonempty_share') or 0) * 100:.1f}%</td>"
+            f"<td>{row.get('present', '?')}/{row.get('total', '?')} "
+            f"({(row.get('present_share') or 0) * 100:.1f}%)</td>"
+            f"<td>{row.get('empty_shell', '?')}</td></tr>")
+    decisions = (coverage or {}).get("known_not_called_endpoints") or []
+    decision_line = ""
+    if decisions:
+        decision_line = (
+            "<p class='note'>Known-not-called endpoints (decision on "
+            "record, reference-only/unavailable, never pick inputs): "
+            + esc("; ".join(
+                f"{d.get('id')}={d.get('status')}"
+                for d in decisions if isinstance(d, dict)))
+            + ".</p>")
+    return ("<h3>Payload coverage (non-empty share)</h3>"
+            "<p class='note'>Usable = payload carries the section "
+            "analysis reads; present = a doc was stored. Empty "
+            "shells are a book-side data limit, recorded not "
+            "invented.</p>"
+            "<table><thead><tr><th>Family</th><th>Unit</th>"
+            "<th>Non-empty</th><th>Usable share</th><th>Present</th>"
+            "<th>Empty shells</th></tr></thead><tbody>"
+            + "".join(rows) + "</tbody></table>" + decision_line)
+
+
+def ad_wiring_section(verdicts, slips, events, coverage=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
     board honesty (coherence, odds age, category contents), market
     pricing coverage table, and selection family distribution.
@@ -2373,6 +2496,11 @@ def ad_wiring_section(verdicts, slips, events):
         except Exception as exc:
             parts.append(f"<p class='note'>Market coverage unavailable: "
                          f"{esc(str(exc))}</p>")
+    try:
+        parts.append(_payload_coverage_html(coverage))
+    except Exception as exc:
+        parts.append(f"<p class='note'>Payload coverage unavailable: "
+                     f"{esc(str(exc))}</p>")
     return "\n".join(parts)
 
 
@@ -2744,7 +2872,8 @@ def main(argv=None):
     # D-19 (10 Dec 2026): publish the frozen calibration (fit sample
     # size + Brier score) in the board header.
     calibration_html = _calibration_line_html(BASE)
-    ad_html = ad_wiring_section(verdicts_sorted, slips, events)
+    ad_html = ad_wiring_section(verdicts_sorted, slips, events,
+                                coverage=coverage)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">

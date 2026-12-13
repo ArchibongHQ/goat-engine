@@ -313,6 +313,13 @@ os.makedirs(os.path.join(RAW, "gismo"), exist_ok=True)
 os.makedirs(os.path.join(RAW, "fotmob"), exist_ok=True)
 
 SB = "https://www.sportybet.com/api/ng/factsCenter/event?eventId={}&productId=3"
+try:
+    from listing_snapshot import listing_freshness_check, listing_market_count
+except ImportError:  # run folder without the module: no cross-check
+    listing_freshness_check = None
+    def listing_market_count(ev):
+        v = (ev or {}).get("markets")
+        return int(v) if isinstance(v, (int, float)) else 0
 GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
 
 # ---------------------------------------------------------------- stage 1: odds
@@ -324,31 +331,10 @@ GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
 # carry both through. `outcomes` keeps its old shape (desc -> odds) so every
 # existing consumer is unaffected.
 def _flatten_markets(mkts):
-    flat = []
-    for m in mkts:
-        outs = {}
-        out_probs = {}
-        for o in m.get("outcomes") or []:
-            desc = o.get("desc", "")
-            try:
-                outs[desc] = float(o.get("odds"))
-            except (TypeError, ValueError):
-                outs[desc] = None
-            # FIX-FIRST (review F9): omit a missing probability instead
-            # of storing None — an all-None market used to read as
-            # "present" in enrich and got marked Verified with no real
-            # number behind it. B's reader skips an empty dict.
-            try:
-                _pb = float(o.get("probability"))
-            except (TypeError, ValueError):
-                _pb = None
-            if _pb is not None:
-                out_probs[desc] = _pb
-        flat.append({"id": m.get("id"), "name": m.get("name"), "desc": m.get("desc"),
-                     "group": m.get("group"), "status": m.get("status"), "outcomes": outs,
-                     "outcomes_probability": out_probs,
-                     "lastOddsChangeTime": m.get("lastOddsChangeTime")})
-    return flat
+    """Shared flattener (market_flatten.py, F-353): specifier kept,
+    inactive outcomes excluded from priced outcomes."""
+    from market_flatten import flatten_markets as _flat
+    return _flat(mkts)
 
 
 def _latest_odds_change(flat):
@@ -381,6 +367,29 @@ def _has_markets(js):
         return False
     data = js.get("data") or {}
     return bool(data.get("markets"))
+def _odds_fetched_at(path):
+    """True fetch time of a cached odds body: the raw file's mtime.
+    Audit fix 4: retrieved_at used to be stamped at flatten time, so
+    prep-age cached odds read as fresh. A live fetch writes the file,
+    a cache hit leaves its original mtime — either way mtime is when
+    the body was actually fetched. None when the file is absent."""
+    try:
+        return datetime.fromtimestamp(
+            os.path.getmtime(path), timezone.utc).isoformat(
+                timespec="seconds").replace("+00:00", "Z")
+    except OSError:
+        return None
+
+
+try:
+    from book_signals import (early_payout_summary as _early_payout_summary,
+                              listing_identity as _listing_identity,
+                              main_line_markets as _main_line_markets)
+except ImportError:  # run folder predates book_signals sync
+    _early_payout_summary = _main_line_markets = lambda markets: None
+    _listing_identity = lambda tournament, event: {}
+
+
 def _stage1_odds(ev, mno, url, raw_path):
     """Fetch one fixture's Bookie event odds (Fix 1 + red-team RT4).
 
@@ -401,7 +410,9 @@ def _stage1_odds(ev, mno, url, raw_path):
     cache exists for the fixture, fall back to that cache. The live
     fetch is still tried first (fresh odds preferred); the cache is
     only a fallback for a fixture the early pass completed.
-    Returns (js, st) where st is 200 when a body was returned.
+    Returns (js, st, fetched_at): st is 200 when a body was
+    returned; fetched_at is the true fetch time of that body
+    (raw cache mtime), or None.
     """
     if ev["eventId"] in EARLY_IDS:
         early_path = os.path.join(RAW, f"early_odds_{mno}.json")
@@ -421,15 +432,25 @@ def _stage1_odds(ev, mno, url, raw_path):
                  f"bizCode={js.get('bizCode')}; evicted, retrying live")
             js = curl_get_json(url, raw_path, source="bookie:event")
             st = 200 if js is not None else None
-        return js, st
+            return js, st, _odds_fetched_at(raw_path)
+        return js, st, _odds_fetched_at(early_path)
     js = curl_get_json(url, raw_path, source="bookie:event")
-    if not _has_markets(js) and (ev.get("marketCount_listing") or 0):
+    # Audit fix 7 (13 Dec 2026): the retry keyed on
+    # marketCount_listing, which only exists after combine -- at
+    # Stage 1 the fixtures.json record carries the count as
+    # ``markets`` (int), so the retry never fired. Read every shape.
+    _listing_n = listing_market_count(ev)
+    if not _has_markets(js) and _listing_n:
         # Listing priced this fixture but detail returned empty
         # (suspension / rate-limit shape): one live retry before
         # recording an empty inventory.
         note("bookie:event",
              f"{ev['eventId']}: detail empty but listing marketCount="
-             f"{ev.get('marketCount_listing')}; retrying once")
+             f"{_listing_n}; retrying once")
+        try:
+            os.remove(raw_path)  # else retry re-reads cached empty body
+        except OSError:
+            pass
         js = curl_get_json(url, raw_path, source="bookie:event")
     if not _has_markets(js):
         # F-256: live fetch yielded no usable odds — fall back to the
@@ -441,15 +462,15 @@ def _stage1_odds(ev, mno, url, raw_path):
                  f"{ev['eventId']}: live fetch yielded no odds; "
                  f"using early-pass cache "
                  f"({len(early_js['data']['markets'])} markets)")
-            return early_js, 200
-    return js, 200 if js is not None else None
+            return early_js, 200, _odds_fetched_at(early_path)
+    return js, 200 if js is not None else None, _odds_fetched_at(raw_path)
 
 
 for ev in today:
     mno = ev["eventId"].split(":")[-1]
     url = SB.format(quote(ev["eventId"], safe=""))
     raw_path = os.path.join(RAW, "odds", f"{mno}.json")
-    js, st = _stage1_odds(ev, mno, url, raw_path)
+    js, st, fetched_at = _stage1_odds(ev, mno, url, raw_path)
     ev["_match_no"] = mno
     # Fix 1 (defense in depth): a non-10000 bizCode body is never odds, even
     # if it reached here via the early-pass cache (which loads raw JSON
@@ -466,8 +487,18 @@ for ev in today:
                 json.dump(js, f)
         mkts = data.get("markets") or []
         flat = _flatten_markets(mkts)
-        ev["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
+        # Audit fix 4: identity fields from the detail payload fill any
+        # gap the listing sweep left; early-payout + main-line flags are
+        # stored at event level from the raw markets (per-market copies
+        # belong to the shared flattener).
+        for _k, _v in _listing_identity(None, data).items():
+            if ev.get(_k) is None and _v is not None:
+                ev[_k] = _v
+        ev["odds"] = {"retrieved_at": fetched_at or TS(),
+                      "source": "bookie:event",
                       "market_count": len(flat), "markets": flat,
+                      "early_payout": _early_payout_summary(mkts),
+                      "main_line_markets": _main_line_markets(mkts),
                       "market_names": [m["name"] for m in flat],
                       # F-328: corners offered on 23/189 fixtures
                       # 11 Dec; record per fixture so the inventory
@@ -477,11 +508,20 @@ for ev in today:
                       "corners_market_count": sum(
                           1 for m in flat
                           if "corner" in (m.get("name") or "").lower()),
-                      "lastOddsChangeTime": _latest_odds_change(flat)}
+                      "lastOddsChangeTime": _latest_odds_change(flat),
+                      # Audit fix 7: fresh listing snapshot (sweep)
+                      # vs detail odds -- moved prices mean the
+                      # detail body is prep-cache age. Recorded,
+                      # never used to overwrite detail odds.
+                      "listing_snapshot_at": ev.get("listing_snapshot_at"),
+                      "listing_freshness": (
+                          listing_freshness_check(
+                              ev.get("listing_markets"), flat)
+                          if listing_freshness_check else None)}
         if not flat:
             ev["odds"]["error"] = (
                 "empty detail inventory (listing marketCount=%s)"
-                % ev.get("marketCount_listing"))
+                % listing_market_count(ev))
     else:
         err = f"no usable response (HTTP {st})"
         if _LAST_BIZCODE.get("value") is not None and not js:
@@ -534,9 +574,13 @@ except Exception as _e:
 
 # ---------------------------------------------------------------- stage 2: gismo
 print("STAGE 2: Sportradar gismo stats", flush=True)
+# Audit fix 5: stats_season_referees + stats_season_topcards were
+# orphaned dead cache (fetched by a warm step, never stored or read);
+# they are season queries now and enrich distils them.
 SEASON_QUERIES = ["stats_season_tables", "stats_season_goals", "stats_season_overunder",
                   "stats_season_fixtures", "stats_season_uniqueteamstats",
-                  "stats_season_topgoals", "stats_season_topassists", "stats_season_injuries"]
+                  "stats_season_topgoals", "stats_season_topassists", "stats_season_injuries",
+                  "stats_season_referees", "stats_season_topcards"]
 season_cache = {}
 
 def gismo(query, source="gismo"):
@@ -888,6 +932,11 @@ for ev in today:
             "weather": ev.get("weather"),
             "footymetrics_league": fm_rates.get(norm(ev["league"])),
         },
+        **{k: ev.get(k) for k in (
+            "tournament_id", "tournament_name", "category_id",
+            "category_name", "home_team_id", "away_team_id", "game_id",
+            "venue", "booking_status", "event_source", "top_team",
+            "listing_markets", "listing_snapshot_at") if ev.get(k) is not None},
         "sources_used": ["bookie:listing", "bookie:event", "gismo", "fotmob",
                          "beyondelo", "open-meteo"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
     }
@@ -1004,6 +1053,32 @@ cov = {
 # enrich_v2.py / the coordinator — see odds_coverage_gate above).
 odds_gate = odds_coverage_gate(n, cov["odds_present_count"])
 cov["odds_coverage_gate"] = odds_gate
+# Audit fix 8 (13 Dec 2026): coverage honesty. The shares above are
+# present/file-count shares; most gismo families arrive as empty
+# shells on a large share of fixtures/teams/seasons (13 Dec:
+# averagesquad 911/1250 empty, funfacts 390/625, topgoals 262/334,
+# topassists 303/334, injuries 273/334), so present-share overstates
+# usable coverage. payload_coverage records the NON-EMPTY payload
+# share per family next to the present share. This adds reporting
+# only: the odds-coverage gate above is unchanged and remains the
+# only analysis-blocking coverage gate.
+# Audit fix 9: known-not-called endpoints (KE/GH/ZM sister odds,
+# flexiblebet getOddsKey, livescore statistics-tab API) carry a
+# recorded reference-only/unavailable decision in coverage.json so
+# "not called" is a decision on record, not an oversight; the
+# independent cross-book reference is MSport, already wired.
+try:
+    import coverage_honesty as _ch
+    cov["payload_coverage"] = _ch.family_coverage(events)
+    cov["known_not_called_endpoints"] = _ch.ENDPOINT_DECISIONS
+    cov["cross_book_reference"] = _ch.CROSS_BOOK_REFERENCE
+except Exception as _e:
+    # Fail-open for acquisition, fail-visible for honesty: the run
+    # checklist WARNs when payload_coverage is absent, so a missing
+    # module in the run folder cannot silently restore file-count
+    # coverage claims.
+    note("coverage_honesty", f"payload coverage failed: {_e}")
+    cov["payload_coverage"] = None
 # worst 5 leagues by coverage
 from collections import defaultdict
 by_league = defaultdict(lambda: {"n": 0, "odds": 0, "stats": 0, "xg": 0, "weather": 0, "elo": 0})
@@ -1030,6 +1105,15 @@ report.append(f"Total events analysed: {n} (Bookie fixtures kicking off 2 Dec WA
 report.append(f"Odds coverage: {cov['odds_present_count']}/{n} = {cov['odds_present_share']:.1%}")
 report.append(f"Odds-coverage gate (Stage 4, Fix 2): {odds_gate['status']} — coverage {odds_gate['odds_coverage']:.1%} vs threshold {odds_gate['threshold']:.0%} (analysis may proceed: {odds_gate['analysis_may_proceed']})")
 report.append(f"Stats (gismo match_info) coverage: {cov['stats_present_count']}/{n} = {cov['stats_present_share']:.1%}")
+if cov.get("payload_coverage"):
+    # Fix 8: usable (non-empty) share per family, worst first —
+    # present/file-count share alone overstates coverage.
+    report.extend(_ch.summary_lines(cov["payload_coverage"]))
+    report.append("Known-not-called endpoints (fix 9, decision on record in coverage.json): "
+                  + "; ".join(f"{d['id']}={d['status']}" for d in cov["known_not_called_endpoints"])
+                  + f"; cross-book reference: {cov['cross_book_reference']['source']} (reference-only, never a pick input)")
+else:
+    report.append("Payload coverage (non-empty share per family): UNAVAILABLE — coverage_honesty module failed; present/file-count shares above overstate usable coverage")
 report.append(f"xG enrichment: {cov['xg_share']:.1%} | Weather: {cov['weather_share']:.1%} | Elo: {cov['elo_share']:.1%}")
 report.append(f"Leagues: {cov['leagues_total']} | FotMob teams indexed: {cov['fotmob_teams_indexed']} | beyondELO teams: {cov['beyondelo_teams_indexed']} | FootyMetrics leagues matched: {cov['footymetrics_leagues_matched']}")
 report.append(f"Bookable on Bookie Mexico: yes={cov['bookable_on_mexico']['yes']} no={cov['bookable_on_mexico']['no']} unknown={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; no fixture dropped from analysis)")

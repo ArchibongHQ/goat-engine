@@ -908,7 +908,7 @@ def distill_additions(ev):
     s = ev.get("stats") or {}
     ids = s.get("ids") or {}
     out = {"uniqueteamstats_extra": {}, "funfacts": [], "manager": {},
-           "formation": {}, "xi_age": {}, "statscoverage": {}, "statscoverage_missing": [],
+           "formation": {}, "xi_age": {}, "avg_squad_players": {}, "statscoverage": {}, "statscoverage_missing": [],
            "first_half_corner_markets": [], "next5": {}}
     # statscoverage
     try:
@@ -950,18 +950,31 @@ def distill_additions(ev):
                                     "id": mgr.get("_id")} if mgr else None
         except Exception:
             out["manager"][side] = None
-        # formation + XI age
+        # formation + XI age + avg-squad players (audit fix 6,
+        # 13 Dec 2026: players[] was acquired verbatim and dropped
+        # here. Distilled to identity+position for the report only --
+        # player markets are an explicit non-goal (market_register
+        # NON_GOALS, no player model), so this never prices anything.)
         try:
             aq = (s.get(f"avg_squad_{side}") or [{}])[0].get("data") or {}
             if isinstance(aq, dict):
                 out["formation"][side] = aq.get("formation")
                 out["xi_age"][side] = aq.get("averagestartingxiage")
+                out["avg_squad_players"][side] = [
+                    {"name": p.get("fullname") or p.get("name"),
+                     "position": (p.get("position") or {}).get("shortname")
+                     or (p.get("position") or {}).get("name")}
+                    for p in (aq.get("players") or [])
+                    if isinstance(p, dict) and (p.get("name")
+                                                 or p.get("fullname"))]
             else:
                 out["formation"][side] = None
                 out["xi_age"][side] = None
+                out["avg_squad_players"][side] = []
         except Exception:
             out["formation"][side] = None
             out["xi_age"][side] = None
+            out["avg_squad_players"][side] = []
         # next 5 (congestion context)
         try:
             nx = (s.get(f"next5_{side}") or [{}])[0].get("data") or {}
@@ -1397,6 +1410,13 @@ for ev in events:
                            "Verified" if add["formation"].get(side) else NPA),
             "xi_avg_age": val(add["xi_age"].get(side), "sportradar gismo stats_team_averagesquad",
                             "Verified" if add["xi_age"].get(side) is not None else NPA),
+            "avg_squad_players": val(
+                add.get("avg_squad_players", {}).get(side) or None,
+                "sportradar gismo stats_team_averagesquad",
+                "Verified" if add.get("avg_squad_players", {}).get(side) else NPA,
+                note_text="Avg-squad identity+position only, report-only. "
+                          "Player markets are an explicit non-goal "
+                          "(no player-level model) and are not priced."),
             "manager": val((add["manager"].get(side) or {}).get("name") if add["manager"].get(side) else None,
                          "sportradar gismo stats_team_info",
                          "Verified" if add["manager"].get(side) else NPA),
@@ -1447,7 +1467,7 @@ for ev in events:
     sc = add["statscoverage"]
     fam["referee"] = {
         "referee": val(None, "none", NPA,
-                       note_text="gismo match_info carries no referee identity; statscoverage.referee=true for 65/173 fixtures only means referee data exists in Sportradar, not that it is exposed via gismo. FootyMetrics league page fetch on 1 Dec returned only a redirect body ('Found', 5 bytes) - referee averages not acquirable via that route in this run. No keyless referee source found."),
+                       note_text="Referee identity: gismo match_info.data.referee where present, plus the stats_season_referees season roster (identity-only, no cards/game). Referee averages (cards/game) come from the livescore prep join where the prep resolved the referee."),
         "referee_coverage_flag_gismo": val(sc.get("referee") if sc else None,
                                            "sportradar gismo match_info.statscoverage",
                                            "Verified" if sc else NPA),
@@ -1570,7 +1590,7 @@ cov_families["injuries_fotmob"] = {
         or enr(e, "enrichment", "squad_availability", "away", "confirmed_injuries_fotmob", "value"))), N)}
 cov_families["referee"] = {"count": 0, "of_6": N, "pct_of_6": 0.0,
                            "note": "Not publicly available - see enrichment[].enrichment.referee.referee.note. "
-                                   "gismo statscoverage.referee=true for 65/173 fixtures, but no referee identity/averages are exposed via gismo."}
+                                   "referee identity via gismo match_info/season roster (identity-only); averages via the livescore prep join."}
 cov_families["weather"] = {
     "count": cnt(lambda e: enr(e, "enrichment", "match_context", "weather", "value") is not None),
     "of_6": N, "pct_of_6": pct_of(cnt(lambda e: enr(e, "enrichment", "match_context", "weather", "value") is not None), N)}
@@ -1670,7 +1690,7 @@ coverage = {
     "sportlist_validation": sportlist_result,
     "families": cov_families,
     "not_acquired": {
-        "referee_averages": "No keyless source: gismo exposes no referee identity/averages; FootyMetrics league page returned only a redirect body in this run; Sportradar official API referee data needs a trial key (Peter's call).",
+        "referee_averages": "Cards/game come from the livescore prep join where the prep resolved the referee; gismo stats_season_referees is identity-only.",
         "suspensions": "No keyless source for this slate; API-Football has no key in the workspace (checked custom-connectors/ + run folder).",
         "npxg_psxg_big_chances_field_tilt_ppda_set_piece_xg_progressive": "No keyless source for this slate (Understat returns HTML not JSON; FBref no longer an xG source; FotMob team pages expose season xG/xGA only).",
         "xg_gaps": "FotMob covers 0% of the early fixtures (matches API returned HTTP 401 on 1 Dec 2026; cached team pages for Real Potosi and Deportivo Cali carry no xG table). No second keyless xG source exists for this slate; gaps are Not publicly available, never estimated.",

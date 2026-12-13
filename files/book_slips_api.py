@@ -1115,7 +1115,9 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
         odds = float(live_outcome.get("odds"))
     except Exception:
         return None, (kickoff_reason if not kickoff_ok else market_reason), audit
-    if odds <= 1:
+    if odds <= 1 or live_market.get("status") not in (0, "0", None) \
+            or live_market.get("banned") \
+            or live_outcome.get("isActive") in (0, False, "0"):
         return None, (kickoff_reason if not kickoff_ok else "suspended"), audit
     audit["market_bound"] = True
     audit["bound_market_id"] = want_mid

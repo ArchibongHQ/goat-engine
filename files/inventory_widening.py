@@ -126,11 +126,14 @@ def widening_plan(events, budget=None):
 
 
 def _market_key(m):
-    return (m.get("id"), m.get("name"), m.get("desc"))
+    # F-353: specifier is part of market identity; without it distinct
+    # lines collapsed and widening destroyed markets (357 on 13 Dec).
+    from market_flatten import market_key
+    return market_key(m)
 
 
 def merge_markets(existing, fetched):
-    """Union by (id, name, desc); fetched row wins on collision
+    """Union by (id, name, desc, specifier); fetched row wins
     (fresher odds). Returns (merged, added_count)."""
     by_key = {_market_key(m): m for m in existing}
     added = 0
@@ -143,27 +146,10 @@ def merge_markets(existing, fetched):
 
 
 def flatten_markets(mkts):
-    """Same flattening as acquire.py Stage 1 (desc -> odds, plus the
-    book probability and lastOddsChangeTime when present)."""
-    flat = []
-    for m in mkts or []:
-        outs, probs = {}, {}
-        for o in m.get("outcomes") or []:
-            desc = o.get("desc", "")
-            try:
-                outs[desc] = float(o.get("odds"))
-            except (TypeError, ValueError):
-                outs[desc] = None
-            try:
-                probs[desc] = float(o.get("probability"))
-            except (TypeError, ValueError):
-                pass
-        flat.append({"id": m.get("id"), "name": m.get("name"),
-                     "desc": m.get("desc"), "group": m.get("group"),
-                     "status": m.get("status"), "outcomes": outs,
-                     "outcomes_probability": probs,
-                     "lastOddsChangeTime": m.get("lastOddsChangeTime")})
-    return flat
+    """Shared flattener (market_flatten.py, F-353): specifier kept,
+    inactive outcomes excluded from priced outcomes."""
+    from market_flatten import flatten_markets as _flat
+    return _flat(mkts)
 
 
 def _fetch_event(event_id, timeout=30):

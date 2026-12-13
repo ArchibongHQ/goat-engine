@@ -145,6 +145,13 @@ def fetch_listing_page(n):
         sys.exit(1)
 
 
+try:
+    from book_signals import listing_identity
+except ImportError:  # run folder predates book_signals sync
+    def listing_identity(tournament, event):
+        return {}
+
+
 total_num = None
 pages_fetched = 0
 all_events = []
@@ -158,7 +165,7 @@ for n in range(1, 13):
     n_ev = 0
     for t in tourns:
         for ev in t.get("events") or []:
-            all_events.append((t.get("name", ""), ev))
+            all_events.append((t, ev))
             n_ev += 1
     log(f"page {n}: {len(tourns)} tournaments, {n_ev} events (totalNum={total_num})")
     if n_ev == 0:
@@ -205,7 +212,8 @@ def is_srl(league, home, away):
             or (home or "").strip().lower().endswith(" srl")
             or (away or "").strip().lower().endswith(" srl"))
 import re
-for league, ev in all_events:
+for tourn, ev in all_events:
+    league = tourn.get("name", "")
     eid = ev.get("eventId")
     if not eid:
         dropped["missing_identity"] += 1
@@ -230,9 +238,20 @@ for league, ev in all_events:
         continue
     ko_wat = datetime.fromtimestamp(ko_ms / 1000, tz=WAT).strftime("%Y-%m-%d %H:%M:%S+01:00")
     early_window = EARLY_WIN_START <= ko_ms <= EARLY_WIN_END
+    # Audit fix 4: listing identity fields (ids, venue, bookingStatus,
+    # eventSource) so fixtures join on ids, not names alone.
+    # Audit fix 7: listing odds snapshot kept for freshness cross-check.
+    try:
+        from listing_snapshot import flatten_listing_markets
+        _listing_markets = flatten_listing_markets(ev)
+    except ImportError:
+        _listing_markets = []
     kept.append({"ko": ko_wat, "league": league, "home": home, "away": away,
                  "eventId": eid, "markets": ev.get("totalMarketSize"),
-                 "early_pass_window": early_window, "early_pass_done": False})
+                 "listing_markets": _listing_markets,
+                 "listing_snapshot_at": TS(),
+                 "early_pass_window": early_window, "early_pass_done": False,
+                 **listing_identity(tourn, ev)})
 log(f"sweep events total: {len(all_events)}; kept {RUN_DATE} WAT: {len(kept)}; dropped: {dropped}")
 log(f"early-window fixtures among kept (00:00-06:00 WAT): {sum(1 for k in kept if k['early_pass_window'])}")
 

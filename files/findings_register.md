@@ -4344,3 +4344,34 @@ band ceilings, kickoff/gone-market booking integrity.
 - Evidence: `files/league_goals_registry.json` + `files/goals_rich.py`; verified tiers in plan (Tier A OBOS-ligaen..Danish Superliga; Tier B 2. Bundesliga/A-League/Premier League; Austria watch 2.70; PL2 non-senior); backtest `~/workspace/scratch/goals-rich-impl-2026-12-12/backtest/REPORT.md`; market-efficiency caveat (Over 2.5 -5.3% backing all) bars hard curation.
 - Status: fixed
 - Fix: league_goals_registry.json (13 canonical leagues, sourced seasons, version+hash) + goals_rich.py (ambiguous-name-safe resolve, dynamic tier thresholds/shrinkage, bonus, cap-relax, enrichment order, rationale) + refresh/validation script; slip_builder shadow/promoted paths for three_odds/top_5 inside penalty tier with notes + goals_rich leg audit; enrich_v2 Tier-A-first ordering; slips_config global.goals_rich shadow=true + kill switch. Promotion gated on backtest + 14 scored shadow days + Peter decision.
+
+### F-353 (part) — Audit fixes 6-7 — formation path, player-market non-goal, listing snapshot (13 Dec 2026)
+- Date: 2026-12-13
+- Severity: MEDIUM
+- Source: SportyBet + Sportradar data-completeness audit 13 Dec 2026, fixes 6-7.
+- Claim: (6) story formation came only from `lineups`, which the adapter set None, so formation multipliers were inert while avg-squad formation (27% of teams) sat report-only; avg-squad `players[]` was dropped at distil; player markets (81/625 fixtures) had no explicit non-goal. (7) the fresh listing odds snapshot for the 9 requested ids was discarded; the Stage-1 empty-detail retry keyed on `marketCount_listing`, created only at combine, so it never fired.
+- Evidence: audit report; real-data smoke 13 Dec — listing vs detail on Arsenal-Bournemouth moved on 34/59 compared outcomes (detail prep-cache age), avg-squad sample carries formation + 11 players with positions.
+- Status: fixed
+- Fix: adapter + story_selector feed avg-squad formation as UNCONFIRMED lineups (half prior, present-only, per-side provenance; confirmed XI wins); formation_input carries `source`. `players[]` distilled to identity+position in enrich/early-enrich `distill_additions.avg_squad_players` + tactical val cell + report row stating player markets not priced; `market_register.NON_GOALS` records player_props/anytime_goalscorer as explicit non-goals (record_only, never priced without a player model). Sweep keeps `listing_markets` snapshot + timestamp in fixtures.json; acquire records `odds.listing_freshness` cross-check (recorded, never overwrites detail) and the retry reads the fixtures shape via `listing_snapshot.listing_market_count`.
+- Verifier: `files/tests/test_audit_fix_6_7.py` (14 tests).
+
+
+### F-353 (part) — Coverage honesty + known-not-called endpoint decisions (audit fixes 8-9)
+- Date: 2026-12-13
+- Severity: MEDIUM
+- Source: SportyBet + Sportradar data-completeness audit 13 Dec 2026, recommended fixes 8-9.
+- Claim: coverage gates/reports quoted present/file-count shares while most gismo families arrived as empty shells (averagesquad 911/1250 empty, funfacts 390/625, topgoals 262/334, topassists 303/334, injuries 273/334, season-goals 197/334); KE/GH/ZM sister odds, flexiblebet getOddsKey and the livescore statistics-tab API were known but not called with no decision on record.
+- Evidence: audit report endpoint inventory + empty-shell counts (predicates in coverage_honesty reproduce them exactly from the 13 Dec raw cache); getOddsKey logged-out probe 13 Dec 2026 HTTP 200 bizCode 10000 returning the flexi-bet oddsKey ladder; build_consensus.py sister-country exclusion; enrich_v2.py parse_livescore_html docstring.
+- Status: fixed
+- Fix: files/coverage_honesty.py (per-family non-empty payload share, fixture/team/season units deduped) wired into acquire.py coverage.json payload_coverage + report.md, build_report.py board payload-coverage table, run_checklist.py acq-enrich (PASS requires payload_coverage, quotes worst usable shares; odds gate unchanged). ENDPOINT_DECISIONS register (sister odds reference-only, getOddsKey reference-only, livescore stats API unavailable; none a pick input or independent book) copied into coverage.json; MSport remains the wired independent cross-book reference. Record: docs/endpoint-decisions.md.
+- Verifier: files/tests/test_audit_8_9_coverage_endpoints.py; files/tests/test_run_checklist.py acq-enrich payload tests.
+
+### F-353 — SportyBet + Sportradar data audit, all 9 fixes
+- Date: 2026-12-13
+- Severity: HIGH
+- Source: data-completeness audit 13 Dec 2026 `~/workspace/scratch/sporty-sportradar-data-audit-2026-12-13/REPORT.md`; Peter ordered all 9 fixes before today's board delivery.
+- Claim: specifier dropped (widening destroyed 357 markets), 17,817 inactive outcomes stored as live, injuries/formation shape-dead, stored book fields unused, orphaned referee/topcards cache, listing snapshot discarded + dead retry, coverage file-counts overstated usable data, known endpoints undecided.
+- Evidence: `files/market_flatten.py` + `files/book_signals.py` + `files/coverage_honesty.py`; audit endpoint inventory and 13 Dec counts.
+- Status: fixed
+- Fix: shared flattener keeps specifier/favourite/early-payout and excludes inactive outcomes (recorded in outcomes_inactive); merge key includes specifier; injuries adapter decision shape with top-scorer match; book probability/last-change signals consumed; listing identity + snapshot kept with freshness cross-check and live retry; referees/topcards wired or resolved per slice entry; avg-squad formation fed unconfirmed at half prior, player markets explicit non-goal; coverage payload-share honesty in coverage/report/checklist; endpoint decisions recorded in docs/endpoint-decisions.md.
+- Verifier: files/tests/test_f353_audit_fixes.py, test_audit_4_5_stored_fields.py, test_audit_fix_6_7.py, test_audit_8_9_coverage_endpoints.py.

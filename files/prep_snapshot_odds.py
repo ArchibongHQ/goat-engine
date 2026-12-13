@@ -123,19 +123,9 @@ def curl_get_json(url, out_path, max_attempts=5):
     return None
 
 def _flatten_markets(mkts):
-    flat = []
-    for m in mkts:
-        outs = {}
-        for o in m.get("outcomes") or []:
-            desc = o.get("desc", "")
-            try:
-                outs[desc] = float(o.get("odds"))
-            except (TypeError, ValueError):
-                outs[desc] = None
-        flat.append({"id": m.get("id"), "name": m.get("name"), "desc": m.get("desc"),
-                     "group": m.get("group"), "status": m.get("status"), "outcomes": outs,
-                     "lastOddsChangeTime": m.get("lastOddsChangeTime")})
-    return flat
+    """Shared flattener (market_flatten.py, F-353)."""
+    from market_flatten import flatten_markets as _flat
+    return _flat(mkts)
 
 def main():
     os.makedirs(ODDS_DIR, exist_ok=True)
