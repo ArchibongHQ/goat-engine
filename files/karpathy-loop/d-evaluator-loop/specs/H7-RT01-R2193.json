@@ -1,0 +1,23 @@
+{
+ "id": "H7-RT01-R2193",
+ "transform": "conditional_temperature",
+ "params": {
+  "temperature_by_date": {
+   "2026-12-02": 1.0,
+   "2026-12-03": 1.216271,
+   "2026-12-04": 0.941993,
+   "2026-12-05": 1.066219,
+   "2026-12-06": 1.000496,
+   "2026-12-07": 1.269752,
+   "2026-12-08": 1.293907,
+   "2026-12-09": 1.197961,
+   "2026-12-10": 1.268335,
+   "2026-12-11": 1.410846,
+   "2026-12-12": 1.180363
+  }
+ },
+ "change": "H7-RT01 conditional_temperature first graded run on re-pinned held-out (2-12 Dec, n=2193): walk-forward T from prior scored day calibration gap only.",
+ "why": "Staged since 4 Dec, transform not allow-listed until Slice 6 implemented it 13 Dec with no-same-day-leakage tests.",
+ "expected": "Per proposal falsifier: must beat raw and global T=1.5 or retire.",
+ "mechanism": "Adaptive temperature under distribution shift (Guo 2017; Ovadia 2019; Gibbs & Candes 2021): yesterday overconfidence softens today, under-claiming sharpens."
+}

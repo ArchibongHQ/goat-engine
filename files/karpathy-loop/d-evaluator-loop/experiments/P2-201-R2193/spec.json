@@ -1,0 +1,12 @@
+{
+ "id": "P2-201-R2193",
+ "transform": "temp_shrink",
+ "params": {
+  "T": 1.5,
+  "alpha": 0.5
+ },
+ "change": "RE-TEST on RE-PINNED held-out (2-12 Dec, n=2193 decisive): combined soften T=1.5 + shrink alpha=0.5 after 13 Dec re-pin (12 Dec scored day landed).",
+ "why": "P2-201 KEEP at n=2177 delta -0.013737 CI excludes zero, approved landing HELD pending landing-surface test. This re-test is the Slice 6 disposition evidence on the new pin.",
+ "expected": "Delta negative, CI excludes zero: keep stands, landing still held for surface test.",
+ "mechanism": "As P2-002. Softening corrects overconfidence; shrinkage imports market calibration; the two stack."
+}

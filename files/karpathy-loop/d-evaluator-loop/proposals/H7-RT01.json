@@ -1,59 +1,59 @@
 {
-  "id": "H7-RT01",
-  "source": "h7_gepa_proposer",
+ "id": "H7-RT01",
+ "source": "h7_gepa_proposer",
+ "window_id": "window3-2026-12-06",
+ "created_at": "2026-12-04T08:52:19.316715+01:00",
+ "title": "Research-derived candidate for temperature: conditional_temperature",
+ "change": "For each pick with raw probability p, take the most recent fully resolved prior day's calibration gap g = (observed hit rate on that day) minus (mean raw probability on that day), computed over that day's picks only. Shrink the gap toward zero for small samples: g_adj = g * n_prior / (n_prior + 50). Set log-temperature = -4.0 * g_adj, clipped to [-0.35, 0.40], so T lies in [0.70, 1.49]; T = 1 when there is no prior day or n_prior < 30. Then return sigmoid(logit(p) / T). A positive gap (model under-claiming, as on 3 Dec: hit rate 87.4% versus mean raw probability 82.6%, g = +0.048) gives T < 1 and sharpens; a negative gap (overconfidence, as on 2 Dec) gives T > 1 and softens. One T per day, applied identically to every pick that day.",
+ "why": "Research trigger T1_direction_refuted fired for temperature (parents P2-202, P2-102). Research question: the component is stuck on a method question, not on thin data. Sources: Guo, Pleiss, Sun & Weinberger (2017), On Calibration of Modern Neural Networks, ICML 2017 \u2014 Temperature scaling - a single scalar T dividing all logits, a one-parameter variant of Platt scaling - is surprisingly effective at calibrating predictions on most in-distribution datasets.; Ovadia et al. (2019), Can You Trust Your Model's Uncertainty? Evaluating Predictive Uncertainty Under Dataset Shift, NeurIPS 2019 \u2014 Temperature scaling calibrated on the original distribution gives low calibration error under weak shift but its error rises sharply as shift grows; post-hoc calibration can make things worse under dataset shift, and better in-distribution calibration does not usually carry over to shifted data.; Gibbs & Candes (2021), Adaptive Conformal Inference Under Distribution Shift, NeurIPS 2021 \u2014 Under distribution shift, model a single scalar parameter whose optimal value varies over time and re-estimate it continuously from the most recent observations (online update alpha_{t+1} = alpha_t + gamma * (alpha - err_t)); this achieves the desired long-run frequency irrespective of the data-generating process, with no stationarity assumption.; Chakraborty, Fillioux, Ben Ayed & Dolz (2026), Quantile-Adaptive Temperature Scaling for Confidence Calibration, ECCV 2026 \u2014 A global uniform temperature fails to correct the heterogeneous structure of miscalibration, whose largest correctness-confidence discrepancies arise in different quantile regions depending on the setting; a sample-wise temperature T(x) adapting to a prediction's empirical confidence quantile is robust across class imbalance and distributional shifts and consistently outperforms state-of-the-art post-hoc methods.; Kull, Silva Filho & Flach (2017), Beyond Sigmoids: How to Obtain Well-Calibrated Probabilities from Binary Classifiers with Beta Calibration, Electronic Journal of Statistics \u2014 Beta calibration is a 3-parameter family that contains the identity map (a=b=1, c=0), so a fitted map can leave an already-calibrated classifier unchanged, unlike the logistic/Platt family which does not contain the identity and can un-calibrate a good classifier; it is data-efficient where non-parametric isotonic regression overfits below roughly 200-1000 examples.",
+ "expected": "Log-loss on the cumulative held-out set (n=183 decisive at present, growing as later days are added) should improve relative to both the raw probabilities and the global T=1.5 transform, by roughly 0.005 to 0.02 in log-loss - i.e. it should recover most of the 2 Dec gain (-0.0246) without paying the 3 Dec penalty (+0.0441). Honest size: with only two days of evidence the direction flip is established but the magnitude is not; an improvement smaller than about 0.005 would be within noise at this n.",
+ "mechanism": "Research-derived mechanism (see candidate transform conditional_temperature). Falsifier: If, on the cumulative held-out set, conditional_temperature does not beat the global T=1.5 transform on log-loss, or does not beat the raw untransformed probabilities, then this candidate is retired and no further temperature variant in this family is proposed from these two days alone.",
+ "family": "temperature",
+ "parent_experiment_ids": [
+  "P2-202",
+  "P2-102"
+ ],
+ "evidence": {
+  "trigger_condition": "T1_direction_refuted",
+  "trigger_evidence": "P2-202 worsened log-loss by +0.008068 on n=183; temperature helped 2 Dec (-0.0246) but hurt 3 Dec (+0.0441)",
+  "research_sources": [
+   {
+    "paper": "Guo, Pleiss, Sun & Weinberger (2017), On Calibration of Modern Neural Networks, ICML 2017",
+    "identifier": "arXiv:1706.04599"
+   },
+   {
+    "paper": "Ovadia et al. (2019), Can You Trust Your Model's Uncertainty? Evaluating Predictive Uncertainty Under Dataset Shift, NeurIPS 2019",
+    "identifier": "arXiv:1906.02530"
+   },
+   {
+    "paper": "Gibbs & Candes (2021), Adaptive Conformal Inference Under Distribution Shift, NeurIPS 2021",
+    "identifier": "arXiv:2106.00170"
+   },
+   {
+    "paper": "Chakraborty, Fillioux, Ben Ayed & Dolz (2026), Quantile-Adaptive Temperature Scaling for Confidence Calibration, ECCV 2026",
+    "identifier": "arXiv:2606.21749"
+   },
+   {
+    "paper": "Kull, Silva Filho & Flach (2017), Beyond Sigmoids: How to Obtain Well-Calibrated Probabilities from Binary Classifiers with Beta Calibration, Electronic Journal of Statistics",
+    "identifier": "DOI 10.1214/17-EJS1338SI"
+   }
+  ]
+ },
+ "blocklist_check": "pass",
+ "ladder_action": "new_class_level",
+ "evaluation_spec": {
+  "evaluator_version": "evaluator-v1.0.4-2026-12-04",
+  "metric": "log_loss",
+  "gate_minN": 300
+ },
+ "status": "GRADED_DISCARD_NOISE_R2193",
+ "provenance": {
+  "origin": "research_trigger",
   "window_id": "window3-2026-12-06",
-  "created_at": "2026-12-04T08:52:19.316715+01:00",
-  "title": "Research-derived candidate for temperature: conditional_temperature",
-  "change": "For each pick with raw probability p, take the most recent fully resolved prior day's calibration gap g = (observed hit rate on that day) minus (mean raw probability on that day), computed over that day's picks only. Shrink the gap toward zero for small samples: g_adj = g * n_prior / (n_prior + 50). Set log-temperature = -4.0 * g_adj, clipped to [-0.35, 0.40], so T lies in [0.70, 1.49]; T = 1 when there is no prior day or n_prior < 30. Then return sigmoid(logit(p) / T). A positive gap (model under-claiming, as on 3 Dec: hit rate 87.4% versus mean raw probability 82.6%, g = +0.048) gives T < 1 and sharpens; a negative gap (overconfidence, as on 2 Dec) gives T > 1 and softens. One T per day, applied identically to every pick that day.",
-  "why": "Research trigger T1_direction_refuted fired for temperature (parents P2-202, P2-102). Research question: the component is stuck on a method question, not on thin data. Sources: Guo, Pleiss, Sun & Weinberger (2017), On Calibration of Modern Neural Networks, ICML 2017 \u2014 Temperature scaling - a single scalar T dividing all logits, a one-parameter variant of Platt scaling - is surprisingly effective at calibrating predictions on most in-distribution datasets.; Ovadia et al. (2019), Can You Trust Your Model's Uncertainty? Evaluating Predictive Uncertainty Under Dataset Shift, NeurIPS 2019 \u2014 Temperature scaling calibrated on the original distribution gives low calibration error under weak shift but its error rises sharply as shift grows; post-hoc calibration can make things worse under dataset shift, and better in-distribution calibration does not usually carry over to shifted data.; Gibbs & Candes (2021), Adaptive Conformal Inference Under Distribution Shift, NeurIPS 2021 \u2014 Under distribution shift, model a single scalar parameter whose optimal value varies over time and re-estimate it continuously from the most recent observations (online update alpha_{t+1} = alpha_t + gamma * (alpha - err_t)); this achieves the desired long-run frequency irrespective of the data-generating process, with no stationarity assumption.; Chakraborty, Fillioux, Ben Ayed & Dolz (2026), Quantile-Adaptive Temperature Scaling for Confidence Calibration, ECCV 2026 \u2014 A global uniform temperature fails to correct the heterogeneous structure of miscalibration, whose largest correctness-confidence discrepancies arise in different quantile regions depending on the setting; a sample-wise temperature T(x) adapting to a prediction's empirical confidence quantile is robust across class imbalance and distributional shifts and consistently outperforms state-of-the-art post-hoc methods.; Kull, Silva Filho & Flach (2017), Beyond Sigmoids: How to Obtain Well-Calibrated Probabilities from Binary Classifiers with Beta Calibration, Electronic Journal of Statistics \u2014 Beta calibration is a 3-parameter family that contains the identity map (a=b=1, c=0), so a fitted map can leave an already-calibrated classifier unchanged, unlike the logistic/Platt family which does not contain the identity and can un-calibrate a good classifier; it is data-efficient where non-parametric isotonic regression overfits below roughly 200-1000 examples.",
-  "expected": "Log-loss on the cumulative held-out set (n=183 decisive at present, growing as later days are added) should improve relative to both the raw probabilities and the global T=1.5 transform, by roughly 0.005 to 0.02 in log-loss - i.e. it should recover most of the 2 Dec gain (-0.0246) without paying the 3 Dec penalty (+0.0441). Honest size: with only two days of evidence the direction flip is established but the magnitude is not; an improvement smaller than about 0.005 would be within noise at this n.",
-  "mechanism": "Research-derived mechanism (see candidate transform conditional_temperature). Falsifier: If, on the cumulative held-out set, conditional_temperature does not beat the global T=1.5 transform on log-loss, or does not beat the raw untransformed probabilities, then this candidate is retired and no further temperature variant in this family is proposed from these two days alone.",
-  "family": "temperature",
-  "parent_experiment_ids": [
-    "P2-202",
-    "P2-102"
-  ],
-  "evidence": {
-    "trigger_condition": "T1_direction_refuted",
-    "trigger_evidence": "P2-202 worsened log-loss by +0.008068 on n=183; temperature helped 2 Dec (-0.0246) but hurt 3 Dec (+0.0441)",
-    "research_sources": [
-      {
-        "paper": "Guo, Pleiss, Sun & Weinberger (2017), On Calibration of Modern Neural Networks, ICML 2017",
-        "identifier": "arXiv:1706.04599"
-      },
-      {
-        "paper": "Ovadia et al. (2019), Can You Trust Your Model's Uncertainty? Evaluating Predictive Uncertainty Under Dataset Shift, NeurIPS 2019",
-        "identifier": "arXiv:1906.02530"
-      },
-      {
-        "paper": "Gibbs & Candes (2021), Adaptive Conformal Inference Under Distribution Shift, NeurIPS 2021",
-        "identifier": "arXiv:2106.00170"
-      },
-      {
-        "paper": "Chakraborty, Fillioux, Ben Ayed & Dolz (2026), Quantile-Adaptive Temperature Scaling for Confidence Calibration, ECCV 2026",
-        "identifier": "arXiv:2606.21749"
-      },
-      {
-        "paper": "Kull, Silva Filho & Flach (2017), Beyond Sigmoids: How to Obtain Well-Calibrated Probabilities from Binary Classifiers with Beta Calibration, Electronic Journal of Statistics",
-        "identifier": "DOI 10.1214/17-EJS1338SI"
-      }
-    ]
-  },
-  "blocklist_check": "pass",
-  "ladder_action": "new_class_level",
-  "evaluation_spec": {
-    "evaluator_version": "evaluator-v1.0.4-2026-12-04",
-    "metric": "log_loss",
-    "gate_minN": 300
-  },
-  "status": "STAGED_FOR_REVIEW",
-  "provenance": {
-    "origin": "research_trigger",
-    "window_id": "window3-2026-12-06",
-    "created_at": "2026-12-04T08:52:19.316749+01:00",
-    "author": "autonomous-pass",
-    "pinned": false,
-    "lifecycle": "active"
-  },
-  "research_candidate_id": "RT-temperature-01"
+  "created_at": "2026-12-04T08:52:19.316749+01:00",
+  "author": "autonomous-pass",
+  "pinned": false,
+  "lifecycle": "active"
+ },
+ "research_candidate_id": "RT-temperature-01"
 }

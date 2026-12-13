@@ -1,0 +1,43 @@
+{
+ "checker": "independent re-run",
+ "evaluator_version": "evaluator-v1.0.5-2026-12-06",
+ "data_source": "db:/home/hatch/workspace/goals/daily-oracle-report-pipeline/files/karpathy-loop/c-database/goat_history.db[delivered-grades]",
+ "before": {
+  "n_decisive": 2193,
+  "n_win": 1598,
+  "n_loss": 595,
+  "logloss_model": 0.539674,
+  "logloss_market": 0.52756,
+  "brier_model": 0.180964,
+  "brier_market": 0.175051,
+  "brier_skill": -0.033777,
+  "claimed_edge": -0.003128,
+  "realised_edge": -0.046469,
+  "edge_gap": -0.043342,
+  "realised_edge_se": 0.008881,
+  "hit_rate": 0.728682
+ },
+ "after": {
+  "n_decisive": 2193,
+  "n_win": 1598,
+  "n_loss": 595,
+  "logloss_model": 0.538005,
+  "logloss_market": 0.52756,
+  "brier_model": 0.180084,
+  "brier_market": 0.175051,
+  "brier_skill": -0.02875,
+  "claimed_edge": -0.017229,
+  "realised_edge": -0.046469,
+  "edge_gap": -0.029241,
+  "realised_edge_se": 0.008881,
+  "hit_rate": 0.728682
+ },
+ "checks": {
+  "before_logloss_matches": true,
+  "after_logloss_matches": true,
+  "before_brier_matches": true,
+  "after_brier_matches": true,
+  "n_decisive_matches": true
+ },
+ "verdict": "CONFIRM"
+}
