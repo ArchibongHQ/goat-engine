@@ -1848,7 +1848,7 @@ def distill_additions(ev):
     ids = s.get("ids") or {}
     out = {"uniqueteamstats_extra": {}, "funfacts": [],
            "manager": {},
-           "formation": {}, "xi_age": {}, "statscoverage": {}, "statscoverage_missing": [],
+           "formation": {}, "xi_age": {}, "avg_squad_players": {}, "statscoverage": {}, "statscoverage_missing": [],
            "first_half_corner_markets": [], "next5": {},
            # FIX2: distilled from already-cached payloads (never distilled before)
            "season_goals_bands": {}, "top_scorers_season": [],
@@ -1919,18 +1919,31 @@ def distill_additions(ev):
                                     "id": mgr.get("_id")} if mgr else None
         except Exception:
             out["manager"][side] = None
-        # formation + XI age
+        # formation + XI age + avg-squad players (audit fix 6,
+        # 13 Dec 2026: players[] was acquired verbatim and dropped
+        # here. Distilled to identity+position for the report only --
+        # player markets are an explicit non-goal (market_register
+        # NON_GOALS, no player model), so this never prices anything.)
         try:
             aq = (s.get(f"avg_squad_{side}") or [{}])[0].get("data") or {}
             if isinstance(aq, dict):
                 out["formation"][side] = aq.get("formation")
                 out["xi_age"][side] = aq.get("averagestartingxiage")
+                out["avg_squad_players"][side] = [
+                    {"name": p.get("fullname") or p.get("name"),
+                     "position": (p.get("position") or {}).get("shortname")
+                     or (p.get("position") or {}).get("name")}
+                    for p in (aq.get("players") or [])
+                    if isinstance(p, dict) and (p.get("name")
+                                                 or p.get("fullname"))]
             else:
                 out["formation"][side] = None
                 out["xi_age"][side] = None
+                out["avg_squad_players"][side] = []
         except Exception:
             out["formation"][side] = None
             out["xi_age"][side] = None
+            out["avg_squad_players"][side] = []
         # next 5 (congestion context)
         try:
             nx = (s.get(f"next5_{side}") or [{}])[0].get("data") or {}
@@ -2656,6 +2669,13 @@ for ev in events:
                            "Verified" if add["formation"].get(side) else NPA),
             "xi_avg_age": val(add["xi_age"].get(side), "sportradar gismo stats_team_averagesquad",
                             "Verified" if add["xi_age"].get(side) is not None else NPA),
+            "avg_squad_players": val(
+                add.get("avg_squad_players", {}).get(side) or None,
+                "sportradar gismo stats_team_averagesquad",
+                "Verified" if add.get("avg_squad_players", {}).get(side) else NPA,
+                note_text="Avg-squad identity+position only, report-only. "
+                          "Player markets are an explicit non-goal "
+                          "(no player-level model) and are not priced."),
             "manager": val((add["manager"].get(side) or {}).get("name") if add["manager"].get(side) else None,
                          "sportradar gismo stats_team_info",
                          "Verified" if add["manager"].get(side) else NPA),

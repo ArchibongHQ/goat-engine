@@ -1315,6 +1315,26 @@ def _enrichment_rows(enrich, event):
         rows.append((f"Manager — {side}",
                      str(mgr_v) if mgr_v else None, mgr_src, mgr_ts, mgr_v is not None))
 
+    # Avg-squad players (audit fix 6): identity+position surfaced from
+    # distill_additions; player markets are an explicit non-goal (no
+    # player-level model, market_register.NON_GOALS) -- stated on the
+    # row so coverage never implies they were priced.
+    _asp = da.get("avg_squad_players") or {}
+    for side, key in (("Home", "home"), ("Away", "away")):
+        plist = _asp.get(key) or []
+        val = None
+        if isinstance(plist, list) and plist:
+            names = [str(p.get("name")) for p in plist
+                     if isinstance(p, dict) and p.get("name")]
+            if names:
+                val = (f"{len(names)} listed: " + ", ".join(names[:11])
+                       + (" …" if len(names) > 11 else "")
+                       + " · player markets not priced (explicit "
+                         "non-goal, no player model)")
+        rows.append((f"Avg-squad players — {side}", val,
+                     "sportradar gismo stats_team_averagesquad",
+                     ts_enr, val is not None))
+
     # Fun facts (gismo match_funfacts, distilled; capped at 3 sentences).
     facts = da.get("funfacts") or []
     if isinstance(facts, list) and facts:

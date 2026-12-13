@@ -1558,6 +1558,34 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     feats["formation_thin"] = False
     if _SLICE_C_AVAILABLE:
         lineups = (enrichment or {}).get("lineups") or external.get("lineups")
+        # Audit fix 6 (13 Dec 2026): packets that bypass the adapter
+        # still carry the avg-squad (season-usual) formation in
+        # distill_additions / tactical cells. Feed it as UNCONFIRMED
+        # (half prior, provenance recorded), present-only; a real
+        # lineups block always wins per side.
+        _enr = enrichment or {}
+        _da_form = (_enr.get("distill_additions") or {}).get(
+            "formation") or {}
+        _tac = ((_enr.get("enrichment") or {}).get("tactical") or {})
+        if _da_form or _tac:
+            lineups = dict(lineups) if isinstance(lineups, dict) else {}
+            for _side in ("home", "away"):
+                _blk = lineups.get(_side)
+                if isinstance(_blk, dict) and _blk.get("formation"):
+                    continue
+                _form = _da_form.get(_side)
+                if not _form:
+                    _cell = (_tac.get(_side) or {}).get("formation") or {}
+                    _form = (_cell.get("value")
+                             if isinstance(_cell, dict) else None)
+                if _form:
+                    lineups[_side] = {
+                        "formation": _form, "confirmed": False,
+                        "source": "sportradar gismo "
+                                  "stats_team_averagesquad "
+                                  "(season-usual, unconfirmed)"}
+            if not lineups:
+                lineups = None
         feats["formation"] = formation_from_lineups(lineups)
         if (feats["formation"]["home"]["missing"]
                 or feats["formation"]["away"]["missing"]):
@@ -2729,7 +2757,8 @@ def central_estimate(feats, lh, la, mu_corners_total=None):
                   "goals_mult": term["goals_mult"],
                   "corners_mult": term["corners_mult"],
                   "confirmed": term["confirmed"],
-                  "missing": term["missing"]},
+                  "missing": term["missing"],
+                  "source": term.get("source")},
                  "Q4 formation prior (abstract directions only, "
                  "fitted at gate)")
 

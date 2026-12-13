@@ -282,6 +282,32 @@ def enrichment_for(enr_entry, as_of=None):
     # Slice C (D17): pass lineups through when a future enrichment
     # step populates them (no "lineups" key exists in the 2 Dec archive).
     lineups = enr_entry.get("lineups")  # or None
+    # lineups pass through when present; a side without one falls back
+    # to the gismo avg-squad (season-usual) formation distilled in
+    # distill_additions / the tactical val cells, as an UNCONFIRMED
+    # block (half prior in formation_input, provenance recorded).
+    # Present-only: a side with no formation anywhere stays absent --
+    # the selector's league-mean fallback then carries it, flagged.
+    lineups = enr_entry.get("lineups")
+    lineups = dict(lineups) if isinstance(lineups, dict) else {}
+    _da_form = (enr_entry.get("distill_additions") or {}).get(
+        "formation") or {}
+    _tac = nested.get("tactical") or {}
+    for side in ("home", "away"):
+        blk = lineups.get(side)
+        if isinstance(blk, dict) and blk.get("formation"):
+            continue  # real lineups win over season-usual shape
+        form = _da_form.get(side)
+        if not form:
+            cell = (_tac.get(side) or {}).get("formation") or {}
+            form = cell.get("value") if isinstance(cell, dict) else None
+        if form:
+            lineups[side] = {
+                "formation": form, "confirmed": False,
+                "source": "sportradar gismo stats_team_averagesquad "
+                          "(season-usual, unconfirmed)"}
+    if not lineups:
+        lineups = None
     # F-344 root fix: never strip acquired data. build_features reads
     # nested enrichment (match_performance splits, attacking/defensive
     # season rates), goal_timing_halves and non_goal_rates; dropping

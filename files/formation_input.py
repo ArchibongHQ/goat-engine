@@ -26,6 +26,11 @@ What ships in Phase 1 (priors only):
     formation alone never makes it one).
   * ``formation_from_lineups`` -- formation comes from the lineups under
     rule 16 (confirmed ~60 min before kick-off, predicted before that).
+    Audit fix 6 (13 Dec 2026): the morning run has no confirmed XI, so
+    the adapter feeds the gismo avg-squad (season-usual) formation as
+    an UNCONFIRMED lineups block -- half prior, present-only (27% of
+    teams on 13 Dec), source recorded per side. A confirmed XI always
+    wins over the season-usual shape.
     Partial coverage is the norm: a missing formation falls back to the
     league mean (multipliers 1.00) with the thin-data flag set. A
     predicted (unconfirmed) XI gets HALF the prior -- the inventory's
@@ -181,7 +186,8 @@ def _team_term(category, confirmed):
 
 
 def formation_adjustments(home_formation, away_formation,
-                          home_confirmed=True, away_confirmed=True):
+                          home_confirmed=True, away_confirmed=True,
+                          home_source=None, away_source=None):
     """Per-team lambda terms for a fixture's two formations.
 
     Inputs are formation strings (or None). Returns
@@ -193,19 +199,22 @@ def formation_adjustments(home_formation, away_formation,
     odds are involved: these are lambda inputs only.
     """
     out = {"provenance": FORMATION_PRIOR_PROVENANCE, "fitted": False}
-    for side, form, confirmed in (("home", home_formation, home_confirmed),
-                                  ("away", away_formation, away_confirmed)):
+    for side, form, confirmed, source in (
+            ("home", home_formation, home_confirmed, home_source),
+            ("away", away_formation, away_confirmed, away_source)):
         category = classify_formation(form)
         missing = form is None or category == "unknown"
         if missing:
             out[side] = {"formation": form, "category": "unknown",
                          "corners_mult": 1.00, "goals_mult": 1.00,
-                         "confirmed": bool(confirmed), "missing": True}
+                         "confirmed": bool(confirmed), "missing": True,
+                         "source": source}
         else:
             cm, gm = _team_term(category, confirmed)
             out[side] = {"formation": form, "category": category,
                          "corners_mult": cm, "goals_mult": gm,
-                         "confirmed": bool(confirmed), "missing": False}
+                         "confirmed": bool(confirmed), "missing": False,
+                         "source": source}
     return out
 
 
@@ -226,12 +235,12 @@ def formation_from_lineups(lineups):
     def _side(key):
         blk = lineups.get(key)
         if not isinstance(blk, dict):
-            return None, True
+            return None, True, None
         form = blk.get("formation") or blk.get("shape")
         confirmed = blk.get("confirmed")
         if confirmed is None:
             confirmed = blk.get("status") in ("confirmed", "official")
-        return form, bool(confirmed)
-    hf, hc = _side("home")
-    af, ac = _side("away")
-    return formation_adjustments(hf, af, hc, ac)
+        return form, bool(confirmed), blk.get("source")
+    hf, hc, hs = _side("home")
+    af, ac, asrc = _side("away")
+    return formation_adjustments(hf, af, hc, ac, hs, asrc)

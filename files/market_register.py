@@ -36,7 +36,7 @@ handicap bucket, 1H corners in halves).
 """
 
 __all__ = ["classify_market", "register_summary", "STAGES",
-           "SELECTABLE_FAMILIES", "SHADOW_FAMILIES"]
+           "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS"]
 
 STAGES = ("selectable", "shadow", "record_only")
 
@@ -80,6 +80,22 @@ _FAMILY_STAGE = {
     "specials": ("record_only", "no data basis"),
     "early_up": ("record_only", "path-dependent, no basis"),
     "unmapped": ("record_only", "unmapped name, counted not priced"),
+}
+
+# Explicit non-goals (audit fix 6, 13 Dec 2026): player markets are
+# the largest offered group by count (81/625 fixtures carry a Players
+# group) and are NOT priced -- there is no player-level model (no
+# per-player minutes/role/rate basis; avg-squad players[] is identity
+# + position only, distilled for the report, never a probability).
+# Pricing them from team lambdas alone would invent player shares.
+# They stay record_only in coverage denominators, named here so the
+# board/report can state the non-goal instead of implying coverage.
+# Revisit only with a fitted player model + proof bar, like shadow.
+NON_GOALS = {
+    "player_props": "explicit non-goal: no player-level model; "
+                    "avg-squad players[] is report-only identity data",
+    "anytime_goalscorer": "explicit non-goal: no player-level model; "
+                          "registered and counted, never priced",
 }
 
 SELECTABLE_FAMILIES = frozenset(
