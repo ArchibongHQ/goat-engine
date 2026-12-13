@@ -1,0 +1,1 @@
+{"name":"auth","private":true,"scripts":{"test":"node --test"},"type":"module"}
