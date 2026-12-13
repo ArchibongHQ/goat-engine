@@ -112,6 +112,14 @@ except ImportError:  # pragma: no cover - module lands with this file
 
 WORK = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
 RAW = os.path.join(WORK, "raw")
+# F-355 APWin xG SHADOW sidecar (22:00 prep, apwin_xg.py): separate
+# apwin_xg/apwin_xga fields only, never blended into `xg`, never a
+# selection input until shadow validation + Peter promotion.
+try:
+    with open(os.path.join(WORK, "apwin_xg_shadow.json")) as _fh:
+        APWIN_SHADOW = (json.load(_fh) or {}).get("fixtures") or {}
+except Exception:
+    APWIN_SHADOW = {}
 GISMO_DIR = os.path.join(RAW, "gismo")
 LIVESCORE_DIR = os.path.join(RAW, "livescore")  # FIX2: livescore SSR HTML cache
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"}
@@ -2576,6 +2584,13 @@ for ev in events:
                       "Verified" if xg and (xg.get("xg") is not None) else NPA,
                       retrieved_at=fot_ts,
                       note_text="Season xG from FotMob league-table xG column; no per-match xG source keyless"),
+            # F-355 shadow only: separate field, never blended into xg,
+            # never a selection input until Peter promotion.
+            "apwin_xg": val(
+                ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xg"),
+                "APWin season xG (method unknown, shadow)",
+                "Verified" if ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xg") is not None else NPA,
+                note_text="F-355 shadow: identity+freshness gated; not used in selections"),
             "npxg": val(None, "none", NPA,
                         note_text="No keyless source exposes npxG for this slate (Understat returns HTML not JSON; FBref no longer an xG source)"),
             "psxg": val(None, "none", NPA, note_text="No keyless source exposes PSxG for this slate"),
@@ -2590,6 +2605,11 @@ for ev in events:
                        "fotmob team table xG conceded (season, current 2026/27)",
                        "Verified" if xg and (xg.get("xg_conceded") is not None) else NPA,
                        retrieved_at=fot_ts),
+            "apwin_xga": val(
+                ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xga"),
+                "APWin season xGA (method unknown, shadow)",
+                "Verified" if ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xga") is not None else NPA,
+                note_text="F-355 shadow: identity+freshness gated; not used in selections"),
             "goals_conceded_per_match": val(
                 (lambda uq: (uq.get("goals_conceded") or {}).get("average") if uq else None)(
                     find_unique(ev, ids.get(f"{side}_uid"))),

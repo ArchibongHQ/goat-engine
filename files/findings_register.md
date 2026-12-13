@@ -4395,3 +4395,12 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: builder `category_rank_key` single home + final leg sort + ranking_edge/family_haircut in leg projection; checklist verifies category key; refill excludes original drops; Overnight unmatched carries drops (faithful-drop shape, error stays loud); DRAW_OR_BTTS selectable in both lists; score_breakdown stamps weights, R22 uses stamped; xG disclosed failure WARN, wiring failure still FAIL. Gate not weakened: misordered slips, missing xG join, unaccounted drops still FAIL.
 - Verifier: `files/tests/test_f354_gate_repair.py` (8 tests).
+### F-355 — APWin season xG/xGA wired shadow-first (13 Dec 2026)
+- Date: 2026-12-13
+- Severity: MEDIUM
+- Source: Peter 13 Dec 09:53 WAT "Wire APWin xG in free, shadow first"; probe `~/workspace/scratch/firecrawl-xg-probe-2026-12-13/REPORT.md` (23/30 valid, senior 84.6%, method undocumented, differs from Football Charts; Firecrawl subscription rejected — fetcher, not source).
+- Claim: xG coverage 0% on 13 Dec board (FotMob 401, FBref dead, no gismo xG); APWin public team pages carry season xG/xGA for most senior teams free.
+- Status: fixed (shadow)
+- Fix: `files/apwin_xg.py` + `apwin_xg_config.json` (shadow=true, kill switch) + `apwin_aliases.json` (probe-verified seed). Identity gate (alias + seniority match, exact slug only), freshness gate (current season, matches played, as-of), provenance source=APWin method-unknown, separate `apwin_xg`/`apwin_xga` fields in enrich_v2 — never blended into `xg`, never overwrites FotMob/Football Charts. 22:00 prep step writes `apwin_xg_shadow.json` sidecar with coverage (teams/fixtures, senior vs non-senior, misses by league) + would-be shadow lambdas; selections/probabilities/confidence unchanged. Cache 3-day TTL, bounded budget, failure = disclosed unavailable, never blocks board.
+- Promotion: >=14 scored shadow days + agreement vs Football Charts/FotMob where both exist + hit/CLV bar + Peter decision. APWin ToS/counsel call required before subscriber-facing reliance.
+- Verifier: `files/tests/test_apwin_xg_shadow.py` (11 tests).
