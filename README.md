@@ -271,7 +271,7 @@ There is no MCP server or agent skill hosted here — the engine is a scheduled 
 - `docs/rescue-notes-2026-12-06.md` — how the §3.1 script rescue was done.
 - `skills/` — skill definitions the workflow's own agents run on.
 - `.env.example` — the full variable list; the real `.env` is never committed. Code reads it only through `files/goat_env.py`.
-- `requirements.txt` — the single dependency: `requests==2.31.0`.
+- `requirements.txt` — the single dependency: `requests==2.34.2`.
 
 ### Golden master and Git LFS
 
@@ -337,7 +337,7 @@ Full setup guide: `docs/plans/goat-github-hosting-plan-2026-12-02.md` §6.
 All commands run from the repo root. The full suite must be green before any run books anything.
 
 ```bash
-pip install -r requirements.txt          # the only dependency: requests==2.31.0
+pip install -r requirements.txt          # the only dependency: requests==2.34.2
 python3 files/tests/run_tests.py         # full regression suite; exit non-zero on any failure
 python3 files/verify_board.py --events <events.json> --enrichment <enrichment.json> --slips all --out report.json
                                          # Phase 5 hard-integrity self-check (internal stage)

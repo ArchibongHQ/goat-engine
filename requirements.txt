@@ -5,7 +5,10 @@
 # pipeline is stdlib-only EXCEPT `requests`, which acquire.py,
 # enrich_v2.py, early_acquire_stats.py and early_enrich_v2.py import
 # unguarded (requests.Session for the Bookie/gismo reads).
-# Pinned to the version installed on the live VM (2.31.0).
+# Pinned to the version installed on the live VM (2.34.2).
+# Floor: >=2.33.0 clears CVE-2024-35195, CVE-2024-47081 and
+# CVE-2026-25645 (weekly security audit, 13 Dec 2026); the floor
+# is guarded by files/tests/test_requirements_security.py.
 #
 # NOT listed here (deliberate):
 # - oracle_*.py (legacy ORACLE score path) lazily imports lib/tools/
@@ -15,4 +18,4 @@
 #   a fresh clone runs the daily pipeline without them. If the ORACLE
 #   score path is ever revived, its dependencies need their own manifest.
 # - No numpy/pandas/catboost anywhere in the import scan.
-requests==2.31.0
+requests==2.34.2
