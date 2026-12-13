@@ -169,6 +169,10 @@ try:
 except Exception:  # noqa: BLE001
     _coherence_gate = None
 try:
+    import family_calibration as _family_calibration  # F-358
+except Exception:  # noqa: BLE001 -- haircuts must never crash slips
+    _family_calibration = None
+try:
     import story_gate as _story_gate
 except Exception:  # noqa: BLE001
     _story_gate = None
@@ -4197,23 +4201,28 @@ HALVES_MAX_SHARE = 0.35
 HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10", "overnight",
                        "xg_10", "corners_10", "match_result_10")
 RAW_EDGE_QUARANTINE_PTS = 10.0
-# Family calibration haircuts (pts), partial pooling gap*n/(n+100)
-# from the 11 Dec family audit (comparable sample, raw-hit gap):
-# halves_super 8.5*253/353, corners 32.9*62/162, team_totals
-# 8.8*139/239, totals 4.3*95/195, asian_handicap 4.0*81/181,
-# 1x2 5.0*44/144, btts 4.2*33/133, draw_no_bet 7.5*22/122,
-# double_chance 0.9*145/245. Negative gaps floor at 0 (no bonus).
-# Relax bar: >=7 scored days halves ROI>=0, realised edge>=0,
-# usable CLV>=0 on n>=100, Brier<=market; recompute nightly.
-FAMILY_HAIRCUT_PTS = {
-    "halves": 6.1, "both_halves": 6.1, "second_half_goals": 6.1,
-    "corners": 12.6, "team_totals": 5.1, "totals": 2.1,
-    "asian_handicap": 1.8, "1x2": 1.5, "btts": 1.0,
-    "draw_no_bet": 1.4, "double_chance": 0.5,
-}
+# Family calibration haircuts (pts) live in family_calibration.py
+# (F-358 Slice 5 P1): partial pooling gap*n/(n+100), 11 Dec prior
+# folded with the 13 Dec scored board, no-relax on one day, plus
+# sub-market surcharges (Away team totals, Both Halves measured-
+# data requirement, weak-evidence DC/DNB, Draw Or Over
+# overconfidence). Ranking-only; see that module for evidence.
+# Fallback table = F-358 base values, used only if the sibling
+# module is absent (partial landing); surcharges then read 0.
+FAMILY_HAIRCUT_PTS = (
+    dict(_family_calibration.FAMILY_HAIRCUT_PTS)
+    if _family_calibration is not None else {
+        "halves": 6.1, "both_halves": 6.1, "second_half_goals": 6.1,
+        "corners": 12.6, "team_totals": 5.3, "totals": 2.1,
+        "asian_handicap": 1.8, "1x2": 1.5, "btts": 1.0,
+        "draw_no_bet": 1.4, "double_chance": 1.1,
+    })
 
 
 def family_haircut_pts(v):
+    if _family_calibration is not None:
+        return _family_calibration.family_haircut_pts(
+            v, is_halves_leg=_is_halves_leg(v))
     fam = v.get("market_family") or v.get("family")
     if fam in FAMILY_HAIRCUT_PTS:
         return FAMILY_HAIRCUT_PTS[fam]
@@ -4239,6 +4248,13 @@ def haircut_copy(v):
     c["family_haircut"] = {"pts": h,
                            "value_edge_before": _num(v.get("value_edge")),
                            "raw_prob_before": _num(v.get("raw_prob"))}
+    if _family_calibration is not None:
+        # F-358: component breakdown so slips.json alone shows
+        # which surcharge (away/both-halves-data/weak/draw-or-over)
+        # demoted the leg.
+        c["family_haircut"]["breakdown"] = (
+            _family_calibration.haircut_breakdown(
+                v, is_halves_leg=_is_halves_leg(v)))
     # F-339: haircut demotes RANKING edge only. Mutating raw_prob
     # broke R19, mutating score_breakdown.edge broke R22 combined
     # recomputation, mutating value_edge falsified the claimed edge.
