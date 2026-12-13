@@ -103,6 +103,54 @@ def resolve_slug(team, slug_index, aliases=None):
             return cands[0]
     return None
 
+def candidate_slugs(team, slug_index, aliases=None, limit=3):
+    """Ranked identity candidates: alias/exact/affix first, then slugs
+    containing every distinctive team token, then first-token matches.
+    Caller MUST league-verify fetched pages before accepting."""
+    aliases = load_aliases() if aliases is None else aliases
+    out = []
+    cand = aliases.get(norm(team))
+    if cand and cand in slug_index:
+        out.append(cand)
+    exact = slugify(team)
+    for v in [exact, f"{exact}-fc", f"fc-{exact}", f"afc-{exact}",
+              f"{exact}-cf", f"{exact}-sc", f"{exact}-fk", f"{exact}-sk",
+              f"ss-{exact}", f"as-{exact}"]:
+        if v in slug_index and v not in out and identity_ok(team, v)[0]:
+            out.append(v)
+    toks = [t for t in exact.split("-") if t not in ("fc", "cf", "sc", "afc") and len(t) > 2]
+    if toks:
+        scored = []
+        for slug in slug_index:
+            if not identity_ok(team, slug)[0]:
+                continue
+            st = set(slug.split("-"))
+            if all(t in st for t in toks):
+                scored.append((len(st), slug))
+        for _, slug in sorted(scored):
+            if slug not in out:
+                out.append(slug)
+        if len(out) < limit:
+            first = [slug for slug in slug_index
+                     if toks[0] in slug.split("-") and identity_ok(team, slug)[0]]
+            for slug in sorted(first, key=lambda x: (len(x.split("-")), x)):
+                if slug not in out:
+                    out.append(slug)
+    return out[:limit]
+
+def league_ok(performance, league):
+    if not performance or not league:
+        return True  # no page league shown: identity slug already gated
+    perf = re.sub(r"20\d\d(/\d\d)?", "", str(performance))
+    a = re.sub(r"[^a-z0-9]", "", norm(perf))
+    b = re.sub(r"[^a-z0-9]", "", norm(str(league).split(",")[0]))
+    if not a or not b:
+        return True
+    if a in b or b in a:
+        return True
+    at, bt = set(norm(perf).split()), set(norm(str(league)).split())
+    return len(at & bt) >= max(1, len(bt) // 2)
+
 def parse_team_page(md):
     md = md or ""
     xg = re.search(r"Expected goals \(xG\):\**\s*([0-9.]+)", md)
@@ -253,37 +301,48 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
     results, misses, rejects = {}, [], []
     todo = []
     for name, league in teams.items():
-        slug = resolve_slug(name, slug_index, aliases)
-        if not slug:
+        cands = candidate_slugs(name, slug_index, aliases)
+        if not cands:
             misses.append({"team": name, "league": league, "reason": "no_slug"})
             continue
-        ok, why = identity_ok(name, slug, league)
-        if not ok:
-            rejects.append({"team": name, "league": league, "reason": why})
-            continue
+        slug = cands[0]
         c = cache.get(slug)
         if c and time.time() - c.get("_fetched_epoch", 0) < ttl:
             row = dict(c)
             if freshness_ok(row, run_date)[0] and row.get("apwin_xg") is not None:
                 results[name] = row
                 continue
-        todo.append((name, league, slug))
+        todo.append((name, league, cands))
     def work(item):
-        name, league, slug = item
-        if time.time() > deadline:
-            return name, league, slug, None, "budget_exceeded"
-        md = fetch(slug)
-        if not md:
-            return name, league, slug, None, "fetch_fail"
-        row = parse_team_page(md)
-        row.update(slug=slug, url=f"https://www.apwin.com/team/{slug}/",
-                   as_of=str(run_date), _fetched_epoch=time.time())
-        if row["apwin_xg"] is None or row["apwin_xga"] is None:
-            return name, league, slug, row, "page_no_xg"
-        ok, why = freshness_ok(row, run_date)
-        if not ok:
-            return name, league, slug, row, why
-        return name, league, slug, row, "hit"
+        name, league, cands = item
+        last_row, last_status, last_slug = None, "fetch_fail", cands[0]
+        for slug in cands:
+            if time.time() > deadline:
+                return name, league, slug, last_row, "budget_exceeded"
+            c = cache.get(slug)
+            if c and time.time() - c.get("_fetched_epoch", 0) < ttl:
+                row = dict(c)
+            else:
+                md = fetch(slug)
+                if not md:
+                    last_status, last_slug = "fetch_fail", slug
+                    continue
+                row = parse_team_page(md)
+                row.update(slug=slug, url=f"https://www.apwin.com/team/{slug}/",
+                           as_of=str(run_date), _fetched_epoch=time.time())
+            last_row, last_slug = row, slug
+            if row.get("apwin_xg") is None or row.get("apwin_xga") is None:
+                last_status = "page_no_xg"
+                continue
+            if not league_ok(row.get("performance"), league):
+                last_status = "identity_league_mismatch"
+                continue
+            ok, why = freshness_ok(row, run_date)
+            if not ok:
+                last_status = why
+                continue
+            return name, league, slug, row, "hit"
+        return name, league, last_slug, last_row, last_status
     if todo:
         with concurrent.futures.ThreadPoolExecutor(
                 max_workers=max(1, cfg.get("concurrency", 4))) as ex:

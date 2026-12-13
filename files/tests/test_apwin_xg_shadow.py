@@ -103,5 +103,15 @@ class SlugVariants(unittest.TestCase):
         s = {"norwich-city-fc", "norwich-united", "norwich-cbs-fc"}
         self.assertIsNone(apwin_xg.resolve_slug("Norwich", s))
 
+class Candidates(unittest.TestCase):
+    def test_candidates_ranked_and_league_gate(self):
+        s={"1-fsv-mainz-05","tsv-schott-mainz","ca-osasuna","ssc-napoli","napoli-under-19"}
+        self.assertIn("1-fsv-mainz-05", apwin_xg.candidate_slugs("Mainz", s))
+        self.assertIn("ca-osasuna", apwin_xg.candidate_slugs("Osasuna", s))
+        self.assertTrue(apwin_xg.league_ok("Premier League 2026/27", "Premier League"))
+        self.assertTrue(apwin_xg.league_ok("La Liga 2026/27", "LaLiga"))
+        self.assertTrue(apwin_xg.league_ok("Serie D 2026/27", "Serie D, Group H"))
+        self.assertFalse(apwin_xg.league_ok("Regionalliga 2026/27", "Bundesliga"))
+
 if __name__ == "__main__":
     unittest.main()
