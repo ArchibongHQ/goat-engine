@@ -4344,3 +4344,13 @@ band ceilings, kickoff/gone-market booking integrity.
 - Evidence: `files/league_goals_registry.json` + `files/goals_rich.py`; verified tiers in plan (Tier A OBOS-ligaen..Danish Superliga; Tier B 2. Bundesliga/A-League/Premier League; Austria watch 2.70; PL2 non-senior); backtest `~/workspace/scratch/goals-rich-impl-2026-12-12/backtest/REPORT.md`; market-efficiency caveat (Over 2.5 -5.3% backing all) bars hard curation.
 - Status: fixed
 - Fix: league_goals_registry.json (13 canonical leagues, sourced seasons, version+hash) + goals_rich.py (ambiguous-name-safe resolve, dynamic tier thresholds/shrinkage, bonus, cap-relax, enrichment order, rationale) + refresh/validation script; slip_builder shadow/promoted paths for three_odds/top_5 inside penalty tier with notes + goals_rich leg audit; enrich_v2 Tier-A-first ordering; slips_config global.goals_rich shadow=true + kill switch. Promotion gated on backtest + 14 scored shadow days + Peter decision.
+
+### Audit fixes 6-7 — formation path, player-market non-goal, listing snapshot (13 Dec 2026)
+- Date: 2026-12-13
+- Severity: MEDIUM
+- Source: SportyBet + Sportradar data-completeness audit 13 Dec 2026, fixes 6-7.
+- Claim: (6) story formation came only from `lineups`, which the adapter set None, so formation multipliers were inert while avg-squad formation (27% of teams) sat report-only; avg-squad `players[]` was dropped at distil; player markets (81/625 fixtures) had no explicit non-goal. (7) the fresh listing odds snapshot for the 9 requested ids was discarded; the Stage-1 empty-detail retry keyed on `marketCount_listing`, created only at combine, so it never fired.
+- Evidence: audit report; real-data smoke 13 Dec — listing vs detail on Arsenal-Bournemouth moved on 34/59 compared outcomes (detail prep-cache age), avg-squad sample carries formation + 11 players with positions.
+- Status: fixed (branch fix/audit-6-7; fold-in renumbers if needed)
+- Fix: adapter + story_selector feed avg-squad formation as UNCONFIRMED lineups (half prior, present-only, per-side provenance; confirmed XI wins); formation_input carries `source`. `players[]` distilled to identity+position in enrich/early-enrich `distill_additions.avg_squad_players` + tactical val cell + report row stating player markets not priced; `market_register.NON_GOALS` records player_props/anytime_goalscorer as explicit non-goals (record_only, never priced without a player model). Sweep keeps `listing_markets` snapshot + timestamp in fixtures.json; acquire records `odds.listing_freshness` cross-check (recorded, never overwrites detail) and the retry reads the fixtures shape via `listing_snapshot.listing_market_count`.
+- Verifier: `files/tests/test_audit_fix_6_7.py` (14 tests).

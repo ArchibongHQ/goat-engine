@@ -313,6 +313,13 @@ os.makedirs(os.path.join(RAW, "gismo"), exist_ok=True)
 os.makedirs(os.path.join(RAW, "fotmob"), exist_ok=True)
 
 SB = "https://www.sportybet.com/api/ng/factsCenter/event?eventId={}&productId=3"
+try:
+    from listing_snapshot import listing_freshness_check, listing_market_count
+except ImportError:  # run folder without the module: no cross-check
+    listing_freshness_check = None
+    def listing_market_count(ev):
+        v = (ev or {}).get("markets")
+        return int(v) if isinstance(v, (int, float)) else 0
 GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
 
 # ---------------------------------------------------------------- stage 1: odds
@@ -428,13 +435,18 @@ def _stage1_odds(ev, mno, url, raw_path):
             return js, st, _odds_fetched_at(raw_path)
         return js, st, _odds_fetched_at(early_path)
     js = curl_get_json(url, raw_path, source="bookie:event")
-    if not _has_markets(js) and (ev.get("marketCount_listing") or 0):
+    # Audit fix 7 (13 Dec 2026): the retry keyed on
+    # marketCount_listing, which only exists after combine -- at
+    # Stage 1 the fixtures.json record carries the count as
+    # ``markets`` (int), so the retry never fired. Read every shape.
+    _listing_n = listing_market_count(ev)
+    if not _has_markets(js) and _listing_n:
         # Listing priced this fixture but detail returned empty
         # (suspension / rate-limit shape): one live retry before
         # recording an empty inventory.
         note("bookie:event",
              f"{ev['eventId']}: detail empty but listing marketCount="
-             f"{ev.get('marketCount_listing')}; retrying once")
+             f"{_listing_n}; retrying once")
         js = curl_get_json(url, raw_path, source="bookie:event")
     if not _has_markets(js):
         # F-256: live fetch yielded no usable odds — fall back to the
@@ -492,11 +504,20 @@ for ev in today:
                       "corners_market_count": sum(
                           1 for m in flat
                           if "corner" in (m.get("name") or "").lower()),
-                      "lastOddsChangeTime": _latest_odds_change(flat)}
+                      "lastOddsChangeTime": _latest_odds_change(flat),
+                      # Audit fix 7: fresh listing snapshot (sweep)
+                      # vs detail odds -- moved prices mean the
+                      # detail body is prep-cache age. Recorded,
+                      # never used to overwrite detail odds.
+                      "listing_snapshot_at": ev.get("listing_snapshot_at"),
+                      "listing_freshness": (
+                          listing_freshness_check(
+                              ev.get("listing_markets"), flat)
+                          if listing_freshness_check else None)}
         if not flat:
             ev["odds"]["error"] = (
                 "empty detail inventory (listing marketCount=%s)"
-                % ev.get("marketCount_listing"))
+                % listing_market_count(ev))
     else:
         err = f"no usable response (HTTP {st})"
         if _LAST_BIZCODE.get("value") is not None and not js:

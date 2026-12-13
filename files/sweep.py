@@ -238,11 +238,18 @@ for tourn, ev in all_events:
         continue
     ko_wat = datetime.fromtimestamp(ko_ms / 1000, tz=WAT).strftime("%Y-%m-%d %H:%M:%S+01:00")
     early_window = EARLY_WIN_START <= ko_ms <= EARLY_WIN_END
-    # Audit fix 4: keep the listing identity fields (tournament/category/
-    # team ids, venue, bookingStatus, eventSource) so fixtures join on
-    # ids, not names alone.
+    # Audit fix 4: listing identity fields (ids, venue, bookingStatus,
+    # eventSource) so fixtures join on ids, not names alone.
+    # Audit fix 7: listing odds snapshot kept for freshness cross-check.
+    try:
+        from listing_snapshot import flatten_listing_markets
+        _listing_markets = flatten_listing_markets(ev)
+    except ImportError:
+        _listing_markets = []
     kept.append({"ko": ko_wat, "league": league, "home": home, "away": away,
                  "eventId": eid, "markets": ev.get("totalMarketSize"),
+                 "listing_markets": _listing_markets,
+                 "listing_snapshot_at": TS(),
                  "early_pass_window": early_window, "early_pass_done": False,
                  **listing_identity(tourn, ev)})
 log(f"sweep events total: {len(all_events)}; kept {RUN_DATE} WAT: {len(kept)}; dropped: {dropped}")
