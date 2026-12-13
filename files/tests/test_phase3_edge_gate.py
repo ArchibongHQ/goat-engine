@@ -100,7 +100,7 @@ class StoryMarketsTests(unittest.TestCase):
                 "selection": selection, "eventId": "sr:match:1",
                 "story_scores": {}, "central": {}}
 
-    def test_order_is_arbitration_order_best_leg_per_story_first(self):
+    def test_order_is_arbitration_score_not_first_hit(self):
         import story_selector as ss
         legs = [
             self._leg("BTTS", "BTTS", combined=80.0),
@@ -109,13 +109,15 @@ class StoryMarketsTests(unittest.TestCase):
         ]
         got = ss._story_markets_for_verdict(
             self._verdict(["GOALS", "BTTS"], legs, legs[1]))
-        # Story order wins over combined score: GOALS (70, then 60)
-        # comes before BTTS (80).
+        # Slice 2 P0: scored arbitration, not first-hit. BTTS (80)
+        # outscores GOALS (70, then 60) despite GOALS leading the
+        # arbitration order; order bonus only breaks close calls.
         self.assertEqual(
             [(e["story"], e["market"], e["outcome"]) for e in got],
-            [("GOALS", "Over/Under", "Over 2.5"),
-             ("GOALS", "Over/Under", "Over 3.5"),
-             ("BTTS", "GG/NG", "Yes")])
+            [("BTTS", "GG/NG", "Yes"),
+             ("GOALS", "Over/Under", "Over 2.5"),
+             ("GOALS", "Over/Under", "Over 3.5")])
+        self.assertTrue(all("arbitration_score" in e for e in got))
 
     def test_ineligible_and_unmappable_legs_are_skipped(self):
         import story_selector as ss
