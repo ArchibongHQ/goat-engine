@@ -6,6 +6,14 @@
   "description": "Next.js web app + marketing subscription entry (Slice C builds UI; scaffold only)",
   "main": "src/index.js",
   "scripts": {
-    "test": "node --test test/ 2>/dev/null || node -e \"console.log('no tests yet')\""
+    "dev": "next dev",
+    "build": "next build",
+    "test": "node --test test/clerk-scaffold.test.mjs"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "^6.0.0",
+    "next": "^16.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   }
 }
