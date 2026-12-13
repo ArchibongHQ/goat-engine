@@ -1,0 +1,13 @@
+import {readFileSync} from 'node:fs';import assert from 'node:assert';
+const css=readFileSync(new URL('../../ui/tokens.css',import.meta.url),'utf8');
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const tok=JSON.parse(readFileSync(new URL('../../ui/tokens.json',import.meta.url),'utf8'));
+assert(css.includes('cubic-bezier(0.23,1,0.32,1)'),'ease-out token');
+assert(css.includes('scale(.96)'),'press scale');
+assert(tok.target.minPx>=44&&tok.motion.pressScale===0.96);
+assert(html.includes('noindex'),'private shell noindex');
+assert(html.includes('Design example'),'proof labelled');
+assert(!/testimonial|won \u20a6|users joined/i.test(html.replace('no real user, win, or testimonial','')),'no invented proof');
+assert(html.includes('18+'),'18+ present');
+assert(html.includes('no guaranteed winnings'),'truthful description');
+console.log('agent4 design tests: 8/8 pass');
