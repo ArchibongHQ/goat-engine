@@ -277,7 +277,7 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
         for v in vs:
             v["xg"] = {"home": None, "away": None, "source": "footystats"}
         out = build(vs)
-        self.assertEqual(len(out), 13)
+        self.assertEqual(len(out), 14)  # +Goal Rush Peter 13 Dec
         for name, info in out.items():
             self.assertIn("empty_reason", info, name)
             self.assertIn("pool_counts", info, name)
