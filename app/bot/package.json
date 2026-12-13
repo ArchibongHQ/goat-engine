@@ -1,0 +1,1 @@
+{"dependencies":{"grammy":"^1.0.0"},"description":"GOAT AI Telegram bot skeleton (local foundations, stub mode without token)","name":"@goat-ai/bot","private":true,"scripts":{"test":"node --test"},"type":"module","version":"0.1.0"}
