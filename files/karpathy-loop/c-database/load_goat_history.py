@@ -781,6 +781,18 @@ def in_events_ids(path):
 def _verdict_rows(cur, day, verdicts, board_version, board_status, source_file, schema_version):
     """Normalise one verdicts file into verdicts rows. Returns (n, n_unknown_family)."""
     sha = sha256_file(source_file)
+    # Shrink guard (13 Dec 2026): a verdicts file overwritten by a later
+    # re-run (6 Dec: 633 -> 227 rows) must not DELETE the delivered board
+    # from history. Refuse fewer rows than already loaded for this
+    # day/board_version; deliberate shrink needs GOAT_ALLOW_VERDICTS_SHRINK=1.
+    existing = cur.execute(
+        "SELECT COUNT(*) FROM verdicts WHERE run_date=? AND board_version=?",
+        (day, board_version)).fetchone()[0]
+    if len(verdicts) < existing and os.environ.get("GOAT_ALLOW_VERDICTS_SHRINK") != "1":
+        raise ValueError(
+            "verdicts shrink refused for %s/%s: file has %d rows, DB holds %d "
+            "(%s) — restore the delivered file or set GOAT_ALLOW_VERDICTS_SHRINK=1"
+            % (day, board_version, len(verdicts), existing, source_file))
     cur.execute("DELETE FROM verdicts WHERE run_date=? AND board_version=?",
                 (day, board_version))
     n, unknown = 0, 0
