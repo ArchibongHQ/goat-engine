@@ -1,0 +1,64 @@
+// LLM adapters: Gemini free tier geo-fenced out of EEA/UK/CH, DeepSeek
+// prepaid fallback. No live keys in this slice: transport is injected
+// (tests pass mocks); without key+transport an adapter is unavailable
+// and never touches the network. Billing and quota are checked in code
+// BEFORE any model call; quota is charged once even on fallback.
+// Personal data never goes to the fallback. Model is interface only:
+// it never computes probabilities, odds or money (engine does).
+const FENCED = new Set(('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH').split(' '));
+const KNOWN = new Set([...FENCED, ...('NG GH KE ZA EG MA US CA BR IN AE SA TR JP AU NZ SG MX AR CO ID PH VN TH MY PK BD LK NP ET TZ UG CI CM SN AO ZM ZW BW MU RW').split(' ')]);
+const hasPII = (t) => /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+/i.test(t) ||
+  [...t.matchAll(/\+?\d[\d\s()./-]{7,}\d/g)].some(m => m[0].replace(/\D/g,'').length >= 10);
+
+export function geminiAdapter({ apiKey, transport, model = 'gemini-2.5-flash' } = {}) {
+  return async ({ message }) => {
+    if (!apiKey || typeof transport !== 'function') return { ok: false, reason: 'provider_unavailable' };
+    const res = await transport({
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
+      body: { contents: [{ role: 'user', parts: [{ text: message }] }] },
+    });
+    const text = res?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
+    return text ? { ok: true, text } : { ok: false, reason: 'invalid_model_reply' };
+  };
+}
+
+export function deepseekAdapter({ apiKey, transport, model = 'deepseek-chat' } = {}) {
+  return async ({ message }) => {
+    if (!apiKey || typeof transport !== 'function') return { ok: false, reason: 'provider_unavailable' };
+    const res = await transport({
+      url: 'https://api.deepseek.com/chat/completions',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: { model, messages: [{ role: 'user', content: message }] },
+    });
+    const text = res?.choices?.[0]?.message?.content;
+    return typeof text === 'string' && text ? { ok: true, text } : { ok: false, reason: 'invalid_model_reply' };
+  };
+}
+
+export function createLlmRouter({ billing, quota, gemini, deepseek } = {}) {
+  if (!billing?.check || !quota?.consume) throw new Error('billing and quota required');
+  return {
+    async complete({ userId, tier, countryCode, message } = {}) {
+      if (!userId || !tier || typeof message !== 'string' || !message.trim())
+        return { ok: false, reason: 'invalid_input' };
+      const cc = typeof countryCode === 'string' ? countryCode.trim().toUpperCase() : null;
+      const fenced = !cc || !KNOWN.has(cc) || FENCED.has(cc); // unknown fails closed
+      if (fenced && hasPII(message)) return { ok: false, reason: 'personal_data_to_fallback_blocked' };
+      const bill = await billing.check({ userId, tier });      // billing before LLM
+      if (!bill?.ok) return { ok: false, reason: bill?.reason || 'unpaid' };
+      const q = quota.consume(userId, tier, 'messages');       // quota before LLM, once
+      if (!q?.ok) return { ok: false, reason: 'quota_exceeded' };
+      const call = async (fn) => { try { const r = await fn({ message }); return r?.text ? { ok:true, text:r.text } : { ok:false, reason:r?.reason || 'invalid_model_reply' }; } catch { return { ok:false, reason:'model_error' }; } };
+      if (fenced) {
+        const r = await call(deepseek);
+        return r.ok ? { ok:true, text:r.text, provider:'deepseek_fallback' } : r;
+      }
+      const r = await call(gemini);
+      if (r.ok) return { ok:true, text:r.text, provider:'gemini_free' };
+      if (hasPII(message)) return { ok:false, reason:'model_error' }; // never leak PII to fallback
+      const f = await call(deepseek);
+      return f.ok ? { ok:true, text:f.text, provider:'deepseek_fallback', fellBack:true } : f;
+    },
+  };
+}
