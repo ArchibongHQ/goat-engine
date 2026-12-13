@@ -30,9 +30,11 @@ class TestStoryMu(unittest.TestCase):
         self.assertEqual(feats["corners_mu_source"],
                          "corners_lastxextended")
         self.assertEqual(c["src_home"], "corners_lastxextended")
-        # shrunk n/(n+5) toward 4.75: home raw (6.2+5.0)/2=5.6
-        self.assertAlmostEqual(c["home"], (5.6 * 5 + 4.75 * 5) / 10)
-        self.assertAlmostEqual(c["away"], (7.0 + 4.2) / 2 * 0.5 + 4.75 * 0.5)
+        # shrunk n/(n+5) toward 4.75: home raw (6.2+5.0)/2=5.6; then
+        # Slice 4 venue split +0.475/-0.475 (total unchanged)
+        self.assertAlmostEqual(c["home"], (5.6 * 5 + 4.75 * 5) / 10 + 0.475)
+        self.assertAlmostEqual(c["away"],
+                               (7.0 + 4.2) / 2 * 0.5 + 4.75 * 0.5 - 0.475)
         self.assertNotAlmostEqual(c["home"] + c["away"], 9.5)
 
     def test_season_fallback_labelled(self):

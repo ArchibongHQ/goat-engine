@@ -1455,16 +1455,22 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # verdicts because last-5 count rates were absent, while enrichment
     # carried corners_lastxextended for/against on 625 fixtures (122 of
     # 123 corners-offered) that build_features never read. Reconcile in
-    # order: last-5 (n>=5, already above) -> lastxextended for/against
-    # (n>=3, mu_side=(for+opp against)/2, shrunk n/(n+5) to the league
-    # team mean) -> season average (labelled, stronger shrinkage k=15).
+    # order: lastxextended for/against FIRST (n>=3, mu_side=(for+opp
+    # against)/2, shrunk n/(n+5) to the league team mean) -- Slice 4
+    # P0 (13 Dec audit): the last-5 rate is for-only and unverified, so
+    # it must never outrank verified for+against rates; it stands only
+    # when lastx is absent. Then season average (labelled, stronger
+    # shrinkage k=15) when last-5 is also thin. The split then carries
+    # the measured home advantage (+0.95 corners/match, goat_scoring
+    # CORNER_HOME_ADVANTAGE; total unchanged) -- no home split was
+    # overrating away sides and skewing picks to Away Over lines.
     # Provenance rides on feats/counts; never a silent constant when a
     # labelled source exists. NB selectable flag stays OFF (proof bar
     # unmet); this only makes the story mu data-backed.
     feats["corners_rates_verified"] = False
     feats["corners_mu_source"] = None
     _cc = feats["counts"]["corners"]
-    if min(_cc["n_home"], _cc["n_away"]) < 5:
+    if True:
         _ngr = (enrichment or {}).get("non_goal_rates") or {}
         _lx = {}
         for _side in ("home", "away"):
@@ -1489,7 +1495,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                 _cc["raw_" + _side] = round(_raw, 3)
             feats["corners_rates_verified"] = True
             feats["corners_mu_source"] = "corners_lastxextended"
-        else:
+        elif min(_cc["n_home"], _cc["n_away"]) < 5:
             _season = {}
             for _side in ("home", "away"):
                 _fb = ((_ngr.get(_side) or {}).get(
@@ -1507,6 +1513,15 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                     _cc["src_" + _side] = "season_average"
                     _cc["raw_" + _side] = round(_raw, 3)
                 feats["corners_mu_source"] = "season_average"
+    if feats["corners_mu_source"] is None and min(
+            _cc["n_home"], _cc["n_away"]) >= 5:
+        feats["corners_mu_source"] = "last5_for_only_unverified"
+    # Venue split: home +HA/2, away -HA/2 (total unchanged). Applies
+    # to every source incl. league-mean prior (5.225/4.275, not
+    # 4.75/4.75) -- the measured split is the prior, not symmetry.
+    _cc["home"] = max(0.1, _cc["home"] + 0.95 / 2.0)
+    _cc["away"] = max(0.1, _cc["away"] - 0.95 / 2.0)
+    feats["corners_venue_split"] = True
 
     # --- Slice C: D4 (P6) game-state adjustment + D18 shots split -------
     # P6: a last-5 count rate earned mostly while trailing is pulled
