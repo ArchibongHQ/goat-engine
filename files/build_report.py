@@ -650,6 +650,9 @@ _LEG_FIELDS = (
     "ranking_edge", "family_haircut",
     # P2-2: xG basis for separate calibration.
     "xg_kind", "xg_bucket",
+    # Audit live (14 Dec 2026): lower-bound ranking input + ladder.
+    "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
+    "cal_rung", "cal_family_n", "cal_applied",
 )
 
 
@@ -2164,7 +2167,21 @@ def slip_table(slips, codes, display=None, booked_names=None):
         if below:
             note = " <span class='neg'>Below the 1% publication threshold — listed for the record.</span>"
         if _p2 is not None:
-            for _line in (_p2.joint_line(s.get("joint_honesty")),
+            # Audit live (14 Dec 2026): joint honesty prints on every
+            # slip row. When slips.json carries none (older build,
+            # booked/regen path), compute it live from the legs here
+            # instead of silently omitting the honest joint rate.
+            _joint = s.get("joint_honesty")
+            if (not _joint or _joint.get("naive_joint") is None) \
+                    and s.get("legs"):
+                try:
+                    import audit_live_wiring as _alw
+                    _joint = _alw.joint_for_slip(
+                        s.get("category") or s.get("name"), s["legs"],
+                        combined_odds=s.get("combined_odds"))
+                except Exception:
+                    _joint = s.get("joint_honesty")
+            for _line in (_p2.joint_line(_joint),
                           _p2.overlap_line(s.get("overlap"))
                           if s.get("category") in ("goal_rush",
                                                    "three_odds") else ""):
@@ -3322,19 +3339,97 @@ def p1_shadow_section(run_dir=None, date=None):
         for name, rec in sorted(slices.items())
         if isinstance(rec, dict) and rec.get("fixtures_recorded") is not None)
     return (
-        "<h2 id='p1-shadows'>Calibration sample size and P1 shadows "
-        "(record-only)</h2>\n"
+        "<h2 id='p1-shadows'>Calibration sample size and audit slices</h2>\n"
         "<p class='sub'>Confidence on this board is agent judgement "
         "discounted by the interim band map, not a fitted model. Settled "
         "sample behind calibration: <b>%s picks over %s days</b> "
         "(information test). Learned blend weight vs the market price: "
-        "<b>%s</b> (record-only, not applied). P1 shadows recorded beside "
-        "this board, deciding nothing: %s. Corners flag stays OFF.</p>\n"
+        "<b>%s</b> (recorded, not applied — no edge claim while it is "
+        "0). Lower-bound ranking, calibration ladder, joint honesty, "
+        "xG-fallback buckets and ledger verification run live (next "
+        "section); NB corners / Dixon-Coles probability spaces recorded "
+        "beside this board: %s. Corners flag stays OFF.</p>\n"
         % (cal.get("n_primary"), cal.get("days_primary"),
            blend.get("w_hat"), esc(counts))
         + ("<table><tr><th>Family</th><th>Settled n</th>"
            "<th>Calibration rung</th><th>To 300</th></tr>%s</table>\n"
            % rows if rows else ""))
+
+
+def audit_live_section(run_dir=None, date=None):
+    """Audit shadow->live section (14 Dec 2026, fail-open).
+
+    Prints what now runs live in the driver/selection path and what
+    stays evidence-gated, from audit_live_report.json plus the news
+    ablation and delta readings sidecars when present. Numbers come
+    from those files only; absent files print nothing."""
+    run_dir = run_dir or BASE
+    path = os.path.join(run_dir, "audit_live_report.json")
+    if not os.path.exists(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rep = json.load(fh)
+    except Exception:
+        return ""
+    if rep.get("killed"):
+        return ("<h2 id='audit-live'>Audit slices live wiring</h2>\n"
+                "<p class='sub'>Killed by %s — pre-live ranking and "
+                "printing restored.</p>\n" % esc(rep["killed"]))
+    lb = rep.get("lower_bound") or {}
+    ledger = rep.get("ledger") or {}
+    claims = rep.get("claims") or {}
+    rows = "".join(
+        "<tr><td>%s</td><td>%s</td></tr>" % (esc(k), esc(v))
+        for k, v in sorted((rep.get("items") or {}).items()))
+    extra = []
+    for fname, label, keys in (
+            ("news_ablation_shadow.json", "News ablation",
+             ("selections_scored", "rank_changed", "pick_changed")),
+            ("delta_readings_shadow.json", "Delta readings", ())):
+        fpath = os.path.join(run_dir, fname)
+        if not os.path.exists(fpath):
+            continue
+        try:
+            with open(fpath, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except Exception:
+            continue
+        if keys:
+            extra.append("%s: %s (decision gated on incremental CI "
+                         "excluding 0)" % (label, ", ".join(
+                             "%s=%s" % (k, doc.get(k)) for k in keys)))
+        else:
+            draw = doc.get("draw_prior_diagnostic") or {}
+            clv = doc.get("clv_hierarchy") or {}
+            ident = doc.get("identity_precision_recall") or {}
+            extra.append(
+                "%s: draw n=%s log-loss gain=%s nats (held-out bar "
+                "unmet), CLV hierarchy coverage=%s, identity=%s "
+                "(doctrine gated)" % (
+                    label, draw.get("n"), draw.get("logloss_gain_nats"),
+                    clv.get("hierarchy_coverage"), ident.get("status")))
+    return (
+        "<h2 id='audit-live'>Audit slices — live wiring, gated claims</h2>\n"
+        "<p class='sub'>Lower-bound EV is a live ranking input "
+        "(stamped %s selections, mean lb_ev %s, negative share %s, "
+        "LB-best agrees with shipped pick %s). Calibration ladder "
+        "rungs applied as identity until the fitted-map bar clears: "
+        "%s. xG buckets: %s. Bundle ledger: %s (%s entries, head %s). "
+        "Learned blend weight w_hat=%s, not applied — <b>no "
+        "forecasting-edge claim</b>; corners flag OFF, APWin "
+        "unpromoted until R12 bars clear.%s</p>\n"
+        % (lb.get("stamped"), lb.get("mean_lb_ev"),
+           lb.get("negative_lb_ev_share"),
+           esc(lb.get("lb_best_agrees_with_pick") or ""),
+           esc(rep.get("calibration_rungs")),
+           esc(rep.get("xg_buckets")), esc(ledger.get("status")),
+           ledger.get("entries"),
+           esc(str(ledger.get("head_hash") or "")[:12]),
+           claims.get("w_hat"),
+           (" " + esc("; ".join(extra)) + ".") if extra else "")
+        + ("<table><tr><th>Slice</th><th>Live / gated</th></tr>%s"
+           "</table>\n" % rows if rows else ""))
 
 
 def run_checklist_closeout(run_dir, delivered_evidence,
@@ -3805,6 +3900,8 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 {p0_live_section(verdicts, events, run_dir=BASE, date=run_date_str)}
 
 {p1_shadow_section(run_dir=BASE, date=run_date_str)}
+
+{audit_live_section(run_dir=BASE, date=run_date_str)}
 
 <h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
 <p class="sub">{esc(cov_line)}</p>

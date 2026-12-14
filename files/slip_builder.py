@@ -4484,11 +4484,17 @@ def cplus_rank_key(v, category=None):
     """C-plus slip rank (F-350/F-351): penalty tier first (clean
     before labelled, 25 pts per gate label), then doctrine EV
     lower-bound (14 Dec audit; lottery exempt), then haircut
-    ranking edge descending, then labelled score, kickoff, eventId.
+    ranking edge descending, then stamped lower-bound EV descending
+    (audit live 14 Dec 2026: the bound breaks edge ties; a leg with
+    no bound stamped ranks as the worst bound, -1; kill switch
+    GOAT_AUDIT_LB_RANKING=0 stops the stamp upstream, so every leg
+    ties at -1 here), then labelled score, kickoff, eventId.
     Labels rank, never block."""
     edge = haircut_ranking_edge(v)
+    lb_ev = _num(v.get("lb_ev"))
     return (penalty_pts(v), *_ev_prefix(v, category),
             -(edge if edge is not None else -999.0),
+            -(lb_ev if lb_ev is not None else -1.0),
             -labelled_score(v),
             str(v.get("kickoff_wat") or ""),
             str(v.get("eventId") or ""))
@@ -5310,6 +5316,10 @@ LEG_FIELDS = (
     "goals_rich",
     # P2-2: xG basis travels with the leg for separate calibration.
     "xg_kind", "xg_bucket",
+    # Audit live (14 Dec 2026): lower-bound ranking input + ladder
+    # rung ride on the leg so slip order is auditable from slips.json.
+    "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
+    "cal_rung", "cal_family_n", "cal_applied",
 )
 
 
