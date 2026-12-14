@@ -1248,6 +1248,24 @@ def main(argv=None):
         print("warning: paired/shadow settlement failed: %r" % (_exc,),
               file=sys.stderr)
 
+
+    # P2 day-effect nightly refit (14 Dec 2026): after the final
+    # morning scores land, refit rho/day_sd from every settled
+    # scores.json into files/p2_day_effect.json, which build_report
+    # reads for the joint-honesty labels. The 23:59 scorecard is
+    # partial, so this is the refit point. Fail-open: a refit
+    # failure (or an insufficient fit, which keeps the previous
+    # measured one) never blocks scoring or the board.
+    # Kill switch GOAT_P2_JOINT_HONESTY=0.
+    try:
+        import p2_joint_xg as _p2
+        _refit = _p2.refit_day_effect(
+            RUNS, os.path.join(FILES, "p2_day_effect.json"))
+        print("P2 day-effect refit: %s" % (_refit,))
+    except Exception as _exc:  # noqa: BLE001 - record-only, not a gate
+        print("warning: P2 day-effect refit failed: %r" % (_exc,),
+              file=sys.stderr)
+
     print(plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note))
     print(f"\nTracker: {args.tracker} ({n_days} days). "
           f"Strip: {run_dir}/postmortem_{date_iso}.html")
