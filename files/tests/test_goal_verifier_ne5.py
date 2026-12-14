@@ -36,6 +36,7 @@ import copy
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -550,6 +551,7 @@ class TestSwapTargetAuditGate(unittest.TestCase):
 
     def _one_fixture_run_dir(self):
         run_dir = tempfile.mkdtemp(prefix="ne5-m1-", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         with open(os.path.join(LIVE_RUN, "verdicts.json"),
                   encoding="utf-8") as fh:
             board = json.load(fh)["verdicts"]
@@ -586,6 +588,7 @@ class TestSwapTargetAuditGate(unittest.TestCase):
     def test_not_supported_target_reverts_to_keep_labelled(self):
         run_dir, orig = self._one_fixture_run_dir()
         out_dir = tempfile.mkdtemp(prefix="ne5-m1-out-", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, out_dir, ignore_errors=True)
         cmd = [sys.executable, os.path.join(STAGE, "engine_selfcheck.py"),
                "--date", "2026-12-02", "--run-dir", run_dir,
                "--verdicts", os.path.join(run_dir, "verdicts.json"),
@@ -1061,6 +1064,7 @@ class TestVerifyBoardAll(unittest.TestCase):
 
     def _run(self, argv):
         tmp = tempfile.mkdtemp(prefix="ne5-vb-", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         verdicts, slips, events, enrich = self._board()
         paths = {}
         for name, data in (("verdicts.json", {"verdicts": verdicts}),
@@ -1106,6 +1110,7 @@ class TestChecklistWiring(unittest.TestCase):
 
     def _run_dir(self, verifier_file=None, verifier_flag=True):
         tmp = tempfile.mkdtemp(prefix="ne5-cl-", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         verdicts = [make_verdict("sr:match:9001"),
                     make_verdict("sr:match:9002", market="Over/Under",
                                  specifier="1.5", outcome="Over 1.5",
@@ -1445,6 +1450,7 @@ class TestFullBoardDec2(unittest.TestCase):
     @requires_fixture("backups_goat_run_2026_12_02", "runs_2026_12_02")
     def test_all_184_selections_reviewed(self):
         out_dir = tempfile.mkdtemp(prefix="ne5-fullboard-", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, out_dir, ignore_errors=True)
         cmd = [sys.executable, os.path.join(STAGE, "engine_selfcheck.py"),
                "--date", "2026-12-02",
                "--run-dir", LIVE_RUN,
