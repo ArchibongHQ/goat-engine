@@ -369,9 +369,13 @@ def ev_rank_key(leg):
     # clean slip ahead of a non-negative-value leg (data-rich route
     # rule: route-ins never pad negative value).
     value_edge = _num(leg.get("value_edge")) if isinstance(leg, dict) else None
-    neg_tier = 1 if ((ev is not None and ev < 0)
-                     or (value_edge is not None and value_edge < 0)) else 0
-    return (neg_tier, 1 if lb is None else 0,
+    neg_value = 1 if (value_edge is not None and value_edge < 0) else 0
+    neg_tier = 1 if ((ev is not None and ev < 0) or neg_value) else 0
+    # Negative calibrated value sorts behind even negative-EV legs
+    # with non-negative value: the lower bound must not promote a
+    # negative-value leg over them (route-ins never pad negative
+    # value, however high the recorded confidence).
+    return (neg_tier, neg_value, 1 if lb is None else 0,
             -(lb if lb is not None else 0.0))
 
 
