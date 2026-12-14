@@ -2657,8 +2657,13 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             if written:
                 candidate_log.prune_full_log(
                     os.path.join(BASE, "candidate_log"))
-            text = edge_log.render_text(edge_log.edge_report(rows),
-                                        summary)
+            _expected = sum(1 for _v in verdicts or []
+                            if isinstance(_v, dict)
+                            and _v.get("verdict") == "SELECTION")
+            text = edge_log.render_text(
+                edge_log.edge_report(rows,
+                                     expected_selected=_expected),
+                summary)
             if problems:
                 text += "\nCandidate log validation FAIL: " + \
                     "; ".join(problems)

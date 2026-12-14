@@ -110,6 +110,84 @@ def devig_live_record(event, verdict, date):
     return rec
 
 
+def pick_key(v):
+    """Identity a de-vig price was computed for. Any change to it
+    invalidates p_fair_live / edge_live_pts (14 Dec audit: final
+    fields disagreed with the stale live fair price by >5 pts on
+    46/68 because picks changed after repricing)."""
+    return [str(v.get(k) or "") for k in
+            ("market", "outcome", "market_id", "specifier")] + \
+        [v.get("odds")]
+
+
+def clear_devig(v, reason):
+    """Drop live de-vig fields rather than leave them describing
+    an earlier pick. Cleared is honest; stale is a false edge."""
+    had = any(v.get(k) is not None for k in
+              ("p_fair_live", "edge_live_pts", "devig_method_live"))
+    v["p_fair_live"] = None
+    v["edge_live_pts"] = None
+    v["devig_method_live"] = None
+    v.pop("devig_pick_key", None)
+    v["devig_stale_cleared"] = reason
+    return had
+
+
+def stamp_devig(v, rec, stage=None):
+    """Apply a live de-vig record to the verdict it prices."""
+    old_imp = _num(v.get("implied_prob"))
+    v["implied_prob"] = round(rec["picked_p_fair"] * 100.0, 1)
+    if old_imp is not None and _num(v.get("raw_edge")) is not None:
+        # raw_prob semantics vary by family (not-lose etc): shift
+        # the edge by the devig delta, never recompute it as
+        # raw_prob - implied.
+        v["raw_edge"] = round(
+            v["raw_edge"] - (v["implied_prob"] - old_imp), 1)
+    v["p_fair_live"] = rec["picked_p_fair"]
+    v["devig_method_live"] = rec["method"]
+    v["devig_fallback"] = rec.get("fallback")
+    v["devig_partition"] = rec.get("partition", True)
+    v["edge_live_pts"] = v.get("raw_edge")
+    v["devig_pick_key"] = pick_key(v)
+    v["devig_repriced_stage"] = stage
+    v.pop("devig_stale_cleared", None)
+    return old_imp is None or abs(v["implied_prob"] - old_imp) > 0.05
+
+
+def reprice_devig(verdicts, events_by_id=None, date=None,
+                  stage="final"):
+    """Reprice de-vig after the FINAL pick change (audit slice 2).
+
+    Every SELECTION is repriced from its current market outcome
+    set; a selection that cannot be repriced (no event/market)
+    has its live de-vig fields cleared, never left stale.
+    Returns (report, records); report["changed_event_ids"] names
+    verdicts whose implied moved, so the caller can renormalise
+    and regenerate their rationale on the new basis."""
+    events_by_id = events_by_id or {}
+    rep = {"stage": stage, "repriced": 0, "fallback": 0,
+           "cleared_stale": 0, "unpriced": 0, "changed_event_ids": []}
+    records = []
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        rec = devig_live_record(events_by_id.get(v.get("eventId")),
+                                v, date)
+        if rec is None:
+            rep["unpriced"] += 1
+            if clear_devig(v, "no market outcome set at %s reprice; "
+                              "stale live de-vig cleared" % stage):
+                rep["cleared_stale"] += 1
+            continue
+        records.append(rec)
+        rep["repriced"] += 1
+        if rec.get("fallback"):
+            rep["fallback"] += 1
+        if stamp_devig(v, rec, stage=stage):
+            rep["changed_event_ids"].append(v.get("eventId"))
+    return rep, records
+
+
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 
 
@@ -269,14 +347,10 @@ def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None,
         rec = devig_live_record(events_by_id.get(eid), v, date)
         if rec is not None:
             devig_records.append(rec)
-            old_imp = _num(v.get("implied_prob"))
-            v["implied_prob"] = round(rec["picked_p_fair"] * 100.0, 1)
-            if old_imp is not None and _num(v.get("raw_edge")) is not None:
-                v["raw_edge"] = round(
-                    v["raw_edge"] - (v["implied_prob"] - old_imp), 1)
-            v["p_fair_live"] = rec["picked_p_fair"]
-            v["devig_method_live"] = rec["method"]
-            v["edge_live_pts"] = v.get("raw_edge")
+            stamp_devig(v, rec, stage="pivot_unders")
+        else:
+            clear_devig(v, "pivot pick could not be repriced; "
+                           "stale live de-vig cleared")
         _restamp_ev(v)
         try:
             import board_gate as _bg
@@ -461,20 +535,15 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
             rec = devig_live_record(events_by_id.get(eid), v, date)
             if rec is None:
                 rep["devig_unpriced"] += 1
+                clear_devig(v, "argmax pick could not be repriced; "
+                               "stale live de-vig cleared")
             else:
                 devig_records.append(rec)
                 rep["devig_repriced"] += 1
-                _old_imp = _num(v.get("implied_prob"))
-                v["implied_prob"] = round(rec["picked_p_fair"] * 100.0, 1)
-                if _old_imp is not None and _num(v.get("raw_edge")) is not None:
-                    # raw_prob semantics vary by family (not-lose etc):
-                    # shift the edge by the devig delta, never recompute
-                    # it as raw_prob - implied.
-                    v["raw_edge"] = round(
-                        v["raw_edge"] - (v["implied_prob"] - _old_imp), 1)
-                v["p_fair_live"] = rec["picked_p_fair"]
-                v["devig_method_live"] = rec["method"]
-                v["edge_live_pts"] = v.get("raw_edge")
+                if rec.get("fallback"):
+                    rep["devig_fallback"] = \
+                        rep.get("devig_fallback", 0) + 1
+                stamp_devig(v, rec, stage="apply_global_argmax")
             # Relabel honestly for the shipped argmax pick: gate labels
             # from the story pick are stale state (validator R27 FAILs
             # unlabelled violations). Labels are penalty-ranked, never
