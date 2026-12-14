@@ -462,12 +462,27 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             continue
         # CLV first, independent of the result.
         closing, _kind = closing_entry_for_pick(v, closing_prices, closing_rows)
-        if closing is not None:
-            clv_row = clv_mod.clv_for_pick(v, closing)
-        elif fd is not None:
+        # Per-pick consensus reference (14 Dec 2026): computed whenever
+        # the football-data feed is loaded, whether or not a SportyBet
+        # close exists, and recorded as its own consensus_clv field
+        # beside the headline CLV (like sharp_clv). Headline precedence
+        # is unchanged: bookie close first, consensus fallback second.
+        # Reference-only -- never a pick/ranking/pricing input.
+        if fd is not None:
             fd_index, fd_meta, fd_blocks, date_iso = fd
             fd_entry, fd_reason = clv_mod.closing_price_from_football_data(
                 v, fd_index, fd_meta, fd_blocks.get(v.get("eventId")), date_iso)
+            consensus_row = clv_mod.consensus_clv_for_pick(
+                v, fd_entry, fd_reason)
+        else:
+            fd_entry, fd_reason = None, None
+            consensus_row = clv_mod.consensus_clv_for_pick(
+                v, None, "football-data feed not loaded for this scoring "
+                         "run (no football_data dir / parsed feed); "
+                         "consensus reference not recorded")
+        if closing is not None:
+            clv_row = clv_mod.clv_for_pick(v, closing)
+        elif fd is not None:
             if fd_entry is not None:
                 clv_row = clv_mod.clv_for_pick(v, fd_entry)
             else:
@@ -534,6 +549,7 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
                           if result and result.get("ht_home") is not None else None),
             "grade": grade,
             "clv": clv_row,
+            "consensus_clv": consensus_row,
             "sharp_clv": sharp_row,
         }
         rows.append(row)
@@ -557,6 +573,8 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
         "labelled_separate": {
             **_split_stats(lab),
             "clv": clv_mod.mean_clv([r["clv"] for r in lab]),
+            "consensus_clv": clv_mod.mean_consensus_clv(
+                [r["consensus_clv"] for r in lab]),
             "sharp_clv": clv_mod.mean_sharp_clv(
                 [r["sharp_clv"] for r in lab]),
             "calibration": panel_mod.calibration_block_for_picks(lab),
@@ -576,6 +594,8 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
         "by_data_tier": _split(head, lambda r: "thin_data" if r["thin_data"] else "data_rich"),
         "by_pivot": _split(head, lambda r: "pivoted" if r["pivoted"] else "non_pivot"),
         "clv": clv_mod.mean_clv([r["clv"] for r in head]),
+        "consensus_clv": clv_mod.mean_consensus_clv(
+            [r["consensus_clv"] for r in head]),
         "sharp_clv": clv_mod.mean_sharp_clv([r["sharp_clv"] for r in head]),
         "calibration": panel_mod.calibration_block_for_picks(head),
         "coverage": {
@@ -886,6 +906,35 @@ def add_verifier_comparison(run_dir, date_iso, verdicts, results_by_id,
         }
 
 
+def newest_fd_parsed(fd_dir, runs_root=None):
+    """Newest acquired football-data parsed feed (parsed.json[.gz]).
+
+    A fixture's closing row is published only in the refresh AFTER it
+    is played, and that refresh lands in a LATER run folder -- the
+    scored run's own football_data/parsed.json is the pre-match copy
+    and can never contain its own closing rows (the time-gate that
+    read consensus coverage as zero). So scoring reads the newest
+    acquired parsed feed across the run folders; the fixture->division
+    mapping (dryrun blocks) still comes from the scored run itself.
+    Returns the path or None. Never invents a price: if no acquired
+    feed contains the closing row, the pick records not_available
+    with the staleness reason."""
+    candidates = []
+    dirs = [fd_dir]
+    if runs_root and os.path.isdir(runs_root):
+        for name in sorted(os.listdir(runs_root)):
+            cand = os.path.join(runs_root, name, "football_data")
+            if os.path.isdir(cand) and cand != fd_dir:
+                dirs.append(cand)
+    for d in dirs:
+        for fname in ("parsed.json", "parsed.json.gz"):
+            path = os.path.join(d, fname)
+            if os.path.isfile(path):
+                candidates.append(path)
+    if not candidates:
+        return None
+    return max(candidates, key=os.path.getmtime)
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Score a board against results.json (dry-run by default).")
     ap.add_argument("--run-dir", default="/home/hatch/workspace/daily-runs/2026-12-01")
@@ -937,8 +986,17 @@ def main(argv=None):
     fd_dir = args.football_data_dir or os.path.join(args.run_dir, "football_data")
     if os.path.isdir(fd_dir):
         fd_blocks = clv_mod.load_fd_dryrun(fd_dir, date_iso)
-        fd_index, fd_meta = clv_mod.load_fd_consensus_index(
-            os.path.join(fd_dir, "parsed.json"))
+        # Explicit --football-data-dir is respected as-is; otherwise the
+        # closing rows live in the newest acquired refresh (see
+        # newest_fd_parsed), not the scored run's pre-match copy.
+        if args.football_data_dir:
+            parsed_path = os.path.join(fd_dir, "parsed.json")
+        else:
+            runs_root = args.runs_root or os.path.dirname(
+                os.path.normpath(args.run_dir))
+            parsed_path = newest_fd_parsed(fd_dir, runs_root) or \
+                os.path.join(fd_dir, "parsed.json")
+        fd_index, fd_meta = clv_mod.load_fd_consensus_index(parsed_path)
         fd = (fd_index, fd_meta, fd_blocks, date_iso)
 
     # Sharp tier (build review H3, 1 Dec 2026): live runs never have a key
@@ -1031,6 +1089,9 @@ def main(argv=None):
                     "then its CLV is not_available, never guessed.",
             "closing_rows_indexed": fd[1].get("n_closing_rows") if fd else 0,
             "parsed_generated_at": fd[1].get("generated_at") if fd else None,
+            "parsed_path": fd[1].get("parsed_json") if fd else None,
+            "latest_date_by_division": (fd[1].get("latest_date_by_division")
+                                        if fd else None),
         },
         "summary": summary,
         "slips": {k: {"n_legs": v["n_legs"], "stats": v["stats"]} for k, v in slips_out.items()},

@@ -16,10 +16,11 @@ rest, reading the honest data that already exists on disk:
     carries: scores clv.reference verbatim (sportybet_close /
     bookie_close; clv.py classifies bookie_close as the SportyBet
     tier under legacy naming, so the split is naming-era, recorded
-    as-is) plus sharp_clv as sharp_close. No football-data consensus
-    or soft per-pick rows exist in scores.json (the feed is loaded
-    for closing rows, but no per-pick consensus CLV is recorded), so
-    those tiers read zero -- a feed gap, not a zero measurement.
+    as-is) plus sharp_clv as sharp_close plus the per-pick
+    consensus_clv field as football_data_consensus (recorded beside
+    the headline CLV since 14 Dec 2026; older scores.json files carry
+    no such field, so those days still read zero there -- a recording
+    gap in the old files, not a zero measurement).
   * identity precision/recall -- needs a gold set of
     (external_id, event_id) pairs. None exists on disk (the APWin
     alias seed is name->slug, not fixture pairs), so this reads
@@ -105,6 +106,17 @@ def collect(runs_root):
                     "pick_id": pick_id, "tier": clv["reference"],
                     "clv_log": clv.get("clv_log"),
                     "usable": bool(clv.get("usable"))})
+                refs += 1
+            consensus = pick.get("consensus_clv") or {}
+            if (consensus.get("consensus_clv") == "available"
+                    and clv.get("reference") != "football_data_consensus"):
+                # Headline already IS the consensus fallback on some
+                # picks; counting the side field too would double it.
+                clv_rows.append({
+                    "pick_id": pick_id,
+                    "tier": "football_data_consensus",
+                    "clv_log": consensus.get("consensus_clv_log"),
+                    "usable": bool(consensus.get("usable", True))})
                 refs += 1
             sharp = pick.get("sharp_clv") or {}
             if sharp.get("sharp_clv") == "available":
@@ -290,9 +302,12 @@ def render_markdown(report):
                   "Note: bookie_close is the legacy name for the "
                   "SportyBet close (clv.py tiers it sportybet); the "
                   "sportybet_close/bookie_close split is naming-era, "
-                  "kept verbatim. football_data_consensus/soft_close "
-                  "read zero because no per-pick consensus CLV row "
-                  "is recorded in scores.json -- a feed gap.", ""]
+                  "kept verbatim. football_data_consensus rows come "
+                  "from the per-pick consensus_clv field (recorded "
+                  "since 14 Dec 2026); soft_close has no separate "
+                  "recorder and reads zero until one exists. Days "
+                  "scored before the recorder carry no consensus "
+                  "field at all.", ""]
     else:
         lines += ["- not_available: %s" % clv.get("note"), ""]
     identity = report.get("identity_precision_recall") or {}
