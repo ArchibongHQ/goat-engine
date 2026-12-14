@@ -35,10 +35,20 @@ from football_data_loader import (
 class TestReplaySnapshot(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="goat_item4_")
-        shutil.copy(os.path.join(RUN_1DEC, "events.json"),
-                    os.path.join(self.tmp, "events.json"))
-        shutil.copy(os.path.join(RUN_1DEC, "verdicts_v6_corrected.json"),
-                    os.path.join(self.tmp, "verdicts_v6_corrected.json"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # Symlink, never copy: events.json is ~169MB and /tmp is a
+        # 512M tmpfs -- copying it per test (x4 tests, x parallel
+        # agents) fills /tmp even though tearDown cleans up, and a
+        # killed run leaks it outright (14 Dec 2026). replay_snapshot
+        # only reads these two files; tests write results elsewhere
+        # in self.tmp. Fall back to copy where symlinks are refused.
+        for name in ("events.json", "verdicts_v6_corrected.json"):
+            src = os.path.join(RUN_1DEC, name)
+            dst = os.path.join(self.tmp, name)
+            try:
+                os.symlink(src, dst)
+            except OSError:
+                shutil.copy(src, dst)
         self.verdicts = json.load(open(
             os.path.join(self.tmp, "verdicts_v6_corrected.json")))
         self.selections = [v for v in self.verdicts
