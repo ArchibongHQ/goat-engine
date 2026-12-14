@@ -25,6 +25,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -341,6 +342,7 @@ class TestMainIncrementalWrite(unittest.TestCase):
         # cap): the 1st event's rows must already be on disk, and the
         # tick must not have written the 2nd/3rd events' rows.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 5),
                                        _selection("sr:match:12", 12),
                                        _selection("sr:match:18", 18)])
@@ -374,6 +376,7 @@ class TestMainIncrementalWrite(unittest.TestCase):
         # (a mocked capture_due, as in test_fix3_c7): main()'s
         # safety-net pass must still write them, exactly once.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 5),
                                        _selection("sr:match:12", 12)])
         orig_capture = co.capture_due
@@ -402,6 +405,7 @@ class TestMainIncrementalWrite(unittest.TestCase):
         # The normal path: the callback wrote every row, so the
         # safety-net pass is a no-op and no row is written twice.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 5)])
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z"]
         orig_capture = co.capture_due
@@ -424,6 +428,7 @@ class TestMainIncrementalWrite(unittest.TestCase):
     def test_creates_no_file_when_nothing_new(self):
         # No due verdicts: the lazy open must not create the file.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 120)])
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z"]
         with contextlib.redirect_stdout(io.StringIO()):
@@ -435,6 +440,7 @@ class TestMainIncrementalWrite(unittest.TestCase):
         # A second tick with the same verdicts re-appends nothing:
         # every row is already in `seen`.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 5)])
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z"]
         orig_capture = co.capture_due
@@ -465,6 +471,7 @@ class TestDriverOrdering(unittest.TestCase):
 
     def test_fetches_most_urgent_first(self):
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:34", 34),
                                        _selection("sr:match:26", 26),
                                        _selection("sr:match:30", 30)])
@@ -491,6 +498,7 @@ class TestDriverOrdering(unittest.TestCase):
         # n_events reports the 2 attempted, not the 3 due (red-team R8).
         clock = _Clock(start=1000.0)
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:34", 34),
                                        _selection("sr:match:26", 26),
                                        _selection("sr:match:30", 30)])
@@ -536,6 +544,7 @@ class TestAdversarialFixes(unittest.TestCase):
         # the lock -- it exits 0 quietly and writes nothing.
         import fcntl
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 5)])
         fd = os.open(os.path.join(run_dir, ".t20.lock"),
                      os.O_CREAT | os.O_RDWR)
@@ -556,6 +565,7 @@ class TestAdversarialFixes(unittest.TestCase):
         # safety-net-only path logs callback=0, safety net=M plus a
         # stderr warning that the incremental path was dead.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 5)])
         orig_capture = co.capture_due
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z"]
@@ -577,6 +587,7 @@ class TestAdversarialFixes(unittest.TestCase):
         # Second run: the callback never fires (stub drops it), so the
         # safety net writes everything and warns loudly.
         run_dir2 = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir2, ignore_errors=True)
         self._write_verdicts(run_dir2, [_selection("sr:match:5", 5),
                                         _selection("sr:match:12", 12)])
         argv2 = ["--run-dir", run_dir2, "--now", "2026-12-02T11:40:00Z"]
@@ -623,6 +634,7 @@ class TestAdversarialFixes(unittest.TestCase):
         verdicts = [_selection("sr:match:26", 26), bad,
                     _selection("sr:match:30", 30)]
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         with open(os.path.join(run_dir, "verdicts.json"), "w") as f:
             json.dump({"verdicts": verdicts}, f)
         fetched = []

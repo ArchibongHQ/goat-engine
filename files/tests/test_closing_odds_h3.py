@@ -23,6 +23,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -128,6 +129,7 @@ class TestCheckpointMidTick(unittest.TestCase):
         # checkpoint_every=2 the checkpoint fires after event 2 and
         # again after event 4.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26),
                                   _selection("sr:match:28", 28),
                                   _selection("sr:match:30", 30),
@@ -171,6 +173,7 @@ class TestCheckpointMidTick(unittest.TestCase):
         # legitimately differs between the two temp dirs, so the
         # comparison is on source + prices (the entries themselves).
         run_dir2 = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir2, ignore_errors=True)
         _write_verdicts(run_dir2, [_selection("sr:match:26", 26),
                                    _selection("sr:match:28", 28),
                                    _selection("sr:match:30", 30),
@@ -189,6 +192,7 @@ class TestCheckpointMidTick(unittest.TestCase):
         # (the entries-added guard): the N-boundary checkpoint fires
         # only when entries were added since the last checkpoint.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26),
                                   _selection("sr:match:28", 28)])
         with contextlib.redirect_stdout(io.StringIO()):
@@ -205,6 +209,7 @@ class TestStaleTmpCleanup(unittest.TestCase):
 
     def test_stale_tmps_removed_and_unrelated_files_kept(self):
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [])
         stale_doc = _out_path(run_dir) + ".tmp-123-deadbeef"
         stale_ckpt = _checkpoint_path(run_dir) + ".tmp-456-deadbeef"
@@ -230,6 +235,7 @@ class TestKillMidTick(unittest.TestCase):
 
     def test_kill_leaves_latest_checkpoint_and_no_final_doc(self):
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26),
                                   _selection("sr:match:28", 28),
                                   _selection("sr:match:30", 30),
@@ -263,6 +269,7 @@ class TestKillMidTick(unittest.TestCase):
         # The checkpoint left by a killed tick is absorbed by the next
         # tick (its entries land in the new doc) and then deleted.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26),
                                   _selection("sr:match:28", 28),
                                   _selection("sr:match:30", 30),
@@ -303,6 +310,7 @@ class TestKillMidTick(unittest.TestCase):
 
     def test_corrupt_checkpoint_is_ignored_not_fatal(self):
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26)])
         with open(_checkpoint_path(run_dir), "w") as f:
             f.write("{not json")
@@ -327,6 +335,7 @@ class TestMainDeletesCheckpoint(unittest.TestCase):
     def test_main_final_write_deletes_checkpoint(self):
         import closing_odds as co
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26),
                                   _selection("sr:match:28", 28),
                                   _selection("sr:match:30", 30)])
@@ -376,6 +385,7 @@ class TestAbsorbedCheckpointRecovery(unittest.TestCase):
         # fixtures (n_entries == 0) -- the final doc must still be
         # written, holding the absorbed entries.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:99", 120)])
         _seed_checkpoint(run_dir, "sr:match:26", n=3)
         buf = io.StringIO()
@@ -396,6 +406,7 @@ class TestAbsorbedCheckpointRecovery(unittest.TestCase):
         # A diagnostic --dry-run must not destroy the recovery
         # artifact: the checkpoint stays, the final doc is not written.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:99", 120)])
         seed = _seed_checkpoint(run_dir, "sr:match:26", n=3)
         argv = ["--run-dir", run_dir, "--now", "2026-12-02T11:40:00Z",
@@ -414,6 +425,7 @@ class TestAbsorbedCheckpointRecovery(unittest.TestCase):
         # final write loses nothing -- the file is still there for the
         # next tick.
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26),
                                   _selection("sr:match:28", 28)])
         _seed_checkpoint(run_dir, "sr:match:26", n=3)
@@ -445,6 +457,7 @@ class TestDriverBreakerBinding(unittest.TestCase):
         import closing_odds as co
         import time
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         _write_verdicts(run_dir, [_selection("sr:match:26", 26),
                                   _selection("sr:match:28", 28)])
         clock = _Clock()

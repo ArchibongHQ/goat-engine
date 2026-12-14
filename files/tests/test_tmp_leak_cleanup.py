@@ -11,6 +11,7 @@ Two defences, both pinned here:
    and removes it afterwards, so any other test that leaks a bare
    mkdtemp() lands on workspace disk and is swept, not on tmpfs.
 """
+import ast
 import importlib.util
 import os
 import shutil
@@ -82,6 +83,44 @@ class ScratchTmpTest(unittest.TestCase):
                 os.environ.pop("GOAT_TEST_TMPDIR", None)
             else:
                 os.environ["GOAT_TEST_TMPDIR"] = old
+
+
+# Largest bare-mkdtemp leakers swept 14 Dec 2026 (43 sites): every
+# mkdtemp() in these files must register an addCleanup(rmtree) so a
+# targeted unittest run (which bypasses run_tests.py's scratch sweep)
+# cannot leak run dirs into tests/tmp/, the NE5 scratch tree, or /tmp.
+_SWEPT_FILES = (
+    "test_closing_odds_h3.py",   # 12 sites, dir=TMPROOT (tests/tmp)
+    "test_closing_odds_f1.py",   # 11 sites, dir=TMPROOT
+    "test_run_checklist.py",     # 6 sites, bare /tmp
+    "test_merge_early_pass.py",  # 5 sites, bare /tmp
+    "test_goal_verifier_ne5.py", # 5 sites, dir=SCRATCH (workspace)
+    "test_e3_score_path.py",     # 4 sites, dir=TMPROOT
+)
+
+
+class SweptFilesCleanupTest(unittest.TestCase):
+    def test_every_mkdtemp_registers_rmtree_cleanup(self):
+        for name in _SWEPT_FILES:
+            with open(os.path.join(HERE, name)) as f:
+                tree = ast.parse(f.read(), name)
+            mkdtemps = cleanups = 0
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                if isinstance(func, ast.Attribute) and func.attr == "mkdtemp":
+                    mkdtemps += 1
+                elif (isinstance(func, ast.Attribute)
+                      and func.attr == "addCleanup" and node.args
+                      and isinstance(node.args[0], ast.Attribute)
+                      and node.args[0].attr == "rmtree"):
+                    cleanups += 1
+            self.assertGreater(mkdtemps, 0, name)
+            self.assertGreaterEqual(
+                cleanups, mkdtemps,
+                f"{name}: {mkdtemps} mkdtemp() but only {cleanups} "
+                "addCleanup(rmtree) registrations")
 
 
 if __name__ == "__main__":

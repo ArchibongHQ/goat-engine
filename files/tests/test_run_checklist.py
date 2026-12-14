@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s tests -v
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,6 +81,7 @@ def coverage(**kw):
 class ChecklistCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.vs = [verdict()]
         self.ev = [event()]
         self.slips = {"top_10": {"legs": [dict(self.vs[0])]}}
@@ -156,6 +158,7 @@ class ChecklistCase(unittest.TestCase):
 class TestLoad(unittest.TestCase):
     def test_corrupt_json_raises(self):
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         p = os.path.join(d, "bad.json")
         with open(p, "w") as f:
             f.write('{"a": 1, "b": ')
@@ -191,6 +194,7 @@ class TestValidatorGating(ChecklistCase):
     def test_validator_never_ran_is_fail_not_pass(self):
         # A validator that exits 2 with no output must not produce PASSes.
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         fake = os.path.join(d, "fake_validator.py")
         with open(fake, "w") as f:
             f.write("import sys; sys.exit(2)\n")
@@ -653,6 +657,7 @@ class TestReport(ChecklistCase):
 class TestEscaping(unittest.TestCase):
     def test_html_fragment_escapes_fields(self):
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         with open(os.path.join(d, "verdicts.json"), "w") as f:
             json.dump([verdict()], f)
         with open(os.path.join(d, "events.json"), "w") as f:
@@ -700,6 +705,7 @@ class TestFinalModeCleanBoard(ChecklistCase):
         # FAILs wa-deliver by design (the 9 Dec standing fix) and this
         # test would — correctly — exit 1.
         self.crons = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.crons, ignore_errors=True)
         self._old_wa_dir = os.environ.get("GOAT_WA_CRONS_DIR")
         os.environ["GOAT_WA_CRONS_DIR"] = self.crons
         run_date = os.path.basename(self.dir)
@@ -1173,6 +1179,7 @@ class TestWaDeliverBoardBinding(ChecklistCase):
     def setUp(self):
         super().setUp()
         self.crons = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.crons, ignore_errors=True)
         self._old_wa_dir = os.environ.get("GOAT_WA_CRONS_DIR")
         os.environ["GOAT_WA_CRONS_DIR"] = self.crons
         self.run_date = os.path.basename(self.dir)

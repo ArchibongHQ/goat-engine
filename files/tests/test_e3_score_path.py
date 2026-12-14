@@ -23,6 +23,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -293,6 +294,7 @@ class TestBetExplorerMultiDay(unittest.TestCase):
             return [be_row("Team C", "Team D", 2, 1, day="2026-12-01")]
 
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         env = {"GOAT_RESULTS_SECOND_SOURCE": "on"}
         with mock.patch.dict(os.environ, env, clear=False):
             with mock.patch.object(rf, "_fetch_one_gismo", side_effect=fake_fetch_one):
@@ -468,6 +470,7 @@ class TestExtraVerdicts(unittest.TestCase):
 
     def test_extra_verdicts_captured(self):
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir)
         out = self._run_main(run_dir, extra=True)
         # Fix round 3 slice C: full-book capture writes one row per
@@ -476,6 +479,7 @@ class TestExtraVerdicts(unittest.TestCase):
 
     def test_without_extra_only_main_verdicts_captured(self):
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir)
         out = self._run_main(run_dir, extra=False)
         self.assertIn("3 rows", out)
@@ -604,6 +608,7 @@ class TestSnapshotDriver(unittest.TestCase):
 
     def test_run_writes_nothing_on_dry_run(self):
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         verdicts = [dict(selection("sr:match:500001", "A", "B"),
                          kickoff_wat="2026-12-02T12:00:00Z")]
         with open(os.path.join(run_dir, "verdicts.json"), "w") as f:

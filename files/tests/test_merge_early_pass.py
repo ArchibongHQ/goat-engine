@@ -13,6 +13,7 @@ Run: python3 -m unittest discover -s tests -v
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -98,6 +99,7 @@ class TestRunDateWindows(unittest.TestCase):
 class TestReaddEarlyFixtures(unittest.TestCase):
     def _workdir(self, early_events, cache_ids=()):
         tmp = tempfile.mkdtemp(prefix="goat-merge-early-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with open(os.path.join(tmp, "early_events.json"), "w",
                   encoding="utf-8") as f:
             json.dump(early_events, f)
@@ -184,6 +186,7 @@ class TestReaddEarlyFixtures(unittest.TestCase):
 
     def test_missing_early_file_is_a_clean_noop(self):
         tmp = tempfile.mkdtemp(prefix="goat-merge-early-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         kept = [_kept_rec("sr:match:10000000")]
         out, rep = mep.readd_early_fixtures(kept, tmp, RUN_DATE)
         self.assertEqual(out, kept)
@@ -193,6 +196,7 @@ class TestReaddEarlyFixtures(unittest.TestCase):
 
     def test_corrupt_early_file_leaves_kept_unchanged(self):
         tmp = tempfile.mkdtemp(prefix="goat-merge-early-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with open(os.path.join(tmp, "early_events.json"), "w",
                   encoding="utf-8") as f:
             f.write("{not json")
@@ -213,6 +217,7 @@ class TestMergeEarlyStoryVerdicts(unittest.TestCase):
     def _run_dir(self, main_verdicts, early_verdicts,
                  with_picks=True):
         tmp = tempfile.mkdtemp(prefix="goat-merge-story-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         ss.write_story_verdicts(
             os.path.join(tmp, "story_verdicts.json"), main_verdicts,
             run_date=RUN_DATE, mode="live",
@@ -327,6 +332,7 @@ class TestMergeEarlyStoryVerdicts(unittest.TestCase):
 
     def test_missing_main_file_raises(self):
         tmp = tempfile.mkdtemp(prefix="goat-merge-story-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with self.assertRaises(FileNotFoundError):
             ss.merge_early_story_verdicts(
                 os.path.join(tmp, "story_verdicts.json"),
