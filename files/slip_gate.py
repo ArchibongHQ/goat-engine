@@ -1,0 +1,310 @@
+"""Post-backfill slip re-validation gate.
+
+Booking drops and backfill can rewrite a slip after it was built and
+validated: on 14 Dec 2026 the Goal Rush slip (Over 1.5 only, by
+definition) was backfilled with a Handicap leg, three slips booked
+more legs than requested, and Defensible 10 shipped as an exact
+subset of three other slips -- with no re-validation of the final
+composition. This module is that re-validation. It is pure (no I/O,
+no booking calls) so the booker, the checklist and tests all judge
+the same final legs by the same rules:
+
+- definition: every leg must belong to the slip's product definition
+  (Tier 1 Over-1.5 slips take Over/Under "Over 1.5" only; family
+  slips take their family best lines; corners legs only on the
+  corners slip; never an Under-direction leg);
+- leg count: booked legs never exceed the requested count (backfill
+  replaces dropped legs, it never grows the slip past what was
+  built -- a band shortfall renames the slip, it does not add legs);
+- family cap hook: when the config carries a family cap
+  (``global.family_cap`` or a category ``build.family_cap``, a share
+  or a {family: share} map), no market family may exceed it;
+- band rename: an odds-target slip whose final combined odds miss
+  its band floor is renamed to the achieved odds;
+- overlap: Defensible 10 shares at most 70% of its exact selections
+  with any other single slip.
+"""
+from collections import Counter
+
+OVERLAP_CAP = 0.70
+OVERLAP_SLIP = "defensible_10"
+
+
+def _cat_cfg(category, cfg):
+    for cat in (cfg or {}).get("categories") or []:
+        if isinstance(cat, dict) and cat.get("name") == category:
+            return cat
+    return {}
+
+
+def _leg_market(leg):
+    return str(leg.get("market") or leg.get("bound_market") or "")
+
+
+def _leg_outcome(leg):
+    return str(leg.get("outcome") or leg.get("bound_outcome") or "")
+
+
+def leg_definition_ok(category, leg, cfg=None):
+    """True when one leg belongs to the slip's product definition."""
+    if not isinstance(leg, dict):
+        return False
+    outcome = _leg_outcome(leg).strip()
+    if outcome.lower().startswith("under"):
+        return False
+    if outcome == "No" and "Win Either Half" in _leg_market(leg):
+        return False
+    cat = _cat_cfg(category, cfg)
+    build = cat.get("build") or {}
+    family = str(leg.get("market_family") or "")
+    if build.get("pool_source") == "tier1_calibrated_pool" or \
+            category in ("three_odds", "goal_rush"):
+        # Tier 1 definition: match Over/Under, outcome Over 1.5 only.
+        return _leg_market(leg) == "Over/Under" and outcome == "Over 1.5"
+    if family == "corners" and category != "corners_10":
+        return False
+    families = build.get("best_line_families")
+    if families and family:
+        return family in families
+    return True
+
+
+def exact_key(leg):
+    """Exact-selection identity of a leg (analysis or booked shape)."""
+    return (str(leg.get("eventId") or ""),
+            str(leg.get("market_id") or leg.get("bound_market_id") or ""),
+            str(leg.get("specifier") or leg.get("bound_specifier") or ""),
+            _leg_outcome(leg))
+
+
+def family_cap_for(category, cfg):
+    """Configured family-share cap map, or {} when no cap is set.
+
+    Hook only: with no ``family_cap`` in the config this returns {}
+    and the gate imposes no family limit beyond the definition.
+    """
+    cat = _cat_cfg(category, cfg)
+    raw = (cat.get("build") or {}).get("family_cap")
+    if raw is None:
+        raw = ((cfg or {}).get("global") or {}).get("family_cap")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return {"*": float(raw)}
+    if isinstance(raw, dict):
+        return {str(k): float(v) for k, v in raw.items()
+                if isinstance(v, (int, float))
+                and not isinstance(v, bool)}
+    return {}
+
+
+def _band(category, cfg):
+    cat = _cat_cfg(category, cfg)
+    build = cat.get("build") or {}
+    if build.get("kind") in ("first_reach", "composite_first_reach"):
+        floor, ceiling = build.get("floor"), build.get("ceiling")
+    elif build.get("kind") == "accumulate":
+        floor = build.get("product_floor", build.get("target"))
+        ceiling = build.get("ceiling")
+    else:
+        return None
+    if not isinstance(floor, (int, float)) or isinstance(floor, bool):
+        return None
+    ceiling = float(ceiling) if isinstance(ceiling, (int, float)) \
+        and not isinstance(ceiling, bool) else None
+    return float(floor), ceiling
+
+
+def _total_odds(pairs):
+    total = 1.0
+    seen = False
+    for leg, sel in pairs:
+        odds = None
+        if isinstance(sel, dict):
+            odds = sel.get("odds", sel.get("bound_odds"))
+        if odds is None and isinstance(leg, dict):
+            odds = leg.get("odds", leg.get("bound_odds"))
+        if isinstance(odds, (int, float)) and not isinstance(odds, bool):
+            total *= float(odds)
+            seen = True
+    return round(total, 2) if seen else None
+
+
+def _as_pairs(legs):
+    pairs = []
+    for item in legs or []:
+        if isinstance(item, (list, tuple)) and len(item) == 2:
+            pairs.append((item[0], item[1]))
+        else:
+            pairs.append((item, None))
+    return pairs
+
+
+def validate_post_backfill(category, legs, requested, cfg=None):
+    """Judge one slip's FINAL (post-backfill) composition.
+
+    legs: leg dicts or (leg, selection) pairs. requested: the leg
+    count the slip was built with. Returns a record with ok,
+    violations (strings), total_odds, family_shares and the band
+    rename (renamed_name) when the final odds miss the band floor.
+    A rename is honest labelling, not a violation.
+    """
+    pairs = _as_pairs(legs)
+    violations = []
+    if requested is not None and len(pairs) > requested:
+        violations.append(
+            f"overfill: {len(pairs)} legs booked vs {requested} "
+            f"requested")
+    seen = set()
+    for leg, _sel in pairs:
+        eid = str((leg or {}).get("eventId") or "")
+        if eid and eid in seen:
+            violations.append(f"duplicate fixture {eid} on one slip")
+        seen.add(eid)
+        if not leg_definition_ok(category, leg, cfg):
+            violations.append(
+                f"definition: {_leg_market(leg)} "
+                f"{_leg_outcome(leg)!r} is not a {category} leg "
+                f"({(leg or {}).get('home')} v {(leg or {}).get('away')})")
+    shares = {}
+    if pairs:
+        counts = Counter(str((leg or {}).get("market_family") or "")
+                         for leg, _ in pairs)
+        shares = {fam: round(n / len(pairs), 4)
+                  for fam, n in sorted(counts.items()) if fam}
+        for fam, cap in family_cap_for(category, cfg).items():
+            for name, share in shares.items():
+                if fam in ("*", name) and share > cap:
+                    violations.append(
+                        f"family cap: {name} share {share:.0%} "
+                        f"exceeds cap {cap:.0%}")
+    total = _total_odds(pairs)
+    renamed = None
+    band = _band(category, cfg)
+    if band is not None and total is not None and pairs \
+            and total < band[0]:
+        renamed = f"{total:.2f} odds"
+    return {"category": category, "ok": not violations,
+            "violations": violations, "legs": len(pairs),
+            "requested": requested, "total_odds": total,
+            "family_shares": shares, "renamed_name": renamed,
+            "band": list(band) if band else None}
+
+
+def enforce_post_backfill(category, legs, requested, cfg=None):
+    """Remove gate-violating legs from a final slip, worst first.
+
+    Definition violators go first, then family-cap excess, then
+    overfill excess from the end of the slip (lowest-ranked last).
+    Returns (kept_pairs, removed, gate_record) where removed is a
+    list of (leg, reason) with reason in slip_definition /
+    family_cap / overfill_cap, and gate_record judges the KEPT legs
+    (with the removals named). The slip ships short and renamed
+    rather than padded or definition-broken.
+    """
+    pairs = _as_pairs(legs)
+    removed = []
+    kept = []
+    for pair in pairs:
+        if leg_definition_ok(category, pair[0], cfg):
+            kept.append(pair)
+        else:
+            removed.append((pair[0], "slip_definition"))
+    caps = family_cap_for(category, cfg)
+    if caps and kept:
+        changed = True
+        while changed and kept:
+            changed = False
+            counts = Counter(str((leg or {}).get("market_family") or "")
+                             for leg, _ in kept)
+            for fam, cap in caps.items():
+                for name, n in counts.items():
+                    if fam in ("*", name) and name \
+                            and n / len(kept) > cap and len(kept) > 1:
+                        for i in range(len(kept) - 1, -1, -1):
+                            if str((kept[i][0] or {}).get(
+                                    "market_family") or "") == name:
+                                removed.append((kept.pop(i)[0],
+                                                "family_cap"))
+                                changed = True
+                                break
+                    if changed:
+                        break
+                if changed:
+                    break
+    if requested is not None:
+        while len(kept) > requested:
+            removed.append((kept.pop()[0], "overfill_cap"))
+    record = validate_post_backfill(category, kept, requested, cfg)
+    record["removed"] = [
+        {"eventId": (leg or {}).get("eventId"), "reason": reason,
+         "market": _leg_market(leg), "outcome": _leg_outcome(leg)}
+        for leg, reason in removed]
+    return kept, removed, record
+
+
+def overlap_sharing(legs_a, legs_b):
+    """Exact-selection sharing: shared / legs on slip A (0..1).
+
+    The denominator is the overlap slip itself (Defensible), not the
+    smaller slip: trimming shared legs off Defensible must be able
+    to satisfy the cap, which a smaller-slip denominator forbids
+    (every kept leg would still be shared)."""
+    a = {exact_key(l) for l, _ in _as_pairs(legs_a)}
+    b = {exact_key(l) for l, _ in _as_pairs(legs_b)}
+    if not a or not b:
+        return 0.0, 0
+    shared = len(a & b)
+    return shared / len(a), shared
+
+
+def validate_overlap(slips_by_category, cap=OVERLAP_CAP,
+                     slip=OVERLAP_SLIP, base_size=None):
+    """Defensible-vs-others overlap violations (exact selections)."""
+    violations = []
+    base = (slips_by_category or {}).get(slip) or []
+    if not base:
+        return violations
+    for other, legs in sorted((slips_by_category or {}).items()):
+        if other == slip or not legs:
+            continue
+        sharing, shared = overlap_sharing(base, legs)
+        if base_size:
+            sharing = shared / base_size
+        if sharing > cap:
+            violations.append(
+                f"overlap: {slip} shares {shared} exact selection(s) "
+                f"with {other} ({sharing:.0%} of {slip}, "
+                f"cap {cap:.0%})")
+    return violations
+
+
+def enforce_overlap(slips_by_category, cap=OVERLAP_CAP,
+                    slip=OVERLAP_SLIP):
+    """Trim the overlap slip until it shares <= cap with every other.
+
+    Shared legs are removed lowest-ranked first (end of slip). The
+    denominator is the ORIGINAL Defensible size, so trimming can
+    only reduce sharing. Returns (kept_pairs, removed) for `slip`;
+    other slips are untouched.
+    """
+    base = _as_pairs((slips_by_category or {}).get(slip) or [])
+    if not base:
+        return base, []
+    others = {name: {exact_key(l) for l, _ in _as_pairs(legs)}
+              for name, legs in (slips_by_category or {}).items()
+              if name != slip and legs}
+    removed = []
+    kept = list(base)
+    while kept:
+        worst = None
+        for name, keys in others.items():
+            shared = [p for p in kept if exact_key(p[0]) in keys]
+            denom = len(base)
+            if denom and len(shared) / denom > cap:
+                worst = shared
+                break
+        if not worst:
+            break
+        victim = worst[-1]
+        kept.remove(victim)
+        removed.append((victim[0], "overlap_cap"))
+    return kept, removed

@@ -95,6 +95,26 @@ def leg(eid, odds):
             "outcome": "Home", "odds": odds}
 
 
+# Tier 1 (three_odds) definition is Over/Under "Over 1.5" only
+# (post-backfill gate, 14 Dec audit): its legs live on their own
+# events so the gate keeps them.
+for _i, _odds in ((7, 1.50), (8, 2.00)):
+    EVENTS[f"sr:match:{_i}"] = {
+        "eventId": f"sr:match:{_i}", "gameId": f"g{_i}",
+        "estimateStartTime": future_ms(), "matchStatus": "Not start",
+        "markets": [market("18", "Over/Under", "total=1.5",
+                           [("o1", "Over 1.5", _odds),
+                            ("o2", "Under 1.5", 2.50)])]}
+
+
+def leg_over(eid, odds):
+    n = eid.split(":")[-1]
+    return {"eventId": eid, "home": f"Home{n} FC", "away": f"Away{n} FC",
+            "market": "Over/Under", "market_id": "18",
+            "specifier": "total=1.5",
+            "outcome": "Over 1.5", "odds": odds}
+
+
 def _five_at_two():
     return [leg(f"sr:match:{i}", 2.00) for i in range(2, 7)]
 
@@ -172,7 +192,8 @@ class BookKeyingCase(unittest.TestCase):
         return [
             {"name": "3 odds", "category": "three_odds",
              "combined_odds": 3.00,
-             "legs": [leg("sr:match:1", 1.50), leg("sr:match:2", 2.00)]},
+             "legs": [leg_over("sr:match:7", 1.50),
+                      leg_over("sr:match:8", 2.00)]},
             {"name": "100 odds", "category": "hundred_odds",
              "combined_odds": 88.77, "legs": _five_at_two()},
         ]
