@@ -49,6 +49,11 @@ try:
     import market_coverage  # Batch C: per-family pricing coverage
 except ImportError:
     market_coverage = None
+try:
+    import candidate_log  # P0-3: full offered candidate log (live)
+    import edge_log  # P0-3/H3: Edge distribution on the board
+except ImportError:
+    candidate_log = edge_log = None
 
 # Batch B eligibility summary_lines from the last build_slips() call,
 # rendered by main(); empty when the v2 path did not run.
@@ -2507,6 +2512,34 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
                     fixtures)) + "</pre>")
         except Exception as exc:
             parts.append(f"<p class='note'>Market coverage unavailable: "
+                         f"{esc(str(exc))}</p>")
+    if candidate_log is not None and edge_log is not None:
+        # P0-3 live (14 Dec 2026 override): log every offered
+        # (fixture, market, line) into the run folder and print the
+        # H3 Edge distribution on the board. Measurement only --
+        # fail-open, never blocks or changes the board.
+        try:
+            run_date = os.path.basename(BASE)
+            cands = candidate_log.load_candidates(BASE)
+            rows, extra = candidate_log.build_rows(
+                events, cands, verdicts, run_date)
+            problems = candidate_log.validate_rows(rows, events)
+            summary = candidate_log.summarise(rows, extra)
+            written = candidate_log.write_log(
+                rows, os.path.join(BASE, "candidate_log"), run_date)
+            if written:
+                candidate_log.prune_full_log(
+                    os.path.join(BASE, "candidate_log"))
+            text = edge_log.render_text(edge_log.edge_report(rows),
+                                        summary)
+            if problems:
+                text += "\nCandidate log validation FAIL: " + \
+                    "; ".join(problems)
+            parts.append("<h3>Edge distribution (H3)</h3><pre>"
+                         + esc(text) + "</pre>")
+        except Exception as exc:
+            parts.append(f"<p class='note'>Candidate log / Edge "
+                         f"distribution unavailable: "
                          f"{esc(str(exc))}</p>")
     try:
         parts.append(_payload_coverage_html(coverage))
