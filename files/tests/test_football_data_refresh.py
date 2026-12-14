@@ -226,6 +226,90 @@ class TestLoaderForceFlag(unittest.TestCase):
         self.assertNotIn("--force-download", argv.split())
 
 
+class TestCoveredPickAliases(unittest.TestCase):
+    """14 Dec 2026 mapping gap: 105/251 covered picks (1-13 Dec) had
+    no football_data_name. Every pair below is (Sportradar name from
+    a covered fixture, football-data name in that fixture's division
+    roster) -- identity certain, never guessed."""
+
+    PAIRS = [
+        ("KV Waasland-Beveren", "Beveren"), ("KVC Westerlo", "Westerlo"),
+        ("RSC Anderlecht", "Anderlecht"),
+        ("Royal Charleroi SC", "Charleroi"),
+        ("SV Zulte Waregem", "Waregem"),
+        ("St. Truidense VV", "St Truiden"),
+        ("Union Gilloise", "St. Gilloise"),
+        ("Yellow-Red KV Mechelen", "Mechelen"),
+        ("Borussia M´gladbach", "M'gladbach"), ("Cologne", "FC Koln"),
+        ("Eintracht Frankfurt", "Ein Frankfurt"),
+        ("SV 07 Elversberg", "Elversberg"),
+        ("Nottingham Forest", "Nott'm Forest"),
+        ("Charlton Athletic", "Charlton"), ("Lincoln City", "Lincoln"),
+        ("Salford City", "Salford"), ("Tranmere Rovers FC", "Tranmere"),
+        ("AJ Auxerre", "Auxerre"), ("ESTAC Troyes", "Troyes"),
+        ("Clermont Foot", "Clermont"), ("EA Guingamp", "Guingamp"),
+        ("Grenoble Foot", "Grenoble"), ("Nancy-Lorraine", "Nancy"),
+        ("Rodez Aveyron Football", "Rodez"),
+        ("Sochaux-Montbeliard", "Sochaux"),
+        ("Stade Lavallois MFC", "Laval"), ("USL Dunkerque", "Dunkerque"),
+        ("AE Kifisia FC", "Kifisia"), ("APO Levadiakos FC", "Levadeiakos"),
+        ("Atromitos Athinon", "Atromitos"),
+        ("PAE PS Kalamata", "Kalamata"), ("POT Iraklis", "Iraklis"),
+        ("Panaitolikos Agrinio", "Panetolikos"),
+        ("Volos NPS", "Volos NFC"), ("Como 1907", "Como"),
+        ("Parma Calcio", "Parma"), ("Ascoli Calcio 1898", "Ascoli"),
+        ("Benevento Calcio", "Benevento"), ("Calcio Padova", "Padova"),
+        ("Carrarese Calcio", "Carrarese"),
+        ("FC Sudtirol Bolzano", "Sudtirol"), ("L.R. Vicenza", "Vicenza"),
+        ("Mantova 1911", "Mantova"), ("SS Arezzo", "Arezzo"),
+        ("Sampdoria Genoa", "Sampdoria"), ("ADO Den Haag", "Den Haag"),
+        ("Alkmaar", "AZ Alkmaar"), ("Excelsior Rotterdam", "Excelsior"),
+        ("FC Twente Enschede", "Twente"), ("Fortuna Sittard", "For Sittard"),
+        ("NEC Nijmegen", "Nijmegen"), ("Willem II Tilburg", "Willem II"),
+        ("Alverca Futebol", "Alverca"), ("Casa Pia Lisbon", "Casa Pia"),
+        ("Estrela Amadora", "Estrela"),
+        ("Gil Vicente Barcelos", "Gil Vicente"),
+        ("Nacional da Madeira", "Nacional"), ("Sporting", "Sp Lisbon"),
+        ("Raith Rovers FC", "Raith Rvs"),
+        ("Athletic Bilbao", "Ath Bilbao"), ("Espanyol", "Espanol"),
+        ("RC Deportivo de A Coruna", "La Coruna"),
+        ("Racing Santander", "Santander"), ("Rayo Vallecano", "Vallecano"),
+        ("Albacete Balompie", "Albacete"), ("CD Castellon", "Castellon"),
+        ("RC Celta Fortuna", "Celta B"), ("Sporting Gijon", "Sp Gijon"),
+        ("Tenerife CD", "Tenerife"),
+        ("Fenerbahce Istanbul", "Fenerbahce"),
+        ("Genclerbirligi SK", "Genclerbirligi"),
+        ("Goztepe Izmir", "Goztep"), ("Istanbul BB", "Buyuksehyr"),
+        ("Kasimpasa Istanbul", "Kasimpasa"),
+    ]
+
+    def test_every_covered_pick_pair_maps(self):
+        for sr_name, fd_name in self.PAIRS:
+            with self.subTest(sr=sr_name, fd=fd_name):
+                self.assertEqual(rfr.normalize_name(sr_name),
+                                 rfr.normalize_name(fd_name))
+                mapping, unmapped_fd, _u, ambiguous, _d = \
+                    rfr.build_mapping({fd_name}, {sr_name})
+                self.assertEqual(mapping, {fd_name: sr_name})
+                self.assertEqual(unmapped_fd, [])
+                self.assertEqual(ambiguous, [])
+
+    def test_barcelona_sc_is_not_barcelona(self):
+        # Ecuadorian Barcelona SC collapsed onto SP1 Barcelona when
+        # "sc" was dropped (observed 6 + 13 Dec) -- false mapping.
+        self.assertNotEqual(rfr.normalize_name("Barcelona SC"),
+                            rfr.normalize_name("Barcelona"))
+        mapping, unmapped_fd, _u, _a, _d = rfr.build_mapping(
+            {"Barcelona"}, {"Barcelona SC"})
+        self.assertEqual(mapping, {})
+        self.assertEqual(unmapped_fd, ["Barcelona"])
+        # The Spanish club still maps, including beside Barcelona SC.
+        mapping, _u_fd, _u, ambiguous, _d = rfr.build_mapping(
+            {"Barcelona"}, {"Barcelona", "Barcelona SC"})
+        self.assertEqual(mapping, {"Barcelona": "Barcelona"})
+        self.assertEqual(ambiguous, [])
+
+
 class TestRefreshResolution(unittest.TestCase):
     """Loader must run the live-synced beside-loader refresh, not the
     chain-copied run-folder refresh.py that went stale (14 Dec 2026:
