@@ -974,3 +974,22 @@ class TestR27UnverifiedStoryOdds(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWinEitherHalfNoUnder(unittest.TestCase):
+    """14 Dec 2026 R19: batch-6 pivot original 'Home To Win Either
+    Half No' is Under-direction (team wins neither half); the
+    validator classifier lagged the driver and FAILed the pivot."""
+
+    def test_is_under_text(self):
+        self.assertTrue(vb.is_under_text("Home To Win Either Half No"))
+        self.assertTrue(vb.is_under_text("Away To Win Either Half No @1.85"))
+        self.assertFalse(vb.is_under_text("Home To Win Either Half Yes"))
+
+    def test_is_under(self):
+        self.assertTrue(vb.is_under(
+            {"market": "Home To Win Either Half", "outcome": "No",
+             "market_family": "halves"}))
+        self.assertFalse(vb.is_under(
+            {"market": "Home To Win Either Half", "outcome": "Yes",
+             "market_family": "halves"}))

@@ -59,6 +59,12 @@ class TestEarlyGating(unittest.TestCase):
         self.assertIn("below_confidence_floor",
                       v["board_gate_early_exempt"])
         self.assertEqual(rep["counts"]["early_exempt"], 1)
+        # 14 Dec 2026: exempt-from-rewrite must still stamp
+        # gate_labels, else validator R27 FAILs the shipped pick as
+        # an unlabelled violation (12 FAILs on 6 early fixtures).
+        self.assertIn("below_confidence_floor", v["gate_labels"])
+        self.assertGreater(v["ranking_penalty_pts"], 0)
+        self.assertEqual(v["market"], "1X2")  # pick untouched
 
     def test_early_negative_edge_and_quarantine_labelled(self):
         # F-351 C-plus: negative edge and raw-edge quarantine are

@@ -224,6 +224,13 @@ def is_under(x):
     # half — a low-goals (Under-direction) outcome.
     if "To Score In Both Halves" in m and o == "No":
         return True
+    # "Home/Away To Win Either Half No": the team wins neither half --
+    # a low-goals (Under-direction) outcome. Batch-6 pivot detection
+    # already treats it as the strongest Under-direction candidate
+    # (14 Dec 2026: Otelul pivot original failed R19 because this
+    # classifier lagged the driver).
+    if "To Win Either Half" in m and o == "No":
+        return True
     if "Result" in m and "Total Goals" in m and "Under" in o:
         return True
     return False
@@ -269,6 +276,8 @@ def is_under_text(s):
     # "To Score In Both Halves No": the team fails to score in at least one
     # half — a low-goals (Under-direction) outcome.
     if "To Score In Both Halves" in core and core.endswith("No"):
+        return True
+    if "To Win Either Half" in core and core.endswith("No"):
         return True
     if "Under " in t:
         return True
