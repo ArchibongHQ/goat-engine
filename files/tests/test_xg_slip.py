@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the xG 10 slip (Peter-ordered 5 Dec 2026 ~23:58 WAT,
-issue #12).
+issue #12). xg_10 is one slip of the 14-slip board (13 while the
+Phase 4 flag is OFF, top_5 dropped, goal_rush kept).
 
 Design: the top best legs (by combined score, the same rank key as
 Defensible 10) among legs whose fixture carries xG data (any source —

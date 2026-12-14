@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for the NE14 12-slip structure (GOAT Neural Engine).
+"""Tests for the NE14 14-slip structure (GOAT Neural Engine; 13
+slips while the Phase 4 flag is OFF, top_5 dropped, goal_rush kept).
 
 Run from the ne14-slip-structure staging dir:
     python3 -m unittest discover -s tests -v
