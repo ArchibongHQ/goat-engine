@@ -241,6 +241,7 @@ __all__ += ["VERIFIER_NAME", "VERIFIER_VERSION", "GOAL_VERIFIER_VERSION",
             "calibrated_edge", "engine_calibrated_edge", "build_agreement",
             "chat_for_selected", "chat_for_candidate",
             "target_passes_checks", "decide_goal_action",
+            "b3_shadow_enabled", "write_b3_shadow_log",
             "build_swap_target_pseudo_verdict", "audit_swap_target",
             "final_audit", "promote_swapped_board", "run_goal_verifier",
             "main", "build_independence_audit"]
@@ -280,8 +281,13 @@ def swap_gain_ok(chat_target, chat_selected):
 # Removing it was tried and reverted in this slice: frozen-board
 # swaps jumped 5 -> 18 (test_goal_verifier_ne5), i.e. B3 is
 # load-bearing against negative-EV DNB/DC targets whose chat gain
-# clears +2. Whether B3 stays as a validity gate or goes is a
-# standing-rule call for Peter, not a silent slice change.
+# clears +2. Option A prep (14 Dec 2026, no doctrine change): B3
+# stays, re-documented as a cross-market consistency check -- a
+# DNB/DC target must not be priced worse than the book's own 1X2
+# fair price (its chat is derived from that same de-vigged 1X2, so
+# the gain is partly arithmetic) -- and every would-be swap it
+# blocks is shadow-logged record-only (b3_shadow, below) so the
+# keep/remove/narrow call can rest on settled outcomes.
 SWAP_TRIGGER_AUDIT = "GOAL_AUDIT"
 SWAP_TRIGGER_STORY = "GOAL_STORY"
 SWAP_TRIGGER_BOTH = "GOAL_BOTH"
@@ -568,11 +574,13 @@ def _rule25_ev(target, event):
 
 
 def _rule25_ev_ok(target, event):
-    """Rule-25 EV >= 0 for a DNB/DC target, from the live 1X2.
-
-    Returns (ok, reason). Fails closed: without the event or the 1X2
-    the EV cannot be verified, so the target does not clear (B).
-    See the B3 note at SWAP_MIN_CHAT_GAIN_PTS (14 Dec 2026)."""
+    """Clause (B3): rule-25 EV >= 0 for a DNB/DC target, from the
+    live 1X2 -- a cross-market consistency check, not a value
+    filter: the target must not be priced worse than the book's
+    own 1X2 fair price. Returns (ok, reason). Fails closed:
+    without the event or the 1X2 the EV cannot be verified, so the
+    target does not clear (B). See the B3 note at
+    SWAP_MIN_CHAT_GAIN_PTS (14 Dec 2026)."""
     family = target.get("family") or infer_family(
         target.get("market") or "", target.get("outcome") or "")
     if family not in ("draw_no_bet", "double_chance"):
@@ -644,6 +652,155 @@ def target_passes_checks(target, event, verdict=None):
     if not ok_ev:
         reasons.append(why_ev)
     return (not reasons), reasons
+
+
+# ---------------------------------------------------------------------------
+# B3 shadow log (option A prep, 14 Dec 2026): record-only
+# ---------------------------------------------------------------------------
+# Every target clause (B3) alone blocks that would otherwise have
+# swapped (clause (A) fired, clause (C) chat-gain > 2 -- or an S5
+# Under pivot, which has no gain bar) is recorded with target, chat
+# gain, rule-25 EV and family, plus settlement-ready fields, so the
+# blocked set can be settled and the B3 keep/remove/narrow call made
+# on hit rate / CLV / ROI instead of doctrine. RECORD-ONLY: nothing
+# here selects, books or changes an action; B3 stays exactly as is.
+# Fail-open: any error building/emitting/writing a record is
+# swallowed (printed by the writer) and the decision stands.
+# Kill switch: GOAT_B3_SHADOW=0/off/false/no records nothing.
+# Verifiability fail-closes (half DNB/DC, Home/Away No Bet, no live
+# 1X2) are NOT shadow-logged: their EV is uncomputable, they are not
+# part of the B3 question, and they stay blocked under every option.
+B3_SHADOW_FLAG = "GOAT_B3_SHADOW"
+
+
+def b3_shadow_enabled(env=None):
+    return (env or os.environ).get(B3_SHADOW_FLAG, "").strip().lower() \
+        not in ("0", "off", "false", "no")
+
+
+def _b3_blocked_record(verdict, cand, event, engine_chat, trigger,
+                       under_original, reasons_b):
+    """One B3-blocked would-be swap record, or None when this
+    B-failure is not a pure B3 block of a would-be swap. Pure:
+    no clock, no I/O (the writer stamps run_date/recorded_at)."""
+    if len(reasons_b or []) != 1:
+        return None  # another (B) failure too: removing B3 alone
+        # would not have swapped this target in
+    family = cand.get("family") or infer_family(
+        cand.get("market") or "", cand.get("outcome") or "")
+    if family not in ("draw_no_bet", "double_chance"):
+        return None
+    ev = _rule25_ev(cand, event)
+    if ev is None or ev >= 0:
+        return None  # unverifiable (fail-close, not B3) or not blocked
+    cand_chat = chat_for_candidate(cand, verdict, event)
+    gain = (round(cand_chat - engine_chat, 1)
+            if cand_chat is not None and engine_chat is not None
+            else None)
+    if not under_original and not swap_gain_ok(cand_chat, engine_chat):
+        return None  # clause (C) would have blocked it anyway
+    return {
+        "schema": "b3_shadow/1",
+        "record_only": True,
+        "decides": False,
+        "clause": "B3",
+        "blocked_reason": reasons_b[0],
+        "trigger": trigger,
+        "under_pivot": bool(under_original),
+        "event_id": verdict.get("eventId"),
+        "home": verdict.get("home"),
+        "away": verdict.get("away"),
+        "league": verdict.get("league"),
+        "kickoff_wat": verdict.get("kickoff_wat"),
+        "original": {
+            "market": verdict.get("market"),
+            "outcome": verdict.get("outcome"),
+            "odds": _num(verdict.get("odds")),
+            "specifier": verdict.get("specifier"),
+            "market_id": verdict.get("market_id"),
+            "family": (verdict.get("market_family") or infer_family(
+                verdict.get("market") or "",
+                verdict.get("outcome") or "")),
+            "chat": engine_chat,
+        },
+        "target": {
+            "market": cand.get("market"),
+            "outcome": cand.get("outcome"),
+            "odds": _num(cand.get("odds")),
+            "specifier": cand.get("specifier"),
+            "market_id": cand.get("market_id"),
+            "family": family,
+            "probability": _num(cand.get("probability")),
+            "implied_prob": _num(cand.get("implied_prob")),
+            "edge": _num(cand.get("edge")),
+            "chat": cand_chat,
+        },
+        "family": family,
+        "chat_gain_pts": gain,
+        "rule25_ev_pts": round(ev, 1),
+        # Settlement-ready: a settler fills these from the final
+        # score (DNB push on a draw, DC win/lose) and the closing
+        # price; nothing here pre-judges the result.
+        "settlement": {"status": "pending", "result": None,
+                       "home_goals": None, "away_goals": None,
+                       "closing_odds": None, "settled_at": None},
+    }
+
+
+def _emit_b3_shadow(sink, records, action, winner_gain):
+    """Annotate collected B3 records with what actually shipped and
+    whether the blocked target would have won the ranking, then
+    hand them to the sink (a list to extend, or a callable).
+    Fail-open: a broken sink never touches the decision."""
+    if sink is None or not records or not b3_shadow_enabled():
+        return
+    try:
+        for rec in records:
+            rec["action_taken"] = action
+            rec["winner_chat_gain_pts"] = (
+                round(winner_gain, 1) if winner_gain is not None
+                else None)
+            gain = rec.get("chat_gain_pts")
+            rec["would_have_swapped"] = bool(
+                winner_gain is None
+                or (gain is not None and gain > winner_gain))
+        if callable(sink):
+            for rec in records:
+                sink(rec)
+        else:
+            sink.extend(records)
+    except Exception:  # noqa: BLE001 — record-only, fail-open
+        pass
+
+
+def write_b3_shadow_log(records, out_dir, date, prefix="",
+                        timestamp=None):
+    """Write <prefix>b3_shadow_<date>.jsonl in out_dir: meta header
+    + one record per B3-blocked would-be swap. Overwrite, not
+    append (a same-day re-run replaces its own shadow). Returns the
+    path, or None when the kill switch is off, there is nothing to
+    record, or the write fails (fail-open: printed, never raised,
+    never withholds a board)."""
+    if not records or not b3_shadow_enabled():
+        return None
+    path = os.path.join(out_dir, "%sb3_shadow_%s.jsonl" % (prefix, date))
+    try:
+        meta = {"record_only": True, "kind": "b3_shadow",
+                "schema": "b3_shadow/1", "date": date,
+                "recorded_at": timestamp, "rows": len(records),
+                "note": "record-only; B3 stays; settle the blocked "
+                        "set before any keep/remove/narrow call"}
+        with open(path, "w") as fh:
+            fh.write(json.dumps(meta) + "\n")
+            for rec in records:
+                fh.write(json.dumps(dict(rec, run_date=date,
+                                         recorded_at=timestamp)) + "\n")
+        return path
+    except Exception as exc:  # noqa: BLE001 — fail-open sidecar
+        print("goal_verifier: b3_shadow write failed (%s: %s) — "
+              "record-only, board unaffected"
+              % (type(exc).__name__, exc))
+        return None
 
 
 def _swap_write_edge(target, event):
@@ -850,7 +1007,8 @@ def _independence_suffix(independence):
 
 def decide_goal_action(verdict, audit, story_pick, candidates,
                        event=None, ctx=None, params=None, s6_evaluation=None,
-                       independence=None, m1_fired=False, m1_detail=""):
+                       independence=None, m1_fired=False, m1_detail="",
+                       b3_shadow_sink=None):
     """The Goal Verifier swap decision for one pick.
 
     verdict: the engine verdict. audit: the evidence-audit dict from
@@ -884,6 +1042,12 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
     (Phase 5: "M1" when the re-derivation mismatch is the firing
     cause). A leg is NEVER removed: this function only ever returns
     one of the three actions above.
+
+    B3 shadow (record-only): `b3_shadow_sink` is a list to extend
+    (or a callable taking one record) receiving every would-be swap
+    clause (B3) alone blocks; None (default) records nothing and the
+    decision is byte-identical. Kill switch GOAT_B3_SHADOW=0.
+    Fail-open: shadow errors never change the returned action.
 
     D3 independence (labels only): `independence` is the dict from
     build_independence_audit (verifier_independence.independence_audit).
@@ -985,6 +1149,7 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
     # ĉ(selected) by > ε (2 pts). There is NO EV/price condition on
     # the target, whatever the odds.
     passing = []
+    b3_blocked = []
     for cand in candidates or []:
         # A target identical to the engine pick is not a swap (the old
         # enumerator's _same_as_original misses it when the verdict's
@@ -993,6 +1158,18 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
             continue
         ok_b, reasons_b = target_passes_checks(cand, event, verdict)
         if not ok_b:
+            # B3 shadow: collect at the B-failure point; emitted
+            # below once the shipped action/winner are known.
+            # Record-only and fail-open — B3 still blocks.
+            if b3_shadow_sink is not None:
+                try:
+                    _rec = _b3_blocked_record(
+                        verdict, cand, event, engine_chat, trigger,
+                        under_original, reasons_b)
+                    if _rec is not None:
+                        b3_blocked.append(_rec)
+                except Exception:  # noqa: BLE001 — fail-open
+                    pass
             continue
         cand_chat = chat_for_candidate(cand, verdict, event)
         if under_original:
@@ -1037,6 +1214,7 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
         # is pinned by the tests).
         target["chat"] = _chat
         target["chat_gain"] = round(_gain, 1)
+        _emit_b3_shadow(b3_shadow_sink, b3_blocked, "SWAP", _gain)
         if under_original:
             return ("SWAP", target, trigger,
                     "S5: Under-direction selection (rule 17) pivoted "
@@ -1054,6 +1232,7 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
                    engine_chat if engine_chat is not None else 0.0, _gain,
                    ("; %s" % m1_detail) if m1_fired and m1_detail else "",
                    _independence_suffix(independence)))
+    _emit_b3_shadow(b3_shadow_sink, b3_blocked, "KEEP_LABELLED", None)
     if under_original:
         return ("KEEP_LABELLED", None, trigger,
                 "S5: Under-direction selection (rule 17) and no "
@@ -1691,6 +1870,13 @@ def run_goal_verifier(args, params, timestamp):
     now_wat = _now_wat(args.get("fixed_timestamp"))
     results = []
     swap_records = []
+    # B3 shadow (record-only): decide_goal_action appends blocked
+    # would-be swaps here; flushed to a sidecar after the leg loop
+    # (and on the crash path) — fail-open, never gates the board.
+    b3_shadow_records = []
+    b3_prefix = ("early_"
+                 if os.path.basename(args["verdicts"] or "")
+                 .startswith("early_") else "")
     seq = 0
     cannot_derive_probability = []
     top10_names = {"Top 10 singles", "top_10"}
@@ -1917,7 +2103,8 @@ def run_goal_verifier(args, params, timestamp):
             action, target, trigger, reason = decide_goal_action(
                 verdict, audit, story_pick, candidates, event=event, ctx=ctx,
                 s6_evaluation=s6_evaluation, independence=independence,
-                m1_fired=m1_fired, m1_detail=m1_detail)
+                m1_fired=m1_fired, m1_detail=m1_detail,
+                b3_shadow_sink=b3_shadow_records)
             if phase5 and action == "KEEP":
                 # Hard-integrity contract (11 Dec 2026 redesign): a
                 # leg failing D2/D3/D7/D8 never ships plain. If no
@@ -2088,7 +2275,17 @@ def run_goal_verifier(args, params, timestamp):
             results.append(p2)
             if p2.get("rederived_prob") is None:
                 cannot_derive_probability.append(event_id)
+        # B3 shadow sidecar: written even if a later gate withholds
+        # the board (the blocked set still settles). Fail-open.
+        _b3_path = write_b3_shadow_log(
+            b3_shadow_records, out_dir, date, prefix=b3_prefix,
+            timestamp=timestamp)
+        if _b3_path:
+            print("goal_verifier: b3_shadow %d blocked would-be "
+                  "swap(s) -> %s" % (len(b3_shadow_records), _b3_path))
     except Exception as exc:
+        write_b3_shadow_log(b3_shadow_records, out_dir, date,
+                            prefix=b3_prefix, timestamp=timestamp)
         result = _goal_withheld(
             args, params, date, run_id, ["VERIFIER_CRASH"],
             "verifier crashed outside the per-leg guards: %s: %s"
