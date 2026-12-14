@@ -73,7 +73,9 @@ class TestBackfill(unittest.TestCase):
         # leg and reaches the floor at exactly want_legs legs.
         base = leg("e1", odds=10.0)
         current = [(base, sel(base))]
-        pool = [leg("e2", odds=9.0), leg("e3", odds=12.0),
+        # e2 carries the highest EV lower bound so doctrine EV
+        # ranking tries it first and its drop is iterated past.
+        pool = [leg("e2", odds=20.0), leg("e3", odds=12.0),
                 leg("e4", odds=2.0), leg("e5", odds=2.0)]
         drops = {"e2": "BOOK_AS_NOT_OFFERED"}
 
