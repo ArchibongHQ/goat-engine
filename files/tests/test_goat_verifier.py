@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from ci_skip import requires_fixture
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -798,7 +799,11 @@ class TestPoolWeightGate(GateTestCase):
             "totals": {"w": 0.0, "ci_low": 0.0, "ci_high": 0.0, "n": 300, "status": "fitted"},
         }}
         self.write_board(board)
-        code, result, _out = self.run_gate(pool_weights=weights)
+        # Pool weight alone decides: R23 lower-bound gate killed
+        # here (pinned in test_audit_live_wiring).
+        with mock.patch.dict(os.environ,
+                             {"GOAT_AUDIT_VERIFIER_LB": "0"}):
+            code, result, _out = self.run_gate(pool_weights=weights)
         self.assertEqual(code, 0)
         self.assertEqual(result["summary"]["swaps"], 0,
                          "blocked pool weight must prevent the swap")
@@ -811,7 +816,9 @@ class TestPoolWeightGate(GateTestCase):
         swap — it proceeds, flagged pool_weight_unverified."""
         board = _pool_swap_board()
         self.write_board(board)
-        code, result, _out = self.run_gate()
+        with mock.patch.dict(os.environ,
+                             {"GOAT_AUDIT_VERIFIER_LB": "0"}):
+            code, result, _out = self.run_gate()
         self.assertEqual(code, 0)
         self.assertGreaterEqual(result["summary"]["swaps"], 1)
         log = self.read_swap_log(result)
