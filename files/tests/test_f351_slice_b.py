@@ -69,9 +69,13 @@ class TestBackfill(unittest.TestCase):
         self.assertIsNone(out["shortfall"])
 
     def test_band_refill_iterates_past_drops_to_floor_under_ceiling(self):
+        # Requested count is the cap: backfill replaces the dropped
+        # leg and reaches the floor at exactly want_legs legs.
         base = leg("e1", odds=10.0)
         current = [(base, sel(base))]
-        pool = [leg("e2", odds=9.0), leg("e3", odds=3.0),
+        # e2 carries the highest EV lower bound so doctrine EV
+        # ranking tries it first and its drop is iterated past.
+        pool = [leg("e2", odds=19.0), leg("e3", odds=12.0),
                 leg("e4", odds=2.0), leg("e5", odds=2.0)]
         drops = {"e2": "BOOK_AS_NOT_OFFERED"}
 
@@ -87,6 +91,7 @@ class TestBackfill(unittest.TestCase):
             total *= s["odds"]
         self.assertGreaterEqual(total, 100.0)
         self.assertLess(total, 200.0)
+        self.assertEqual(len(out["legs"]), 2)
         self.assertEqual([d["eventId"] for d in out["drops"]], ["e2"])
         self.assertIsNone(out["shortfall"])
 

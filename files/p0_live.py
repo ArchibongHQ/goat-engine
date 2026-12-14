@@ -20,6 +20,15 @@ Don't shadow: the P0 rivals go live on today's board.
   * claims table is built through claims_policy for the board render.
 Kill switch: GOAT_P0_LIVE=0/off/false/no reverts selection+pricing to
 the pre-P0 story path (record-only shadow rows still written).
+
+Doctrine amendment (14 Dec 2026 board audit, Peter 15:39 WAT): the
+global argmax no longer governs. Story-first governs -- argmax runs
+only inside the story-aligned candidate set (doctrine.choose_pick);
+no aligned candidate falls through to the global argmax, labelled.
+A never-Under pivot prefers a supported story-aligned non-handicap
+landing before AH cover. Kill switches in doctrine.py
+(GOAT_DOCTRINE_STORY_FIRST / GOAT_AUDIT_DOCTRINE) revert to the
+plain constrained global argmax. w-hat = 0: no edge is claimed.
 """
 import argparse
 import json
@@ -30,6 +39,11 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 FLAG_ENV = "GOAT_P0_LIVE"
+
+try:
+    import doctrine as _doctrine
+except Exception:  # noqa: BLE001 -- doctrine must never crash selection
+    _doctrine = None
 
 
 def enabled(env=None):
@@ -80,9 +94,15 @@ def devig_live_record(event, verdict, date):
         return None
     odds, idx = found
     import devig_shadow
-    rec = devig_shadow.shadow_record({
-        "odds": odds, "family": verdict.get("market_family"),
-        "fixture_id": verdict.get("eventId"), "date": date})
+    try:
+        rec = devig_shadow.shadow_record({
+            "odds": odds, "family": verdict.get("market_family"),
+            "fixture_id": verdict.get("eventId"), "date": date})
+    except ValueError:
+        # e.g. a 3-way handicap pick whose market carries 3 odds but
+        # a push-capable family label: unpriced, labelled in the
+        # report counts -- never crash selection (14 Dec replay).
+        return None
     rec["decides"] = True
     rec["live"] = True
     rec["picked_index"] = idx
@@ -220,7 +240,22 @@ def _cand_is_under(c):
 
 
 
-def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
+def _restamp_ev(v):
+    """ev_value/negative_ev describe the SHIPPED pick: recompute
+    after any swap, never carry the displaced pick's EV."""
+    try:
+        import coherence_gate as _cg
+        ev = _cg.candidate_ev(v)
+    except Exception:  # noqa: BLE001
+        ev = None
+    if ev is not None:
+        v["ev_value"] = ev
+        v["negative_ev"] = bool(ev < 0)
+    return v
+
+
+def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None,
+                 env=None):
     """Pivot every Under-direction SELECTION to its best non-Under
     alternative (highest combined score in the candidate pool).
 
@@ -256,15 +291,23 @@ def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
                                     "original": original,
                                     "reason": "no non-Under candidate"})
             continue
-        best = max(pool, key=lambda c: c["combined_score"])
+        # Doctrine: story-aligned non-handicap landing first when
+        # supported, then story-aligned, then global (choose_pick).
+        if _doctrine is not None:
+            best, _choice = _doctrine.choose_pick(
+                pool, v, under_argmax=True, env=env)
+        else:
+            best, _choice = max(pool, key=lambda c: c["combined_score"]), {}
         counts = {}
         ok = gm._swap_pick(
             v, best, model, events_by_id.get(eid),
-            "Rule 17 pivot (14 Dec 2026 conflict resolution): Under "
-            "argmax %s pivoted to best non-Under alternative "
+            "Rule 17 pivot (14 Dec 2026 conflict resolution; doctrine "
+            "amendment same day): Under argmax %s pivoted to %s "
             "(combined %.2f over %d non-Under candidates); "
             "never-Under standing rule preserved."
-            % (original, best["combined_score"], len(pool)), counts)
+            % (original, _choice.get("pivot_landing")
+               or "best non-Under alternative",
+               best["combined_score"], len(pool)), counts)
         if not ok or is_under_pick(v.get("market"), v.get("outcome"),
                                    v.get("market_family")):
             rep["blockers"].append({"eventId": eid, "home": v.get("home"),
@@ -277,7 +320,8 @@ def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
                              "pivoted_to": "%s %s" % (v["market"],
                                                       v["outcome"]),
                              "pool_non_under": len(pool),
-                             "combined_score": best["combined_score"]}
+                             "combined_score": best["combined_score"],
+                             "doctrine": _choice}
         v["rationale"] = (
             "Assigned market: %s %s @ %.2f. Rule 17 pivot: the "
             "global-argmax pick was Under-direction (%s); pivoted to "
@@ -286,7 +330,8 @@ def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
             % (v["market"], v["outcome"], v["odds"], original,
                best["combined_score"]))
         p0 = dict(v.get("p0_live") or {})
-        p0.update({"selector": "global_argmax",
+        p0.update({"selector": _choice.get("selector", "global_argmax"),
+                   "doctrine": _choice,
                    "under_direction": False,
                    "pivoted_from_under": original,
                    "argmax_combined_score": best["combined_score"],
@@ -306,6 +351,7 @@ def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
         else:
             clear_devig(v, "pivot pick could not be repriced; "
                            "stale live de-vig cleared")
+        _restamp_ev(v)
         try:
             import board_gate as _bg
             _bg.reconcile_reasons(v)
@@ -338,6 +384,8 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
     rep = {"live": live, "date": date, "fixtures": len(verdicts),
            "swapped": 0, "unchanged": 0, "under_live": 0,
            "pivoted": 0, "under_argmax": 0, "no_non_under": 0,
+           "story_first_aligned": 0, "story_first_fallthrough": 0,
+           "pivot_non_handicap": 0, "pivot_handicap": 0,
            "no_candidates": 0, "swap_blocked": {}, "devig_repriced": 0,
            "devig_unpriced": 0, "story_exact": 0, "story_aligned": 0}
     shadow_rows, devig_records = [], []
@@ -373,8 +421,28 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
                                       v.get("market_family")):
                 rep["under_live"] += 1
             continue
-        best = max(non_under_pool, key=lambda c: c["combined_score"])
         under_argmax = _cand_is_under(unrestricted)
+        # Doctrine (14 Dec audit): story-first governs; argmax only
+        # within story-aligned markets; never-Under pivot prefers a
+        # supported story-aligned non-handicap landing.
+        if _doctrine is not None:
+            best, _choice = _doctrine.choose_pick(
+                non_under_pool, v, under_argmax=under_argmax, env=env)
+        else:
+            best = max(non_under_pool, key=lambda c: c["combined_score"])
+            _choice = {"selector":
+                       "global_argmax_constrained_non_under"}
+        if _choice.get("selector") == "story_first_argmax_aligned":
+            rep["story_first_aligned"] += 1
+        elif _choice.get("selector") == \
+                "story_first_fallthrough_global_argmax":
+            rep["story_first_fallthrough"] += 1
+        if under_argmax and _choice.get("pivot_landing") == \
+                "story_aligned_non_handicap":
+            rep["pivot_non_handicap"] += 1
+        elif under_argmax and _choice.get("pivot_landing") == \
+                "story_aligned_handicap":
+            rep["pivot_handicap"] += 1
         if under_argmax:
             rep["under_argmax"] += 1
         original_under = None
@@ -388,22 +456,27 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
             counts = {}
             ok = gm._swap_pick(
                 v, best, model, events_by_id.get(eid),
-                "P0 LIVE constrained global-argmax (14 Dec 2026): best "
-                "non-Under candidate over %d candidates (%d non-Under); "
-                "rule 17 never-Under preserved%s; story assignment is "
-                "a label, not the selector."
-                % (len(pool), len(non_under_pool),
+                "Doctrine story-first selection (14 Dec 2026 audit): "
+                "%s over %d candidates (%d non-Under, %s story-aligned); "
+                "rule 17 never-Under preserved%s; argmax runs only "
+                "within story-aligned markets."
+                % (_choice.get("selector"), len(pool),
+                   len(non_under_pool),
+                   _choice.get("story_aligned_pool", "n/a"),
                    "; Under argmax %s pivoted" % original_under
                    if original_under else ""), counts)
             swap_ok = bool(ok)
             if ok:
                 rep["swapped"] += 1
                 v["rationale"] = (
-                    "Assigned market: %s %s @ %.2f. P0 LIVE constrained "
-                    "global-argmax: highest combined score (%.2f) over "
-                    "%d non-Under candidates, all families eligible.%s"
+                    "Assigned market: %s %s @ %.2f. Doctrine story-first: "
+                    "%s, highest combined score (%.2f) within the "
+                    "story-aligned set (%s of %d non-Under candidates).%s"
                     % (v["market"], v["outcome"], v["odds"],
-                       best["combined_score"], len(non_under_pool),
+                       _choice.get("selector"),
+                       best["combined_score"],
+                       _choice.get("story_aligned_pool", "n/a"),
+                       len(non_under_pool),
                        " Pivoted from Under argmax %s (rule 17)."
                        % original_under if original_under else ""))
             else:
@@ -425,12 +498,16 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
                     "pivoted_to": "%s %s" % (v.get("market"),
                                              v.get("outcome")),
                     "reason": "rule 17 never-Under: Under argmax pivoted "
-                              "to best non-Under candidate",
+                              "to %s" % (_choice.get("pivot_landing")
+                                         or "best non-Under candidate"),
+                    "doctrine": _choice,
                     "unrestricted_argmax_score":
                         unrestricted["combined_score"],
                     "non_under_pool_size": len(non_under_pool)}
             v["p0_live"] = {
-                "selector": "global_argmax_constrained_non_under",
+                "selector": _choice.get(
+                    "selector", "global_argmax_constrained_non_under"),
+                "doctrine": _choice,
                 "under_direction": bool(shipped_under),
                 "pool_size": len(pool),
                 "non_under_pool_size": len(non_under_pool),
@@ -450,6 +527,8 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
                 rep["story_exact"] += 1
             aligned = exact or (sp.get("family") and
                                 v.get("market_family") == sp.get("family"))
+            if not aligned and _doctrine is not None:
+                aligned = _doctrine.story_aligned(v, v)
             v["story_aligned_fallthrough"] = bool(aligned and not exact)
             if aligned:
                 rep["story_aligned"] += 1
@@ -468,8 +547,9 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
             # Relabel honestly for the shipped argmax pick: gate labels
             # from the story pick are stale state (validator R27 FAILs
             # unlabelled violations). Labels are penalty-ranked, never
-            # blocking (C-plus); story_unaligned is expected under
-            # global-argmax and is labelled, not hidden.
+            # blocking (C-plus); story_unaligned now only on the
+            # labelled fall-through and is labelled, not hidden.
+            _restamp_ev(v)
             try:
                 import board_gate as _bg
                 _bg.reconcile_reasons(v)
@@ -483,18 +563,62 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
 
 
 def harm_report(run_dir):
-    """Run the goals-rich harm monitor on any paired rows present."""
+    """Run the goals-rich harm monitor on any paired rows present.
+
+    Loud-skip (14 Dec audit): n=0 must say WHY. Settled paired rows
+    (goals_rich_paired.jsonl, cumulative) feed the monitor; today's
+    ON/OFF recording lands in goals_rich_paired_pending.jsonl +
+    goals_rich_shadow_slips.jsonl at slip build (after merge), and
+    settles at nightly/morning scoring. Absent files are named, never
+    a silent INSUFFICIENT."""
     import goals_rich_harm_monitor as harm
-    rows = []
+    rows, paired_file = [], None
     for name in ("goals_rich_paired.jsonl", "goals_rich_harm_rows.jsonl"):
         path = os.path.join(run_dir, name)
         if os.path.exists(path):
             with open(path) as f:
                 rows = [json.loads(l) for l in f if l.strip()]
+            paired_file = name
             break
+
+    def _count(name):
+        path = os.path.join(run_dir, name)
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            return sum(1 for l in f if l.strip())
+
+    pending = _count("goals_rich_paired_pending.jsonl")
+    shadow = _count("goals_rich_shadow_slips.jsonl")
     result = harm.monitor(rows)
     result["kill_switch"] = "human-only: monitor recommends, never flips"
     result["paired_rows_found"] = len(rows)
+    result["paired_file"] = paired_file
+    result["pending_paired_rows_found"] = pending
+    result["shadow_slip_rows_found"] = shadow
+    if not rows:
+        if pending:
+            reason = ("no settled paired rows yet; %d pending ON/OFF "
+                      "pair(s) recorded, awaiting nightly/morning "
+                      "settlement -- INSUFFICIENT is expected until "
+                      "they settle" % pending)
+        elif pending is None and shadow is None:
+            reason = ("NO paired feed in run folder: neither "
+                      "goals_rich_paired.jsonl (settled) nor "
+                      "goals_rich_paired_pending.jsonl / "
+                      "goals_rich_shadow_slips.jsonl (today's ON/OFF "
+                      "recording) exists -- recording has not run "
+                      "yet at merge time, or slip build skipped it "
+                      "(GOAT_RUN_DIR unset / goals-rich not promoted); "
+                      "check the slip notes for the loud NOT-recorded "
+                      "line after slip build")
+        else:
+            reason = ("no settled paired rows; pending=%s shadow=%s "
+                      "-- recording ran but nothing has settled yet"
+                      % (pending, shadow))
+        result["skip_reason"] = reason
+    else:
+        result["skip_reason"] = None
     return result
 
 
