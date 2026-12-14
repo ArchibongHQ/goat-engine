@@ -110,3 +110,14 @@ verify by 11:45 WAT, hands off from 11:55 except to disable, and
 fired/not-fired confirmed ~12:05 WAT. After a successful enable,
 this record's midday `enabled: false` line is historical; a
 follow-up sync records the enabled state.
+
+Known drift exposed by this sync: the live early, main and midday
+bodies contain no `C-PLUS` text, where the previous repo copies
+carried the 12 Dec C-plus supersedes paragraph. The exact live
+bodies are recorded as-is (never edited here to match the repo), so
+`test_cplus_text_in_decision_crons` fails on this sync: CI is the
+known 18 plus that one named failure. Closing it needs the C-plus
+paragraph restored to the live cron bodies (then re-synced), or a
+deliberate test change — a coordinator decision, not a silent edit
+in this record. No stale `only slip-eligible` / `board-only, in no
+slip` fencing is present in the synced bodies.
