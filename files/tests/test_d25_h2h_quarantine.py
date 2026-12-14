@@ -299,7 +299,9 @@ class TestRateQuarantine(unittest.TestCase):
         feats = ss.build_features(event, fd_row, last5, enr)
         self.assertTrue(feats["thin_data"])
         self.assertIn("corners_pg", feats.get("quarantined_fields", {}))
-        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 4.75)
+        # League mean 4.75 + venue split +0.475 home (abe90f0:
+        # home +0.95/2, away -0.95/2, total unchanged).
+        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 5.225)
         self.assertEqual(feats["counts"]["corners"]["src_home"],
                          "league-mean")
 
@@ -310,7 +312,10 @@ class TestRateQuarantine(unittest.TestCase):
         self.assertNotIn("xg_pg", feats.get("quarantined_fields", {}))
         self.assertNotIn("corners_pg", feats.get("quarantined_fields", {}))
         self.assertAlmostEqual(feats["ah"], 1.6)
-        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 5.6)
+        # Last-5 home 5.6 + venue split +0.475 (abe90f0); away
+        # 4.6 - 0.475 proves the split moves the total, not inflates it.
+        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 6.075)
+        self.assertAlmostEqual(feats["counts"]["corners"]["away"], 4.125)
 
 
 if __name__ == "__main__":
