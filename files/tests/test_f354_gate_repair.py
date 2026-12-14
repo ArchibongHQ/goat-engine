@@ -5,6 +5,7 @@ Mocked binder only -- no live booking calls.
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
@@ -61,9 +62,13 @@ class TestRefillNoDuplicateDrop(unittest.TestCase):
                 return None, "BOOK_AS_NOT_OFFERED", {}
             return sel(l), None, {}
 
+        # Pin now before the fixture kickoff (2026-12-14T21:00+01:00):
+        # unpinned, the test time-bombed once that kickoff passed and
+        # e3 was correctly dropped kickoff_too_close.
         out = booker.refill_slip(
             current, pool, binder, want_legs=2, max_legs=5,
-            exclude_event_ids={"e2"})
+            exclude_event_ids={"e2"},
+            now=datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc))
         self.assertNotIn("e2", calls)
         self.assertEqual(out["drops"], [])
         self.assertEqual([l["eventId"] for l, _ in out["legs"]],
