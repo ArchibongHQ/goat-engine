@@ -398,18 +398,22 @@ class TestReplay(unittest.TestCase):
     @requires_fixture("runs_2026_12_02")
     def test_2dec_triple_dedups_and_others_untouched(self):
         # C-plus (F-350/F-351): every assigned selection is
-        # slip-eligible, so the 2 Dec pool fills every category to
-        # its band/max; leg sets stay distinct and nothing
-        # dedup-empties. Counts measured on the rebuilt board;
-        # band floors/ceilings hold (100.64 / 1052.81 / 21752.03).
+        # slip-eligible (labels penalty-rank; corners family out
+        # while the corners flag is OFF, 14 Dec 2026). Doctrine
+        # EV ranking + 35% handicap cap (14 Dec audit-live,
+        # PR #363) re-rank the pool: counts re-measured on the
+        # rebuilt board (hundred 31 legs @101.71 in band; thousand
+        # 40-cap @461.50, floor shortfall reported and renamed to
+        # achieved odds; twenty 40 @33132.32). Leg sets stay
+        # distinct and nothing dedup-empties.
         verdicts, cfg, league_table = load_day("2026-12-02")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
-        expected_counts = {"three_odds": 0, "hundred_odds": 22,
-                           "thousand_odds": 35, "lottery_ticket": 40,
-                           "twenty_thousand_odds": 39,
+        expected_counts = {"three_odds": 0, "hundred_odds": 31,
+                           "thousand_odds": 40, "lottery_ticket": 40,
+                           "twenty_thousand_odds": 40,
                            "defensible_10": 10, "match_result_10": 10,
-                           "halves_10": 10, "corners_10": 7,
+                           "halves_10": 10, "corners_10": 0,
                            "xg_10": 0, "overnight": 0}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
@@ -423,7 +427,7 @@ class TestReplay(unittest.TestCase):
             built, slip_builder.display_map(cfg))
         by_cat = {s["category"]: s for s in doc["slips"]}
         self.assertEqual(len(by_cat["lottery_ticket"]["legs"]), 40)
-        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 39)
+        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 40)
         self.assertTrue(by_cat["xg_10"]["empty_reason"])
 
     @requires_fixture("runs_2026_12_07")
@@ -431,14 +435,15 @@ class TestReplay(unittest.TestCase):
         # C-plus (F-350/F-351) + D-17 routing: every assigned
         # selection is slip-eligible, non-senior legs route to
         # NONSENIOR (11 of them, Premier League Cup / U21 / U23),
-        # hundred_odds reaches its [100,200) band in 11 senior legs
+        # hundred_odds reaches its [100,200) band in 12 senior legs
+        # (doctrine EV ranking, 14 Dec audit-live PR #363)
         # and defensible_10 holds a different 10, so no pair dedups
         # and no non-senior leg sits on any senior slip.
         verdicts, cfg, league_table = load_day("2026-12-07")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
         kept = built["hundred_odds"]
-        self.assertEqual(len(kept["legs"]), 11)  # band [100,200) at 126.54
+        self.assertEqual(len(kept["legs"]), 12)  # band [100,200) at 121.81
         prod = 1.0
         for v in kept["legs"]:
             prod *= float(v["odds"])
@@ -462,15 +467,17 @@ class TestReplay(unittest.TestCase):
             for v in slip["legs"]:
                 self.assertFalse(slip_builder.is_nonsenior_leg(v),
                                  (name, v["eventId"]))
-        # Full board counts under C-plus eligibility, measured on
-        # the rebuilt board: lottery fills to 40, band slips reach
-        # their bands distinct from it, family slips fill to 10;
-        # nothing dedup-empties.
-        expected_counts = {"three_odds": 0, "thousand_odds": 17,
+        # Full board counts under C-plus eligibility + doctrine EV
+        # ranking (14 Dec audit-live, PR #363) and corners flag OFF,
+        # measured on the rebuilt board: lottery fills to 40, band
+        # slips reach their bands distinct from it, family slips
+        # fill to 10 (corners_10 empty, flag OFF); nothing
+        # dedup-empties.
+        expected_counts = {"three_odds": 0, "thousand_odds": 23,
                            "lottery_ticket": 40,
-                           "twenty_thousand_odds": 27,
+                           "twenty_thousand_odds": 29,
                            "match_result_10": 10, "halves_10": 10,
-                           "corners_10": 10, "xg_10": 0, "overnight": 6}
+                           "corners_10": 0, "xg_10": 0, "overnight": 6}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
             self.assertNotIn("duplicate_of", built[name], name)

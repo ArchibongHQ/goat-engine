@@ -297,24 +297,27 @@ class TestXgSlipProof(unittest.TestCase):
     def test_xg_slip_fills_10_of_10_on_5_dec(self):
         # C-plus (F-350/F-351): every assigned selection is
         # slip-eligible (labels penalty-rank), and FotMob xG counts
-        # for presence (F-351), so the 5 Dec xG pool is 77 and the
-        # slip fills its 10 cleanest-first.
+        # for presence (F-351), so the 5 Dec xG pool is 77. The
+        # doctrine handicap cap (14 Dec audit-live, PR #363) then
+        # caps handicap legs at 35%: 4/10 -> 3/9, dropping one leg
+        # because no story-aligned non-handicap alternative is
+        # stamped on this legacy board (story flags absent), so
+        # the slip books 9 cleanest-first.
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
         self.assertEqual(len(with_xg), 77,
                          "5 Dec board: 77 eligible legs carry xG")
-        self.assertEqual(len(xg_slip["legs"]), 10)
+        self.assertEqual(len(xg_slip["legs"]), 9)
         self.assertIsNone(xg_slip["shortfall"])
         for v in xg_slip["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
-        self.assertAlmostEqual(xg_slip["combined_odds"], 3.54, places=2)
+        self.assertAlmostEqual(xg_slip["combined_odds"], 4.76, places=2)
         self.assertEqual(
             [v["eventId"] for v in xg_slip["legs"]],
-            ["sr:match:73018778", "sr:match:72204004", "sr:match:72201756",
-             "sr:match:72340112", "sr:match:72083170", "sr:match:72204000",
-             "sr:match:72201762", "sr:match:72340110", "sr:match:72346448",
-             "sr:match:72201754"])
+            ["sr:match:73018778", "sr:match:72204004", "sr:match:72340112",
+             "sr:match:67015512", "sr:match:72202754", "sr:match:72758398",
+             "sr:match:72204356", "sr:match:72203998", "sr:match:72758392"])
 
     def test_board_has_13_slips_in_board_order_flag_off(self):
         # Flag OFF (default): top_5 builds only when the Phase 4 flag
