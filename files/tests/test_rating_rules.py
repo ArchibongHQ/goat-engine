@@ -37,14 +37,25 @@ LIVE = os.path.expanduser(
 #       no new use, verified by grep + scan.
 EXPECTED_LIVE_HITS = {
     "model_core.py": [],
-    "story_selector.py": [],
+    "story_selector.py": [(1747, "league_position"),
+                          (1750, "league_position"),
+                          (3898, "league_position"),
+                          (3899, "league_position"),
+                          (3901, "league_position"),
+                          (3902, "league_position")],  # 14 Dec livescore wiring
+                        # (d4ba4c4): position read into feats["livescore"]
+                        # (1747/1750) and cited in rationale only
+                        # (3898-3902); form_rating is the story signal,
+                        # league_position never feeds a rating/probability.
+                        # Verified by grep: no other league_position use
+                        # in story_selector.py.
     "goat_scoring.py": [],
     "goat_merge.py": [],
     "ne2_packet_adapter.py": [],
     "learning.py": [],
     "engine/goat_verifier_rederive.py": [],  # moved under engine/ (Phase 5)
     "verify_board.py": [],
-    "analyse_batch4.py": [(541, "ppg"), (542, "league_position")],  # live file reads
+    "analyse_batch4.py": [(482, "ppg"), (483, "league_position")]  # re-pinned 15 Dec 2026: driver slimming shifted same two reads (live==repo scan 482/483); was 541/542.,  # live file reads
                         # ppg/league_position at 541/542 (verified by grep + scan;
                         # +1 line shift 11 Dec 2026, same two reads).
                         # Re-pinned 11 Dec 2026 (replacement-board live sync):
@@ -54,8 +65,8 @@ EXPECTED_LIVE_HITS = {
                         # F9 (9 Dec 2026): the added `import draw_rule` line moved
                         # the reads 459/460 -> 460/461. Same two reads, no new use,
                         # verified by grep + scan.
-    "build_batch5.py": [(603, "ppg"),
-                        (604, "league_position")],  # live file reads
+    "build_batch5.py": [(581, "ppg"),
+                        (582, "league_position")]  # re-pinned 15 Dec 2026, same reads (live==repo scan 581/582); was 603/604.,  # live file reads
                         # ppg/league_position at 603/604 (verified by grep + scan;
                         # +1 line shift 11 Dec 2026, same two reads).
                         # Repo and live agree here (both 602/603). The F-264 pin of
