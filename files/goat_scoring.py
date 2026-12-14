@@ -602,6 +602,75 @@ def non_goal_lambda(ngr, family, prior, venue_adjust=False):
     return (lh, la, lh + la, n), prov
 
 
+def monotone_band_map_enabled():
+    """True when the monotone piecewise-linear band map is live.
+
+    False (default) = the step map exactly as before, byte-identical.
+    Set True ONLY via the GOAT_MONOTONE_BAND_MAP env var (1/true/yes).
+    The adjusted confidence feeds ranking (combined-score Edge and
+    Confidence components, story near-tie on calibrated edge, slip
+    order), so this ships shadow-first: flag OFF until the golden
+    diff on a delivered board is reviewed and the flip is approved.
+    """
+    return os.environ.get("GOAT_MONOTONE_BAND_MAP", "").strip().lower() in ("1", "true", "yes")
+
+
+def _pava(values):
+    """Pool-adjacent-violators: least-squares non-decreasing fit."""
+    blocks = []  # [sum, count]
+    for v in values:
+        blocks.append([float(v), 1])
+        while len(blocks) > 1 and (blocks[-2][0] / blocks[-2][1]
+                                   > blocks[-1][0] / blocks[-1][1]):
+            s, n = blocks.pop()
+            blocks[-1][0] += s
+            blocks[-1][1] += n
+    out = []
+    for s, n in blocks:
+        out.extend([s / n] * n)
+    return out
+
+
+_ANCHOR_CACHE = {}
+
+
+def _band_map_anchors(table):
+    """(midpoint_pct, adjusted_pct) anchors for a band table: each
+    band's midpoint minus its discount, PAVA-pooled so the anchors
+    are non-decreasing even if a future table's discounts are not."""
+    key = tuple(table)
+    if key not in _ANCHOR_CACHE:
+        xs = [(low + high) / 2.0 * 100.0 for low, high, _l, _d in table]
+        ys = _pava([x - discount
+                    for x, (_lo, _hi, _l, discount) in zip(xs, table)])
+        _ANCHOR_CACHE[key] = list(zip(xs, ys))
+    return _ANCHOR_CACHE[key]
+
+
+def monotone_calibrated_pct(pct, table=None):
+    """Monotone calibration map (percent in, percent out): piecewise
+    linear through the PAVA-pooled band-midpoint anchors, end segments
+    extrapolated, clipped to [1, 99]. Replaces the step map's two
+    defects: a higher claimed confidence can no longer map below a
+    lower one at a band boundary (step map: 69.99 -> 60.99 but
+    70.00 -> 58.00 on PLAN_BANDS), and low claims no longer map to
+    negative probabilities (step map: 5 -> -28)."""
+    if table is None:
+        table = F7_INTERIM_BANDS if F7_INTERIM_ENABLED else PLAN_BANDS
+    anchors = _band_map_anchors(table)
+    x = float(pct)
+    if x <= anchors[0][0]:
+        (x0, y0), (x1, y1) = anchors[0], anchors[1]
+    elif x >= anchors[-1][0]:
+        (x0, y0), (x1, y1) = anchors[-2], anchors[-1]
+    else:
+        for (x0, y0), (x1, y1) in zip(anchors, anchors[1:]):
+            if x0 <= x <= x1:
+                break
+    y = y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return min(99.0, max(1.0, y))
+
+
 def band_gap(implied_pct):
     """Band discount (points) for a margin-removed implied probability
     in PERCENT (0..100). Single definition of the SS15 interim map.
@@ -613,9 +682,16 @@ def band_gap(implied_pct):
     F7-interim: when F7_INTERIM_ENABLED is True, the discount comes
     from the backtest-fitted F7_INTERIM_BANDS table instead (same
     bands, fitted discounts). Default False — the interim map stays.
+
+    Monotone map: when monotone_band_map_enabled() is True, the
+    discount is implied minus monotone_calibrated_pct(implied) on the
+    same active table, so x - band_gap(x) is the monotone map. Flag
+    OFF (default) returns the step discount unchanged.
     """
     table = F7_INTERIM_BANDS if F7_INTERIM_ENABLED else PLAN_BANDS
     imp = float(implied_pct)
+    if monotone_band_map_enabled():
+        return imp - monotone_calibrated_pct(imp, table)
     for low, high, _label, discount in table:
         if low * 100 <= imp < high * 100:
             return discount
@@ -1432,7 +1508,11 @@ def confidence_from_raw(raw_pct, implied_pct, corner=False,
     # raw 97.4 - (-3.8) = 101.2 on the 9 Dec board). The correction
     # saturates at 100; it never invents certainty beyond it. Same
     # bound the Tier 1 c_hat already applies (tier1_ratings.py:444,
-    # clipped to [1, 99]); this is the batch-driver seam.
+    # clipped to [1, 99]); this is the batch-driver seam. With the
+    # monotone band map on, the clip tightens to that same [1, 99]:
+    # a printed confidence is never 0 or 100.
+    if monotone_band_map_enabled():
+        return min(99.0, max(1.0, conf))
     return min(100.0, max(0.0, conf))
 
 
