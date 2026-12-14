@@ -16,7 +16,8 @@ Severity:
   LIVE on today's board, not shadow — global-argmax selection (story
   assignment no longer gates the pick) and Under-direction selections
   allowed. R17 therefore records every Under selection as a labelled
-  WARN (doctrine:under_allowed), never a FAIL; R29 story deviations
+  FAIL (rule 17 never-Under preserved 14 Dec 2026 conflict
+  resolution); R29 story deviations
   WARN only when labelled (the violation itself, or a doctrine marker,
   in gate_labels / doctrine fields) and FAIL when unlabelled, mirroring
   R27 — an unlabelled violation is untruthful board state, whatever the
@@ -84,8 +85,8 @@ Fail-closed design (every hole the 1 Dec review found, closed):
 Checks:
   R11  every verdict keyed by a unique sr:match eventId.
   R17  Under-direction selections allowed live (14 Dec 2026 override);
-       each is recorded as a labelled WARN (doctrine:under_allowed)
-       and counted, never silently shipped and never a FAIL.
+       each is a HARD FAIL (never-Under standing rule preserved;
+       global-argmax go-live does not override rule 17).
   R25  every DNB/DC verdict carries structured p_win / p_draw, and its
        recorded EV edge matches the EV edge within +/-1.5 pts. NE6: the EV
        edge is read from ev_value (raw_edge now follows the single
@@ -792,15 +793,13 @@ def main():
                 continue
 
             # --- SELECTION checks ---
-            # R17 live doctrine (Peter override, 14 Dec 2026): Under
-            # allowed, recorded labelled and counted — never a FAIL,
-            # never silent. is_under stays the classifier so grading
-            # and the doctrine count keep one definition.
+            # R17 HARD (never-Under standing rule preserved in the
+            # 14 Dec 2026 conflict resolution): global-argmax goes
+            # live, Under-direction picks pivot to the best non-Under
+            # alternative and never ship. Any Under selection FAILs.
             if is_under(x):
-                warns.append(
-                    f"R17 {tag}: Under-direction selection "
-                    f"{x.get('market')} {x.get('outcome')} @{x.get('odds')} "
-                    f"[labelled, doctrine:under_allowed]")
+                fail(f"R17 {tag}: Under-direction selection "
+                     f"{x.get('market')} {x.get('outcome')} @{x.get('odds')}")
 
             bd = x.get("score_breakdown") or {}
             if not bd:

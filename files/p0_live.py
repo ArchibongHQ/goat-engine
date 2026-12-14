@@ -3,10 +3,12 @@
 
 Don't shadow: the P0 rivals go live on today's board.
   * shadow_books global-argmax is the LIVE selection path: per fixture
-    the unrestricted argmax candidate (combined score, every family,
-    Under-direction allowed) replaces the story-assigned pick.
-    No-Under (rule 17) is retired as a HARD gate by owner override;
-    Under picks are labelled p0_live.under_direction, never blocked.
+    the argmax candidate (combined score, every family) replaces the
+    story-assigned pick -- restricted to non-Under-direction
+    candidates. Rule 17 never-Under is preserved (14 Dec 2026
+    conflict resolution): an Under argmax pivots to the best
+    non-Under alternative, recorded pivoted/original_under_market,
+    and validator R17 stays HARD FAIL for any Under selection.
   * devig Shin (3-way) / power (otherwise) is the LIVE fair price:
     implied_prob / raw_edge are repriced from the picked market's full
     outcome set in events.json (devig_shadow.shadow_record, decides
@@ -86,6 +88,150 @@ def devig_live_record(event, verdict, date):
     return rec
 
 
+
+LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
+
+
+def is_under_pick(market, outcome, family=None):
+    """Under-direction, mirroring validate_board.is_under (R17 HARD).
+
+    One classifier contract: any pick this returns True for must
+    never ship; the global-argmax pool excludes it and pivot_unders
+    replaces a shipped one. Corners Under counts (validator arm via
+    Total/Over/Under name), Both Halves Over No counts, Or Under
+    combos count."""
+    m, o = (market or ""), str(outcome or "")
+    fam = (family or "").strip().lower()
+    if "Both Halves Under" in m and o == "Yes":
+        return True
+    if "Both Halves Over" in m and o == "No":
+        return True
+    if "Or Under" in m:
+        return True
+    if any(marker in m for marker in ("GG/NG", "BTTS", "Both Teams")):
+        oc = o.replace(" ", "").lower()
+        if oc == "no" or oc.endswith("&no"):
+            return True
+    if fam in ("totals", "asian_totals", "team_totals") and o.startswith("Under"):
+        return True
+    if ("Total" in m or "Over/Under" in m or "O/U" in m) and "Under" in o:
+        return True
+    if "Goal Bounds" in m and o.replace(" ", "") in LOW_GOAL_BOUNDS:
+        return True
+    if "To Score In Both Halves" in m and o == "No":
+        return True
+    if "To Win Either Half" in m and o == "No":
+        return True
+    if "Result" in m and "Total Goals" in m and "Under" in o:
+        return True
+    return False
+
+
+def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
+    """Pivot every Under-direction SELECTION to its best non-Under
+    alternative (highest combined score in the candidate pool).
+
+    Rule 17 preserved: returns (report, devig_records); report
+    blockers name any fixture that could not pivot -- it stays
+    Under and validator R17 FAILs, never silently allowed."""
+    import goat_merge as gm
+    events_by_id = events_by_id or {}
+    rep = {"pivoted": 0, "blockers": [], "pivots": []}
+    devig_records = []
+    for v in verdicts:
+        if v.get("verdict") != "SELECTION":
+            continue
+        if not is_under_pick(v.get("market"), v.get("outcome"),
+                             v.get("market_family")):
+            continue
+        eid = v.get("eventId")
+        original = "%s %s" % (v.get("market") or "", v.get("outcome") or "")
+        entry = cand_by_eid.get(eid)
+        if entry is None:
+            rep["blockers"].append({"eventId": eid, "home": v.get("home"),
+                                    "original": original,
+                                    "reason": "no candidate pool"})
+            continue
+        dp_list, model = gm.normalise_candidates(entry)
+        pool = [c for c in dp_list
+                if _num(c.get("combined_score")) is not None
+                and _num(c.get("odds")) and c["odds"] > 1.0
+                and not is_under_pick(c.get("market"), c.get("outcome"),
+                                      c.get("family"))]
+        if not pool:
+            rep["blockers"].append({"eventId": eid, "home": v.get("home"),
+                                    "original": original,
+                                    "reason": "no non-Under candidate"})
+            continue
+        best = max(pool, key=lambda c: c["combined_score"])
+        counts = {}
+        ok = gm._swap_pick(
+            v, best, model, events_by_id.get(eid),
+            "Rule 17 pivot (14 Dec 2026 conflict resolution): Under "
+            "argmax %s pivoted to best non-Under alternative "
+            "(combined %.2f over %d non-Under candidates); "
+            "never-Under standing rule preserved."
+            % (original, best["combined_score"], len(pool)), counts)
+        if not ok or is_under_pick(v.get("market"), v.get("outcome"),
+                                   v.get("market_family")):
+            rep["blockers"].append({"eventId": eid, "home": v.get("home"),
+                                    "original": original,
+                                    "reason": "swap blocked %s" % counts})
+            continue
+        v["pivoted"] = True
+        v["original_under_market"] = original
+        v["pivot_record"] = {"original_under_market": original,
+                             "pivoted_to": "%s %s" % (v["market"],
+                                                      v["outcome"]),
+                             "pool_non_under": len(pool),
+                             "combined_score": best["combined_score"]}
+        v["rationale"] = (
+            "Assigned market: %s %s @ %.2f. Rule 17 pivot: the "
+            "global-argmax pick was Under-direction (%s); pivoted to "
+            "the best non-Under alternative (combined %.2f). "
+            "Never-Under standing rule preserved."
+            % (v["market"], v["outcome"], v["odds"], original,
+               best["combined_score"]))
+        p0 = dict(v.get("p0_live") or {})
+        p0.update({"selector": "global_argmax",
+                   "under_direction": False,
+                   "pivoted_from_under": original,
+                   "argmax_combined_score": best["combined_score"],
+                   "pool_size": len(pool)})
+        v["p0_live"] = p0
+        sp = v.get("story_pick") or {}
+        exact = (v.get("market"), v.get("outcome")) == (
+            sp.get("market"), sp.get("outcome"))
+        v["story_exact_match"] = bool(exact)
+        aligned = exact or (sp.get("family")
+                            and v.get("market_family") == sp.get("family"))
+        v["story_aligned_fallthrough"] = bool(aligned and not exact)
+        rec = devig_live_record(events_by_id.get(eid), v, date)
+        if rec is not None:
+            devig_records.append(rec)
+            old_imp = _num(v.get("implied_prob"))
+            v["implied_prob"] = round(rec["picked_p_fair"] * 100.0, 1)
+            if old_imp is not None and _num(v.get("raw_edge")) is not None:
+                v["raw_edge"] = round(
+                    v["raw_edge"] - (v["implied_prob"] - old_imp), 1)
+            v["p_fair_live"] = rec["picked_p_fair"]
+            v["devig_method_live"] = rec["method"]
+            v["edge_live_pts"] = v.get("raw_edge")
+        try:
+            import board_gate as _bg
+            _bg.reconcile_reasons(v)
+            _bg._label_selection(v, _bg.selection_violations(v))
+        except Exception:
+            pass
+        rep["pivoted"] += 1
+        rep["pivots"].append({"eventId": eid, "home": v.get("home"),
+                              "from": original,
+                              "to": "%s %s @ %s" % (v["market"],
+                                                    v["outcome"],
+                                                    v["odds"])})
+    return rep, devig_records
+
+
 def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env=None):
     """Swap each SELECTION verdict to its global-argmax candidate.
 
@@ -114,7 +260,9 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
         dp_list, model = gm.normalise_candidates(entry)
         pool = [c for c in dp_list
                 if _num(c.get("combined_score")) is not None
-                and _num(c.get("odds")) and c["odds"] > 1.0]
+                and _num(c.get("odds")) and c["odds"] > 1.0
+                and not is_under_pick(c.get("market"), c.get("outcome"),
+                                      c.get("family"))]
         if not pool:
             rep["no_candidates"] += 1
             continue

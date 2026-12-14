@@ -78,40 +78,34 @@ class TestCleanBoard(unittest.TestCase):
 
 
 class TestR17(unittest.TestCase):
-    # Live doctrine (Peter override, 14 Dec 2026): Under allowed.
-    # R17 still CLASSIFIES every Under-direction shape below (the
-    # predicate is unchanged) but records it as a labelled WARN
-    # (doctrine:under_allowed) — exit 0, never a FAIL, never silent.
-    # These tests pin the classifier, not the old ban.
+    # Rule 17 never-Under preserved (14 Dec 2026 conflict
+    # resolution): every Under-direction shape below is a HARD
+    # R17 FAIL, exit 1. These tests pin classifier + ban.
     def test_second_half_total_under_is_under(self):
         v = verdict(market="2nd Half - Total", market_family="totals", outcome="Under 2.5")
         code, out = run_validator([v])
-        self.assertEqual(code, 0, out)
-        self.assertIn("WARN R17", out)
-        self.assertIn("doctrine:under_allowed", out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
 
     def test_second_half_away_team_total_under_is_under(self):
         v = verdict(market="2nd Half - Away Team Total", market_family="team_totals",
                     outcome="Under 1.5")
         code, out = run_validator([v])
-        self.assertEqual(code, 0, out)
-        self.assertIn("WARN R17", out)
-        self.assertIn("doctrine:under_allowed", out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
 
     def test_both_halves_over_no_is_under(self):
         v = verdict(market="Both Halves Over 1.5", market_family="both_halves", outcome="No")
         code, out = run_validator([v])
-        self.assertEqual(code, 0, out)
-        self.assertIn("WARN R17", out)
-        self.assertIn("doctrine:under_allowed", out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
 
     def test_double_chance_and_total_under_is_under(self):
         v = verdict(market="Double Chance & Total", market_family="totals",
                     outcome="1X & Under 2.5")
         code, out = run_validator([v])
-        self.assertEqual(code, 0, out)
-        self.assertIn("WARN R17", out)
-        self.assertIn("doctrine:under_allowed", out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
 
     def test_over_is_not_under(self):
         v = verdict(market="Over/Under", outcome="Over 2.5")
@@ -134,10 +128,9 @@ class TestR17(unittest.TestCase):
             with self.subTest(market=market, outcome=outcome):
                 v = verdict(market=market, market_family="goal_bounds", outcome=outcome)
                 code, out = run_validator([v])
-                self.assertEqual(code, 0, out)
-                self.assertIn("WARN R17", out)
-                self.assertIn("doctrine:under_allowed", out)
-
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL R17", out)
+        
     def test_goal_bounds_team_variant_goals_happen_is_not_under(self):
         v = verdict(market="Goal Bounds - Away", market_family="goal_bounds", outcome="2-3+")
         code, out = run_validator([v])
@@ -149,9 +142,8 @@ class TestR17(unittest.TestCase):
         v = verdict(market="Away To Score In Both Halves", market_family="halves",
                     outcome="No")
         code, out = run_validator([v])
-        self.assertEqual(code, 0, out)
-        self.assertIn("WARN R17", out)
-        self.assertIn("doctrine:under_allowed", out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
 
     def test_to_score_in_both_halves_yes_is_not_under(self):
         v = verdict(market="Home To Score In Both Halves", market_family="halves",
@@ -162,7 +154,8 @@ class TestR17(unittest.TestCase):
     def test_goal_bounds_0_2_is_under(self):
         v = verdict(market="Goal Bounds", market_family="goal_bounds", outcome="0-2")
         code, out = run_validator([v])
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
 
     GG_NG_VARIANTS = [
         ("1st Half - GG/NG", "No"),
@@ -187,10 +180,9 @@ class TestR17(unittest.TestCase):
             with self.subTest(market=market, outcome=outcome):
                 v = verdict(market=market, market_family="btts", outcome=outcome)
                 code, out = run_validator([v])
-                self.assertEqual(code, 0, out)
-                self.assertIn("WARN R17", out)
-                self.assertIn("doctrine:under_allowed", out)
-
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL R17", out)
+        
     def test_gg_ng_variant_names_with_yes_outcome_are_not_under(self):
         # R17 predicate, asserted directly: the Yes side of a GG/NG
         # variant is not Under-direction. A2: btts is a kept family
