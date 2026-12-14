@@ -476,7 +476,7 @@ class TestTier1(unittest.TestCase):
         self.assertEqual(jr["joint_input"], "p_model")
         self.assertAlmostEqual(jr["joint_hit_rate"], 0.738 ** 4,
                                places=4)
-        self.assertAlmostEqual(jr["joint_c_hat"], 0.776 ** 4, places=4)
+        self.assertAlmostEqual(jr["joint_c_hat"], 0.774 ** 4, places=4)  # monotone map c_hat 77.4 (14 Dec 2026)
         self.assertAlmostEqual(jr["market_implied_joint"], 0.729 ** 4,
                                places=4)
         self.assertAlmostEqual(jr["break_even"], 1.0 / 1.30 ** 4,
@@ -503,8 +503,8 @@ class TestTier1(unittest.TestCase):
                 "selection_desc": "Over 1.5", "market_id": "18"})
             self.assertNotIn("goal_verifier", v)
             self.assertEqual(v["p_model_pct"], 73.8)
-            self.assertEqual(v["c_hat"], 77.6)
-            self.assertEqual(v["confidence"], 77.6)
+            self.assertEqual(v["c_hat"], 77.4)  # monotone map
+            self.assertEqual(v["confidence"], 77.4)
 
     def test_empty_when_no_qualifying_over_1_5(self):
         # No totals reason at all -> empty. A selected Over 1.5 pick

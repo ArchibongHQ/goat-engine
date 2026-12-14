@@ -44,7 +44,7 @@ EXPECTED_LIVE_HITS = {
     "learning.py": [],
     "engine/goat_verifier_rederive.py": [],  # moved under engine/ (Phase 5)
     "verify_board.py": [],
-    "analyse_batch4.py": [(541, "ppg"), (542, "league_position")],  # live file reads
+    "analyse_batch4.py": [(472, "ppg"), (473, "league_position")],  # re-pinned 14 Dec 2026: P0 driver slimming shifted same two reads; live==repo verified by grep+scan. Was 541/542.
                         # ppg/league_position at 541/542 (verified by grep + scan;
                         # +1 line shift 11 Dec 2026, same two reads).
                         # Re-pinned 11 Dec 2026 (replacement-board live sync):
@@ -54,8 +54,8 @@ EXPECTED_LIVE_HITS = {
                         # F9 (9 Dec 2026): the added `import draw_rule` line moved
                         # the reads 459/460 -> 460/461. Same two reads, no new use,
                         # verified by grep + scan.
-    "build_batch5.py": [(603, "ppg"),
-                        (604, "league_position")],  # live file reads
+    "build_batch5.py": [(572, "ppg"),
+                        (573, "league_position")],  # re-pinned 14 Dec 2026, same reads, was 603/604.  # live file reads
                         # ppg/league_position at 603/604 (verified by grep + scan;
                         # +1 line shift 11 Dec 2026, same two reads).
                         # Repo and live agree here (both 602/603). The F-264 pin of
