@@ -171,6 +171,16 @@ def is_dnb(v):
         "draw no bet" in (v.get("market") or "").lower()
 
 
+def is_dc(v):
+    """Double Chance (incl. half DC and DC & Total combos): win/lose
+    only, never a push. A stale p_push carried from a DNB story pick
+    must not price a DC leg (14 Dec 2026: Kampala DC 12 carried the
+    DNB Home push 25.7%, so EV printed +4.4 against the validator's
+    -4.9 and the board was withheld)."""
+    return _family(v) == "double_chance" or \
+        "double chance" in (v.get("market") or "").lower()
+
+
 def is_halves(v):
     if _family(v) in HALVES_FAMILIES:
         return True
@@ -189,6 +199,8 @@ def _pct(x):
 
 def push_prob(v):
     """P(push) percent on the single EV basis."""
+    if is_dc(v):
+        return 0.0
     if is_dnb(v):
         p = _pct(v.get("p_draw"))
         if p is not None:
@@ -329,6 +341,36 @@ def normalise(v):
     if implied <= 1.0:
         implied = round(implied * 100.0, 1)
         v["implied_prob"] = implied
+    # Overlapping-outcome devig corruption repair (14 Dec 2026):
+    # proportional de-vig across non-exclusive outcomes (Double
+    # Chance 1X/12/X2, Excluded Goals, Goal Bounds) understates the
+    # implied probability by 2-5x (Kampala DC 12 @1.28 recorded
+    # implied 35.79%), manufacturing value edge. A de-vigged implied
+    # below 75% of the raw 100/odds cannot be a partition price.
+    # Repair from the recorded evaluated_families best_line for the
+    # same market/outcome (the analysis-stage implied, untouched by
+    # the refresh), scaled by the odds move; never invent a margin.
+    _odds_now = _num(v.get("odds"))
+    if _odds_now and _odds_now > 1.0 and \
+            implied < 0.75 * (100.0 / _odds_now):
+        for _rec in (v.get("evaluated_families") or {}).values():
+            _bl = (_rec or {}).get("best_line") or {} \
+                if isinstance(_rec, dict) else {}
+            if _bl.get("market") == v.get("market") and \
+                    _bl.get("outcome") == v.get("outcome"):
+                _bl_impl = _num(_bl.get("implied_prob"))
+                _bl_odds = _num(_bl.get("odds"))
+                if _bl_impl and _bl_odds and _bl_odds > 1.0 and \
+                        _bl_impl >= 0.75 * (100.0 / _bl_odds):
+                    _repaired = round(
+                        min(99.9, _bl_impl * _bl_odds / _odds_now), 2)
+                    v["implied_prob_repaired"] = {
+                        "from": implied, "to": _repaired,
+                        "source": "evaluated_families best_line "
+                                  "implied scaled by odds move"}
+                    implied = _repaired
+                    v["implied_prob"] = implied
+                break
     unshrunk = _num(v.get("raw_prob_unshrunk"))
     claimed = unshrunk if unshrunk is not None else raw_in
     v["claimed_raw_edge_pts"] = round(claimed - implied, 1)

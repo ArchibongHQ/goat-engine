@@ -32,10 +32,13 @@ first failure stops the run and is the refusal reason):
   G2 run_artifacts — booking_<date>.json, codes.json and verdicts.json
      all exist and parse in the run folder. Missing/unparseable file
      names the file in the refusal.
-  G3 verifier_verdict — the board was not withheld: no
-     withheld_<date>.json in the run folder; checklist.json exists and
-     its book-live / book-verify items are PASS; any verify_*.json
-     report present does not carry a WITHHELD/FAIL verdict.
+  G3 verifier_verdict — the board is not under an open WITHHELD event:
+     withheld_<date>.json, if present, is keyed on its status field (a
+     fixed/resolved event is retained history and does not block; a
+     withheld, corrupt, or unknown-status record refuses fail-closed);
+     checklist.json exists and its book-live / book-verify items are
+     PASS; any verify_*.json report present does not carry a
+     WITHHELD/FAIL verdict.
   G4 journal_loadable — booking_<date>_journal.json, if present,
      parses as a JSON object. A corrupt journal refuses (recodes exit 2).
   G5 slip_actually_missing — the named slip has legs/requested > 0 and
@@ -67,6 +70,7 @@ Stdlib only.
 import json
 import os
 import re
+from collections import namedtuple
 
 MAX_LEGS_PER_SLIP = 40          # plan ceiling: 40, never a quota
 MIN_REASON_CHARS = 12           # mirrors the E8 recodes tool
@@ -296,16 +300,110 @@ class GateResult:
         return "; ".join("%s: %s" % (c["gate"], c["detail"]) for c in failed)
 
 
+
+WithheldState = namedtuple(
+    "WithheldState", ["state", "blocking", "detail", "status", "path"])
+
+_CLEARED_STATUSES = frozenset({"fixed", "resolved"})
+
+
+def withheld_event_state(run_dir, date):
+    """Status-keyed state of withheld_<date>.json in run_dir.
+
+    The event file is append-only history and is never deleted;
+    resolving flips its status. Readers must therefore key on the
+    status field, never on file existence. Returns a WithheldState
+    and never raises for a bad event file:
+
+      "withheld"     status == "withheld"             -> blocking
+      "cleared"      status in {"fixed", "resolved"}  -> not blocking
+      "absent"       no event file for the date       -> not blocking
+                     (a normal day has no event; the checklist gate
+                     behind this check remains the fail-closed layer)
+      "unverifiable" file present but corrupt / not a JSON object /
+                     status missing or unknown / status contradicts
+                     the fixed flag / run_date mismatch / unreadable
+                                                        -> blocking
+    """
+    path = os.path.join(run_dir, "withheld_%s.json" % date)
+    if not os.path.exists(path):
+        return WithheldState(
+            "absent", False,
+            "no withheld_%s.json — no WITHHELD event recorded" % date,
+            None, path)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            event = json.load(fh)
+    except (ValueError, OSError) as exc:
+        return WithheldState(
+            "unverifiable", True,
+            "WITHHELD event withheld_%s.json exists but is unreadable "
+            "(%s) — gate state cannot be verified; refusing" % (date, exc),
+            None, path)
+    if not isinstance(event, dict):
+        return WithheldState(
+            "unverifiable", True,
+            "WITHHELD event withheld_%s.json is not a JSON object — "
+            "gate state cannot be verified; refusing" % date,
+            None, path)
+    raw_status = event.get("status")
+    if not isinstance(raw_status, str) or not raw_status.strip():
+        return WithheldState(
+            "unverifiable", True,
+            "WITHHELD event withheld_%s.json has no usable status "
+            "field — gate state cannot be verified; refusing" % date,
+            None, path)
+    status = raw_status.strip().lower()
+    run_date = event.get("run_date")
+    if run_date is not None and str(run_date) != str(date):
+        return WithheldState(
+            "unverifiable", True,
+            "WITHHELD event withheld_%s.json records run_date %r — "
+            "record does not match the date asked about; refusing"
+            % (date, run_date),
+            status, path)
+    fixed_flag = event.get("fixed")
+    if status == "withheld":
+        if fixed_flag is True:
+            return WithheldState(
+                "unverifiable", True,
+                "WITHHELD event withheld_%s.json status is 'withheld' "
+                "but fixed=true — inconsistent record; refusing" % date,
+                status, path)
+        return WithheldState(
+            "withheld", True,
+            "withheld_%s.json status is 'withheld' — the board was "
+            "WITHHELD; no re-book while the gate has failed" % date,
+            status, path)
+    if status in _CLEARED_STATUSES:
+        if fixed_flag is False:
+            return WithheldState(
+                "unverifiable", True,
+                "WITHHELD event withheld_%s.json status is %r but "
+                "fixed=false — inconsistent record; refusing"
+                % (date, status),
+                status, path)
+        return WithheldState(
+            "cleared", False,
+            "withheld_%s.json status is %r — event resolved, history "
+            "retained; not blocking" % (date, status),
+            status, path)
+    return WithheldState(
+        "unverifiable", True,
+        "WITHHELD event withheld_%s.json has unknown status %r — gate "
+        "state cannot be verified; refusing" % (date, raw_status),
+        status, path)
+
+
 def check_verifier_verdict(run_dir, date):
     """G3: was the board withheld, or is its gate state unverifiable?
 
     Returns (passed, detail). Fail-closed: a missing checklist is a
     failure, not an assumption.
     """
-    withheld_path = os.path.join(run_dir, "withheld_%s.json" % date)
-    if os.path.exists(withheld_path):
-        return False, ("withheld_%s.json exists — the board was WITHHELD; "
-                       "no re-book while the gate has failed" % date)
+    ws = withheld_event_state(run_dir, date)
+    if ws.blocking:
+        return False, ws.detail
     checklist_path = os.path.join(run_dir, "checklist.json")
     if not os.path.exists(checklist_path):
         return False, ("checklist.json missing from the run folder — the "

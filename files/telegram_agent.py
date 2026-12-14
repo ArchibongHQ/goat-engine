@@ -545,10 +545,17 @@ def answer_status(run_dir, date):
             lines.append("Codes file: unreadable (ignored).")
     else:
         missing.append("codes.json")
-    withheld_path = os.path.join(run_dir, "withheld_%s.json" % date)
-    if os.path.exists(withheld_path):
-        lines.append("Note: a WITHHELD event exists for this date — "
+    ws = gates.withheld_event_state(run_dir, date)
+    if ws.state == "withheld":
+        lines.append("Note: a WITHHELD event is open for this date — "
                      "ask me \"why withheld\" for the reason.")
+    elif ws.state == "unverifiable":
+        lines.append("Note: a WITHHELD event file exists for this date "
+                     "but cannot be verified — treat the board as "
+                     "withheld.")
+    elif ws.state == "cleared":
+        lines.append("Note: an earlier WITHHELD event for this date "
+                     "was resolved.")
     if missing:
         lines.append("Missing from the run folder: %s — I can't confirm "
                      "those parts." % ", ".join(missing))
@@ -634,9 +641,15 @@ def answer_fixture(run_dir, date, query):
 
 
 def answer_withheld(run_dir, date):
-    """Why the board was withheld, from withheld_<date>.json."""
-    withheld_path = os.path.join(run_dir, "withheld_%s.json" % date)
-    if not os.path.exists(withheld_path):
+    """Why the board was withheld, from withheld_<date>.json.
+
+    Status-keyed like the safety gate: a fixed/resolved event is
+    retained history and is reported as resolved, never as a current
+    WITHHELD board; a corrupt/unknown-status record is reported as
+    unverifiable (treat as withheld), never guessed either way.
+    """
+    ws = gates.withheld_event_state(run_dir, date)
+    if ws.state == "absent":
         checklist_path = os.path.join(run_dir, "checklist.json")
         if os.path.exists(checklist_path):
             try:
@@ -656,13 +669,34 @@ def answer_withheld(run_dir, date):
         return "I have no record of a WITHHELD event for %s, and no " \
                "checklist.json to check — the run folder is missing." % date
     try:
-        event = _load_json(withheld_path)
+        event = _load_json(ws.path)
     except (ValueError, OSError) as exc:
         return "A WITHHELD event exists for %s but its file is " \
-               "unreadable (%s)." % (date, exc)
+               "unreadable (%s) — treat the board as withheld." % (
+                   date, exc)
+    if not isinstance(event, dict):
+        event = {}
     checks = event.get("failing_checks") or event.get("checks") or []
     if isinstance(checks, list):
-        checks = ", ".join(str(c) for c in checks)
+        checks = ", ".join(
+            str(c.get("id") or c) if isinstance(c, dict) else str(c)
+            for c in checks)
+    if ws.state == "cleared":
+        resolved = []
+        if event.get("fixed_at_utc"):
+            resolved.append("resolved %s" % event["fixed_at_utc"])
+        if event.get("superseded_by"):
+            resolved.append("superseded by %s" % event["superseded_by"])
+        return ("The %s board was WITHHELD earlier, but that event "
+                "was resolved%s.\nOriginal failing checks: %s." % (
+                    date,
+                    " (" + ", ".join(resolved) + ")" if resolved else "",
+                    checks or "not recorded"))
+    if ws.state == "unverifiable":
+        return ("A WITHHELD event file exists for %s but cannot be "
+                "verified (%s) — treat the board as withheld.\n"
+                "Failing checks: %s." % (
+                    date, ws.detail, checks or "not recorded"))
     return ("The %s board was WITHHELD.\nFailing checks: %s.\n%s" % (
         date, checks or "not recorded",
         event.get("note") or "A fix is underway — the watcher re-runs "

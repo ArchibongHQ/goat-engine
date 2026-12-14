@@ -5,9 +5,13 @@ or date is baked in. For every SELECTION verdict, re-fetch the event
 from the SportyBet Nigeria event endpoint (or a fresh-enough cached
 copy under <run-dir>/raw/odds/), find the exact booked market /
 specifier / outcome, and update the verdict odds in place. A shipped
-market that is no longer offered becomes a NO_BET gated by
-odds_check_gate in the no_value bucket: the pick had a market and
-data, what failed is the fresh-odds check, so the reason says that.
+market that is no longer offered is a pivot, not a no-bet (C-plus):
+the best story-aligned / penalty-ranked replacement market still
+offered in the fresh payload is assigned (board_gate
+.assign_replacement, never Under, pivot recorded). Only when no
+assignable replacement remains priced does the fixture become a
+NO_BET, coded no_markets -- odds_check_gate is not a C-plus
+exception and is never created (14 Dec 2026 board withheld).
 
 The verdicts write is atomic (temp file in the same directory,
 fsync, os.replace). Fetching uses urllib with a browser User-Agent;
@@ -55,7 +59,7 @@ LISTING_URL = ("https://www.sportybet.com/api/ng/factsCenter/"
 LISTING_MARKET_CHUNK = 6
 LISTING_PAGE_SIZE = 100
 LISTING_PACE = 2.0  # 0.5s triggered 19411 on pages 2+ (6 Dec); 2s clean
-GONE_CODE = "odds_check_gate"
+GONE_CODE = "no_markets"
 GONE_BUCKET = "no_value"
 RATE_LIMIT_BIZ_CODE = 19411
 OK_BIZ_CODES = (None, 10000)
@@ -149,6 +153,17 @@ def find_market_implied(payload, book_as):
                 inv[outcome.get("desc")] = 1.0 / odds
         total = sum(inv.values())
         mine = inv.get(book_as.get("selection_desc"))
+        # Overlapping outcomes are not a partition: Double Chance
+        # 1X/12/X2 inverse odds sum to ~2.17, Excluded Goals to ~5.
+        # Proportional de-vig across them understates implied by
+        # 2-5x and manufactures value edge (14 Dec 2026: Kampala
+        # DC 12 @1.28 implied recorded 35.79%). A partition book
+        # overround sits near 1.0-1.3; above that the implied is
+        # not derivable this way -- return None and keep the
+        # analysis-stage implied (coherence_gate repairs any
+        # already-corrupted record from the best_line basis).
+        if total > 1.30:
+            return None
         return round(100.0 * mine / total, 2) if mine and total else None
     return None
 
@@ -156,11 +171,12 @@ def find_market_implied(payload, book_as):
 def mark_gone(verdict):
     """Turn a SELECTION whose shipped market vanished into a NO_BET.
 
-    The original pick is kept under gated_original_pick for audit;
-    the shipped fields are nulled so no stale market/odds/confidence
-    can be booked or displayed. Truthful gate labelling: the fresh
-    odds check is what failed, so code odds_check_gate, bucket
-    no_value."""
+    Last resort only: callers first try assign_replacement against
+    the fresh payload. The original pick is kept under
+    gated_original_pick for audit; the shipped fields are nulled so
+    no stale market/odds/confidence can be booked or displayed.
+    Code no_markets (a C-plus exception): no assignable market
+    remains priced for this fixture."""
     verdict["gated_original_pick"] = {
         "market": verdict.get("market"),
         "outcome": verdict.get("outcome"),
@@ -174,7 +190,8 @@ def mark_gone(verdict):
     verdict["no_bet_bucket"] = GONE_BUCKET
     verdict["no_bet_reason"] = (
         "No bet (%s): shipped market no longer offered at fresh "
-        "odds check." % GONE_CODE)
+        "odds check and no assignable replacement market remains "
+        "priced." % GONE_CODE)
     evaluated = verdict.get("evaluated_families") or {}
     if isinstance(evaluated, dict):
         for family in evaluated.values():
@@ -264,6 +281,31 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn):
     return "ok"
 
 
+def _rescue_gone(verdict, payload):
+    """Assign a replacement market still offered in the fresh
+    payload; True when assigned. Board-gate import is lazy and
+    defensive: a missing sibling falls back to mark_gone."""
+    try:
+        from board_gate import assign_replacement
+    except Exception:
+        return False
+
+    def price_fn(cand):
+        book_as = {"market_id": cand.get("market_id"),
+                   "specifier": cand.get("specifier") or "",
+                   "selection_desc": cand.get("outcome"),
+                   "market_name": cand.get("market")}
+        price = find_price(payload, book_as)
+        if price is None:
+            return None
+        return price, find_market_implied(payload, book_as)
+
+    try:
+        return bool(assign_replacement(verdict, price_fn=price_fn))
+    except Exception:
+        return False
+
+
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
             include_candidates=False, max_candidates=0,
@@ -307,7 +349,8 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     tiers = [(needs, pace), (rest, pace), (candidates, candidate_pace)]
     stats = {"selections": len(sels), "needs_odds_refresh": len(needs),
              "candidates": len(candidates), "ok": 0, "gone": 0,
-             "candidate_gone": 0, "failed": 0, "rate_limited": 0,
+             "candidate_gone": 0, "rescued": 0, "failed": 0,
+             "rate_limited": 0,
              "pending_needs": 0, "order": []}
     source = "book_fresh_%s" % date if date else "book_fresh"
     queue = [(v, base) for tier, base in tiers for v in tier]
@@ -340,8 +383,11 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                                      source, now_fn)
             if outcome == "gone":
                 if verdict.get("verdict") == "SELECTION":
-                    mark_gone(verdict)
                     stats["gone"] += 1
+                    if _rescue_gone(verdict, payload):
+                        stats["rescued"] += 1
+                    else:
+                        mark_gone(verdict)
                 else:
                     stats["candidate_gone"] += 1
             else:
@@ -540,8 +586,11 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
         if outcome == "ok":
             stats["batch_ok"] += 1
         elif verdict.get("verdict") == "SELECTION":
-            mark_gone(verdict)
             stats["batch_gone"] += 1
+            if _rescue_gone(verdict, got[0]):
+                stats["batch_rescued"] = stats.get("batch_rescued", 0) + 1
+            else:
+                mark_gone(verdict)
         else:
             stats["batch_unresolved"] += 1
     return stats

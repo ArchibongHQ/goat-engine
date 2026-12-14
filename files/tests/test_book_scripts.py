@@ -10,6 +10,7 @@ Run: python3 -m unittest discover -s tests -v
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -322,6 +323,7 @@ class TestMainJournal(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self._saved = {}
         for mod in (V6, O15):
             self._saved[mod] = (mod.RUN, mod.get_json, mod.post_json,

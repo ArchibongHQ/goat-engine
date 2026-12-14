@@ -46,24 +46,24 @@ def verdict(**kw):
 
 
 def run(verdicts, slips=None):
-    d = tempfile.mkdtemp()
-    vp = os.path.join(d, "verdicts.json")
-    with open(vp, "w") as f:
-        json.dump(verdicts, f)
-    argv = ["validate_board.py", vp]
-    if slips is not None:
-        sp = os.path.join(d, "slips.json")
-        with open(sp, "w") as f:
-            json.dump(slips, f)
-        argv += ["--slips", sp]
-    old, sys.argv = sys.argv, argv
-    buf = StringIO()
-    try:
-        with redirect_stdout(buf):
-            code = vb.main()
-    finally:
-        sys.argv = old
-    return code, buf.getvalue()
+    with tempfile.TemporaryDirectory() as d:
+        vp = os.path.join(d, "verdicts.json")
+        with open(vp, "w") as f:
+            json.dump(verdicts, f)
+        argv = ["validate_board.py", vp]
+        if slips is not None:
+            sp = os.path.join(d, "slips.json")
+            with open(sp, "w") as f:
+                json.dump(slips, f)
+            argv += ["--slips", sp]
+        old, sys.argv = sys.argv, argv
+        buf = StringIO()
+        try:
+            with redirect_stdout(buf):
+                code = vb.main()
+        finally:
+            sys.argv = old
+        return code, buf.getvalue()
 
 
 def story_deviating(**kw):

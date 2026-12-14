@@ -163,6 +163,15 @@ class TestEligibilityPhase5(unittest.TestCase):
 
 
 class TestFamilyPools(unittest.TestCase):
+    # Family-pool mechanism incl. corners_10: corners legs only
+    # exist while the corners flag is ON (14 Dec 2026 flag-OFF
+    # exclusion), so these mechanism tests enable it explicitly.
+    def setUp(self):
+        self._corners_env = mock.patch.dict(
+            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+        self._corners_env.start()
+        self.addCleanup(self._corners_env.stop)
+
     def test_family_categories_fill_from_best_lines(self):
         out = build(family_board())
         for name, market in (("corners_10", "Corners - Over/Under"),
@@ -200,9 +209,12 @@ class TestFamilyPools(unittest.TestCase):
         vs = family_board(11)
         # Fixture 10's final pick is itself a corners leg with the
         # highest edge; it must appear once, as the final selection.
+        # Doctrine EV ranking: the leg must also carry the best
+        # lower-bound EV (confidence 75 @1.50), not edge alone.
         vs[10].update(market="Corners - Over/Under", outcome="Over 9.5",
                       market_family="corners", market_id="900100",
-                      specifier="total=9.5", value_edge=50.0)
+                      specifier="total=9.5", value_edge=50.0,
+                      confidence=75.0, raw_prob=75.0)
         vs[10]["bookAs"] = {"market_id": "900100",
                             "market_name": "Corners - Over/Under",
                             "specifier": "total=9.5",
@@ -242,7 +254,12 @@ class TestTwentyThousand(unittest.TestCase):
         vs = []
         for i in range(41):
             odds = 1.30 if i < 40 else 1.60
-            vs.append(mk(i, edge=50.0 - i, odds=odds))
+            v = mk(i, edge=50.0 - i, odds=odds)
+            # Doctrine EV ranking: confidence falls with index so
+            # lower-bound-EV order = edge order = index order.
+            v["confidence"] = 90.0 - i * 0.5 if i < 40 else 55.0
+            v["raw_prob"] = v["confidence"]
+            vs.append(v)
         # tune odds so target is first reached at leg 40
         for v in vs[:40]:
             v["odds"] = 1.285

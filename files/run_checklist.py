@@ -394,6 +394,25 @@ def category_rank_key(cat, leg, verdict=None):
     return _sb.category_rank_key(cat, x)
 
 
+def slip_rank_keys(cat, key, legs, verdict_by_id):
+    """Rank keys for every leg of one slip, in slip order.
+
+    A configured category is ALWAYS verified with the builder's own
+    category_rank_key, whatever its effective rank_key. The legacy
+    combined_score categories (Phase 4 flag OFF) build in
+    penalty-labelled score order (combined_score_labelled =
+    combined_score - ranking penalty, C-plus clean-before-labelled),
+    so verifying them against the RAW combined_score FAILed a
+    correctly built board (14 Dec 2026: lottery_ticket,
+    defensible_10, match_result_10, halves_10). Only unconfigured
+    re-run categories fall back to leg_rank_key."""
+    if cat is not None:
+        return [category_rank_key(cat, x, verdict_by_id.get(x.get("eventId")))
+                for x in legs]
+    return [leg_rank_key(key, x, verdict_by_id.get(x.get("eventId")))
+            for x in legs]
+
+
 def xg_fresh_status(xj, xj_err, xg_date):
     """(status, evidence) for acq-xg-fresh (F-354).
 
@@ -450,6 +469,45 @@ def drop_counts(unmatched):
         if u.get("eventId"):
             fixtures.add(str(u["eventId"]))
     return len(tuples), len(unmatched or []), len(fixtures)
+
+
+def backfill_candidates_dropped(entry, counted_ids=()):
+    """(recorded, derived) backfill-candidate drop counts (F-362).
+
+    unmatched carries three kinds of drop: original slip legs
+    dropped at bind, counted legs (original or successfully
+    backfilled) dropped at mint, and backfill CANDIDATES tried and
+    dropped before they could be added. Only the first two balance
+    requested + backfill_added - booked; candidates are in neither
+    term, so book-verify's identity is requested + backfill_added
+    + backfill_candidates_dropped - booked == len(unmatched)
+    (14 Dec 2026: 100 odds 14+5-15=4 against 5 unmatched, the
+    fifth a stage=backfill candidate; Defensible 10 10+3-10=3
+    against 5, two candidates).
+
+    recorded is the booker's explicit backfill_candidates_dropped
+    (None on pre-F-362 booking files). derived recounts the
+    candidate drops from the recorded stages: stage=backfill is
+    always a candidate; stage=mint is a candidate only when its
+    event is in neither the slip legs nor backfill_added
+    (counted_ids), since a mint drop of a counted leg balances
+    the identity on its own. Legacy files reconcile from derived
+    alone — the stage was recorded at booking time, so no history
+    is rewritten."""
+    recorded = (entry or {}).get("backfill_candidates_dropped")
+    if not isinstance(recorded, int) or isinstance(recorded, bool):
+        recorded = None
+    counted = {str(x) for x in counted_ids or () if x}
+    derived = 0
+    for u in (entry or {}).get("unmatched") or []:
+        if not isinstance(u, dict):
+            continue
+        if u.get("stage") == "backfill":
+            derived += 1
+        elif (u.get("stage") == "mint"
+              and str(u.get("eventId") or "") not in counted):
+            derived += 1
+    return recorded, derived
 
 
 def load(path, default=None):
@@ -637,6 +695,64 @@ def atomic_write_text(path, text):
         except OSError:
             pass
         raise
+
+
+
+def paired_feed_status(sdata, run):
+    """(status, evidence) for the paired-feed-recorded item.
+
+    Promoted goals-rich three_odds/goal_rush slips must have live
+    pending pairs recorded at build (goals_rich_paired_pending.jsonl
+    rows per promoted category). WARN, never FAIL: the feed is
+    record-only and must not withhold a board -- but a missing feed
+    must never again pass silently (14 Dec 2026 revised board).
+    Shadow-only / no promoted note -> N/A.
+    """
+    promoted, not_recorded = [], []
+    slips = (sdata.get("slips") if isinstance(sdata, dict) else None)
+    for slip in slips or []:
+        if not isinstance(slip, dict):
+            continue
+        cat = slip_canonical(slip.get("category") or slip.get("name"))
+        note = str(slip.get("note") or "")
+        if cat in ("three_odds", "goal_rush") and \
+                "goals-rich promoted" in note:
+            promoted.append(cat)
+            if "paired feed NOT recorded" in note or \
+                    "paired feed FAILED" in note:
+                not_recorded.append(cat)
+    if not promoted:
+        return ("N/A", "no promoted goals-rich three_odds/goal_rush "
+                       "slip on this board (shadow/off day)")
+    if not_recorded:
+        return ("WARN", "paired feed NOT recorded for %s (slip note "
+                        "says so): harm monitor gets no live pairs "
+                        "from this build; record-only, board not "
+                        "withheld" % ", ".join(sorted(set(not_recorded))))
+    path = os.path.join(run, "goals_rich_paired_pending.jsonl")
+    counts = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    row = json.loads(line)
+                    counts[row.get("category")] = \
+                        counts.get(row.get("category"), 0) + 1
+    except (OSError, ValueError) as e:
+        return ("WARN", "promoted %s but goals_rich_paired_pending"
+                        ".jsonl unreadable/missing (%s): harm monitor "
+                        "gets no live pairs from this build; "
+                        "record-only, board not withheld"
+                % (", ".join(sorted(set(promoted))), e))
+    missing = [c for c in sorted(set(promoted)) if not counts.get(c)]
+    if missing:
+        return ("WARN", "goals_rich_paired_pending.jsonl has no rows "
+                        "for promoted %s (counts %s); record-only, "
+                        "board not withheld" % (", ".join(missing),
+                                                 counts))
+    return ("PASS", "live paired pending rows recorded per promoted "
+                    "category: %s" % counts)
 
 
 def main():
@@ -1567,26 +1683,19 @@ def main():
                 "corrected_score" if all(
                     x.get("corrected_score") is not None for x in legs)
                 else "combined_score")
-            if (key == "calibrated_p"
-                    and not any(x.get("sourced_from")
-                                == "tier1_calibrated_pool"
-                                or x.get("c_hat") is not None
-                                for x in legs)):
-                key = "combined_score"
+            # No calibrated_p -> combined_score fallback: the
+            # builder's category key already falls back to
+            # p_model/raw_prob when c_hat is absent, and that is
+            # the order to verify (14 Dec 2026 fix loop).
             label = ("calibrated_p (c_hat)" if key == "calibrated_p"
                      else "story_conviction" if key == "story_conviction"
                      else "cplus penalty/haircut-edge"
-                     if key == "edge" else key)
+                     if key == "edge"
+                     else "combined_score (penalty-labelled)"
+                     if key == "combined_score" and cat is not None
+                     else key)
             rank_keys[n] = label
-            if cat is not None and key in ("edge", "story_conviction",
-                                           "calibrated_p"):
-                keys = [category_rank_key(
-                    cat, x, verdict_by_id.get(x.get("eventId")))
-                    for x in legs]
-            else:
-                keys = [leg_rank_key(
-                    key, x, verdict_by_id.get(x.get("eventId")))
-                    for x in legs]
+            keys = slip_rank_keys(cat, key, legs, verdict_by_id)
             if any(k is None for k in keys):
                 warn_problems.append(
                     f"slip {n}: cannot verify ranking by {label} "
@@ -1624,6 +1733,8 @@ def main():
                  f"one leg per match, {rank_note}; categories match the approved list")
     else:
         set_("slip-build", "N/A", "no slips file in this run folder")
+    _pf_status, _pf_evidence = paired_feed_status(sdata, run)
+    set_("paired-feed-recorded", _pf_status, _pf_evidence)
 
     booking_schema_ok = isinstance(booking, dict) and isinstance(booking.get("slips"), dict)
     if bk_err:
@@ -1889,9 +2000,26 @@ def main():
             _f_req = b.get("requested") or 0
             _f_bkd = b.get("booked") or 0
             _f_unm = b.get("unmatched") or []
+            # F-362: candidate drops balance neither requested nor
+            # backfill_added; counted_ids separates a mint drop of
+            # a counted leg from a mint-dropped candidate.
+            _counted_ids = {leg_event_id(l)
+                            for l in slip_legs_for(slip_legs, name)}
+            # Achieved-odds rename: the booking key is the achieved
+            # name, the entry category is the config key (D-21).
+            _counted_ids |= {leg_event_id(l) for l in
+                             slip_legs_for(slip_legs,
+                                           b.get("category") or "")}
+            _counted_ids |= {
+                x.get("eventId") for x in b.get("backfill_added") or []
+                if isinstance(x, dict)}
+            _cand_recorded, _cand_derived = \
+                backfill_candidates_dropped(b, _counted_ids)
+            _cand_n = (_cand_recorded if _cand_recorded is not None
+                       else _cand_derived)
             faithful_drop = (_f_bkd == 0
                              and _f_req + len(b.get("backfill_added") or [])
-                             - _f_bkd == len(_f_unm)
+                             + _cand_n - _f_bkd == len(_f_unm)
                              and all(drop_reason_allowed((u or {}).get("reason"))
                                      for u in _f_unm)
                              and not b.get("code")
@@ -1946,10 +2074,18 @@ def main():
                             f"Over-1.5-only definition")
             unmatched_n = len(b.get("unmatched", []))
             _added_n = len(b.get("backfill_added") or [])
-            if requested + _added_n - booked != unmatched_n:
+            if (_cand_recorded is not None
+                    and _cand_recorded != _cand_derived):
+                problems.append(
+                    f"{name}: backfill_candidates_dropped "
+                    f"{_cand_recorded} != {_cand_derived} candidate "
+                    f"drop(s) recorded in unmatched")
+            if requested + _added_n + _cand_n - booked != unmatched_n:
                 problems.append(f"{name}: unaccounted shortfall: requested {requested} "
-                                f"+ backfilled {_added_n} - booked {booked} "
-                                f"= {requested + _added_n - booked} but "
+                                f"+ backfilled {_added_n} "
+                                f"+ backfill candidates dropped {_cand_n} "
+                                f"- booked {booked} "
+                                f"= {requested + _added_n + _cand_n - booked} but "
                                 f"{unmatched_n} unmatched legs recorded")
             _cat = b.get("category") or slip_canonical(name)
             c = code_by_cat.get(_cat)

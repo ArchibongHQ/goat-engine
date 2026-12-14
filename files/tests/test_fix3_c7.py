@@ -35,6 +35,7 @@ import io
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -393,7 +394,9 @@ class TestFullBookCapture(unittest.TestCase):
 
     def test_main_dedupes_unchanged_rows(self):
         # main() derives the jsonl date from the run-dir basename.
-        run_dir = os.path.join(tempfile.mkdtemp(), "2026-12-02")
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        run_dir = os.path.join(tmp, "2026-12-02")
         os.makedirs(run_dir)
         date = "2026-12-02"
         os.makedirs(os.path.join(run_dir, "closing_odds"), exist_ok=True)

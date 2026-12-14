@@ -36,6 +36,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -715,6 +716,7 @@ def _load_merge_main():
 class TestEarlyPassGap(_FlagTest):
     def _run_dir(self):
         tmp = tempfile.mkdtemp(prefix="goat-early-gap-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         os.makedirs(os.path.join(tmp, "analysis_batches"), exist_ok=True)
         os.makedirs(os.path.join(tmp, "analysis_results"), exist_ok=True)
         for i in range(1, 7):

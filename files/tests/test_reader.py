@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -665,6 +666,7 @@ class TestEvidenceBlock(unittest.TestCase):
 class TestFullPass(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="llm_reader_test_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.params = load_params()
 
     def _early_paths(self):

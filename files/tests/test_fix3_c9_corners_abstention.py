@@ -313,6 +313,17 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
     corners picks. 4 book; 3 stay out for reasons this fix does not
     touch (verifier label / audit gate)."""
 
+    # Corners eligibility mechanism: corners legs are eligible only
+    # while the corners flag is ON (14 Dec 2026 flag-OFF exclusion
+    # returns corners_flag_off / zero corners legs, pinned in
+    # test_board_fix_14dec). The story-first flag varies inside
+    # each test; the corners flag is ON throughout this class.
+    def setUp(self):
+        self._corners_env = mock.patch.dict(
+            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+        self._corners_env.start()
+        self.addCleanup(self._corners_env.stop)
+
     def _run(self, row):
         eid, market, outcome, odds, edge, action, audit, combined = row
         v = _corners_verdict(
