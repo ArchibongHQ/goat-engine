@@ -23,8 +23,17 @@ never silently dropped from the count.
 
 Run: python3 news_ablation.py verdicts.json [--out PATH] [--top-n 20]
 Writes news_ablation_shadow.json beside the input by default.
+
+Wiring (14 Dec 2026, issue #296): merge_main calls run_shadow()
+after the live picks settle (after p0_live and the P1 shadows), so
+every board run leaves a news_ablation_shadow.json sidecar in the
+run folder. Fail-open and record-only: run_shadow never raises and
+never mutates its input, so a shadow error can never block delivery.
+Kill switch: GOAT_NEWS_ABLATION_SHADOW=0 (also off/false/no/empty).
+The explicit CLI above is an operator action and ignores the switch.
 """
 import argparse
+import copy
 import json
 import os
 import sys
@@ -32,6 +41,17 @@ from datetime import datetime, timezone
 
 NEWS_NEUTRAL = 50.0
 COMPONENTS = ("edge", "confidence", "data", "lowvar", "news")
+KILL_ENV = "GOAT_NEWS_ABLATION_SHADOW"
+SIDECAR_NAME = "news_ablation_shadow.json"
+
+
+def shadow_enabled(env=None):
+    """Kill switch, same convention as p1_shadow_wiring.enabled():
+    unset = on; 0/off/false/no/empty = off."""
+    val = (os.environ if env is None else env).get(KILL_ENV)
+    if val is None:
+        return True
+    return str(val).strip().lower() not in ("0", "off", "false", "no", "")
 
 
 def _num(x):
@@ -166,6 +186,40 @@ def ablate(verdicts, top_n=20):
     }
 
 
+def _write_record(record, out):
+    """Atomic sidecar write (tmp + replace), same as the CLI."""
+    tmp = out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=1, sort_keys=True)
+    os.replace(tmp, out)
+
+
+def run_shadow(run_dir, verdicts, top_n=20, env=None):
+    """Board-path entry point (merge_main): record-only, fail-open.
+
+    Writes SIDECAR_NAME into run_dir and returns a small summary for
+    the merge log. Never raises and never mutates ``verdicts`` (the
+    ablation runs on a deep copy, so even a future ablate() change
+    cannot reach the live board). Kill switch off = no file written.
+    On error the summary carries only the exception TYPE, never its
+    message (which could carry a credential or path detail)."""
+    if not shadow_enabled(env):
+        return {"enabled": False, "path": None, "error": None}
+    out = os.path.join(run_dir, SIDECAR_NAME)
+    try:
+        record = ablate(copy.deepcopy(verdicts), top_n=top_n)
+        _write_record(record, out)
+    except Exception as exc:  # noqa: BLE001 - shadow never blocks delivery
+        return {"enabled": True, "path": None,
+                "error": type(exc).__name__}
+    return {"enabled": True, "path": out, "error": None,
+            "selections_scored": record["selections_scored"],
+            "selections_skipped": record["selections_skipped"],
+            "rank_changed": record["rank_changed"],
+            "topn_changed": record["topn_changed"],
+            "pick_changed": record["pick_changed"]}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("verdicts", help="verdicts.json path")
@@ -177,12 +231,8 @@ def main(argv=None):
     verdicts = data.get("verdicts", data) if isinstance(data, dict) else data
     record = ablate(verdicts, top_n=args.top_n)
     out = args.out or os.path.join(
-        os.path.dirname(os.path.abspath(args.verdicts)),
-        "news_ablation_shadow.json")
-    tmp = out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=1, sort_keys=True)
-    os.replace(tmp, out)
+        os.path.dirname(os.path.abspath(args.verdicts)), SIDECAR_NAME)
+    _write_record(record, out)
     print("news ablation shadow: %d scored, %d skipped, rank changed "
           "%d, top-%d changed %d, pick changed %d -> %s"
           % (record["selections_scored"], record["selections_skipped"],
