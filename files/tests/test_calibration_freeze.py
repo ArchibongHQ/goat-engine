@@ -238,9 +238,10 @@ class TestPricePerturbation(unittest.TestCase):
         self.assertNotEqual(1.0 / odds_a[0], 1.0 / odds_b[0])
 
     def test_prices_only_select_a_row_of_the_frozen_table(self):
-        # Perturbing the odds moves the implied probability, which
-        # selects a different row of the FROZEN table — the discount
-        # applied is always a row of that table, never a refit.
+        # Perturbing the odds moves the implied probability along the
+        # FROZEN table's monotone map (live 14 Dec 2026) — the discount
+        # applied interpolates between rows of that table, bounded by
+        # its discount range, never a refit.
         with tempfile.TemporaryDirectory() as tmp:
             d = _dated_dir(tmp)
             snap, _ = cf.freeze_calibration(d, "2026-12-10")
@@ -249,9 +250,11 @@ class TestPricePerturbation(unittest.TestCase):
             for implied in (33.0, 45.0, 55.0, 65.0, 75.0, 85.0):
                 conf = gs.confidence_from_raw(raw, implied)
                 applied = raw - conf
-                self.assertIn(round(applied, 1), frozen_discounts,
-                              "discount %.1f at implied %.0f is not a row "
-                              "of the frozen table" % (applied, implied))
+                self.assertGreaterEqual(applied, min(frozen_discounts) - 1e-9)
+                self.assertLessEqual(applied, max(frozen_discounts) + 1e-9,
+                                     "discount %.2f at implied %.0f is "
+                                     "outside the frozen table range"
+                                     % (applied, implied))
 
 
 class TestPublication(unittest.TestCase):

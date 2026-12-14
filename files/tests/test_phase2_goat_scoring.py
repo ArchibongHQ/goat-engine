@@ -62,6 +62,10 @@ class _FlagCase(unittest.TestCase):
         # 70.6 - 9 - 4 = 57.6 flag OFF, 70.6 - 9 = 61.6 flag ON.
         self._saved_f7 = gs.F7_INTERIM_ENABLED
         gs.F7_INTERIM_ENABLED = False
+        # Monotone map live by default (14 Dec 2026): pin the step
+        # arithmetic under its kill switch.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
 
     def tearDown(self):
         if self._saved is None:
@@ -69,6 +73,10 @@ class _FlagCase(unittest.TestCase):
         else:
             os.environ[FLAG] = self._saved
         gs.F7_INTERIM_ENABLED = self._saved_f7
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def flag_off(self):
         os.environ.pop(FLAG, None)

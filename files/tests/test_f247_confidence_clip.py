@@ -42,20 +42,23 @@ def _exec_defs(path, names, extra_ns):
 
 
 class TestConfidenceFromRawClip(unittest.TestCase):
-    def test_fitted_negative_gap_saturates_at_100(self):
-        # The 9 Dec Esperance case, verbatim: raw 97.4, fitted gap -3.8.
-        self.assertEqual(gs.band_gap(96.0), -3.8)
-        self.assertEqual(gs.confidence_from_raw(97.4, 96.0), 100.0)
+    def test_fitted_negative_gap_saturates_at_99(self):
+        # The 9 Dec Esperance case: raw 97.4, fitted uplift at 96.
+        # Monotone map live (14 Dec 2026): clip is [1, 99], never 100.
+        self.assertEqual(gs.confidence_from_raw(97.4, 96.0), 99.0)
 
-    def test_low_end_saturates_at_0(self):
+    def test_low_end_saturates_at_1(self):
         # raw 0 with the corner -4 and thin -5 discounts on top of a
-        # positive gap must not go negative.
+        # positive gap must not go below the [1, 99] floor.
         self.assertEqual(
-            gs.confidence_from_raw(0.0, 30.0, corner=True, thin=True), 0.0)
+            gs.confidence_from_raw(0.0, 30.0, corner=True, thin=True), 1.0)
 
     def test_interior_values_unchanged(self):
-        # Fitted gap at imp 50 is -2.0, so 80 - (-2.0) = 82.0.
-        self.assertEqual(gs.confidence_from_raw(80.0, 50.0), 82.0)
+        # Fitted gap at the 50-60 midpoint (55) is -2.0, so
+        # 80 - (-2.0) = 82.0 under the monotone map too (anchors
+        # preserve band midpoints).
+        self.assertAlmostEqual(gs.confidence_from_raw(80.0, 55.0), 82.0,
+                               places=9)
 
 
 class TestEarlyScoreCandClip(unittest.TestCase):

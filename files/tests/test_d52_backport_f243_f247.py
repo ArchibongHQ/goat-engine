@@ -58,20 +58,24 @@ class F247ConfidenceClipCase(unittest.TestCase):
     def test_ceiling_f7_negative_discount(self):
         # Esperance 2H DC, 9 Dec board: raw 97.4 - (-3.8) = 101.2.
         gs.F7_INTERIM_ENABLED = True
-        self.assertEqual(gs.confidence_from_raw(97.4, 97.4), 100.0)
+        # Monotone map live (14 Dec 2026): clip [1, 99].
+        self.assertEqual(gs.confidence_from_raw(97.4, 97.4), 99.0)
 
     def test_floor_interim_positive_discount(self):
-        # PLAN_BANDS 0-10% discount is 33: 5 - 33 = -28 -> 0.
+        # PLAN step discount was 33: 5 - 33 = -28. Monotone map
+        # floors the adjusted value at 1, never negative.
         gs.F7_INTERIM_ENABLED = False
-        self.assertEqual(gs.confidence_from_raw(5.0, 5.0), 0.0)
+        self.assertEqual(gs.confidence_from_raw(5.0, 5.0), 1.0)
 
     def test_ordinary_value_unchanged(self):
         # 65% implied, F7 on: 65 - (-3.0) = 68 (existing pin).
         gs.F7_INTERIM_ENABLED = True
-        self.assertEqual(gs.confidence_from_raw(65.0, 65.0), 68.0)
-        # F7 off: 65 - 9 = 56 (existing pin).
+        self.assertAlmostEqual(gs.confidence_from_raw(65.0, 65.0), 68.0,
+                               places=9)
+        # F7 off: 65 - 9 = 56 (midpoint anchor preserves the pin).
         gs.F7_INTERIM_ENABLED = False
-        self.assertEqual(gs.confidence_from_raw(65.0, 65.0), 56.0)
+        self.assertAlmostEqual(gs.confidence_from_raw(65.0, 65.0), 56.0,
+                               places=9)
 
     def test_swap_and_early_sites_carry_the_clip(self):
         # The three inline `cand_conf = prob*100 - gap` sites in the

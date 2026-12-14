@@ -6,8 +6,8 @@ negative adjusted probabilities: on PLAN_BANDS, 69.99 -> 60.99 but
 70.00 -> 58.00, and 5 -> -28. The fitted F7 table (the live one)
 steps backwards at 30: 29.99 -> 30.99 but 30.00 -> 29.30. The
 replacement is piecewise linear through PAVA-pooled band-midpoint
-anchors, clipped to [1, 99], behind GOAT_MONOTONE_BAND_MAP (default
-OFF: adjusted confidence feeds ranking, so it ships shadow-first).
+anchors, clipped to [1, 99], live by default from 14 Dec 2026;
+GOAT_MONOTONE_BAND_MAP=0 is the kill switch back to the step map.
 """
 import os
 import sys
@@ -31,15 +31,17 @@ class MonotoneBandMapTest(unittest.TestCase):
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved_f7
 
-    def test_flag_defaults_off_and_parses_env(self):
-        self.assertFalse(gs.monotone_band_map_enabled())
+    def test_live_by_default_with_kill_switch(self):
+        self.assertTrue(gs.monotone_band_map_enabled())
         for val in ("1", "true", "YES"):
             os.environ["GOAT_MONOTONE_BAND_MAP"] = val
             self.assertTrue(gs.monotone_band_map_enabled(), val)
-        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
-        self.assertFalse(gs.monotone_band_map_enabled())
+        for val in ("0", "false", "NO"):
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = val
+            self.assertFalse(gs.monotone_band_map_enabled(), val)
 
-    def test_flag_off_is_the_step_map_unchanged(self):
+    def test_kill_switch_is_the_step_map_unchanged(self):
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
         gs.F7_INTERIM_ENABLED = False
         self.assertEqual(gs.band_gap(69.99), 9)
         self.assertEqual(gs.band_gap(70.0), 12)
@@ -104,8 +106,7 @@ class MonotoneBandMapTest(unittest.TestCase):
                 self.assertGreaterEqual(y, prev)
             prev = y
 
-    def test_band_gap_flag_on_is_the_monotone_map(self):
-        os.environ["GOAT_MONOTONE_BAND_MAP"] = "1"
+    def test_band_gap_live_is_the_monotone_map(self):
         for f7 in (False, True):
             gs.F7_INTERIM_ENABLED = f7
             prev = None
@@ -117,13 +118,45 @@ class MonotoneBandMapTest(unittest.TestCase):
                     self.assertGreaterEqual(y, prev, (f7, x))
                 prev = y
 
-    def test_confidence_clip_tightens_only_with_flag_on(self):
+    def test_confidence_clip_live_1_99_kill_switch_0_100(self):
         gs.F7_INTERIM_ENABLED = True
-        self.assertEqual(gs.confidence_from_raw(100.0, 90.0), 100.0)
-        os.environ["GOAT_MONOTONE_BAND_MAP"] = "1"
         self.assertLessEqual(gs.confidence_from_raw(100.0, 90.0), 99.0)
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
+        self.assertEqual(gs.confidence_from_raw(100.0, 90.0), 100.0)
+        os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
         self.assertGreaterEqual(
             gs.confidence_from_raw(2.0, 90.0, thin=True), 1.0)
+
+
+class StorySelectorBandDiscountTest(unittest.TestCase):
+    """story_selector carries its own interim step map; it must be the
+    same monotone map live, not a second non-monotone definition."""
+
+    def setUp(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+
+    def test_live_monotone_and_bounded(self):
+        import story_selector as ss
+        prev = None
+        for i in range(0, 10001):
+            p = i / 10000.0
+            adj = p - ss.band_discount(p)
+            self.assertTrue(0.01 - 1e-9 <= adj <= 0.99 + 1e-9, (p, adj))
+            if prev is not None:
+                self.assertGreaterEqual(adj, prev - 1e-9, p)
+            prev = adj
+        # Audit points: step form gave 0.6099 then 0.5800.
+        self.assertLessEqual(0.6999 - ss.band_discount(0.6999),
+                             0.70 - ss.band_discount(0.70))
+
+    def test_kill_switch_restores_step(self):
+        import story_selector as ss
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
+        self.assertEqual(ss.band_discount(0.6999), 0.09)
+        self.assertEqual(ss.band_discount(0.70), 0.12)
 
 
 if __name__ == "__main__":

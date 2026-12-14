@@ -29,10 +29,19 @@ EXPECTED = {
 
 class TestF7InterimCalibration(unittest.TestCase):
     def setUp(self):
+        # Step-map pins: monotone map is live by default (14 Dec 2026),
+        # so pin these scenarios under its kill switch. Live monotone
+        # behaviour is covered by test_p0_monotone_band_map.py.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
         self._saved = gs.F7_INTERIM_ENABLED
 
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def test_flag_is_on_after_activation(self):
         # Pinned ON by the 9 Dec 2026 flip (PR #77 merged, Phase B GO).
