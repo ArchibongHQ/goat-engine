@@ -376,5 +376,49 @@ class TestScoringFailsLoud(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+class TestUnknownFamilyResolvesByMarketName(unittest.TestCase):
+    """13 Dec 2026: Overnight slip legs carried market_family="unknown"
+    (their verdicts carried the real family) and nightly scoring
+    exited 2 on a Goal Bounds leg. "unknown" is a missing family:
+    resolve from the market name/id as for null; a name with no rule
+    still fails loudly."""
+
+    def test_unknown_goal_bounds_grades(self):
+        got = grading.grade_goat_pick(
+            _pick("unknown", "Goal Bounds", "1-3"), _res(2, 1))
+        self.assertEqual(got["outcome"], "W")
+        got = grading.grade_goat_pick(
+            _pick("unknown", "Goal Bounds", "1-3"), _res(0, 0))
+        self.assertEqual(got["outcome"], "L")
+
+    def test_unknown_other_overnight_shapes_grade(self):
+        cases = [
+            (_pick("unknown", "Away O/U", "Over 1.5",
+                   specifier="total=1.5"), _res(0, 2), "W"),
+            (_pick("unknown", "Home O/U", "Over 1.5",
+                   specifier="total=1.5"), _res(2, 0), "W"),
+            (_pick("unknown", "1st Half - Over/Under", "Over 0.5",
+                   specifier="total=0.5"), _res(2, 1, 1, 0), "W"),
+            (_pick("unknown", "Both Halves Under X.5", "No",
+                   specifier="total=1.5"), _res(2, 1, 1, 0), "W"),
+        ]
+        for pick, res, expected in cases:
+            with self.subTest(market=pick["market"]):
+                self.assertEqual(
+                    grading.grade_goat_pick(pick, res)["outcome"], expected)
+
+    def test_unknown_totals_market_18_grades(self):
+        pick = _pick("unknown", "Over/Under", "Over 1.5",
+                     specifier="total=1.5")
+        pick["market_id"] = "18"
+        self.assertEqual(
+            grading.grade_goat_pick(pick, _res(2, 1))["outcome"], "W")
+
+    def test_unknown_with_ruleless_name_still_fails_loud(self):
+        with self.assertRaises(grading.NoGradingRuleError):
+            grading.grade_goat_pick(
+                _pick("unknown", "Something New", "Home"), _res())
+
+
 if __name__ == "__main__":
     unittest.main()
