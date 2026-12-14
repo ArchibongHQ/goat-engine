@@ -1486,6 +1486,25 @@ for ev in events:
                            "Verified" if elo_val(elo.get(side)) is not None else NPA,
                            retrieved_at=elo.get("retrieved_at") or RUN_TS)
                   for side in ("home", "away")}
+    # Audit 14 Dec 2026: the Elo reliability meta (rd / is_ranked /
+    # last_match_date / matched_name) travels beside the rating --
+    # without it the selector cannot weight the blend honestly
+    # (beyondELO has no games count) and elo_w stayed 0 everywhere.
+    def elo_meta(v):
+        if not isinstance(v, dict):
+            return None
+        meta = {k: v.get(k) for k in ("rd", "is_ranked", "rank",
+                                      "last_match_date",
+                                      "matched_name", "recorded_at")
+                if v.get(k) is not None}
+        return meta or None
+    fam["elo_meta"] = {side: val(elo_meta(elo.get(side)), "beyondelo",
+                                 "Verified" if elo_meta(elo.get(side)) else NPA,
+                                 retrieved_at=elo.get("retrieved_at") or RUN_TS,
+                                 note_text="rd = rating deviation (source uncertainty); "
+                                           "selector weights the Elo blend by rd, "
+                                           "zero at/above the 160 ranking threshold")
+                       for side in ("home", "away")}
     rec["enrichment"] = fam
     rec["sources_used"] = (ev.get("sources_used") or []) + ["gismo:match_statistics", "gismo:stats_match_timeline",
                                                             "fotmob:squad", "msport:comparison"]
