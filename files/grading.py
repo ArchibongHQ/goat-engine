@@ -107,8 +107,14 @@ def _resolve_family(pick):
         return "excluded_number_of_goals"
     if fam in ("halves_double_chance", "half_double_chance"):
         return "halves"
-    if fam:
+    if fam and fam != "unknown":
         return fam
+    # "unknown" is a missing family, not a family (13 Dec 2026: the
+    # Overnight slip's legs were written market_family="unknown" while
+    # their verdicts carried the real family, and scoring exited 2 on
+    # a Goal Bounds leg whose rule exists). Resolve from the market
+    # name below, exactly as for a null family; a name with no rule
+    # still resolves None and fails loudly (D-12).
     market = str(pick.get("market") or "")
     if market.startswith("Both Halves Under"):
         return "both_halves"
