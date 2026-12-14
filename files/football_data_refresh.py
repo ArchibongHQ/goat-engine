@@ -396,6 +396,105 @@ ALIASES = {
     "inverness c": "inverness caledonian thistle",
     "airdrie united": "airdrieonians",
     "bristol rvs": "bristol rovers",
+    # Covered-pick mapping gap (14 Dec 2026): 105 of 251 covered picks
+    # (1-13 Dec scores.json x dryrun blocks) had no football_data_name.
+    # Each pair below was observed in a covered fixture whose division
+    # roster in the acquired football-data feed carries the counterpart
+    # name in the same division (e.g. SR "Charlton Athletic" in an E1
+    # fixture, FD "Charlton" in E1) -- exact/known-alias identity only,
+    # never a guessed neighbour. Keys are post-normalisation forms.
+    "kv waasland beveren": "beveren",
+    "kvc westerlo": "westerlo",
+    "rsc anderlecht": "anderlecht",
+    "royal charleroi": "charleroi",
+    "sv zulte waregem": "waregem",
+    "st truidense vv": "sint truiden",
+    "union gilloise": "union saint gilloise",
+    "st gilloise": "union saint gilloise",
+    "yellow red kv mechelen": "mechelen",
+    "borussia m gladbach": "borussia monchengladbach",
+    "m gladbach": "borussia monchengladbach",
+    "cologne": "koln",
+    "ein frankfurt": "eintracht frankfurt",
+    "sv 07 elversberg": "elversberg",
+    "nott m forest": "nottingham forest",
+    "charlton": "charlton athletic",
+    "lincoln": "lincoln city",
+    "salford": "salford city",
+    "tranmere": "tranmere rovers",
+    "aj auxerre": "auxerre",
+    "estac troyes": "troyes",
+    "clermont foot": "clermont",
+    "ea guingamp": "guingamp",
+    "grenoble foot": "grenoble",
+    "nancy lorraine": "nancy",
+    "rodez aveyron football": "rodez",
+    "sochaux montbeliard": "sochaux",
+    "stade lavallois mfc": "laval",
+    "usl dunkerque": "dunkerque",
+    "ae kifisia": "kifisia",
+    "apo levadiakos": "levadiakos",
+    "levadeiakos": "levadiakos",
+    "atromitos athinon": "atromitos",
+    "pae ps kalamata": "kalamata",
+    "pot iraklis": "iraklis",
+    "panaitolikos agrinio": "panetolikos",
+    "volos nps": "volos",
+    "volos nfc": "volos",
+    "como 1907": "como",
+    "parma calcio": "parma",
+    "ascoli calcio 1898": "ascoli",
+    "benevento calcio": "benevento",
+    "calcio padova": "padova",
+    "carrarese calcio": "carrarese",
+    "sudtirol bolzano": "sudtirol",
+    "l r vicenza": "vicenza",
+    "mantova 1911": "mantova",
+    "ss arezzo": "arezzo",
+    "sampdoria genoa": "sampdoria",
+    "ado den haag": "den haag",
+    "alkmaar": "az",
+    "excelsior rotterdam": "excelsior",
+    "twente enschede": "twente",
+    "for sittard": "fortuna sittard",
+    "nijmegen": "nec nijmegen",
+    "willem ii tilburg": "willem ii",
+    "alverca futebol": "alverca",
+    "casa pia lisbon": "casa pia",
+    "estrela amadora": "estrela",
+    "gil vicente barcelos": "gil vicente",
+    "nacional da madeira": "nacional",
+    "sp lisbon": "sporting cp",
+    "raith rvs": "raith rovers",
+    "athletic bilbao": "athletic club bilbao",
+    "espanol": "espanyol",
+    "de a coruna": "deportivo la coruna",
+    "la coruna": "deportivo la coruna",
+    "santander": "racing santander",
+    "vallecano": "rayo vallecano",
+    "albacete balompie": "albacete",
+    "cd castellon": "castellon",
+    "celta fortuna": "celta b",
+    "sp gijon": "sporting gijon",
+    "tenerife cd": "tenerife",
+    "fenerbahce istanbul": "fenerbahce",
+    "genclerbirligi sk": "genclerbirligi",
+    "goztepe izmir": "goztepe",
+    "goztep": "goztepe",
+    "istanbul bb": "istanbul basaksehir",
+    "buyuksehyr": "istanbul basaksehir",
+    "kasimpasa istanbul": "kasimpasa",
+}
+
+# Names that normalisation would collapse onto a DIFFERENT club.
+# "Barcelona SC" is the Ecuadorian club; dropping the generic token
+# "sc" made it a unique match for football-data "Barcelona" (SP1) on
+# days the Spanish club had no fixture (observed 6 + 13 Dec 2026) --
+# a false mapping, worse than unmapped. These return a distinct
+# canonical form that matches no football-data name.
+DISTINCT_NAMES = {
+    "barcelona sc": "barcelona sc ecuador",
+    "barcelona s c": "barcelona sc ecuador",
 }
 
 NUMERIC_COLS = ["FTHG", "FTAG", "HTHG", "HTAG", "HxG", "AxG", "HS", "AS",
@@ -413,6 +512,9 @@ def normalize_name(name):
         return ""
     s = strip_accents(str(name)).lower()
     s = re.sub(r"[^a-z0-9 ]", " ", s)
+    raw = " ".join(s.split())
+    if raw in DISTINCT_NAMES:
+        return DISTINCT_NAMES[raw]
     tokens = [t for t in s.split() if t not in DROP_TOKENS]
     s = " ".join(tokens)
     s = re.sub(r"\butd\b", "united", s)

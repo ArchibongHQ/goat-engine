@@ -77,9 +77,16 @@ outputs standing. A fixture with no football-data block is simply
 "not covered" — never guessed, never back-filled from another source.
 
 The module itself lives beside acquire.py in each run folder (same
-convention as enrich_v2.py). refresh.py lives in <run_dir>/football_data/
-— the coordinator copies the football-data module into each new run
-folder from the 1 Dec corpus.
+convention as enrich_v2.py). The refresh script that runs is
+football_data_refresh.py BESIDE this loader (live-synced with the
+engine); <run_dir>/football_data/refresh.py is only a fallback.
+14 Dec 2026 lesson: the run-folder refresh.py was chain-copied from
+the 1 Dec corpus and never updated, so merged refresh fixes
+(division-aware team mapping, out-of-season divisions,
+--force-download) never ran live while repo/live copies looked
+current — 105 of 251 covered picks (1-13 Dec) carried no
+football_data_name. Preferring the beside-loader copy closes that
+drift path; outputs still land in <run_dir>/football_data/.
 
 Stdlib only.
 """
@@ -311,8 +318,29 @@ def build_packet_block(raw_block, derived=None, parsed=None, run_date=None):
     return base
 
 
+def resolve_refresh_py(fd_dir, refresh_py=None, beside_dir=None):
+    """Which refresh script to run.
+
+    Explicit ``refresh_py`` wins (tests / callers pinning a script).
+    Otherwise football_data_refresh.py beside this loader — the
+    live-synced engine copy — beats <fd_dir>/refresh.py, which was
+    chain-copied between run folders and went stale (14 Dec 2026:
+    it predated division-aware mapping, so covered picks shipped
+    unmapped while the repo copy was fixed). Falls back to
+    <fd_dir>/refresh.py when no beside-loader copy exists.
+    Returns the path (which may not exist; caller reports it)."""
+    if refresh_py:
+        return refresh_py
+    beside = os.path.join(
+        beside_dir or os.path.dirname(os.path.abspath(__file__)),
+        "football_data_refresh.py")
+    if os.path.exists(beside):
+        return beside
+    return os.path.join(fd_dir, "refresh.py")
+
+
 def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
-                events_path=None, force_download=True):
+                events_path=None, force_download=True, refresh_py=None):
     """Run refresh.py for ``run_date`` and load its outputs.
 
     ``run_date``: "YYYY-MM-DD". ``run_dir``: the dated run folder
@@ -334,12 +362,13 @@ def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
     Never raises on a refresh failure — that is the whole point.
     """
     fd_dir = fd_dir or os.path.join(run_dir, "football_data")
-    refresh_py = os.path.join(fd_dir, "refresh.py")
+    refresh_py = resolve_refresh_py(fd_dir, refresh_py=refresh_py)
     events_path = events_path or os.path.join(run_dir, "events.json")
     if not os.path.exists(refresh_py):
         return _not_available(
-            f"refresh.py not found in {fd_dir} — football-data module "
-            "not present in this run folder; run continues without it.",
+            f"refresh script not found ({refresh_py}) — football-data "
+            "module not present beside the loader or in this run "
+            "folder; run continues without it.",
             run_date=run_date)
     cmd = [sys.executable, refresh_py, "--date", run_date,
            "--events", events_path, "--out", fd_dir]
@@ -402,7 +431,7 @@ def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
 
 def load_football_data(run_date, run_dir, fd_dir=None,
                        timeout=REFRESH_TIMEOUT_SECONDS,
-                       force_download=True):
+                       force_download=True, refresh_py=None):
     """Entry point the pipeline calls. Same contract as ``run_refresh``
     (force-download on by default, so the daily run re-downloads the
     CSVs instead of reusing the copied-forward cache), with the
@@ -410,7 +439,8 @@ def load_football_data(run_date, run_dir, fd_dir=None,
     not_available result."""
     try:
         return run_refresh(run_date, run_dir, fd_dir=fd_dir, timeout=timeout,
-                           force_download=force_download)
+                           force_download=force_download,
+                           refresh_py=refresh_py)
     except Exception as exc:  # noqa: BLE001 — never fail the run
         return _not_available(f"football-data loader failed: {exc}",
                               run_date=run_date)
