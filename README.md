@@ -255,7 +255,7 @@ flowchart LR
 
 | Layer | Technology |
 |---|---|
-| Language | Python 3.12 — standard library plus `requests` 2.31.0 (the only dependency) |
+| Language | Python 3.12 — standard library plus `requests` 2.34.2 (the only dependency) |
 | History | SQLite history database (fixture and odds history, calibration record) |
 | Scheduling | cron — definitions in `crons/`, bodies reference absolute paths |
 | Tests | unittest suite (`files/tests/run_tests.py`, ~4,300 tests), golden-master behaviour lock |

@@ -349,9 +349,19 @@ class TestNoCapNoQuota(unittest.TestCase):
             _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
         # F-333 halves guard may swap excess halves legs after the
         # cap prefix: same length, cap held, halves share capped,
-        # every leg eligible.
+        # every leg eligible. The doctrine 35% handicap cap final
+        # pass (14 Dec audit) may then book one short rather than
+        # over cap when no story-aligned alternative exists.
         _def = out["defensible_10"]["legs"]
-        self.assertEqual(len(_def), len(_keep))
+        _notes = " ".join(out["defensible_10"].get("notes") or [])
+        if "books short rather than over cap" in _notes:
+            self.assertEqual(len(_def), len(_keep) - 1)
+            _hc = sum(1 for v in _def
+                      if (v.get("market_family") or "") in (
+                          "asian_handicap", "handicap_3way"))
+            self.assertLessEqual(_hc / len(_def), 0.35)
+        else:
+            self.assertEqual(len(_def), len(_keep))
         self.assertLessEqual(out["defensible_10"]["combined_odds"],
                              1000.0)
         self.assertLessEqual(slip_builder.halves_share(_def), 0.5)
@@ -402,9 +412,19 @@ class TestNoCapNoQuota(unittest.TestCase):
             _prod *= float(_by_id[_eid]["odds"]); _keep.append(_eid)
         # F-333 halves guard may swap excess halves legs after the
         # cap prefix: same length, cap held, halves share capped,
-        # every leg eligible.
+        # every leg eligible. The doctrine 35% handicap cap final
+        # pass (14 Dec audit) may then book one short rather than
+        # over cap when no story-aligned alternative exists.
         _def = out["defensible_10"]["legs"]
-        self.assertEqual(len(_def), len(_keep))
+        _notes = " ".join(out["defensible_10"].get("notes") or [])
+        if "books short rather than over cap" in _notes:
+            self.assertEqual(len(_def), len(_keep) - 1)
+            _hc = sum(1 for v in _def
+                      if (v.get("market_family") or "") in (
+                          "asian_handicap", "handicap_3way"))
+            self.assertLessEqual(_hc / len(_def), 0.35)
+        else:
+            self.assertEqual(len(_def), len(_keep))
         self.assertLessEqual(out["defensible_10"]["combined_odds"],
                              1000.0)
         self.assertLessEqual(slip_builder.halves_share(_def), 0.5)

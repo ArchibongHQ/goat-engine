@@ -209,20 +209,15 @@ class TestEligibilityContract(unittest.TestCase):
                         slip_builder.cplus_rank_key(v))
 
     def test_keep_audit_verdicts_labelled_eligible(self):
-        # Slice 2 P0 supersedes F-351 C-plus slip eligibility:
-        # WEAKLY_SUPPORTED stays label + penalty; UNVERIFIABLE /
-        # NOT_SUPPORTED are unsupported -> board-only quarantine.
-        self.assert_labelled_below_clean(
-            make_verdict(1, audit="WEAKLY_SUPPORTED"),
-            "audit_weakly_supported")
+        # C-plus (F-350/F-351): WEAKLY_SUPPORTED / UNVERIFIABLE /
+        # NOT_SUPPORTED are all labels + ranking penalty only;
+        # every one stays slip-eligible below clean legs.
         for audit, label in (
+                ("WEAKLY_SUPPORTED", "audit_weakly_supported"),
                 ("UNVERIFIABLE", "audit_unverifiable"),
                 ("NOT_SUPPORTED", "audit_not_supported")):
-            v = make_verdict(1, audit=audit)
-            ok, reason = slip_builder.eligibility(v, self.cfg)
-            self.assertFalse(ok, reason)
-            self.assertIn("unsupported_audit", reason)
-            self.assertIn(label, slip_builder.verifier_labels(v))
+            self.assert_labelled_below_clean(
+                make_verdict(1, audit=audit), label)
 
     def test_keep_labelled_eligible_penalty_ranked(self):
         # F-351 C-plus: KEEP_LABELLED legs (model triggers and M1
@@ -253,10 +248,12 @@ class TestEligibilityContract(unittest.TestCase):
             v, "swap_target_weakly_supported")
         v = make_verdict(1, action="SWAP", audit="SUPPORTED",
                          swap_target_audit="NOT_SUPPORTED")
-        # Slice 2 P0: unsupported swap target is board-only.
+        # C-plus: unsupported swap target labels + penalty-ranks,
+        # never blocks slip eligibility.
         ok, reason = slip_builder.eligibility(v, self.cfg)
-        self.assertFalse(ok, reason)
-        self.assertIn("unsupported_audit", reason)
+        self.assertTrue(ok, reason)
+        self.assertIn("unsupported_audit",
+                      slip_builder.quarantine_reasons(v, self.cfg))
 
     def test_trigger_field_preferred_over_reason_text(self):
         # m7 (review, 2 Dec 2026): the block stores trigger explicitly
@@ -353,11 +350,11 @@ class TestTier4Quota(unittest.TestCase):
                          [f"sr:match:900000{i:02d}" for i in range(40)])
 
     def test_ticket_fills_from_labelled_pool_never_pads_beyond_pool(self):
-        # Slice 2 P0: audit-NOT_SUPPORTED legs are board-only
-        # (excluded); M1-labelled legs stay eligible and
-        # penalty-ranked, so the ticket fills its 40 quota from the
-        # 42-leg eligible pool -- clean first, labelled after -- and
-        # never pads beyond the pool or repeats a fixture.
+        # C-plus (F-350/F-351): audit-NOT_SUPPORTED and M1-labelled
+        # legs stay eligible and penalty-ranked, so the ticket
+        # fills its 40 quota from the full 72-leg eligible pool --
+        # clean first, labelled after -- and never pads beyond the
+        # pool or repeats a fixture.
         vs = [goals_leg(i, combined=90.0 - i) for i in range(6)]
         vs += [make_verdict(100 + i, market="1X2", outcome="Home",
                             combined=84.0 - i) for i in range(6)]
@@ -372,7 +369,7 @@ class TestTier4Quota(unittest.TestCase):
         ticket = out["lottery_ticket"]
         self.assertEqual(len(ticket["legs"]), 40)
         self.assertIsNone(ticket["shortfall"])
-        self.assertEqual(ticket["qualified"], 42)
+        self.assertEqual(ticket["qualified"], 72)
         ids = [v["eventId"] for v in ticket["legs"]]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(set(ids) <= {v["eventId"] for v in vs})
@@ -477,7 +474,9 @@ class TestTier1(unittest.TestCase):
         self.assertEqual(jr["joint_input"], "p_model")
         self.assertAlmostEqual(jr["joint_hit_rate"], 0.738 ** 4,
                                places=4)
-        self.assertAlmostEqual(jr["joint_c_hat"], 0.776 ** 4, places=4)
+        # Monotone band map live by default (14 Dec 2026, bc06e8c):
+        # c_hat 77.4 (was 77.6 on the step map), joint = 0.774^4.
+        self.assertAlmostEqual(jr["joint_c_hat"], 0.774 ** 4, places=4)
         self.assertAlmostEqual(jr["market_implied_joint"], 0.729 ** 4,
                                places=4)
         self.assertAlmostEqual(jr["break_even"], 1.0 / 1.30 ** 4,
@@ -504,8 +503,8 @@ class TestTier1(unittest.TestCase):
                 "selection_desc": "Over 1.5", "market_id": "18"})
             self.assertNotIn("goal_verifier", v)
             self.assertEqual(v["p_model_pct"], 73.8)
-            self.assertEqual(v["c_hat"], 77.6)
-            self.assertEqual(v["confidence"], 77.6)
+            self.assertEqual(v["c_hat"], 77.4)  # monotone map
+            self.assertEqual(v["confidence"], 77.4)
 
     def test_empty_when_no_qualifying_over_1_5(self):
         # No totals reason at all -> empty. A selected Over 1.5 pick
@@ -1050,23 +1049,25 @@ class TestTwentyThousandAccumulate(unittest.TestCase):
         self.assertLess(kept["combined_odds"], 20000)
 
     def test_accumulate_labelled_leg_ranked_last_never_skipped(self):
-        # Slice 2 P0: a NOT_SUPPORTED leg is board-only however high
-        # its combined score/edge; clean legs fill without it.
+        # C-plus (F-350/F-351): a NOT_SUPPORTED leg is labelled and
+        # penalty-ranked last however high its combined score/edge;
+        # it is never skipped or fenced.
         vs = [goals_leg(i, combined=90.0 - i, edge=float(i))
               for i in range(12)]
         vs.append(goals_leg(99, combined=999.0, edge=999.0,
                             audit="NOT_SUPPORTED"))
         out = slip_builder.build_slips(vs, None, self.cfg)
-        # hundred_odds takes the 12 clean legs (1.30^12 < 100, pool
-        # exhausted; the NOT_SUPPORTED leg is quarantined), so
+        # hundred_odds takes the 12 clean legs first, then the
+        # labelled leg last (pool exhausted below the band), so
         # twenty_thousand_odds is a marked duplicate of it.
         slip = out["twenty_thousand_odds"]
         self.assertEqual(slip["legs"], [])
         self.assertEqual(slip["duplicate_of"], "hundred_odds")
-        self.assertEqual(len(slip["duplicate_legs"]), 12)
+        self.assertEqual(len(slip["duplicate_legs"]), 13)
         kept = out["hundred_odds"]
         self.assertEqual([v["eventId"] for v in kept["legs"]],
-                         [f"sr:match:900000{i:02d}" for i in range(12)])
+                         [f"sr:match:900000{i:02d}" for i in range(12)]
+                         + ["sr:match:90000099"])
         self.assertIn("target not reached", slip["shortfall"])
 
     def test_pools_still_computed_for_dashboard(self):
@@ -1212,21 +1213,19 @@ class TestPreviewData(unittest.TestCase):
         board = slip_builder.build_board(verdicts, cfg,
                                          regen_time=REGEN_TIME)
         self.assertEqual(list(board["slips"]), APPROVED)
-        # Slice 2 P0 recomputation on this data: unsupported picks
-        # are board-only, so 95 of 184 selections are slip-eligible.
-        # Ineligible: 78 board-only quarantine (unsupported audit /
-        # longshot cap / conf<40), 6 kicked off, 5 cut-family.
+        # C-plus (F-350/F-351): unsupported picks are labels +
+        # ranking penalty only, never board-only, so 165 of 184
+        # selections are slip-eligible. Ineligible are product /
+        # integrity definitions only: 8 corners family while the
+        # corners flag is OFF (14 Dec 2026), 6 kicked off,
+        # 5 cut-family.
         self.assertTrue(board["swap_fallback"])
-        self.assertEqual(board["eligibility"]["eligible"], 95)
-        self.assertEqual(board["eligibility"]["ineligible"], 89)
+        self.assertEqual(board["eligibility"]["eligible"], 165)
+        self.assertEqual(board["eligibility"]["ineligible"], 19)
         self.assertEqual(board["eligibility"]["by_reason"], {
-            "board_only_quarantine:unsupported_audit": 52,
-            "board_only_quarantine:longshot_cap": 18,
+            "corners_flag_off": 8,
             "kicked_off": 6,
-            "board_only_quarantine:unsupported_audit+longshot_cap": 5,
-            "cut_halves_over_0_5": 5,
-            "board_only_quarantine:conf_below_40": 2,
-            "board_only_quarantine:conf_below_40+unsupported_audit": 1})
+            "cut_halves_over_0_5": 5})
         # Tier 1 is empty on the preview data: the NE5-era verdicts
         # record no totals best_line (the field did not exist), so no
         # line can be sourced \u2014 fail-closed (NE25).

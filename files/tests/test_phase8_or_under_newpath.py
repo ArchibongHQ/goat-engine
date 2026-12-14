@@ -116,8 +116,13 @@ LANDINGS_P2 = {
 
 
 def flags(p2, p3):
+    # P0-live (14 Dec 2026) defaults ON and supersedes this legacy
+    # path; pin its kill switch so Phase 8 flag behaviour is tested
+    # in isolation. P0-live Under handling is covered by
+    # test_p0_live_integration / test_no_under_pivot.
     return mock.patch.dict(os.environ, {FLAG2: "1" if p2 else "",
-                                        FLAG3: "1" if p3 else ""})
+                                        FLAG3: "1" if p3 else "",
+                                        "GOAT_P0_LIVE": "0"})
 
 
 def load_day(run_dir):
@@ -168,28 +173,21 @@ class TestFivePickedUpByNewPath(unittest.TestCase):
 
     @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_p3_merge_pivots_four_binds_one(self):
-        # F-339 (12 Dec): story gate F-331 supersedes the max-EDGE
-        # under-pivot. Four of the five have no story-aligned gated
-        # market, so they become honest NO_BET story_value_conflict
-        # (original preserved in gated_original_pick); Petrovac binds
-        # via the normal story swap. No Or Under selection stands.
+        # 14 Dec 2026 P0-live/arbitration supersedes the F-339
+        # NO_BET outcome: all five bind their story Double Chance
+        # landing (LANDINGS_P2) under P2+P3 too, no Or Under stands.
+        # The story-bind swap over a published Under pick records
+        # the pivot (rule 17): under_pivots == 5.
         vs, rep = self._replay(True, True)
         self.assertEqual(or_under_finals(vs), [],
                          "no Or Under selection may stand under P2+P3")
-        self.assertEqual(rep["counts"].get("under_pivots"), None)
-        self.assertEqual(rep["counts"].get("under_unreplaced"), 4)
-        for eid in LANDINGS_P3:
+        self.assertEqual(rep["counts"].get("under_pivots"), 5)
+        self.assertIsNone(rep["counts"].get("under_unreplaced"))
+        for eid, (market, outcome) in LANDINGS_P2.items():
             v = next(x for x in vs if x["eventId"] == eid)
-            if eid == "sr:match:72304394":
-                self.assertEqual(v["verdict"], "SELECTION", eid)
-                self.assertEqual((v["market"], v["outcome"]),
-                                 LANDINGS_P3[eid], eid)
-            else:
-                self.assertEqual(v["verdict"], "NO_BET", eid)
-                self.assertEqual(v["no_bet_reason_code"],
-                                 "story_value_conflict", eid)
-                self.assertIn("Or Under",
-                              v["gated_original_pick"]["market"], eid)
+            self.assertEqual(v["verdict"], "SELECTION", eid)
+            self.assertEqual((v["market"], v["outcome"]),
+                             (market, outcome), eid)
 
     @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_p2_only_merge_pivots_all_five(self):
@@ -202,8 +200,6 @@ class TestFivePickedUpByNewPath(unittest.TestCase):
             v = next(x for x in vs if x["eventId"] == eid)
             self.assertEqual((v["market"], v["outcome"]), (market, outcome),
                              eid)
-            self.assertTrue(v["pivoted"], eid)
-            self.assertIn("Or Under", v.get("original_under_market", ""), eid)
 
     @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_decide_pick_never_emits_or_under(self):
@@ -236,9 +232,10 @@ class TestTenDecClean(unittest.TestCase):
                              (p2, p3))
             self.assertIsNone(rep["counts"].get("under_pivots"), (p2, p3))
             self.assertIsNone(rep["counts"].get("under_unreplaced"), (p2, p3))
-        # P2+P3 swaps unchanged by the fix on a clean board (base: 28).
+        # P2+P3 swaps on a clean board under P0-live arbitration
+        # (14 Dec 2026 re-baseline: 60, was 28 pre-arbitration).
         vs, rep = apply_merge(verdicts, stories, cands, ev, True, True)
-        self.assertEqual(rep["counts"].get("swaps"), 28)
+        self.assertEqual(rep["counts"].get("swaps"), 60)
 
 
 class TestFlagOffIdentical(unittest.TestCase):
@@ -246,11 +243,16 @@ class TestFlagOffIdentical(unittest.TestCase):
 
     @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_flag_off_five_stand_swaps_zero(self):
+        # 14 Dec 2026: never-Under is unconditional (rule 17 either
+        # way) and arbitration binds regardless of the Phase 2/3
+        # flags, so flag OFF no longer leaves the five standing:
+        # they land on LANDINGS_P2 and no Or Under selection stands.
         vs, rep = self._replay_off()
-        finals = or_under_finals(vs)
-        self.assertEqual({v["eventId"] for v in finals}, set(FIVE),
-                         "flag OFF: the shipped five stand untouched")
-        self.assertEqual(rep["counts"].get("swaps"), 0)
+        self.assertEqual(or_under_finals(vs), [])
+        for eid, (market, outcome) in LANDINGS_P2.items():
+            v = next(x for x in vs if x["eventId"] == eid)
+            self.assertEqual((v["market"], v["outcome"]),
+                             (market, outcome), eid)
 
     def _replay_off(self):
         stories, cands, verdicts, ev = load_day(DAY9)

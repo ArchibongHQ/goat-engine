@@ -99,9 +99,41 @@ class StoryGateViolations(unittest.TestCase):
         v = self.sel(story_pick=None)
         self.assertIn("no_story_pick", story_gate.violations(v))
 
+    def test_nested_story_verdict_pick_is_unaligned_not_missing(self):
+        # 15 Dec 2026 early board: the story record rides nested as
+        # story_verdict (no top-level story_pick); shipped Over 3.5
+        # vs story Over 2.5 is story_unaligned, never no_story_pick.
+        v = self.sel(
+            story_pick=None, market="Away Team Total Corners",
+            outcome="Over 3.5",
+            story_verdict={"story_pick": {
+                "market": "Away Team Total Corners",
+                "outcome": "Over 2.5", "story": "CORNERS",
+                "family": "corners"}})
+        viols = story_gate.violations(v)
+        self.assertIn("story_unaligned", viols)
+        self.assertNotIn("no_story_pick", viols)
+
+    def test_nested_story_verdict_exact_pick_ok(self):
+        v = self.sel(story_pick=None, story_verdict={
+            "story_pick": {"market": "1X2", "outcome": "Home"}})
+        self.assertEqual(story_gate.violations(v), [])
+
     def test_odds_implied_only(self):
         v = self.sel(lambda_source="odds-implied")
         self.assertIn("odds_implied_only", story_gate.violations(v))
+
+    def test_board_gate_fails_closed_without_story_gate(self):
+        # A run folder missing story_gate.py must WITHHOLD, never
+        # ship selections with story labels silently omitted.
+        import board_gate
+        old = board_gate.story_gate
+        board_gate.story_gate = None
+        try:
+            with self.assertRaises(ImportError):
+                board_gate.apply_board_gate([self.sel()])
+        finally:
+            board_gate.story_gate = old
 
     def test_rates(self):
         r = story_gate.board_rates([self.sel(), self.sel(

@@ -2609,7 +2609,24 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         story_verdict.get("market"), story_verdict.get("outcome"))
     old_pick = "%s %s" % (v.get("market") or "",
                           v.get("outcome") or "")
+    _was_under = _board_pick_is_under(v)
     if _swap_pick(v, pick, model, event, reason, counts):
+        if _was_under:
+            # Rule 17 recording: a published Under-direction pick
+            # replaced by the story bind is a pivot, exactly as on
+            # the _try_under_pivot path -- pivoted/original/count
+            # must not vanish because the story candidate was found
+            # (9 Dec five: all five bind, under_pivots read None).
+            v["pivoted"] = True
+            v["original_under_market"] = old_pick
+            v["pivot_record"] = {
+                "original_under_market": old_pick,
+                "pivot_target": "%s %s" % (pick.get("market") or "",
+                                           pick.get("outcome") or ""),
+                "pivot_target_family": v.get("market_family"),
+                "reason": reason,
+                "source": "merge-time story bind over Under pick"}
+            counts["under_pivots"] = counts.get("under_pivots", 0) + 1
         _found = bool(decision.get("story_candidate_found"))
         _set_story_flags(v, eff_verdict, _found,
                          final_story_flags, _found, reason)
@@ -2655,6 +2672,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
                              pick.get("outcome") or ""),
              "story_edge": pick_edge,
              "board_edge": board_edge,
+             "under_pivot": _was_under,
              "fell_through": fell_through})
         return "swapped"
     # A swap guard blocked it: the published pick stands, recorded

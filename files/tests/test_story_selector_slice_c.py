@@ -94,7 +94,7 @@ class TestBuildFeaturesSliceC(unittest.TestCase):
         feats = ss.build_features(_event(), _fd_row(), _last5())
         self.assertFalse(
             feats["counts"]["corners"]["state_adj_home"]["game_state_adjusted"])
-        self.assertEqual(feats["counts"]["corners"]["home"], 6.0)
+        self.assertEqual(feats["counts"]["corners"]["home"], 6.475)  # F-356 +0.95 home split
         self.assertIsNotNone(feats["formation"])
         self.assertTrue(feats["formation"]["home"]["missing"])
         self.assertTrue(feats["formation_thin"])
@@ -112,7 +112,7 @@ class TestBuildFeaturesSliceC(unittest.TestCase):
         # Away side had no state mix: unchanged, flagged.
         self.assertFalse(
             feats["counts"]["corners"]["state_adj_away"]["game_state_adjusted"])
-        self.assertEqual(feats["counts"]["corners"]["away"], 4.5)
+        self.assertEqual(feats["counts"]["corners"]["away"], 4.025)  # F-356 split, total unchanged
 
     def test_p6_leading_heavy_corners_pulled_up(self):
         l5 = _last5(state_mix_home={"leading_1": 0.7,
@@ -195,9 +195,9 @@ class TestCentralEstimateD17(unittest.TestCase):
         self.assertIn("formation-home", names)
         self.assertIn("formation-away", names)
         # Corners total carries the per-team formation terms:
-        # 6.0*1.04 + 4.5*0.97 = 10.605 (before the shots term moves lh/la,
+        # 6.475*1.04 + 4.025*0.97 = 10.638 (F-356 split; before shots term,
         # the corners total is independent of the goals lambdas).
-        self.assertAlmostEqual(central["mu_corners"], 10.605, places=3)
+        self.assertAlmostEqual(central["mu_corners"], 10.638, places=3)
 
     def test_no_formation_no_formation_adjustment(self):
         feats = ss.build_features(_event(), _fd_row(), _last5())

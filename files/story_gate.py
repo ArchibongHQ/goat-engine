@@ -53,6 +53,17 @@ def story_pick_of(v):
     sp = v.get("story_pick") or {}
     if isinstance(sp, dict) and sp.get("market"):
         return sp
+    # Early-pass verdicts carry the story record nested as
+    # story_verdict (build_early_analysis attach step) with no
+    # top-level story_pick. The pick exists, so the truthful label
+    # for a different shipped line is story_unaligned, never
+    # no_story_pick (15 Dec 2026 early board: story Away Team Total
+    # Corners Over 2.5, shipped Over 3.5).
+    sv = v.get("story_verdict") or {}
+    if isinstance(sv, dict):
+        sp = sv.get("story_pick") or {}
+        if isinstance(sp, dict) and sp.get("market"):
+            return sp
     return None
 
 

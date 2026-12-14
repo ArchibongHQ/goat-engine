@@ -206,7 +206,7 @@ class EvidenceBoardCase(unittest.TestCase):
         verdict, _ = self._by_event("sr:match:76990444")
         with_thin, without_thin = ge._confidence_recompute(
             verdict["raw_prob"], verdict["implied_prob"], True, False)
-        self.assertAlmostEqual(without_thin, 69.6, delta=0.1)
+        self.assertAlmostEqual(without_thin, 69.3, delta=0.1)  # monotone band map live 14 Dec 2026 (was fitted-step 69.6)
 
     def test_score_total_weights(self):
         # 0.30/0.30/0.15/0.15/0.10 reproduces the Bucaramanga total exactly.

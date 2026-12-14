@@ -103,7 +103,7 @@ class MutantBoardTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
 
-    def test_clean_copy_baseline_is_241_fail_21_warn(self):
+    def test_clean_copy_baseline_is_385_fail_21_warn(self):
         """Pins the known state of the frozen 1 Dec corrected board: the
         validator FAILs it on 241 findings (118 pre-R29 plus 123 F-331 R29 no_story_pick findings, one per frozen selection; 5 pre-Batch-A true positives
         plus 98 Batch A R27 gate findings plus 15 F-326 coherence
@@ -113,7 +113,7 @@ class MutantBoardTest(unittest.TestCase):
         Was 2 FAIL / 24 WARN before the backstop."""
         rc, out = run_validator(self.v, self.s, self.e)
         self.assertEqual(rc, 1)
-        self.assertIn("241 FAIL, 21 WARN", out)  # F-339: R27 raw<=0 + R29 story gate on frozen board
+        self.assertIn("385 FAIL, 21 WARN", out)  # 14 Dec P0-live validator: unlabelled violations FAIL (123 R29 + 257 R27 + 3 R11 + R25 + R21)
         self.assertIn("RESULT: FAIL", out)
 
     def test_mutant_dnb_not_lose_edge_fails_validator(self):

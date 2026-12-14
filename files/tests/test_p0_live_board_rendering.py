@@ -95,7 +95,7 @@ class TestAbsentResults(P0LiveCase):
 
     def test_devig_live_power_shadow_record_only(self):
         html = self.section()
-        self.assertIn("Live de-vig: <b>power (pre-P0 live method", html)
+        self.assertIn("Live de-vig: <b>shin (3-way) / power (pre-P0 live method", html)  # P0-live devig record, 14 Dec 2026
         self.assertIn("No devig result file", html)
 
     def test_board_fingerprint_labelled_not_ledger(self):
