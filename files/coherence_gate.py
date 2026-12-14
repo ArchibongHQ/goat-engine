@@ -534,8 +534,10 @@ def coherence_violations(v):
         out.append("evidence_delta_gt_10")
     if odds_implied_only(v):
         out.append("odds_implied_only")
-    split = push_split(v)
-    if split is not None and not split.get("known", True):
+    # Only when normalise ran and stamped the split unknown:
+    # a verdict that never went through the gate is the
+    # validator's R25 WARN territory, not an unlabelled FAIL.
+    if v.get("push_split_known") is False:
         out.append("push_split_unknown")
     return out
 

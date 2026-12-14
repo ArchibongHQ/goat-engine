@@ -112,7 +112,12 @@ def is_push_capable(v):
     outcome = str(v.get("outcome") or "")
     if fam in ("draw_no_bet", "dnb") or "draw no bet" in market:
         return True
-    if fam in ("asian_handicap", "handicap") or "handicap" in market:
+    if fam == "handicap_3way":
+        # 3-way handicap: the draw is its own priced outcome,
+        # there is no push/refund outcome.
+        return False
+    if fam in ("asian_handicap", "handicap") or (
+            not fam and "handicap" in market):
         m = _WHOLE_LINE_RE.search(outcome)
         if m:
             line = float(m.group(1))
