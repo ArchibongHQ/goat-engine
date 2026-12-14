@@ -1225,13 +1225,25 @@ def main(argv=None):
         _summary = _paired.settle_run(run_dir, date_iso)
         if _summary.get("enabled"):
             print("Paired/shadow settlement: settled %d paired row(s) "
-                  "(%d still pending, cumulative %d), harm %s, "
+                  "(%d still pending, cumulative %d live + %d "
+                  "reconstructed), harm %s, shadow slips %s, "
                   "shadow %s" % (
                       _summary["settled_today"],
                       _summary["still_pending"],
                       _summary["cumulative_paired"],
+                      _summary.get("n_reconstructed_paired_units", 0),
                       _summary["harm_status"],
+                      _summary.get("shadow_slips"),
                       _summary["shadow"]))
+            if _summary["harm_status"] == "HARM":
+                # Same-day flag: surface loudly in scoring output;
+                # the kill switch flip stays a human decision.
+                print("HARM FLAG (same day): goals-rich paired "
+                      "profit below -0.02u/unit with always-valid "
+                      "confidence; flag record %s; recommendation "
+                      "in %s. Kill switch NOT flipped (human-only)."
+                      % (_summary.get("harm_flag_path"),
+                         _summary.get("harm_path")))
     except Exception as _exc:  # noqa: BLE001 - record-only, not a gate
         print("warning: paired/shadow settlement failed: %r" % (_exc,),
               file=sys.stderr)

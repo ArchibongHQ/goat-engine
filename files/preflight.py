@@ -32,7 +32,7 @@ fault, on any of:
       that is not a documented placeholder fails;
   (f) with --with-suite, ALSO the full regression suite (default OFF —
       the suite gate stays at gate 1; pre-flight itself must stay fast);
-  (g) immutable-release SHA gate (R24): the live gate-module manifest
+  (h) immutable-release SHA gate (R24): the live gate-module manifest
       digest and the repo HEAD are compared with the recorded release
       (release_sha.json / $GOAT_RELEASE_SHA). WARN-FIRST by default
       (14 Dec 2026 decision, docs/immutable-release-sha-gate.md): drift
@@ -43,7 +43,7 @@ fault, on any of:
       sha_gate_overrides.jsonl and counted as the override KPI — an
       override without a reason is not an override. No recorded release
       is a SKIP, never a PASS;
-  (h) determinism probe: the manifest digest is computed twice over
+  (i) determinism probe: the manifest digest is computed twice over
       canonically ordered names and must agree byte for byte.
 
 Fast, no network, no booking, no live mutation: every check is a local
@@ -353,6 +353,34 @@ def check_share_code_literals(repo_dir, live_dir):
     return c
 
 
+def check_hypothesis_registry(repo_dir, live_dir):
+    """(g) hypothesis registry validates (P1-6): weekly cap, falsifier,
+    multiplicity + frozen-holdout fields. Missing file is SKIP (input
+    absent), invalid content is FAIL -- a corrupt registry must not
+    silently pass the Loop's false-positive control."""
+    c = Check("(g) hypothesis registry validates")
+    seen = set()
+    for label, d in (("repo", repo_dir), ("live", live_dir)):
+        path = os.path.join(d, "karpathy-loop", "hypothesis_registry.json")
+        if path in seen:
+            continue
+        seen.add(path)
+        if not os.path.exists(path):
+            c.skip(f"{label}: hypothesis_registry.json absent")
+            continue
+        try:
+            import hypothesis_registry as hr
+            errors = hr.validate(hr.load(path))
+        except Exception as e:  # noqa: BLE001
+            c.fail(f"{label}: hypothesis registry unreadable: {e}")
+            continue
+        for err in errors:
+            c.fail(f"{label}: {err}")
+        if not errors:
+            c.note(f"{label}: registry valid")
+    return c
+
+
 def check_suite(repo_dir):
     """(f) full regression suite (--with-suite only)."""
     c = Check("(f) full regression suite (--with-suite)")
@@ -400,8 +428,8 @@ def determinism_probe(repo_dir, live_dir):
 
 
 def check_determinism(repo_dir, live_dir):
-    """(h) determinism probe."""
-    c = Check("(h) determinism probe (manifest digest x2)")
+    """(i) determinism probe."""
+    c = Check("(i) determinism probe (manifest digest x2)")
     try:
         for label, (first, second) in determinism_probe(repo_dir, live_dir).items():
             if first != second:
@@ -435,8 +463,8 @@ def override_kpi(log_path):
 
 
 def check_release_sha(repo_dir, live_dir, run_dir=None, env=None):
-    """(g) immutable-release SHA gate — warn-first by default."""
-    c = Check("(g) immutable-release SHA gate")
+    """(h) immutable-release SHA gate — warn-first by default."""
+    c = Check("(h) immutable-release SHA gate")
     env = os.environ if env is None else env
     mode = (env.get("GOAT_SHA_GATE") or "warn").lower()
     if mode == "off":
@@ -540,6 +568,7 @@ def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
         check_share_code_literals(repo_dir, live_dir),
         check_release_sha(repo_dir, live_dir, run_dir, env=env),
         check_determinism(repo_dir, live_dir),
+        check_hypothesis_registry(repo_dir, live_dir),
     ]
     if with_suite:
         checks.append(check_suite(repo_dir))

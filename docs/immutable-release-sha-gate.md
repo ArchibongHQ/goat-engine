@@ -14,7 +14,7 @@ first release record exists would break the fresh-board re-run for a
 bookkeeping omission, not for real drift. So:
 
 - No recorded release (`release_sha.json`, `GOAT_RELEASE_SHA`,
-  `GOAT_RELEASE_DIGEST` all absent): preflight check (g) is **SKIP**,
+  `GOAT_RELEASE_DIGEST` all absent): preflight check (h) is **SKIP**,
   never PASS — an unarmed gate must not read as a clean bill.
 - Recorded release + drift, default mode: **WARN**, run continues,
   drift named (live manifest digest vs recorded digest, repo HEAD vs
@@ -58,7 +58,7 @@ An empty reason is not an override.
 
 ## Determinism probe
 
-Preflight check (h) recomputes the manifest digest for repo and live
+Preflight check (i) recomputes the manifest digest for repo and live
 twice and requires byte-identical results — no dict-order, mtime or
 walk-order leakage into the release fingerprint.
 
@@ -94,5 +94,5 @@ walk-order leakage into the release fingerprint.
   drift-checked live↔repo by preflight (b).
 - Early-pass flag consistency stays preflight check (c); live↔repo
   drift stays check (b) over the manifest set, now also summarised as
-  the single release digest in check (g). `drift_report.py` remains
+  the single release digest in check (h). `drift_report.py` remains
   the full-tree weekly report.

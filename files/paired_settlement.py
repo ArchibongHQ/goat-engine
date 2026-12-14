@@ -32,6 +32,18 @@ the settlement. This module is that wiring, record-only throughout:
     never invented. Half-win/half-loss grades (V/U) settle at half
     profit; the harm monitor consumes profit_with/profit_without.
 
+Completion (14 Dec 2026, issue #277): record_shadow_slip() also
+auto-builds the goals-rich OFF shadow slip beside each live
+three_odds/goal_rush slip (goals_rich_shadow_slips.jsonl,
+record-only, bookable=False, booking_code=None -- never booked, no
+code); settle_run settles live+shadow legs leg-by-leg, writes a
+same-day HARM flag record on HARM (goals_rich_harm_flag_<date>.json,
+kill switch never flipped -- human-only), and reconstruct_pairs()
+backfills labelled source="reconstructed" pairs from slips.json
+goals-rich notes into a separate file the monitor summarises apart
+from the live verdict. Pairing is identity-first: shared legs pair
+with themselves (diff 0), differing legs pair slot-by-slot.
+
 Flag / kill switch: GOAT_PAIRED_SETTLEMENT defaults ON (record-only,
 zero live risk -- it never picks, books, or flips the goals-rich kill
 switch, which stays human-only); set it to 0/off/false/no to kill
@@ -48,6 +60,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 FLAG_ENV = "GOAT_PAIRED_SETTLEMENT"
 PENDING_NAME = "goals_rich_paired_pending.jsonl"
 PAIRED_NAME = "goals_rich_paired.jsonl"
+SHADOW_SLIPS_NAME = "goals_rich_shadow_slips.jsonl"
+SHADOW_SETTLED_NAME = "goals_rich_shadow_slips_settled.jsonl"
+RECONSTRUCTED_NAME = "goals_rich_paired_reconstructed.jsonl"
 CATEGORIES = ("three_odds", "goal_rush")
 
 _GRADE_RESULT = {"W": "win", "V": "win", "L": "lose", "U": "lose",
@@ -81,18 +96,45 @@ def leg_record(leg):
     }
 
 
-def paired_rows(date, category, with_legs, without_legs):
-    """Slot-paired pending rows + unpaired tail counts."""
+def _pair_recs(with_recs, without_recs):
+    """Identity-first pairing: a leg present on both sides pairs with
+    itself (diff exactly 0 -- goals-rich changed nothing for it);
+    only the differing legs pair slot-by-slot. Same mean diff as
+    naive slot pairing, lower variance, no manufactured noise from
+    pairing a shared leg against a different fixture."""
+    without_by_id = {}
+    for rec in without_recs:
+        without_by_id.setdefault(rec["eventId"], []).append(rec)
+    pairs, with_rest, used = [], [], set()
+    for rec in with_recs:
+        bucket = without_by_id.get(rec["eventId"])
+        if bucket:
+            match = bucket.pop(0)
+            used.add(id(match))
+            pairs.append((rec, match))
+        else:
+            with_rest.append(rec)
+    without_rest = [rec for rec in without_recs if id(rec) not in used]
+    pairs.extend(zip(with_rest, without_rest))
+    n_tail = min(len(with_rest), len(without_rest))
+    return pairs, len(with_rest) - n_tail, len(without_rest) - n_tail
+
+
+def paired_rows(date, category, with_legs, without_legs,
+                source="live"):
+    """Paired pending rows + unpaired tail counts."""
     with_recs = [r for r in (leg_record(l) for l in with_legs or [])
                  if r]
     without_recs = [r for r in
                     (leg_record(l) for l in without_legs or []) if r]
+    pairs, unpaired_with, unpaired_without = _pair_recs(
+        with_recs, without_recs)
     rows = []
-    for slot, (w, wo) in enumerate(zip(with_recs, without_recs)):
+    for slot, (w, wo) in enumerate(pairs):
         rows.append({"date": str(date), "category": category,
                      "slot": slot, "status": "pending",
-                     "with": w, "without": wo})
-    return rows, len(with_recs) - len(rows), len(without_recs) - len(rows)
+                     "source": source, "with": w, "without": wo})
+    return rows, unpaired_with, unpaired_without
 
 
 def _read_jsonl(path):
@@ -205,6 +247,7 @@ def settle_paired_rows(pending, lookup, scores_by_id):
         settled.append({
             "date": row["date"], "category": row["category"],
             "slot": row["slot"], "status": "settled",
+            "source": row.get("source") or "live",
             "with": dict(row["with"], result=w_res),
             "without": dict(row["without"], result=wo_res),
             "profit_with": round(w_profit, 6),
@@ -224,6 +267,232 @@ def _shadow_results(lookup):
             entry["closing_odds"] = hit["closing_odds"]
         results[(eid, market, outcome)] = entry
     return results
+
+
+def _combined_odds(recs):
+    prod = 1.0
+    for rec in recs:
+        prod *= rec["odds"]
+    return round(prod, 6) if recs else None
+
+
+def shadow_slip_record(date, category, live_legs, without_legs):
+    """Goals-rich OFF shadow slip beside the live slip. Record-only:
+    bookable is False and booking_code is None by construction --
+    nothing downstream may book it or mint a code for it."""
+    live = [r for r in (leg_record(l) for l in live_legs or []) if r]
+    shadow = [r for r in (leg_record(l) for l in without_legs or [])
+              if r]
+    return {
+        "date": str(date), "category": category,
+        "kind": "goals_rich_off_shadow_slip",
+        "source": "live", "record_only": True, "bookable": False,
+        "booking_code": None,
+        "live_legs": live, "shadow_legs": shadow,
+        "live_combined_odds": _combined_odds(live),
+        "shadow_combined_odds": _combined_odds(shadow),
+        "same_legs": [r["eventId"] for r in live]
+        == [r["eventId"] for r in shadow],
+    }
+
+
+def record_shadow_slip(run_dir, date, category, live_legs,
+                       without_legs, env=None):
+    """Write/replace this (date, category)'s OFF shadow slip."""
+    if not enabled(env) or category not in CATEGORIES or not run_dir:
+        return None
+    record = shadow_slip_record(date, category, live_legs,
+                                without_legs)
+    path = os.path.join(run_dir, SHADOW_SLIPS_NAME)
+    kept = [r for r in _read_jsonl(path)
+            if not (r.get("date") == str(date)
+                    and r.get("category") == category)]
+    _write_jsonl(path, kept + [record])
+    return {"category": category,
+            "live_legs": len(record["live_legs"]),
+            "shadow_legs": len(record["shadow_legs"]),
+            "same_legs": record["same_legs"], "path": path}
+
+
+def settle_shadow_slips(run_dir, lookup=None, scores_by_id=None):
+    """Settle live + OFF shadow legs leg-by-leg (flat 1u per leg).
+    Unsettled legs stay pending and are counted, never invented.
+    Writes SHADOW_SETTLED_NAME; returns a summary dict."""
+    records = _read_jsonl(os.path.join(run_dir, SHADOW_SLIPS_NAME))
+    if not records:
+        return {"slips": 0, "legs_settled": 0, "legs_pending": 0}
+    if lookup is None:
+        lookup, scores_by_id = _grade_lookup(run_dir)
+    out, settled_legs, pending_legs = [], 0, 0
+    for record in records:
+        settled = dict(record)
+        for side in ("live_legs", "shadow_legs"):
+            legs, profit, complete = [], 0.0, True
+            for leg in record.get(side) or []:
+                result, leg_profit = _leg_profit(
+                    leg, lookup, scores_by_id)
+                entry = dict(leg, result=result,
+                             profit_units=(round(leg_profit, 6)
+                                           if leg_profit is not None
+                                           else None))
+                legs.append(entry)
+                if leg_profit is None:
+                    complete = False
+                    pending_legs += 1
+                else:
+                    profit += leg_profit
+                    settled_legs += 1
+            settled[side] = legs
+            settled[side.replace("_legs", "_profit_units")] = (
+                round(profit, 6) if complete else None)
+        settled["status"] = ("settled" if settled.get(
+            "live_profit_units") is not None and settled.get(
+            "shadow_profit_units") is not None else "pending")
+        out.append(settled)
+    _write_jsonl(os.path.join(run_dir, SHADOW_SETTLED_NAME), out)
+    return {"slips": len(out), "legs_settled": settled_legs,
+            "legs_pending": pending_legs,
+            "slips_settled": sum(1 for r in out
+                                 if r["status"] == "settled")}
+
+
+def write_harm_flag(run_dir, date, report):
+    """Same-day HARM flag record. Only on HARM; the flag recommends,
+    it never flips the goals-rich kill switch (human-only). Returns
+    the flag path or None."""
+    if not report or report.get("status") != "HARM":
+        return None
+    primary = report.get("primary_pooled") or {}
+    flag = {
+        "date": str(date), "status": "HARM",
+        "flagged_same_day": True,
+        "n_live_paired_units": primary.get("n"),
+        "mean_diff_per_unit": primary.get("mean_diff_per_unit"),
+        "cs_lo": primary.get("cs_lo"), "cs_hi": primary.get("cs_hi"),
+        "delta_harm_per_unit": report.get("delta_harm_per_unit"),
+        "recommendation": report.get("recommendation"),
+        "kill_switch_flipped": False, "kill_switch_human_only": True,
+        "decides": False,
+    }
+    path = os.path.join(run_dir, "goals_rich_harm_flag_%s.json" % date)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(flag, f, indent=2, sort_keys=True)
+    log_path = os.path.join(run_dir, "goals_rich_harm_flags.jsonl")
+    kept = [r for r in _read_jsonl(log_path)
+            if r.get("date") != str(date)]
+    _write_jsonl(log_path, kept + [flag])
+    return path
+
+
+_NOTE_RE = re.compile(
+    r"goals-rich (shadow|promoted) \(F-352\): pool (\d+), "
+    r"bonused (\d+); would-be (\w+) legs \[([^\]]*)\]")
+
+
+def reconstruct_pairs(run_dir, date):
+    """Honest backfill from slips.json goals-rich notes.
+
+    Only what the note proves is reconstructed, labelled
+    source="reconstructed", written to RECONSTRUCTED_NAME -- never
+    into the live cumulative feed:
+      * shadow mode: live shipped legs are the WITHOUT side, the
+        note's would-be legs are the WITH side;
+      * promoted with bonused=0: the bonus changed no ranking, so
+        WITHOUT == WITH (same legs, diff 0 by construction);
+      * promoted with bonused>0: the without side was not recorded
+        -- NOT reconstructable, counted and skipped.
+    Legs whose odds were not recorded keep odds=None; they settle
+    only when the final score makes profit exact without odds
+    (a losing Over 1.5 leg is -1u at any odds). Settlement uses the
+    run's own scores/outcome rows; unsettled stays pending.
+    """
+    slips_path = os.path.join(run_dir, "slips.json")
+    if not os.path.exists(slips_path):
+        return {"reconstructed": 0, "settled": 0, "pending": 0,
+                "not_reconstructable": 0, "reason": "no slips.json"}
+    with open(slips_path, encoding="utf-8") as f:
+        doc = json.load(f)
+    lookup, scores_by_id = _grade_lookup(run_dir)
+    rows, not_recon, notes = [], 0, []
+    for slip in doc.get("slips") or []:
+        cat = slip.get("category")
+        if cat not in CATEGORIES:
+            continue
+        match = _NOTE_RE.search(str(slip.get("note") or ""))
+        if not match:
+            not_recon += 1
+            notes.append("%s: no goals-rich note" % cat)
+            continue
+        mode, bonused = match.group(1), int(match.group(3))
+        would_be_ids = re.findall(r"sr:match:\d+", match.group(5))
+        live_legs = slip.get("legs") or []
+        live_by_id = {str(l.get("eventId")): l for l in live_legs}
+        if mode == "promoted" and bonused > 0:
+            not_recon += 1
+            notes.append("%s: promoted bonused=%d, without side not "
+                         "recorded" % (cat, bonused))
+            continue
+        if mode == "shadow":
+            with_ids, without_legs = would_be_ids, live_legs
+            with_legs = [live_by_id.get(eid) or
+                         {"eventId": eid, "market": "Over/Under",
+                          "outcome": "Over 1.5",
+                          "specifier": "total=1.5", "odds": None}
+                         for eid in with_ids]
+        else:  # promoted, bonused=0: without == with
+            with_legs = without_legs = live_legs
+        pairs = _pair_recs(
+            [leg_record(l) or {"eventId": str(l["eventId"]),
+                               "market": "Over/Under",
+                               "outcome": "Over 1.5",
+                               "specifier": "total=1.5",
+                               "odds": None}
+             for l in with_legs],
+            [leg_record(l) or {"eventId": str(l["eventId"]),
+                               "market": "Over/Under",
+                               "outcome": "Over 1.5",
+                               "specifier": "total=1.5",
+                               "odds": None}
+             for l in without_legs])[0]
+        for slot, (w, wo) in enumerate(pairs):
+            row = {"date": str(date), "category": cat, "slot": slot,
+                   "status": "pending", "source": "reconstructed",
+                   "reconstruction": "%s mode, bonused=%d, from "
+                   "slips.json goals-rich note" % (mode, bonused),
+                   "with": w, "without": wo}
+            profits = []
+            for leg in (w, wo):
+                if leg.get("odds"):
+                    _, profit = _leg_profit(leg, lookup, scores_by_id)
+                else:
+                    # odds unrecorded: only a decisive losing totals
+                    # leg has exact profit (-1u) without odds.
+                    profit = None
+                    m = _TOTALS_RE.match(str(leg.get("outcome") or ""))
+                    score = _SCORE_RE.match(
+                        str(scores_by_id.get(leg["eventId"]) or ""))
+                    if m and score:
+                        total = int(score.group(1)) + int(score.group(2))
+                        won = (total > float(m.group(2))
+                               if m.group(1) == "Over"
+                               else total < float(m.group(2)))
+                        if not won and total != float(m.group(2)):
+                            profit = -1.0
+                            leg["odds_unrecovered_result_decisive"] = True
+                profits.append(profit)
+            if profits[0] is not None and profits[1] is not None:
+                row["status"] = "settled"
+                row["profit_with"] = round(profits[0], 6)
+                row["profit_without"] = round(profits[1], 6)
+            rows.append(row)
+    _write_jsonl(os.path.join(run_dir, RECONSTRUCTED_NAME), rows)
+    return {"reconstructed": len(rows),
+            "settled": sum(1 for r in rows
+                           if r["status"] == "settled"),
+            "pending": sum(1 for r in rows
+                           if r["status"] == "pending"),
+            "not_reconstructable": not_recon, "notes": notes,
+            "path": os.path.join(run_dir, RECONSTRUCTED_NAME)}
 
 
 def settle_run(run_dir, date, env=None):
@@ -254,11 +523,19 @@ def settle_run(run_dir, date, env=None):
         by_key, key=lambda k: (str(k[0]), str(k[1]), k[2] or 0))]
     _write_jsonl(os.path.join(run_dir, PAIRED_NAME), cumulative)
 
+    # Reconstructed backfill rows (if any) ride along for the
+    # monitor's separate summary only; they never enter the live
+    # cumulative feed above or the primary verdict.
+    recon_rows = [r for r in _read_jsonl(
+        os.path.join(run_dir, RECONSTRUCTED_NAME))
+        if r.get("status") == "settled"]
     import goals_rich_harm_monitor as harm
-    report = harm.monitor(cumulative)
+    report = harm.monitor(cumulative + recon_rows)
     harm_path = os.path.join(run_dir, "goals_rich_harm_%s.json" % date)
     with open(harm_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2, sort_keys=True)
+    harm_flag_path = write_harm_flag(run_dir, date, report)
+    shadow_slips = settle_shadow_slips(run_dir, lookup, scores_by_id)
 
     shadow_summary = {"rows": 0, "settled_paired": 0}
     shadow_rows = _read_jsonl(os.path.join(run_dir, "shadow_books.jsonl"))
@@ -288,6 +565,11 @@ def settle_run(run_dir, date, env=None):
             "cumulative_paired": len(cumulative),
             "harm_status": report["status"],
             "harm_path": harm_path,
+            "harm_flag_path": harm_flag_path,
+            "n_live_paired_units": report["n_live_paired_units"],
+            "n_reconstructed_paired_units":
+                report["n_reconstructed_paired_units"],
+            "shadow_slips": shadow_slips,
             "shadow": shadow_summary}
 
 
@@ -296,7 +578,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--date", required=True)
+    ap.add_argument("--reconstruct", action="store_true",
+                    help="backfill reconstructed pairs from slips.json "
+                         "goals-rich notes (labelled, separate file)")
     args = ap.parse_args(argv)
+    if args.reconstruct:
+        print(json.dumps(reconstruct_pairs(args.run_dir, args.date),
+                         indent=2, sort_keys=True))
+        return 0
     print(json.dumps(settle_run(args.run_dir, args.date),
                      indent=2, sort_keys=True))
     return 0
