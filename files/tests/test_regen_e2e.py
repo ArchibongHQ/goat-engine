@@ -60,6 +60,7 @@ REAL_STEPS = ("slips", "verify", "report", "book", "checklist")
 class TestRegenEndToEnd(unittest.TestCase):
     def test_dry_run_promotes_verifies_reports_and_records(self):
         run_dir = tempfile.mkdtemp(prefix="ne15-e2e-", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         for name in ("verdicts.json", "events.json", "enrichment_v2.json",
                      "story_verdicts.json", "consensus_2026-12-02.json",
                      "msport_comparison.json", "slips.json"):
@@ -340,6 +341,7 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
 
     def test_missing_dash_key_renders_with_fallback_label(self):
         run_dir = tempfile.mkdtemp(prefix="ne15-m5-", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         for name in ("verdicts.json", "events.json",
                      "msport_comparison.json", "story_verdicts.json"):
             shutil.copy(os.path.join(BOARD_PROOF, name),

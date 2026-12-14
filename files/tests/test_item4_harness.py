@@ -166,6 +166,7 @@ class TestFootballDataAdapter(unittest.TestCase):
 class TestFootballDataLoader(unittest.TestCase):
     def test_missing_refresh_is_not_available_run_continues(self):
         tmp = tempfile.mkdtemp(prefix="goat_item4_loader_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         try:
             # Pin a missing refresh script: since 14 Dec 2026 the
             # loader otherwise runs the live-synced
@@ -189,6 +190,7 @@ class TestFootballDataLoader(unittest.TestCase):
     def test_refresh_failure_is_not_available(self):
         # A refresh.py that exits non-zero must not raise.
         tmp = tempfile.mkdtemp(prefix="goat_item4_loader_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         try:
             fd = os.path.join(tmp, "football_data")
             os.makedirs(fd)
@@ -209,6 +211,7 @@ class TestFootballDataLoader(unittest.TestCase):
         # calling run_refresh with a stub refresh.py that just exits 0
         # — the loader then reads the real dryrun/coverage files.
         tmp = tempfile.mkdtemp(prefix="goat_item4_loader_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         try:
             fd = os.path.join(tmp, "football_data")
             os.makedirs(fd)
@@ -346,6 +349,7 @@ class TestPacketBlockFourUses(unittest.TestCase):
         # attach logic only needs eventIds, so use a small synthetic
         # events file (3 events: one covered, two uncovered).
         tmp = tempfile.mkdtemp(prefix="goat_item4_attach_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         try:
             events = [
                 {"eventId": "sr:match:72341442", "home": "Leyton Orient",

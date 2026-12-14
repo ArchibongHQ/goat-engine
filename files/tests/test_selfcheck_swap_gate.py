@@ -13,6 +13,7 @@ the labelled selections instead of failing unlabelled ones.
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -82,6 +83,7 @@ CANDIDATES = {"sr:match:72044896": {"cands": [
 class GateBoardFileCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         os.makedirs(os.path.join(self.dir, "analysis_results"))
         with open(os.path.join(self.dir, "analysis_results",
                                "batch_1_candidates.json"), "w") as f:
@@ -155,6 +157,7 @@ class TestGateBoardFile(GateBoardFileCase):
 class TestPromoteAndGate(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.date = "2026-12-11"
         with open(os.path.join(self.dir, "verdicts.json"), "w") as f:
             json.dump({"verdicts": [verdict("sr:match:9", "Old", "Board",

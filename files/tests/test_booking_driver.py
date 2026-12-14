@@ -114,6 +114,7 @@ def fake_create_code(selections):
 class TestBookingDriverRegenWiring(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="ne14-book-")
+        self.addCleanup(shutil.rmtree, self.parent, ignore_errors=True)
         # Canonical booker derives the run date from the run folder
         # name, so the scratch run dir must be named for its date.
         self.tmp = os.path.join(self.parent, "2026-12-02")
@@ -341,6 +342,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
     @requires_fixture("runs_2026_12_02")
     def test_each_slip_books_its_own_market(self):
         parent = tempfile.mkdtemp(prefix="ne25-book-")
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
         # Canonical booker derives the run date from the run folder
         # name, so the scratch run dir must be named for its date.
         tmp = os.path.join(parent, "2026-12-02")
@@ -439,6 +441,7 @@ class TestMergeBookingLog(unittest.TestCase):
 
     def test_rebook_replaces_stale_entry_in_either_spelling(self):
         parent = tempfile.mkdtemp(prefix="f252-merge-")
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
         try:
             out_dir = os.path.join(parent, "out")
             os.makedirs(out_dir)
@@ -464,6 +467,7 @@ class TestMergeBookingLog(unittest.TestCase):
 
     def test_never_rebook_existing_entry_stands_verbatim(self):
         parent = tempfile.mkdtemp(prefix="f252-merge-")
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
         try:
             out_dir = os.path.join(parent, "out")
             os.makedirs(out_dir)

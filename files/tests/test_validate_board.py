@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s tests -v
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -43,30 +44,30 @@ def verdict(**kw):
 
 def run_validator(verdicts, slips=None, events=None):
     """Run validate_board.main() on the given objects; return (exit, stdout)."""
-    d = tempfile.mkdtemp()
-    vp = os.path.join(d, "verdicts.json")
-    with open(vp, "w") as f:
-        json.dump(verdicts, f)
-    argv = ["validate_board.py", vp]
-    if slips is not None:
-        sp = os.path.join(d, "slips.json")
-        with open(sp, "w") as f:
-            json.dump(slips, f)
-        argv += ["--slips", sp]
-    if events is not None:
-        ep = os.path.join(d, "events.json")
-        with open(ep, "w") as f:
-            json.dump(events, f)
-        argv += ["--events", ep]
-    old = sys.argv
-    sys.argv = argv
-    buf = StringIO()
-    try:
-        with redirect_stdout(buf):
-            code = vb.main()
-    finally:
-        sys.argv = old
-    return code, buf.getvalue()
+    with tempfile.TemporaryDirectory() as d:
+        vp = os.path.join(d, "verdicts.json")
+        with open(vp, "w") as f:
+            json.dump(verdicts, f)
+        argv = ["validate_board.py", vp]
+        if slips is not None:
+            sp = os.path.join(d, "slips.json")
+            with open(sp, "w") as f:
+                json.dump(slips, f)
+            argv += ["--slips", sp]
+        if events is not None:
+            ep = os.path.join(d, "events.json")
+            with open(ep, "w") as f:
+                json.dump(events, f)
+            argv += ["--events", ep]
+        old = sys.argv
+        sys.argv = argv
+        buf = StringIO()
+        try:
+            with redirect_stdout(buf):
+                code = vb.main()
+        finally:
+            sys.argv = old
+        return code, buf.getvalue()
 
 
 class TestCleanBoard(unittest.TestCase):
@@ -921,6 +922,7 @@ class TestIdentityAndShapes(unittest.TestCase):
 
     def test_corrupt_verdicts_file_fails(self):
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         vp = os.path.join(d, "verdicts.json")
         with open(vp, "w") as f:
             f.write('[{"eventId": "sr:match:1", "verdict": "SELE')

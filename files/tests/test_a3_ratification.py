@@ -228,6 +228,7 @@ class MutantV2Test(unittest.TestCase):
             if not os.path.exists(p):
                 self.skipTest(f"missing fixture: {p}")
         self.td = tempfile.mkdtemp(prefix="a3rat_", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
 
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
@@ -316,6 +317,7 @@ class ChecklistDateDirTest(unittest.TestCase):
 
     def setUp(self):
         self.td = tempfile.mkdtemp(prefix="a3rat_chk_", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
 
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)

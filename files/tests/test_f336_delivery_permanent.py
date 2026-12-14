@@ -9,6 +9,7 @@ check 9 demanded a second build that OOM-killed.
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -62,6 +63,7 @@ class ArtifactTest(unittest.TestCase):
 class WhatsAppSelfRecordTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run = os.path.join(self.tmp, DATE)
         os.makedirs(self.run)
         self.crons = os.path.join(self.tmp, "runonce")
@@ -114,6 +116,7 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
 class DeliverValidationTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run = os.path.join(self.tmp, DATE)
         os.makedirs(self.run)
         self.crons = os.path.join(self.tmp, "runonce")

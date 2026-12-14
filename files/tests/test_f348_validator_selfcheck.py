@@ -9,6 +9,7 @@ FAIL; eligibility incoherence (R30) always FAILs.
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -53,25 +54,25 @@ def verdict(**kw):
 
 
 def run_validator(verdicts, slips=None):
-    d = tempfile.mkdtemp()
-    vp = os.path.join(d, "verdicts.json")
-    with open(vp, "w") as f:
-        json.dump(verdicts, f)
-    argv = ["validate_board.py", vp]
-    if slips is not None:
-        sp = os.path.join(d, "slips.json")
-        with open(sp, "w") as f:
-            json.dump(slips, f)
-        argv += ["--slips", sp]
-    old = sys.argv
-    sys.argv = argv
-    buf = StringIO()
-    try:
-        with redirect_stdout(buf):
-            code = vb.main()
-    finally:
-        sys.argv = old
-    return code, buf.getvalue()
+    with tempfile.TemporaryDirectory() as d:
+        vp = os.path.join(d, "verdicts.json")
+        with open(vp, "w") as f:
+            json.dump(verdicts, f)
+        argv = ["validate_board.py", vp]
+        if slips is not None:
+            sp = os.path.join(d, "slips.json")
+            with open(sp, "w") as f:
+                json.dump(slips, f)
+            argv += ["--slips", sp]
+        old = sys.argv
+        sys.argv = argv
+        buf = StringIO()
+        try:
+            with redirect_stdout(buf):
+                code = vb.main()
+        finally:
+            sys.argv = old
+        return code, buf.getvalue()
 
 
 STALE = {"combined_score": 10.0}  # R22 recompute mismatch vs breakdown
@@ -206,6 +207,7 @@ class TestPhase5LabelledAccounting(unittest.TestCase):
 class TestVerifyBookedCodesIneligible(unittest.TestCase):
     def test_ineligible_booked_leg_is_problem(self):
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         v = verdict(slip_eligible=False, gate_labels=["negative_ev"])
         with open(os.path.join(d, "verdicts.json"), "w") as f:
             json.dump({"verdicts": [v]}, f)

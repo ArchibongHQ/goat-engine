@@ -25,6 +25,7 @@ in this environment and no live call is ever made. Covers:
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -471,6 +472,7 @@ class TestHelperModePlumbing(unittest.TestCase):
 
     def test_fetch_via_helper_drops_apikey_and_calls_helper(self):
         tmp = tempfile.mkdtemp(prefix="goat_fake_helper_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         try:
             argv_log = os.path.join(tmp, "argv.json")
             fake = os.path.join(tmp, "oddspapi.py")
@@ -500,7 +502,6 @@ class TestHelperModePlumbing(unittest.TestCase):
             self.assertNotIn("apiKey", joined)
             self.assertIn("sportId=10", joined)
         finally:
-            import shutil
             shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -537,6 +538,7 @@ class TestHelperModePlumbing(unittest.TestCase):
         # the transport boundary — the helper (and its credential) is
         # never invoked, in any spelling.
         tmp = tempfile.mkdtemp(prefix="goat_fake_helper_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         try:
             argv_log = os.path.join(tmp, "argv.json")
             fake = os.path.join(tmp, "oddspapi.py")
@@ -557,7 +559,6 @@ class TestHelperModePlumbing(unittest.TestCase):
                     sharp.open_stream_via_helper(url, helper=fake))
             self.assertFalse(os.path.exists(argv_log))
         finally:
-            import shutil
             shutil.rmtree(tmp, ignore_errors=True)
 
 
