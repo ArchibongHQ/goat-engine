@@ -212,9 +212,9 @@ def _ev_prefix(v, category=None):
     non-negative-EV leg; ranking only, nothing blocks."""
     cat = category if category is not None else _DOCTRINE_CATEGORY[0]
     if _doctrine is None or not _doctrine.ev_rank_on():
-        return (0, 0, 0.0)
+        return (0, 0, 0, 0.0)
     if cat in _doctrine.LOTTERY_CATEGORIES:
-        return (0, 0, 0.0)
+        return (0, 0, 0, 0.0)
     return _doctrine.ev_rank_key(v)
 
 try:
