@@ -17,11 +17,15 @@ selects, books, rebuilds or removes a leg. It only:
     blended, picks unchanged until validation + owner promotion).
 
 Kill switches (env, 0/off/false/no): GOAT_P2_JOINT_HONESTY,
-GOAT_P2_XG_FALLBACK. A killed slice returns None / writes nothing and
+GOAT_P2_XG_FALLBACK. The day-effect fit is refit nightly from every
+settled scores.json by morning_scoring.py (fail-open hook, after the
+final morning scores land; the 23:59 scorecard is partial, so it is
+not the refit point), or manually: p2_joint_xg.py --refit. A killed slice returns None / writes nothing and
 can never block board delivery. Promotion is never automatic.
 Stdlib only.
 """
 import argparse
+import glob
 import json
 import math
 import os
@@ -549,6 +553,63 @@ def apwin_placebo(rows, n_perm=200, seed=20261214, env=None):
             "promotion_bars": PROMOTION_BARS["apwin"]}
 
 
+def refit_day_effect(runs_root, out_path, env=None, now=None):
+    """Nightly refit of the day-effect into p2_day_effect.json.
+
+    Reads every <runs_root>/*/scores.json (final morning scores),
+    re-estimates rho/day_sd, and merges the result into the existing
+    document at out_path, preserving its other sections (promotion
+    bars, xG coverage, APWin). An insufficient refit never clobbers a
+    previous measured fit: the old fit stays and the attempt is
+    recorded under "refit". Atomic write (tmp + replace). Fail-open:
+    returns a summary dict, raises only on a write error the caller
+    is expected to swallow (morning_scoring does). Kill switch
+    GOAT_P2_JOINT_HONESTY=0 writes nothing.
+    """
+    if not enabled(JOINT_ENV, env):
+        return {"enabled": False, "status": "disabled"}
+    paths = sorted(glob.glob(os.path.join(runs_root, "*", "scores.json")))
+    fit = estimate_day_effect(settled_rows_from_scores(paths))
+    doc = {}
+    try:
+        with open(out_path) as fh:
+            loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            doc = loaded
+    except Exception:
+        doc = {}
+    doc.setdefault("promotion_bars", PROMOTION_BARS)
+    prev = doc.get("day_effect") or {}
+    if now is None:
+        try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            now = datetime.now(ZoneInfo("Africa/Lagos")).isoformat(
+                timespec="seconds")
+        except Exception:
+            now = None
+    kept = fit.get("status") != "measured" \
+        and prev.get("status") == "measured"
+    if not kept:
+        doc["day_effect"] = fit
+    doc["refit"] = {"fitted_at": now, "runs_root": runs_root,
+                    "scores_files": len(paths),
+                    "status": "kept_previous" if kept else fit["status"],
+                    "n_rows": fit.get("n_rows"),
+                    "n_days": fit.get("n_days")}
+    tmp = out_path + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write(json.dumps(doc, indent=1) + "\n")
+    os.replace(tmp, out_path)
+    return {"enabled": True, "status": doc["refit"]["status"],
+            "rho": (doc.get("day_effect") or {}).get("rho"),
+            "day_sd": (doc.get("day_effect") or {}).get("day_sd"),
+            "n_rows": (doc.get("day_effect") or {}).get("n_rows"),
+            "n_days": (doc.get("day_effect") or {}).get("n_days"),
+            "scores_files": len(paths), "out": out_path}
+
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scores", nargs="*", default=[],
@@ -556,7 +617,21 @@ def main(argv=None):
     ap.add_argument("--verdicts", help="verdicts.json for xG coverage")
     ap.add_argument("--apwin", help="apwin_xg_shadow.json")
     ap.add_argument("--out", help="write JSON report here")
+    ap.add_argument("--refit", action="store_true",
+                    help="nightly day-effect refit from --runs-root "
+                         "into --out (default p2_day_effect.json "
+                         "beside this script); fail-open, exit 0")
+    ap.add_argument("--runs-root",
+                    default=os.path.expanduser("~/workspace/daily-runs"),
+                    help="daily-runs root holding */scores.json")
     args = ap.parse_args(argv)
+    if args.refit:
+        out = args.out or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "p2_day_effect.json")
+        print(json.dumps(refit_day_effect(args.runs_root, out),
+                         indent=1))
+        return 0
     report = {"promotion_bars": PROMOTION_BARS}
     if args.scores:
         report["day_effect"] = estimate_day_effect(
