@@ -549,13 +549,15 @@ def main():
         problems.append("board_gate failed (%s: %s) — board not gated, "
                         "do not book" % (type(_bg_e).__name__, _bg_e))
 
-    # P0 LIVE (14 Dec 2026): constrained global-argmax selection
-    # (best non-Under; Under argmax pivots, rule 17 preserved)
+    # P0 LIVE (14 Dec 2026) + doctrine amendment (same day audit):
+    # story-first selection -- argmax only within story-aligned
+    # markets, never-Under pivot to a supported story-aligned
+    # non-handicap landing first (rule 17 preserved)
     # + Shin/power live devig + harm monitor + claims
-    # table + bundle ledger commit. Runs LAST, after board_gate
-    # (gate fall-through would reassign argmax picks to story-aligned
-    # markets); story becomes a label/rate. p0 relabels gate_labels.
-    # GOAT_P0_LIVE=0 reverts to the story path. Failure here is loud:
+    # table + bundle ledger commit. Runs LAST, after board_gate.
+    # p0 relabels gate_labels. GOAT_P0_LIVE=0 reverts to the story
+    # path; GOAT_DOCTRINE_STORY_FIRST=0 reverts to global argmax.
+    # Failure here is loud:
     # a half-live board must not ship silently.
     import p0_live as _p0
     _date = os.path.basename(os.path.normpath(RUN))
@@ -577,7 +579,7 @@ def main():
                 _f.write(json.dumps(_r, sort_keys=True) + "\n")
     with open(os.path.join(RUN, "p0_live_report.json"), "w") as _f:
         json.dump(_p0_rep, _f, indent=1, sort_keys=True, default=str)
-    corrections.append(('p0_live', 'constrained global-argmax live selection (non-Under)',
+    corrections.append(('p0_live', 'doctrine story-first live selection (non-Under)',
                         {k: _p0_rep[k] for k in ("live", "swapped", "under_live",
                          "devig_repriced", "story_exact_rate")}))
     print("p0_live: live=%s swapped=%d under=%d devig=%d exact=%.3f"
