@@ -208,8 +208,9 @@ class TestLoaderForceFlag(unittest.TestCase):
             f.write(_STUB_REFRESH)
         with open(os.path.join(run_dir, "events.json"), "w") as f:
             json.dump([], f)
-        result = fdl.run_refresh("2026-12-10", run_dir, fd_dir=fd_dir,
-                                 force_download=force)
+        result = fdl.run_refresh(
+            "2026-12-10", run_dir, fd_dir=fd_dir, force_download=force,
+            refresh_py=os.path.join(fd_dir, "refresh.py"))
         argv = _read_text(os.path.join(fd_dir, "argv.log"))
         tmp.cleanup()
         return result, argv
@@ -223,6 +224,39 @@ class TestLoaderForceFlag(unittest.TestCase):
         result, argv = self._run(False)
         self.assertEqual(result["status"], "ok")
         self.assertNotIn("--force-download", argv.split())
+
+
+class TestRefreshResolution(unittest.TestCase):
+    """Loader must run the live-synced beside-loader refresh, not the
+    chain-copied run-folder refresh.py that went stale (14 Dec 2026:
+    merged mapping fixes never ran live)."""
+
+    def test_beside_loader_copy_wins_over_run_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            beside = os.path.join(root, "engine")
+            fd_dir = os.path.join(root, "run", "football_data")
+            os.makedirs(beside)
+            os.makedirs(fd_dir)
+            with open(os.path.join(beside, "football_data_refresh.py"),
+                      "w") as f:
+                f.write("# engine copy\n")
+            with open(os.path.join(fd_dir, "refresh.py"), "w") as f:
+                f.write("# stale chain copy\n")
+            self.assertEqual(
+                fdl.resolve_refresh_py(fd_dir, beside_dir=beside),
+                os.path.join(beside, "football_data_refresh.py"))
+
+    def test_fallback_and_explicit_pin(self):
+        with tempfile.TemporaryDirectory() as root:
+            fd_dir = os.path.join(root, "football_data")
+            os.makedirs(fd_dir)
+            self.assertEqual(
+                fdl.resolve_refresh_py(fd_dir, beside_dir=root),
+                os.path.join(fd_dir, "refresh.py"))
+            self.assertEqual(
+                fdl.resolve_refresh_py(fd_dir, refresh_py="/x/y.py",
+                                       beside_dir=root),
+                "/x/y.py")
 
 
 if __name__ == "__main__":
