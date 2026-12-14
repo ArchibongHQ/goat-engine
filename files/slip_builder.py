@@ -3763,6 +3763,12 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                     _rec = _paired.record_pending(
                         _run_dir, _date, cat["name"],
                         _shadow_legs, _without)
+                    # Goals-rich OFF shadow slip beside the live
+                    # slip (same pool/gates/accumulate, pre-bonus
+                    # ranking): record-only, never booked, no code.
+                    _shadow = _paired.record_shadow_slip(
+                        _run_dir, _date, cat["name"],
+                        _shadow_legs, _without)
                     if _rec:
                         notes.append(
                             "goals-rich paired feed (P0-6): %d paired "
@@ -3773,6 +3779,16 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                             % (_rec["paired"],
                                _rec["unpaired_with"],
                                _rec["unpaired_without"]))
+                    if _shadow:
+                        notes.append(
+                            "goals-rich OFF shadow slip (P0-6): %d "
+                            "shadow leg(s) beside %d live leg(s) "
+                            "recorded to goals_rich_shadow_slips.jsonl "
+                            "(record-only, never booked, no code; "
+                            "same legs as live: %s)"
+                            % (_shadow["shadow_legs"],
+                               _shadow["live_legs"],
+                               _shadow["same_legs"]))
                 except Exception as _exc:  # noqa: BLE001 record-only
                     notes.append(
                         "goals-rich paired feed FAILED to record "

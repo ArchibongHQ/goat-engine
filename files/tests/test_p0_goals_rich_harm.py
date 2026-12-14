@@ -80,5 +80,57 @@ class TestHarmMonitor(unittest.TestCase):
                          -2.0)
 
 
+    def test_min_30_gate_exact(self):
+        self.assertEqual(hm.monitor(rows([-1.0] * 29))["status"],
+                         "INSUFFICIENT")
+        rep = hm.monitor(rows([-1.0] * 30))
+        self.assertEqual(rep["status"], "HARM")
+        self.assertLess(rep["primary_pooled"]["cs_hi"], -0.02)
+
+    def test_cs_threshold_boundary_strict(self):
+        # HARM iff cs_hi < -0.02 exactly: at -0.02 it is not HARM.
+        orig = hm.confidence_sequence
+        try:
+            for hi, expected in ((-0.020001, "HARM"),
+                                 (-0.02, "WATCH"),
+                                 (-0.019999, "WATCH")):
+                hm.confidence_sequence = (
+                    lambda diffs, alpha=hm.ALPHA, bound=hm.BOUND_R,
+                    _hi=hi: (-0.5, _hi))
+                rep = hm.monitor(rows([-0.1] * 40))
+                self.assertEqual(rep["status"], expected, hi)
+        finally:
+            hm.confidence_sequence = orig
+
+    def test_reconstructed_never_mixed_with_live(self):
+        live = rows([0.1] * 40)
+        recon = [dict(r, source="reconstructed")
+                 for r in rows([-1.0] * 100)]
+        rep = hm.monitor(live + recon)
+        self.assertEqual(rep["n_live_paired_units"], 40)
+        self.assertEqual(rep["n_reconstructed_paired_units"], 100)
+        self.assertEqual(rep["primary_pooled"]["n"], 40)
+        self.assertNotEqual(rep["status"], "HARM")
+        self.assertEqual(rep["reconstructed"]["pooled"]["n"], 100)
+        # reconstructed alone cannot reach a verdict either
+        rep2 = hm.monitor(recon)
+        self.assertEqual(rep2["status"], "INSUFFICIENT")
+        self.assertEqual(rep2["primary_pooled"]["n"], 0)
+
+    def test_kill_switch_human_only(self):
+        rep = hm.monitor(rows([-1.0] * 60), kill_switch=False)
+        self.assertEqual(rep["status"], "HARM")
+        self.assertFalse(rep["decides"])
+        self.assertFalse(rep["kill_switch_current"])
+        self.assertIn("never flips", rep["recommendation"])
+        # the monitor module writes no config anywhere
+        with open(hm.__file__, encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotIn("slips_config.json", src.replace(
+            "slips_config \"\n            \"global.goals_rich.kill_switch",
+            ""))
+        self.assertNotIn("open(", src.split("def main")[0])
+
+
 if __name__ == "__main__":
     unittest.main()
