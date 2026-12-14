@@ -638,6 +638,64 @@ def atomic_write_text(path, text):
         raise
 
 
+
+def paired_feed_status(sdata, run):
+    """(status, evidence) for the paired-feed-recorded item.
+
+    Promoted goals-rich three_odds/goal_rush slips must have live
+    pending pairs recorded at build (goals_rich_paired_pending.jsonl
+    rows per promoted category). WARN, never FAIL: the feed is
+    record-only and must not withhold a board -- but a missing feed
+    must never again pass silently (14 Dec 2026 revised board).
+    Shadow-only / no promoted note -> N/A.
+    """
+    promoted, not_recorded = [], []
+    slips = (sdata.get("slips") if isinstance(sdata, dict) else None)
+    for slip in slips or []:
+        if not isinstance(slip, dict):
+            continue
+        cat = slip_canonical(slip.get("category") or slip.get("name"))
+        note = str(slip.get("note") or "")
+        if cat in ("three_odds", "goal_rush") and \
+                "goals-rich promoted" in note:
+            promoted.append(cat)
+            if "paired feed NOT recorded" in note or \
+                    "paired feed FAILED" in note:
+                not_recorded.append(cat)
+    if not promoted:
+        return ("N/A", "no promoted goals-rich three_odds/goal_rush "
+                       "slip on this board (shadow/off day)")
+    if not_recorded:
+        return ("WARN", "paired feed NOT recorded for %s (slip note "
+                        "says so): harm monitor gets no live pairs "
+                        "from this build; record-only, board not "
+                        "withheld" % ", ".join(sorted(set(not_recorded))))
+    path = os.path.join(run, "goals_rich_paired_pending.jsonl")
+    counts = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    row = json.loads(line)
+                    counts[row.get("category")] = \
+                        counts.get(row.get("category"), 0) + 1
+    except (OSError, ValueError) as e:
+        return ("WARN", "promoted %s but goals_rich_paired_pending"
+                        ".jsonl unreadable/missing (%s): harm monitor "
+                        "gets no live pairs from this build; "
+                        "record-only, board not withheld"
+                % (", ".join(sorted(set(promoted))), e))
+    missing = [c for c in sorted(set(promoted)) if not counts.get(c)]
+    if missing:
+        return ("WARN", "goals_rich_paired_pending.jsonl has no rows "
+                        "for promoted %s (counts %s); record-only, "
+                        "board not withheld" % (", ".join(missing),
+                                                 counts))
+    return ("PASS", "live paired pending rows recorded per promoted "
+                    "category: %s" % counts)
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -1611,6 +1669,8 @@ def main():
                  f"one leg per match, {rank_note}; categories match the approved list")
     else:
         set_("slip-build", "N/A", "no slips file in this run folder")
+    _pf_status, _pf_evidence = paired_feed_status(sdata, run)
+    set_("paired-feed-recorded", _pf_status, _pf_evidence)
 
     booking_schema_ok = isinstance(booking, dict) and isinstance(booking.get("slips"), dict)
     if bk_err:
