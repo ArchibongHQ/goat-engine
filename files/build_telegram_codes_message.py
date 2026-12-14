@@ -132,6 +132,8 @@ def is_under_direction(verdict):
     if outcome in ("no", "n") and ("btts" in text or "both teams to score" in text
                                     or "gg" in market):
         return True
+    if outcome == "no" and "to win either half" in market:
+        return True  # Win Either Half No = Under-direction (14 Dec 2026)
     return False
 
 

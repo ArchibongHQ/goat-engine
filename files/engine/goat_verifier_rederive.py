@@ -365,6 +365,12 @@ def is_under_direction(family, market, outcome):
     # R17 then rejected and reverted.
     if "To Score In Both Halves" in m and o == "No":
         return True
+    # "Home/Away To Win Either Half No": wins neither half —
+    # Under-direction (14 Dec 2026; validate_board.is_under and
+    # p0_live already carry it, this mirror was missing it, so the
+    # verifier could swap onto / keep such a leg unlabelled).
+    if "To Win Either Half" in m and o == "No":
+        return True
     return False
 
 

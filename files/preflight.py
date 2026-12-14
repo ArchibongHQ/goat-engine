@@ -31,7 +31,20 @@ fault, on any of:
       with at least one letter and one digit, e.g. S4J5NU, KHEXJ6)
       that is not a documented placeholder fails;
   (f) with --with-suite, ALSO the full regression suite (default OFF —
-      the suite gate stays at gate 1; pre-flight itself must stay fast).
+      the suite gate stays at gate 1; pre-flight itself must stay fast);
+  (h) immutable-release SHA gate (R24): the live gate-module manifest
+      digest and the repo HEAD are compared with the recorded release
+      (release_sha.json / $GOAT_RELEASE_SHA). WARN-FIRST by default
+      (14 Dec 2026 decision, docs/immutable-release-sha-gate.md): drift
+      warns and the run continues, so a fresh-board re-run is never
+      broken by an unrecorded release; GOAT_SHA_GATE=refuse makes drift
+      a FAIL. Either way an audited override
+      (GOAT_SHA_GATE_OVERRIDE="<reason>") is appended to
+      sha_gate_overrides.jsonl and counted as the override KPI — an
+      override without a reason is not an override. No recorded release
+      is a SKIP, never a PASS;
+  (i) determinism probe: the manifest digest is computed twice over
+      canonically ordered names and must agree byte for byte.
 
 Fast, no network, no booking, no live mutation: every check is a local
 file read, hash, or import in a subprocess. Exit 0 only when every
@@ -48,6 +61,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -93,6 +107,11 @@ class Check:
     def skip(self, note):
         if self.status == "PASS":
             self.status = "SKIP"
+        self.notes.append(note)
+
+    def warn(self, note):
+        if self.status in ("PASS", "SKIP"):
+            self.status = "WARN"
         self.notes.append(note)
 
     def note(self, text):
@@ -380,7 +399,165 @@ def check_suite(repo_dir):
     return c
 
 
-def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False):
+def _manifest_names(repo_dir):
+    manifest = load_json(os.path.join(repo_dir, "gate_modules_manifest.json"))
+    return sorted(set(manifest.get("modules", []))
+                  | set(manifest.get("import_closure", [])))
+
+
+def manifest_digest(directory, repo_dir=None):
+    """One digest over the gate-module set in `directory`: canonically
+    ordered names + per-file sha256. Missing files hash as MISSING so
+    absence is drift, not a crash."""
+    names = _manifest_names(repo_dir or directory)
+    h = hashlib.sha256()
+    for name in names:
+        path = os.path.join(directory, name)
+        h.update(name.encode() + b"\0")
+        h.update((sha256_file(path) if os.path.isfile(path)
+                  else "MISSING").encode() + b"\n")
+    return h.hexdigest()
+
+
+def determinism_probe(repo_dir, live_dir):
+    """Digest the same trees twice; identical inputs must give
+    identical digests (no dict-order, mtime or walk-order leakage)."""
+    return {label: (manifest_digest(d, repo_dir),
+                    manifest_digest(d, repo_dir))
+            for label, d in (("repo", repo_dir), ("live", live_dir))}
+
+
+def check_determinism(repo_dir, live_dir):
+    """(i) determinism probe."""
+    c = Check("(i) determinism probe (manifest digest x2)")
+    try:
+        for label, (first, second) in determinism_probe(repo_dir, live_dir).items():
+            if first != second:
+                c.fail(f"{label}: manifest digest not deterministic: "
+                       f"{first[:12]}… != {second[:12]}…")
+            else:
+                c.note(f"{label}: digest {first[:12]}… stable across recomputation")
+    except (OSError, ValueError) as e:
+        c.fail(f"cannot run determinism probe: {e}")
+    return c
+
+
+def _repo_head(repo_dir):
+    try:
+        proc = subprocess.run(
+            ["git", "-C", os.path.dirname(os.path.abspath(repo_dir)),
+             "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+        return proc.stdout.strip() or None if proc.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def override_kpi(log_path):
+    """Audited-override KPI: overrides recorded so far. A rising count
+    is the signal the gate is being routed around, not obeyed."""
+    try:
+        with open(log_path, encoding="utf-8") as f:
+            return sum(1 for line in f if line.strip())
+    except OSError:
+        return 0
+
+
+def check_release_sha(repo_dir, live_dir, run_dir=None, env=None):
+    """(h) immutable-release SHA gate — warn-first by default."""
+    c = Check("(h) immutable-release SHA gate")
+    env = os.environ if env is None else env
+    mode = (env.get("GOAT_SHA_GATE") or "warn").lower()
+    if mode == "off":
+        c.skip("GOAT_SHA_GATE=off (explicitly disabled, recorded as SKIP)")
+        return c
+    if mode not in ("warn", "refuse"):
+        c.fail(f"GOAT_SHA_GATE={mode!r} is not warn/refuse/off")
+        return c
+    recorded = {}
+    for d in (live_dir, repo_dir):
+        path = os.path.join(d, "release_sha.json")
+        if os.path.isfile(path):
+            try:
+                recorded = load_json(path)
+            except ValueError as e:
+                c.fail(f"release_sha.json corrupt: {e}")
+                return c
+            break
+    if env.get("GOAT_RELEASE_SHA"):
+        recorded = {**recorded, "sha": env["GOAT_RELEASE_SHA"]}
+    if env.get("GOAT_RELEASE_DIGEST"):
+        recorded = {**recorded, "manifest_digest": env["GOAT_RELEASE_DIGEST"]}
+    if not recorded.get("sha") and not recorded.get("manifest_digest"):
+        c.skip("no immutable release recorded (release_sha.json / "
+               "GOAT_RELEASE_SHA absent) — record one with "
+               "preflight.py --record-release-sha; gate not armed")
+        return c
+    try:
+        live_digest = manifest_digest(live_dir, repo_dir)
+    except (OSError, ValueError) as e:
+        c.fail(f"cannot digest live gate-module set: {e}")
+        return c
+    head = _repo_head(repo_dir)
+    drift = []
+    if recorded.get("manifest_digest") and recorded["manifest_digest"] != live_digest:
+        drift.append(f"live manifest digest {live_digest[:12]}… != recorded "
+                     f"release {recorded['manifest_digest'][:12]}…")
+    if recorded.get("sha") and head and recorded["sha"] != head:
+        drift.append(f"repo HEAD {head[:12]}… != recorded release SHA "
+                     f"{recorded['sha'][:12]}…")
+    if recorded.get("sha") and not head:
+        c.note("repo HEAD unreadable (no git checkout?) — SHA half unchecked")
+    if not drift:
+        c.note(f"live tree matches recorded release "
+               f"(digest {live_digest[:12]}…, mode={mode})")
+        return c
+    reason = (env.get("GOAT_SHA_GATE_OVERRIDE") or "").strip()
+    if reason:
+        log_path = env.get("GOAT_SHA_GATE_OVERRIDE_LOG") or os.path.join(
+            run_dir if run_dir and os.path.isdir(run_dir) else live_dir,
+            "sha_gate_overrides.jsonl")
+        record = {
+            "at": datetime.now(timezone(timedelta(hours=1))).isoformat(),
+            "reason": reason, "mode": mode, "drift": drift,
+            "recorded": recorded, "live_digest": live_digest,
+            "repo_head": head,
+        }
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, sort_keys=True) + "\n")
+        c.warn("DRIFT overridden with audited reason "
+               f"{reason!r}; override KPI={override_kpi(log_path)} "
+               f"({log_path}); drift: " + "; ".join(drift))
+        return c
+    if mode == "refuse":
+        for d in drift:
+            c.fail(f"immutable-release drift: {d} — sync live to the "
+                   "recorded release, record a new release, or override "
+                   "with GOAT_SHA_GATE_OVERRIDE='<reason>' (audited)")
+    else:
+        for d in drift:
+            c.warn(f"immutable-release drift (warn-first, run continues): {d} "
+                   "— sync/record a release, or set GOAT_SHA_GATE=refuse "
+                   "to make this refuse the run")
+    return c
+
+
+def record_release(repo_dir, live_dir):
+    """Write release_sha.json into the live dir: repo HEAD + live
+    manifest digest. Explicit operator action only (--record-release-sha)."""
+    record = {
+        "sha": _repo_head(repo_dir),
+        "manifest_digest": manifest_digest(live_dir, repo_dir),
+        "recorded_at": datetime.now(timezone(timedelta(hours=1))).isoformat(),
+    }
+    path = os.path.join(live_dir, "release_sha.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(record, f, indent=1, sort_keys=True)
+        f.write("\n")
+    return path, record
+
+
+def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
+            env=None):
     repo_dir = repo_dir or HERE
     live_dir = live_dir or HERE
     checks = [
@@ -389,6 +566,8 @@ def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False):
         check_early_pass(run_dir),
         check_imports(run_dir, live_dir),
         check_share_code_literals(repo_dir, live_dir),
+        check_release_sha(repo_dir, live_dir, run_dir, env=env),
+        check_determinism(repo_dir, live_dir),
         check_hypothesis_registry(repo_dir, live_dir),
     ]
     if with_suite:
@@ -407,9 +586,27 @@ def main(argv=None):
     p.add_argument("--with-suite", action="store_true",
                    help="also run the full regression suite (default off: "
                         "the suite gate stays at gate 1)")
+    p.add_argument("--sha-gate", choices=("warn", "refuse", "off"),
+                   help="immutable-release SHA gate mode (default warn: "
+                        "drift warns, run continues; refuse: drift FAILs)")
+    p.add_argument("--override-reason",
+                   help="audited override reason for SHA-gate drift "
+                        "(appended to sha_gate_overrides.jsonl, KPI-counted)")
+    p.add_argument("--record-release-sha", action="store_true",
+                   help="record the current repo HEAD + live manifest "
+                        "digest as the immutable release, then exit")
     args = p.parse_args(argv)
+    if args.record_release_sha:
+        path, record = record_release(args.repo_dir, args.live_dir)
+        print(f"recorded immutable release in {path}: {record}")
+        return 0
+    env = dict(os.environ)
+    if args.sha_gate:
+        env["GOAT_SHA_GATE"] = args.sha_gate
+    if args.override_reason:
+        env["GOAT_SHA_GATE_OVERRIDE"] = args.override_reason
     checks = run_all(args.run_dir, args.live_dir, args.repo_dir,
-                     with_suite=args.with_suite)
+                     with_suite=args.with_suite, env=env)
     failed = [c for c in checks if c.status == "FAIL"]
     for c in checks:
         print(f"[{c.status}] {c.name}")
@@ -422,7 +619,9 @@ def main(argv=None):
               "Nothing was booked, sent, or mutated.", file=sys.stderr)
         return 1
     skipped = [c.name for c in checks if c.status == "SKIP"]
+    warned = [c.name for c in checks if c.status == "WARN"]
     print(f"PREFLIGHT: PASS ({len(checks)} checks"
+          + (f"; WARN: {', '.join(warned)}" if warned else "")
           + (f"; skipped: {', '.join(skipped)}" if skipped else "") + ")")
     return 0
 

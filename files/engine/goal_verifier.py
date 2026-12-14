@@ -258,11 +258,30 @@ GOAL_VERIFIER_VERSION = VERIFIER_VERSION  # alias: the version string the
 # and (C)) is REMOVED. The swap rule is now a calibrated-win-
 # probability comparison: SWAP_MIN_CHAT_GAIN_PTS = 2.0 (ε).
 SWAP_MIN_CHAT_GAIN_PTS = 2.0  # clauses (A-story) and (C): ĉ-gain > ε
+
+
+def swap_gain_ok(chat_target, chat_selected):
+    """The verifier swap rule, one predicate (NE32, reaffirmed delta
+    slice D 14 Dec 2026): swap only when the target's calibrated win
+    probability ĉ exceeds the selected market's ĉ by MORE than 2
+    points. Pure win probability — no EV, edge, odds or price
+    condition in this predicate. Exactly +2.0 does
+    not swap. Uncomputable ĉ on either side fails closed."""
+    if chat_target is None or chat_selected is None:
+        return False
+    return (chat_target - chat_selected) > SWAP_MIN_CHAT_GAIN_PTS
 # NE31 (2 Dec 2026, Peter: remove ALL odds bounds + the 65% bar):
 # SWAP_MIN_ODDS = 1.25 (clause (B), the F-191 floor) and
 # SWAP_MIN_RAW_PROB = 0.65 (clause (B), rule-19 floor) are REMOVED
 # ENTIRELY. Clause (B) is now: not Under-direction, specifier present,
 # rule-25 EV >= 0 where applicable. No odds floor, no probability bar.
+# NOTE (delta slice D, 14 Dec 2026): clause (B3) EV>=0 for DNB/DC
+# targets sits in tension with the pure-win-probability doctrine.
+# Removing it was tried and reverted in this slice: frozen-board
+# swaps jumped 5 -> 18 (test_goal_verifier_ne5), i.e. B3 is
+# load-bearing against negative-EV DNB/DC targets whose chat gain
+# clears +2. Whether B3 stays as a validity gate or goes is a
+# standing-rule call for Peter, not a silent slice change.
 SWAP_TRIGGER_AUDIT = "GOAL_AUDIT"
 SWAP_TRIGGER_STORY = "GOAL_STORY"
 SWAP_TRIGGER_BOTH = "GOAL_BOTH"
@@ -552,7 +571,8 @@ def _rule25_ev_ok(target, event):
     """Rule-25 EV >= 0 for a DNB/DC target, from the live 1X2.
 
     Returns (ok, reason). Fails closed: without the event or the 1X2
-    the EV cannot be verified, so the target does not clear (B)."""
+    the EV cannot be verified, so the target does not clear (B).
+    See the B3 note at SWAP_MIN_CHAT_GAIN_PTS (14 Dec 2026)."""
     family = target.get("family") or infer_family(
         target.get("market") or "", target.get("outcome") or "")
     if family not in ("draw_no_bet", "double_chance"):
@@ -590,7 +610,8 @@ def target_passes_checks(target, event, verdict=None):
     """Clause (B) on one swap target. Returns (ok, [reasons]).
 
     (B1) not Under-direction; (B2) specifier present; (B3) rule-25 EV
-    >= 0 where applicable. NE31: the old (B2) odds floor (1.25) and
+    >= 0 where applicable (see B3 note at SWAP_MIN_CHAT_GAIN_PTS).
+    NE31: the old (B2) odds floor (1.25) and
     the old (B5) raw_prob >= 65% / pivot-valid check are removed
     entirely; the checks are renumbered. A target with no price at
     all is still malformed and fails the check below.
@@ -903,8 +924,7 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
             # same way as any target's ĉ; an uncomputable story ĉ
             # cannot fire (A-story) — fail closed.
             story_chat = _story_pick_chat(story_pick, verdict, event)
-            if (story_chat is not None and engine_chat is not None
-                    and story_chat - engine_chat > SWAP_MIN_CHAT_GAIN_PTS):
+            if swap_gain_ok(story_chat, engine_chat):
                 story_disagrees = True
     # INTEGRATION (S6, Peter's order 2 Dec 2026 ~07:39 WAT — Kaunitz live
     # as a verifier swap trigger): a "found" S6 evaluation in live mode
@@ -986,7 +1006,7 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
         if engine_chat is None or cand_chat is None:
             continue  # (C) unevaluable — fail closed, no swap on this target
         gain = cand_chat - engine_chat
-        if gain <= SWAP_MIN_CHAT_GAIN_PTS:
+        if not swap_gain_ok(cand_chat, engine_chat):
             continue
         passing.append((gain, cand_chat, cand))
     if passing:

@@ -1203,12 +1203,49 @@ def main():
         elif missing_cov:
             set_("an-checklist", "FAIL",
                  f"families offered but never priced: {missing_cov[:3]}")
-        elif no_fam:
-            set_("an-checklist", "WARN", f"{len(no_fam)} verdicts without evaluated_families")
         else:
-            set_("an-checklist", "PASS",
-                 f"evaluated_families on all {len(vs)} verdicts; canonical keys only; "
-                 f"every offered family priced")
+            # Coverage-API wiring (P2-4, 14 Dec 2026): key presence is
+            # not pricing. market_coverage.checklist_coverage_check
+            # re-derives the offered->priced->candidate->selectable
+            # funnel and FAILs on ledger contradictions (priced in a
+            # not-priced family, selected with no candidate, selected
+            # shadow family). No "every offered family priced" claim is
+            # passed: offered-not-priced families are honest labelled
+            # coverage, and the PASS evidence quotes the funnel instead
+            # of claiming pricing the ledger does not show.
+            try:
+                import market_coverage as _mc
+                _fixtures = []
+                for x in vs:
+                    _e = ev_by_id.get(x.get("eventId")) or {}
+                    _fixtures.append({
+                        "markets_offered": [
+                            m.get("name") for m in
+                            (_e.get("odds") or {}).get("markets") or []
+                            if m.get("status") == 0],
+                        "evaluated_families": x.get("evaluated_families") or {},
+                        "selected_family": (x.get("market_family")
+                                            if x.get("verdict") == "SELECTION"
+                                            else None),
+                        "selected_market": (x.get("market")
+                                            if x.get("verdict") == "SELECTION"
+                                            else None),
+                    })
+                _cov_status, _cov_evidence = _mc.checklist_coverage_check(_fixtures)
+            except Exception as _cov_exc:  # fail closed, never silent PASS
+                _cov_status, _cov_evidence = (
+                    "FAIL", f"coverage API unavailable: {_cov_exc!r}")
+            if _cov_status == "FAIL":
+                set_("an-checklist", "FAIL",
+                     f"candidate-coverage contradictions: {_cov_evidence}")
+            elif no_fam:
+                set_("an-checklist", "WARN",
+                     f"{len(no_fam)} verdicts without evaluated_families; "
+                     f"{_cov_evidence}")
+            else:
+                set_("an-checklist", "PASS",
+                     f"evaluated_families on all {len(vs)} verdicts; canonical "
+                     f"keys only; {_cov_evidence}")
         # F-337 corners pricing collapse: 12 Dec corners offered on
         # 123 fixtures, priced on 2, board shipped with an empty
         # Corners slip and a false "no corner data/market" reason.

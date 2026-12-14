@@ -54,10 +54,12 @@ class ClvHierarchy(unittest.TestCase):
         self.assertEqual(tiers["sportybet_close"]
                          ["picks_best_at_this_tier"], 1)
         # pick 1 counted once at its best tier; pick 2 at consensus;
-        # pick 3 unusable -> hierarchy covers 2 of 4 rows' picks.
+        # pick 3 unusable -> hierarchy covers 2 of 3 picks (the
+        # denominator is picks, not the 4 reference rows).
         self.assertEqual(tiers["football_data_consensus"]
                          ["picks_best_at_this_tier"], 1)
-        self.assertEqual(r["hierarchy_coverage"], 0.5)
+        self.assertEqual(r["n_picks"], 3)
+        self.assertEqual(r["hierarchy_coverage"], round(2 / 3, 4))
         self.assertEqual(r["headline_tier"], "sportybet_close")
         self.assertFalse(dm.clv_hierarchy_report(rows, env=OFF)["enabled"])
 

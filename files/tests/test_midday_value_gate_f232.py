@@ -324,16 +324,21 @@ class TestF232Helpers(unittest.TestCase):
 
 
 class TestF232GateBehaviour(unittest.TestCase):
-    def test_real_drop_still_fires(self):
-        # The gate is not neutered: a DC EV leg whose price collapses
-        # (1.51 -> 1.10) drops on edge.
+    def test_price_collapse_flags_never_drops(self):
+        # Doctrine change 14 Dec 2026 (delta slice D, information-only
+        # midday drops): a DC EV leg whose price collapses
+        # (1.51 -> 1.10) is price-only, so FLAG_ONLY, never DROP.
+        # Same live-edge/status assertions as the old DROP test; only
+        # the action follows the new rule. DROP now requires news
+        # invalidation or a market no longer offered (both pinned
+        # below / in test_delta_process_verifier.py).
         live = _live("85", None,
                      {"Home or Draw": 1.25, "Home or Away": 1.39,
                       "Draw or Away": 1.10})
         row = _gate(LEGS["mirandes"], live_event=live)
         self.assertLess(row["live_edge"], 3.0)
         self.assertEqual(row["status"], "edge_below_gate_live")
-        self.assertEqual(row["action"], "DROP")
+        self.assertEqual(row["action"], "FLAG_ONLY")
 
     def test_flag_only_on_big_move_with_edge_intact(self):
         # 1.51 -> 1.28 is -15.2% but the EV live edge (+3.3) still
