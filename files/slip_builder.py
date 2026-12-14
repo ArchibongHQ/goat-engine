@@ -3731,10 +3731,21 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
         return
     _run_dir = run_dir or os.environ.get("GOAT_RUN_DIR")
     if not _run_dir:
+        # 14 Dec audit: board built without the export and the paired
+        # feed silently never wrote. Fall back to a date-named cwd
+        # holding verdicts.json (the run-folder shape other builders
+        # already assume).
+        _cwd = os.getcwd()
+        _base = os.path.basename(os.path.normpath(_cwd))
+        if (len(_base) == 10 and _base[4] == "-"
+                and os.path.exists(os.path.join(_cwd, "verdicts.json"))):
+            _run_dir = _cwd
+    if not _run_dir:
         notes.append(
-            "goals-rich paired feed NOT recorded: GOAT_RUN_DIR unset "
-            "and no run_dir passed -- harm monitor gets no live pairs "
-            "from this build (record-only; slip unaffected)")
+            "goals-rich paired feed NOT recorded: GOAT_RUN_DIR unset, "
+            "no run_dir passed and cwd is not a date-named run folder "
+            "with verdicts.json -- harm monitor gets no ON/OFF pairs "
+            "from this board (loud skip, 14 Dec audit)")
         return
     try:
         import paired_settlement as _paired
@@ -3761,6 +3772,12 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
                 "monitor settles nightly + at morning scoring"
                 % (_rec["paired"], _run_dir, _date,
                    _rec["unpaired_with"], _rec["unpaired_without"]))
+        else:
+            notes.append(
+                "goals-rich paired feed NOT recorded: record_pending "
+                "returned None (kill switch GOAT_PAIRED_SETTLEMENT "
+                "off?) -- harm monitor gets no ON/OFF pairs from this "
+                "board (loud skip, 14 Dec audit)")
         if _shadow:
             notes.append(
                 "goals-rich OFF shadow slip (P0-6): %d shadow leg(s) "
