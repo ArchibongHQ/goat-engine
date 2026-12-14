@@ -25,6 +25,7 @@ except the C2 test, which reads the recorded 9 Dec run folder
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -352,6 +353,7 @@ class TestVerifyBookedCodes(unittest.TestCase):
 
     def _run_dir(self, slips, codes, verdicts):
         d = tempfile.mkdtemp(prefix="phase5-vbc-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         with open(os.path.join(d, "codes.json"), "w") as f:
             json.dump({"codes": codes, "slips": slips}, f)
         with open(os.path.join(d, "slips.json"), "w") as f:
