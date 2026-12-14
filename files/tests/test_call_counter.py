@@ -11,6 +11,7 @@ TMPDIR under ~/workspace/scratch/, never the shared /tmp).
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -29,11 +30,11 @@ import call_counter as cc
 class _Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cc-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run_dir = os.path.join(self.tmp, "2026-12-02")
         os.makedirs(self.run_dir)
 
     def tearDown(self):
-        import shutil
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def counter(self, mtd=13, **kw):

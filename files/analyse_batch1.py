@@ -223,7 +223,18 @@ PREV = {
  'sr:match:74090540': {'n': 0, 'news': 50, 'note': 'No previews found for the 6 Dec main run - no preview pass was run; news component neutral (50 = none); preview-dependent facts are Not publicly available for this fixture.'},
  'sr:match:72045864': {'n': 0, 'news': 50, 'note': 'No previews found for the 6 Dec main run - no preview pass was run; news component neutral (50 = none); preview-dependent facts are Not publicly available for this fixture.'},
  'sr:match:74672954': {'n': 0, 'news': 50, 'note': 'No previews found for the 6 Dec main run - no preview pass was run; news component neutral (50 = none); preview-dependent facts are Not publicly available for this fixture.'},
-}# Preview xG (independent model xG, where a preview published it) -> feeds rule-20 lambda
+}
+
+# 14 Dec 2026 (step-5 reanalysis): a fixture id with no baked PREV entry
+# must not KeyError the whole batch (build_batch5/analyze_batch6 already
+# default). Honest no-preview record: previews_found=0 is recorded on the
+# verdict, news=50 is the neutral 'none' component, and preview-dependent
+# facts stay Not publicly available -- never invented, fixture never dropped.
+_PREV_MISSING = {'n': 0, 'news': 50, 'note': 'No preview entry for this fixture; previews_found=0 recorded; preview-dependent facts are Not publicly available for this fixture.'}
+
+def prev_for(eid):
+    return PREV.get(eid, _PREV_MISSING)
+# Preview xG (independent model xG, where a preview published it) -> feeds rule-20 lambda
 PREV_XG = {
  'sr:match:72149936': (1.69, 1.37),
  'sr:match:72149942': (1.23, 1.31),
@@ -519,7 +530,7 @@ def build_model(eid):
     samples_ok = (wh[4] >= 5)
     if samples_ok: data += 25
     elif wh[4] >= 2: data += 10
-    pv = PREV[eid]
+    pv = prev_for(eid)
     if pv["n"] >= 5: data += 15
     elif pv["n"] >= 1: data += 5
     if pv["n"] >= 5: data += 10  # team news/lineups present in deep previews
@@ -1165,7 +1176,7 @@ def p_win_for_pick(pick, md):
         return round(md["ph"], 3)
     return round(md["ph"], 3)
 def news_for(c):
-    n = PREV[c["eid"]]["news"]
+    n = prev_for(c["eid"])["news"]
     if c["eid"] in NEWS_RESULT_MIXED and c["family"] in RESULT_FAMS:
         return 40  # winner mixed across previews; goals agree, result does not
     return n
@@ -1653,7 +1664,7 @@ for eid in IDS:
             bookAs=None, flag_for_oddsportal=False,
             evaluated_families=build_families(eid, md, cands, None),
             score_breakdown=None, combined_score=None, p_win=round(md["ph"], 3), p_draw=round(md["pd"], 3),
-            pivoted=False, thin_data=md["thin"], previews_found=PREV[eid]["n"],
+            pivoted=False, thin_data=md["thin"], previews_found=prev_for(eid)["n"],
             level=level_of(fx["league"], fx["home"], fx["away"]), market_family=None, original_under_market=None,
             no_bet_reason_code=_nb_code))
         print(f"{eid} {fx['home']} v {fx['away']}: NO_BET {_nb_code}")
@@ -1671,7 +1682,7 @@ for eid in IDS:
     else:
         fdnote = " football-data: not covered."
     # rationale
-    pv = PREV[eid]
+    pv = prev_for(eid)
     # FIX (5 Dec 2026): lam_book is None when no Over/Under 2.5 was
     # offered — format as n/a (same guard as the totals reason).
     lam_book_txt = f"{md['lam_book']:.2f}" if md["lam_book"] is not None else "n/a"

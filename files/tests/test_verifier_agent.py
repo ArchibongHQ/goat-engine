@@ -159,6 +159,7 @@ def good_swap(**over):
 class AgentTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="va_test_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run_dir = os.path.join(self.tmp, "run")
         self.vdir = os.path.join(self.tmp, "verifier")
         os.makedirs(self.run_dir)

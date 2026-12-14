@@ -190,11 +190,27 @@ class Phase4On:
         return self._patch.__exit__(*exc)
 
 
+def pin_corners_on(test_case):
+    """Corners flag ON for a test case. The dedup fixture below
+    pins a board whose identical-slip triple includes corners
+    legs (the triple fixture holds 5 corners verdicts), and
+    corners legs only exist while the corners flag is ON
+    (14 Dec 2026 flag-OFF exclusion). Dedup itself is
+    flag-independent: flag OFF the
+    same fixture still dedups, against hundred_odds. The Phase 4
+    flag is the variable under test here, not the corners flag."""
+    patcher = mock.patch.dict(
+        os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
+
+
 class TestIdenticalSlipGuard(unittest.TestCase):
     """Identical leg sets emit one slip + recorded reason, flag
     ON and OFF (11 Dec 2026 twenty-thousand/Lottery duplicate)."""
 
     def setUp(self):
+        pin_corners_on(self)
         self._saved_pin = pin_booker_context(slip_builder)
 
     def tearDown(self):

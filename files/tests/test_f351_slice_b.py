@@ -69,9 +69,13 @@ class TestBackfill(unittest.TestCase):
         self.assertIsNone(out["shortfall"])
 
     def test_band_refill_iterates_past_drops_to_floor_under_ceiling(self):
+        # Requested count is the cap: backfill replaces the dropped
+        # leg and reaches the floor at exactly want_legs legs.
         base = leg("e1", odds=10.0)
         current = [(base, sel(base))]
-        pool = [leg("e2", odds=9.0), leg("e3", odds=3.0),
+        # e2 carries the highest EV lower bound so doctrine EV
+        # ranking tries it first and its drop is iterated past.
+        pool = [leg("e2", odds=19.0), leg("e3", odds=12.0),
                 leg("e4", odds=2.0), leg("e5", odds=2.0)]
         drops = {"e2": "BOOK_AS_NOT_OFFERED"}
 
@@ -87,6 +91,7 @@ class TestBackfill(unittest.TestCase):
             total *= s["odds"]
         self.assertGreaterEqual(total, 100.0)
         self.assertLess(total, 200.0)
+        self.assertEqual(len(out["legs"]), 2)
         self.assertEqual([d["eventId"] for d in out["drops"]], ["e2"])
         self.assertIsNone(out["shortfall"])
 
@@ -175,6 +180,48 @@ class TestBackfill(unittest.TestCase):
         self.assertEqual(reason, "kickoff_too_close")
         self.assertEqual(audit["live_estimate_start_time_ms"], est_ms)
         self.assertIn("2026-12-12T17:55", audit["live_estimate_start_time"])
+
+
+class TestBackfillCandidateAccounting(unittest.TestCase):
+    """F-362 (14 Dec 2026): a backfill candidate tried and dropped
+    before it could be added rides in unmatched but is in neither
+    requested nor backfill_added, so the booker records
+    backfill_candidates_dropped and the checklist identity is
+    requested + backfill_added + backfill_candidates_dropped
+    - booked == len(unmatched)."""
+
+    def test_refill_counts_candidate_drops_separately_from_added(self):
+        base = leg("e1")
+        pool = [leg("e2"), leg("e3")]
+
+        def binder(l):
+            if l["eventId"] == "e2":
+                return None, "BOOK_AS_NOT_OFFERED", {}
+            return sel(l), None, {}
+
+        out = booker.refill_slip([(base, sel(base))], pool, binder,
+                                 want_legs=2, max_legs=5)
+        self.assertEqual([l["eventId"] for l in out["added"]], ["e3"])
+        self.assertEqual(out["candidates_dropped"], 1)
+        self.assertEqual([d["stage"] for d in out["drops"]],
+                         ["backfill"])
+        # The identity the checklist checks, for a slip that
+        # requested 2 (e1 + one bind-dropped original), backfilled
+        # e3, dropped candidate e2 and booked 2:
+        # 2 + 1 + 1 - 2 == 2 unmatched (bind drop + candidate).
+        self.assertEqual(2 + len(out["added"])
+                         + out["candidates_dropped"] - 2, 2)
+
+    def test_booker_records_candidate_count_on_every_entry(self):
+        # Source pin: every book_one entry shape (success, faithful
+        # drop, mint-buffer no-code, E3 ambiguous, reload mismatch)
+        # and the codes.json entry carry the count, so no path can
+        # silently revert to the pre-F-362 identity.
+        src = open(os.path.join(FILES, "book_slips_api.py")).read()
+        self.assertGreaterEqual(
+            src.count('"backfill_candidates_dropped"'), 10)
+        self.assertIn("_candidates_dropped += "
+                      "_result[\"candidates_dropped\"]", src)
 
 
 class TestLegFieldsAndGate(unittest.TestCase):

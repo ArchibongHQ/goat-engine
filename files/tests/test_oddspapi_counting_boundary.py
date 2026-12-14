@@ -26,6 +26,7 @@ a log file so a test can prove the helper was (or was not) invoked.
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -106,6 +107,7 @@ class _FakeHelper:
 
     def __init__(self, test):
         self.tmp = tempfile.mkdtemp(prefix="goat_fake_helper_")
+        test.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.path = os.path.join(self.tmp, "oddspapi.py")
         with open(self.path, "w") as f:
             f.write(FAKE_HELPER_SRC)
@@ -118,7 +120,6 @@ class _FakeHelper:
     def close(self):
         os.environ.clear()
         os.environ.update(self._old_env)
-        import shutil
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def invocations(self):
