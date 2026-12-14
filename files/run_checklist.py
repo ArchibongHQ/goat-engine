@@ -471,6 +471,45 @@ def drop_counts(unmatched):
     return len(tuples), len(unmatched or []), len(fixtures)
 
 
+def backfill_candidates_dropped(entry, counted_ids=()):
+    """(recorded, derived) backfill-candidate drop counts (F-362).
+
+    unmatched carries three kinds of drop: original slip legs
+    dropped at bind, counted legs (original or successfully
+    backfilled) dropped at mint, and backfill CANDIDATES tried and
+    dropped before they could be added. Only the first two balance
+    requested + backfill_added - booked; candidates are in neither
+    term, so book-verify's identity is requested + backfill_added
+    + backfill_candidates_dropped - booked == len(unmatched)
+    (14 Dec 2026: 100 odds 14+5-15=4 against 5 unmatched, the
+    fifth a stage=backfill candidate; Defensible 10 10+3-10=3
+    against 5, two candidates).
+
+    recorded is the booker's explicit backfill_candidates_dropped
+    (None on pre-F-362 booking files). derived recounts the
+    candidate drops from the recorded stages: stage=backfill is
+    always a candidate; stage=mint is a candidate only when its
+    event is in neither the slip legs nor backfill_added
+    (counted_ids), since a mint drop of a counted leg balances
+    the identity on its own. Legacy files reconcile from derived
+    alone — the stage was recorded at booking time, so no history
+    is rewritten."""
+    recorded = (entry or {}).get("backfill_candidates_dropped")
+    if not isinstance(recorded, int) or isinstance(recorded, bool):
+        recorded = None
+    counted = {str(x) for x in counted_ids or () if x}
+    derived = 0
+    for u in (entry or {}).get("unmatched") or []:
+        if not isinstance(u, dict):
+            continue
+        if u.get("stage") == "backfill":
+            derived += 1
+        elif (u.get("stage") == "mint"
+              and str(u.get("eventId") or "") not in counted):
+            derived += 1
+    return recorded, derived
+
+
 def load(path, default=None):
     """Read a JSON file. Returns the default ONLY when the file is absent;
     a corrupt file raises ValueError (a corrupt file must never be treated
@@ -1862,9 +1901,26 @@ def main():
             _f_req = b.get("requested") or 0
             _f_bkd = b.get("booked") or 0
             _f_unm = b.get("unmatched") or []
+            # F-362: candidate drops balance neither requested nor
+            # backfill_added; counted_ids separates a mint drop of
+            # a counted leg from a mint-dropped candidate.
+            _counted_ids = {leg_event_id(l)
+                            for l in slip_legs_for(slip_legs, name)}
+            # Achieved-odds rename: the booking key is the achieved
+            # name, the entry category is the config key (D-21).
+            _counted_ids |= {leg_event_id(l) for l in
+                             slip_legs_for(slip_legs,
+                                           b.get("category") or "")}
+            _counted_ids |= {
+                x.get("eventId") for x in b.get("backfill_added") or []
+                if isinstance(x, dict)}
+            _cand_recorded, _cand_derived = \
+                backfill_candidates_dropped(b, _counted_ids)
+            _cand_n = (_cand_recorded if _cand_recorded is not None
+                       else _cand_derived)
             faithful_drop = (_f_bkd == 0
                              and _f_req + len(b.get("backfill_added") or [])
-                             - _f_bkd == len(_f_unm)
+                             + _cand_n - _f_bkd == len(_f_unm)
                              and all(drop_reason_allowed((u or {}).get("reason"))
                                      for u in _f_unm)
                              and not b.get("code")
@@ -1894,10 +1950,18 @@ def main():
             booked = b.get("booked") or 0
             unmatched_n = len(b.get("unmatched", []))
             _added_n = len(b.get("backfill_added") or [])
-            if requested + _added_n - booked != unmatched_n:
+            if (_cand_recorded is not None
+                    and _cand_recorded != _cand_derived):
+                problems.append(
+                    f"{name}: backfill_candidates_dropped "
+                    f"{_cand_recorded} != {_cand_derived} candidate "
+                    f"drop(s) recorded in unmatched")
+            if requested + _added_n + _cand_n - booked != unmatched_n:
                 problems.append(f"{name}: unaccounted shortfall: requested {requested} "
-                                f"+ backfilled {_added_n} - booked {booked} "
-                                f"= {requested + _added_n - booked} but "
+                                f"+ backfilled {_added_n} "
+                                f"+ backfill candidates dropped {_cand_n} "
+                                f"- booked {booked} "
+                                f"= {requested + _added_n + _cand_n - booked} but "
                                 f"{unmatched_n} unmatched legs recorded")
             _cat = b.get("category") or slip_canonical(name)
             c = code_by_cat.get(_cat)
