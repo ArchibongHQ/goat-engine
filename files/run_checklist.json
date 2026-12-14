@@ -70,10 +70,10 @@
     {
       "blocking": true,
       "id": "an-no-under",
-      "rule": "Plan \u00a76 rule 17",
+      "rule": "Plan \u00a76 rule 17 superseded live (Peter override, 14 Dec 2026)",
       "stage": "B. Analysis correctness",
-      "title": "No Under-direction selection anywhere (rule 17)",
-      "verify": "validate_board.py R17."
+      "title": "Under allowed live: every Under-direction selection labelled doctrine:under_allowed and counted (rule 17 ban retired 14 Dec 2026; item stays HARD/blocking)",
+      "verify": "validate_board.py R17: Under selections are labelled WARN records (doctrine:under_allowed), counted on this item; any R17 FAIL (unlabelled/silent Under path) FAILs this HARD item. Zero Unders is PASS."
     },
     {
       "blocking": true,
@@ -104,8 +104,8 @@
       "id": "an-rule21",
       "rule": "Plan \u00a76 rule 21 + F-348/F-349 (Peter, 12 Dec 2026, option A)",
       "stage": "B. Analysis correctness",
-      "title": "Every analysed fixture carries a market; gate failures ship labelled (gate_labels, slip_eligible=false, board-only, scored separately, never headline); No bet only for kicked-off / no markets / no data / SRL",
-      "verify": "validate_board.py R21 plus direct checklist check: every SELECTION has market+outcome and gate_labels/slip_eligible stamps; gate-labelled selections are slip-ineligible and in no slip (slip-build); NO_BET reason codes only kicked_off/buffer/no_markets/no_data/srl/data_void."
+      "title": "Every analysed fixture carries a market; gate failures ship labelled (gate_labels, penalty-ranked, may ship in slips; slip_eligible must be true); No bet only for kicked-off / no markets / no data / SRL",
+      "verify": "validate_board.py R21 plus direct checklist check: every SELECTION has market+outcome and gate_labels/slip_eligible stamps; slip_eligible=false is incoherent (C-plus); NO_BET reason codes only kicked_off/buffer/no_markets/no_data/srl/data_void."
     },
     {
       "blocking": true,
@@ -230,18 +230,18 @@
     {
       "blocking": false,
       "id": "st-story-rules",
-      "rule": "Holistic plan B1 (1 Dec 2026): story rules V-S1..V-C1",
+      "rule": "Holistic plan B1 (1 Dec 2026) + live global-argmax/Under doctrine (Peter override, 14 Dec 2026)",
       "stage": "B. Analysis correctness",
-      "title": "B1 story rules green (V-S1..V-C1: no Under ever, pivot both tests, one-rung step-down, thin-data, non-senior routing, benchmark never coded)",
-      "verify": "story_verdicts.json via story_validator.check_story_rules: no FAILs (WARNs allowed); N/A when story_verdicts.json is absent."
+      "title": "Story/global-argmax rules green (V-S1..V-C1: Under allowed labelled, pivot record complete when pivoted, one-rung step-down, thin-data, non-senior routing, benchmark never coded)",
+      "verify": "story_verdicts.json via story_validator.check_story_rules: no FAILs (labelled doctrine WARNs allowed and counted); N/A when story_verdicts.json is absent."
     },
     {
       "blocking": false,
       "id": "st-shadow",
-      "rule": "Holistic plan B1: shadow mode",
+      "rule": "Holistic plan B1 + live doctrine (Peter override, 14 Dec 2026: rivals go live, not shadow)",
       "stage": "B. Analysis correctness",
-      "title": "B1 shadow harness ran in shadow mode (picks recorded as shadow only; none booked, coded, or in any slip)",
-      "verify": "story_verdicts.json mode == 'shadow' and story_benchmark.json carries no booking code; N/A when story_verdicts.json is absent."
+      "title": "Doctrine mode recorded: story/global-argmax engine in live mode (shadow only for record-only books; benchmark never booked/coded)",
+      "verify": "story_verdicts.json mode in ('live','shadow') and story_benchmark.json carries no booking code; N/A when story_verdicts.json is absent."
     },
     {
       "blocking": false,
