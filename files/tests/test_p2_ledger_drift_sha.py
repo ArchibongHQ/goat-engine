@@ -152,5 +152,78 @@ class TestCoverageWiring(unittest.TestCase):
                       manifest["modules"] + manifest["import_closure"])
 
 
+class TestShaGate(unittest.TestCase):
+    """Immutable-release SHA gate: warn-first default, refuse mode,
+    audited override KPI, determinism probe."""
+
+    def setUp(self):
+        import preflight as pf
+        self.pf = pf
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = os.path.join(self.tmp.name, "repo")
+        self.live = os.path.join(self.tmp.name, "live")
+        for d in (self.repo, self.live):
+            os.makedirs(d)
+            json.dump({"modules": ["a.py"], "import_closure": []},
+                      open(os.path.join(d, "gate_modules_manifest.json"), "w"))
+            open(os.path.join(d, "a.py"), "w").write("x = 1\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _record(self):
+        path, record = self.pf.record_release(self.repo, self.live)
+        return record
+
+    def test_no_release_recorded_skips_never_passes(self):
+        c = self.pf.check_release_sha(self.repo, self.live, env={})
+        self.assertEqual(c.status, "SKIP")
+
+    def test_matching_release_passes_and_digest_deterministic(self):
+        self._record()
+        self.assertEqual(
+            self.pf.check_release_sha(self.repo, self.live, env={}).status, "PASS")
+        probe = self.pf.determinism_probe(self.repo, self.live)
+        for first, second in probe.values():
+            self.assertEqual(first, second)
+        self.assertEqual(self.pf.check_determinism(self.repo, self.live).status,
+                         "PASS")
+
+    def test_drift_warns_by_default_refuses_when_armed(self):
+        self._record()
+        open(os.path.join(self.live, "a.py"), "w").write("x = 2  # drift\n")
+        warn = self.pf.check_release_sha(self.repo, self.live, env={})
+        self.assertEqual(warn.status, "WARN")  # fresh re-run not broken
+        refuse = self.pf.check_release_sha(
+            self.repo, self.live, env={"GOAT_SHA_GATE": "refuse"})
+        self.assertEqual(refuse.status, "FAIL")
+        self.assertIn("drift", " ".join(refuse.notes))
+
+    def test_audited_override_records_and_counts_kpi(self):
+        self._record()
+        open(os.path.join(self.live, "a.py"), "w").write("x = 3\n")
+        log = os.path.join(self.tmp.name, "sha_gate_overrides.jsonl")
+        env = {"GOAT_SHA_GATE": "refuse",
+               "GOAT_SHA_GATE_OVERRIDE": "hotfix pending release record",
+               "GOAT_SHA_GATE_OVERRIDE_LOG": log}
+        c = self.pf.check_release_sha(self.repo, self.live, env=env)
+        self.assertEqual(c.status, "WARN")
+        self.assertEqual(self.pf.override_kpi(log), 1)
+        record = json.loads(open(log).readline())
+        self.assertEqual(record["reason"], "hotfix pending release record")
+        self.assertTrue(record["drift"])
+        # Empty reason is not an override.
+        c2 = self.pf.check_release_sha(
+            self.repo, self.live,
+            env={"GOAT_SHA_GATE": "refuse", "GOAT_SHA_GATE_OVERRIDE": "  ",
+                 "GOAT_SHA_GATE_OVERRIDE_LOG": log})
+        self.assertEqual(c2.status, "FAIL")
+        self.assertEqual(self.pf.override_kpi(log), 1)
+
+    def test_bad_mode_fails(self):
+        self.assertEqual(self.pf.check_release_sha(
+            self.repo, self.live, env={"GOAT_SHA_GATE": "yolo"}).status, "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()
