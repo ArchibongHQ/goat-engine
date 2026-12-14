@@ -126,5 +126,31 @@ class TestResultsLedger(unittest.TestCase):
         self.assertEqual(ledger.main(["reveal", self.path, bpath]), 1)
 
 
+class TestCoverageWiring(unittest.TestCase):
+    def test_contradiction_fails_and_honest_gap_passes(self):
+        import market_coverage as mc
+        bad = [{"markets_offered": ["Over/Under"],
+                "evaluated_families": {"totals": {"combined_score": 70.0}},
+                "selected_family": "totals", "selected_market": "Over/Under"}]
+        status, evidence = mc.checklist_coverage_check(bad)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("no candidate", evidence)
+        honest = [{"markets_offered": ["Over/Under", "Anytime Goalscorer"],
+                   "evaluated_families": {
+                       "totals": {"combined_score": 70.0, "selected": True,
+                                  "best_line": "Over 1.5"}},
+                   "selected_family": "totals", "selected_market": "Over/Under"}]
+        self.assertEqual(mc.checklist_coverage_check(honest)[0], "PASS")
+
+    def test_wired_into_checklist_and_manifest(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        src = open(os.path.join(here, "run_checklist.py")).read()
+        self.assertIn("checklist_coverage_check", src)
+        self.assertNotIn("every offered family priced\")", src)
+        manifest = json.load(open(os.path.join(here, "gate_modules_manifest.json")))
+        self.assertIn("market_coverage.py",
+                      manifest["modules"] + manifest["import_closure"])
+
+
 if __name__ == "__main__":
     unittest.main()
