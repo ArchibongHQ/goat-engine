@@ -174,12 +174,13 @@ class TestMutationHarness(unittest.TestCase):
 
 
 def _telegram_build(codes, slips, verdicts=None):
-    tmp = tempfile.mkdtemp(prefix="goat-tg-")
-    for name, obj in (("codes.json", codes), ("slips.json", slips),
-                      ("verdicts.json", verdicts or {"verdicts": []})):
-        with open(os.path.join(tmp, name), "w") as fh:
-            json.dump(obj, fh)
-    return tg.build(tmp, "2026-12-14")
+    with tempfile.TemporaryDirectory(prefix="goat-tg-") as tmp:
+        for name, obj in (("codes.json", codes), ("slips.json", slips),
+                          ("verdicts.json",
+                           verdicts or {"verdicts": []})):
+            with open(os.path.join(tmp, name), "w") as fh:
+                json.dump(obj, fh)
+        return tg.build(tmp, "2026-12-14")
 
 
 class TestBoardRegressions(unittest.TestCase):

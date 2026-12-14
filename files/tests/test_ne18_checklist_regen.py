@@ -20,6 +20,7 @@ import copy
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -104,6 +105,7 @@ class ChecklistHarness(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.vs = [verdict()]
         self.ev = [event()]
         self.slips = {"top_10": {"legs": [dict(self.vs[0])]}}

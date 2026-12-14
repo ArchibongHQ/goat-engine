@@ -17,6 +17,7 @@ panel, ...) — no live file is modified.
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -174,6 +175,7 @@ class TestRunLog(unittest.TestCase):
 
     def test_write_load_roundtrip(self):
         tmp = _tmpdir()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         leg = nrl.build_leg_record("sr:match:400", _pick("1X2", "Home", 2.0),
                                    "KEEP")
         log = nrl.build_run_log("2026-12-02", [leg])
@@ -312,6 +314,7 @@ class TestComparisonMath(unittest.TestCase):
 class TestReviewWiring(unittest.TestCase):
     def _synthetic_run_dir(self, with_run_log=True):
         tmp = _tmpdir()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         run_dir = os.path.join(tmp, "2026-12-02")
         os.makedirs(run_dir)
         verdicts = [
