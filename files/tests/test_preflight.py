@@ -30,7 +30,11 @@ def _copy_manifest_set(src_dir, dst_dir):
 
 class PreflightCase(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        # Three copies of the gate-module tree (~8.7MB) per test: the
+        # cleanup is registered before anything can fail, or every run
+        # leaks ~87MB into the 512M /tmp tmpfs (14 Dec 2026 fill-up).
+        self.tmp = tempfile.mkdtemp(prefix="goat-preflight-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.repo = os.path.join(self.tmp, "repo")
         self.live = os.path.join(self.tmp, "live")
         self.run = os.path.join(self.tmp, "2026-12-10")
