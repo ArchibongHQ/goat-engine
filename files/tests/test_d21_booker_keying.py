@@ -36,6 +36,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -101,6 +102,7 @@ def _five_at_two():
 class BookKeyingCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         # main() takes the date from the run-dir basename.
         self.run_dir = os.path.join(self.dir, "2026-12-07")
         os.makedirs(self.run_dir)
