@@ -206,7 +206,7 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
 
 def record_stage(run_dir, stage, status, detail="", now=None,
                  validate_delivery=False, ledger_path=None,
-                 crons_dir=None):
+                 crons_dir=None, reconcile_evidence=None):
     """Record one stage outcome in <run-dir>/stage_results.json.
 
     Returns True on write, False on any problem. Never raises:
@@ -232,6 +232,18 @@ def record_stage(run_dir, stage, status, detail="", now=None,
                       f"{detail}", file=sys.stderr)
         doc = load_stage_results(run_dir)
         doc.setdefault("date", os.path.basename(os.path.normpath(run_dir)))
+        if reconcile_evidence:
+            # F-361 append-only reconciliation: the superseded record
+            # is kept verbatim with the reconciled-at time + evidence
+            # source; history is never rewritten or backdated.
+            doc.setdefault("corrections", []).append({
+                "stage": stage,
+                "previous": doc["stages"].get(stage),
+                "new_status": status,
+                "reconciled_at_wat":
+                    _now_wat(now).isoformat(timespec="seconds"),
+                "evidence": reconcile_evidence,
+            })
         doc["stages"][stage] = {
             "status": status,
             "detail": detail or "",
@@ -312,7 +324,8 @@ def _load_state(runs_root):
     return doc
 
 
-def record_outcome(runs_root, date, success, now=None):
+def record_outcome(runs_root, date, success, now=None,
+                   reconcile_evidence=None):
     """Record one pipeline run outcome for a date. Idempotent per date:
     re-recording the same date replaces it, never double-counts.
     Returns the consecutive-failure count, or None on write failure
@@ -323,6 +336,15 @@ def record_outcome(runs_root, date, success, now=None):
                   f"outcome not recorded", file=sys.stderr)
             return None
         state = _load_state(runs_root)
+        if reconcile_evidence:
+            state.setdefault("corrections", []).append({
+                "date": date,
+                "previous": state["outcomes"].get(date),
+                "new_success": bool(success),
+                "reconciled_at_wat":
+                    _now_wat(now).isoformat(timespec="seconds"),
+                "evidence": reconcile_evidence,
+            })
         state["outcomes"][date] = {
             "success": bool(success),
             "recorded_at_wat": _now_wat(now).isoformat(timespec="seconds"),
@@ -348,7 +370,8 @@ def _consecutive_failures(state):
 
 
 # ------------------------------------------------------------ health check
-def evaluate_health(runs_root, date, now=None, ledger_path=None):
+def evaluate_health(runs_root, date, now=None, ledger_path=None,
+                    crons_dir=None):
     """Evaluate the alert condition for one run date. Pure read: no
     retries, no restarts, no writes. Fail-open on missing/corrupt
     state (reads as no history)."""
@@ -388,7 +411,25 @@ def evaluate_health(runs_root, date, now=None, ledger_path=None):
                     f"delivery completeness unverifiable for {date}: "
                     f"ledger unreadable at {ledger_path}")
             elif not completeness["ok"]:
+                # F-361: WhatsApp jobs fire 06:10/06:12/07:15, after
+                # this 06:05 check; a scheduled self-recording job
+                # covers its family until fire+grace (same semantics
+                # as validate_delivery_plan), else every healthy day
+                # false-alerts NEVER_ATTEMPTED. Past grace with no
+                # ledger SENT still alerts.
+                plan = validate_delivery_plan(
+                    run_dir, ledger_path=ledger_path,
+                    crons_dir=crons_dir, date=date, now=now_wat)
+                scheduled = {
+                    k.split("/", 1)[1] for k, v in
+                    (plan.get("covered") or {}).items()
+                    if k.startswith("whatsapp/")
+                    and v.startswith("job scheduled")}
                 for gap in completeness["missing"]:
+                    if gap["family"] in scheduled and (
+                            gap["channel"] == "whatsapp" or
+                            str(gap["channel"]).startswith("whatsapp:")):
+                        continue
                     reasons.append(
                         f"delivery incomplete {date}: {gap['family']} "
                         f"not SENT on channel {gap['channel']} "
@@ -423,6 +464,10 @@ def main(argv=None):
                         "gaps record the stage failed, naming them")
     p.add_argument("--ledger", default=None)
     p.add_argument("--crons-dir", default=None)
+    p.add_argument("--reconcile-evidence", default=None,
+                   help="append-only correction: keep the superseded "
+                        "stage record with reconciled-at time + this "
+                        "evidence source (F-361)")
 
     p = sub.add_parser("validate-delivery",
                        help="validate the delivery completeness plan "
@@ -437,6 +482,8 @@ def main(argv=None):
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--success", action="store_true")
     g.add_argument("--failure", action="store_true")
+    p.add_argument("--reconcile-evidence", default=None,
+                   help="append-only correction record (F-361)")
 
     p = sub.add_parser("check", help="evaluate the alert condition")
     p.add_argument("--runs-root", required=True)
@@ -446,6 +493,9 @@ def main(argv=None):
     p.add_argument("--ledger", default=None,
                    help="delivery ledger for the F-317 completeness "
                         "guard (default: live ledger if present)")
+    p.add_argument("--crons-dir", default=None,
+                   help="runonce job dir for scheduled-WhatsApp "
+                        "coverage before fire+grace (F-361)")
     p.add_argument("--alert-file", default=None,
                    help="also write the health doc here on alert")
 
@@ -455,7 +505,8 @@ def main(argv=None):
                           detail=args.detail,
                           validate_delivery=args.validate_delivery,
                           ledger_path=args.ledger,
-                          crons_dir=args.crons_dir)
+                          crons_dir=args.crons_dir,
+                          reconcile_evidence=args.reconcile_evidence)
         print(f"pipeline_health: stage {args.stage}={args.status} "
               f"{'recorded' if ok else 'NOT recorded (fail-open)'}")
         return 0
@@ -466,7 +517,8 @@ def main(argv=None):
         print(json.dumps(plan, indent=1, sort_keys=True))
         return 0 if plan["ok"] else 2
     if args.cmd == "record-outcome":
-        n = record_outcome(args.runs_root, args.date, success=args.success)
+        n = record_outcome(args.runs_root, args.date, success=args.success,
+                           reconcile_evidence=args.reconcile_evidence)
         print(f"pipeline_health: outcome {args.date} "
               f"{'success' if args.success else 'failure'}; "
               f"consecutive_failures={n}")
@@ -481,7 +533,8 @@ def main(argv=None):
             DEFAULT_LEDGER_PATH if os.path.exists(DEFAULT_LEDGER_PATH)
             else None)
         result = evaluate_health(args.runs_root, date, now=now,
-                                 ledger_path=ledger)
+                                 ledger_path=ledger,
+                                 crons_dir=args.crons_dir)
     except Exception as exc:  # noqa: BLE001 - fail-open, never block
         print(f"pipeline_health: WARNING check failed ({exc!r}); "
               f"fail-open, no alert raised")

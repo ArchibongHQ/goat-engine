@@ -1364,6 +1364,18 @@ def _cli_record_delivery(args):
     return 0
 
 
+def _cli_record_main_presentation(args):
+    # F-361: one command for the three main families, owned by the
+    # parent/close-out agent AFTER the board is presented in main
+    # chat (the coordinator cannot record after its own final reply,
+    # which is why main sat NEVER_ATTEMPTED on 14 Dec).
+    out = record_main_chat_presentation(
+        args.ledger, args.run_date, args.chat_id,
+        ("codes_text", "report", "all_fixtures"), args.evidence)
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
 def _cli_escalate(args):
     key = make_key(args.run_date, args.artifact, args.chat_id,
                    attempt=args.attempt)
@@ -1470,6 +1482,16 @@ def main(argv):
                         "read-back note")
     p.add_argument("--source-file", default=None)
     p.set_defaults(func=_cli_record_delivery)
+
+    p = sub.add_parser("record-main-presentation",
+                       help="record main-chat codes/report/all-fixtures "
+                            "SENT after presentation, one command "
+                            "(F-361); evidence required, never resends")
+    p.add_argument("--run-date", required=True)
+    p.add_argument("--chat-id", required=True)
+    p.add_argument("--evidence", required=True,
+                   help="presentation evidence / reconciled-at note")
+    p.set_defaults(func=_cli_record_main_presentation)
 
     p = sub.add_parser("escalate", help="append-only escalation of an "
                        "AMBIGUOUS entry (never a resend)")
