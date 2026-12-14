@@ -1,5 +1,5 @@
 {
-  "_doc": "H2 checklist classification (14 Dec 2026), updated for live doctrine (Peter override, 14 Dec 2026: global-argmax goes live, never-Under preserved). Class mirrors the blocking flag in run_checklist.json exactly; HARD = blocking, SOFT = non-blocking. No item was reclassified in the doctrine change: an-no-under stays HARD (its check is banned Under, R17 HARD FAIL) and every other HARD item is untouched. Reclassifying any item needs explicit owner approval plus the validator change in the same PR.",
+  "_doc": "H2 checklist classification (14 Dec 2026), updated for live doctrine (14 Dec 2026 conflict resolution: constrained global-argmax live, rule 17 never-Under preserved, Under argmax pivots). Class mirrors the blocking flag in run_checklist.json exactly; HARD = blocking, SOFT = non-blocking. No item was reclassified in the doctrine change: an-no-under stays HARD (any Under selection FAILs; pivoted picks record the original) and every other HARD item is untouched. Reclassifying any item needs explicit owner approval plus the validator change in the same PR.",
   "dated": "2026-12-14",
   "source": "files/run_checklist.json",
   "items": [
@@ -86,7 +86,7 @@
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
       "owner": "analysis owner",
       "dated": "2026-12-14",
-      "doctrine": "Never-Under preserved 14 Dec 2026; HARD check = R17 FAIL on any Under selection, pivots recorded"
+      "doctrine": "Rule 17 never-Under preserved 14 Dec 2026; HARD check = 0 Under selections, Under argmax pivoted to best non-Under with original recorded"
     },
     {
       "id": "an-dnb",
@@ -342,7 +342,7 @@
     }
   ],
   "doctrine_change_2026_12_14": {
-    "decision": "Audit implementations go LIVE on today's board; never-Under standing rule preserved (conflict resolution 14 Dec 2026)",
+    "decision": "Conflict resolution: constrained global argmax goes LIVE, standing never-Under rule preserved (pivot Unders, never silently allow)",
     "owner": "Peter Archibong (decision); analysis owner (validator/checklist implementation)",
     "dated": "2026-12-14",
     "review_by": "2026-12-21",
@@ -353,6 +353,6 @@
       "an-rule21"
     ],
     "hard_items_reclassified": [],
-    "contract": "selector/pipeline stamps gate_labels global_argmax (or doctrine fields / argmax_rank) on doctrine picks; validator R17 HARD FAILs Under, FAILs unlabelled story deviations (R29, mirroring R27)"
+    "contract": "selector stamps p0_live.selector=global_argmax_constrained_non_under and pivoted/original_under_market on Under-argmax pivots; validator R17 HARD FAILs any Under, R29 WARNs labelled / FAILs unlabelled story deviations"
   }
 }

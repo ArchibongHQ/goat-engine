@@ -1109,15 +1109,15 @@ class TestStoryValidatorMutations(unittest.TestCase):
         fails, _w = sv.check_story_rules(vs)
         self.assertTrue(any(f.startswith("V-S1") for f in fails))
 
-    def test_v_s2_under_selection_fails_rule17(self):
-        # Never-Under preserved 14 Dec 2026: V-S2 FAILs.
+    def test_v_s2_under_selection_hard_fails_rule17(self):
+        # Rule 17 HARD: Under selection FAILs V-S2.
         vs = self._good_board()
         vs[0]["selection"]["direction"] = "under"
         vs[0]["selection"]["market"] = "Over/Under"
         fails, warns = sv.check_story_rules(vs)
         self.assertTrue(any(f.startswith("V-S2") for f in fails), fails)
 
-    def test_v_s2_both_halves_under_yes_fails(self):
+    def test_v_s2_both_halves_under_yes_hard_fails(self):
         vs = self._good_board()
         vs[0]["selection"]["market"] = "Both Halves Under 1.5 - Yes"
         vs[0]["selection"]["direction"] = "under"

@@ -1,4 +1,4 @@
-"""P0 LIVE integration tests (owner override 14 Dec 2026)."""
+"""P0 LIVE integration tests (constrained argmax, rule 17 preserved)."""
 import os
 import sys
 
@@ -26,6 +26,11 @@ def _cands():
                  "specifier": "", "odds": 2.0, "raw_pct": 52.0,
                  "imp_pct": 47.0, "value_edge": 1.0, "raw_edge": 5.0,
                  "conf": 50.0, "combined_score": 40.0, "market_id": "1"},
+                {"market_name": "Over/Under", "outcome": "Over 1.5",
+                 "family": "totals", "specifier": "total=1.5", "odds": 1.35,
+                 "raw_pct": 78.0, "imp_pct": 72.0, "value_edge": 4.0,
+                 "raw_edge": 6.0, "conf": 74.0, "combined_score": 55.0,
+                 "market_id": "18", "direction": "over"},
                 {"market_name": "Over/Under", "outcome": "Under 2.5",
                  "family": "totals", "specifier": "total=2.5", "odds": 1.9,
                  "raw_pct": 60.0, "imp_pct": 50.0, "value_edge": 6.0,
@@ -36,18 +41,25 @@ def _cands():
 
 def _events():
     return {"sr:match:1": {"eventId": "sr:match:1", "markets": [
-        {"id": "18", "specifier": "total=2.5", "outcomes": [
-            {"desc": "Over 2.5", "odds": 1.9},
-            {"desc": "Under 2.5", "odds": 1.9}]}]}}
+        {"id": "18", "specifier": "total=1.5", "outcomes": [
+            {"desc": "Over 1.5", "odds": 1.9},
+            {"desc": "Under 1.5", "odds": 1.9}]}]}}
 
 
-def test_global_argmax_under_goes_live():
+def test_global_argmax_under_pivots_to_best_non_under():
+    # Rule 17 preserved: Under argmax (61.0) pivots to best non-Under
+    # (Over 1.5, 55.0), original recorded, 0 Under shipped.
     v = [_verdict()]
     rep, shadow, devig = p0_live.apply_global_argmax(
         v, _cands(), _events(), "2026-12-14", env={})
-    assert rep["live"] and rep["swapped"] == 1 and rep["under_live"] == 1
-    assert v[0]["market"] == "Over/Under" and v[0]["outcome"] == "Under 2.5"
-    assert v[0]["p0_live"]["under_direction"] is True
+    assert rep["live"] and rep["swapped"] == 1 and rep["under_live"] == 0
+    assert rep["under_argmax"] == 1 and rep["pivoted"] == 1
+    assert v[0]["market"] == "Over/Under" and v[0]["outcome"] == "Over 1.5"
+    assert v[0]["p0_live"]["under_direction"] is False
+    assert v[0]["pivoted"] is True
+    assert "Under 2.5" in v[0]["original_under_market"]
+    assert v[0]["pivot_record"]["original_under_market"] == \
+        v[0]["original_under_market"]
     assert rep["devig_repriced"] == 1 and devig[0]["decides"] is True
     assert abs(v[0]["implied_prob"] - 50.0) < 0.2
     assert shadow  # paired record still written
@@ -86,7 +98,7 @@ import unittest  # noqa: E402
 
 class TestP0Live(unittest.TestCase):
     def test_argmax(self):
-        test_global_argmax_under_goes_live()
+        test_global_argmax_under_pivots_to_best_non_under()
 
     def test_kill(self):
         test_kill_switch_reverts_to_story_pick()

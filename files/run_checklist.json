@@ -70,10 +70,10 @@
     {
       "blocking": true,
       "id": "an-no-under",
-      "rule": "Plan \u00a76 rule 17 never-Under (preserved 14 Dec 2026 conflict resolution)",
+      "rule": "Plan \u00a76 rule 17 (never-Under, preserved 14 Dec 2026)",
       "stage": "B. Analysis correctness",
-      "title": "No Under-direction selection ships (rule 17 HARD; Under argmax pivots to best non-Under alternative, pivot recorded)",
-      "verify": "validate_board.py R17 HARD FAIL on any Under-direction selection; zero Unders PASS. Pivoted picks record pivoted/original_under_market."
+      "title": "No Under-direction selection anywhere (rule 17 HARD; Under argmax pivots to best non-Under, original recorded)",
+      "verify": "validate_board.py R17 HARD FAIL on any Under selection, labelled or not. PASS evidence names 0 Under selections and the pivoted-from-Under count."
     },
     {
       "blocking": true,
@@ -230,9 +230,9 @@
     {
       "blocking": false,
       "id": "st-story-rules",
-      "rule": "Holistic plan B1 (1 Dec 2026) + live global-argmax, rule 17 preserved (14 Dec 2026)",
+      "rule": "Holistic plan B1 (1 Dec 2026) + live global-argmax/Under doctrine (Peter override, 14 Dec 2026)",
       "stage": "B. Analysis correctness",
-      "title": "Story/global-argmax rules green (V-S1..V-C1: Under never ships, pivot record complete when pivoted, one-rung step-down, thin-data, non-senior routing, benchmark never coded)",
+      "title": "Story/global-argmax rules green (V-S1..V-C1: no Under selection (rule 17), pivot record complete when pivoted, one-rung step-down, thin-data, non-senior routing, benchmark never coded)",
       "verify": "story_verdicts.json via story_validator.check_story_rules: no FAILs (labelled doctrine WARNs allowed and counted); N/A when story_verdicts.json is absent."
     },
     {

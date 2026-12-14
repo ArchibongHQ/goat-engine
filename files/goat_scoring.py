@@ -1941,8 +1941,7 @@ def _decide_pick_story_binds(cands, story_verdict):
         # rank below unlabelled ones; labels never block assignment.
         return (0 if c.get("eligible") is False else 1,
                 _edge(c), _raw(c))
-    _p0 = os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in ("0", "off", "false", "no", "")  # P0 LIVE: Under eligible
-    non_under=list(cands) if _p0 else [c for c in cands if not _is_under_candidate(c)]
+    non_under=[c for c in cands if not _is_under_candidate(c)]  # rule 17 never-Under, P0 live included
     fallthrough=[]
     hits=[]  # (story-order index, entry, candidate, fallthrough record)
     if story_verdict:
@@ -1954,7 +1953,7 @@ def _decide_pick_story_binds(cands, story_verdict):
                 fallthrough.append(dict(entry, matched=False,
                     reason="story market not priced in acquired markets"))
                 continue
-            if _is_under_candidate(hit) and not _p0:
+            if _is_under_candidate(hit):  # rule 17 pivot
                 fallthrough.append(dict(entry, matched=False,
                     reason="Under-direction story market pivoted (rule 17)"))
                 continue

@@ -1239,24 +1239,19 @@ def main():
                           ("an-score", "R22")):
             st, ev = val_status(rule)
             set_(iid, st, ev)
-        # an-no-under, live doctrine (Peter override, 14 Dec 2026):
-        # Under allowed, labelled doctrine:under_allowed and counted.
-        # The item stays HARD/blocking: an R17 FAIL (silent/unlabelled
-        # Under path) FAILs it; labelled WARNs are the doctrine working
-        # and PASS with the count named — a HARD WARN every live day
-        # would train readers to ignore HARD WARNs.
+        # an-no-under, rule 17 HARD (preserved 14 Dec 2026): any
+        # Under selection FAILs (R17); PASS evidence names 0 Unders
+        # and how many Under argmaxes pivoted to best non-Under.
         _st17, _ev17 = val_status("R17")
+        _piv17 = sum(1 for x in vs if isinstance(x, dict)
+                     and (x.get("p0_live") or {}).get("pivoted_from_under"))
         if _st17 == "FAIL":
             set_("an-no-under", "FAIL", _ev17)
-        elif _st17 == "WARN":
-            _n17 = len(by_rule.get("R17", []))
-            set_("an-no-under", "PASS",
-                 f"{_n17} Under-direction selection(s) shipped labelled "
-                 f"doctrine:under_allowed (live doctrine 14 Dec 2026); "
-                 + _ev17)
         else:
             set_("an-no-under", _st17,
-                 "0 Under-direction selections; " + _ev17)
+                 f"0 Under-direction selections (R17 HARD); "
+                 f"{_piv17} Under argmax(es) pivoted to best "
+                 f"non-Under with original recorded; " + _ev17)
         # R21 (finding 8): a no-bet without a structured no_bet_reason_code
         # is a FAIL (plan §6 rule 21 — the code is required from the 2 Dec
         # run). The validator enforces the same; the checklist checks it

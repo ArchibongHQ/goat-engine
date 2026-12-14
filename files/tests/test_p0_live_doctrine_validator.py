@@ -1,8 +1,8 @@
 """P0 LIVE slice A: checklist/doctrine/validator (14 Dec 2026).
 
-Global argmax LIVE, never-Under preserved (14 Dec 2026 conflict
-resolution). Pins:
-- R17 Under = HARD FAIL, exit 1;
+Constrained global argmax goes LIVE; rule 17 never-Under preserved
+(Under argmax pivots to best non-Under). Pins:
+- R17 Under = HARD FAIL, exit 1, labelled or not;
 - R29 story deviation labelled/doctrine-marked = WARN, unlabelled =
   FAIL (12-unlabelled root cause), untruthful always FAIL;
 - R19 pivoted defects: parenthetical annotation, pivot_record-only
@@ -75,6 +75,18 @@ def story_deviating(**kw):
 class TestUnderLive(unittest.TestCase):
     def test_under_selection_hard_fail_exit1(self):
         v = verdict(outcome="Under 2.5",
+                    story_pick={"market": "Over/Under",
+                                "outcome": "Under 2.5"})
+        code, out = run([v])
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
+        self.assertNotIn("WARN R17", out)
+
+    def test_under_selection_labelled_still_hard_fail(self):
+        v = verdict(outcome="Under 2.5",
+                    gate_labels=["global_argmax"],
+                    p0_live={"selector": "global_argmax_constrained_non_under",
+                             "under_direction": True},
                     story_pick={"market": "Over/Under",
                                 "outcome": "Under 2.5"})
         code, out = run([v])
@@ -184,7 +196,7 @@ class TestStoryValidatorDoctrine(unittest.TestCase):
         fails, _w = sv.check_story_rules(["not-a-dict"])
         self.assertTrue(any(f.startswith("V-S1") for f in fails))
 
-    def test_argmax_no_story_not_vs1(self):
+    def test_argmax_no_story_not_vs1_but_under_fails_vs2(self):
         v = self._v(story=None, global_argmax=True)
         v["selection"] = {"market": "Over/Under", "outcome": "Under 2.5",
                           "direction": "under"}

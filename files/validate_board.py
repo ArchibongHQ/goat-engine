@@ -12,12 +12,11 @@ Severity:
   FAIL (blocking, exit 1) — any failure on a verdict that appears in the slips
   file, plus the structural checks (R11 identity, R21 no-bet reasons, and
   the R22 recompute mismatch). A board with a FAIL must NOT be booked.
-  Live doctrine (Peter override, 14 Dec 2026): the rival doctrines go
-  LIVE on today's board, not shadow — global-argmax selection (story
-  assignment no longer gates the pick) and Under-direction selections
-  allowed. R17 therefore records every Under selection as a labelled
-  FAIL (rule 17 never-Under preserved 14 Dec 2026 conflict
-  resolution); R29 story deviations
+  Live doctrine (14 Dec 2026 conflict resolution): constrained
+  global-argmax selection goes LIVE (story assignment no longer gates
+  the pick), but rule 17 never-Under is preserved -- an Under argmax
+  pivots to the best non-Under candidate. R17 is a HARD FAIL on any
+  Under selection, labelled or not; R29 story deviations
   WARN only when labelled (the violation itself, or a doctrine marker,
   in gate_labels / doctrine fields) and FAIL when unlabelled, mirroring
   R27 — an unlabelled violation is untruthful board state, whatever the
@@ -84,9 +83,9 @@ Fail-closed design (every hole the 1 Dec review found, closed):
 
 Checks:
   R11  every verdict keyed by a unique sr:match eventId.
-  R17  Under-direction selections allowed live (14 Dec 2026 override);
-       each is a HARD FAIL (never-Under standing rule preserved;
-       global-argmax go-live does not override rule 17).
+  R17  no Under-direction selection anywhere (rule 17 HARD FAIL,
+       P0 constrained-argmax live included; pivoted picks record the
+       original Under market for R19).
   R25  every DNB/DC verdict carries structured p_win / p_draw, and its
        recorded EV edge matches the EV edge within +/-1.5 pts. NE6: the EV
        edge is read from ev_value (raw_edge now follows the single
@@ -170,18 +169,18 @@ def gate_labels_of(v):
     return [str(x) for x in labels] if isinstance(labels, list) else []
 
 
-DOCTRINE_LABELS = ("global_argmax", "under_allowed",
-                   "doctrine:global_argmax", "doctrine:under_allowed")
+DOCTRINE_LABELS = ("global_argmax", "doctrine:global_argmax")
 
 
 def doctrine_marker_of(v):
     """Live-doctrine marker on a verdict, or None (14 Dec 2026).
 
-    Contract for the selector/pipeline wiring: a global-argmax or
-    Under-allowed pick stamps ONE of gate_labels containing
-    "global_argmax"/"under_allowed" (or the doctrine:-prefixed forms),
+    Contract for the selector/pipeline wiring: a constrained
+    global-argmax pick stamps ONE of gate_labels containing
+    "global_argmax" (or the doctrine:-prefixed form),
     doctrine/selection_doctrine/doctrine_mode/selection_mode naming
-    global_argmax/under_allowed, global_argmax=true, or argmax_rank.
+    global_argmax, global_argmax=true, or argmax_rank. An
+    under_allowed marker is NOT a doctrine marker: rule 17 stands.
     The validator accepts every spelling so a wiring spelling choice
     can never withhold a live board; absence of every marker on a
     story-deviating pick is the unlabelled-violation FAIL (R29)."""
@@ -196,8 +195,6 @@ def doctrine_marker_of(v):
         val = str(v.get(field) or "").strip().lower()
         if "global_argmax" in val or "global-argmax" in val:
             return "global_argmax"
-        if "under_allowed" in val or "under-allowed" in val:
-            return "under_allowed"
     if v.get("global_argmax") is True or v.get("argmax_rank") is not None:
         return "global_argmax"
     # Integration wiring spelling (p0_live.py, merged PR #260):
@@ -793,13 +790,14 @@ def main():
                 continue
 
             # --- SELECTION checks ---
-            # R17 HARD (never-Under standing rule preserved in the
-            # 14 Dec 2026 conflict resolution): global-argmax goes
-            # live, Under-direction picks pivot to the best non-Under
-            # alternative and never ship. Any Under selection FAILs.
+            # R17 HARD (rule 17, restored 14 Dec 2026): any Under
+            # selection FAILs, labelled or not. The constrained
+            # argmax pivots Under argmaxes to the best non-Under
+            # candidate; a shipped Under means that pivot was bypassed.
             if is_under(x):
                 fail(f"R17 {tag}: Under-direction selection "
-                     f"{x.get('market')} {x.get('outcome')} @{x.get('odds')}")
+                     f"{x.get('market')} {x.get('outcome')} @{x.get('odds')} "
+                     f"(rule 17 never-Under HARD FAIL)")
 
             bd = x.get("score_breakdown") or {}
             if not bd:

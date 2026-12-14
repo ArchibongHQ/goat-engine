@@ -161,9 +161,9 @@ class TestStoryValidatorBoardContext(unittest.TestCase):
         fails, _warns = sv.check_story_rules([story_verdict()])
         self.assertTrue(any(f.startswith("V-L1") for f in fails), fails)
 
-    def test_under_labelled_board_only_warns(self):
-        # Labelled board-only fixture: V-S2 is a WARN record (F-348
-        # severity); on the shipped board R17 HARD FAILs.
+    def test_under_labelled_board_only_warns_f348(self):
+        # F-348: labelled board-only fixture WARNs; an on-board
+        # unlabelled Under FAILs V-S2/R17 (rule 17 HARD).
         v = story_verdict()
         v["selection"]["direction"] = "under"
         v["selection"]["outcome"] = "Under 2.5"

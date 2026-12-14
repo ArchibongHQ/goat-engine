@@ -329,7 +329,7 @@ def main():
                     problems.append(f'{eid}: score component {k}={val} out of range')
             if v.get('specifier') is None:
                 problems.append(f'{eid}: specifier is null (must be present; "" if line-free)')
-            if is_under_direction(v) and not (os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in ("0", "off", "false", "no", "")):
+            if is_under_direction(v):  # rule 17 HARD, P0 live included
                 problems.append(f"{eid}: UNDER-direction selection {v.get('market')} {v.get('outcome')!r} — rule 17")
             if v.get('pivoted') and not v.get('original_under_market'):
                 problems.append(f'{eid}: pivoted=true but no original_under_market')
@@ -544,8 +544,9 @@ def main():
         problems.append("board_gate failed (%s: %s) — board not gated, "
                         "do not book" % (type(_bg_e).__name__, _bg_e))
 
-    # P0 LIVE (owner override 14 Dec 2026): global-argmax selection
-    # (Under allowed) + Shin/power live devig + harm monitor + claims
+    # P0 LIVE (14 Dec 2026): constrained global-argmax selection
+    # (best non-Under; Under argmax pivots, rule 17 preserved)
+    # + Shin/power live devig + harm monitor + claims
     # table + bundle ledger commit. Runs LAST, after board_gate
     # (gate fall-through would reassign argmax picks to story-aligned
     # markets); story becomes a label/rate. p0 relabels gate_labels.
@@ -567,7 +568,7 @@ def main():
                 _f.write(json.dumps(_r, sort_keys=True) + "\n")
     with open(os.path.join(RUN, "p0_live_report.json"), "w") as _f:
         json.dump(_p0_rep, _f, indent=1, sort_keys=True, default=str)
-    corrections.append(('p0_live', 'global-argmax live selection',
+    corrections.append(('p0_live', 'constrained global-argmax live selection (non-Under)',
                         {k: _p0_rep[k] for k in ("live", "swapped", "under_live",
                          "devig_repriced", "story_exact_rate")}))
     print("p0_live: live=%s swapped=%d under=%d devig=%d exact=%.3f"
