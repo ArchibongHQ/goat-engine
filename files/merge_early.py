@@ -5,14 +5,14 @@ D-17 (Peter, 10 Dec 2026): the early pass builds TWO slips — Overnight
 (senior early fixtures) and NONSENIOR (junior / reserve / youth /
 women's early fixtures) — instead of mixing non-senior legs into
 Overnight. The NONSENIOR slip is capped at 40 legs (a ceiling, never
-a quota) and ranked by combined score, like the main board's NONSENIOR
-slip; the main board never re-books early legs.
+a quota) and ranked by the shared category rank key (slip_builder
+category_rank_key), like the main board; the main board never re-books early legs.
 
 Modes:
   merge   read early_verdicts_slice_{A,B,C}.json, concatenate, sort by
           kickoff, write early_verdicts.json (envelope) + early_slips.json
-          with the two slips (all selections, ranked by combined
-          score). This is the pre-check board the engine self-check audits.
+          with the two slips (all selections, ranked by the shared
+          category rank key). This is the pre-check board the engine self-check audits.
   rebuild read the POST-self-check early_verdicts.json (promoted swapped
           board, verdicts carry goal_verifier blocks) and rebuild the
           slips keeping ONLY supported legs under the
@@ -194,6 +194,37 @@ def split_nonsenior(verdicts):
         (senior if senior_eligible(v)[0] else nonsenior).append(v)
     return senior, nonsenior
 
+def ranked_verdicts(cat_name, verdicts):
+    """Verdicts in the category's rank order (shared final sort).
+
+    Single home: slip_builder.category_rank_key -- the exact key
+    build_slips final-sorts with and run_checklist slip-build
+    verifies with (flags ON: C-plus penalty tier, then family-
+    haircut ranking edge; flags OFF: labelled combined score).
+    Sorting here by plain combined_score disagreed with the
+    checker on 13 + 14 Dec 2026 (Overnight/NONSENIOR slip-build
+    FAIL, watcher re-sort cleared it: order-only bug). Fail
+    closed if slip_builder/config is unavailable: an early slip
+    in an unverifiable order must not book. Sort verdicts, not
+    leg() projections -- leg() drops gate_labels/ranking_edge,
+    which the checker merges back from the verdict."""
+    try:
+        import slip_builder as _sb
+        cfg = _sb.load_config()
+    except Exception as e:
+        raise SystemExit(
+            "slip_builder rank key unavailable (%s) -- early slip "
+            "order unverifiable, do not book" % e)
+    cat = next((c for c in cfg.get("categories") or []
+                if c.get("name") == cat_name), None)
+    if cat is None:
+        raise SystemExit("slips_config has no category %r -- early "
+                         "slip order unverifiable, do not book"
+                         % cat_name)
+    return sorted(verdicts,
+                  key=lambda v: _sb.category_rank_key(cat, v))
+
+
 def leg(v):
     return {
         "eventId": v["eventId"],
@@ -301,10 +332,10 @@ def main():
                       "longshot_watch": gate_report.get("longshot_watch", []),
                       "quarantined": gate_report.get("quarantined", []),
                       "board_gate": gate_report})
-        legs = [leg(v) for v in sorted(selections, key=lambda v: v["combined_score"], reverse=True)]
+        legs = [leg(v) for v in ranked_verdicts("overnight", selections)]
         senior_v, nonsenior_v = split_nonsenior(selections)
-        senior_legs = [leg(v) for v in sorted(senior_v, key=lambda v: v["combined_score"], reverse=True)]
-        nonsenior_legs = [leg(v) for v in sorted(nonsenior_v, key=lambda v: v["combined_score"], reverse=True)][:NONSENIOR_MAX_LEGS]
+        senior_legs = [leg(v) for v in ranked_verdicts("overnight", senior_v)]
+        nonsenior_legs = [leg(v) for v in ranked_verdicts("nonsenior", nonsenior_v)][:NONSENIOR_MAX_LEGS]
         s = slip_doc("Overnight", "Overnight", senior_legs,
                      hit_rate_note="All early senior selections as one slip (pre-verifier board); "
                                    "the post-verifier rebuild keeps supported legs only. "
@@ -338,8 +369,8 @@ def main():
             (elig if ok else inelig).append((v, reason))
         senior_elig = [(v, r) for v, r in elig if senior_eligible(v)[0]]
         nonsenior_elig = [(v, r) for v, r in elig if not senior_eligible(v)[0]]
-        legs = [leg(v) for v, _ in sorted(senior_elig, key=lambda t: t[0]["combined_score"], reverse=True)]
-        ns_legs = [leg(v) for v, _ in sorted(nonsenior_elig, key=lambda t: t[0]["combined_score"], reverse=True)][:NONSENIOR_MAX_LEGS]
+        legs = [leg(v) for v in ranked_verdicts("overnight", [v for v, _ in senior_elig])]
+        ns_legs = [leg(v) for v in ranked_verdicts("nonsenior", [v for v, _ in nonsenior_elig])][:NONSENIOR_MAX_LEGS]
         s = slip_doc("Overnight", "Overnight", legs,
                      hit_rate_note="Post-verifier rebuild: supported legs only "
                                    "(KEEP+SUPPORTED or SWAP+SUPPORTED-target). "

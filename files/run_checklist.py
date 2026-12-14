@@ -394,6 +394,43 @@ def category_rank_key(cat, leg, verdict=None):
     return _sb.category_rank_key(cat, x)
 
 
+def slip_rank_keys(cat, legs, verdict_by_id):
+    """(keys, label) slip-build verifies one slip's order with.
+
+    Every config category delegates to category_rank_key -- the
+    builder's final-sort key -- including legacy combined_score
+    (flags OFF), whose builder order is labelled-score (penalty
+    inside), not plain combined_score. Verifying plain combined
+    while the builder final-sorts labelled was the flag-OFF half
+    of the 13/14 Dec builder/checker disagreement. Non-config
+    (re-run) categories keep the corrected/combined check."""
+    key = effective_rank_key(cat) if cat is not None else (
+        "corrected_score" if legs and all(
+            x.get("corrected_score") is not None for x in legs)
+        else "combined_score")
+    fallback = False
+    if (key == "calibrated_p"
+            and not any(x.get("sourced_from") == "tier1_calibrated_pool"
+                        or x.get("c_hat") is not None for x in legs)):
+        # No Tier 1 leg shipped: legacy combined check, unchanged.
+        key = "combined_score"
+        fallback = True
+    label = ("calibrated_p (c_hat)" if key == "calibrated_p"
+             else "story_conviction" if key == "story_conviction"
+             else "cplus penalty/haircut-edge" if key == "edge"
+             else "combined_score (labelled)" if key == "combined_score"
+             and cat is not None and not fallback else key)
+    if (cat is not None and not fallback and key in (
+            "edge", "story_conviction", "calibrated_p",
+            "combined_score")):
+        keys = [category_rank_key(cat, x, verdict_by_id.get(
+            x.get("eventId"))) for x in legs]
+    else:
+        keys = [leg_rank_key(key, x, verdict_by_id.get(
+            x.get("eventId"))) for x in legs]
+    return keys, label
+
+
 def xg_fresh_status(xj, xj_err, xg_date):
     """(status, evidence) for acq-xg-fresh (F-354).
 
@@ -1549,31 +1586,13 @@ def main():
                 continue
             cat = categories.get(slip_canonical(n))
             # F-354: verify the order the category actually builds
-            # in (builder's category_rank_key), not one key for all.
-            key = effective_rank_key(cat) if cat is not None else (
-                "corrected_score" if all(
-                    x.get("corrected_score") is not None for x in legs)
-                else "combined_score")
-            if (key == "calibrated_p"
-                    and not any(x.get("sourced_from")
-                                == "tier1_calibrated_pool"
-                                or x.get("c_hat") is not None
-                                for x in legs)):
-                key = "combined_score"
-            label = ("calibrated_p (c_hat)" if key == "calibrated_p"
-                     else "story_conviction" if key == "story_conviction"
-                     else "cplus penalty/haircut-edge"
-                     if key == "edge" else key)
+            # in (builder's category_rank_key), not one key for all;
+            # slip_rank_keys also delegates legacy combined_score
+            # (labelled order), the flag-OFF half of the 13/14 Dec
+            # builder/checker disagreement.
+            keys, label = slip_rank_keys(cat, legs, verdict_by_id)
+            key = label
             rank_keys[n] = label
-            if cat is not None and key in ("edge", "story_conviction",
-                                           "calibrated_p"):
-                keys = [category_rank_key(
-                    cat, x, verdict_by_id.get(x.get("eventId")))
-                    for x in legs]
-            else:
-                keys = [leg_rank_key(
-                    key, x, verdict_by_id.get(x.get("eventId")))
-                    for x in legs]
             if any(k is None for k in keys):
                 warn_problems.append(
                     f"slip {n}: cannot verify ranking by {label} "
