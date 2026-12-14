@@ -7,9 +7,13 @@ regression suite can prove each rule can go red (mutation tests in
 the live validator. See ``patch_validate_board.diff`` for the exact hook
 point (after the R26 slip checks, before the final RESULT line).
 
-Rules (design SS8.1):
-  V-S1 story in the adapted list (FAIL)
-  V-S2 no Under-direction selection in ANY family (FAIL)
+Rules (design SS8.1), live doctrine 14 Dec 2026 (Peter override:
+global-argmax + Under allowed go LIVE, not shadow):
+  V-S1 story in the adapted list, or no story / global-argmax marker
+       (FAIL only for a retired/unknown story name)
+  V-S2 Under-direction selection in ANY family: allowed live,
+       recorded as a labelled WARN (doctrine:under_allowed), never
+       a FAIL and never silent
   V-P1 pivot is complete and auditable (FAIL)
   V-P2 pivot passes both tests, recomputed (FAIL)
   V-L1 distance-from-central-estimate (FAIL)
@@ -107,9 +111,9 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
     (V-S1/V-P1/V-P2/V-L1/V-L2/V-T1/V-F1) on off-board or labelled
     fixtures are WARN records, not board FAILs — the 12 Dec board
     failed V-L1/V-L2 x3 on fixtures not on the board at all.
-    V-S2 (Under-direction) stays FAIL for any on-board selection,
-    labelled or not: an Under market never displays. With
-    board_ids=None (standalone), every rule keeps FAIL severity.
+    V-S2 (Under-direction) is a labelled WARN under the live
+    Under-allowed doctrine (14 Dec 2026), on-board or not. With
+    board_ids=None (standalone), every other rule keeps FAIL severity.
     Returns (fails, warns): lists of "V-XX: ..." strings.
     """
     fails, warns = [], []
@@ -119,7 +123,10 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
 
     for v in verdicts:
         if not isinstance(v, dict):
-            _gate("V-S1: a story verdict is not an object")
+            # Was _gate(...) before _gate was bound: a non-object
+            # verdict crashed the validator (NameError) instead of
+            # failing closed. Fixed 14 Dec 2026.
+            fail("V-S1: a story verdict is not an object")
             continue
         eid = v.get("eventId") or "?"
         sel = v.get("selection")
@@ -133,28 +140,51 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
         if v.get("no_bet"):
             continue
         # V-S1: story in the adapted list; CORRECT_SCORE / PLAYER_SHOTS
-        # never appear as a selection.
-        if story is not None and story not in SELECTABLE_STORIES:
+        # never appear as a selection. Live global-argmax doctrine
+        # (14 Dec 2026): a pick with NO story, or an explicit
+        # global-argmax marker, is the doctrine working as ordered —
+        # not a V-S1 defect. A retired/unknown story NAME still fails.
+        _argmax = (story in (None, "GLOBAL_ARGMAX", "global_argmax")
+                   or v.get("global_argmax") is True
+                   or v.get("argmax_rank") is not None
+                   or str(v.get("doctrine") or "").strip().lower()
+                   in ("global_argmax", "global-argmax"))
+        if story is not None and story not in SELECTABLE_STORIES \
+                and not _argmax:
             _gate("V-S1: %s selects story %r (not in the adapted list)"
                  % (eid, story))
-        if sel is not None and sel.get("story") not in SELECTABLE_STORIES:
+        if sel is not None and sel.get("story") is not None \
+                and sel.get("story") not in SELECTABLE_STORIES \
+                and not _argmax:
             _gate("V-S1: %s selection story %r (not in the adapted list)"
                  % (eid, sel.get("story")))
         if sel is None:
             _gate("V-S1: %s has no selection and no no_bet flag" % eid)
             continue
-        # V-S2: no Under-direction selection in any family.
+        # V-S2: Under-direction allowed live (14 Dec 2026 override),
+        # recorded labelled, never a FAIL, never silent.
         if _is_under_leg(sel):
-            (warns.append if _off_board else fail)("V-S2: %s selects an Under-direction market (%s)%s"
-                 % (eid, sel.get("market"), _gate_note))
+            warns.append("V-S2: %s selects an Under-direction market (%s)%s"
+                         " [labelled, doctrine:under_allowed]"
+                         % (eid, sel.get("market"), _gate_note))
         for leg in v.get("legs") or []:
             if leg.get("eligible") and _is_under_leg(leg):
-                (warns.append if _off_board else fail)("V-S2: %s has an eligible Under-direction leg (%s)%s"
-                     % (eid, leg.get("market"), _gate_note))
+                warns.append("V-S2: %s has an eligible Under-direction leg (%s)%s"
+                             " [labelled, doctrine:under_allowed]"
+                             % (eid, leg.get("market"), _gate_note))
         # V-P1 / V-P2: pivot completeness + both tests, recomputed.
         if sel.get("pivoted") or v.get("pivoted"):
             rec = sel.get("pivot_record") or v.get("pivot_record") or {}
-            orig = rec.get("original_story") or sel.get("pivot_original_story")
+            # Producers record the original under several spellings
+            # (original_under_market / original_market on the record,
+            # original_under_market on the verdict); reading only
+            # original_story FAILed truthful pivot records (R19/V-P1
+            # defect class, 14 Dec 2026).
+            orig = (rec.get("original_story") or sel.get("pivot_original_story")
+                    or rec.get("original_under_market")
+                    or rec.get("original_market")
+                    or sel.get("original_under_market")
+                    or v.get("original_under_market"))
             if not orig:
                 _gate("V-P1: %s pivoted leg names no original Under story/market" % eid)
             else:
@@ -162,7 +192,9 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
                 if orig not in str(sel) and orig not in str(v.get("story_scores", {})):
                     # The original must be NAMED on the verdict (record or
                     # rationale); the pivot_record carries it.
-                    if not rec.get("original_story"):
+                    if not (rec.get("original_story")
+                            or rec.get("original_under_market")
+                            or rec.get("original_market")):
                         _gate("V-P1: %s pivot record lacks the original Under story" % eid)
             cushion = rec.get("cushion")
             edge = rec.get("edge_pts")
@@ -235,7 +267,8 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
             if not v.get("fallback_error"):
                 _gate("V-F1: %s fallback:true records no error" % eid)
             if _is_under_leg(sel):
-                (warns.append if _off_board else fail)("V-F1: %s fallback leg is Under-direction" % eid)
+                warns.append("V-F1: %s fallback leg is Under-direction"
+                             " [labelled, doctrine:under_allowed]" % eid)
             if not sel.get("eventId") and not v.get("eventId"):
                 _gate("V-F1: %s fallback leg has no eventId" % eid)
         # V-C1 (WARN): adjustments logged with value + source.
