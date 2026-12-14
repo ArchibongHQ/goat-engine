@@ -419,31 +419,36 @@ def main():
     # verdicts built before the fix or by any other path.)
     if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() in (
             "1", "true", "yes"):
-        for _ev in verdicts:
-            if not _ev.get('early_pass_done'):
+        # NB: the loop variable must not be `_ev` — that name holds
+        # the events map loaded for apply_story_at_merge above, and
+        # rebinding it here left p0_live holding the last verdict
+        # instead of the events map (devig records silently missing
+        # whenever this flag was on; fixed 14 Dec 2026).
+        for _early_v in verdicts:
+            if not _early_v.get('early_pass_done'):
                 continue
-            _eid = _ev.get('eventId')
+            _eid = _early_v.get('eventId')
             _gaps = []
             if _eid not in events:
                 _gaps.append('missing event record')
             if story_status != 'unavailable' and _eid not in story_by_eid:
                 _gaps.append('no story record')
             if _gaps:
-                _ev['early_gap'] = '; '.join(_gaps)
+                _early_v['early_gap'] = '; '.join(_gaps)
                 # Also on the verdict's visible flags list, so the gap
                 # is named wherever flags are shown (board, audit) and
                 # not only in the merge report.
-                _fl = _ev.get('flags')
+                _fl = _early_v.get('flags')
                 if not isinstance(_fl, list):
                     _fl = []
-                    _ev['flags'] = _fl
+                    _early_v['flags'] = _fl
                 for _g in _gaps:
                     if _g not in _fl:
                         _fl.append(_g)
                 corrections.append((_eid,
                                     'early-pass verdict %s' % '; '.join(_gaps),
-                                    '%s v %s' % (_ev.get('home') or '',
-                                                 _ev.get('away') or '')))
+                                    '%s v %s' % (_early_v.get('home') or '',
+                                                 _early_v.get('away') or '')))
     enrichment = {}
     en_path = os.path.join(RUN, 'enrichment_v2.json')
     if os.path.exists(en_path):
@@ -555,8 +560,12 @@ def main():
     import p0_live as _p0
     _date = os.path.basename(os.path.normpath(RUN))
     _cand = _p0.load_candidates(RUN)
+    # Pass the canonical events map loaded above for normalise_board
+    # (`events`), never the story step's `_ev`: `_ev` only exists when
+    # apply_story_at_merge is available and was once clobbered by the
+    # D-67 loop, silently starving p0_live's devig of event records.
     _p0_rep, _shadow_rows, _devig_recs = _p0.apply_global_argmax(
-        verdicts, _cand, _ev if apply_story_at_merge is not None else {}, _date)
+        verdicts, _cand, events, _date)
     _p0_rep["harm_monitor"] = _p0.harm_report(RUN)
     _p0_rep["claims_table"] = _p0.claims_table()
     if _p0_rep["live"]:
