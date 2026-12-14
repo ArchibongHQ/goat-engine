@@ -965,6 +965,16 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
     the existing key; new evidence (corrected board) creates a new
     attempt-N entry, history untouched. ``channel`` is prefixed, e.g.
     ``whatsapp:<chat_id>`` / ``main:<chat_id>``.
+
+    Dedupe also requires a content-hash match when a source file (or
+    content proof) is supplied (14 Dec 2026): the revised WhatsApp
+    jobs reused the morning job ids, so their evidence string was
+    identical to the morning entry while the artifact bytes had
+    changed, and evidence-only dedupe swallowed the revised delivery.
+    Same evidence + different hash is a new attempt; same evidence +
+    same hash deduplicates. A supplied hash against a hash-less
+    latest entry cannot prove identical content, so it also records
+    a new attempt.
     """
     if not evidence or not str(evidence).strip():
         raise ValueError("record_channel_delivery requires evidence")
@@ -974,8 +984,11 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         content = proof_for_file(source_file)
     ledger = load_ledger(path)
     _k, latest = _latest_entry(ledger, run_date, artifact, channel)
+    new_hash = content.get("content_sha256") if content else None
     if latest is not None and latest.get("status") == SENT \
-            and latest.get("evidence") == evidence:
+            and latest.get("evidence") == evidence \
+            and (new_hash is None
+                 or new_hash == latest.get("content_sha256")):
         return {"key": _k, "status": SENT, "deduplicated": True}
     attempt_number = (latest.get("attempt_number", 1) + 1) if latest else 1
     key = make_key(run_date, artifact, channel, attempt=attempt_number)
