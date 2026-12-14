@@ -334,6 +334,18 @@ class TestCoveredPickAliases(unittest.TestCase):
         ("Genclerbirligi SK", "Genclerbirligi"),
         ("Goztepe Izmir", "Goztep"), ("Istanbul BB", "Buyuksehyr"),
         ("Kasimpasa Istanbul", "Kasimpasa"),
+        # Covered fixtures 1-14 Dec (not only picks).
+        ("KV Kortrijk", "Kortrijk"),
+        ("Academico de Viseu FC", "Academico Viseu"),
+        ("Braga", "Sp Braga"), ("Maritimo Madeira", "Maritimo"),
+        ("Santa Clara Azores", "Santa Clara"), ("AD Ceuta", "Ceuta"),
+        ("CE Sabadell FC", "Sabadell"),
+        ("Club Deportivo Eldense", "Eldense"),
+        ("Real Sociedad San Sebastian B", "Sociedad B"),
+        ("Amed Sportif Faaliyetler", "Amedspor"),
+        ("Besiktas Istanbul", "Besiktas"), ("Corum FK", "Corum"),
+        ("Erzurumspor FK", "Erzurumspor"),
+        ("Galatasaray Istanbul", "Galatasaray"),
     ]
 
     def test_every_covered_pick_pair_maps(self):

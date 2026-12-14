@@ -484,6 +484,22 @@ ALIASES = {
     "istanbul bb": "istanbul basaksehir",
     "buyuksehyr": "istanbul basaksehir",
     "kasimpasa istanbul": "kasimpasa",
+    # Same evidence rule, covered fixtures (not only picks) 1-14 Dec:
+    # 13 of 340 covered fixtures still unmapped after the pick aliases.
+    "kv kortrijk": "kortrijk",
+    "academico de viseu": "academico viseu",
+    "sp braga": "braga",
+    "maritimo madeira": "maritimo",
+    "santa clara azores": "santa clara",
+    "ad ceuta": "ceuta",
+    "ce sabadell": "sabadell",
+    "club eldense": "eldense",
+    "sociedad san sebastian b": "sociedad b",
+    "amed sportif faaliyetler": "amedspor",
+    "besiktas istanbul": "besiktas",
+    "corum fk": "corum",
+    "erzurumspor fk": "erzurumspor",
+    "galatasaray istanbul": "galatasaray",
 }
 
 # Names that normalisation would collapse onto a DIFFERENT club.
