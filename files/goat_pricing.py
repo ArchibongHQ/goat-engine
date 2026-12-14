@@ -754,16 +754,29 @@ def devig_live(odds):
     proportional ``margin_removed_implied`` above is legacy only.
     """
     odds = _check_odds_list(odds)
-    probs = power_devig(odds)
+    # P0 LIVE (14 Dec 2026 owner override): Shin for 3-way books,
+    # power otherwise / on Shin-undefined fallback (devig_shadow method,
+    # now deciding). Ladder remains the single solver implementation.
+    method = "power"
+    probs = None
+    if len(odds) == 3:
+        ladder = _load_ladder()
+        if ladder is not None and hasattr(ladder, "devig_shin"):
+            shin = ladder.devig_shin(odds, k=1)
+            if shin is not None:
+                probs = [float(p) for p in shin]
+                method = "shin"
+    if probs is None:
+        probs = power_devig(odds)
     booksum = sum(1.0 / o for o in odds)
     return {
-        "method": LIVE_DEVIG_METHOD,
+        "method": method,
         "probabilities": [round(p, 6) for p in probs],
         "fair_odds": [round(1.0 / p, 4) if p > 0 else None for p in probs],
         "booksum": round(booksum, 6),
         "overround": round(booksum - 1.0, 6),
         "decides": True,
-        "note": ("Live de-vig is the power method (D2, 3 Dec 2026). "
+        "note": ("Live de-vig is Shin (3-way) / power (P0 LIVE, 14 Dec 2026). "
                  "Overround is measured from these odds, not hard-coded."),
     }
 

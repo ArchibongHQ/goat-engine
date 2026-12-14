@@ -5,9 +5,8 @@ the canonical daily bundle plus the previous entry's hash (the chain), so
 the picks cannot be altered after results are known without breaking the
 chain; ``reveal`` publishes the bundle and anyone can re-hash and verify.
 
-Flag: GOAT_BUNDLE_LEDGER=shadow|on enables writing; anything else (default)
-is a no-op. This module never blocks the board and is not wired into the
-pipeline yet — wiring is a separate, reviewed step.
+LIVE since 14 Dec 2026: wired in merge_main/p0_live, committed on
+board build. GOAT_BUNDLE_LEDGER=off is the kill switch.
 
 Signing: reuses the existing Ed25519 bundle signing (app/bundle-bridge,
 Node) when a signer is supplied. In Python, ``ed25519_signer(pem_bytes)``

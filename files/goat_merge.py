@@ -181,6 +181,14 @@ CUT_FAMILIES = frozenset({
 })
 
 
+
+def _p0_live():
+    """P0 LIVE doctrine flag (14 Dec 2026 owner override): global-argmax
+    + Under-direction allowed live. GOAT_P0_LIVE=0 reverts to rule 17."""
+    return os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in (
+        "0", "off", "false", "no", "")
+
+
 def _infer_family(market, outcome):
     """Canonical family key for a market/outcome pair, or None when the
     pair cannot be mapped. Returns cut keys too (the caller errors on
@@ -1806,8 +1814,8 @@ def _dp_eligible(raw_prob, cand):
                     and goat_scoring.phase7_objective())
     if floor_on and (raw_prob is None or raw_prob < 50.0):
         return False
-    if _is_under_candidate(cand):
-        return False
+    if _is_under_candidate(cand) and not _p0_live():
+        return False  # P0 LIVE: Under-direction eligible (owner override)
     market = cand.get("market_name") or cand.get("market") or ""
     if " Or " in market and cand.get("outcome") == "No":
         return False
@@ -2186,7 +2194,7 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
         new_market or "", new_outcome or "")
     if not new_family:
         new_family = "unclassified"  # C-plus: story wins, labelled downstream
-    if _is_under_candidate(ref):
+    if _is_under_candidate(ref) and not _p0_live():
         counts["swap_blocked_under"] = \
             counts.get("swap_blocked_under", 0) + 1
         return False
@@ -2490,7 +2498,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
     # failed pivot the code falls through to the existing branches,
     # which record engine_stands — and the merge gate (rule 17) then
     # fails the run rather than shipping the Under pick.
-    if _board_pick_is_under(v) and (
+    if not _p0_live() and _board_pick_is_under(v) and (
             pick is None or not decision.get("story_candidate_found")):
         if _try_under_pivot(v, pick, model, event, eff_verdict,
                             decision.get("reason") or "",
@@ -2721,7 +2729,7 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
     # time. The pick is unchanged; only the diagnostic counter
     # double-counts.)
     if (os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower()
-            in ("1", "true", "yes")) and _board_pick_is_under(v):
+            in ("1", "true", "yes")) and not _p0_live() and _board_pick_is_under(v):
         if _try_under_pivot(v, decision.get("pick"), model, event,
                             story_verdict,
                             decision.get("reason") or "",

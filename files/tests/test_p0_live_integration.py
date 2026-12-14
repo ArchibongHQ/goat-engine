@@ -1,0 +1,106 @@
+"""P0 LIVE integration tests (owner override 14 Dec 2026)."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import p0_live  # noqa: E402
+
+
+def _verdict():
+    return {"eventId": "sr:match:1", "verdict": "SELECTION",
+            "home": "A", "away": "B", "market": "1X2", "outcome": "Home",
+            "market_id": "1", "specifier": "", "odds": 2.0,
+            "confidence": 50.0, "implied_prob": 47.0, "raw_prob": 52.0,
+            "value_edge": 1.0, "raw_edge": 5.0, "combined_score": 40.0,
+            "market_family": "1x2", "rationale": "old",
+            "story_pick": {"market": "1X2", "outcome": "Home"},
+            "evaluated_families": {}}
+
+
+def _cands():
+    # batch-5 shape: percents, combined_score; Under candidate is argmax
+    return {"sr:match:1": {"model": {"ph": .5, "pd": .25, "pa": .25},
+            "cands": [
+                {"market_name": "1X2", "outcome": "Home", "family": "1x2",
+                 "specifier": "", "odds": 2.0, "raw_pct": 52.0,
+                 "imp_pct": 47.0, "value_edge": 1.0, "raw_edge": 5.0,
+                 "conf": 50.0, "combined_score": 40.0, "market_id": "1"},
+                {"market_name": "Over/Under", "outcome": "Under 2.5",
+                 "family": "totals", "specifier": "total=2.5", "odds": 1.9,
+                 "raw_pct": 60.0, "imp_pct": 50.0, "value_edge": 6.0,
+                 "raw_edge": 10.0, "conf": 58.0, "combined_score": 61.0,
+                 "market_id": "18", "direction": "under"},
+            ]}}
+
+
+def _events():
+    return {"sr:match:1": {"eventId": "sr:match:1", "markets": [
+        {"id": "18", "specifier": "total=2.5", "outcomes": [
+            {"desc": "Over 2.5", "odds": 1.9},
+            {"desc": "Under 2.5", "odds": 1.9}]}]}}
+
+
+def test_global_argmax_under_goes_live():
+    v = [_verdict()]
+    rep, shadow, devig = p0_live.apply_global_argmax(
+        v, _cands(), _events(), "2026-12-14", env={})
+    assert rep["live"] and rep["swapped"] == 1 and rep["under_live"] == 1
+    assert v[0]["market"] == "Over/Under" and v[0]["outcome"] == "Under 2.5"
+    assert v[0]["p0_live"]["under_direction"] is True
+    assert rep["devig_repriced"] == 1 and devig[0]["decides"] is True
+    assert abs(v[0]["implied_prob"] - 50.0) < 0.2
+    assert shadow  # paired record still written
+
+
+def test_kill_switch_reverts_to_story_pick():
+    v = [_verdict()]
+    rep, _, _ = p0_live.apply_global_argmax(
+        v, _cands(), _events(), "2026-12-14", env={"GOAT_P0_LIVE": "0"})
+    assert not rep["live"] and rep["swapped"] == 0
+    assert v[0]["market"] == "1X2"
+
+
+def test_devig_live_shin_3way_power_2way():
+    import goat_pricing
+    assert goat_pricing.devig_live([2.0, 3.4, 3.8])["method"] == "shin"
+    assert goat_pricing.devig_live([1.9, 1.9])["method"] == "power"
+    assert goat_pricing.devig_live([2.0, 3.4, 3.8])["decides"] is True
+
+
+def test_claims_table_honest_insufficiency():
+    table = p0_live.claims_table()
+    assert table and all(not r["publishable"] for r in table)
+
+
+def test_harm_monitor_reports_without_flipping(tmp_path):
+    rep = p0_live.harm_report(str(tmp_path))
+    assert rep["paired_rows_found"] == 0
+    assert "human" in rep["kill_switch"]
+
+
+import pathlib  # noqa: E402
+import tempfile  # noqa: E402
+import unittest  # noqa: E402
+
+
+class TestP0Live(unittest.TestCase):
+    def test_argmax(self):
+        test_global_argmax_under_goes_live()
+
+    def test_kill(self):
+        test_kill_switch_reverts_to_story_pick()
+
+    def test_devig(self):
+        test_devig_live_shin_3way_power_2way()
+
+    def test_claims(self):
+        test_claims_table_honest_insufficiency()
+
+    def test_harm(self):
+        test_harm_monitor_reports_without_flipping(
+            pathlib.Path(tempfile.mkdtemp()))
+
+
+if __name__ == "__main__":
+    unittest.main()

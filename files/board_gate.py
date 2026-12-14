@@ -422,8 +422,8 @@ def fallthrough_candidates(v, cand_record, min_odds=None,
         # F-340: per-candidate rejection record — rescue failure was
         # unauditable on 12 Dec (33 rescued, 0 shipped, no reasons).
         reasons = []
-        if c["under"]:
-            reasons.append("under_direction")
+        if c["under"] and not (os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in ("0", "off", "false", "no", "")):
+            reasons.append("under_direction")  # P0 LIVE: Under allowed
         if not c["market"] or not c["outcome"]:
             reasons.append("missing_market_outcome")
         if (c["market"], c["outcome"]) == (v.get("market"),
@@ -885,7 +885,7 @@ def best_aligned_candidate(v, cand_record, require_aligned=True):
         if not isinstance(raw_c, dict):
             continue
         c = _cand_fields(raw_c)
-        if c["under"] or not c["market"] or not c["outcome"]:
+        if (c["under"] and not (os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in ("0", "off", "false", "no", ""))) or not c["market"] or not c["outcome"]:
             continue
         if c["confidence"] is None or c["odds"] is None:
             continue
