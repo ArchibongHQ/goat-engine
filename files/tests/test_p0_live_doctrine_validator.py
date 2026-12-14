@@ -1,8 +1,8 @@
 """P0 LIVE slice A: checklist/doctrine/validator (14 Dec 2026).
 
-Peter override: rival doctrines (global argmax, Under allowed) go
-LIVE, not shadow. Pins:
-- R17 Under = labelled WARN doctrine:under_allowed, exit 0, counted;
+Global argmax LIVE, never-Under preserved (14 Dec 2026 conflict
+resolution). Pins:
+- R17 Under = HARD FAIL, exit 1;
 - R29 story deviation labelled/doctrine-marked = WARN, unlabelled =
   FAIL (12-unlabelled root cause), untruthful always FAIL;
 - R19 pivoted defects: parenthetical annotation, pivot_record-only
@@ -73,15 +73,13 @@ def story_deviating(**kw):
 
 
 class TestUnderLive(unittest.TestCase):
-    def test_under_selection_labelled_warn_exit0(self):
+    def test_under_selection_hard_fail_exit1(self):
         v = verdict(outcome="Under 2.5",
                     story_pick={"market": "Over/Under",
                                 "outcome": "Under 2.5"})
         code, out = run([v])
-        self.assertEqual(code, 0, out)
-        self.assertIn("WARN R17", out)
-        self.assertIn("doctrine:under_allowed", out)
-        self.assertNotIn("FAIL R17", out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL R17", out)
 
     def test_over_selection_no_r17(self):
         code, out = run([verdict()])
@@ -192,7 +190,7 @@ class TestStoryValidatorDoctrine(unittest.TestCase):
                           "direction": "under"}
         fails, warns = sv.check_story_rules([v])
         self.assertFalse(any(f.startswith("V-S1") for f in fails), fails)
-        self.assertTrue(any(w.startswith("V-S2") for w in warns), warns)
+        self.assertTrue(any(f.startswith("V-S2") for f in fails), fails)
 
     def test_retired_story_still_fails(self):
         v = self._v(story="CARDS")

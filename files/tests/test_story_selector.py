@@ -1109,24 +1109,20 @@ class TestStoryValidatorMutations(unittest.TestCase):
         fails, _w = sv.check_story_rules(vs)
         self.assertTrue(any(f.startswith("V-S1") for f in fails))
 
-    def test_v_s2_under_selection_labelled_warn_live_doctrine(self):
-        # Live doctrine 14 Dec 2026: Under allowed, labelled WARN.
+    def test_v_s2_under_selection_fails_rule17(self):
+        # Never-Under preserved 14 Dec 2026: V-S2 FAILs.
         vs = self._good_board()
         vs[0]["selection"]["direction"] = "under"
         vs[0]["selection"]["market"] = "Over/Under"
         fails, warns = sv.check_story_rules(vs)
-        self.assertFalse(any(f.startswith("V-S2") for f in fails))
-        self.assertTrue(any(w.startswith("V-S2")
-                            and "doctrine:under_allowed" in w
-                            for w in warns), warns)
+        self.assertTrue(any(f.startswith("V-S2") for f in fails), fails)
 
-    def test_v_s2_both_halves_under_yes_labelled_warn(self):
+    def test_v_s2_both_halves_under_yes_fails(self):
         vs = self._good_board()
         vs[0]["selection"]["market"] = "Both Halves Under 1.5 - Yes"
         vs[0]["selection"]["direction"] = "under"
         fails, warns = sv.check_story_rules(vs)
-        self.assertFalse(any(f.startswith("V-S2") for f in fails))
-        self.assertTrue(any(w.startswith("V-S2") for w in warns), warns)
+        self.assertTrue(any(f.startswith("V-S2") for f in fails), fails)
 
     def test_v_p1_pivot_without_original_goes_red(self):
         vs = self._good_board()

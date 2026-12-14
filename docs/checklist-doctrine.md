@@ -10,21 +10,21 @@ apart, so no gate can be silently weakened or strengthened by editing one
 file. Reclassifying an item is a doctrine change: it needs explicit owner
 approval and the validator change in the same pull request.
 
-## Live doctrine — global argmax + Under allowed (Peter override, 14 Dec 2026)
+## Live doctrine — global argmax live, never-Under preserved (14 Dec 2026)
 
-Peter's override: the rival doctrines go **live on today's board, not
-shadow**. Story assignment no longer gates the pick (global argmax over
-every candidate), and Under-direction selections are allowed. Owner:
+Conflict resolution: the audit implementations go **live on today's
+board, not shadow**, and the never-Under standing rule is preserved.
+Story assignment no longer gates the pick (global argmax over every
+non-Under candidate); an Under argmax pivots to the best non-Under
+alternative. Owner:
 Peter Archibong (decision), analysis owner (validator/checklist
 implementation). Dated 2026-12-14, review by 2026-12-21.
 
 What changed, and only this:
 
-- **R17 / `an-no-under` (stays HARD/blocking):** Under is no longer
-  banned. Every Under-direction selection is recorded as a labelled
-  WARN (`doctrine:under_allowed`) and counted on the checklist item;
-  zero Unders and labelled Unders both PASS, an R17 FAIL (a silent or
-  unlabelled Under path) still FAILs the HARD item.
+- **R17 / `an-no-under` (HARD/blocking):** Under-direction selections
+  never ship. Validator R17 is a HARD FAIL on any Under selection;
+  pivots record `pivoted` + `original_under_market`. Zero Unders PASS.
 - **R29 story gate:** a story deviation (`story_unaligned`,
   `no_story_pick`, `odds_implied_only`) is a labelled record under
   global argmax — WARN when the violation itself is in `gate_labels`
