@@ -1,10 +1,10 @@
 """Shadow books: No-Under counterfactual + global-argmax (P0-4).
 
 Approved 14 Dec 2026 (amended P0, FINAL-PLAN.md P0-4 + section 8 R12).
-RECORD-ONLY CONTRACT: story-first selection and the No-Under rule stay
-live exactly as they are. This module never selects, books, ships or
-prices a live candidate, and nothing in the analysis drivers imports it
-yet -- wiring is a separate, later step. Per fixture it records two
+LIVE since 14 Dec 2026 (owner override, p0_live.py): the
+global-argmax book is the live selection path and Under-direction
+is allowed live. The pre-registration below is the historical record;
+paired rows keep being written for settlement comparison. Per fixture it records two
 shadow picks paired against the live pick:
 
   no_under       best Under-direction candidate the No-Under pivot

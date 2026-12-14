@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """P0-5 devig shadow (14 Dec 2026, amended P0 approval).
 
-Shadow only: recomputes fair probabilities under Shin (3-way) with
+LIVE since 14 Dec 2026 via p0_live/goat_pricing.devig_live (decides
+True there; records here keep decides=False unless the live caller
+flips it). Recomputes fair probabilities under Shin (3-way) with
 power fallback, alongside power and proportional, and logs which
 method produced the shadow number. Nothing here decides a price or a
 selection; live de-vig stays power (goat_pricing.devig_live, D2).

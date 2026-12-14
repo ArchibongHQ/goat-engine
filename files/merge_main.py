@@ -228,6 +228,7 @@ def main():
                  story_report['counts'].get('no_candidates', 0),
                  story_report['counts'].get('pre_mismatch', 0)))
 
+
     # D-42 (10 Dec 2026): non-senior / no-story exclusion, flag-gated
     # (GOAT_D42_NON_SENIOR_EXCLUSION, default OFF). Runs here, after
     # the story binding settles the final pick and before the
@@ -328,7 +329,7 @@ def main():
                     problems.append(f'{eid}: score component {k}={val} out of range')
             if v.get('specifier') is None:
                 problems.append(f'{eid}: specifier is null (must be present; "" if line-free)')
-            if is_under_direction(v):
+            if is_under_direction(v) and not (os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in ("0", "off", "false", "no", "")):
                 problems.append(f"{eid}: UNDER-direction selection {v.get('market')} {v.get('outcome')!r} — rule 17")
             if v.get('pivoted') and not v.get('original_under_market'):
                 problems.append(f'{eid}: pivoted=true but no original_under_market')
@@ -542,6 +543,36 @@ def main():
     except Exception as _bg_e:  # noqa: BLE001
         problems.append("board_gate failed (%s: %s) — board not gated, "
                         "do not book" % (type(_bg_e).__name__, _bg_e))
+
+    # P0 LIVE (owner override 14 Dec 2026): global-argmax selection
+    # (Under allowed) + Shin/power live devig + harm monitor + claims
+    # table + bundle ledger commit. Runs LAST, after board_gate
+    # (gate fall-through would reassign argmax picks to story-aligned
+    # markets); story becomes a label/rate. p0 relabels gate_labels.
+    # GOAT_P0_LIVE=0 reverts to the story path. Failure here is loud:
+    # a half-live board must not ship silently.
+    import p0_live as _p0
+    _date = os.path.basename(os.path.normpath(RUN))
+    _cand = _p0.load_candidates(RUN)
+    _p0_rep, _shadow_rows, _devig_recs = _p0.apply_global_argmax(
+        verdicts, _cand, _ev if apply_story_at_merge is not None else {}, _date)
+    _p0_rep["harm_monitor"] = _p0.harm_report(RUN)
+    _p0_rep["claims_table"] = _p0.claims_table()
+    if _p0_rep["live"]:
+        _p0_rep["bundle_ledger"] = _p0.bundle_commit(verdicts, _date, RUN)
+    for _name, _rows in (("shadow_books.jsonl", _shadow_rows),
+                         ("devig_live.jsonl", _devig_recs)):
+        with open(os.path.join(RUN, _name), "w") as _f:
+            for _r in _rows:
+                _f.write(json.dumps(_r, sort_keys=True) + "\n")
+    with open(os.path.join(RUN, "p0_live_report.json"), "w") as _f:
+        json.dump(_p0_rep, _f, indent=1, sort_keys=True, default=str)
+    corrections.append(('p0_live', 'global-argmax live selection',
+                        {k: _p0_rep[k] for k in ("live", "swapped", "under_live",
+                         "devig_repriced", "story_exact_rate")}))
+    print("p0_live: live=%s swapped=%d under=%d devig=%d exact=%.3f"
+          % (_p0_rep["live"], _p0_rep["swapped"], _p0_rep["under_live"],
+             _p0_rep["devig_repriced"], _p0_rep["story_exact_rate"]))
 
     verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
     sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']

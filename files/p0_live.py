@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""P0 LIVE integration (Peter override 14 Dec 2026 02:16 WAT).
+
+Don't shadow: the P0 rivals go live on today's board.
+  * shadow_books global-argmax is the LIVE selection path: per fixture
+    the unrestricted argmax candidate (combined score, every family,
+    Under-direction allowed) replaces the story-assigned pick.
+    No-Under (rule 17) is retired as a HARD gate by owner override;
+    Under picks are labelled p0_live.under_direction, never blocked.
+  * devig Shin (3-way) / power (otherwise) is the LIVE fair price:
+    implied_prob / raw_edge are repriced from the picked market's full
+    outcome set in events.json (devig_shadow.shadow_record, decides
+    flipped True here -- this module is the live caller).
+  * goals-rich harm monitor runs and reports; kill switch stays human.
+  * daily bundle ledger commits the board bundle (hash chain).
+  * claims table is built through claims_policy for the board render.
+Kill switch: GOAT_P0_LIVE=0/off/false/no reverts selection+pricing to
+the pre-P0 story path (record-only shadow rows still written).
+"""
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+FLAG_ENV = "GOAT_P0_LIVE"
+
+
+def enabled(env=None):
+    val = (os.environ if env is None else env).get(FLAG_ENV)
+    if val is None:
+        return True
+    return str(val).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def _num(x):
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def _market_odds(event, verdict):
+    """(odds list, picked index) for the verdict's market in events, or None."""
+    if not isinstance(event, dict):
+        return None
+    mid = str(verdict.get("market_id") or "")
+    spec = verdict.get("specifier") or ""
+    outcome = verdict.get("outcome") or ""
+    markets = event.get("markets") or (event.get("odds") or {}).get("markets") or []
+    for mk in markets:
+        if str(mk.get("id")) != mid:
+            continue
+        if (mk.get("specifier") or "") != spec:
+            continue
+        outs = mk.get("outcomes") or []
+        if isinstance(outs, dict):  # events.json: {desc: odds}
+            outs = [{"desc": k, "odds": val} for k, val in outs.items()]
+        odds, idx = [], None
+        for i, o in enumerate(outs):
+            od = _num(o.get("odds") if isinstance(o, dict) else None)
+            if od is None or od <= 1.0:
+                return None
+            odds.append(od)
+            desc = str(o.get("desc") or o.get("name") or "") if isinstance(o, dict) else ""
+            if desc == outcome:
+                idx = i
+        if len(odds) >= 2 and idx is not None:
+            return odds, idx
+    return None
+
+
+def devig_live_record(event, verdict, date):
+    """Live Shin/power fair price for the picked outcome, or None."""
+    found = _market_odds(event, verdict)
+    if not found:
+        return None
+    odds, idx = found
+    import devig_shadow
+    rec = devig_shadow.shadow_record({
+        "odds": odds, "family": verdict.get("market_family"),
+        "fixture_id": verdict.get("eventId"), "date": date})
+    rec["decides"] = True
+    rec["live"] = True
+    rec["picked_index"] = idx
+    rec["picked_p_fair"] = rec["shadow_p"][idx]
+    return rec
+
+
+def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env=None):
+    """Swap each SELECTION verdict to its global-argmax candidate.
+
+    Returns (report, shadow_rows, devig_records). Mutates verdicts only
+    when enabled; shadow rows are always built (paired record)."""
+    import goat_merge as gm
+    import shadow_books as sb
+    events_by_id = events_by_id or {}
+    live = enabled(env)
+    rep = {"live": live, "date": date, "fixtures": len(verdicts),
+           "swapped": 0, "unchanged": 0, "under_live": 0,
+           "no_candidates": 0, "swap_blocked": {}, "devig_repriced": 0,
+           "devig_unpriced": 0, "story_exact": 0, "story_aligned": 0}
+    shadow_rows, devig_records = [], []
+    for v in verdicts:
+        if v.get("verdict") != "SELECTION":
+            continue
+        eid = v.get("eventId")
+        if v.get("early_pass_done"):
+            rep["early_exempt"] = rep.get("early_exempt", 0) + 1
+            continue  # already booked overnight; never re-picked
+        entry = cand_by_eid.get(eid)
+        if entry is None:
+            rep["no_candidates"] += 1
+            continue
+        dp_list, model = gm.normalise_candidates(entry)
+        pool = [c for c in dp_list
+                if _num(c.get("combined_score")) is not None
+                and _num(c.get("odds")) and c["odds"] > 1.0]
+        if not pool:
+            rep["no_candidates"] += 1
+            continue
+        best = max(pool, key=lambda c: c["combined_score"])
+        live_pick = {"market": v.get("market"), "outcome": v.get("outcome"),
+                     "combined_score": v.get("combined_score"),
+                     "odds": v.get("odds"), "confidence": v.get("confidence")}
+        shadow_rows.extend(sb.build_shadow_rows(eid, date, pool, live_pick))
+        under = gm._is_under_candidate(best.get("ref") or best)
+        same = (best.get("market"), best.get("outcome")) == (v.get("market"), v.get("outcome"))
+        if live and not same:
+            counts = {}
+            ok = gm._swap_pick(
+                v, best, model, events_by_id.get(eid),
+                "P0 LIVE global-argmax (owner override 14 Dec 2026): "
+                "unrestricted argmax over %d candidates, Under-direction "
+                "allowed; story assignment is a label, not the selector."
+                % len(pool), counts)
+            if ok:
+                rep["swapped"] += 1
+                v["rationale"] = (
+                    "Assigned market: %s %s @ %.2f. P0 LIVE global-argmax: "
+                    "highest combined score (%.2f) over %d candidates, "
+                    "all families and directions eligible."
+                    % (v["market"], v["outcome"], v["odds"],
+                       best["combined_score"], len(pool)))
+            else:
+                for k, n in counts.items():
+                    rep["swap_blocked"][k] = rep["swap_blocked"].get(k, 0) + n
+        elif same:
+            rep["unchanged"] += 1
+        if live:
+            v["p0_live"] = {"selector": "global_argmax",
+                            "under_direction": bool(under and (same or rep)),
+                            "pool_size": len(pool),
+                            "argmax_combined_score": best["combined_score"]}
+            # under flag reflects the shipped pick, not just the argmax
+            v["p0_live"]["under_direction"] = gm._board_pick_is_under(v)
+            if v["p0_live"]["under_direction"]:
+                rep["under_live"] += 1
+            sp = v.get("story_pick") or {}
+            exact = (v.get("market"), v.get("outcome")) == (sp.get("market"), sp.get("outcome"))
+            v["story_exact_match"] = bool(exact)
+            if exact:
+                rep["story_exact"] += 1
+            aligned = exact or (sp.get("family") and
+                                v.get("market_family") == sp.get("family"))
+            v["story_aligned_fallthrough"] = bool(aligned and not exact)
+            if aligned:
+                rep["story_aligned"] += 1
+            rec = devig_live_record(events_by_id.get(eid), v, date)
+            if rec is None:
+                rep["devig_unpriced"] += 1
+            else:
+                devig_records.append(rec)
+                rep["devig_repriced"] += 1
+                _old_imp = _num(v.get("implied_prob"))
+                v["implied_prob"] = round(rec["picked_p_fair"] * 100.0, 1)
+                if _old_imp is not None and _num(v.get("raw_edge")) is not None:
+                    # raw_prob semantics vary by family (not-lose etc):
+                    # shift the edge by the devig delta, never recompute
+                    # it as raw_prob - implied.
+                    v["raw_edge"] = round(
+                        v["raw_edge"] - (v["implied_prob"] - _old_imp), 1)
+                v["p_fair_live"] = rec["picked_p_fair"]
+                v["devig_method_live"] = rec["method"]
+                v["edge_live_pts"] = v.get("raw_edge")
+            # Relabel honestly for the shipped argmax pick: gate labels
+            # from the story pick are stale state (validator R27 FAILs
+            # unlabelled violations). Labels are penalty-ranked, never
+            # blocking (C-plus); story_unaligned is expected under
+            # global-argmax and is labelled, not hidden.
+            try:
+                import board_gate as _bg
+                _bg.reconcile_reasons(v)
+                _bg._label_selection(v, _bg.selection_violations(v))
+            except Exception:
+                pass
+    n = max(1, sum(1 for v in verdicts if v.get("verdict") == "SELECTION"))
+    rep["story_exact_rate"] = round(rep["story_exact"] / n, 4)
+    rep["story_aligned_rate"] = round(rep["story_aligned"] / n, 4)
+    return rep, shadow_rows, devig_records
+
+
+def harm_report(run_dir):
+    """Run the goals-rich harm monitor on any paired rows present."""
+    import goals_rich_harm_monitor as harm
+    rows = []
+    for name in ("goals_rich_paired.jsonl", "goals_rich_harm_rows.jsonl"):
+        path = os.path.join(run_dir, name)
+        if os.path.exists(path):
+            with open(path) as f:
+                rows = [json.loads(l) for l in f if l.strip()]
+            break
+    result = harm.monitor(rows)
+    result["kill_switch"] = "human-only: monitor recommends, never flips"
+    result["paired_rows_found"] = len(rows)
+    return result
+
+
+def claims_table():
+    """Board claims table through claims_policy (honest insufficiency)."""
+    import claims_policy
+    claims = [
+        {"kind": "hit_rate", "text": "Confidence hit rate by bin",
+         "n_per_bin": 0, "days": 0, "ci": None},
+        {"kind": "clv", "text": "Closing-line value (same-feed reference)",
+         "coverage": 0.0, "labelled_soft": True},
+        {"kind": "roi", "text": "ROI with confidence interval",
+         "ci": None, "used_as_gate": False},
+        {"kind": "forecasting_edge", "text": "Forecasting edge over market",
+         "information_test_passed": False},
+    ]
+    return [{"claim": c["text"], "kind": c["kind"],
+             "violations": claims_policy.check_claim(c),
+             "publishable": not claims_policy.check_claim(c)} for c in claims]
+
+
+def bundle_commit(verdicts, date, run_dir):
+    """Commit the board bundle to the hash-chained ledger (live)."""
+    import daily_bundle_ledger as ledger
+    bundle = {"date": date, "selector": "p0_live_global_argmax",
+              "picks": [{"eventId": v.get("eventId"), "market": v.get("market"),
+                         "outcome": v.get("outcome"), "odds": v.get("odds")}
+                        for v in verdicts if v.get("verdict") == "SELECTION"]}
+    path = os.path.join(run_dir, "bundle_ledger.jsonl")
+    prev = ledger.GENESIS
+    if os.path.exists(path):
+        lines = [l for l in open(path) if l.strip()]
+        if lines:
+            prev = json.loads(lines[-1]).get("entry_hash", prev)
+    entry = ledger.commit(bundle, prev_hash=prev,
+                          committed_at=datetime.now(timezone.utc).isoformat())
+    env = dict(os.environ)
+    env.setdefault("GOAT_BUNDLE_LEDGER", "on")
+    written = ledger.append_entry(path, entry, env=env)
+    return {"entry": entry, "written": written, "path": path,
+            "bundle_picks": len(bundle["picks"])}
+
+
+def load_candidates(run_dir):
+    cand = {}
+    cdir = os.path.join(run_dir, "analysis_results")
+    for n in range(1, 7):
+        path = os.path.join(cdir, "batch_%d_candidates.json" % n)
+        if os.path.exists(path):
+            cand.update(json.load(open(path)))
+    return cand
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--date", required=True)
+    ap.add_argument("--verdicts", default=None)
+    args = ap.parse_args(argv)
+    vpath = args.verdicts or os.path.join(args.run_dir, "verdicts.json")
+    doc = json.load(open(vpath))
+    verdicts = doc["verdicts"] if isinstance(doc, dict) else doc
+    events = {}
+    epath = os.path.join(args.run_dir, "events.json")
+    if os.path.exists(epath):
+        edoc = json.load(open(epath))
+        rows = edoc if isinstance(edoc, list) else edoc.get("events") or []
+        events = {e.get("eventId") or e.get("id"): e for e in rows if isinstance(e, dict)}
+    rep, shadow_rows, devig_records = apply_global_argmax(
+        verdicts, load_candidates(args.run_dir), events, args.date)
+    rep["harm_monitor"] = harm_report(args.run_dir)
+    rep["claims_table"] = claims_table()
+    if rep["live"]:
+        with open(vpath + ".pre-p0-live.bak", "w") as f:
+            json.dump(doc, f)
+        if isinstance(doc, dict):
+            doc["verdicts"] = verdicts
+            doc["p0_live"] = {k: rep[k] for k in
+                              ("live", "swapped", "under_live", "story_exact_rate",
+                               "story_aligned_rate", "devig_repriced")}
+        with open(vpath, "w") as f:
+            json.dump(doc, f)
+        rep["bundle_ledger"] = bundle_commit(verdicts, args.date, args.run_dir)
+    def dump(name, rows):
+        with open(os.path.join(args.run_dir, name), "w") as f:
+            for r in rows:
+                f.write(json.dumps(r, sort_keys=True) + "\n")
+    dump("shadow_books.jsonl", shadow_rows)
+    dump("devig_live.jsonl", devig_records)
+    with open(os.path.join(args.run_dir, "p0_live_report.json"), "w") as f:
+        json.dump(rep, f, indent=1, sort_keys=True, default=str)
+    print(json.dumps({k: rep[k] for k in
+                      ("live", "fixtures", "swapped", "unchanged", "under_live",
+                       "no_candidates", "swap_blocked", "devig_repriced",
+                       "devig_unpriced", "story_exact_rate", "story_aligned_rate")},
+                     indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
