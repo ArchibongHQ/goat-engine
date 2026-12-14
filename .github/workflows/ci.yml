@@ -41,7 +41,24 @@ jobs:
           set +e
           python3 files/tests/run_tests.py > /tmp/suite.log 2>&1
           rc=$?
-          grep -E "^(FAIL|ERROR):" /tmp/suite.log | head -20 > /tmp/fails.txt
-          cat /tmp/fails.txt | while read -r line; do echo "::error::$line"; done
+          # Surface EVERY failing test, never a truncated sample: the old
+          # `head -20` hid every failure past the first 20 lines. Match
+          # only unittest's own summary lines (FAIL: test_x (module.Class),
+          # ERROR: setUpClass (module.Class), subTest variants) plus
+          # run_tests.py's guard lines, so `ERROR: ...` prints from CLIs
+          # under test -- expected error paths exercised by passing
+          # tests -- do not surface as spurious failures.
+          grep -E "^(FAIL|ERROR): [A-Za-z_][A-Za-z0-9_]* \([A-Za-z0-9_.]+\)( \(.*\))?$|^FAIL: (only [0-9]+ tests ran|[0-9]+ tests skipped)" /tmp/suite.log > /tmp/fails.txt
+          if [ -s /tmp/fails.txt ]; then
+            echo "Failing tests ($(wc -l < /tmp/fails.txt)):"
+            cat /tmp/fails.txt
+            while IFS= read -r line; do echo "::error::$line"; done < /tmp/fails.txt
+            {
+              echo "### Failing tests ($(wc -l < /tmp/fails.txt))"
+              echo '```'
+              cat /tmp/fails.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           tail -5 /tmp/suite.log
           exit $rc
