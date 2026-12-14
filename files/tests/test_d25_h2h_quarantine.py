@@ -299,7 +299,7 @@ class TestRateQuarantine(unittest.TestCase):
         feats = ss.build_features(event, fd_row, last5, enr)
         self.assertTrue(feats["thin_data"])
         self.assertIn("corners_pg", feats.get("quarantined_fields", {}))
-        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 4.75)
+        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 5.225)  # 4.75 league mean +0.475 venue split (F-356)
         self.assertEqual(feats["counts"]["corners"]["src_home"],
                          "league-mean")
 
@@ -310,7 +310,7 @@ class TestRateQuarantine(unittest.TestCase):
         self.assertNotIn("xg_pg", feats.get("quarantined_fields", {}))
         self.assertNotIn("corners_pg", feats.get("quarantined_fields", {}))
         self.assertAlmostEqual(feats["ah"], 1.6)
-        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 5.6)
+        self.assertAlmostEqual(feats["counts"]["corners"]["home"], 6.075)  # 5.6 +0.475 venue split (F-356)
 
 
 if __name__ == "__main__":

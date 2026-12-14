@@ -150,8 +150,8 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_13_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 13)
+    def test_config_loads_and_has_14_slips(self):
+        self.assertEqual(len(self.cfg["approved_slips"]), 14)  # +goal_rush 13 Dec
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -315,7 +315,7 @@ class TestXgSlipProof(unittest.TestCase):
              "sr:match:72201762", "sr:match:72340110", "sr:match:72346448",
              "sr:match:72201754"])
 
-    def test_board_has_12_slips_in_board_order_flag_off(self):
+    def test_board_has_13_slips_in_board_order_flag_off(self):
         # Flag OFF (default): top_5 builds only when the Phase 4 flag
         # is ON, so the built board is the 12-slip base in board
         # order; the flag-ON 13-slip board is pinned in
@@ -323,7 +323,7 @@ class TestXgSlipProof(unittest.TestCase):
         self.assertEqual(list(self.built),
                          [n for n in self.cfg["approved_slips"]
                           if n != "top_5"])
-        self.assertEqual(len(self.built), 12)
+        self.assertEqual(len(self.built), 13)  # 14 approved - top_5 flag-off
 
 
 if __name__ == "__main__":

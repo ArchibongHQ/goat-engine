@@ -4382,7 +4382,8 @@ band ceilings, kickoff/gone-market booking integrity.
 - Source: Peter 13 Dec 08:50 WAT "address these issues" (WhatsApp unproven, deliver stage failed).
 - Claim: create_whatsapp_jobs.py wrote job .md files into crons/runonce/ and reported "verified — both WhatsApp jobs exist", but files there are read-only copies of saved definitions; writing one does not register it with the scheduler. The 06:10 board and 07:15 all-fixtures jobs were never in cron.list, had no runs, and never sent. Feeling Lucky sent only because that job was created via cron.add. Same delivery step also never wrote main_chat_board_delivery.txt (previously hand-written by an agent), so validate_delivery_plan failed the deliver stage at 05:40 WAT. Board body also duplicated every slip line ('? legs') because slips use snake_case categories + display_name while codes{} is keyed by display name.
 - Evidence: cron.list/cron.runs empty for both ids 13 Dec ~08:51 WAT; WhatsApp chat history newest board-related message = Feeling Lucky 05:43 WAT, no board/all-fixtures; stage_results.json deliver=failed 05:40:52 WAT; ledger untouched 05:29 WAT until repair records.
-- Status: fixed (live; repo PR pending connector fallback, SSH fetch blocked)
+- Status: fixed
+- Note: live; repo PR pending connector fallback, SSH fetch blocked (13 Dec).
 - Fix: slip_lines dedupes display-name codes keys; delivery step writes main_chat_board_delivery.txt and whatsapp_job_specs.json (registered:false) and prints NOT-registered warning requiring cron.add + cron.list confirmation; pipeline_health validate_delivery_plan names a gap when a WhatsApp job file is 30m past fire time with no ledger SENT. Repair sends 13 Dec registered via cron.add 08:54/08:56 WAT; Feeling Lucky + main codes/report ledger-recorded from proven evidence.
 - Verifier: tests/test_create_whatsapp_jobs.py F354DeliveryRegistration; tests/test_f336_delivery_permanent.py F354PostFireWhatsAppGapTest.
 
@@ -4400,7 +4401,9 @@ band ceilings, kickoff/gone-market booking integrity.
 - Severity: MEDIUM
 - Source: Peter 13 Dec 09:53 WAT "Wire APWin xG in free, shadow first"; probe `~/workspace/scratch/firecrawl-xg-probe-2026-12-13/REPORT.md` (23/30 valid, senior 84.6%, method undocumented, differs from Football Charts; Firecrawl subscription rejected — fetcher, not source).
 - Claim: xG coverage 0% on 13 Dec board (FotMob 401, FBref dead, no gismo xG); APWin public team pages carry season xG/xGA for most senior teams free.
-- Status: fixed (shadow)
+- Evidence: probe `~/workspace/scratch/firecrawl-xg-probe-2026-12-13/REPORT.md` (23/30 valid, senior 84.6%); `files/tests/test_apwin_xg_shadow.py`.
+- Status: fixed
+- Note: shadow-first.
 - Fix: `files/apwin_xg.py` + `apwin_xg_config.json` (shadow=true, kill switch) + `apwin_aliases.json` (probe-verified seed). Identity gate (alias + seniority match, exact slug only), freshness gate (current season, matches played, as-of), provenance source=APWin method-unknown, separate `apwin_xg`/`apwin_xga` fields in enrich_v2 — never blended into `xg`, never overwrites FotMob/Football Charts. 22:00 prep step writes `apwin_xg_shadow.json` sidecar with coverage (teams/fixtures, senior vs non-senior, misses by league) + would-be shadow lambdas; selections/probabilities/confidence unchanged. Cache 3-day TTL, bounded budget, failure = disclosed unavailable, never blocks board.
 - Promotion: >=14 scored shadow days + agreement vs Football Charts/FotMob where both exist + hit/CLV bar + Peter decision. APWin ToS/counsel call required before subscriber-facing reliance.
 - Verifier: `files/tests/test_apwin_xg_shadow.py` (11 tests).
@@ -4410,8 +4413,9 @@ band ceilings, kickoff/gone-market booking integrity.
 - Severity: HIGH
 - Source: 13 Dec board audit (`~/workspace/scratch/board-audit-2026-12-13/REPORT.md`), Slice 4 P0 corners.
 - Claim: corners template 13 final (Away O3.5 8, H/A O3.5 69%); live mu from unverified last-5 for-only rates with no venue/against split (max total 17.2, Away overrated); batches 1-5 priced no team 2.5 so story 2.5 converted to 3.5 while batch6 shipped exact 2.5; corner discount 0 under Phase 2 and distance guard exempt for corners, so low team lines won on raw probability; total-vs-team never compared on shadow NB EV (shadow total EV>0 0/348, team won story ranking 70/72).
-- Evidence: audit report corners template section; code inspection 13 Dec (story last-5 path for-only, `_side_rates` averaging unusable/excluded rows and trusting inflated `matches_with_data`, season fallback inventing against=for, driver line sets 3.5/4.5 in batches 1-5).
-- Status: fixed (NB flag stays OFF; proof bar unmet)
+- Evidence: `~/workspace/scratch/board-audit-2026-12-13/REPORT.md` corners template section; code inspection 13 Dec (story last-5 path for-only, `_side_rates` averaging unusable/excluded rows and trusting inflated `matches_with_data`, season fallback inventing against=for, driver line sets 3.5/4.5 in batches 1-5).
+- Status: fixed
+- Note: NB flag stays OFF; proof bar unmet.
 - Fix: verified rates only (usable, corners not excluded, finite for+against, per-game average <=15 quarantine, n = verified rows); venue rows partial-pooled nv/(nv+3) toward overall in `corners_pricing.team_expectations` and live `goat_scoring.non_goal_lambda`; season-only against = league prior flagged `rates_verified=False`, priced/recorded never selectable in NB path; story mu prefers verified lastx for/against over last-5 for-only and carries the +0.95 home-advantage split (total unchanged). Distance/low-line penalty 4pts/rung below distance line (cap 12) in NB pricing, shadow would_select, and every live batch driver; >1 rung below distance priced but not in_set, flag-independent. Batch parity: team Over 2.5 priced + in_set-eligible in batches 1-6. Shadow: per-fixture `corners_total_vs_team` record-only row (best total vs best team Over on NB EV, winner, margin, verified/venue provenance) + shadow log header winner/EV-positive counts. `proof_bar_passes` codifies promotion bar (>=7 held days, Brier<=implied, ROI>=0, fair CLV>=0, missing fails closed); `GOAT_BATCHC_CORNERS_NB` default OFF and shadow record-only even with flag on; corners haircut unchanged.
 - Verifier: `files/tests/test_corners_slice4_p0.py` (16 tests); F-338 expectation updated for venue split (total unchanged).
 ### F-357 — Slice 3 P0: rationale data narrative restored, thin discount enforced (13 Dec 2026)
@@ -4421,7 +4425,7 @@ band ceilings, kickoff/gone-market booking integrity.
 - Claim: final rationale template mentioned form/xG/H2H/news/gaps on 0/625 (pre-assignment median 916 chars vs final 371); thin median confidence 60.1 because coherence normalise recomputed confidence as raw - band and refunded the NE28 -5 thin discount; xG 0/625, previews 0/625, news rows 23/625 with absence never printed; score divergence (501/625 >= 20 pts) labelled only; evidence-audit text could describe a stale pre-assignment market.
 - Status: fixed
 - Fix: `coherence_gate.normalise` subtracts the -5 thin discount (flag, story flag, or published score < 40) and stamps `thin_discount_pts`; `regenerate_rationale` restores market-independent fixture-data sentences from the pre-assignment text (pick/runner-up/stale-odds sentences dropped), always prints Data & gaps (published score, divergence with story vs legacy scores and not-averaged resolution, thin discount, xG/news/preview absence, sources), and labels a stale evidence audit instead of printing it as judging the assigned leg (`evidence_audit_stale`); `data_honesty.reconcile` records `data_score_divergence_resolution`.
-- Evidence: replay on the 13 Dec board (625): Fixture data 528/625, Form 402/625, xG absence 625/625, no-verified-news 602/625, previews 625/625, divergence 625/625, median rationale 371 -> 1164 chars, thin median confidence 60.1 -> 55.1 (55 thin legs discounted).
+- Evidence: `~/workspace/daily-runs/2026-12-13/verdicts.json` replay on the 13 Dec board (625): Fixture data 528/625, Form 402/625, xG absence 625/625, no-verified-news 602/625, previews 625/625, divergence 625/625, median rationale 371 -> 1164 chars, thin median confidence 60.1 -> 55.1 (55 thin legs discounted).
 - Verifier: `files/tests/test_slice3_rationale_confidence.py` (11 tests, TDD red first).
 ### F-358 — Family calibration P1: Away team totals, Both Halves data, weak DC/DNB, Draw Or Over (13 Dec 2026)
 - Date: 2026-12-13
@@ -4434,9 +4438,12 @@ band ceilings, kickoff/gone-market booking integrity.
 - Verifier: `files/tests/test_f358_family_calibration.py` (18 tests); F-333/F-351/phase4/slip-structure suites green.
 ### F-359 — P0-4 shadow books: No-Under counterfactual + global-argmax, record-only (14 Dec 2026)
 - Date: 2026-12-14
-- Severity: MEDIUM (doctrine measurement; zero live change)
+- Severity: MEDIUM
+- Note: doctrine measurement; zero live change.
 - Source: amended P0 approval 14 Dec 2026; FINAL-PLAN.md P0-4 + section 8 R12 (promotion bars corrected).
 - Claim: story-first selection and the No-Under rule are live doctrine never priced against their counterfactuals; without paired shadow records any relaxation debate is argument, not evidence.
-- Status: fixed (shadow, record-only; not wired into analysis drivers)
+- Evidence: `files/shadow_books.py` + `files/tests/test_shadow_books.py` (11 tests, see Verifier); pre-registered bar sha256 in Fix below.
+- Status: fixed
+- Note: shadow, record-only; not wired into analysis drivers.
 - Fix: new `files/shadow_books.py` records per fixture (a) best Under-direction candidate the pivot displaced and (b) unrestricted global argmax over all candidates, each paired with the live pick, deep-copied so board/inputs cannot be mutated (asserted in tests). Settlement at closing odds alongside live: hit, ROI at closing, CLV, paired Brier/log-loss vs devigged market and vs live, day-clustered bootstrap CI. Flag `GOAT_SHADOW_BOOKS` default ON (record-only), `0/off/false/no` kill switch records nothing and exits 0 so board delivery is never blocked. Pre-registered bar hashed/dated 2026-12-14 (sha256 cc29746824c964457e49517b1849fc17d26436eaef76c39226d37232b6030f37): >=28 scored days + >=3,000 paired rows + family share <=35%, primary paired Brier/log-loss CI upper bound < 0 vs market and vs live, CLV secondary, ROI never the gate; clearing the bar still requires explicit owner approval before any doctrine change.
 - Verifier: `files/tests/test_shadow_books.py` (11 tests: synthetic pairing, settlement, no-live-mutation board-unchanged, kill switch, bar/hash).

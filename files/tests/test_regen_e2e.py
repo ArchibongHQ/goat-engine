@@ -318,7 +318,7 @@ class TestRegenEndToEnd(unittest.TestCase):
         self.assertEqual(
             sorted(s["name"] for s in slips),
             sorted(["100 odds", "1000 odds", "20,000 odds", "3 odds",
-                    "Corners 10", "Defensible 10", "Halves 10",
+                    "Corners 10", "Defensible 10", "Goal Rush", "Halves 10",
                     "Lottery ticket", "Match result 10", "NONSENIOR",
                     "Overnight", "xG 10"]))
         # The checklist step ran and recorded the verifier outcome

@@ -350,7 +350,7 @@ class TestConfig(unittest.TestCase):
         # Phase 4: the config now carries 13 approved slips (top_5 is
         # the 13th); nonsenior stays the 12th in board order.
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(len(cfg["approved_slips"]), 13)
+        self.assertEqual(len(cfg["approved_slips"]), 14)  # +goal_rush 13 Dec
         self.assertIn("nonsenior", cfg["approved_slips"])
         self.assertEqual(cfg["global"]["board_order"][-2], "nonsenior")
         self.assertIn("nonsenior", cfg["global"]["build_order"])

@@ -94,7 +94,7 @@ class TestBuildFeaturesSliceC(unittest.TestCase):
         feats = ss.build_features(_event(), _fd_row(), _last5())
         self.assertFalse(
             feats["counts"]["corners"]["state_adj_home"]["game_state_adjusted"])
-        self.assertEqual(feats["counts"]["corners"]["home"], 6.0)
+        self.assertEqual(feats["counts"]["corners"]["home"], 6.475)  # +0.475 venue split (F-356)
         self.assertIsNotNone(feats["formation"])
         self.assertTrue(feats["formation"]["home"]["missing"])
         self.assertTrue(feats["formation_thin"])
@@ -112,7 +112,7 @@ class TestBuildFeaturesSliceC(unittest.TestCase):
         # Away side had no state mix: unchanged, flagged.
         self.assertFalse(
             feats["counts"]["corners"]["state_adj_away"]["game_state_adjusted"])
-        self.assertEqual(feats["counts"]["corners"]["away"], 4.5)
+        self.assertEqual(feats["counts"]["corners"]["away"], 4.025)  # -0.475 venue split (F-356)
 
     def test_p6_leading_heavy_corners_pulled_up(self):
         l5 = _last5(state_mix_home={"leading_1": 0.7,
