@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Phase 4 adopted slip list (10 Dec 2026, Peter, 19:50 WAT).
 
-The 13-slip list: calibrated edge ranks the top-N slips, story
+The adopted list (13 slips when adopted; 14 since goal_rush,
+Peter 13 Dec 2026): calibrated edge ranks the top-N slips, story
 conviction keeps the odds-target slips, Top 5 is a new provisional
 slip, Opp-1 exact-duplicate dedup stays (re-affirmed 11 Dec 2026,
 D-21: identical leg sets emit one slip, never a duplicate code),
@@ -14,7 +15,8 @@ No family quota and no line cap are enforced anywhere.
 All Phase 4 behaviour is gated on the Phase 4 flag
 (goat_scoring.phase4_price_blind_ranking(), read lazily by
 slip_builder._phase4_enabled()): flag OFF boards are byte-identical
-to the 12-slip base. Tests that need the flag ON patch
+to the 13-slip base (top_5 dropped, goal_rush kept). Tests that
+need the flag ON patch
 slip_builder._phase4_enabled directly — the helper lives in
 goat_scoring.py (worker A) and may not have landed yet, so no test
 here depends on its env var name.
