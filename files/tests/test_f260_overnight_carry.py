@@ -18,6 +18,7 @@ Run: python3 -m unittest tests.test_f260_overnight_carry -v
 import copy
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -51,10 +52,10 @@ def early_leg(i, odds=1.50):
 class TestOvernightCarry(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="f260-carry-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.cfg = slip_builder.load_config(CONFIG)
 
     def tearDown(self):
-        import shutil
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def _write_early_slips(self, n_legs):

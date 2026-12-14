@@ -34,6 +34,7 @@ def _write(path, obj):
 class PromoteCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="ne15-promote-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         # The real shapes: verdicts.json is an envelope dict (meta keys
         # + "verdicts" + the merge's board-list keys); slips.json is an
         # envelope dict; swapped_verdicts is a BARE LIST; swapped_slips

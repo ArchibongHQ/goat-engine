@@ -183,6 +183,7 @@ class TestEndToEndCoverageDate(unittest.TestCase):
         for run_date in ("2026-12-11", "2026-12-12"):
             with self.subTest(run_date=run_date):
                 root = tempfile.mkdtemp(prefix="f273-")
+                self.addCleanup(shutil.rmtree, root, ignore_errors=True)
                 try:
                     run_dir = _build_minimal_folder(root, run_date)
                     self._run_enricher(ENRICH, run_dir, root)

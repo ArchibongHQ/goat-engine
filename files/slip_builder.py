@@ -194,6 +194,28 @@ try:
     import p2_joint_xg as _p2  # P2 joint honesty + xG-fallback labels
 except Exception:  # noqa: BLE001 - labels must never crash slips
     _p2 = None
+try:
+    import doctrine as _doctrine  # 14 Dec audit: EV rank + handicap cap
+except Exception:  # noqa: BLE001 -- doctrine must never crash slips
+    _doctrine = None
+
+# Doctrine category context: rankers do not receive the category, so
+# build_slips sets this before each category build (lottery exempt
+# from EV ranking, labelled). Single-threaded builder; reset after.
+_DOCTRINE_CATEGORY = [None]
+
+
+def _ev_prefix(v, category=None):
+    """Doctrine EV rank prefix (neg-EV tier, unpriceable, -EV lower
+    bound) or neutral zeros when killed/exempt. Inside the penalty
+    tier: a negative-EV leg never fills a clean slip ahead of a
+    non-negative-EV leg; ranking only, nothing blocks."""
+    cat = category if category is not None else _DOCTRINE_CATEGORY[0]
+    if _doctrine is None or not _doctrine.ev_rank_on():
+        return (0, 0, 0, 0.0)
+    if cat in _doctrine.LOTTERY_CATEGORIES:
+        return (0, 0, 0, 0.0)
+    return _doctrine.ev_rank_key(v)
 
 try:
     # F5b sharp edge (Week 2): sharp_edge.py annotates legs with the
@@ -1062,7 +1084,8 @@ def labelled_score(v):
 
 
 def _rank_combined(legs):
-    return sorted(legs, key=lambda x: (-labelled_score(x),
+    return sorted(legs, key=lambda x: (penalty_pts(x), *_ev_prefix(x),
+                                        -labelled_score(x),
                                         -(x.get("raw_prob") or 0),
                                         x["kickoff_wat"]))
 
@@ -1089,10 +1112,12 @@ def _rank_edge(legs):
     # edge rank too; _edge_of stays the unpenalised base because
     # haircut_copy builds ranking_edge from it.
     if _phase7_on():
-        return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
+        return sorted(legs, key=lambda x: (penalty_pts(x), *_ev_prefix(x),
+                                            -_edge_of(x),
                                             -(x.get("raw_prob") or 0),
                                             x["kickoff_wat"]))
-    return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
+    return sorted(legs, key=lambda x: (penalty_pts(x), *_ev_prefix(x),
+                                        -_edge_of(x),
                                         -(x.get("combined_score") or 0),
                                         x["kickoff_wat"]))
 
@@ -1349,13 +1374,13 @@ def _rank_story_conviction(legs):
             # kickoff — the combined score decides nothing about
             # slip order. Flag OFF keeps the old fallback.
             if _phase7_on():
-                return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+                return (pen, *_ev_prefix(x), 1, 0.0, 0.0, 0.0, 0.0,
                         -(x.get("raw_prob") or 0), x["kickoff_wat"])
-            return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+            return (pen, *_ev_prefix(x), 1, 0.0, 0.0, 0.0, 0.0,
                     -labelled_score(x),
                     -(x.get("raw_prob") or 0), x["kickoff_wat"])
-        return (pen, 0, -conv[0], -conv[1], -conv[2], -conv[3],
-                x["kickoff_wat"])
+        return (pen, *_ev_prefix(x), 0, -conv[0], -conv[1], -conv[2],
+                -conv[3], x["kickoff_wat"])
     return sorted(legs, key=key)
 
 
@@ -2376,8 +2401,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                             leg, "best_line"))
         if not options:
             continue
-        options.sort(key=lambda o: (penalty_pts(o[1]), -o[0],
-                                    -labelled_score(o[1])))
+        options.sort(key=lambda o: (penalty_pts(o[1]), *_ev_prefix(o[1]),
+                                    -o[0], -labelled_score(o[1])))
         _edge, leg, kind = options[0]
         if kind == "best_line":
             n_best += 1
@@ -2386,12 +2411,14 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         candidates.append(leg)
     if _phase7_on():
         candidates.sort(key=lambda x: (
-            penalty_pts(x), -(_num(x.get("value_edge")) or 0.0),
+            penalty_pts(x), *_ev_prefix(x),
+            -(_num(x.get("value_edge")) or 0.0),
             -(x.get("raw_prob") or 0), x.get("kickoff_wat") or "",
             x["eventId"]))
     else:
         candidates.sort(key=lambda x: (
-            penalty_pts(x), -(_num(x.get("value_edge")) or 0.0),
+            penalty_pts(x), *_ev_prefix(x),
+            -(_num(x.get("value_edge")) or 0.0),
             -labelled_score(x),
             x.get("kickoff_wat") or "", x["eventId"]))
     return candidates, {"best_line_candidates": n_best,
@@ -3704,10 +3731,21 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
         return
     _run_dir = run_dir or os.environ.get("GOAT_RUN_DIR")
     if not _run_dir:
+        # 14 Dec audit: board built without the export and the paired
+        # feed silently never wrote. Fall back to a date-named cwd
+        # holding verdicts.json (the run-folder shape other builders
+        # already assume).
+        _cwd = os.getcwd()
+        _base = os.path.basename(os.path.normpath(_cwd))
+        if (len(_base) == 10 and _base[4] == "-"
+                and os.path.exists(os.path.join(_cwd, "verdicts.json"))):
+            _run_dir = _cwd
+    if not _run_dir:
         notes.append(
-            "goals-rich paired feed NOT recorded: GOAT_RUN_DIR unset "
-            "and no run_dir passed -- harm monitor gets no live pairs "
-            "from this build (record-only; slip unaffected)")
+            "goals-rich paired feed NOT recorded: GOAT_RUN_DIR unset, "
+            "no run_dir passed and cwd is not a date-named run folder "
+            "with verdicts.json -- harm monitor gets no ON/OFF pairs "
+            "from this board (loud skip, 14 Dec audit)")
         return
     try:
         import paired_settlement as _paired
@@ -3734,6 +3772,12 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
                 "monitor settles nightly + at morning scoring"
                 % (_rec["paired"], _run_dir, _date,
                    _rec["unpaired_with"], _rec["unpaired_without"]))
+        else:
+            notes.append(
+                "goals-rich paired feed NOT recorded: record_pending "
+                "returned None (kill switch GOAT_PAIRED_SETTLEMENT "
+                "off?) -- harm monitor gets no ON/OFF pairs from this "
+                "board (loud skip, 14 Dec audit)")
         if _shadow:
             notes.append(
                 "goals-rich OFF shadow slip (P0-6): %d shadow leg(s) "
@@ -4453,14 +4497,21 @@ def haircut_ranking_edge(v):
     return round(base - haircut_pts(v), 4)
 
 
-def cplus_rank_key(v):
+def cplus_rank_key(v, category=None):
     """C-plus slip rank (F-350/F-351): penalty tier first (clean
-    before labelled, 25 pts per gate label), then haircut ranking
-    edge descending, then labelled score, kickoff, eventId.
+    before labelled, 25 pts per gate label), then doctrine EV
+    lower-bound (14 Dec audit; lottery exempt), then haircut
+    ranking edge descending, then stamped lower-bound EV descending
+    (audit live 14 Dec 2026: the bound breaks edge ties; a leg with
+    no bound stamped ranks as the worst bound, -1; kill switch
+    GOAT_AUDIT_LB_RANKING=0 stops the stamp upstream, so every leg
+    ties at -1 here), then labelled score, kickoff, eventId.
     Labels rank, never block."""
     edge = haircut_ranking_edge(v)
-    return (penalty_pts(v),
+    lb_ev = _num(v.get("lb_ev"))
+    return (penalty_pts(v), *_ev_prefix(v, category),
             -(edge if edge is not None else -999.0),
+            -(lb_ev if lb_ev is not None else -1.0),
             -labelled_score(v),
             str(v.get("kickoff_wat") or ""),
             str(v.get("eventId") or ""))
@@ -4492,12 +4543,13 @@ def category_rank_key(cat, v):
     if rk == "story_conviction":
         conv = _story_conviction_key(v)
         pen = penalty_pts(v)
+        ev = _ev_prefix(v, (cat or {}).get("name"))
         if conv is None:
-            return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+            return (pen, *ev, 1, 0.0, 0.0, 0.0, 0.0,
                     -(_num(v.get("raw_prob")) or 0.0),
                     str(v.get("kickoff_wat") or ""),
                     str(v.get("eventId") or ""))
-        return (pen, 0, -conv[0], -conv[1], -conv[2], -conv[3],
+        return (pen, *ev, 0, -conv[0], -conv[1], -conv[2], -conv[3],
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
     if rk not in ("edge", "story_conviction", "calibrated_p"):
@@ -4508,12 +4560,12 @@ def category_rank_key(cat, v):
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
     if build.get("best_line_families") and rk == "edge":
-        return (penalty_pts(v),
+        return (penalty_pts(v), *_ev_prefix(v, (cat or {}).get("name")),
                 -(_num(v.get("value_edge")) or 0.0),
                 -labelled_score(v),
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
-    return cplus_rank_key(v)
+    return cplus_rank_key(v, (cat or {}).get("name"))
 
 
 def sort_slip_legs(name, legs, cfg=None):
@@ -4522,7 +4574,11 @@ def sort_slip_legs(name, legs, cfg=None):
         cfg = load_config()
     cat = next((c for c in cfg.get("categories") or []
                 if c.get("name") == name), None)
-    return sorted(legs or [], key=lambda v: category_rank_key(cat, v))
+    _DOCTRINE_CATEGORY[0] = name
+    try:
+        return sorted(legs or [], key=lambda v: category_rank_key(cat, v))
+    finally:
+        _DOCTRINE_CATEGORY[0] = None
 
 
 def _is_halves_leg(leg):
@@ -4799,6 +4855,53 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
 
     def _record(name, legs, qualified, shortfall=None, notes=None):
         legs = _one_leg_per_fixture(list(legs))
+        # Doctrine (14 Dec audit): handicap family cap <=35% of legs
+        # per slip, replaced by story-aligned non-handicap
+        # alternatives from the category's own pool where the build
+        # kind has one; quota/band slips preserve count and label
+        # the cap unmet rather than break their definition. The
+        # carried Overnight slip is already booked -- never rebuilt.
+        _cat = cats[name]
+        _build = _cat.get("build") or {}
+        if _doctrine is not None and legs and not (
+                name == "overnight" and any(
+                    v.get("early_pass_done") for v in legs)):
+            _alts = []
+            if _build.get("kind") in ("top_n", "accumulate") and not \
+                    _build.get("pool_source"):
+                try:
+                    _pool = _filtered_pool(_cat, eligible, cfg)
+                except Exception:  # noqa: BLE001 -- cap never crashes
+                    _pool = []
+                _alts = sorted(
+                    (v for v in _pool
+                     if not _doctrine.is_handicap(v)
+                     and _doctrine.leg_story_aligned(v)),
+                    key=lambda v: cplus_rank_key(v, name))
+            _preserve = bool(_build.get("quota")
+                             or _build.get("target")
+                             or _build.get("kind") in (
+                                 "first_reach", "composite_first_reach")
+                             or name in _doctrine.LOTTERY_CATEGORIES)
+            legs, _cap = _doctrine.apply_handicap_cap(
+                legs, _alts, preserve_count=_preserve)
+            _note = _doctrine.cap_note(name, _cap)
+            notes = list(notes or [])
+            if _note:
+                notes.append(_note)
+            if name in _doctrine.LOTTERY_CATEGORIES and \
+                    _doctrine.ev_rank_on():
+                notes.append(
+                    "doctrine EV ranking exempt: Lottery ticket is a "
+                    "labelled lottery (w-hat=0, no edge claimed)")
+            elif _doctrine.ev_rank_on() and legs:
+                _neg = sum(1 for v in legs
+                           if (_doctrine.point_ev(v) or 0) < 0)
+                notes.append(
+                    "doctrine EV ranking: lower-bound EV inside "
+                    "penalty tier; %d/%d legs negative-EV on own "
+                    "numbers (w-hat=0, no edge claimed)"
+                    % (_neg, len(legs)))
         assert len({v["eventId"] for v in legs}) == len(legs), (
             f"{name}: a fixture appears twice in one slip")
         combined = combined_odds(legs) if legs else None
@@ -4884,6 +4987,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             continue
         cat = cats[name]
         kind = cat["build"]["kind"]
+        _DOCTRINE_CATEGORY[0] = name
         # F-260 (10 Dec 2026): the config carries "source": "early_pass"
         # at the CATEGORY level (not inside build) — check both so a
         # category-level source is honoured (F-266: the first carry
@@ -4975,6 +5079,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _record(name, legs, qualified, shortfall, notes)
         else:  # pragma: no cover - load_config rejects unknown kinds
             raise SlipConfigError(f"unknown build kind {kind!r}")
+    _DOCTRINE_CATEGORY[0] = None
     # D-23: when an odds-target slip is ranked by story conviction,
     # say on the slip how many of its pool legs actually carried one.
     # A slip ranked with no conviction at all (no story verdicts
@@ -5017,6 +5122,50 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # sees the same board; later duplicates are emptied with the
     # recorded reason, so no duplicate code can be minted.
     apply_halves_guard(out, eligible, cfg)
+    # Doctrine final cap pass: the halves guard can swap a handicap
+    # leg back onto a capped slip (14 Dec replay: defensible_10
+    # 3/10 -> 4/10). Re-apply the cap after it, with alternatives
+    # that are neither handicap nor halves, so the guards do not
+    # fight. Band/quota slips preserve count and label unmet.
+    if _doctrine is not None and _doctrine.ah_cap_on():
+        for _name, _info in out.items():
+            _legs = _info.get("legs") or []
+            if not _legs or (_name == "overnight" and any(
+                    v.get("early_pass_done") for v in _legs)):
+                continue
+            if sum(1 for v in _legs if _doctrine.is_handicap(v)) <= \
+                    _doctrine.max_handicap_legs(len(_legs)):
+                continue
+            _cat = cats[_name]
+            _build = _cat.get("build") or {}
+            _alts = sorted(
+                (v for v in eligible
+                 if not _doctrine.is_handicap(v)
+                 and not _is_halves_leg(v)
+                 and _doctrine.leg_story_aligned(v)
+                 and not v.get("early_pass_done")
+                 and (is_nonsenior_leg(v) == (_name == "nonsenior"))),
+                key=lambda v: cplus_rank_key(v, _name))
+            _preserve = bool(_build.get("quota")
+                             or _build.get("target")
+                             or _build.get("kind") in (
+                                 "first_reach", "composite_first_reach")
+                             or _name in _doctrine.LOTTERY_CATEGORIES)
+            _legs, _cap = _doctrine.apply_handicap_cap(
+                _legs, _alts, preserve_count=_preserve)
+            _info["legs"] = _one_leg_per_fixture(_legs)
+            _info["combined_odds"] = combined_odds(_info["legs"]) \
+                if _info["legs"] else None
+            _disp, _renamed, _rnote = achieved_display_name(
+                _name, _info["combined_odds"], cfg)
+            _info["display_name"] = _disp
+            _info["renamed"] = _renamed
+            _note = _doctrine.cap_note(_name, _cap)
+            if _note:
+                _info["notes"].append("final pass after halves guard: "
+                                      + _note)
+            if _renamed and _rnote:
+                _info["notes"].append(_rnote)
     # F-354: printed leg order is the category rank order, whatever
     # take/guard path assembled the slip (accumulate skips, guard
     # swaps and the overnight pool all disturbed it on 13 Dec).
@@ -5184,6 +5333,10 @@ LEG_FIELDS = (
     "goals_rich",
     # P2-2: xG basis travels with the leg for separate calibration.
     "xg_kind", "xg_bucket",
+    # Audit live (14 Dec 2026): lower-bound ranking input + ladder
+    # rung ride on the leg so slip order is auditable from slips.json.
+    "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
+    "cal_rung", "cal_family_n", "cal_applied",
 )
 
 

@@ -394,20 +394,27 @@ class F245ChecklistCase(unittest.TestCase):
             "error": error,
             "note": "no picks could be mapped — slip dropped, no code"}}}
 
-    def test_faithful_drop_passes_book_verify(self):
+    def test_faithful_drop_warns_book_verify(self):
         # 9 Dec Match result 10: booked 0, shortfall fully accounted,
         # no code, no totalOdds — the missing code is the correct
-        # record, not a verification failure.
+        # record, not a verification failure. Checklist truth
+        # (14 Dec audit): requested != booked is named as WARN,
+        # never a PASS claiming equality.
         items = self._check(self._faithful_drop())
-        self.assertEqual(items["book-verify"]["status"], "PASS",
+        self.assertEqual(items["book-verify"]["status"], "WARN",
                          items["book-verify"]["evidence"])
+        self.assertIn("requested != booked",
+                      items["book-verify"]["evidence"])
 
-    def test_error_carrying_faithful_drop_passes_book_verify(self):
+    def test_error_carrying_faithful_drop_warns_book_verify(self):
         # F-261: an ambiguous E3 failure drops the same shape but MUST
-        # record its error as the reason for the drop — and still pass.
+        # record its error as the reason for the drop — and still not
+        # fail; requested != booked warns (14 Dec checklist truth).
         items = self._check(self._faithful_drop(error="TimeoutError: E3"))
-        self.assertEqual(items["book-verify"]["status"], "PASS",
+        self.assertEqual(items["book-verify"]["status"], "WARN",
                          items["book-verify"]["evidence"])
+        self.assertIn("requested != booked",
+                      items["book-verify"]["evidence"])
 
     def test_unaccounted_drop_still_fails(self):
         # Booked 0 with nothing in unmatched is NOT a faithful drop:

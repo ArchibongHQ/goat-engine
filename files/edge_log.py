@@ -39,9 +39,18 @@ def render_text(report, summary=None):
     o = report["overall"]
     ve, ec = o["value_edge_pts"], o["edge_comp"]
     lines = [
-        "Edge distribution (H3/F5) — %d priced candidates"
-        % report["priced_candidates"],
+        "Edge distribution (H3/F5) — %d priced candidates "
+        "(recomputed from final verdicts at render; any stored "
+        "edge_report file from an earlier stage is stale and "
+        "ignored)" % report["priced_candidates"],
     ]
+    if report.get("stale_selected"):
+        lines.append(
+            "STALE SELECTED SUBSET: %d selected rows vs %d shipped "
+            "selections -- selected-only figures below do not "
+            "describe the shipped board and must not be quoted."
+            % (report["selected_only"]["candidates"],
+               report["expected_selected"]))
     if summary:
         lines.append(
             "Candidate log: %d offered rows logged (rows == offered), "
@@ -137,7 +146,13 @@ def _block(rows):
     }
 
 
-def edge_report(rows):
+def edge_report(rows, expected_selected=None):
+    """Edge distribution on frozen denominators
+    (metric_definitions): priced = priced candidate rows; selected
+    = rows selected against the FINAL verdicts. expected_selected
+    is the shipped selection count; a mismatch marks the selected
+    subset stale instead of quoting it as the shipped board (the
+    14 Dec stored report described 101 selected for a 68 board)."""
     priced = [r for r in rows if r.get("priced")]
     selected = [r for r in priced if r.get("selected")]
     eligible = [r for r in priced if r.get("eligible")]
@@ -163,6 +178,13 @@ def edge_report(rows):
     else:
         verdict = "F5 UNSETTLED: no negative-edge candidates in pool"
     return {
+        "basis": "recomputed_at_render_from_final_verdicts",
+        "denominator": "priced candidate rows; selected subset "
+                       "against final verdicts",
+        "expected_selected": expected_selected,
+        "stale_selected": bool(
+            expected_selected is not None
+            and len(selected) != expected_selected),
         "priced_candidates": len(priced),
         "overall": overall,
         "eligible_only": _block(eligible),
