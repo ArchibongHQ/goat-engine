@@ -214,10 +214,16 @@ def check_story_rules(verdicts, slips=None, benchmark=None, codes=None,
         # Phase 2 story-first exempts CORNERS in the selector guard
         # (_line_rules_selectable) so corners compete on calibrated
         # edge; the validator mirrors that exemption as a WARN, never
-        # a FAIL for a leg the selector deliberately allowed.
+        # a FAIL for a leg the selector deliberately allowed. The
+        # exemption must be RECORDED on the leg at selection time
+        # (phase2_corners_exempt + step_down_reason, stamped by
+        # story_selector._stamp_phase2_corners_exemption) -- never
+        # re-derived from ambient env here. 14 Dec 2026: env-derived
+        # severity flipped the same delivered board WARN->FAIL on a
+        # rerun without the flag. Unstamped legs FAIL as before.
         _corners_exempt = (sel.get("story") == "CORNERS" and
-                           os.environ.get("GOAT_PHASE2_STORY_FIRST", "")
-                           .strip().lower() in ("1", "true", "yes"))
+                           sel.get("phase2_corners_exempt") is True and
+                           bool(sel.get("step_down_reason")))
         ld = sel.get("line_distance")
         ls = sel.get("line_selected")
         if ld is not None and ls is not None and ld != ls:
