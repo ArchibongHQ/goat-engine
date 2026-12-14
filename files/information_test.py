@@ -695,7 +695,7 @@ def render_markdown(report, generated_note=""):
         "-- reported only, never a gate (R12)", "",
         "## By league tier (unpooled)", "",
         "| tier | n | days | w-hat | w CI | w prior | Brier diff | "
-        "Brier CI | logloss diff | CLV cov | CLV mean | ROI CI |",
+        "Brier CI | logloss diff | CLV cov (decisive) | CLV mean | ROI CI |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for tier in ("top5", "mid", "obscure"):
@@ -708,7 +708,8 @@ def render_markdown(report, generated_note=""):
             f"| {tier} | {b['n']} | {b['days']} | {_fmt(b['w_hat'], 3)} "
             f"| {_fmt_ci(b['w_ci'], 3)} | {_fmt(b['w_hat_prior'], 3)} "
             f"| {_fmt(b['brier_diff'])} | {_fmt_ci(b['brier_diff_ci'])} "
-            f"| {_fmt(b['logloss_diff'])} | {_fmt(b['clv_coverage'], 3)} "
+            f"| {_fmt(b['logloss_diff'])} | "
+            f"{_fmt((report.get('clv_coverage_decisive_by_tier') or {}).get(tier, b['clv_coverage']), 3)} "
             f"| {_fmt(b['clv_mean_log'])} | {_fmt_ci(b.get('roi_ci'), 3)} |")
     lines += ["", "## By market family", "",
               "| family | n | w-hat | Brier eng | Brier mkt | diff | "
@@ -731,7 +732,7 @@ def render_markdown(report, generated_note=""):
               "This population includes non-partition families; the "
               "market probability is overstated by the margin, so it "
               "is a bound, not the primary test.", "",
-              "## Claims-narrowing recommendation (no live change)", ""]
+              "## Claims narrowing (published on the board)", ""]
     for tier in ("top5", "mid", "obscure"):
         lines.append("- " + report["claims_recommendation"][tier])
     lines += ["", "## Method and gaps", "",
