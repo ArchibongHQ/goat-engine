@@ -394,6 +394,25 @@ def category_rank_key(cat, leg, verdict=None):
     return _sb.category_rank_key(cat, x)
 
 
+def slip_rank_keys(cat, key, legs, verdict_by_id):
+    """Rank keys for every leg of one slip, in slip order.
+
+    A configured category is ALWAYS verified with the builder's own
+    category_rank_key, whatever its effective rank_key. The legacy
+    combined_score categories (Phase 4 flag OFF) build in
+    penalty-labelled score order (combined_score_labelled =
+    combined_score - ranking penalty, C-plus clean-before-labelled),
+    so verifying them against the RAW combined_score FAILed a
+    correctly built board (14 Dec 2026: lottery_ticket,
+    defensible_10, match_result_10, halves_10). Only unconfigured
+    re-run categories fall back to leg_rank_key."""
+    if cat is not None:
+        return [category_rank_key(cat, x, verdict_by_id.get(x.get("eventId")))
+                for x in legs]
+    return [leg_rank_key(key, x, verdict_by_id.get(x.get("eventId")))
+            for x in legs]
+
+
 def xg_fresh_status(xj, xj_err, xg_date):
     """(status, evidence) for acq-xg-fresh (F-354).
 
@@ -1554,26 +1573,19 @@ def main():
                 "corrected_score" if all(
                     x.get("corrected_score") is not None for x in legs)
                 else "combined_score")
-            if (key == "calibrated_p"
-                    and not any(x.get("sourced_from")
-                                == "tier1_calibrated_pool"
-                                or x.get("c_hat") is not None
-                                for x in legs)):
-                key = "combined_score"
+            # No calibrated_p -> combined_score fallback: the
+            # builder's category key already falls back to
+            # p_model/raw_prob when c_hat is absent, and that is
+            # the order to verify (14 Dec 2026 fix loop).
             label = ("calibrated_p (c_hat)" if key == "calibrated_p"
                      else "story_conviction" if key == "story_conviction"
                      else "cplus penalty/haircut-edge"
-                     if key == "edge" else key)
+                     if key == "edge"
+                     else "combined_score (penalty-labelled)"
+                     if key == "combined_score" and cat is not None
+                     else key)
             rank_keys[n] = label
-            if cat is not None and key in ("edge", "story_conviction",
-                                           "calibrated_p"):
-                keys = [category_rank_key(
-                    cat, x, verdict_by_id.get(x.get("eventId")))
-                    for x in legs]
-            else:
-                keys = [leg_rank_key(
-                    key, x, verdict_by_id.get(x.get("eventId")))
-                    for x in legs]
+            keys = slip_rank_keys(cat, key, legs, verdict_by_id)
             if any(k is None for k in keys):
                 warn_problems.append(
                     f"slip {n}: cannot verify ranking by {label} "
