@@ -353,7 +353,7 @@ def load_run(run_dir, sample=None):
     else:
         ids = None
     candidates = load_candidates(run_dir, ids)
-    run_date = os.path.basename(os.path.normpath(run_dir))
+    run_date = os.path.basename(os.path.abspath(run_dir))
     return events, candidates, verdicts, run_date
 
 
