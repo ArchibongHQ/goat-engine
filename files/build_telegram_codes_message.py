@@ -282,10 +282,18 @@ def build(run_dir, date):
     present = set(slips_by_name) | {
         n for n, c in codes.items()
         if isinstance(c, str) and c.strip()}
-    order = [n for n in CATEGORY_ORDER if n in present]
+    # Real slips first (canonical order among them, then file order):
+    # a code-only canonical name is an alias of a renamed slip when
+    # the slip's achieved name differs from the codes target name
+    # (14 Dec 2026: slips "800.17 odds" / codes "1000 odds", same
+    # code) — ordering the alias first emitted a bogus "0 legs @?"
+    # line and then the real line again (duplicate-line defect).
+    order = [n for n in CATEGORY_ORDER if n in slips_by_name]
     order += [s["name"] for s in slips_list
               if isinstance(s, dict) and s.get("name")
               and s["name"] not in order]
+    order += [n for n in CATEGORY_ORDER
+              if n in present and n not in order]
     order += [n for n in CATEGORY_ORDER if n not in order]
     order += [n for n, c in codes.items()
               if n not in order and isinstance(c, str) and c.strip()]
@@ -342,10 +350,12 @@ def build(run_dir, date):
         # the target name over a sub-band slip.
         _entry = booked_entry_by_cat.get(slip_cat) or {}
         heading = _entry.get("display_name") or name
-        if is_lottery:
-            lottery_names.append(heading)
-        if code and code in _emitted_codes and name not in slips_by_name:
+        # One name, one code, one line: a code already emitted is
+        # never emitted again, whatever name carries it second.
+        if code and code in _emitted_codes:
             continue
+        if is_lottery and heading not in lottery_names:
+            lottery_names.append(heading)
         if code:
             _emitted_codes.add(code)
         if not code:
