@@ -575,6 +575,26 @@ def main():
           % (_p0_rep["live"], _p0_rep["swapped"], _p0_rep["under_live"],
              _p0_rep["devig_repriced"], _p0_rep["story_exact_rate"]))
 
+    # P1/P3 shadows (14 Dec 2026): record-only sidecars (NB corners, DC
+    # scoreline, LB/weights rankings, calibration sample sizes, P3
+    # diagnostics). Fail-open: a shadow error is logged, never blocks
+    # the board. Kill switch GOAT_P1_SHADOW_WIRING=0. Corners flag OFF,
+    # never-Under untouched (shadow picks exclude Under-direction).
+    try:
+        import p1_shadow_wiring as _p1w
+        _p1_rep = _p1w.run_p1_shadows(
+            RUN, verdicts, _cand, events,
+            locals().get('story_by_eid') or {}, _date)
+        corrections.append(('p1_shadows', 'record-only sidecars written',
+                            {k: v.get('fixtures_recorded')
+                             for k, v in _p1_rep['slices'].items()
+                             if isinstance(v, dict)}))
+        print("p1_shadows: slices=%s errors=%s"
+              % (sorted(_p1_rep['slices']), _p1_rep['errors'] or 'none'))
+    except Exception as _p1_e:  # noqa: BLE001 - shadow never blocks delivery
+        print("WARNING: p1 shadow wiring failed (%s) - board stands"
+              % type(_p1_e).__name__)
+
     verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
     sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']
     nbs = [v for v in verdicts if v.get('verdict') != 'SELECTION']

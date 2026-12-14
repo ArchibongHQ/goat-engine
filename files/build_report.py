@@ -3256,6 +3256,51 @@ def p0_live_section(verdicts, events=None, run_dir=None, date=None):
             + "\n".join(blocks))
 
 
+def p1_shadow_section(run_dir=None, date=None):
+    """P1 calibration sample-size footnote + shadow counts (fail-open).
+
+    Decision (14 Dec 2026): sample size prints as this board footnote,
+    not per-pick -- verdict family names do not map 1:1 onto settled
+    sample families and confidence renders at many sites, so a per-pick
+    n could misstate the evidence behind that pick."""
+    run_dir = run_dir or BASE
+    path = os.path.join(run_dir, "p1_shadow_report.json")
+    if not os.path.exists(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rep = json.load(fh)
+    except Exception:
+        return ""
+    cal = (rep.get("slices") or {}).get("calibration_ladder") or {}
+    rows = "".join(
+        "<tr><td>%s</td><td class='num'>%s</td><td>%s</td>"
+        "<td class='num'>%s</td></tr>"
+        % (esc(fam), rec.get("n"), esc(rec.get("rung") or ""),
+           rec.get("to_300"))
+        for fam, rec in sorted((cal.get("families") or {}).items()))
+    blend = cal.get("learned_blend_weight") or {}
+    slices = rep.get("slices") or {}
+    counts = "; ".join(
+        "%s %s fixtures" % (name, rec.get("fixtures_recorded"))
+        for name, rec in sorted(slices.items())
+        if isinstance(rec, dict) and rec.get("fixtures_recorded") is not None)
+    return (
+        "<h2 id='p1-shadows'>Calibration sample size and P1 shadows "
+        "(record-only)</h2>\n"
+        "<p class='sub'>Confidence on this board is agent judgement "
+        "discounted by the interim band map, not a fitted model. Settled "
+        "sample behind calibration: <b>%s picks over %s days</b> "
+        "(information test). Learned blend weight vs the market price: "
+        "<b>%s</b> (record-only, not applied). P1 shadows recorded beside "
+        "this board, deciding nothing: %s. Corners flag stays OFF.</p>\n"
+        % (cal.get("n_primary"), cal.get("days_primary"),
+           blend.get("w_hat"), esc(counts))
+        + ("<table><tr><th>Family</th><th>Settled n</th>"
+           "<th>Calibration rung</th><th>To 300</th></tr>%s</table>\n"
+           % rows if rows else ""))
+
+
 def run_checklist_closeout(run_dir, delivered_evidence,
                            booking_name=None):
     """F-351 close-out hook: re-run the checklist after a report
@@ -3673,6 +3718,8 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 {market_diversity_section(verdicts, events)}
 
 {p0_live_section(verdicts, events, run_dir=BASE, date=run_date_str)}
+
+{p1_shadow_section(run_dir=BASE, date=run_date_str)}
 
 <h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
 <p class="sub">{esc(cov_line)}</p>
