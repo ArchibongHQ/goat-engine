@@ -1603,7 +1603,14 @@ def main():
             # The booking file keys slips by NORMALIZED name while slips.json
             # uses DISPLAY names (NE23): resolve both spellings.
             b = (bslips.get(name) or bslips.get(slip_canonical(name))
-                 or bslips.get(SLIP_NORMALIZED_TO_DISPLAY.get(name, name)))
+                 or bslips.get(SLIP_NORMALIZED_TO_DISPLAY.get(name, name))
+                 # Achieved-odds rename (D-21): booking key is the
+                 # achieved name ("800.17 odds"), entry category is
+                 # the config key (thousand_odds) -- join on it.
+                 or next((v for v in bslips.values()
+                          if isinstance(v, dict)
+                          and v.get("category") == slip_canonical(name)),
+                         None))
             if not b:
                 mismatch.append(f"{name}: not in booking file")
                 continue
@@ -1787,6 +1794,9 @@ def main():
                         f"{sorted(cats)}")
         booking_names = set(booking.get("slips", {}).keys())
         booking_names_canon = {slip_canonical(n) for n in booking_names}
+        booking_names_canon |= {
+            v.get("category") for v in booking.get("slips", {}).values()
+            if isinstance(v, dict) and v.get("category")}
         for c in codes_list:
             if isinstance(c, dict) and slip_canonical(c.get("category")) not in booking_names_canon:
                 problems.append(f"codes.json has {c.get('category')} with no matching booking slip (orphan code)")
@@ -1845,10 +1855,11 @@ def main():
                                 f"+ backfilled {_added_n} - booked {booked} "
                                 f"= {requested + _added_n - booked} but "
                                 f"{unmatched_n} unmatched legs recorded")
-            c = code_by_cat.get(slip_canonical(name))
+            _cat = b.get("category") or slip_canonical(name)
+            c = code_by_cat.get(_cat)
             if c and c.get("code") != b.get("code"):
                 problems.append(f"{name}: codes.json {c.get('code')} != booking {b.get('code')}")
-            if slip_canonical(name) not in code_by_cat and not faithful_drop:
+            if _cat not in code_by_cat and not faithful_drop:
                 problems.append(f"{name}: booked slip has no codes.json entry")
             evs = {l.get("eventId") for l in b.get("booked_legs", [])}
             if len(evs) != len(b.get("booked_legs", [])):
