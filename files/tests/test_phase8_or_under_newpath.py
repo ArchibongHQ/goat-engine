@@ -175,12 +175,13 @@ class TestFivePickedUpByNewPath(unittest.TestCase):
     def test_p3_merge_pivots_four_binds_one(self):
         # 14 Dec 2026 P0-live/arbitration supersedes the F-339
         # NO_BET outcome: all five bind their story Double Chance
-        # landing (LANDINGS_P2) under P2+P3 too, no Or Under stands,
-        # and the under_pivots/under_unreplaced counters are retired.
+        # landing (LANDINGS_P2) under P2+P3 too, no Or Under stands.
+        # The story-bind swap over a published Under pick records
+        # the pivot (rule 17): under_pivots == 5.
         vs, rep = self._replay(True, True)
         self.assertEqual(or_under_finals(vs), [],
                          "no Or Under selection may stand under P2+P3")
-        self.assertIsNone(rep["counts"].get("under_pivots"))
+        self.assertEqual(rep["counts"].get("under_pivots"), 5)
         self.assertIsNone(rep["counts"].get("under_unreplaced"))
         for eid, (market, outcome) in LANDINGS_P2.items():
             v = next(x for x in vs if x["eventId"] == eid)
@@ -188,11 +189,12 @@ class TestFivePickedUpByNewPath(unittest.TestCase):
             self.assertEqual((v["market"], v["outcome"]),
                              (market, outcome), eid)
 
+    @unittest.skipIf(DAY9_MISSING, "2026-12-09 run folder not present")
     def test_p2_only_merge_pivots_all_five(self):
         vs, rep = self._replay(True, False)
         self.assertEqual(or_under_finals(vs), [],
                          "no Or Under selection may stand under P2-only")
-        self.assertIsNone(rep["counts"].get("under_pivots"))
+        self.assertEqual(rep["counts"].get("under_pivots"), 5)
         self.assertIsNone(rep["counts"].get("under_unreplaced"))
         for eid, (market, outcome) in LANDINGS_P2.items():
             v = next(x for x in vs if x["eventId"] == eid)
