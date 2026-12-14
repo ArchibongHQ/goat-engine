@@ -107,7 +107,9 @@ class TestR29Labelling(unittest.TestCase):
                    {"doctrine": "global_argmax"},
                    {"selection_doctrine": "global-argmax"},
                    {"global_argmax": True},
-                   {"argmax_rank": 1}):
+                   {"argmax_rank": 1},
+                   {"p0_live": {"selector": "global_argmax",
+                                "under_direction": False}}):
             with self.subTest(kw=kw):
                 code, out = run([story_deviating(**kw)])
                 self.assertEqual(code, 0, out)

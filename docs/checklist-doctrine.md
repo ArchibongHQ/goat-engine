@@ -37,7 +37,8 @@ What changed, and only this:
   `gate_labels` containing `global_argmax` / `under_allowed` (or the
   `doctrine:`-prefixed forms), `doctrine` / `selection_doctrine` /
   `doctrine_mode` / `selection_mode` naming global-argmax/under-allowed,
-  `global_argmax=true`, or `argmax_rank` on doctrine picks. The
+  `global_argmax=true`, `argmax_rank`, or the integration
+  wiring's `p0_live.selector = "global_argmax"` (PR #260) on doctrine picks. The
   validator accepts every spelling, so a wiring spelling choice can
   never withhold a live board; stamping nothing on a story-deviating
   pick is the unlabelled-violation FAIL.

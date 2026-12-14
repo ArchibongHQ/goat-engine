@@ -199,6 +199,12 @@ def doctrine_marker_of(v):
             return "under_allowed"
     if v.get("global_argmax") is True or v.get("argmax_rank") is not None:
         return "global_argmax"
+    # Integration wiring spelling (p0_live.py, merged PR #260):
+    # v["p0_live"] = {"selector": "global_argmax", ...}.
+    p0 = v.get("p0_live")
+    if isinstance(p0, dict) and "global_argmax" in str(
+            p0.get("selector") or "").strip().lower():
+        return "global_argmax"
     return None
 
 
