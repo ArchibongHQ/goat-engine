@@ -524,6 +524,22 @@ def build_manifest(run_folder, verdicts, slips, booking, errors=None,
         "sources": sources,
         "codes": codes,
     }
+    # Delta slice C (14 Dec 2026): as-of + model/code hash snapshot,
+    # record-only. Additive block; validate_manifest ignores it, and
+    # GOAT_DELTA_MEASUREMENT=0 records the disabled state instead.
+    # A snapshot failure must never cost the run its manifest.
+    try:
+        import delta_measurement
+        manifest["delta_snapshot"] = delta_measurement.board_snapshot(
+            run_folder,
+            code_files=[os.path.abspath(__file__)] + list(source_files or []),
+            data_files=[f for f in ("events.json", "coverage.json")
+                        if os.path.isfile(os.path.join(run_folder, f))],
+            as_of=now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    except Exception as exc:  # record, never block the manifest
+        manifest["delta_snapshot"] = {
+            "status": "not_available", "mode": "shadow_record_only",
+            "doctrine_change": False, "error": type(exc).__name__}
     return manifest
 
 

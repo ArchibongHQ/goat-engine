@@ -104,6 +104,14 @@ def enumerate_offered(events):
                     "edge_comp": None, "combined": None,
                     "eligible": None, "in_set": None,
                     "priced": False, "selected": False, "offered": True,
+                    # Delta slice C: price timestamps, recorded so
+                    # odds-age per candidate/pick can be measured.
+                    # Record only — no stale-odds gate reads these.
+                    "odds_acquired_at": (ev.get("odds") or {}).get(
+                        "retrieved_at"),
+                    "odds_last_change_at": (ev.get("odds") or {}).get(
+                        "lastOddsChangeTime"),
+                    "odds_age_min": None,
                 })
     return rows
 
@@ -112,7 +120,7 @@ def _cand_key(eid, market, outcome):
     return (eid, market, outcome)
 
 
-def build_rows(events, candidates, verdicts, run_date=None):
+def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
     """Offered rows joined with priced candidates and the selection.
 
     candidates: iterable of candidate dicts (batch snapshots; each
@@ -200,8 +208,21 @@ def build_rows(events, candidates, verdicts, run_date=None):
     if run_date:
         for r in rows:
             r["run_date"] = run_date
+    # Delta slice C: stamp odds_age_min per candidate/pick row
+    # (record-only, GOAT_DELTA_MEASUREMENT=0 leaves rows untouched).
+    odds_age = {"status": "not_available"}
+    try:
+        import delta_measurement
+        from datetime import datetime, timezone
+        for r in rows:
+            r["odds_used_at"] = used_at or datetime.now(
+                timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        odds_age = delta_measurement.annotate_odds_age(rows)
+    except Exception as exc:  # measurement never breaks the log
+        odds_age = {"status": "not_available", "error": type(exc).__name__}
     return rows, {"unmatched_candidates": len(unmatched_cands),
-                  "unmatched_selections": len(selected_keys)}
+                  "unmatched_selections": len(selected_keys),
+                  "odds_age": odds_age}
 
 
 def validate_rows(rows, events):
@@ -280,9 +301,21 @@ def write_log(rows, out_dir, run_date, env=None, force=False):
     con = sqlite3.connect(db_path)
     try:
         con.execute(_CANDIDATE_TABLE)
+        # Delta slice C: odds_age_min joins the permanent table.
+        # Additive column on existing DBs; old rows keep NULL
+        # (not measured then — never backfilled with a guess).
+        cols = {row[1] for row in
+                con.execute("PRAGMA table_info(candidate_rows)")}
+        if "odds_age_min" not in cols:
+            con.execute("ALTER TABLE candidate_rows "
+                        "ADD COLUMN odds_age_min REAL")
         con.executemany(
-            "INSERT OR REPLACE INTO candidate_rows VALUES "
-            "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO candidate_rows (run_date, event_id,"
+            " market, specifier, outcome, market_id, odds, market_p,"
+            " market_p_method, model_p, family, raw_edge_pts,"
+            " value_edge_pts, edge_comp, combined, eligible, in_set,"
+            " selected, offered, odds_age_min) VALUES "
+            "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [(run_date, r["event_id"], r["market"], r["specifier"] or "",
               r["outcome"], r["market_id"], r["odds"], r["market_p"],
               r["market_p_method"], r["model_p"], r["family"],
@@ -290,7 +323,8 @@ def write_log(rows, out_dir, run_date, env=None, force=False):
               r["combined"],
               None if r["eligible"] is None else int(bool(r["eligible"])),
               None if r["in_set"] is None else int(bool(r["in_set"])),
-              int(bool(r["selected"])), int(bool(r["offered"])))
+              int(bool(r["selected"])), int(bool(r["offered"])),
+              r.get("odds_age_min"))
              for r in rows if r["priced"]])
         con.commit()
         n = con.execute("SELECT COUNT(*) FROM candidate_rows").fetchone()[0]
