@@ -76,7 +76,8 @@ FETCH_TIMEOUT = 30
 _GONE_NULL_FIELDS = (
     "market", "outcome", "odds", "confidence", "value_edge",
     "raw_edge", "implied_prob", "combined_score", "bookAs",
-    "market_id", "market_family",
+    "market_id", "market_family", "p_fair_live", "edge_live_pts",
+    "devig_method_live",
 )
 
 
@@ -162,6 +163,8 @@ def find_market_implied(payload, book_as):
         # not derivable this way -- return None and keep the
         # analysis-stage implied (coherence_gate repairs any
         # already-corrupted record from the best_line basis).
+        # This is the non-partition fallback (metric_definitions):
+        # never a fabricated fair price from overlapping outcomes.
         if total > 1.30:
             return None
         return round(100.0 * mine / total, 2) if mine and total else None
@@ -278,6 +281,28 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn):
         coherence_gate.normalise(verdict)
     except Exception:
         pass
+    # Odds/implied just moved: live de-vig fields must describe
+    # this price, not the pre-refresh pick (14 Dec audit).
+    if implied is not None:
+        verdict["p_fair_live"] = round(implied / 100.0, 6)
+        verdict["devig_method_live"] = "proportional_refresh"
+        verdict["edge_live_pts"] = verdict.get("raw_edge")
+        verdict.pop("devig_stale_cleared", None)
+    elif isinstance(verdict.get("implied_prob"), (int, float)):
+        # Non-partition refresh: analysis-stage implied kept (see
+        # find_market_implied); live fields describe that basis.
+        verdict["p_fair_live"] = round(
+            verdict["implied_prob"] / 100.0, 6)
+        verdict["devig_method_live"] = \
+            "analysis_implied_kept_non_partition_refresh"
+        verdict["edge_live_pts"] = verdict.get("raw_edge")
+        verdict.pop("devig_stale_cleared", None)
+    else:
+        verdict["p_fair_live"] = None
+        verdict["edge_live_pts"] = None
+        verdict["devig_method_live"] = None
+        verdict["devig_stale_cleared"] = \
+            "refresh could not reprice implied"
     return "ok"
 
 
