@@ -313,3 +313,40 @@ class SystemicGatePreservedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RevisedBoardInvariantTest(unittest.TestCase):
+    def test_board_gate_recompute_uses_stamped_weights(self):
+        # A regate without GOAT_PHASE7_OBJECTIVE must not rewrite a
+        # stamped Phase-7 total (LowVar 0.00) with OFF weights.
+        import board_gate
+        verdict = _verdict()
+        verdict["score_breakdown"] = {
+            "edge": 70.1, "confidence": 72.4, "data": 65.0,
+            "lowvar": 88.6, "news": 40.0, "total": 56.27,
+            "weights": {"edge": 0.4, "confidence": 0.2, "data": 0.15,
+                        "lowvar": 0.0, "news": 0.1}}
+        verdict["combined_score"] = 69.56  # OFF-weights corruption
+        board_gate._label_selection(verdict, [])
+        self.assertEqual(verdict["combined_score"], 56.27)
+
+    def test_overnight_carry_drops_no_bet_legs(self):
+        import slip_builder
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "early_slips.json"), "w") as f:
+                json.dump({"slips": [{"category": "Overnight",
+                                      "legs": [
+                                          {"eventId": "sr:match:1"},
+                                          {"eventId": "sr:match:2"}]}]}, f)
+            old = os.environ.get("GOAT_RUN_DIR")
+            os.environ["GOAT_RUN_DIR"] = tmp
+            try:
+                legs = slip_builder._early_overnight_legs([
+                    {"eventId": "sr:match:1", "verdict": "NO_BET"},
+                    {"eventId": "sr:match:2", "verdict": "SELECTION"}])
+            finally:
+                if old is None:
+                    os.environ.pop("GOAT_RUN_DIR", None)
+                else:
+                    os.environ["GOAT_RUN_DIR"] = old
+        self.assertEqual([l["eventId"] for l in legs], ["sr:match:2"])
