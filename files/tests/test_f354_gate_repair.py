@@ -5,6 +5,7 @@ Mocked binder only -- no live booking calls.
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
@@ -94,28 +95,36 @@ class TestScoreWeightsStamped(unittest.TestCase):
 
 
 class TestCategoryRankKey(unittest.TestCase):
+    # Penalty-then-edge is the adopted (Phase 4 ON) key; flag OFF
+    # keeps legacy combined-score order (a5afb9a), so pin the flag.
     def test_edge_category_ranks_penalty_then_haircut_edge(self):
-        cfg = slip_builder.load_config()
-        cat = next(c for c in cfg["categories"]
-                   if c["name"] == "lottery_ticket")
-        clean_low = leg("e1", penalty=0, edge=1.0)
-        labelled_high = leg("e2", penalty=25, edge=99.0)
-        keys = [run_checklist.category_rank_key(cat, x)
-                for x in (clean_low, labelled_high)]
-        self.assertEqual(keys, sorted(keys))
+        with mock.patch.dict(os.environ,
+                             {"GOAT_PHASE4_PRICE_BLIND_RANKING": "1"}):
+            cfg = slip_builder.load_config()
+            cat = next(c for c in cfg["categories"]
+                       if c["name"] == "lottery_ticket")
+            clean_low = leg("e1", penalty=0, edge=1.0)
+            labelled_high = leg("e2", penalty=25, edge=99.0)
+            keys = [run_checklist.category_rank_key(cat, x)
+                    for x in (clean_low, labelled_high)]
+            self.assertEqual(keys, sorted(keys))
 
     def test_builder_final_sort_matches_checklist_key(self):
-        cfg = slip_builder.load_config()
-        legs = [leg("e2", penalty=25, edge=99.0),
-                leg("e1", penalty=0, edge=1.0),
-                leg("e3", penalty=0, edge=50.0)]
-        ordered = slip_builder.sort_slip_legs("lottery_ticket", legs, cfg)
-        self.assertEqual([l["eventId"] for l in ordered],
-                         ["e3", "e1", "e2"])
-        cat = next(c for c in cfg["categories"]
-                   if c["name"] == "lottery_ticket")
-        keys = [run_checklist.category_rank_key(cat, x) for x in ordered]
-        self.assertEqual(keys, sorted(keys))
+        with mock.patch.dict(os.environ,
+                             {"GOAT_PHASE4_PRICE_BLIND_RANKING": "1"}):
+            cfg = slip_builder.load_config()
+            legs = [leg("e2", penalty=25, edge=99.0),
+                    leg("e1", penalty=0, edge=1.0),
+                    leg("e3", penalty=0, edge=50.0)]
+            ordered = slip_builder.sort_slip_legs(
+                "lottery_ticket", legs, cfg)
+            self.assertEqual([l["eventId"] for l in ordered],
+                             ["e3", "e1", "e2"])
+            cat = next(c for c in cfg["categories"]
+                       if c["name"] == "lottery_ticket")
+            keys = [run_checklist.category_rank_key(cat, x)
+                    for x in ordered]
+            self.assertEqual(keys, sorted(keys))
 
     def test_leg_projection_carries_ranking_edge(self):
         out = slip_builder.leg_object(leg("e1"))
