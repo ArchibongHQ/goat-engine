@@ -65,18 +65,20 @@ targeted-suite results are not CI evidence.
 
 The four patched daily bodies applied 14 Dec 2026 are synced live ->
 repo byte-for-byte (frontmatter + body). Verified read-only
-14 Dec ~12:17 WAT via `cron.status` / `cron.list` and disk-copy body
-hashes (body = bytes after the frontmatter `---`):
+14 Dec ~12:17 WAT, then re-verified after the C-PLUS restore below
+(14 Dec ~12:34 WAT) via `cron.status` and disk-copy body hashes
+(body = bytes after the frontmatter `---`):
 
 | Job | Enabled | Next run (WAT) | Body bytes | Body SHA-256 |
 |---|---|---|---|---|
 | daily-oracle-prep | true | Mon 14 Dec 2026 22:00 | 8,263 | `b9804bf3f50046414d9f119469bd67388a8e8e421b04281c200066f03ecb2a4e` |
-| daily-oracle-early-pass | true | Mon 14 Dec 2026 22:00 | 18,225 | `6df2453ba48dede701c1efc8f80dd9fd7000a0ebabb2e64143825e05bfddd77a` |
-| daily-oracle-pipeline (main) | true | Tue 15 Dec 2026 01:00 | 60,880 | `d597b6fdbaada7e6f663d361c96bc66f98c272e6c5b1810a11414980f656bca5` |
-| daily-oracle-midday-refresh | **false (held 14 Dec)** | null | 17,331 | `9d430e6beb8929b15dfa22060583dbc1c6334349c4abcd7ec455816291c1bd45` |
+| daily-oracle-early-pass | true | Mon 14 Dec 2026 22:00 | 18,922 | `78948cf41ec37f6301fcd62b603587f22e26fb8d41e579c67145370538215692` |
+| daily-oracle-pipeline (main) | true | Tue 15 Dec 2026 01:00 | 61,577 | `a234c294d2e8202c5553c61aff06b278bc95b57eacdc35ed040a597fc64136b2` |
+| daily-oracle-midday-refresh | **false (held 14 Dec)** | null | 17,920 | `a13ee853e5fc165d4fc85ca978de39103f73e73894587c235c85efe669d9fbac` |
 
-Apply proof: each disk-copy body SHA-256 equals the patched body file
-SHA-256 from the 14 Dec patch slice. Disk-copy mtimes (WAT):
+Apply proof (first sync, pre-C-PLUS-restore): each disk-copy body
+SHA-256 equalled the patched body file SHA-256 from the 14 Dec
+patch slice. Disk-copy mtimes (WAT):
 prep 11:02:30, early 11:03:49, midday 11:03:07, main 11:06:48.
 The main body was therefore applied at ~11:06 WAT, after the
 11:01-11:05 apply-proof note that recorded it as built-not-applied;
@@ -87,19 +89,23 @@ Frontmatter: identical to the previous repo copies for prep, early
 and main. Midday differs in exactly one line: `enabled: false`
 (held), where the previous repo copy said `enabled: true`.
 
-Anchors verified in the synced bodies: prep `02:00 run` 0;
-early `WITHHELD` 7, `Slip eligibility is separate` 0,
-`story selector LIVE step` 0; main `WITHHELD` 9, `02:00 run` 0;
-midday `INFORMATION-ONLY DROPS` 1, `news_invalidates` 1,
+Anchors verified in the synced bodies: prep `02:00 run` 0,
+`C-PLUS` 0 (prep does not analyse; not a decision body);
+early `C-PLUS` 1, `WITHHELD` 7, `Slip eligibility is separate` 0,
+`story selector LIVE step` 0, `board-only, in no slip` 0;
+main `C-PLUS` 1, `WITHHELD` 9, `02:00 run` 0,
+`board-only, in no slip` 0;
+midday `C-PLUS` 1, `INFORMATION-ONLY DROPS` 1, `news_invalidates` 1,
 `market_no_longer_offered` 1, `REVISED-BOARD RUN-ROOT RULE` 1,
-`FLAG-ONLY` 1, `02:00 pipeline` 0, `supported legs only` 0.
+`FLAG-ONLY` 1, `02:00 pipeline` 0, `supported legs only` 0,
+`Slip eligibility is separate` 0, `board-only, in no slip` 0.
 Secret scan of the four synced files (bot-token, bearer, API-key
 assignment, GitHub-token and `sk-` patterns): 0 matches.
 
 Midday re-enable proof gate (Tue 15 Dec, before 12:00 WAT): midday
 stays disabled until the coordinator verifies, in order — still
 disabled with next run null and last run Sun 13 Dec 13:15:20 WAT;
-body SHA still `9d430e6b...c1bd45` with the anchors above; the
+body SHA still `a13ee853...9fbac` with the anchors above; the
 information-only-drop clauses present; the run-root rule checked
 against the latest delivered Tue board; Peter's authority still
 standing and the morning board actually delivered. Enable is then
@@ -111,14 +117,25 @@ fired/not-fired confirmed ~12:05 WAT. After a successful enable,
 this record's midday `enabled: false` line is historical; a
 follow-up sync records the enabled state.
 
-Known drift exposed by this sync: the live early, main and midday
-bodies contain no `C-PLUS` text, where the previous repo copies
-carried the 12 Dec C-plus supersedes paragraph. The exact live
-bodies are recorded as-is (never edited here to match the repo), so
-`test_cplus_text_in_decision_crons` fails on this sync: CI is the
-known 18 plus that one named failure. Closing it needs the C-plus
-paragraph restored to the live cron bodies (then re-synced), or a
-deliberate test change — a coordinator decision, not a silent edit
-in this record. `only slip-eligible` fencing is absent from all three, but the
-live midday body still carries one stale `board-only, in no slip`
-line; that is part of the same drift to close.
+C-PLUS drift closed (14 Dec 2026, coordinator decision option (a)):
+the exact 12 Dec `C-PLUS SUPERSEDES (Peter, 12 Dec 2026 16:18 WAT;
+F-350)` paragraph from the prior repo copies was restored as the
+first body paragraph of the live early, main and midday cron bodies
+(prep unchanged: it does not analyse and is not in the decision-cron
+test), preserving every other patched rule, anchor, schedule and
+enabled state (midday stays disabled/held; prep and early next run
+Mon 14 Dec 22:00 WAT; main Tue 15 Dec 01:00 WAT). The stale midday
+gating segment (`Slip eligibility is separate` ... `board-only, in
+no slip` ... labelled legs never entering the headline) contradicted
+C-plus (every fixture's story market; labels are a ranking penalty,
+never a block; headline = shipped slip legs), so it was replaced
+with the exact corresponding segment already live in the early/main
+APPROVED METHOD paragraph (`Labels never block (F-351, ...)`),
+making that paragraph identical across early, main and midday.
+Under-direction pivoting / never ship Under is unchanged. The three
+bodies above were then re-synced live -> repo byte-for-byte; body
+hashes and anchors in the table/anchor list are the post-restore
+values (superseding early `6df2453b...`, main `d597b6fd...` and
+midday `9d430e6b...` from the first sync). Secret scan of the four
+synced files: 0 matches. `test_cplus_text_in_decision_crons` is
+expected to pass on this re-sync, leaving CI at the known 18.
