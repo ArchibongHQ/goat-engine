@@ -120,6 +120,7 @@ if __name__ == "__main__":
 class CliTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="gv_test_", dir=SCRATCH)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run_dir = os.path.join(self.tmp, "run")
         self.vdir = os.path.join(self.tmp, "verifier")
         os.makedirs(self.run_dir)

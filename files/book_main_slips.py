@@ -681,7 +681,7 @@ def _leg_key(x):
 
 def categories(vs, full, cfg, regen_time=None, events=None,
                enrichment=None, stakes_parsed_path=None, stakes_as_of=None,
-               team_mapping=None, story_verdicts=None):
+               team_mapping=None, story_verdicts=None, run_dir=None):
     """Build every configured slip from verdicts + merge board lists.
 
     Delegates entirely to slip_builder (slips_config.json is the only
@@ -717,7 +717,8 @@ def categories(vs, full, cfg, regen_time=None, events=None,
                                      stakes_parsed_path=stakes_parsed_path,
                                      stakes_as_of=stakes_as_of,
                                      team_mapping=team_mapping,
-                                     story_verdicts=story_verdicts)
+                                     story_verdicts=story_verdicts,
+                                     run_dir=run_dir)
     cats = {name: info["legs"] for name, info in built.items()}
     singles = slip_builder.singles_categories(cfg)
     top10 = []
@@ -1135,7 +1136,8 @@ def main():
                                        stakes_parsed_path=stakes_parsed_path,
                                        stakes_as_of=stakes_as_of,
                                        team_mapping=team_mapping,
-                                       story_verdicts=story_verdicts)
+                                       story_verdicts=story_verdicts,
+                                       run_dir=RUN)
     print("bookable legs:", len(bookable))
     for name, legs in cats.items():
         print(f"  {name}: {len(legs)} legs")

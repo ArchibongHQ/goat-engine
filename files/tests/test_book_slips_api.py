@@ -18,6 +18,7 @@ Run: python3 -m unittest tests.test_book_slips_api -v
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -73,6 +74,7 @@ def leg(**kw):
 class BookSlipsApiCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         # main() takes the date from the run-dir basename.
         self.run_dir = os.path.join(self.dir, "2026-12-07")
         os.makedirs(self.run_dir)

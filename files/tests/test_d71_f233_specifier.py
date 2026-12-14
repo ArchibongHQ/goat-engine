@@ -59,8 +59,7 @@ def _run_batch5_stub():
     batch5 = os.path.join(RUN10, "analysis_batches", "batch_5.json")
     if not os.path.exists(batch5):
         raise unittest.SkipTest("10 Dec batch_5.json absent")
-    stub = tempfile.mkdtemp(prefix="d71-batch5-")
-    try:
+    with tempfile.TemporaryDirectory(prefix="d71-batch5-") as stub:
         for name in ("events.json", "enrichment_v2.json",
                      "football_data.json", "msport_comparison.json",
                      "coverage.json", "story_verdicts.json"):
@@ -87,9 +86,6 @@ def _run_batch5_stub():
         with open(cand) as f:
             cands = json.load(f)
         return ({v["eventId"]: v for v in verdicts}, cands)
-    finally:
-        import shutil
-        shutil.rmtree(stub, ignore_errors=True)
 
 
 class TestD71Handicap3waySpecifier(unittest.TestCase):

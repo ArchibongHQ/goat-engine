@@ -711,8 +711,13 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     (exclusive; a breaching candidate is skipped for a later leg
     that fits), halves <= 35% (unless exempt by definition),
     dedup and one-leg-per-fixture. C-plus labels rank, never block.
-    Returns {legs, added, drops, shortfall, total_odds}; shortfall
-    is explicit text when full/band was not reached, else None."""
+    Returns {legs, added, drops, candidates_dropped, shortfall,
+    total_odds}; shortfall is explicit text when full/band was not
+    reached, else None. Every entry in drops is a backfill
+    CANDIDATE that was tried and dropped before it could be added
+    (bind failure, kickoff buffer, band ceiling, mint recheck), so
+    candidates_dropped == len(drops) and none of them is counted
+    in requested or in added (F-362)."""
     legs = list(current or [])
     added, drops = [], []
     now = now or datetime.now(timezone.utc)
@@ -841,6 +846,7 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
             f"shortfall: {len(legs)} of {want_legs} legs after "
             f"backfill — pool exhausted; ships short, never padded")
     return {"legs": legs, "added": added, "drops": drops,
+            "candidates_dropped": len(drops),
             "shortfall": shortfall,
             "total_odds": round(total(), 2) if legs else None}
 
@@ -2087,6 +2093,7 @@ def main():
                 else:
                     current.append((leg, sel))
             info = {"added": [], "drops": [], "shortfall": None,
+                    "candidates_dropped": 0,
                     "original_drops": original_drops,
                     "original_count": len(original_legs)}
             if name not in NEVER_REBOOK and original_legs:
@@ -2114,6 +2121,8 @@ def main():
                     info["added"] = result["added"]
                     info["drops"] = [dict(d, slip=name)
                                      for d in result["drops"]]
+                    info["candidates_dropped"] = \
+                        result["candidates_dropped"]
                     info["shortfall"] = result["shortfall"]
                     if info["added"]:
                         print(f"backfill {name}: +{len(info['added'])} "
@@ -2303,6 +2312,14 @@ def main():
             _info = slip_backfill.get(name) or {}
             _requested = _info.get("original_count", len(legs))
             _backfill_added = list(_info.get("added") or [])
+            # F-362: backfill candidates tried and dropped before
+            # they could be added. They ride in unmatched but are
+            # in neither requested nor backfill_added, so the
+            # count is recorded explicitly on every entry for the
+            # checklist identity requested + backfill_added +
+            # backfill_candidates_dropped - booked == unmatched.
+            _candidates_dropped = int(
+                _info.get("candidates_dropped") or 0)
             _shortfall = _info.get("shortfall")
             _jkey, _j = _lookup_by_canonical(
                 journal["slips"], name, internal_by_name)
@@ -2321,6 +2338,10 @@ def main():
                         "totalOdds": j["totalOdds"],
                         "booked_legs": prev_legs,
                         "unmatched": prev_unmatched,
+                        "backfill_added":
+                            prev.get("backfill_added") or [],
+                        "backfill_candidates_dropped":
+                            prev.get("backfill_candidates_dropped"),
                         "error": None,
                         "note": "skipped: already journaled "
                                 f"{j['code']} — kept"}
@@ -2331,13 +2352,21 @@ def main():
                     "requested": _requested, "booked": j["booked"],
                     "totalOdds": j["totalOdds"], "booked_legs": [],
                     "unmatched": [],
+                    "backfill_added":
+                        prev.get("backfill_added") or [],
+                    "backfill_candidates_dropped":
+                        prev.get("backfill_candidates_dropped"),
                     "error": "skipped: already journaled"}
                 print(f"{name}: SKIPPED (already journaled {j['code']})")
                 return
-            # F-351: legs are the FINAL (post-backfill) legs;
-            # unmatched carries every original + backfill drop
-            # instance, so requested + backfill_added - booked
-            # reconciles against unmatched in the checklist.
+            # F-351/F-362: legs are the FINAL (post-backfill)
+            # legs; unmatched carries every original drop, every
+            # backfill-candidate drop and every mint drop. Only
+            # the original + mint drops of counted legs balance
+            # requested + backfill_added - booked; candidate
+            # drops were never counted in either term, so the
+            # checklist identity is requested + backfill_added +
+            # backfill_candidates_dropped - booked == unmatched.
             sels = []
             pairs = []
             unmatched = [dict(d) for d in
@@ -2382,6 +2411,8 @@ def main():
                                       "backfill_added":
                                           [backfill_leg_record(l) for l in
                                            _backfill_added],
+                                      "backfill_candidates_dropped":
+                                          _candidates_dropped,
                                       "shortfall": _shortfall,
                                       "error": None,
                                       "note": "no picks could be mapped — "
@@ -2444,6 +2475,7 @@ def main():
                     ceiling=_ceiling, halves_exempt=_hex,
                     rank_mode=_rank)
                 _backfill_added.extend(_result["added"])
+                _candidates_dropped += _result["candidates_dropped"]
                 _new_drops = [dict(d, slip=name)
                               for d in _result["drops"]]
                 unmatched.extend(_new_drops)
@@ -2463,6 +2495,8 @@ def main():
                                       "backfill_added":
                                           [backfill_leg_record(l) for l in
                                            _backfill_added],
+                                      "backfill_candidates_dropped":
+                                          _candidates_dropped,
                                       "shortfall": _shortfall,
                                       "error": None,
                                       "note": "all legs inside kickoff "
@@ -2504,6 +2538,11 @@ def main():
                                        "NOT retried",
                              "reprice": s.get("_reprice")}
                             for s in chunk],
+                        "backfill_added":
+                            [backfill_leg_record(l) for l in
+                             _backfill_added],
+                        "backfill_candidates_dropped":
+                            _candidates_dropped,
                         "error": f"{type(e).__name__}: {e}"}
                     print(f"{part_name}: E3 FAILED ({type(e).__name__})")
                     return
@@ -2524,6 +2563,11 @@ def main():
                                        "NOT retried",
                              "reprice": s.get("_reprice")}
                             for s in chunk],
+                        "backfill_added":
+                            [backfill_leg_record(l) for l in
+                             _backfill_added],
+                        "backfill_candidates_dropped":
+                            _candidates_dropped,
                         "error": str(resp)[:300]}
                     print(f"{part_name}: E3 FAILED "
                           f"bizCode={resp.get('bizCode')}")
@@ -2546,6 +2590,11 @@ def main():
                             "code": code_info["code"],
                             "requested": _requested, "booked": len(chunk),
                             "totalOdds": total, "unmatched": unmatched,
+                            "backfill_added":
+                                [backfill_leg_record(l) for l in
+                                 _backfill_added],
+                            "backfill_candidates_dropped":
+                                _candidates_dropped,
                             "error": f"reload mismatch; re-book failed: {e}",
                             "verified": False,
                             "reload": detail}
@@ -2559,6 +2608,11 @@ def main():
                             "code": code_info["code"],
                             "requested": _requested, "booked": len(chunk),
                             "totalOdds": total, "unmatched": unmatched,
+                            "backfill_added":
+                                [backfill_leg_record(l) for l in
+                                 _backfill_added],
+                            "backfill_candidates_dropped":
+                                _candidates_dropped,
                             "error": "reload mismatch; re-book failed",
                             "verified": False, "reload": detail}
                         print(f"{part_name}: re-book failed — keeping "
@@ -2575,6 +2629,11 @@ def main():
                             "code": code_info2["code"],
                             "requested": _requested, "booked": len(chunk),
                             "totalOdds": total2, "unmatched": unmatched,
+                            "backfill_added":
+                                [backfill_leg_record(l) for l in
+                                 _backfill_added],
+                            "backfill_candidates_dropped":
+                                _candidates_dropped,
                             "error": "reload mismatch after re-book",
                             "verified": False, "reload": detail2}
                         print(f"{part_name}: {code_info2['code']} STILL "
@@ -2608,6 +2667,7 @@ def main():
                     "unmatched": unmatched,
                     "backfill_added": [backfill_leg_record(l) for l in
                                        _backfill_added],
+                    "backfill_candidates_dropped": _candidates_dropped,
                     "shortfall": _shortfall,
                     "error": None,
                     "verified": True}
@@ -2644,7 +2704,8 @@ def main():
                     log["slips"][name] = {
                         "code": None, "requested": len(legs), "booked": 0,
                         "totalOdds": None, "booked_legs": [],
-                        "unmatched": _od,
+                        "unmatched": _od, "backfill_added": [],
+                        "backfill_candidates_dropped": 0,
                         "error": "never_rebook but no standing code in "
                                  "early_codes.json — refusing to guess"}
                     print(f"{name}: NO STANDING CODE — not re-booked")
@@ -2665,15 +2726,25 @@ def main():
                     # is the legs of the slip actually booked (the early
                     # code's legs), not the legs of the slips.json entry
                     # handed in — otherwise requested (1) != booked (10)
-                    # and book-verify's shortfall line fails.
+                    # and book-verify's shortfall line fails. F-362:
+                    # when the early booking recorded its own
+                    # requested/backfill accounting, preserve it
+                    # verbatim — resetting requested to the booked
+                    # count orphaned any early unmatched drops.
+                    _eb_req = eb.get("requested")
                     log["slips"][name] = {
                         "code": e["code"],
                         "loadUrl": e.get("loadUrl") or
                         f"https://www.sportybet.com/ng/?shareCode={e['code']}",
-                        "requested": len(eb_legs),
+                        "requested": (_eb_req if isinstance(_eb_req, int)
+                                      and not isinstance(_eb_req, bool)
+                                      else len(eb_legs)),
                         "booked": len(eb_legs),
                         "totalOdds": e.get("combined_odds"),
                         "booked_legs": eb_legs, "unmatched": eb_unmatched,
+                        "backfill_added": eb.get("backfill_added") or [],
+                        "backfill_candidates_dropped":
+                            eb.get("backfill_candidates_dropped"),
                         "error": None,
                         "note": "already booked by early pass — not re-booked"}
                 else:
@@ -2778,6 +2849,8 @@ def main():
                          "legs": entry.get("booked"),
                          "requested_legs": entry.get("requested"),
                          "backfill_added": entry.get("backfill_added"),
+                         "backfill_candidates_dropped":
+                             entry.get("backfill_candidates_dropped"),
                          "shortfall": entry.get("shortfall"),
                          "combined_odds": entry.get("totalOdds")}
             if internal in by_cat:

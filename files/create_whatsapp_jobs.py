@@ -61,6 +61,7 @@ created but never fired, e.g. a WITHHELD board's job superseded by
 the corrected board — check it did not fire before forcing).
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -283,15 +284,28 @@ def self_record_instruction(date_str, job_id, artifact, source_file=None):
     after it is impossible and recording by a later coordinator was
     exactly what was forgotten on 12 Dec (WhatsApp board/all-fixtures/
     feeling_lucky all delivered, all NEVER_ATTEMPTED). Identical
-    evidence deduplicates in the ledger, so a re-fired job is safe."""
+    evidence deduplicates in the ledger, so a re-fired job is safe.
+
+    The evidence carries the artifact sha256 when the source file
+    exists at job creation (14 Dec 2026): a revised board reuses the
+    morning job id, so job-id-only evidence was identical to the
+    morning entry and the revised self-record deduplicated against
+    it. With the hash in the evidence, morning and revised evidence
+    differ; the ledger's content-hash dedupe check is the second
+    guard when the file is not yet on disk here."""
     src = f" --source-file {source_file}" if source_file else ""
+    digest = ""
+    if source_file and os.path.isfile(source_file):
+        with open(source_file, "rb") as f:
+            digest = ("; artifact sha256:"
+                      + hashlib.sha256(f.read()).hexdigest())
     return (
         "Before your final reply, record this delivery in the ledger "
         "(F-320 self-record; identical evidence deduplicates): run "
         f"`python3 {LEDGER_CLI} record-delivery --run-date {date_str} "
         f"--channel whatsapp:{WHATSAPP_CHAT_ID} --artifact {artifact} "
         f'--evidence "whatsapp job {job_id} fired; final reply is the '
-        f'delivery"{src}`. Then verify it landed: run '
+        f'delivery{digest}"{src}`. Then verify it landed: run '
         f"`python3 {LEDGER_CLI} completeness --run-date {date_str} "
         "--expect-channel whatsapp` and check this artifact is no "
         "longer named missing (F-351: WhatsApp deliveries went "

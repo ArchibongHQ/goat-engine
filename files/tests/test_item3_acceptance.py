@@ -86,6 +86,7 @@ class MutantBoardTest(unittest.TestCase):
             if not os.path.exists(p):
                 self.skipTest(f"missing fixture: {p}")
         self.td = tempfile.mkdtemp(prefix="item3_test_")
+        self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
         self.v = os.path.join(self.td, "verdicts.json")
         self.s = os.path.join(self.td, "slips.json")
         self.e = os.path.join(self.td, "events.json")
