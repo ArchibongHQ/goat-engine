@@ -13,19 +13,6 @@ The verdicts write is atomic (temp file in the same directory,
 fsync, os.replace). Fetching uses urllib with a browser User-Agent;
 bizCode 19411 (rate limited) is retried with capped backoff.
 
-Rate-limit / deadline guard (slice 1, 14 Dec 2026): one shared
-RateLimitBreaker (cooldown 120s, trip-on-exhaustion -- a transient
-19411 that recovers mid-fetch never trips it, mirroring closing_odds
-C1) and one shared deadline (conservative 300s budget) span BOTH the
-batch listing sweep and the per-event fallback in main(), so a 19411
-storm cannot burn the whole gate window retrying doomed fetches.
-Candidates are the optional tier and shed first: when the breaker is
-blocked, or only the 30s tail reserve remains before the deadline,
-remaining candidates are shed (counted, never fetched, never
-mark_gone-d). Selections are never shed for the reserve; past the
-deadline they stop too and needs_odds_refresh stays set (pending,
-exit 3) -- fail closed, never silently ship stale.
-
 find_price / mark_gone / refresh are pure apart from the injected
 fetch function, so they are unit-testable offline:
 
@@ -81,41 +68,6 @@ MAX_ATTEMPTS = 4
 RETRY_BACKOFF_BASE = 10.0  # F-346: slice-E flares cleared at 10s cooldown; 60s base serialised the queue
 RETRY_BACKOFF_CAP = 40.0
 FETCH_TIMEOUT = 30
-RATE_LIMIT_COOLDOWN_S = 120.0
-DEFAULT_DEADLINE_BUDGET_S = 300.0
-CANDIDATE_SHED_RESERVE_S = 30.0
-
-
-class RateLimitBreaker:
-    """Shared 19411 circuit breaker for one refresh run.
-
-    trip() blocks new network fetches for cooldown_s. Cache hits are
-    not network fetches and stay allowed. skipped counts fetch_event
-    calls turned away while blocked. Not thread-safe: refresh is
-    single-threaded. clock_fn is injectable for tests.
-    """
-
-    def __init__(self, cooldown_s=RATE_LIMIT_COOLDOWN_S,
-                 clock_fn=time.monotonic):
-        self.cooldown_s = cooldown_s
-        self.clock_fn = clock_fn
-        self.rate_limited_until = None
-        self.skipped = 0
-
-    def is_blocked(self, now=None):
-        if self.rate_limited_until is None:
-            return False
-        return (self.clock_fn() if now is None else now) \
-            < self.rate_limited_until
-
-    def trip(self, now=None):
-        start = self.clock_fn() if now is None else now
-        self.rate_limited_until = start + self.cooldown_s
-
-    @property
-    def tripped(self):
-        return self.rate_limited_until is not None
-
 
 _GONE_NULL_FIELDS = (
     "market", "outcome", "odds", "confidence", "value_edge",
@@ -315,8 +267,7 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn):
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
             include_candidates=False, max_candidates=0,
-            candidate_pace=None, breaker=None, deadline=None,
-            clock_fn=time.monotonic):
+            candidate_pace=None):
     """Refresh odds in priority tiers; return counts.
 
     Tier 1: SELECTION with needs_odds_refresh (post-gate provisional
@@ -353,41 +304,15 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             candidates = candidates[:max_candidates]
     if candidate_pace is None:
         candidate_pace = max(pace, 1.0)
-    tiers = [(needs, pace, False), (rest, pace, False),
-             (candidates, candidate_pace, True)]
+    tiers = [(needs, pace), (rest, pace), (candidates, candidate_pace)]
     stats = {"selections": len(sels), "needs_odds_refresh": len(needs),
              "candidates": len(candidates), "ok": 0, "gone": 0,
              "candidate_gone": 0, "failed": 0, "rate_limited": 0,
-             "pending_needs": 0, "order": [],
-             "breaker_tripped": False, "breaker_skipped": 0,
-             "candidates_shed": 0, "deadline_hit": False,
-             "deadline_skipped": 0}
+             "pending_needs": 0, "order": []}
     source = "book_fresh_%s" % date if date else "book_fresh"
-    queue = [(v, base, cand) for tier, base, cand in tiers for v in tier]
+    queue = [(v, base) for tier, base in tiers for v in tier]
     current_pace = queue[0][1] if queue else pace
-    for index, (verdict, base_pace, is_candidate) in enumerate(queue):
-        now = clock_fn()
-        remaining = None if deadline is None else deadline - now
-        if remaining is not None and remaining <= 0:
-            stats["deadline_hit"] = True
-            tail = queue[index:]
-            stats["candidates_shed"] += sum(1 for _, _, c in tail if c)
-            stats["deadline_skipped"] += sum(
-                1 for _, _, c in tail if not c)
-            break
-        if is_candidate and (
-                (breaker is not None and breaker.is_blocked(now))
-                or (remaining is not None
-                    and remaining <= CANDIDATE_SHED_RESERVE_S)):
-            # Candidates shed first; they are the queue tail, so the
-            # rest of the queue is candidates only.
-            stats["candidates_shed"] += len(queue) - index
-            break
-        if breaker is not None and breaker.is_blocked(now):
-            # Selection while blocked: no fetch, no pace sleep, flag
-            # stays set (pending). Cooldown expiry mid-queue resumes.
-            stats["breaker_skipped"] += 1
-            continue
+    for index, (verdict, base_pace) in enumerate(queue):
         if base_pace > current_pace:
             current_pace = base_pace
         stats["order"].append(verdict.get("eventId"))
@@ -405,9 +330,6 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
         if isinstance(payload, dict) and payload.get(
                 "bizCode") == RATE_LIMIT_BIZ_CODE:
             stats["rate_limited"] += 1
-            if breaker is not None:
-                # fetch_fn already exhausted its retries: trip.
-                breaker.trip(clock_fn())
         if not _payload_usable(payload):
             stats["failed"] += 1
             if base_pace:
@@ -425,20 +347,14 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             else:
                 stats["ok"] += 1
                 current_pace = base_pace
-                if is_candidate:
+                if verdict in candidates:
                     verdict["odds_check"]["candidate_fresh"] = True
         if current_pace and index < len(queue) - 1:
-            wait = current_pace
-            if deadline is not None:
-                wait = min(wait, max(0.0, deadline - clock_fn()))
-            if wait:
-                sleep_fn(wait)
+            sleep_fn(current_pace)
     stats["pending_needs"] = sum(
         1 for v in verdicts if isinstance(v, dict)
         and v.get("verdict") == "SELECTION"
         and v.get("needs_odds_refresh"))
-    stats["breaker_tripped"] = bool(breaker is not None
-                                    and breaker.tripped)
     return stats
 
 
@@ -469,14 +385,14 @@ def _cache_path(cache_dir, event_id):
     return os.path.join(cache_dir, name + ".json")
 
 
-def _fetch_once(event_id, urlopen_fn, timeout=FETCH_TIMEOUT):
+def _fetch_once(event_id, urlopen_fn):
     url = EVENT_URL.format(urllib.parse.quote(str(event_id), safe=""))
     request = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT,
         "Accept": "application/json",
     })
     try:
-        with urlopen_fn(request, timeout=timeout) as response:
+        with urlopen_fn(request, timeout=FETCH_TIMEOUT) as response:
             body = response.read()
         if isinstance(body, bytes):
             body = body.decode("utf-8", "replace")
@@ -490,8 +406,7 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
                 *, dry_run=False, urlopen_fn=urllib.request.urlopen,
                 sleep_fn=time.sleep, max_attempts=MAX_ATTEMPTS,
                 backoff_base=RETRY_BACKOFF_BASE,
-                backoff_cap=RETRY_BACKOFF_CAP, now_fn=time.time,
-                breaker=None, deadline=None, clock_fn=time.monotonic):
+                backoff_cap=RETRY_BACKOFF_CAP, now_fn=time.time):
     """Event payload from fresh cache or the book, or None.
 
     A cache copy younger than cache_max_age seconds is used as-is.
@@ -511,28 +426,13 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
                         timespec="seconds").replace("+00:00", "Z")
     except (OSError, ValueError):
         pass
-    if breaker is not None and breaker.is_blocked(clock_fn()):
-        breaker.skipped += 1
-        return None, _now_iso()
     payload = None
     for attempt in range(max_attempts):
-        timeout = FETCH_TIMEOUT
-        if deadline is not None:
-            remaining = deadline - clock_fn()
-            if remaining <= 0:
-                return None, _now_iso()
-            timeout = min(timeout, remaining)
-        payload = _fetch_once(event_id, urlopen_fn, timeout=timeout)
+        payload = _fetch_once(event_id, urlopen_fn)
         if payload and payload.get("bizCode") == RATE_LIMIT_BIZ_CODE:
             if attempt < max_attempts - 1:
-                wait = min(backoff_base * (attempt + 1), backoff_cap)
-                if deadline is not None and \
-                        clock_fn() + wait >= deadline:
-                    break  # retry could not start before deadline
-                sleep_fn(wait)
-                continue
-            if breaker is not None:
-                breaker.trip(clock_fn())  # ladder exhausted on 19411
+                sleep_fn(min(backoff_base * (attempt + 1), backoff_cap))
+            continue
         break
     if _payload_usable(payload) and not dry_run:
         try:
@@ -554,9 +454,7 @@ def _listing_events(payload):
 def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
                         sleep_fn=time.sleep, pace=LISTING_PACE,
                         chunk=LISTING_MARKET_CHUNK,
-                        page_size=LISTING_PAGE_SIZE, now_fn=_now_iso,
-                        breaker=None, deadline=None,
-                        clock_fn=time.monotonic):
+                        page_size=LISTING_PAGE_SIZE, now_fn=_now_iso):
     """{eventId: (payload, retrieved_at)} from chunked listing pages.
 
     One page carries 100 events with every requested market in the
@@ -565,20 +463,11 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
     backoff that serialised 385 fixtures into the gate."""
     by_event = {}
     requests = 0
-
-    def stopped():
-        now = clock_fn()
-        return ((breaker is not None and breaker.is_blocked(now))
-                or (deadline is not None and now >= deadline))
     ids = [str(m) for m in dict.fromkeys(market_ids) if m is not None]
     for start in range(0, len(ids), chunk):
-        if stopped():
-            break
         part = ids[start:start + chunk]
         page, seen = 1, 0
         while page <= 40:
-            if stopped():
-                break
             url = LISTING_URL.format(
                 urllib.parse.quote(",".join(part), safe=""),
                 page_size, page)
@@ -588,8 +477,6 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
                 "Referer": "https://www.sportybet.com/ng/"})
             payload = None
             for attempt in range(4):
-                if deadline is not None and clock_fn() >= deadline:
-                    break
                 requests += 1
                 try:
                     with urlopen_fn(request, timeout=60) as response:
@@ -599,14 +486,8 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
                 if isinstance(payload, dict) and payload.get(
                         "bizCode") == RATE_LIMIT_BIZ_CODE:
                     if attempt < 3:
-                        wait = 3.0 * (attempt + 1)
-                        if deadline is not None and \
-                                clock_fn() + wait >= deadline:
-                            break
-                        sleep_fn(wait)
-                        continue
-                    if breaker is not None:
-                        breaker.trip(clock_fn())
+                        sleep_fn(3.0 * (attempt + 1))
+                    continue
                 break
             if not isinstance(payload, dict) or payload.get(
                     "bizCode") not in OK_BIZ_CODES:
@@ -629,17 +510,15 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
             if total and seen >= total:
                 break
             page += 1
-            if pace and not stopped():
+            if pace:
                 sleep_fn(pace)
-        if pace and start + chunk < len(ids) and not stopped():
+        if pace and start + chunk < len(ids):
             sleep_fn(pace)
     return by_event, requests
 
 
 def batch_refresh(verdicts, *, date=None, include_candidates=False,
-                  batch_fn=fetch_listing_batch, now_fn=_now_iso,
-                  breaker=None, deadline=None,
-                  clock_fn=time.monotonic):
+                  batch_fn=fetch_listing_batch, now_fn=_now_iso):
     """Refresh the whole queue from listing pages; return stats.
 
     Unresolved verdicts keep needs_odds_refresh for the per-event
@@ -648,19 +527,10 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
              and _book_as(v) and (v.get("verdict") == "SELECTION"
                                   or include_candidates)]
     market_ids = [_book_as(v).get("market_id") for v in queue]
-    if batch_fn is fetch_listing_batch:
-        by_event, requests = batch_fn(
-            market_ids, breaker=breaker, deadline=deadline,
-            clock_fn=clock_fn)
-    else:
-        by_event, requests = batch_fn(market_ids)
+    by_event, requests = batch_fn(market_ids)
     source = "book_fresh_%s" % date if date else "book_fresh"
     stats = {"batch_queue": len(queue), "batch_requests": requests,
-             "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0,
-             "batch_breaker_tripped": bool(
-                 breaker is not None and breaker.tripped),
-             "batch_deadline_hit": bool(
-                 deadline is not None and clock_fn() >= deadline)}
+             "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0}
     for verdict in sorted(queue, key=_queue_priority):
         got = by_event.get(verdict.get("eventId"))
         if not got or not _payload_usable(got[0]):
@@ -678,14 +548,12 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
 
 
 def make_fetch_fn(run_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
-                  dry_run=False, max_attempts=MAX_ATTEMPTS,
-                  breaker=None, deadline=None):
+                  dry_run=False, max_attempts=MAX_ATTEMPTS):
     cache_dir = os.path.join(os.fspath(run_dir), "raw", "odds")
 
     def fetch_fn(event_id):
         return fetch_event(event_id, cache_dir, cache_max_age,
-                           dry_run=dry_run, max_attempts=max_attempts,
-                           breaker=breaker, deadline=deadline)
+                           dry_run=dry_run, max_attempts=max_attempts)
 
     return fetch_fn
 
@@ -742,15 +610,6 @@ def build_parser():
     parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
-    parser.add_argument("--cooldown", type=float,
-                        default=RATE_LIMIT_COOLDOWN_S,
-                        help="shared 19411 breaker cooldown seconds "
-                             "(0 disables the breaker)")
-    parser.add_argument("--deadline-budget", type=float,
-                        default=DEFAULT_DEADLINE_BUDGET_S,
-                        help="shared batch+per-event deadline budget "
-                             "seconds (0 disables the deadline); "
-                             "candidates shed into the tail reserve")
     parser.add_argument("--dry-run", action="store_true",
                         help="fetch and report counts, write nothing")
     return parser
@@ -760,10 +619,8 @@ def main(argv=None, fetch_fn=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.cache_max_age < 0 or args.pace < 0 or (
-            args.candidate_pace is not None and args.candidate_pace < 0) \
-            or args.cooldown < 0 or args.deadline_budget < 0:
-        parser.error("--cache-max-age, --pace, --cooldown and "
-                     "--deadline-budget must be >= 0")
+            args.candidate_pace is not None and args.candidate_pace < 0):
+        parser.error("--cache-max-age and --pace must be >= 0")
     run_dir = os.fspath(args.run_dir)
     verdicts_path = _resolve(run_dir, args.verdicts)
     try:
@@ -779,27 +636,19 @@ def main(argv=None, fetch_fn=None):
     except (OSError, ValueError) as exc:
         print("refresh_selection_odds: %s" % exc, file=sys.stderr)
         return 2
-    # One breaker + one deadline shared across batch and per-event.
-    breaker = (RateLimitBreaker(args.cooldown)
-               if args.cooldown > 0 else None)
-    deadline = (time.monotonic() + args.deadline_budget
-                if args.deadline_budget > 0 else None)
     batch_stats = {}
     if args.batch and fetch_fn is None and not args.dry_run:
         batch_stats = batch_refresh(
             verdicts, date=args.date,
-            include_candidates=args.candidates,
-            breaker=breaker, deadline=deadline)
+            include_candidates=args.candidates)
     if fetch_fn is None:
         fetch_fn = make_fetch_fn(run_dir, args.cache_max_age,
                                  dry_run=args.dry_run,
-                                 max_attempts=args.max_attempts,
-                                 breaker=breaker, deadline=deadline)
+                                 max_attempts=args.max_attempts)
     stats = refresh(verdicts, fetch_fn, date=args.date, pace=args.pace,
                     include_candidates=args.candidates,
                     max_candidates=args.max_candidates,
-                    candidate_pace=args.candidate_pace,
-                    breaker=breaker, deadline=deadline)
+                    candidate_pace=args.candidate_pace)
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
         report = apply_board_gate(verdicts, {}, {},
@@ -817,9 +666,7 @@ def main(argv=None, fetch_fn=None):
         atomic_write_json(verdicts_path, doc, indent=1)
     print("DONE refresh ok=%(ok)d gone=%(gone)d failed=%(failed)d "
           "needs=%(needs_odds_refresh)d pending=%(pending_needs)d "
-          "rate_limited=%(rate_limited)d shed=%(candidates_shed)d "
-          "breaker_skipped=%(breaker_skipped)d "
-          "deadline_hit=%(deadline_hit)s"
+          "rate_limited=%(rate_limited)d"
           "%(dry)s" % dict(stats, dry=" (dry-run)" if args.dry_run else ""),
           flush=True)
     return 3 if stats.get("pending_needs") else 0
