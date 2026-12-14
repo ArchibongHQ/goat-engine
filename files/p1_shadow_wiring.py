@@ -303,6 +303,31 @@ def run_p1_shadows(run_dir, verdicts, candidates_by_eid, events_by_id,
     except Exception as exc:  # noqa: BLE001
         report["errors"]["hypothesis_registry"] = "%s: %s" % (type(exc).__name__, exc)
 
+    # --- Delta readings: draw diagnostic + CLV hierarchy + identity ---
+    # Record-only (delta_readings.py, PR #282 tools): reads scored
+    # history from the runs root beside this run folder and writes
+    # delta_readings_shadow.json/.md here. Identity reads
+    # not_available until a gold pair set exists. Fail-open like
+    # every slice; kill switch GOAT_DELTA_MEASUREMENT=0.
+    try:
+        import delta_readings as dr
+        runs_root = os.path.dirname(os.path.abspath(run_dir))
+        readings = dr.write_readings(runs_root, run_dir, env=env)
+        draw = readings.get("draw_prior_diagnostic") or {}
+        clv = readings.get("clv_hierarchy") or {}
+        identity = readings.get("identity_precision_recall") or {}
+        report["slices"]["delta_readings"] = {
+            "enabled": readings.get("enabled"),
+            "log": dr.REPORT_JSON, "markdown": dr.REPORT_MD,
+            "draw_n": draw.get("n"),
+            "draw_logloss_gain_nats": draw.get("logloss_gain_nats"),
+            "clv_picks": clv.get("n_picks"),
+            "clv_hierarchy_coverage": clv.get("hierarchy_coverage"),
+            "identity_status": identity.get("status")}
+    except Exception as exc:  # noqa: BLE001
+        report["errors"]["delta_readings"] = "%s: %s" % (
+            type(exc).__name__, exc)
+
     try:
         with open(os.path.join(run_dir, REPORT_NAME), "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=1, sort_keys=True, default=str)
