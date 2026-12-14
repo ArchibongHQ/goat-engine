@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Targeted tests: P2 joint honesty + xG-fallback/APWin (shadow/labelled)."""
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -137,6 +139,68 @@ class ApwinTest(unittest.TestCase):
                            out["placebo_mean_gain"])
         self.assertLess(out["p_value"], 0.1)
 
+
+
+class RefitTest(unittest.TestCase):
+    def _runs(self, root, days=6, per_day=20):
+        for d in range(days):
+            run = os.path.join(root, "2026-12-%02d" % (d + 1))
+            os.makedirs(run)
+            picks = [{"confidence": 60,
+                      "grade": {"outcome_word":
+                                "win" if (i + d) % 3 else "loss"}}
+                     for i in range(per_day)]
+            with open(os.path.join(run, "scores.json"), "w") as fh:
+                json.dump({"date": "2026-12-%02d" % (d + 1),
+                           "picks": picks}, fh)
+
+    def test_refit_writes_measured_and_preserves_sections(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._runs(td)
+            out = os.path.join(td, "p2_day_effect.json")
+            with open(out, "w") as fh:
+                json.dump({"xg_coverage": {"n": 7},
+                           "day_effect": {"status": "measured",
+                                          "rho": 0.0458}}, fh)
+            r = p2.refit_day_effect(td, out, now="2026-12-14T06:45:00+01:00")
+            self.assertEqual(r["status"], "measured")
+            self.assertEqual((r["n_rows"], r["n_days"]), (120, 6))
+            doc = json.load(open(out))
+            self.assertEqual(doc["xg_coverage"], {"n": 7})
+            self.assertEqual(doc["day_effect"]["status"], "measured")
+            self.assertEqual(doc["refit"]["scores_files"], 6)
+            self.assertFalse(os.path.exists(out + ".tmp"))
+
+    def test_insufficient_refit_keeps_previous_measured(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._runs(td, days=1, per_day=5)
+            out = os.path.join(td, "p2_day_effect.json")
+            with open(out, "w") as fh:
+                json.dump({"day_effect": {"status": "measured",
+                                          "rho": 0.0458,
+                                          "day_sd": 0.1075}}, fh)
+            r = p2.refit_day_effect(td, out)
+            self.assertEqual(r["status"], "kept_previous")
+            self.assertEqual(r["rho"], 0.0458)
+            self.assertEqual(json.load(open(out))["day_effect"]["rho"],
+                             0.0458)
+
+    def test_refit_kill_switch_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "p2_day_effect.json")
+            r = p2.refit_day_effect(td, out,
+                                    env={"GOAT_P2_JOINT_HONESTY": "0"})
+            self.assertFalse(r["enabled"])
+            self.assertFalse(os.path.exists(out))
+
+    def test_refit_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._runs(td)
+            out = os.path.join(td, "p2_day_effect.json")
+            self.assertEqual(p2.main(["--refit", "--runs-root", td,
+                                      "--out", out]), 0)
+            self.assertEqual(json.load(open(out))["day_effect"]["status"],
+                             "measured")
 
 if __name__ == "__main__":
     unittest.main()
