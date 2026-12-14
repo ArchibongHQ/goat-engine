@@ -414,18 +414,62 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
 
 
 def harm_report(run_dir):
-    """Run the goals-rich harm monitor on any paired rows present."""
+    """Run the goals-rich harm monitor on any paired rows present.
+
+    Loud-skip (14 Dec audit): n=0 must say WHY. Settled paired rows
+    (goals_rich_paired.jsonl, cumulative) feed the monitor; today's
+    ON/OFF recording lands in goals_rich_paired_pending.jsonl +
+    goals_rich_shadow_slips.jsonl at slip build (after merge), and
+    settles at nightly/morning scoring. Absent files are named, never
+    a silent INSUFFICIENT."""
     import goals_rich_harm_monitor as harm
-    rows = []
+    rows, paired_file = [], None
     for name in ("goals_rich_paired.jsonl", "goals_rich_harm_rows.jsonl"):
         path = os.path.join(run_dir, name)
         if os.path.exists(path):
             with open(path) as f:
                 rows = [json.loads(l) for l in f if l.strip()]
+            paired_file = name
             break
+
+    def _count(name):
+        path = os.path.join(run_dir, name)
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            return sum(1 for l in f if l.strip())
+
+    pending = _count("goals_rich_paired_pending.jsonl")
+    shadow = _count("goals_rich_shadow_slips.jsonl")
     result = harm.monitor(rows)
     result["kill_switch"] = "human-only: monitor recommends, never flips"
     result["paired_rows_found"] = len(rows)
+    result["paired_file"] = paired_file
+    result["pending_paired_rows_found"] = pending
+    result["shadow_slip_rows_found"] = shadow
+    if not rows:
+        if pending:
+            reason = ("no settled paired rows yet; %d pending ON/OFF "
+                      "pair(s) recorded, awaiting nightly/morning "
+                      "settlement -- INSUFFICIENT is expected until "
+                      "they settle" % pending)
+        elif pending is None and shadow is None:
+            reason = ("NO paired feed in run folder: neither "
+                      "goals_rich_paired.jsonl (settled) nor "
+                      "goals_rich_paired_pending.jsonl / "
+                      "goals_rich_shadow_slips.jsonl (today's ON/OFF "
+                      "recording) exists -- recording has not run "
+                      "yet at merge time, or slip build skipped it "
+                      "(GOAT_RUN_DIR unset / goals-rich not promoted); "
+                      "check the slip notes for the loud NOT-recorded "
+                      "line after slip build")
+        else:
+            reason = ("no settled paired rows; pending=%s shadow=%s "
+                      "-- recording ran but nothing has settled yet"
+                      % (pending, shadow))
+        result["skip_reason"] = reason
+    else:
+        result["skip_reason"] = None
     return result
 
 

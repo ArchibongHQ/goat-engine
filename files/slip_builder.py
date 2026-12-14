@@ -3788,6 +3788,23 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             # is noted, never blocks the slip. Kill switch:
             # GOAT_PAIRED_SETTLEMENT=0 (paired_settlement.enabled).
             _run_dir = os.environ.get("GOAT_RUN_DIR")
+            if not _run_dir:
+                # 14 Dec audit: board built without the export and
+                # the paired feed silently never wrote. Fall back to
+                # a date-named cwd holding verdicts.json (the run
+                # folder shape other builders already assume).
+                _cwd = os.getcwd()
+                _base = os.path.basename(os.path.normpath(_cwd))
+                if (len(_base) == 10 and _base[4] == "-"
+                        and os.path.exists(
+                            os.path.join(_cwd, "verdicts.json"))):
+                    _run_dir = _cwd
+            if cat["name"] in ("three_odds", "goal_rush") and not _run_dir:
+                notes.append(
+                    "goals-rich paired feed NOT recorded: GOAT_RUN_DIR "
+                    "unset and cwd is not a date-named run folder with "
+                    "verdicts.json -- harm monitor gets no ON/OFF pairs "
+                    "from this board (loud skip, 14 Dec audit)")
             if _run_dir and cat["name"] in ("three_odds", "goal_rush"):
                 try:
                     import paired_settlement as _paired
@@ -3821,6 +3838,13 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                             % (_rec["paired"],
                                _rec["unpaired_with"],
                                _rec["unpaired_without"]))
+                    else:
+                        notes.append(
+                            "goals-rich paired feed NOT recorded: "
+                            "record_pending returned None (kill switch "
+                            "GOAT_PAIRED_SETTLEMENT off?) -- harm "
+                            "monitor gets no ON/OFF pairs from this "
+                            "board (loud skip, 14 Dec audit)")
                     if _shadow:
                         notes.append(
                             "goals-rich OFF shadow slip (P0-6): %d "
