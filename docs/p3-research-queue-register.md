@@ -37,7 +37,7 @@ counts below are the gate, dates are not.
 | ID | Item | Shadow state at 14 Dec 2026 | Gate in one line | Sample needed | Owner |
 |---|---|---|---|---|---|
 | P3-1 | Conditional-dependence scoreline beyond Dixon–Coles ρ | Diagnostic only: ρ = −0.10 unfitted prior, mean draw-probability shift +0.0205 vs independent Poisson over 107 fixtures; no model fitted | Own hypothesis-registry entry, then R12 vs DC incumbent **and** market | ≥28 days, ≥3,000 paired rows | Owner decision; engine/Karpathy Loop measurement |
-| P3-2 | Venn–Abers probability intervals on printed confidence | Eligibility record only: not eligible, bin counts absent; largest family n = 91 | ≥300 settled per occupied bin **and** frozen-holdout log-loss beats identity and market (vs Beta/Platt in same shadow) | ≥300/bin, every occupied bin | Owner decision; calibration shadow measurement |
+| P3-2 | Venn–Abers probability intervals on printed confidence | Eligibility record only: bins frozen 14 Dec 2026 (see P3-2), not eligible, counting window just opened; largest family n = 91 | ≥300 settled per occupied bin **and** frozen-holdout log-loss beats identity and market (vs Beta/Platt in same shadow) | ≥300/bin, every occupied bin | Owner decision; calibration shadow measurement |
 | P3-3 | Learned blend weights per league tier | ŵ = 0.000 recorded, not applied live; n = 872 picks, 9 days | ŵ CI excludes 0 under R12 sample, per tier claimed | ≥28 days, ≥3,000 paired picks (shortfall at 14 Dec: 19 days, 2,128 picks) | Owner decision; information-test measurement |
 | P3-4 | APWin xG promotion review | Shadow separate column, never blended; both-team coverage 42/107 fixtures; IPW/placebo insufficient | R12 paired vs live, IPW-adjusted, placebo must not reproduce the gain; ToS/counsel clearance for paid reliance | ≥28 days, ≥3,000 paired rows | Owner decision (+ counsel on ToS); xG shadow measurement |
 | P3-5 | Goals-rich promotion/retention review | Already live on 3-odds + Goal Rush ahead of its bar; harm monitor INSUFFICIENT, 0 live paired units | Retention judged on R12; harm rule can force a same-day flag before that | ≥28 days, ≥3,000 paired picks; harm flag armed at ≥30 paired units | Owner decision (kill switch human-only); harm-monitor measurement |
@@ -73,22 +73,36 @@ counts below are the gate, dates are not.
 ## P3-2 Venn–Abers probability intervals
 
 - **Current state:** eligibility record only (`files/p1_shadow_wiring.py`,
-  PR #285): not eligible and never assumed, because per-bin settled
-  counts are absent from `information_test.json`. Overall calibration
+  PR #285): not eligible and never assumed. Overall calibration
   sample at 14 Dec: n = 872 over 9 days, every family
   `identity_only`, largest family n = 91 against a 300/family ladder
   bar. §8 reclassifies Venn–Abers from heavy machinery to a calibration
   candidate compared against Beta/Platt in shadow — it is not
   promoted ahead of that comparison.
-- **Promotion gate:** (1) probability bins defined and frozen in the
-  hypothesis registry **before** counting (bin edges are not yet
-  defined anywhere — defining them after seeing counts voids the
-  window); (2) **≥300 settled rows in every occupied bin** (§8 R11:
-  per bin, not per family); (3) frozen-holdout log-loss beats both
-  identity and the market, and is compared head-to-head with
-  Beta/Platt on the same holdout (registry H-2026-12-14-CAL
-  falsifier); (4) intervals printed only with their bin n; (5)
-  explicit owner approval.
+- **Bins frozen 14 Dec 2026** (`venn-abers-bins-v1`,
+  `files/venn_abers_bins.py`, registry H-2026-12-14-CAL
+  `bin_definition`, SHA-256
+  `887567a04144aa22c53d21666bcbd42f72ddb157fd9c6b61ece811f20b23167a`,
+  validator-enforced): on printed confidence ĉ, per market family —
+  `[0.00,0.50)`, `[0.50,0.60)`, `[0.60,0.70)`, `[0.70,0.80)`,
+  `[0.80,1.00]`. Chosen a priori, no settled bin counts inspected
+  (they were absent): 10-point bands matching `PLAN_BANDS`/scorecard
+  bands in the 50–80 core, tails merged so a rare extreme cannot
+  occupy a bin alone and block the gate. Counting window: decisive
+  settled rows (W/L) dated on/after the freeze only — pre-freeze rows
+  never count. The eligibility counter
+  (`venn_abers_bins.eligibility_counter`, fed by
+  `information_test.json` and `venn_abers_bins.py count <runs_root>`)
+  reports per-family bin counts and shortfalls; a changed bin
+  definition is a new hypothesis and a new window. This freezes the
+  measuring stick only: no interval is printed, nothing is promoted.
+- **Promotion gate:** (1) bins frozen as above **before** counting —
+  done 14 Dec 2026; (2) **≥300 settled rows in every occupied bin**,
+  per family (§8 R11: per bin, not per family total); (3)
+  frozen-holdout log-loss beats both identity and the market, and is
+  compared head-to-head with Beta/Platt on the same holdout (registry
+  H-2026-12-14-CAL falsifier); (4) intervals printed only with their
+  bin n; (5) explicit owner approval.
 - **Sample needed:** ≥300 settled per occupied bin. With, say, five
   occupied bins that is ≥1,500 settled rows in the right places —
   bin occupancy, not total n, is the binding constraint. At 14 Dec

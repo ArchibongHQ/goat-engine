@@ -536,6 +536,10 @@ def load_rows(runs_root, dates=None):
             rows.append({
                 "date": date, "eventId": p["eventId"],
                 "y": 1 if (p["grade"]["outcome"] == "W") else 0,
+                # Printed confidence c_hat (fraction), kept distinct
+                # from p_engine: the frozen Venn-Abers bins key on it.
+                "confidence": (float(conf) / 100.0
+                               if conf is not None else None),
                 "p_engine": p_engine, "p_engine_source": p_src,
                 "p_market": p_market,
                 "p_market_raw_implied": (1.0 / closing_odds
@@ -611,6 +615,18 @@ def build_report(rows, audit, resamples=1000, seed=7):
         # w per family only where the fit is not pure noise.
         report["by_family"][fam] = summarise(
             sub, max(200, resamples // 2), seed, with_w=len(sub) >= 100)
+    # Venn-Abers eligibility counter (P3-2, bins frozen 14 Dec 2026):
+    # over ALL decisive settled rows, not only the de-vigged-close
+    # primary subset — calibration needs (printed confidence, outcome),
+    # and tying the count to closing-price availability would bias it.
+    # Record-only; eligibility licenses no promotion.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import venn_abers_bins
+    counter = venn_abers_bins.eligibility_counter(rows)
+    report["venn_abers"] = counter
+    for fam, entry in counter["families"].items():
+        if fam in report["by_family"]:
+            report["by_family"][fam]["venn_abers"] = entry
     # Sensitivity: raw implied close (margin in), every matched pick.
     sens = []
     for r in rows:
