@@ -142,7 +142,7 @@ def verify_booked_codes(run_dir, date):
     for centry in codes_doc.get("slips") or []:
         if isinstance(centry, dict) and centry.get("category") and centry.get("code"):
             code_by_category[centry["category"]] = centry["code"]
-    # F-360: an explicit "" in the codes map plus a booking_<date>.json
+    # F-361: an explicit "" in the codes map plus a booking_<date>.json
     # entry with no code is a RECORDED no-code outcome (empty slip,
     # faithful drop, never-rebook with no standing code -- reason in
     # the booking entry's error/note, disclosed on the board), not a

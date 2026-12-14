@@ -1365,7 +1365,7 @@ def _cli_record_delivery(args):
 
 
 def _cli_record_main_presentation(args):
-    # F-360: one command for the three main families, owned by the
+    # F-361: one command for the three main families, owned by the
     # parent/close-out agent AFTER the board is presented in main
     # chat (the coordinator cannot record after its own final reply,
     # which is why main sat NEVER_ATTEMPTED on 14 Dec).
@@ -1486,7 +1486,7 @@ def main(argv):
     p = sub.add_parser("record-main-presentation",
                        help="record main-chat codes/report/all-fixtures "
                             "SENT after presentation, one command "
-                            "(F-360); evidence required, never resends")
+                            "(F-361); evidence required, never resends")
     p.add_argument("--run-date", required=True)
     p.add_argument("--chat-id", required=True)
     p.add_argument("--evidence", required=True,

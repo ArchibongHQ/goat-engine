@@ -233,7 +233,7 @@ def record_stage(run_dir, stage, status, detail="", now=None,
         doc = load_stage_results(run_dir)
         doc.setdefault("date", os.path.basename(os.path.normpath(run_dir)))
         if reconcile_evidence:
-            # F-360 append-only reconciliation: the superseded record
+            # F-361 append-only reconciliation: the superseded record
             # is kept verbatim with the reconciled-at time + evidence
             # source; history is never rewritten or backdated.
             doc.setdefault("corrections", []).append({
@@ -411,7 +411,7 @@ def evaluate_health(runs_root, date, now=None, ledger_path=None,
                     f"delivery completeness unverifiable for {date}: "
                     f"ledger unreadable at {ledger_path}")
             elif not completeness["ok"]:
-                # F-360: WhatsApp jobs fire 06:10/06:12/07:15, after
+                # F-361: WhatsApp jobs fire 06:10/06:12/07:15, after
                 # this 06:05 check; a scheduled self-recording job
                 # covers its family until fire+grace (same semantics
                 # as validate_delivery_plan), else every healthy day
@@ -467,7 +467,7 @@ def main(argv=None):
     p.add_argument("--reconcile-evidence", default=None,
                    help="append-only correction: keep the superseded "
                         "stage record with reconciled-at time + this "
-                        "evidence source (F-360)")
+                        "evidence source (F-361)")
 
     p = sub.add_parser("validate-delivery",
                        help="validate the delivery completeness plan "
@@ -483,7 +483,7 @@ def main(argv=None):
     g.add_argument("--success", action="store_true")
     g.add_argument("--failure", action="store_true")
     p.add_argument("--reconcile-evidence", default=None,
-                   help="append-only correction record (F-360)")
+                   help="append-only correction record (F-361)")
 
     p = sub.add_parser("check", help="evaluate the alert condition")
     p.add_argument("--runs-root", required=True)
@@ -495,7 +495,7 @@ def main(argv=None):
                         "guard (default: live ledger if present)")
     p.add_argument("--crons-dir", default=None,
                    help="runonce job dir for scheduled-WhatsApp "
-                        "coverage before fire+grace (F-360)")
+                        "coverage before fire+grace (F-361)")
     p.add_argument("--alert-file", default=None,
                    help="also write the health doc here on alert")
 
