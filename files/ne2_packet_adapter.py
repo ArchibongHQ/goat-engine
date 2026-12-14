@@ -36,8 +36,12 @@ Adaptations:
     sequences. Sides with no usable data get n=0 (league-mean path).
   * enrichment: {"injuries": {side: {top_scorer_out,
     missing_usual_starters, confirmed_missing}} (F-353),
-    "previews": [], "half_timeline": None}. Previews are not in the
-    archive (they live in the analysis batches); half-level RAW
+    "previews": [...], "half_timeline": None, "livescore": {...}}.
+    Previews pass through when the packet carries them (rows or a
+    searched count; audit 14 Dec 2026 -- this adapter used to
+    hard-code "previews": [], so the selector's news bonus could
+    never fire, and it dropped the livescore blocks the same way);
+    half-level RAW
     timelines are not in the archive either (goal_timing_halves is
     aggregated) -- both stay absent rather than invented. Consequence:
     raw_half_rates is None on this board and the halves probabilities
@@ -315,11 +319,39 @@ def enrichment_for(enr_entry, as_of=None):
     # nested enrichment (match_performance splits, attacking/defensive
     # season rates), goal_timing_halves and non_goal_rates; dropping
     # them made 583/633 fixtures venue_n=0/thin despite data existing.
-    return {"injuries": injuries, "previews": [], "half_timeline": None,
+    # Audit 14 Dec 2026 (dead-data wiring): the same drop killed
+    # livescore (fetched 107/107, selector never saw it) and previews
+    # (hard-coded [] -- the news bonus could never fire). Both pass
+    # through now, present-only: absent stays absent, never invented.
+    # livescore_prep is trimmed to the referee-average coverage (the
+    # season_topcards player list is large and unconsumed); phase-B
+    # to squads/formation coverage. Referee averages themselves are
+    # still pending upstream -- coverage travels so the selector can
+    # label them, not invent them.
+    _prep = enr_entry.get("livescore_prep") or {}
+    _phaseb = enr_entry.get("livescore_phaseb") or {}
+    _pv = enr_entry.get("previews") or nested.get("previews") or []
+    _pv_n = enr_entry.get("previews_found")
+    if _pv_n is None:
+        _pv_n = nested.get("previews_found")
+    return {"injuries": injuries,
+            "previews": _pv if isinstance(_pv, list) else [],
+            "previews_found": _pv_n,
+            "half_timeline": None,
             "lineups": lineups, "enrichment": nested,
             "goal_timing_halves": enr_entry.get("goal_timing_halves"),
             "non_goal_rates": enr_entry.get("non_goal_rates"),
             "distill_additions": enr_entry.get("distill_additions"),
+            "livescore": enr_entry.get("livescore"),
+            "livescore_prep": {
+                "status": _prep.get("status"),
+                "referee_avg": _prep.get("referee_avg")},
+            "livescore_phaseb": {
+                "status": _phaseb.get("status"),
+                "squads": _phaseb.get("squads"),
+                "formation_vs_usual": _phaseb.get(
+                    "formation_vs_usual")},
+            "news": enr_entry.get("news"),
             "as_of": as_of or _now_iso()}
 
 

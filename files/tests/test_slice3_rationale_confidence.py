@@ -107,7 +107,8 @@ class TestRationaleRestore(unittest.TestCase):
         _v, rat = self.rationale(thin_data=True, story_thin_data=True,
                                  data_score_published=35.0)
         self.assertIn("THIN DATA", rat)
-        self.assertIn("thin discount -5.0", rat)
+        self.assertIn("thin-data penalty -5.0 pts applied to "
+                      "confidence (fixed policy constant", rat)
 
     def test_sources_printed_when_present(self):
         _v, rat = self.rationale(

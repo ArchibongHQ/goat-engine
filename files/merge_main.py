@@ -549,13 +549,15 @@ def main():
         problems.append("board_gate failed (%s: %s) — board not gated, "
                         "do not book" % (type(_bg_e).__name__, _bg_e))
 
-    # P0 LIVE (14 Dec 2026): constrained global-argmax selection
-    # (best non-Under; Under argmax pivots, rule 17 preserved)
+    # P0 LIVE (14 Dec 2026) + doctrine amendment (same day audit):
+    # story-first selection -- argmax only within story-aligned
+    # markets, never-Under pivot to a supported story-aligned
+    # non-handicap landing first (rule 17 preserved)
     # + Shin/power live devig + harm monitor + claims
-    # table + bundle ledger commit. Runs LAST, after board_gate
-    # (gate fall-through would reassign argmax picks to story-aligned
-    # markets); story becomes a label/rate. p0 relabels gate_labels.
-    # GOAT_P0_LIVE=0 reverts to the story path. Failure here is loud:
+    # table + bundle ledger commit. Runs LAST, after board_gate.
+    # p0 relabels gate_labels. GOAT_P0_LIVE=0 reverts to the story
+    # path; GOAT_DOCTRINE_STORY_FIRST=0 reverts to global argmax.
+    # Failure here is loud:
     # a half-live board must not ship silently.
     import p0_live as _p0
     _date = os.path.basename(os.path.normpath(RUN))
@@ -577,12 +579,47 @@ def main():
                 _f.write(json.dumps(_r, sort_keys=True) + "\n")
     with open(os.path.join(RUN, "p0_live_report.json"), "w") as _f:
         json.dump(_p0_rep, _f, indent=1, sort_keys=True, default=str)
-    corrections.append(('p0_live', 'constrained global-argmax live selection (non-Under)',
+    corrections.append(('p0_live', 'doctrine story-first live selection (non-Under)',
                         {k: _p0_rep[k] for k in ("live", "swapped", "under_live",
                          "devig_repriced", "story_exact_rate")}))
     print("p0_live: live=%s swapped=%d under=%d devig=%d exact=%.3f"
           % (_p0_rep["live"], _p0_rep["swapped"], _p0_rep["under_live"],
              _p0_rep["devig_repriced"], _p0_rep["story_exact_rate"]))
+
+    # Audit shadow->live (14 Dec 2026, owner order): lower-bound
+    # ranking input, weights scores, calibration ladder rung/identity,
+    # xG-fallback bucket + widened sd, news delta, ledger chain
+    # verification -- stamped on the shipped picks after p0_live
+    # settles them, consumed by the ranked lists below, slip ranking
+    # and the board. Picks/odds/confidence unchanged; fitted
+    # calibration, w_hat blend, corners and APWin stay gated.
+    # Kill switch GOAT_AUDIT_LIVE=0 (+ per-item switches). A broken
+    # ledger chain is a problem: do not book on a tampered ledger.
+    _audit_rep = {}
+    try:
+        import audit_live_wiring as _alw
+        _audit_rep = _alw.apply_live(verdicts, _cand, RUN, _date)
+        corrections.append(('audit_live',
+                            'shadow slices wired live (LB ranking, '
+                            'calibration ladder, xG bucket, ledger '
+                            'verify)', {
+                                k: _audit_rep.get(k) for k in
+                                ("selections", "lower_bound",
+                                 "xg_buckets", "calibration_rungs",
+                                 "ledger", "killed")}))
+        print("audit_live: selections=%s lb=%s ledger=%s"
+              % (_audit_rep.get("selections"),
+                 _audit_rep.get("lower_bound"),
+                 (_audit_rep.get("ledger") or {}).get("status")))
+        if (_audit_rep.get("ledger") or {}).get("status") == "broken":
+            problems.append(
+                "bundle ledger chain broken (%s) — do not book"
+                % "; ".join(_audit_rep["ledger"].get("problems") or []))
+    except Exception as _al_e:  # noqa: BLE001 - ranking input, not a gate
+        print("WARNING: audit live wiring failed (%s) - board stands "
+              "on combined-score ranking" % type(_al_e).__name__)
+        corrections.append(('audit_live', 'FAILED (%s) - board stands'
+                            % type(_al_e).__name__, None))
 
     # P1/P3 shadows (14 Dec 2026): record-only sidecars (NB corners, DC
     # scoreline, LB/weights rankings, calibration sample sizes, P3
@@ -687,11 +724,21 @@ def main():
         out["board_rates"] = _board_rates(verdicts)
     except Exception:
         out["board_rates"] = None
+    out["audit_live"] = _audit_rep or None
     # Ranked slip lists for build_report.py / book_main_slips.py (combined
     # score; longshot cap: implied_prob < 30 can never anchor a slip).
     main_sels = [v for v in sels if not v.get('early_pass_done')]
     def rank_key(v):
-        return (-(v.get('combined_score') or 0), -(v.get('raw_prob') or 0),
+        # Audit live (14 Dec 2026): lower-bound EV is a ranking input
+        # via live_rank_score (combined + 10*clip(lb_ev)); shrunk
+        # weights score breaks ties. Kill switch GOAT_AUDIT_LIVE=0 /
+        # GOAT_AUDIT_LB_RANKING=0 leaves live_rank_score absent and
+        # this falls back to the combined-score order exactly.
+        _live = v.get('live_rank_score')
+        return (-(_live if _live is not None
+                  else (v.get('combined_score') or 0)),
+                -(v.get('weights_shrunk_score') or 0),
+                -(v.get('raw_prob') or 0),
                 v.get('kickoff_wat') or '')
     ranked = sorted(main_sels, key=rank_key)
     anchorable = [v for v in ranked if (v.get('implied_prob') or 0) >= 30]

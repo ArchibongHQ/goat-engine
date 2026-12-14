@@ -284,22 +284,24 @@ def honesty_violations(v):
 
 
 def board_rates(verdicts):
-    """Published board-face rates: story exact-match, self-check agree."""
+    """Published board-face rates on the frozen denominators
+    (metric_definitions, 14 Dec 2026 audit): story exact/aligned and
+    self-check agree are all over shipped SELECTIONs, never over
+    all fixtures -- the drift that quoted 8/107 beside 57/68."""
+    import metric_definitions
+    rates = metric_definitions.story_rates(
+        verdicts, aligned_fn=story_is_aligned)
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    exact = sum(1 for v in sels if v.get("story_exact_match"))
-    aligned = sum(1 for v in sels if story_is_aligned(v))
     outcomes = [str((v.get("engine_selfcheck") or {}).get("outcome")
                     or "").upper() for v in sels]
     agree = sum(1 for o in outcomes if o in ("AGREE", "AGREED", "SUPPORTED"))
     contradicted = sum(1 for o in outcomes if o == "CONTRADICTED")
-    n = len(sels)
-    return {"selections": n, "story_exact_match": exact,
-            "story_exact_match_rate": round(exact / n, 4) if n else None,
-            "story_aligned": aligned,
-            "story_aligned_rate": round(aligned / n, 4) if n else None,
-            "selfcheck_agree": agree,
-            "selfcheck_agree_rate": round(agree / n, 4) if n else None,
-            "selfcheck_contradicted": contradicted,
-            "label": ("engine picks, story-unconfirmed"
-                      if n and agree == 0 else "story-confirmed")}
+    n = rates["selections"]
+    rates.update({
+        "selfcheck_agree": agree,
+        "selfcheck_agree_rate": round(agree / n, 4) if n else None,
+        "selfcheck_contradicted": contradicted,
+        "label": ("engine picks, story-unconfirmed"
+                  if n and agree == 0 else "story-confirmed")})
+    return rates

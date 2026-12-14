@@ -557,8 +557,10 @@ def _strip_pick(v):
                                   "market_family", "bookAs")}
     for k in ("market", "market_family", "market_id", "outcome", "odds",
               "confidence", "value_edge", "raw_edge", "implied_prob",
-              "combined_score", "bookAs"):
+              "combined_score", "bookAs", "p_fair_live",
+              "edge_live_pts", "devig_method_live"):
         v[k] = None
+    v.pop("devig_pick_key", None)
     v["specifier"] = ""
     v["verdict"] = "NO_BET"
 
@@ -708,8 +710,19 @@ def _swap_to(v, c, violations, reason=None):
                   "halves_shrunk_prob", "claimed_raw_edge_pts",
                   "both_halves_rate", "p_win", "p_draw", "p_win_dc",
                   "p_win_pct", "p_push_pct", "p_lose_pct", "p_lose",
-                  "dc_basis", "ranking_edge", "family_haircut"):
+                  "dc_basis", "ranking_edge", "family_haircut",
+                  "devig_pick_key", "devig_fallback",
+                  "devig_partition", "push_split_known",
+                  "push_split_source", "p_conditional_win_pct"):
         v.pop(stale, None)
+    # 14 Dec audit: a pick change invalidates the live de-vig
+    # fields. Clear them here; the final reprice at the end of
+    # apply_board_gate refills them for the shipped pick or they
+    # stay cleared -- never stale (>5 pts on 46/68 shipped).
+    v["p_fair_live"] = None
+    v["edge_live_pts"] = None
+    v["devig_method_live"] = None
+    v["devig_stale_cleared"] = "pick changed at board gate"
     v["p_push"] = (c.get("p_push") or 0.0) / 100.0  # candidate % -> fraction
     # C-plus swap must move EV basis too (stale ev_value/p_win failed R25).
     _pw, _pd = c.get("p_win"), c.get("p_draw")
@@ -1421,6 +1434,39 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             report["buckets"][v["no_bet_bucket"]] = \
                 report["buckets"].get(v["no_bet_bucket"], 0) + 1
         reconcile_reasons(v)
+    # Final de-vig reprice (14 Dec audit slice 2): this gate is a
+    # pick-changing stage (fall-through swaps, post-self-check
+    # promotion), so it reprices live de-vig for the shipped picks
+    # before returning. Selections whose implied moved are
+    # renormalised and relabelled so confidence/edges/rationale
+    # describe the same basis. Without events, swapped picks keep
+    # their cleared fields (see _swap_to) -- never stale.
+    if events_by_id:
+        try:
+            import p0_live as _p0
+            _rep, _recs = _p0.reprice_devig(
+                verdicts, events_by_id, stage="board_gate_final")
+            report["devig_reprice"] = _rep
+            report["devig_records"] = _recs
+            _changed = set(_rep["changed_event_ids"])
+            for v in verdicts:
+                if isinstance(v, dict) \
+                        and v.get("verdict") == "SELECTION" \
+                        and v.get("eventId") in _changed \
+                        and not (early_exempt
+                                 and v.get("early_pass_done")):
+                    if coherence_gate is not None:
+                        coherence_gate.normalise(v)
+                    _label_selection(v, selection_violations(v))
+        except Exception as _dv_e:  # never ship stale silently
+            report["devig_reprice"] = {"error": type(_dv_e).__name__}
+            for v in verdicts:
+                if isinstance(v, dict) \
+                        and v.get("verdict") == "SELECTION" \
+                        and v.get("devig_stale_cleared"):
+                    v["p_fair_live"] = None
+                    v["edge_live_pts"] = None
+                    v["devig_method_live"] = None
     if gate_shadow is not None:
         # F-340: single root-cause accounting + data=35 record-only
         # shadow tier. Neither changes a verdict or a threshold.

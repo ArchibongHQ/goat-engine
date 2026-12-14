@@ -137,9 +137,11 @@ def good_swap(**over):
         "original": {"market": "Home Win", "market_id": "1", "specifier": "",
                      "outcome": "1", "odds": 2.44, "probability": 0.61,
                      "edge": 12.0, "confidence": 74, "combined_score": 71.2},
+        # probability 0.75 @1.85 clears the audit-live R23 gate
+        # (EV lower bound > 0); 0.581 did not and is now refused.
         "swapped": {"market": "Over 2.5 Goals", "market_id": "18",
                     "specifier": "2.5", "outcome": "Over", "odds": 1.85,
-                    "probability": 0.581, "edge": 7.4, "confidence": 68,
+                    "probability": 0.75, "edge": 7.4, "confidence": 68,
                     "combined_score": 74.0},
         "delta": {"d_probability": -0.029, "d_edge": -4.6, "d_confidence": -6,
                   "d_combined_score": 2.8, "d_odds": -0.59,

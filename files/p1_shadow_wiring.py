@@ -109,6 +109,56 @@ def _corners_books(event):
     return books
 
 
+def _story_records(run_dir, story_by_eid):
+    """{eventId: merged story record} with the model fields present.
+
+    Live shape (14 Dec 2026 defect): story_verdicts.json records carry
+    mu_corners_home/away, lambda_home/away, league and
+    count_serial_rho on the OUTER record, while merge_main passes
+    story_by_eid = the inner story_verdict sub-dict (pick fields
+    only). Reading the inner dict alone recorded 0 NB/DC fixtures --
+    header-only sidecars -- while unit tests feeding outer-shaped
+    dicts passed. So: load the outer records from the run folder and
+    merge (outer model fields win, inner/passed fields fill gaps).
+    Returns (records, source_note)."""
+    records = {}
+    source = "story_by_eid argument only (no story_verdicts.json read)"
+    path = os.path.join(run_dir, "story_verdicts.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        rows = doc.get("verdicts") if isinstance(doc, dict) else doc
+        if isinstance(rows, dict):
+            rows = [dict(v, eventId=k) for k, v in rows.items()
+                    if isinstance(v, dict)]
+        for rec in rows or []:
+            if not isinstance(rec, dict):
+                continue
+            inner = rec.get("story_verdict")
+            merged = dict(inner) if isinstance(inner, dict) else {}
+            merged.update({k: v for k, v in rec.items()
+                           if k != "story_verdict" and v is not None})
+            eid = merged.get("eventId") or rec.get("eventId")
+            if eid:
+                records[eid] = merged
+        if records:
+            source = "story_verdicts.json outer records (%d) merged " \
+                     "with inner story_verdict" % len(records)
+    except FileNotFoundError:
+        pass
+    except Exception as exc:  # noqa: BLE001 - recorded, never blocks
+        source = "story_verdicts.json unreadable (%s: %s); " \
+                 "story_by_eid argument only" % (type(exc).__name__, exc)
+    for eid, story in (story_by_eid or {}).items():
+        if not isinstance(story, dict):
+            continue
+        merged = dict(story)
+        merged.update({k: v for k, v in records.get(eid, {}).items()
+                       if v is not None})
+        records[eid] = merged
+    return records, source
+
+
 def _candidate_rows(entry, verdict):
     """Normalise batch candidates to p1_selector_shadow's input shape."""
     rows = []
@@ -218,15 +268,18 @@ def run_p1_shadows(run_dir, verdicts, candidates_by_eid, events_by_id,
         return report
     verdict_by_eid = {v.get("eventId"): v for v in verdicts or []
                       if isinstance(v, dict)}
-    story_by_eid = story_by_eid or {}
+    story_records, story_source = _story_records(run_dir, story_by_eid)
+    report["story_source"] = story_source
+    report["story_fixtures"] = len(story_records)
 
-    # --- NB corners -------------------------------------------------------
+    # --- NB corners (live recording; corners flag OFF for selections) -----
     try:
         import nb_corners_shadow as nb
-        fixtures = []
-        for eid, story in story_by_eid.items():
-            if not isinstance(story, dict):
-                continue
+        fixtures, skips = [], {"missing_mu_corners": 0}
+        for eid, story in story_records.items():
+            if not (_num(story.get("mu_corners_home"))
+                    and _num(story.get("mu_corners_away"))):
+                skips["missing_mu_corners"] += 1
             fixtures.append({
                 "event_id": eid, "league": story.get("league"),
                 "mu_home": story.get("mu_corners_home"),
@@ -236,13 +289,28 @@ def run_p1_shadows(run_dir, verdicts, candidates_by_eid, events_by_id,
         n = nb.write_shadow_log(fixtures, os.path.join(run_dir, nb.LOG_NAME))
         recs = [nb.shadow_record(f) for f in fixtures] if nb.enabled() else []
         rows = sum(len(r["rows"]) for r in recs if r)
+        skips["recorded_no_offered_corners_lines"] = \
+            sum(1 for r in recs if r and not r["rows"])
         report["slices"]["nb_corners"] = {
+            "fixtures_seen": len(fixtures),
             "fixtures_recorded": n, "rows": rows,
             "fixtures_with_offered_corners_lines":
                 sum(1 for r in recs if r and r["rows"]),
+            "skip_reasons": skips,
             "log": nb.LOG_NAME,
-            "mu_source": "story_verdicts mu_corners_home/away",
+            "mu_source": "story_verdicts outer mu_corners_home/away",
+            "corners_flag": "OFF for selections; model rows record live",
             "killed": not nb.enabled()}
+        if nb.enabled() and fixtures and n == 0:
+            report["errors"]["nb_corners_empty"] = (
+                "EMPTY: 0/%d fixtures recorded, sidecar header-only "
+                "(skips=%s, story_source=%s) -- wiring/input defect, "
+                "not a quiet day" % (len(fixtures), skips, story_source))
+        elif nb.enabled() and n and rows == 0:
+            report["errors"]["nb_corners_no_rows"] = (
+                "NO ROWS: %d fixtures recorded but 0 offered-line rows "
+                "(skips=%s) -- corners markets not reaching the writer"
+                % (n, skips))
     except Exception as exc:  # noqa: BLE001 - shadow must never block board
         report["errors"]["nb_corners"] = "%s: %s" % (type(exc).__name__, exc)
 
@@ -250,11 +318,12 @@ def run_p1_shadows(run_dir, verdicts, candidates_by_eid, events_by_id,
     try:
         import dixon_coles_shadow as dc
         fixtures, draw_shifts, serial = [], [], []
-        for eid, story in story_by_eid.items():
-            if not isinstance(story, dict):
-                continue
+        dc_skips = {"missing_lambda": 0}
+        for eid, story in story_records.items():
             lam_h = story.get("lambda_home", story.get("mu_home"))
             lam_a = story.get("lambda_away", story.get("mu_away"))
+            if not (_num(lam_h) and _num(lam_a)):
+                dc_skips["missing_lambda"] += 1
             fixtures.append({"event_id": eid, "league": story.get("league"),
                              "lam_home": lam_h, "lam_away": lam_a})
             if _num(lam_h) and _num(lam_a):
@@ -271,8 +340,16 @@ def run_p1_shadows(run_dir, verdicts, candidates_by_eid, events_by_id,
                         serial.append(v)
         n = dc.write_shadow_log(fixtures, os.path.join(run_dir, dc.LOG_NAME))
         report["slices"]["dixon_coles"] = {
-            "fixtures_recorded": n, "log": dc.LOG_NAME, "rho": dc.DEFAULT_RHO,
+            "fixtures_seen": len(fixtures),
+            "fixtures_recorded": n, "rows": n,
+            "skip_reasons": dc_skips,
+            "log": dc.LOG_NAME, "rho": dc.DEFAULT_RHO,
             "rho_fitted": False, "killed": not dc.enabled()}
+        if dc.enabled() and fixtures and n == 0:
+            report["errors"]["dixon_coles_empty"] = (
+                "EMPTY: 0/%d fixtures recorded, sidecar header-only "
+                "(skips=%s, story_source=%s) -- wiring/input defect, "
+                "not a quiet day" % (len(fixtures), dc_skips, story_source))
         report["slices"]["p3_conditional_dependence"] = {
             "note": "diagnostic only; no conditional-dependence model fitted",
             "dc_rho": dc.DEFAULT_RHO,
@@ -322,11 +399,25 @@ def run_p1_shadows(run_dir, verdicts, candidates_by_eid, events_by_id,
     # --- Hypothesis registry validation (record; preflight gates it) ------
     try:
         import hypothesis_registry as hr
-        registry = hr.load()
+        registry, reg_path, searched = hr.load_resolved(run_dir=run_dir)
         errors = hr.validate(registry)
+        # Materialise the registry into the run folder so the board
+        # artifact is self-contained (14 Dec: module copied flat into
+        # the run folder, karpathy-loop/ was not, load() died).
+        run_copy = os.path.join(run_dir, "karpathy-loop",
+                                "hypothesis_registry.json")
+        materialised = False
+        if os.path.abspath(reg_path) != os.path.abspath(run_copy):
+            hr.save(registry, run_copy)
+            materialised = True
         report["slices"]["hypothesis_registry"] = {
             "hypotheses": len(registry.get("hypotheses") or []),
-            "validation_errors": errors}
+            "validation_errors": errors,
+            "source_path": reg_path, "searched": searched,
+            "run_folder_copy": run_copy, "materialised": materialised}
+        if errors:
+            report["errors"]["hypothesis_registry_invalid"] = \
+                "; ".join(errors)
     except Exception as exc:  # noqa: BLE001
         report["errors"]["hypothesis_registry"] = "%s: %s" % (type(exc).__name__, exc)
 
