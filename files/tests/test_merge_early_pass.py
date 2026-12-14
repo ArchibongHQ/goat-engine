@@ -134,6 +134,16 @@ class TestReaddEarlyFixtures(unittest.TestCase):
             self.assertEqual(r["ko"], "2026-12-07 00:30:00+01:00")
             self.assertEqual(r["markets"], 1734)
 
+    def test_already_present_fixture_gets_early_flags(self):
+        early = [_early_rec("sr:match:10000000")]
+        kept = [_kept_rec("sr:match:10000000")]
+        work = self._workdir(early, cache_ids=["sr:match:10000000"])
+        out, rep = mep.readd_early_fixtures(kept, work, RUN_DATE)
+        self.assertEqual(rep["n_early_already_present"], 1)
+        self.assertEqual(rep["n_early_readded"], 0)
+        self.assertTrue(out[0]["early_pass_window"])
+        self.assertTrue(out[0]["early_pass_done"])
+
     def test_done_false_without_odds_cache(self):
         # No early_odds_<mno>.json on disk: the flag is False so
         # acquire.py live-fetches instead of stranding the fixture
