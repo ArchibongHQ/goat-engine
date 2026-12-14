@@ -150,8 +150,9 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_13_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 13)
+    def test_config_loads_and_has_14_slips(self):
+        # 14 approved incl. top_5 + goal_rush (13 Dec 2026).
+        self.assertEqual(len(self.cfg["approved_slips"]), 14)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -241,9 +242,9 @@ class TestXgSlipSynthetic(unittest.TestCase):
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 
     def test_labelled_xg_legs_rank_behind_clean(self):
-        # C-plus (F-350/F-351): audit NOT_SUPPORTED, hard M1 and a
-        # calibrated edge below -5.0 are ranking-penalty labels;
-        # labelled xG legs enter behind the clean legs.
+        # Slice 2 P0: NOT_SUPPORTED is board-only quarantine (absent
+        # from the slip); hard M1 / negative edge are penalty labels
+        # ranking behind clean legs.
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(3)]
         vs.append(make_verdict(10, combined=99.0, xg=xg(),
@@ -256,15 +257,17 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
         out = slip_builder.build_slips(vs, None, self.cfg)
         slip = out["xg_10"]
-        self.assertEqual(len(slip["legs"]), 6)
-        # Verifier-labelled legs (10, 11) rank behind every
+        self.assertEqual(len(slip["legs"]), 5)
+        self.assertNotIn("sr:match:91000010",
+                         {v["eventId"] for v in slip["legs"]})
+        # Verifier-labelled leg (11) ranks behind every
         # unlabelled leg; the negative-edge leg (12) carries no
         # gate label on this synthetic board, so it ranks on score.
         self.assertEqual({v["eventId"] for v in slip["legs"][:4]},
                          {"sr:match:91000000", "sr:match:91000001",
                           "sr:match:91000002", "sr:match:91000012"})
         self.assertEqual({v["eventId"] for v in slip["legs"][4:]},
-                         {"sr:match:91000010", "sr:match:91000011"})
+                         {"sr:match:91000011"})
 
     def test_empty_when_no_verdict_carries_xg(self):
         # Until the analysis writes verdict["xg"] (issue #2), the slip
@@ -294,28 +297,27 @@ class TestXgSlipProof(unittest.TestCase):
         cls.built = slip_builder.build_slips(cls.verdicts, cfg=cls.cfg)
 
     def test_xg_slip_fills_10_of_10_on_5_dec(self):
-        # C-plus (F-350/F-351): every assigned selection is
-        # slip-eligible (labels penalty-rank), and FotMob xG counts
-        # for presence (F-351), so the 5 Dec xG pool is 77 and the
-        # slip fills its 10 cleanest-first.
+        # Slice 2 P0 quarantine: unsupported picks are board-only,
+        # so the 5 Dec eligible xG pool is 62 (was 77 pre-quarantine)
+        # and the slip fills its 10 cleanest-first.
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
-        self.assertEqual(len(with_xg), 77,
-                         "5 Dec board: 77 eligible legs carry xG")
+        self.assertEqual(len(with_xg), 62,
+                         "5 Dec board: 62 eligible legs carry xG")
         self.assertEqual(len(xg_slip["legs"]), 10)
         self.assertIsNone(xg_slip["shortfall"])
         for v in xg_slip["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
-        self.assertAlmostEqual(xg_slip["combined_odds"], 3.54, places=2)
+        self.assertAlmostEqual(xg_slip["combined_odds"], 3.88, places=2)  # quarantine pool
         self.assertEqual(
             [v["eventId"] for v in xg_slip["legs"]],
-            ["sr:match:73018778", "sr:match:72204004", "sr:match:72201756",
-             "sr:match:72340112", "sr:match:72083170", "sr:match:72204000",
+            ["sr:match:73018778", "sr:match:72340112", "sr:match:72204000",
              "sr:match:72201762", "sr:match:72340110", "sr:match:72346448",
-             "sr:match:72201754"])
+             "sr:match:72201754", "sr:match:72346456", "sr:match:67015512",
+             "sr:match:72202754"])
 
-    def test_board_has_12_slips_in_board_order_flag_off(self):
+    def test_board_has_13_slips_in_board_order_flag_off(self):
         # Flag OFF (default): top_5 builds only when the Phase 4 flag
         # is ON, so the built board is the 12-slip base in board
         # order; the flag-ON 13-slip board is pinned in
@@ -323,7 +325,7 @@ class TestXgSlipProof(unittest.TestCase):
         self.assertEqual(list(self.built),
                          [n for n in self.cfg["approved_slips"]
                           if n != "top_5"])
-        self.assertEqual(len(self.built), 12)
+        self.assertEqual(len(self.built), 13)
 
 
 if __name__ == "__main__":
