@@ -1,0 +1,384 @@
+"""Full candidate log (P0-3, 14 Dec 2026).
+
+PR #243's coverage ledger is a per-family funnel (offered -> priced ->
+candidate -> selectable counts). It does NOT log every offered
+(fixture, market, line) with price / model p / market p / selected --
+so shadow comparisons and learning are censored by the selector's
+blind spots. This module fills that gap, LIVE in the pipeline
+(Peter override 14 Dec 2026 02:16 WAT: don't shadow, go live):
+build_report.py builds the log on every board build, writes it into
+the run folder and prints the H3 edge distribution on the board.
+Kill switch: GOAT_CANDIDATE_LOG=0 disables the write. It never
+changes any selection, score or slip -- measurement only.
+
+One row per offered outcome: every market entry with status 0 in
+events.json, every outcome in it. Row count therefore equals the
+SportyBet offered count by construction, and validate_rows() proves
+it against an independent recount.
+
+Fields per row: run_date, event_id, market, market_id, specifier
+(candidate's, when priced), outcome (the line lives in the label,
+e.g. "Over 2.5"), odds (price), market_p (book outcomes_probability
+when present, else proportional devig of the market's outcomes --
+method labelled in market_p_method, never silently mixed), model_p /
+family / raw_edge_pts / value_edge_pts / edge_comp / combined /
+eligible / in_set (from the batch candidate snapshots; None when the
+selector never priced that line -- recorded, never invented),
+priced, selected (the verdict's pick), offered.
+
+Storage design (rolling 90d full log, candidate table permanent):
+- Full offered log: one gzip JSONL per run date,
+  <out>/candidate_log_<date>.jsonl.gz. prune_full_log() deletes
+  files older than 90 days. At ~1.3k market entries/fixture this is
+  the bulky tier, hence rolling.
+- Candidate table: SQLite <out>/candidate_table.db, table
+  candidate_rows, priced rows only, PRIMARY KEY
+  (run_date, event_id, market, specifier, outcome), upserted, never
+  pruned. This is the permanent learning/shadow-comparison record.
+
+CLI (read-only over a recorded run folder; writes only with --out):
+    python3 candidate_log.py <run-dir> [--sample N] [--out DIR]
+prints a JSON summary; --sample N restricts to the first N fixtures
+(the 50-fixture row-count test) and still proves rows == offered.
+"""
+import glob
+import gzip
+import json
+import os
+import sqlite3
+import sys
+from datetime import date, timedelta
+
+__all__ = ["enabled", "enumerate_offered", "build_rows", "validate_rows",
+           "write_log", "prune_full_log", "load_run", "load_candidates",
+           "summarise"]
+
+FLAG = "GOAT_CANDIDATE_LOG"
+FULL_LOG_RETENTION_DAYS = 90
+
+
+def enabled(env=None):
+    """Live by default (14 Dec override); GOAT_CANDIDATE_LOG=0 is
+    the kill switch."""
+    return (env or os.environ).get(FLAG, "").strip().lower() not in (
+        "0", "false", "no", "off")
+
+
+def _market_p(market, outcome, odds):
+    """(market_p, method). Book probability first; proportional
+    devig fallback over this market entry's outcomes."""
+    probs = market.get("outcomes_probability") or {}
+    p = probs.get(outcome)
+    if isinstance(p, (int, float)) and 0 < p < 1:
+        return round(float(p), 6), "book_outcomes_probability"
+    outs = market.get("outcomes") or {}
+    inv = {k: 1.0 / v for k, v in outs.items()
+           if isinstance(v, (int, float)) and v > 1}
+    if outcome in inv and sum(inv.values()) > 0:
+        return round(inv[outcome] / sum(inv.values()), 6), \
+            "proportional_devig"
+    if isinstance(odds, (int, float)) and odds > 1:
+        return round(1.0 / odds, 6), "raw_implied_no_devig"
+    return None, "unavailable"
+
+
+def enumerate_offered(events):
+    """Every offered (fixture, market, line): one skeleton row per
+    outcome of every status-0 market entry."""
+    rows = []
+    for ev in events or []:
+        eid = ev.get("eventId")
+        for m in ((ev.get("odds") or {}).get("markets") or []):
+            if m.get("status") not in (0, None):
+                continue
+            for outcome, odds in (m.get("outcomes") or {}).items():
+                mp, method = _market_p(m, outcome, odds)
+                rows.append({
+                    "event_id": eid, "market": m.get("name"),
+                    "market_id": str(m.get("id")) if m.get("id") is not None else None,
+                    "specifier": None, "outcome": outcome,
+                    "odds": odds, "market_p": mp,
+                    "market_p_method": method,
+                    "model_p": None, "family": None,
+                    "raw_edge_pts": None, "value_edge_pts": None,
+                    "edge_comp": None, "combined": None,
+                    "eligible": None, "in_set": None,
+                    "priced": False, "selected": False, "offered": True,
+                })
+    return rows
+
+
+def _cand_key(eid, market, outcome):
+    return (eid, market, outcome)
+
+
+def build_rows(events, candidates, verdicts, run_date=None):
+    """Offered rows joined with priced candidates and the selection.
+
+    candidates: iterable of candidate dicts (batch snapshots; each
+    carries eid/market_name|market/specifier/outcome/not_lose|raw/
+    imp/edge/score{value_edge,edge_comp,total}/eligible/in_set).
+    verdicts: verdict dicts; SELECTION rows mark selected=True.
+    Candidates matching no offered row are appended with
+    offered=False (a contradiction validate_rows reports, never
+    silently dropped). Duplicate offered keys keep every row; the
+    candidate joins the first unmatched one.
+    """
+    rows = enumerate_offered(events)
+    index = {}
+    for r in rows:
+        index.setdefault(_cand_key(r["event_id"], r["market"],
+                                   r["outcome"]), []).append(r)
+    unmatched_cands = []
+    for c in candidates or []:
+        # Batch shapes differ (13 Dec): batches 1-3 nest score{};
+        # batch 4 wraps the full candidate in ref{}; batch 5 carries
+        # raw_edge/value_edge/combined_score/score_breakdown at top
+        # level; batch 6 raw is a percent and in_set is inset.
+        if isinstance(c.get("ref"), dict):
+            merged = dict(c["ref"])
+            # top-level edge there is the calibrated value_edge;
+            # ref.edge is the raw edge -- never overwrite it
+            merged.update({k: v for k, v in c.items()
+                           if k not in ("ref", "edge") and v is not None})
+            c = merged
+        key = _cand_key(c.get("eid") or c.get("event_id"),
+                        c.get("market_name") or c.get("market"),
+                        c.get("outcome"))
+        target = None
+        for r in index.get(key, []):
+            if not r["priced"]:
+                target = r
+                break
+        score = c.get("score") or {}
+        breakdown = score.get("breakdown") or c.get("score_breakdown") or {}
+        model_p = c.get("not_lose", c.get("raw"))
+        if model_p is None and c.get("raw_prob") is not None:
+            model_p = c["raw_prob"] / 100.0
+        elif model_p is not None and model_p > 1:
+            model_p = model_p / 100.0
+        raw_edge = c.get("raw_edge", c.get("edge"))
+        fields = {
+            "specifier": c.get("specifier") or "",
+            "model_p": (round(float(model_p), 6)
+                        if model_p is not None else None),
+            "family": c.get("family"),
+            "raw_edge_pts": (round(float(raw_edge), 3)
+                             if raw_edge is not None else None),
+            "value_edge_pts": score.get("value_edge",
+                                        c.get("value_edge")),
+            "edge_comp": score.get("edge_comp", breakdown.get("edge")),
+            "combined": score.get("total", c.get(
+                "combined", c.get("combined_score"))),
+            "eligible": c.get("eligible"),
+            "in_set": c.get("in_set", c.get("inset")),
+            "priced": True,
+        }
+        if target is None:
+            unmatched_cands.append(c)
+            rows.append(dict(
+                event_id=key[0], market=key[1], market_id=None,
+                outcome=key[2], odds=c.get("odds"),
+                market_p=(round(float(c["imp"]), 6)
+                          if c.get("imp") is not None else None),
+                market_p_method="candidate_imp",
+                selected=False, offered=False, **fields))
+        else:
+            target.update(fields)
+    selected_keys = set()
+    for v in verdicts or []:
+        if v.get("verdict") == "SELECTION":
+            selected_keys.add(_cand_key(v.get("eventId"),
+                                        v.get("market"),
+                                        v.get("outcome")))
+    for r in rows:
+        if _cand_key(r["event_id"], r["market"], r["outcome"]) \
+                in selected_keys and r["offered"]:
+            r["selected"] = True
+            selected_keys.discard(
+                _cand_key(r["event_id"], r["market"], r["outcome"]))
+    if run_date:
+        for r in rows:
+            r["run_date"] = run_date
+    return rows, {"unmatched_candidates": len(unmatched_cands),
+                  "unmatched_selections": len(selected_keys)}
+
+
+def validate_rows(rows, events):
+    """Independent recount: offered rows must equal the offered
+    outcome count in events. Returns list of problems ([] = pass)."""
+    offered = 0
+    for ev in events or []:
+        for m in ((ev.get("odds") or {}).get("markets") or []):
+            if m.get("status") in (0, None):
+                offered += len(m.get("outcomes") or {})
+    logged = sum(1 for r in rows if r.get("offered"))
+    problems = []
+    if logged != offered:
+        problems.append("offered rows %d != SportyBet offered %d"
+                        % (logged, offered))
+    for r in rows:
+        if r.get("priced") and r.get("model_p") is None:
+            problems.append("priced row without model_p: %s %s %s"
+                            % (r["event_id"], r["market"], r["outcome"]))
+            break
+        if r.get("selected") and not r.get("offered"):
+            problems.append("selected row not offered: %s %s %s"
+                            % (r["event_id"], r["market"], r["outcome"]))
+            break
+    return problems
+
+
+def summarise(rows, extra=None):
+    priced = [r for r in rows if r["priced"]]
+    out = {
+        "rows": len(rows),
+        "offered_rows": sum(1 for r in rows if r["offered"]),
+        "priced_rows": len(priced),
+        "priced_share_of_offered": (
+            round(len(priced) / max(1, sum(1 for r in rows
+                                           if r["offered"])), 4)),
+        "selected_rows": sum(1 for r in rows if r["selected"]),
+        "fixtures": len({r["event_id"] for r in rows}),
+        "market_p_methods": {},
+    }
+    for r in rows:
+        out["market_p_methods"][r["market_p_method"]] = \
+            out["market_p_methods"].get(r["market_p_method"], 0) + 1
+    if extra:
+        out.update(extra)
+    return out
+
+
+_CANDIDATE_TABLE = """
+CREATE TABLE IF NOT EXISTS candidate_rows (
+    run_date TEXT, event_id TEXT, market TEXT, specifier TEXT,
+    outcome TEXT, market_id TEXT, odds REAL, market_p REAL,
+    market_p_method TEXT, model_p REAL, family TEXT,
+    raw_edge_pts REAL, value_edge_pts REAL, edge_comp REAL,
+    combined REAL, eligible INTEGER, in_set INTEGER,
+    selected INTEGER, offered INTEGER,
+    PRIMARY KEY (run_date, event_id, market, specifier, outcome))
+"""
+
+
+def write_log(rows, out_dir, run_date, env=None, force=False):
+    """Live write: full gzip JSONL (rolling) + permanent priced
+    candidate table. No-op returning None only under the kill
+    switch (force=True is the explicit CLI path)."""
+    if not force and not enabled(env):
+        return None
+    os.makedirs(out_dir, exist_ok=True)
+    full_path = os.path.join(
+        out_dir, "candidate_log_%s.jsonl.gz" % run_date)
+    tmp = full_path + ".tmp"
+    with gzip.open(tmp, "wt") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    os.replace(tmp, full_path)
+    db_path = os.path.join(out_dir, "candidate_table.db")
+    con = sqlite3.connect(db_path)
+    try:
+        con.execute(_CANDIDATE_TABLE)
+        con.executemany(
+            "INSERT OR REPLACE INTO candidate_rows VALUES "
+            "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(run_date, r["event_id"], r["market"], r["specifier"] or "",
+              r["outcome"], r["market_id"], r["odds"], r["market_p"],
+              r["market_p_method"], r["model_p"], r["family"],
+              r["raw_edge_pts"], r["value_edge_pts"], r["edge_comp"],
+              r["combined"],
+              None if r["eligible"] is None else int(bool(r["eligible"])),
+              None if r["in_set"] is None else int(bool(r["in_set"])),
+              int(bool(r["selected"])), int(bool(r["offered"])))
+             for r in rows if r["priced"]])
+        con.commit()
+        n = con.execute("SELECT COUNT(*) FROM candidate_rows").fetchone()[0]
+    finally:
+        con.close()
+    return {"full_log": full_path, "candidate_table": db_path,
+            "candidate_table_rows": n}
+
+
+def prune_full_log(out_dir, today=None,
+                   retention_days=FULL_LOG_RETENTION_DAYS):
+    """Delete full-log files older than retention. The candidate
+    table is permanent and never touched. Returns deleted paths."""
+    today = today or date.today()
+    cutoff = today - timedelta(days=retention_days)
+    deleted = []
+    for path in glob.glob(os.path.join(out_dir,
+                                       "candidate_log_*.jsonl.gz")):
+        stamp = os.path.basename(path)[len("candidate_log_"):-len(".jsonl.gz")]
+        try:
+            d = date.fromisoformat(stamp)
+        except ValueError:
+            continue
+        if d < cutoff:
+            os.remove(path)
+            deleted.append(path)
+    return deleted
+
+
+def load_candidates(run_dir, ids=None):
+    """All batch candidate snapshots under <run_dir>/analysis_results."""
+    candidates = []
+    for path in sorted(glob.glob(os.path.join(
+            run_dir, "analysis_results", "batch_*_candidates.json"))):
+        with open(path) as f:
+            snap = json.load(f)
+        for eid, payload in snap.items():
+            if ids is not None and eid not in ids:
+                continue
+            for c in payload.get("cands") or []:
+                c.setdefault("eid", eid)
+                candidates.append(c)
+    return candidates
+
+
+def load_run(run_dir, sample=None):
+    """(events, candidates, verdicts, run_date) from a run folder."""
+    with open(os.path.join(run_dir, "events.json")) as f:
+        events = json.load(f)
+    verdicts = []
+    vpath = os.path.join(run_dir, "verdicts.json")
+    if os.path.exists(vpath):
+        with open(vpath) as f:
+            data = json.load(f)
+        verdicts = data["verdicts"] if isinstance(data, dict) else data
+    if sample:
+        events = events[:sample]
+        ids = {e.get("eventId") for e in events}
+        verdicts = [v for v in verdicts if v.get("eventId") in ids]
+    else:
+        ids = None
+    candidates = load_candidates(run_dir, ids)
+    run_date = os.path.basename(os.path.normpath(run_dir))
+    return events, candidates, verdicts, run_date
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    sample = out_dir = None
+    if "--sample" in args:
+        i = args.index("--sample")
+        sample = int(args[i + 1])
+        del args[i:i + 2]
+    if "--out" in args:
+        i = args.index("--out")
+        out_dir = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 1:
+        sys.exit("usage: candidate_log.py <run-dir> [--sample N] [--out DIR]")
+    events, candidates, verdicts, run_date = load_run(args[0], sample)
+    rows, extra = build_rows(events, candidates, verdicts, run_date)
+    problems = validate_rows(rows, events)
+    summary = summarise(rows, extra)
+    summary["run_date"] = run_date
+    summary["validation"] = problems or "PASS rows == offered"
+    if out_dir:
+        summary["written"] = write_log(rows, out_dir, run_date,
+                                       force=True)
+        summary["pruned"] = prune_full_log(out_dir)
+    print(json.dumps(summary, indent=1))
+    sys.exit(1 if problems else 0)
