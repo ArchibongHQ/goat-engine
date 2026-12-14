@@ -215,7 +215,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         log = json.load(open(os.path.join(
             self.out_dir, "booking_2026-12-02.json")))
         self.assertEqual(sorted(log["slips"]),
-                         sorted(["three_odds", "hundred_odds",
+                         sorted(["three_odds", "goal_rush", "hundred_odds",
                                  "thousand_odds", "lottery_ticket",
                                  "twenty_thousand_odds", "defensible_10",
                                  "match_result_10", "halves_10",
