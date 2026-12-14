@@ -27,12 +27,16 @@ def verdict(**kw):
          "raw_prob": 80, "raw_edge": 5.0, "confidence": 70, "implied_prob": 0.77,
          "combined_score": 70.0, "previews_found": 10, "thin_data": False,
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70, "lowvar": 70, "news": 70},
-         "evaluated_families": {"1x2": "x", "double_chance": "x", "draw_no_bet": "x",
-                                "asian_handicap": "x", "handicap_3way": "x", "totals": "x",
-                                "asian_totals": "x", "team_totals": "x", "btts": "x",
-                                "both_halves": "x", "halves": "x", "result_and_totals": "x",
-                                "goal_bounds": "x", "to_qualify": "x", "corners": "x",
-                                "cards_shots_fouls_offsides": "x"},
+         # Real shape: dict per family with combined_score; the selected
+         # family carries selected + best_line (coverage-API funnel).
+         "evaluated_families": {k: {"combined_score": 0.0} for k in (
+                                "1x2", "double_chance", "draw_no_bet",
+                                "asian_handicap", "handicap_3way", "asian_totals",
+                                "team_totals", "btts", "both_halves", "halves",
+                                "result_and_totals", "goal_bounds", "to_qualify",
+                                "corners", "cards_shots_fouls_offsides")} | {
+                                "totals": {"combined_score": 70.0, "selected": True,
+                                           "best_line": "Over 1.5"}},
          "pivoted": False,
          # F-348/F-349: board_gate stamps every selection.
          "gate_labels": [], "slip_eligible": True,
@@ -1047,7 +1051,8 @@ class TestPhase1Families(ChecklistCase):
             self.assertIn(key, rc.CANONICAL)
 
     def test_phase1_board_passes_an_checklist(self):
-        ef = {k: "x" for k in rc.CANONICAL}
+        ef = {k: {"combined_score": 0.0} for k in rc.CANONICAL}
+        ef["totals"] = {"combined_score": 70.0, "selected": True, "best_line": "Over 1.5"}
         self.vs = [verdict(evaluated_families=ef)]
         self.ev = [event(odds={"markets": [
             {"name": "1X2"}, {"name": "Over/Under"},
