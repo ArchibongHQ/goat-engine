@@ -55,9 +55,12 @@ class PreflightCase(unittest.TestCase):
         return [n for c in checks if c.status == "FAIL" for n in c.notes]
 
     def test_clean_tree_passes(self):
-        checks = pf.run_all(self.run, self.live, self.repo)
+        checks = pf.run_all(self.run, self.live, self.repo, env={})
+        # (h) SHA gate SKIPs with no recorded release — never a PASS;
+        # (g) registry SKIPs absent in the fixture tree.
         self.assertEqual([c.status for c in checks],
-                         ["PASS"] * len(checks), self._faults(checks))
+                         ["PASS"] * 5 + ["SKIP", "PASS", "SKIP"],
+                         self._faults(checks))
 
     def test_stale_template_fails_naming_it(self):
         """Seeded fault (F-257 shape): live template says one fewer

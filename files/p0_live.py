@@ -455,16 +455,16 @@ def bundle_commit(verdicts, date, run_dir):
                          "outcome": v.get("outcome"), "odds": v.get("odds")}
                         for v in verdicts if v.get("verdict") == "SELECTION"]}
     path = os.path.join(run_dir, "bundle_ledger.jsonl")
-    prev = ledger.GENESIS
-    if os.path.exists(path):
-        lines = [l for l in open(path) if l.strip()]
-        if lines:
-            prev = json.loads(lines[-1]).get("entry_hash", prev)
-    entry = ledger.commit(bundle, prev_hash=prev,
-                          committed_at=datetime.now(timezone.utc).isoformat())
     env = dict(os.environ)
     env.setdefault("GOAT_BUNDLE_LEDGER", "on")
-    written = ledger.append_entry(path, entry, env=env)
+    kickoffs = [v.get("kickoff_wat") for v in verdicts
+                if v.get("verdict") == "SELECTION" and v.get("kickoff_wat")]
+    # append_commitment verifies the chain before extending it, is
+    # idempotent on an identical re-run bundle, and records a changed
+    # same-date bundle as superseding the prior commitment.
+    entry, written = ledger.append_commitment(
+        path, bundle, committed_at=datetime.now(timezone.utc).isoformat(),
+        env=env, earliest_kickoff=min(kickoffs) if kickoffs else None)
     return {"entry": entry, "written": written, "path": path,
             "bundle_picks": len(bundle["picks"])}
 
