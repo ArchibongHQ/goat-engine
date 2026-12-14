@@ -12,7 +12,10 @@ class Cplus(unittest.TestCase):
         v={"verdict":"SELECTION","eventId":"sr:match:1","market":"1X2","outcome":"Home","ev_value":-5,"value_edge":-2,"confidence":30,"gate_labels":["negative_ev"],"slip_eligible":False,"combined_score":10}
         board_gate._label_selection(v,["negative_ev"])
         self.assertTrue(v["slip_eligible"]); self.assertLess(v["ranking_edge"],10)
-        self.assertTrue(slip_builder.eligibility(v, slip_builder.load_config())[0])
+        # Slice 2 P0 (a0949f1): conf<40 + edge<=0/neg EV is board-only
+        # quarantine — assigned and labelled, never on a slip.
+        ok,reason=slip_builder.eligibility(v, slip_builder.load_config())
+        self.assertFalse(ok); self.assertIn("board_only_quarantine",reason)
     def test_m1_penalty_not_block(self):
         v={"verdict":"SELECTION","market":"1X2","outcome":"Home","goal_verifier":{"hard_codes":["M1"]},"gate_labels":["m1_hard_trigger"]}
         self.assertTrue(slip_builder.eligibility(v, slip_builder.load_config())[0])

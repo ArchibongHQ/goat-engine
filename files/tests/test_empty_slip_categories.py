@@ -125,12 +125,18 @@ class TestEligibilityPhase5(unittest.TestCase):
         self.assertEqual(self.elig(v), (True, "eligible"))
 
     def test_goal_both_and_weak_audit_eligible(self):
-        for audit in ("WEAKLY_SUPPORTED", "UNVERIFIABLE"):
-            v = mk(2, action="KEEP_LABELLED", trigger="GOAL_BOTH",
-                   audit=audit)
-            self.assertTrue(self.elig(v)[0], audit)
-            v = mk(3, audit=audit)
-            self.assertTrue(self.elig(v)[0], audit)
+        # WEAKLY_SUPPORTED is a penalty label; UNVERIFIABLE is
+        # board-only quarantine (Slice 2 P0, a0949f1).
+        v = mk(2, action="KEEP_LABELLED", trigger="GOAL_BOTH",
+               audit="WEAKLY_SUPPORTED")
+        self.assertTrue(self.elig(v)[0])
+        v = mk(3, audit="WEAKLY_SUPPORTED")
+        self.assertTrue(self.elig(v)[0])
+        for v in (mk(2, action="KEEP_LABELLED", trigger="GOAL_BOTH",
+                     audit="UNVERIFIABLE"), mk(3, audit="UNVERIFIABLE")):
+            ok, reason = self.elig(v)
+            self.assertFalse(ok)
+            self.assertIn("unsupported_audit", reason)
 
     def test_selfcheck_contradicted_without_hard_trigger_eligible(self):
         v = mk(4)
@@ -146,9 +152,11 @@ class TestEligibilityPhase5(unittest.TestCase):
         self.assertTrue(ok, reason)
 
     def test_not_supported_and_missing_verifier_labelled_eligible(self):
-        # C-plus: weak/absent evidence audit and a missing verifier
-        # block are labels, never exclusion.
-        self.assertTrue(self.elig(mk(6, audit="NOT_SUPPORTED"))[0])
+        # Slice 2 P0: NOT_SUPPORTED audit is board-only quarantine;
+        # a missing verifier block remains a label, never exclusion.
+        ok, reason = self.elig(mk(6, audit="NOT_SUPPORTED"))
+        self.assertFalse(ok)
+        self.assertIn("unsupported_audit", reason)
         v = mk(7)
         del v["goal_verifier"]
         self.assertTrue(self.elig(v)[0])

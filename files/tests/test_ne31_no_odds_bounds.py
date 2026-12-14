@@ -197,13 +197,13 @@ class TestSlipEligibilityNoBounds(unittest.TestCase):
 
     def test_not_supported_labelled_still_eligible(self):
         import slip_builder
-        # F-351 C-plus: verifier labels penalty-rank, never block
-        # slip eligibility — NOT_SUPPORTED and KEEP_LABELLED legs
-        # are both eligible like any other assigned leg.
+        # Slice 2 P0 supersedes F-351 here: NOT_SUPPORTED audit is
+        # board-only quarantine; KEEP_LABELLED alone still eligible.
         v = self._verdict(odds=1.50, raw_prob=70.0, raw_edge=5.0,
                           audit="NOT_SUPPORTED")
         ok, _reason = slip_builder.eligibility(v, {})
-        self.assertTrue(ok)
+        self.assertFalse(ok)
+        self.assertIn("unsupported_audit", _reason)
         v = self._verdict(odds=1.50, raw_prob=70.0, raw_edge=5.0,
                           action="KEEP_LABELLED")
         ok, _reason = slip_builder.eligibility(v, {})
