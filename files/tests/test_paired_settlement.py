@@ -149,5 +149,159 @@ class TestSettleRun(unittest.TestCase):
             self.assertEqual(killed, {"enabled": False})
 
 
+class TestShadowSlipsAndFlag(unittest.TestCase):
+    def test_shadow_slip_parity_and_no_booking(self):
+        # Same pool minus bonus: shadow legs are exactly the
+        # pre-bonus accumulate legs handed in; record-only by
+        # construction, no code can be minted from the record.
+        live = [_leg("sr:match:1", 1.30), _leg("sr:match:2", 1.25)]
+        without = [_leg("sr:match:1", 1.30), _leg("sr:match:3", 1.40)]
+        rec = ps.shadow_slip_record("2026-12-14", "three_odds",
+                                    live, without)
+        self.assertEqual([l["eventId"] for l in rec["shadow_legs"]],
+                         ["sr:match:1", "sr:match:3"])
+        self.assertFalse(rec["same_legs"])
+        self.assertTrue(rec["record_only"])
+        self.assertFalse(rec["bookable"])
+        self.assertIsNone(rec["booking_code"])
+        self.assertAlmostEqual(rec["shadow_combined_odds"], 1.30 * 1.40)
+        # No booker reads the shadow file.
+        here = os.path.dirname(os.path.abspath(__file__))
+        for name in ("book_slips_api.py", "book_main_slips.py",
+                     "book_early_slips.py"):
+            path = os.path.join(here, "..", name)
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    self.assertNotIn("goals_rich_shadow_slips",
+                                     f.read(), name)
+
+    def test_identity_first_pairing(self):
+        rows, uw, uwo = ps.paired_rows(
+            "2026-12-14", "goal_rush",
+            [_leg("sr:match:2"), _leg("sr:match:1")],
+            [_leg("sr:match:1"), _leg("sr:match:3")])
+        self.assertEqual((uw, uwo), (0, 0))
+        by_with = {r["with"]["eventId"]: r["without"]["eventId"]
+                   for r in rows}
+        self.assertEqual(by_with["sr:match:1"], "sr:match:1")
+        self.assertEqual(by_with["sr:match:2"], "sr:match:3")
+        self.assertTrue(all(r["source"] == "live" for r in rows))
+
+    def test_shadow_slip_settles_leg_by_leg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _run(tmp)
+            ps.record_shadow_slip(
+                run, "2026-12-14", "three_odds",
+                [_leg("sr:match:1", 1.30), _leg("sr:match:2", 1.25)],
+                [_leg("sr:match:1", 1.30), _leg("sr:match:3", 1.40)])
+            _write(os.path.join(run, "scores.json"), {"picks": [
+                {"eventId": "sr:match:1", "market": "Over/Under",
+                 "outcome": "Over 1.5", "result": "2-1",
+                 "grade": {"outcome": "W", "profit_units": 0.30},
+                 "clv": {}},
+                {"eventId": "sr:match:2", "market": "Over/Under",
+                 "outcome": "Over 1.5", "result": "1-0",
+                 "grade": {"outcome": "L", "profit_units": -1.0},
+                 "clv": {}},
+                {"eventId": "sr:match:3", "market": "1X2",
+                 "outcome": "Home", "result": "3-1",
+                 "grade": {"outcome": "W", "profit_units": 0.9},
+                 "clv": {}},
+            ]})
+            summary = ps.settle_shadow_slips(run)
+            self.assertEqual(summary["slips_settled"], 1)
+            settled = ps._read_jsonl(
+                os.path.join(run, ps.SHADOW_SETTLED_NAME))[0]
+            self.assertAlmostEqual(settled["live_profit_units"], -0.70)
+            self.assertAlmostEqual(settled["shadow_profit_units"],
+                                   0.30 + 0.40)
+            self.assertIsNone(settled["booking_code"])
+
+    def test_harm_flag_same_day_human_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _run(tmp)
+            report = {"status": "HARM",
+                      "primary_pooled": {"n": 40,
+                                         "mean_diff_per_unit": -0.5,
+                                         "cs_lo": -0.9, "cs_hi": -0.1},
+                      "delta_harm_per_unit": 0.02,
+                      "recommendation": "flag SAME DAY"}
+            path = ps.write_harm_flag(run, "2026-12-14", report)
+            self.assertTrue(os.path.exists(path))
+            with open(path, encoding="utf-8") as f:
+                flag = json.load(f)
+            self.assertTrue(flag["flagged_same_day"])
+            self.assertFalse(flag["kill_switch_flipped"])
+            self.assertTrue(flag["kill_switch_human_only"])
+            self.assertFalse(flag["decides"])
+            self.assertIsNone(ps.write_harm_flag(
+                run, "2026-12-14", {"status": "OK"}))
+
+
+class TestReconstruct(unittest.TestCase):
+    def _slips(self, run, note, legs, cat="three_odds"):
+        _write(os.path.join(run, "slips.json"),
+               {"date": "2026-12-13", "slips": [
+                   {"category": cat, "note": note, "legs": legs}]})
+
+    def test_shadow_mode_reconstruction_labelled_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _run(tmp, "2026-12-13")
+            legs = [{"eventId": "sr:match:1", "market": "Over/Under",
+                     "outcome": "Over 1.5", "odds": 1.20},
+                    {"eventId": "sr:match:2", "market": "Over/Under",
+                     "outcome": "Over 1.5", "odds": 1.25}]
+            self._slips(run, "goals-rich shadow (F-352): pool 10, "
+                        "bonused 3; would-be three_odds legs "
+                        "['sr:match:1', 'sr:match:9']; ranking-only",
+                        legs)
+            _write(os.path.join(run, "outcome_rows.json"), {"rows": [
+                {"eventId": "sr:match:1", "market": "Over/Under",
+                 "outcome": "Over 1.5", "grade": "W",
+                 "profit_units": 0.20, "result": "2-0"},
+                {"eventId": "sr:match:2", "market": "Over/Under",
+                 "outcome": "Over 1.5", "grade": "W",
+                 "profit_units": 0.25, "result": "3-0"},
+                {"eventId": "sr:match:9", "market": "Away O/U",
+                 "outcome": "Over 1.5", "grade": "L",
+                 "profit_units": -1.0, "result": "0-0"},
+            ]})
+            out = ps.reconstruct_pairs(run, "2026-12-13")
+            self.assertEqual(out["reconstructed"], 2)
+            self.assertEqual(out["settled"], 2)
+            rows = ps._read_jsonl(
+                os.path.join(run, ps.RECONSTRUCTED_NAME))
+            self.assertTrue(all(r["source"] == "reconstructed"
+                                for r in rows))
+            diffs = sorted(r["profit_with"] - r["profit_without"]
+                           for r in rows)
+            self.assertEqual(diffs, [-1.25, 0.0])
+            # never written into the live feed
+            self.assertFalse(os.path.exists(
+                os.path.join(run, ps.PAIRED_NAME)))
+
+    def test_promoted_bonused_not_reconstructable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _run(tmp, "2026-12-13")
+            self._slips(run, "goals-rich promoted (F-352): pool 10, "
+                        "bonused 2; would-be three_odds legs "
+                        "['sr:match:1']; ranking-only",
+                        [{"eventId": "sr:match:1", "odds": 1.20}])
+            out = ps.reconstruct_pairs(run, "2026-12-13")
+            self.assertEqual(out["reconstructed"], 0)
+            self.assertEqual(out["not_reconstructable"], 1)
+
+    def test_promoted_zero_bonus_pending(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _run(tmp, "2026-12-14")
+            self._slips(run, "goals-rich promoted (F-352): pool 22, "
+                        "bonused 0; would-be three_odds legs "
+                        "['sr:match:1']; ranking-only",
+                        [{"eventId": "sr:match:1", "odds": 1.20}])
+            out = ps.reconstruct_pairs(run, "2026-12-14")
+            self.assertEqual(out["reconstructed"], 1)
+            self.assertEqual(out["pending"], 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

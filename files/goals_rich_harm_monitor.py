@@ -160,8 +160,17 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
     legs}. Rows outside three_odds/goal_rush are counted and ignored
     (goals-rich is not promoted there). kill_switch is the current
     config value if known; it is reported, never changed.
+
+    Source separation (14 Dec 2026): rows labelled
+    source="reconstructed" (backfilled from slips notes/candidate
+    log, not recorded live at build) NEVER enter the primary pooled
+    verdict or its min-n count; they are summarised separately under
+    report["reconstructed"] so a backfill can inform but cannot
+    manufacture or dilute a HARM/OK verdict. Unlabelled rows are
+    live (the paired feed writes source="live").
     """
     by_cat = {c: [] for c in CATEGORIES}
+    recon_by_cat = {c: [] for c in CATEGORIES}
     ignored = invalid = 0
     days = set()
     for row in rows or []:
@@ -170,10 +179,14 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
             ignored += 1
             continue
         try:
-            by_cat[cat].append(paired_diff(row))
+            diff = paired_diff(row)
         except (TypeError, ValueError, KeyError):
             invalid += 1
             continue
+        if str(row.get("source") or "live") == "reconstructed":
+            recon_by_cat[cat].append(diff)
+            continue
+        by_cat[cat].append(diff)
         if row.get("date"):
             days.add(str(row["date"]))
 
@@ -196,10 +209,21 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
 
     pooled = by_cat["three_odds"] + by_cat["goal_rush"]
     primary = summarise(pooled)
+    recon_pooled = recon_by_cat["three_odds"] + recon_by_cat["goal_rush"]
     report = {
         "slice": "P0-6", "decides": False,
         "status": primary["status"],
         "primary_pooled": primary,
+        "n_live_paired_units": len(pooled),
+        "n_reconstructed_paired_units": len(recon_pooled),
+        "reconstructed": {
+            "pooled": summarise(recon_pooled),
+            "by_category": {c: summarise(recon_by_cat[c])
+                            for c in CATEGORIES},
+            "note": "reconstructed backfill only; excluded from the "
+                    "primary verdict and its min-n gate, never mixed "
+                    "silently with live pairs",
+        },
         "by_category": {c: summarise(by_cat[c]) for c in CATEGORIES},
         "scored_days": len(days),
         "rows_ignored_other_category": ignored,
