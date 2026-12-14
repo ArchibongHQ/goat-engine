@@ -1,5 +1,7 @@
 # GOAT AI — Game Outcome AI Technologies
 
+**GOAT AI is a daily football analysis service to help Nigerian football punters choose each day's selections from evidence instead of guesswork with a story-directed engine that analyses every fixture a Nigerian bookmaker offers and scores its own confidence against results.**
+
 Maintained by Peter Archibong (ArchibongHQ).
 
 <p>
