@@ -248,6 +248,19 @@ class RefreshSnapshotTest(unittest.TestCase):
         self.assertIn("18", seen["ids"])
         self.assertIn("sr:match:1", snapshot)
 
+    def test_batch_ok_ids_skip_per_event_refetch(self):
+        verdict = _verdict(odds=1.90)
+        stats = refresh_mod.batch_refresh(
+            [verdict], date="2026-12-14",
+            batch_fn=lambda ids: (
+                {"sr:match:1": (_payload(), FRESH_AT)}, 1))
+        self.assertEqual(stats["batch_ok_ids"], ["sr:match:1"])
+        calls = []
+        refresh_mod.refresh(
+            [verdict], lambda eid: calls.append(eid),
+            force_all=True, skip_event_ids=stats["batch_ok_ids"])
+        self.assertEqual(calls, [])
+
     def test_main_writes_snapshot_atomically_before_verdicts(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "verdicts.json"), "w") as f:

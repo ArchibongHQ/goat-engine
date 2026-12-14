@@ -464,7 +464,8 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn):
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
             include_candidates=False, max_candidates=0,
-            candidate_pace=None, force_all=False, snapshot=None):
+            candidate_pace=None, force_all=False, snapshot=None,
+            skip_event_ids=None):
     """Refresh odds in priority tiers; return counts.
 
     Tier 1: SELECTION with needs_odds_refresh (post-gate provisional
@@ -478,8 +479,10 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     Success clears needs_odds_refresh, recomputes de-vigged implied
     and coherence value/EV at the fresh price. Failure leaves the
     flag set (pending) -- fail closed, never silently ship stale."""
+    skip = set(skip_event_ids or ())
     sels = [v for v in verdicts if isinstance(v, dict)
-            and v.get("verdict") == "SELECTION"]
+            and v.get("verdict") == "SELECTION"
+            and v.get("eventId") not in skip]
     needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
                    key=_queue_priority)
     # F-346: already-fresh selections (batch/inventory check inside
@@ -749,7 +752,8 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
     by_event, requests = batch_fn(market_ids)
     source = "book_fresh_%s" % date if date else "book_fresh"
     stats = {"batch_queue": len(queue), "batch_requests": requests,
-             "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0}
+             "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0,
+             "batch_ok_ids": []}
     for verdict in sorted(queue, key=_queue_priority):
         got = by_event.get(verdict.get("eventId"))
         if not got or not _payload_usable(got[0]):
@@ -760,6 +764,7 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
         outcome = _apply_payload(verdict, got[0], got[1], source, now_fn)
         if outcome == "ok":
             stats["batch_ok"] += 1
+            stats["batch_ok_ids"].append(verdict.get("eventId"))
         elif verdict.get("verdict") == "SELECTION":
             mark_gone(verdict)
             stats["batch_gone"] += 1
@@ -908,7 +913,8 @@ def main(argv=None, fetch_fn=None):
                     max_candidates=args.max_candidates,
                     candidate_pace=args.candidate_pace,
                     force_all=args.force_all,
-                    snapshot=snapshot_payloads)
+                    snapshot=snapshot_payloads,
+                    skip_event_ids=batch_stats.get("batch_ok_ids"))
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
         report = apply_board_gate(verdicts, {}, {},
