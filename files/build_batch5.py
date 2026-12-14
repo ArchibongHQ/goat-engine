@@ -532,6 +532,13 @@ def build_model(eid):
     w = val(enc.get("match_context", {}), "weather")
     precip = w.get("precipitation_mm") if isinstance(w, dict) else None
     wind = w.get("wind_speed_kmh") if isinstance(w, dict) else None
+    # Audit 14 Dec 2026: provenance timestamps come from the packet
+    # cells, never hard-coded (rationales printed a stale 2 Dec
+    # retrieved_at over current values).
+    _wx_cell = (enc.get("match_context", {}) or {}).get("weather") or {}
+    weather_retrieved = _wx_cell.get("retrieved_at")
+    _elo_cell = (enc.get("elo", {}) or {}).get("home") or {}
+    elo_retrieved = _elo_cell.get("retrieved_at")
     bad_weather = bool((isinstance(precip, (int, float)) and precip >= 4.0) or
                        (isinstance(wind, (int, float)) and wind >= 40))
     elo_h = val(enc.get("elo", {}), "home"); elo_a = val(enc.get("elo", {}), "away")
@@ -567,6 +574,8 @@ def build_model(eid):
                 ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note,
                 h1=h1s, h2=h2s, a1=a1s, a2=a2s, ch=ch, ca=ca, sh=sh, sa=sa, corners_provenance=corners_provenance, sot_provenance=sot_provenance,
                 precip=precip, wind=wind, bad_weather=bad_weather,
+                weather_retrieved=weather_retrieved,
+                elo_retrieved=elo_retrieved,
                 elo_h=elo_h, elo_a=elo_a, covered=covered, adequate=adequate,
                 h_gf=h_gf, a_gf=a_gf, h_ga=h_ga, a_ga=a_ga,
                 h_ppg=val(h_perf, "ppg"), a_ppg=val(a_perf, "ppg"),
@@ -1867,18 +1876,18 @@ def rationale_text(eid, M, pick_c, pivoted, orig_under, tier):
         ms_txt = f" MSport comparison 1X2 {m1.get('Home')}/{m1.get('Draw')}/{m1.get('Away')} (retrieved {ms.get('retrieved_at','')})."
     fd_txt = ""
     if M["covered"]:
-        fd_txt = f" Football-data.co.uk {M['fd'].get('division_label','')} (through {M['fd'].get('data_through','')}, retrieved 2026-12-02T03:5xZ): league avg {M['lg_total']:.2f} goals/game, Over 2.5 {M['fd']['base_rates'].get('over_2_5_pct',0)*100:.0f}%."
+        fd_txt = f" Football-data.co.uk {M['fd'].get('division_label','')} (through {M['fd'].get('data_through','')}): league avg {M['lg_total']:.2f} goals/game, Over 2.5 {M['fd']['base_rates'].get('over_2_5_pct',0)*100:.0f}%."
     else:
-        fd_txt = " football-data.co.uk: not covered for this fixture (retrieved 2026-12-02)."
+        fd_txt = " football-data.co.uk: not covered for this fixture."
     w_txt = ""
     if M["precip"] is not None:
-        w_txt = f" Weather (Open-Meteo, retrieved 2026-12-02T03:54:59Z): {M['precip']}mm rain, {M['wind']}km/h wind at kickoff."
+        w_txt = f" Weather (Open-Meteo, retrieved {M.get('weather_retrieved') or 'not recorded'}): {M['precip']}mm rain, {M['wind']}km/h wind at kickoff; zero weight (1 Dec ruling)."
         if M["bad_weather"]: w_txt += " Heavy rain/wind drops confidence only (rule 20)."
     elo_txt = ""
     if M["elo_h"] is not None and M["elo_a"] is not None:
-        elo_txt = f" BeyondElo (retrieved 2026-12-02T03:57:47Z): {M['elo_h']} vs {M['elo_a']}."
+        elo_txt = f" BeyondElo (retrieved {M.get('elo_retrieved') or 'not recorded'}): {M['elo_h']} vs {M['elo_a']}."
     core = (f"Model λ {M['lh']:.2f}–{M['la']:.2f} from season attack/defence vs league mean (gismo "
-            f"stats_season_uniqueteamstats, retrieved 2026-12-02T03:58:05Z), blended with the "
+            f"stats_season_uniqueteamstats), blended with the "
             f"margin-removed Bookie book λ and a 50/50 Poisson/book 1X2 "
             f"({pct(M['ph'])}/{pct(M['pd'])}/{pct(M['pa'])}). "
             f"Pick {pick_c['market']} {pick_c['outcome']} @ {pick_c['odds']}: raw probability "
