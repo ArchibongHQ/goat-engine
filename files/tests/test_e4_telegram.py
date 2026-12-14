@@ -64,8 +64,7 @@ def _codes_text(tmp):
 
 
 def _send_text_args(tmp, ledger, run_date="2026-12-02"):
-    return ["--token", "FAKE-TOKEN-FOR-DRY-RUN",
-            "send-text", "--file", _codes_text(tmp),
+    return ["send-text", "--file", _codes_text(tmp),
             "--chat-id", "123", "--ledger", ledger,
             "--run-date", run_date, "--allow-picks-text"]
 
@@ -75,10 +74,17 @@ class TestFakeTokenDryRun(unittest.TestCase):
     the Bot API; the ledger records AMBIGUOUS (never SENT); a second
     attempt is refused BEFORE any network call."""
 
+    def setUp(self):
+        self._real_require = st.goat_env.require
+        st.goat_env.require = lambda name: "FAKE-TOKEN-FOR-DRY-RUN"
+
+    def tearDown(self):
+        st.goat_env.require = self._real_require
+
     def test_404_is_ambiguous_and_second_attempt_refused(self):
         calls = []
 
-        def fake_curl_json(args, timeout):
+        def fake_curl_json(args, timeout, config_lines=()):
             calls.append(args)
             return (404, {"ok": False, "error_code": 404,
                           "description": "Not Found"})
@@ -106,7 +112,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
             st.curl_json = real
 
     def test_401_is_terminal_invalid_token(self):
-        def fake_curl_json(args, timeout):
+        def fake_curl_json(args, timeout, config_lines=()):
             return (401, {"ok": False, "error_code": 401,
                           "description": "Unauthorized"})
 
@@ -128,7 +134,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
     def test_403_fails_at_once_no_retry(self):
         calls = []
 
-        def fake_curl_json(args, timeout):
+        def fake_curl_json(args, timeout, config_lines=()):
             calls.append(1)
             return (403, {"ok": False, "error_code": 403,
                           "description": "Forbidden: bot was blocked by "
@@ -154,7 +160,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
     def test_429_retries_once_then_succeeds(self):
         calls = []
 
-        def fake_curl_json(args, timeout):
+        def fake_curl_json(args, timeout, config_lines=()):
             calls.append(1)
             if len(calls) == 1:
                 return (429, {"ok": False, "error_code": 429,
@@ -181,7 +187,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
             st.curl_json = real
 
     def test_429_twice_fails(self):
-        def fake_curl_json(args, timeout):
+        def fake_curl_json(args, timeout, config_lines=()):
             return (429, {"ok": False, "error_code": 429,
                           "description": "Too Many Requests",
                           "parameters": {"retry_after": 0}})
@@ -243,8 +249,7 @@ class TestMessageIdZero(unittest.TestCase):
                 doc = os.path.join(tmp, "report.html")
                 with open(doc, "w", encoding="utf-8") as f:
                     f.write("<html>test</html>")
-                code = st.main(["--token", "FAKE-TOKEN-FOR-DRY-RUN",
-                                "send-document", "--file", doc,
+                code = st.main(["send-document", "--file", doc,
                                 "--chat-id", "123", "--ledger", ledger,
                                 "--run-date", "2026-12-02"])
                 self.assertEqual(code, 1)
@@ -263,8 +268,7 @@ class TestLimitsAndSplitting(unittest.TestCase):
             big = os.path.join(tmp, "big.html")
             with open(big, "wb") as f:
                 f.truncate(50 * 1024 * 1024 + 1)  # sparse, 50 MB + 1
-            code = st.main(["--token", "FAKE-TOKEN-FOR-DRY-RUN",
-                            "send-document", "--file", big,
+            code = st.main(["send-document", "--file", big,
                             "--chat-id", "123", "--ledger", ledger,
                             "--run-date", "2026-12-02"])
             self.assertEqual(code, 1)
@@ -290,8 +294,7 @@ class TestLimitsAndSplitting(unittest.TestCase):
         try:
             buf = io.StringIO()
             with redirect_stdout(buf):
-                code = st.main(["--token", "FAKE-TOKEN-FOR-DRY-RUN",
-                                "verify"])
+                code = st.main(["verify"])
             self.assertEqual(code, 0)
             self.assertIn("@goat_test_bot", buf.getvalue())
         finally:
@@ -315,8 +318,7 @@ class TestLimitsAndSplitting(unittest.TestCase):
                 st.CHAT_FILE = os.path.join(tmp, "telegram.json")
                 buf = io.StringIO()
                 with redirect_stdout(buf):
-                    code = st.main(["--token", "FAKE-TOKEN-FOR-DRY-RUN",
-                                    "get-chat-id"])
+                    code = st.main(["get-chat-id"])
                 self.assertEqual(code, 0)
                 self.assertIn("chat_id: 777", buf.getvalue())
                 with open(st.CHAT_FILE, encoding="utf-8") as f:

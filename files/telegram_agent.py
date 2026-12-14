@@ -76,8 +76,10 @@ an environment variable set by this module, and never in a log. The
 chat id comes from TELEGRAM_CHAT_ID in the same .env (via goat_env)
 or, failing that, from hidden_files/telegram.json written by
 get-chat-id. Tests use a fake transport; no live call is ever made by
-a test. The --token flag of send_telegram.py is TEST ONLY for a fake
-token and must never carry a real one.
+a test. There is no token flag on the sender; tests inject a fake token
+only through the token_override function parameter, and the
+token-bearing URL reaches curl only through its stdin config, never in
+any process argument.
 
 Stdlib only.
 """
