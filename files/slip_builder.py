@@ -186,6 +186,10 @@ try:
 except ImportError:  # pragma: no cover - missing sibling module
     slip_honesty = None
     _HONESTY_AVAILABLE = False
+try:
+    import p2_joint_xg as _p2  # P2 joint honesty + xG-fallback labels
+except Exception:  # noqa: BLE001 - labels must never crash slips
+    _p2 = None
 
 try:
     # F5b sharp edge (Week 2): sharp_edge.py annotates legs with the
@@ -4573,7 +4577,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 enrichment=None, league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
-                sharp_closes=None, story_verdicts=None):
+                sharp_closes=None, story_verdicts=None,
+                day_effect=None):
     """Build the approved slips from verdicts carrying goal_verifier
     blocks (13 with the Phase 4 flag ON — the adopted slip list,
     including the new Top 5 — 12 with it OFF, byte-identical to base). board_lists is accepted and IGNORED (the old merge board
@@ -4780,6 +4785,20 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # all-slips rollout is a follow-on.
         joint_rates = slip_joint_rates(
             legs, cat["build"].get("joint_input"))
+        # P2-1: naive / dependence-adjusted / conservative lower-bound
+        # joint + lottery label, printed and recorded per slip.
+        # Label-only: never rebuilds, removes or re-ranks a leg.
+        joint_honesty = None
+        if _p2 is not None:
+            try:
+                joint_honesty = _p2.joint_honesty(
+                    name, legs, combined_odds=combined,
+                    day_effect=day_effect)
+                _jl = _p2.joint_line(joint_honesty)
+                if _jl:
+                    notes.append(_jl)
+            except Exception:  # noqa: BLE001 - honesty never blocks
+                joint_honesty = {"slip": name, "status": "unavailable"}
         built[name] = {
             "legs": legs,
             "qualified": qualified,
@@ -4791,6 +4810,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             "notes": list(notes or []),
             "honesty": honesty,
             "joint_rates": joint_rates,
+            "joint_honesty": joint_honesty,
         }
 
     for name in build_order:
@@ -4944,6 +4964,21 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 "no qualifying selections after family haircut / "
                 "raw-edge quarantine / halves guard (F-333)")
     apply_exact_duplicate_dedup(out)
+    # P2-1/R18: Goal Rush vs 3-odds overlap audit (Jaccard +
+    # <=70% leg-sharing cap). Warn-only: Goal Rush is a sanctioned
+    # duplicate, so a cap warning records the decision and never
+    # silently rebuilds either slip.
+    if _p2 is not None and "goal_rush" in out and "three_odds" in out:
+        try:
+            _ov = _p2.slip_overlap(out["goal_rush"]["legs"],
+                                   out["three_odds"]["legs"])
+            for _n in ("goal_rush", "three_odds"):
+                out[_n]["overlap"] = _ov
+                _ol = _p2.overlap_line(_ov)
+                if _ol:
+                    out[_n]["notes"].append(_ol)
+        except Exception:  # noqa: BLE001
+            pass
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)
@@ -5081,6 +5116,8 @@ LEG_FIELDS = (
     "story_conviction",
     # F-352: goals-rich tier/bonus audit (None outside 3 odds/Top 5).
     "goals_rich",
+    # P2-2: xG basis travels with the leg for separate calibration.
+    "xg_kind", "xg_bucket",
 )
 
 
@@ -5092,6 +5129,8 @@ def leg_object(v):
     leg does not carry them) so penalty order can be audited from
     slips.json without re-joining verdicts."""
     out = {k: v.get(k) for k in LEG_FIELDS}
+    if out.get("xg_bucket") is None and _p2 is not None:
+        out["xg_bucket"] = _p2.xg_bucket(v)
     # Always the FINAL haircut edge: an inherited ranking_edge may
     # be pre-haircut (board gate stamps labelled score there).
     out["ranking_edge"] = haircut_ranking_edge(v)
@@ -5148,5 +5187,9 @@ def slips_document(built, display=None):
             "pool_counts": info.get("pool_counts"),
             "qualified": info.get("qualified"),
             "shortfall": info.get("shortfall"),
+            "honesty": info.get("honesty"),
+            "joint_rates": info.get("joint_rates"),
+            "joint_honesty": info.get("joint_honesty"),
+            "overlap": info.get("overlap"),
         })
     return {"slips": slips}

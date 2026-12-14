@@ -59,6 +59,10 @@ except ImportError:
 # rendered by main(); empty when the v2 path did not run.
 LAST_ELIGIBILITY_LINES = []
 try:
+    import p2_joint_xg as _p2  # P2 joint honesty + xG-fallback labels
+except Exception:
+    _p2 = None
+try:
     import calibration_freeze  # D-19: frozen calibration map + board line
 except ImportError:  # run folder without the module synced yet — the
     calibration_freeze = None  # board falls back to reading the file directly
@@ -644,12 +648,16 @@ _LEG_FIELDS = (
     "ranking_penalty_pts", "combined_score_labelled",
     # F-354: haircut ranking edge auditable from slips.json alone.
     "ranking_edge", "family_haircut",
+    # P2-2: xG basis for separate calibration.
+    "xg_kind", "xg_bucket",
 )
 
 
 def _leg_object(v):
     """One slip leg as a full object in the Overnight shape."""
     out = {k: v.get(k) for k in _LEG_FIELDS}
+    if out.get("xg_bucket") is None and _p2 is not None:
+        out["xg_bucket"] = _p2.xg_bucket(v)
     try:
         out["ranking_edge"] = slip_builder.haircut_ranking_edge(v)
     except Exception:
@@ -742,7 +750,19 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             as_of = None
     enrichment, stakes_parsed_path, stakes_as_of, team_mapping = \
         _tier1_inputs(run_dir, as_of)
-    _build_kwargs = dict(
+    # P2-1: measured day-effect when the nightly fit file is present
+    # (p2_joint_xg.py CLI writes it); otherwise interim rho, labelled.
+    _day_effect = None
+    for _cand in (os.path.join(run_dir, "p2_day_effect.json"),
+                  os.path.join(BASE, "p2_day_effect.json")):
+        try:
+            with open(_cand) as _fh:
+                _doc = json.load(_fh)
+            _day_effect = _doc.get("day_effect", _doc)
+            break
+        except Exception:
+            continue
+    _build_kwargs = dict(day_effect=_day_effect,
         exclude_event_ids={ARNETT_ID},
         events=events, enrichment=enrichment,
         stakes_parsed_path=stakes_parsed_path,
@@ -776,7 +796,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
 
     def add(name, legs, note="", combined_override=_NA, hit_override=_NA,
             mark_ladder=False, category=None, empty_reason=None,
-            pool_counts=None):
+            pool_counts=None, info_extra=None):
         # D-21: ``name`` is the user-facing display name (the achieved
         # name when an odds-target slip fell short); ``category`` is
         # the stable internal name, carried so slips.json can record
@@ -865,6 +885,10 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             "hit_rate": hit,
             "empty_reason": empty_reason,
             "pool_counts": pool_counts,
+            "joint_honesty": (info_extra or {}).get("joint_honesty"),
+            "overlap": (info_extra or {}).get("overlap"),
+            "honesty": (info_extra or {}).get("honesty"),
+            "joint_rates": (info_extra or {}).get("joint_rates"),
         })
 
     def fam(name, info, note="", category=None):
@@ -877,7 +901,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             mark_ladder=bool(info["category"].get("mark_ladder")),
             category=category,
             empty_reason=info.get("empty_reason"),
-            pool_counts=info.get("pool_counts"))
+            pool_counts=info.get("pool_counts"), info_extra=info)
 
     # Categories in config order. Singles categories are rendered as one
     # slip entry (10 legs) with no combined odds / hit rate — the booker
@@ -903,7 +927,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             add(disp, legs, note,
                 combined_override=None, hit_override=None, category=name,
                 empty_reason=info.get("empty_reason"),
-                pool_counts=info.get("pool_counts"))
+                pool_counts=info.get("pool_counts"), info_extra=info)
         else:
             # Shortfall/notes ride in the note so a short slip shows
             # its reason on the board, not just its legs.
@@ -912,7 +936,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                                   if info.get("shortfall") else []) if s])
             add(disp, legs, (note + " " + extra).strip(), category=name,
                 empty_reason=info.get("empty_reason"),
-                pool_counts=info.get("pool_counts"))
+                pool_counts=info.get("pool_counts"), info_extra=info)
     return slips
 
 
@@ -2139,6 +2163,13 @@ def slip_table(slips, codes, display=None, booked_names=None):
         note = ""
         if below:
             note = " <span class='neg'>Below the 1% publication threshold — listed for the record.</span>"
+        if _p2 is not None:
+            for _line in (_p2.joint_line(s.get("joint_honesty")),
+                          _p2.overlap_line(s.get("overlap"))
+                          if s.get("category") in ("goal_rush",
+                                                   "three_odds") else ""):
+                if _line and _line not in (s["note"] or ""):
+                    note += f"<br><span class='meta'>{esc(_line)}</span>"
         if s["note"]:
             note += f"<br><span class='meta'>{esc(s['note'])}</span>"
         leg_list = ""
@@ -2222,6 +2253,11 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                      f"\"No\" wins when at least one half has 2 or more goals.</p>")
         else:
             body += ("<p class='bh-rate'>Both Halves Under 1.5 — No: measured rate Not publicly available.</p>")
+    if _p2 is not None and v["verdict"] == "SELECTION":
+        _xg_label = _p2.xg_fallback_label(v)
+        if _xg_label:
+            body += (f"<p class='meta'><span class='badge flag'>"
+                     f"{esc(_xg_label)}</span></p>")
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
     body += render_goal_verifier(v)
@@ -3515,7 +3551,7 @@ def main(argv=None):
             json.dump({"date": _slips_date, "generated_at": _slips_generated,
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
-                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts")}
+                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
