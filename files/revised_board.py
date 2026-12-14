@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""revised_board.py — REVISED / FRESH board labelling (14 Dec 2026).
+
+A revised board is a fresh re-analysis + re-booking that supersedes
+the morning board (Peter's order, 14 Dec 2026). It is NOT the
+--corrected recovery board, which supersedes a WITHHELD page; the two
+must never share wording (the prep defect: --corrected WhatsApp text
+said "supersedes the WITHHELD page" for a board that superseded the
+morning codes).
+
+Every message builder (report, Telegram codes text, WhatsApp board
+job + main-chat package, Feeling Lucky message) renders the same
+note from here so the channels cannot drift. The superseded morning
+codes are passed in by the coordinator (--old-code "Name=CODE",
+repeatable) — never hardcoded, never read from a stale file — and
+the Feeling Lucky code is never accepted or listed here: Feeling
+Lucky is WhatsApp-only and its revised message carries no old code.
+
+Builders import this module lazily, only when --revised is passed,
+so a run folder that has not synced it yet still builds the normal
+board; a --revised build without it fails loud instead of shipping
+an unlabelled board.
+"""
+import html
+import re
+
+_CODE_RE = re.compile(r"^[A-Za-z0-9]{4,10}$")
+
+
+def parse_old_codes(specs):
+    """['3 odds=ABC123', ...] -> [('3 odds', 'ABC123'), ...].
+
+    Raises ValueError on anything malformed: a wrong do-not-place
+    list is worse than no revised board, so this fails closed.
+    """
+    pairs = []
+    seen_names = set()
+    seen_codes = set()
+    for spec in specs or []:
+        name, sep, code = str(spec).partition("=")
+        name, code = name.strip(), code.strip()
+        if not sep or not name or not code:
+            raise ValueError(
+                f"--old-code must be 'Slip name=CODE', got {spec!r}")
+        if "feeling lucky" in name.lower():
+            raise ValueError(
+                "the Feeling Lucky code is never listed in board "
+                f"messages (got --old-code {spec!r})")
+        if not _CODE_RE.match(code):
+            raise ValueError(
+                f"--old-code code {code!r} is not a share code "
+                "(4-10 letters/digits)")
+        if name.lower() in seen_names or code in seen_codes:
+            raise ValueError(f"duplicate --old-code entry: {spec!r}")
+        seen_names.add(name.lower())
+        seen_codes.add(code)
+        pairs.append((name, code))
+    return pairs
+
+
+def require_old_codes(pairs):
+    """A revised board without the superseded codes named would let
+    the morning codes be placed by mistake — refuse to build it."""
+    if not pairs:
+        raise ValueError(
+            "--revised requires at least one --old-code 'Name=CODE' "
+            "naming this morning's superseded codes (DO NOT PLACE)")
+    return pairs
+
+
+def assert_disjoint(pairs, new_codes):
+    """An old code that is also a new code means the coordinator
+    passed the wrong list (or the re-booking did not happen)."""
+    new = {str(c).strip() for c in new_codes or []
+           if isinstance(c, str) and c.strip()}
+    clash = [code for _name, code in pairs if code in new]
+    if clash:
+        raise ValueError(
+            "superseded --old-code(s) also appear as new board "
+            f"codes: {', '.join(clash)} — refusing to label")
+    return pairs
+
+
+def revised_note(date_label, pairs):
+    """The one note every channel carries, verbatim (prep §5)."""
+    require_old_codes(pairs)
+    old = " · ".join(f"{name} {code}" for name, code in pairs)
+    return (
+        f"REVISED / FRESH BOARD — {date_label}, re-analysed and "
+        "re-booked after this morning's board. Use ONLY the codes "
+        "below. This morning's codes are superseded — DO NOT PLACE: "
+        f"{old}. Fixtures that kicked off before this revised "
+        "booking could not be re-booked; affected slips booked "
+        "short or backfilled — drops are named in the report.")
+
+
+def revised_banner_html(date_label, pairs):
+    """Report banner: same note, escaped, impossible to miss."""
+    note = html.escape(revised_note(date_label, pairs))
+    return (
+        '<div class="revised-banner" role="alert" '
+        'style="border:3px solid #b00020;background:#fff3f3;'
+        'color:#7a0016;padding:12px 16px;margin:16px 0;'
+        'font-weight:600">'
+        f"{note}</div>")
+
+
+def feeling_lucky_label(date_label):
+    """Feeling Lucky revised label. No old code, ever — the morning
+    Feeling Lucky code stays out of every message."""
+    return (
+        f"REVISED Feeling Lucky — {date_label} (supersedes this "
+        "morning's Feeling Lucky — use only the code below; do not "
+        "place this morning's Feeling Lucky code)")

@@ -3389,6 +3389,15 @@ def main(argv=None):
                          "delivery evidence so rep-build / "
                          "rep-deliver / wa-deliver PENDINGs close "
                          "on the rebuilt report, never stale")
+    ap.add_argument("--revised", action="store_true",
+                    help="REVISED / FRESH board superseding this "
+                         "morning's board: banner + title label "
+                         "(filename unchanged); requires --old-code")
+    ap.add_argument("--old-code", action="append", default=[],
+                    metavar="'Name=CODE'",
+                    help="a superseded morning code, repeatable; "
+                         "required with --revised; never the "
+                         "Feeling Lucky code")
     ap.add_argument("--sharp-closes", default=None,
                     help="F5b: path to a {eventId: sharp_close} JSON "
                          "(sharp_closing.json shape). With it, legs are "
@@ -3399,6 +3408,25 @@ def main(argv=None):
                          "sharp tier is an enhancement, never a reason "
                          "to fail the morning.")
     args = ap.parse_args(argv)
+    if args.old_code and not args.revised:
+        ap.error("--old-code only makes sense with --revised")
+    if args.revised and args.slips_only:
+        ap.error("--revised labels the rendered report; it cannot "
+                 "combine with --slips-only (no render)")
+    _revised_pairs = None
+    if args.revised:
+        # Lazy import: normal boards never need revised_board.py;
+        # --revised without it fails loud, never ships unlabelled.
+        try:
+            import revised_board as _rb
+        except ImportError as exc:
+            ap.error("--revised needs revised_board.py beside this "
+                     f"script (sync it into the run folder): {exc}")
+        try:
+            _revised_pairs = _rb.require_old_codes(
+                _rb.parse_old_codes(args.old_code))
+        except ValueError as exc:
+            ap.error(str(exc))
     sharp_closes = None
     if args.sharp_closes:
         try:
@@ -3651,6 +3679,26 @@ def main(argv=None):
     # Weekday is always COMPUTED from the run date — never hardcoded.
     run_date = datetime.strptime(verdicts_data.get("date", "2026-12-01"), "%Y-%m-%d")
     report_date_long = run_date.strftime("%A %-d %B %Y")  # e.g. Tuesday 1 December 2026
+    revised_banner = ""
+    revised_title = ""
+    if _revised_pairs:
+        import revised_board as _rb
+        _new_codes = []
+        if isinstance(codes, dict):
+            _new_codes += [part.strip() for c in codes.values()
+                           if isinstance(c, str)
+                           for part in c.split(",")]
+        if isinstance(codes_raw, dict):
+            _new_codes += [sl.get("code")
+                           for sl in codes_raw.get("slips") or []
+                           if isinstance(sl, dict)]
+        try:
+            _rb.assert_disjoint(_revised_pairs, _new_codes)
+        except ValueError as exc:
+            ap.error(str(exc))
+        revised_banner = _rb.revised_banner_html(
+            report_date_long, _revised_pairs)
+        revised_title = "REVISED / FRESH — "
     if best_value is not None:
         best_value_line = (f"<p><b>Best value:</b> {esc(best_value['home'])} v {esc(best_value['away'])} — "
                            f"{esc(best_value['market'])} {esc(best_value['outcome'])} @ "
@@ -3712,7 +3760,7 @@ def main(argv=None):
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GOAT AI — Daily report — {report_date_long}</title>
+<title>{revised_title}GOAT AI — Daily report — {report_date_long}</title>
 <style>{CSS}</style></head>
 <body><main>
 <nav><a href="#dashboard">Dashboard</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
@@ -3721,6 +3769,7 @@ def main(argv=None):
 <a href="#p0-live">Claims &amp; edge</a><a href="#notes">Notes</a></nav>
 
 <h1>GOAT AI</h1>
+{revised_banner}
 <p class="sub">Game Outcome AI Technologies — Daily report — {report_date_long}</p>
 <p class="sub">GOAT AI (Game Outcome AI Technologies), run 2. {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
 calibrated engine (true implied probability, half-level Both Halves data, combined-score ranking).
