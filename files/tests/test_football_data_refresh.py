@@ -163,6 +163,20 @@ class TestForceDownload(unittest.TestCase):
         self.assertTrue(status.startswith("force_failed"), status)
         self.assertEqual(_read_bytes(self.path), self.old_bytes)
 
+    def test_truncated_download_is_retried(self):
+        # 14 Dec 2026: 8 of 22 divisions IncompleteRead through the
+        # proxy on the first forced refresh; old files were kept.
+        new_bytes = _fake_csv("11/12/2026")
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=[Exception("IncompleteRead(1 bytes)"),
+                                     _FakeResponse(new_bytes)]) as fake_open, \
+                mock.patch("football_data_refresh.time.sleep"):
+            _p, status = rfr.download_division(
+                "2627", "E0", self.raw, force=True)
+        self.assertEqual(status, "downloaded")
+        self.assertEqual(fake_open.call_count, 2)
+        self.assertEqual(_read_bytes(self.path), new_bytes)
+
     def test_newer_server_data_replaces(self):
         new_bytes = _fake_csv("11/12/2026")
         with mock.patch("urllib.request.urlopen",
