@@ -167,11 +167,17 @@ class TestFootballDataLoader(unittest.TestCase):
     def test_missing_refresh_is_not_available_run_continues(self):
         tmp = tempfile.mkdtemp(prefix="goat_item4_loader_")
         try:
-            result = load_football_data("2026-12-01", tmp,
-                                        fd_dir=os.path.join(tmp, "football_data"))
+            # Pin a missing refresh script: since 14 Dec 2026 the
+            # loader otherwise runs the live-synced
+            # football_data_refresh.py beside it, so an empty
+            # run-folder football_data/ is no longer "missing".
+            result = load_football_data(
+                "2026-12-01", tmp,
+                fd_dir=os.path.join(tmp, "football_data"),
+                refresh_py=os.path.join(tmp, "football_data", "refresh.py"))
             self.assertEqual(result["status"], "not_available")
             self.assertEqual(result["blocks"], {})
-            self.assertIn("refresh.py not found", result["reason"])
+            self.assertIn("refresh script not found", result["reason"])
             # the run continues: writing the not_available payload works
             path = write_football_data_json(tmp, result)
             self.assertTrue(path and os.path.exists(path))
@@ -188,7 +194,9 @@ class TestFootballDataLoader(unittest.TestCase):
             os.makedirs(fd)
             with open(os.path.join(fd, "refresh.py"), "w") as f:
                 f.write("import sys; sys.exit(3)\n")
-            result = load_football_data("2026-12-01", tmp, fd_dir=fd)
+            result = load_football_data(
+                "2026-12-01", tmp, fd_dir=fd,
+                refresh_py=os.path.join(fd, "refresh.py"))
             self.assertEqual(result["status"], "not_available")
             self.assertIn("exited 3", result["reason"])
         finally:
@@ -214,7 +222,9 @@ class TestFootballDataLoader(unittest.TestCase):
                         os.path.join(fd, "derived.json"))
             shutil.copy(os.path.join(FD_DIR, "parsed.json"),
                         os.path.join(fd, "parsed.json"))
-            result = load_football_data("2026-12-01", tmp, fd_dir=fd)
+            result = load_football_data(
+                "2026-12-01", tmp, fd_dir=fd,
+                refresh_py=os.path.join(fd, "refresh.py"))
             self.assertEqual(result["status"], "ok", result)
             self.assertEqual(len(result["blocks"]), 180)
             self.assertEqual(result["coverage"]["covered"], 26)
