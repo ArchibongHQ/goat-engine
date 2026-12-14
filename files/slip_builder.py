@@ -2255,10 +2255,10 @@ def _leg_truth(leg, v, normalise=True):
         elif leg.get("ev_value") is None:
             leg["ev_value"] = _coherence_gate.candidate_ev(leg)
         aligned = None
-        if _story_gate is not None and (v.get("story_pick") or {}).get(
-                "market"):
+        _sp = _story_gate.story_pick_of(v) if _story_gate else None
+        if _sp:
             probe = dict(leg)
-            probe["story_pick"] = v.get("story_pick")
+            probe["story_pick"] = _sp
             probe["story_fallthrough"] = v.get("story_fallthrough")
             aligned = _story_gate.is_aligned(probe)
         labels = _coherence_gate.leg_labels(leg, aligned=aligned)

@@ -1118,6 +1118,19 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
     exactly like main-board selections -- the D-63 cohort audit found
     early picks the worst cohort (-66.1% ROI) precisely because they
     shipped exempt."""
+    if story_gate is None:
+        # Fail closed, never silently unlabelled: without story_gate
+        # this gate cannot stamp story_unaligned/no_story_pick, and
+        # the validator (which imports story_gate from the live dir)
+        # then FAILs the board as unlabelled. That is exactly how
+        # the 15 Dec 2026 early pass WITHHELD: story_gate.py was
+        # missing from gate_modules_manifest.json, so it never synced
+        # into the run folder. A missing gate module is a WITHHELD
+        # board, not a quietly weaker gate.
+        raise ImportError(
+            "story_gate unavailable — board gate cannot label story "
+            "violations; sync the gate module set "
+            "(gate_modules_manifest.json) into the run folder")
     candidates_by_id = candidates_by_id or {}
     events_by_id = events_by_id or {}
     report = {"counts": {"verdicts": len(verdicts), "selections_before": 0,
