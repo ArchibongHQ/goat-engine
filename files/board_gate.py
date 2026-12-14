@@ -992,6 +992,12 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 # must not rewrite a booked pick. Recorded, not gated.
                 v["board_gate_early_exempt"] = violations
                 counts["early_exempt"] = counts.get("early_exempt", 0) + 1
+                # Exempt from rewriting is not exempt from labelling:
+                # validator R27 FAILs any shipped violation missing
+                # from gate_labels (14 Dec 2026: 12 unlabelled on the
+                # 6 early fixtures). Stamp labels + ranking penalty
+                # truthfully; the booked pick itself is untouched.
+                _label_selection(v, violations)
                 violations = []
             if violations and v.get("market") and not _no_market_or_data(v, cand_record):
                 _cur={"market":v.get("market"),"outcome":v.get("outcome"),
