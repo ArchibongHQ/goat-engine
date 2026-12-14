@@ -762,7 +762,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             break
         except Exception:
             continue
-    _build_kwargs = dict(day_effect=_day_effect,
+    _build_kwargs = dict(run_dir=run_dir, day_effect=_day_effect,
         exclude_event_ids={ARNETT_ID},
         events=events, enrichment=enrichment,
         stakes_parsed_path=stakes_parsed_path,
