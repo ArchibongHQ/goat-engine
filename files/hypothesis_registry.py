@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Hypothesis registry for the Karpathy Loop (P1 slice 5/7, 14 Dec 2026).
+
+One append-only JSON registry (karpathy-loop/hypothesis_registry.json).
+Rejected hypotheses stay in the file forever — a rejection is evidence,
+and deleting it invites re-testing the same idea as if it were new.
+
+Rules enforced by tooling, not by memory:
+* at most 3 new hypotheses per ISO week (registered_at dates);
+* every entry carries a falsifier, a primary metric, multiplicity
+  fields (Holm or Benjamini-Hochberg FDR, alpha, raw + adjusted p),
+  and frozen-holdout fields (window, n, digest, untouched-until);
+* a frozen holdout cannot be edited after freezing — changing the
+  window/digest raises; register a new hypothesis instead;
+* status moves registered -> testing -> kept|rejected|inconclusive;
+  kept/rejected need a decision note. Nothing here promotes anything
+  live: kept means eligible for owner review.
+
+CLI:
+  python3 hypothesis_registry.py validate [path]
+  python3 hypothesis_registry.py list [path]
+  python3 hypothesis_registry.py add entry.json [path]
+"""
+import hashlib
+import json
+import os
+import sys
+from datetime import date
+
+DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "karpathy-loop", "hypothesis_registry.json")
+STATUSES = ("registered", "testing", "kept", "rejected", "inconclusive")
+MAX_PER_WEEK = 3
+REQUIRED = ("id", "title", "hypothesis", "falsifier", "status",
+            "registered_at", "primary_metric", "multiplicity", "holdout")
+
+
+def holdout_digest(window, n, source):
+    blob = json.dumps({"window": window, "n": n, "source": source},
+                      sort_keys=True).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
+def load(path=DEFAULT_PATH):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def save(registry, path=DEFAULT_PATH):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(registry, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def _iso_week(iso_date):
+    y, w, _ = date.fromisoformat(iso_date).isocalendar()
+    return (y, w)
+
+
+def validate(registry):
+    errors = []
+    entries = registry.get("hypotheses")
+    if not isinstance(entries, list):
+        return ["registry.hypotheses must be a list"]
+    seen, per_week = set(), {}
+    for e in entries:
+        eid = e.get("id", "<missing id>")
+        for field in REQUIRED:
+            if not e.get(field) and e.get(field) != 0:
+                errors.append("%s: missing %s" % (eid, field))
+        if eid in seen:
+            errors.append("%s: duplicate id" % eid)
+        seen.add(eid)
+        if e.get("status") not in STATUSES:
+            errors.append("%s: bad status %r" % (eid, e.get("status")))
+        if e.get("status") in ("kept", "rejected") and not e.get("decision"):
+            errors.append("%s: %s needs a decision note"
+                          % (eid, e.get("status")))
+        try:
+            week = _iso_week(e["registered_at"])
+            per_week[week] = per_week.get(week, 0) + 1
+        except Exception:
+            errors.append("%s: registered_at not an ISO date" % eid)
+        mult = e.get("multiplicity") or {}
+        if mult.get("method") not in ("holm", "bh_fdr", "none_single"):
+            errors.append("%s: multiplicity.method must be holm|bh_fdr|"
+                          "none_single" % eid)
+        if mult.get("method") in ("holm", "bh_fdr") and not mult.get("family_id"):
+            errors.append("%s: multiplicity.family_id required" % eid)
+        hold = e.get("holdout") or {}
+        for field in ("frozen", "window", "n", "digest", "untouched_until"):
+            if field not in hold:
+                errors.append("%s: holdout.%s required" % (eid, field))
+        if hold.get("frozen") and hold.get("digest") != holdout_digest(
+                hold.get("window"), hold.get("n"), hold.get("source")):
+            errors.append("%s: frozen holdout digest mismatch — holdout "
+                          "was edited after freezing" % eid)
+    for week, count in sorted(per_week.items()):
+        if count > MAX_PER_WEEK:
+            errors.append("week %s-W%02d: %d hypotheses > cap %d"
+                          % (week[0], week[1], count, MAX_PER_WEEK))
+    return errors
+
+
+def add(registry, entry):
+    """Append one entry, enforcing the weekly cap. Returns registry."""
+    candidate = {"hypotheses": list(registry.get("hypotheses", [])) + [entry]}
+    errors = validate(candidate)
+    if errors:
+        raise ValueError("; ".join(errors))
+    registry["hypotheses"] = candidate["hypotheses"]
+    return registry
+
+
+def freeze_holdout(entry, window, n, source, untouched_until):
+    hold = entry.setdefault("holdout", {})
+    if hold.get("frozen"):
+        raise ValueError("%s: holdout already frozen; register a new "
+                         "hypothesis instead of editing it" % entry.get("id"))
+    hold.update({"frozen": True, "window": window, "n": n,
+                 "source": source, "untouched_until": untouched_until,
+                 "digest": holdout_digest(window, n, source)})
+    return entry
+
+
+def holm_adjust(pvals):
+    """Holm step-down adjusted p-values, input order preserved."""
+    order = sorted(range(len(pvals)), key=lambda i: pvals[i])
+    adj, running = [0.0] * len(pvals), 0.0
+    for rank, i in enumerate(order):
+        running = max(running, (len(pvals) - rank) * pvals[i])
+        adj[i] = min(1.0, running)
+    return adj
+
+
+def bh_adjust(pvals):
+    """Benjamini-Hochberg FDR q-values, input order preserved."""
+    order = sorted(range(len(pvals)), key=lambda i: pvals[i])
+    adj, running = [0.0] * len(pvals), 1.0
+    for rank in range(len(pvals) - 1, -1, -1):
+        i = order[rank]
+        running = min(running, pvals[i] * len(pvals) / (rank + 1))
+        adj[i] = min(1.0, running)
+    return adj
+
+
+def adjust_family(registry, family_id):
+    """Fill adjusted_p for every entry in a multiplicity family."""
+    members = [e for e in registry["hypotheses"]
+               if (e.get("multiplicity") or {}).get("family_id") == family_id
+               and e["multiplicity"].get("p_value") is not None]
+    if not members:
+        return []
+    method = members[0]["multiplicity"]["method"]
+    pvals = [e["multiplicity"]["p_value"] for e in members]
+    adjusted = holm_adjust(pvals) if method == "holm" else bh_adjust(pvals)
+    for entry, adj in zip(members, adjusted):
+        entry["multiplicity"]["adjusted_p"] = round(adj, 6)
+    return members
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cmd = argv[0] if argv else "validate"
+    if cmd == "add":
+        entry = json.load(open(argv[1], encoding="utf-8"))
+        path = argv[2] if len(argv) > 2 else DEFAULT_PATH
+        registry = load(path)
+        add(registry, entry)
+        save(registry, path)
+        print("added %s" % entry["id"])
+        return 0
+    path = argv[1] if len(argv) > 1 else DEFAULT_PATH
+    registry = load(path)
+    if cmd == "list":
+        for e in registry["hypotheses"]:
+            print("%s  %-12s %s  %s" % (e["id"], e["status"],
+                                        e["registered_at"], e["title"]))
+        return 0
+    errors = validate(registry)
+    for err in errors:
+        print("ERROR:", err)
+    print("%d hypotheses, %d errors" % (len(registry["hypotheses"]),
+                                        len(errors)))
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
