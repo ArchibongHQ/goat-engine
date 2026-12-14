@@ -1,9 +1,11 @@
 """14 Dec 2026 slip-build FAIL: legacy combined_score categories.
 
 With the Phase 4 flag OFF, lottery_ticket / defensible_10 /
-match_result_10 / halves_10 build in penalty-labelled score order
-(combined_score_labelled = combined_score - ranking penalty,
-C-plus clean-before-labelled). run_checklist verified those
+match_result_10 / halves_10 build penalty-tier first, then
+labelled score (combined_score_labelled = combined_score -
+ranking penalty; _rank_combined since 5509dbb, 14 Dec 2026 --
+C-plus cleanest-first: a clean leg always ranks ahead of a
+labelled leg, whatever the labelled scores). run_checklist verified those
 categories against the RAW combined_score, so a correctly built
 board FAILed slip-build (blocking) whenever a clean leg with a
 lower raw score ranked above a labelled leg with a higher raw
@@ -38,12 +40,13 @@ def leg(eid, combined, penalty, sourced_from=None,
     }
 
 
-# The 14 Dec shape: raw combined_score order is A > C > B, but
-# penalty-labelled order (the builder's order) is A > B > C.
+# The 14 Dec shape: raw combined_score order is A > C > B and
+# labelled-score order is A > B > C, but the builder fill order
+# (penalty tier first, 5509dbb) is B > A > C: clean B first.
 A = leg("sr:match:1", 74.61, 25)   # labelled 49.61
 B = leg("sr:match:2", 47.63, 0)    # labelled 47.63, clean
 C = leg("sr:match:3", 58.43, 25)   # labelled 33.43
-BUILDER_ORDER = [A, B, C]
+BUILDER_ORDER = [B, A, C]
 
 
 class TestLabelledRankChecklist(unittest.TestCase):
@@ -76,16 +79,17 @@ class TestLabelledRankChecklist(unittest.TestCase):
         self.assertNotEqual(raw, sorted(raw, reverse=True))
 
     def test_misordered_labelled_score_still_fails(self):
-        # The check is not weakened: swapping the clean leg above
-        # the higher labelled leg must read as unsorted.
-        keys = self.keys("lottery_ticket", [B, A, C])
+        # The check is not weakened: the old labelled-score order
+        # (labelled A above clean B) must read as unsorted.
+        keys = self.keys("lottery_ticket", [A, B, C])
         self.assertNotEqual(keys, sorted(keys))
 
     def test_family_best_line_legs_use_labelled_order(self):
-        legs = [leg("sr:match:4", 51.60, 50,
-                    sourced_from="family_best_line:double_chance"),
-                leg("sr:match:5", 26.48, 25,
+        # Penalty tier first (25 before 50), then labelled score.
+        legs = [leg("sr:match:5", 26.48, 25,
                     sourced_from="family_best_line:draw_no_bet"),
+                leg("sr:match:4", 51.60, 50,
+                    sourced_from="family_best_line:double_chance"),
                 leg("sr:match:6", 50.81, 50,
                     sourced_from="family_best_line:draw_no_bet")]
         keys = self.keys("match_result_10", legs)

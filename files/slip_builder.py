@@ -4554,8 +4554,15 @@ def category_rank_key(cat, v):
                 str(v.get("eventId") or ""))
     if rk not in ("edge", "story_conviction", "calibrated_p"):
         # Legacy combined_score (flag OFF) and any locked-out key
-        # (sharp_edge, D-13) keep the combined-score order.
-        return (-labelled_score(v),
+        # (sharp_edge, D-13): the builder fill ranker _rank_combined
+        # is penalty tier first, then doctrine EV prefix, then
+        # labelled score (5509dbb, 14 Dec 2026; C-plus cleanest-
+        # first). The final-sort/checklist key must be that exact
+        # order -- labelled-score alone re-sorted labelled legs
+        # ahead of clean legs the fill had ranked first (F-354).
+        return (penalty_pts(v),
+                *_ev_prefix(v, (cat or {}).get("name")),
+                -labelled_score(v),
                 -(_num(v.get("raw_prob")) or 0.0),
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
