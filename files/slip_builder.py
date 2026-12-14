@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Config-driven slip construction for the GOAT Neural Engine (NE14).
 
-Builds the APPROVED 13-slip structure — the 10 slips (Peter, 2 Dec 2026
+Builds the APPROVED 14-slip structure — the 10 slips (Peter, 2 Dec 2026
 ~08:47 WAT, "Yes, build it as defined"), which replace plan section 14's
 22 categories, plus the 11th slip, xg_10 (Peter-ordered 5 Dec 2026
 ~23:58 WAT, issue #12: the top 10 legs by combined score among legs
 whose fixture carries xG data), plus the 12th slip, NONSENIOR (D-17,
 Peter 10 Dec 2026: junior / reserve / youth / women's fixtures get
 their own slip instead of mixing into the senior slips), plus the 13th
-slip, top_5 (Phase 4 adopted slip list, Peter 10 Dec 2026 19:50 WAT).
-While the Phase 4 flag is OFF the board is the old 12-slip board,
-byte-identical to base (see the Phase 4 gating section below). All
+slip, top_5 (Phase 4 adopted slip list, Peter 10 Dec 2026 19:50 WAT),
+plus the 14th slip, goal_rush (Peter 13 Dec 2026 21:43 WAT: the
+three_odds duplicate, same Tier 1 calibrated Over 1.5 pool and ranking,
+max 50 legs, no [3,4) band stop). While the Phase 4 flag is OFF the
+board is 13 slips: top_5 (the only phase4_only category) drops out,
+goal_rush stays (see the Phase 4 gating section below). All
 slip-construction parameters live in slips_config.json — tiers, caps,
 bands, the Tier 4 quota rule, family definitions, eligibility
 thresholds, pools, build order and board order.
@@ -34,16 +37,17 @@ build.best_line_families), positive calibrated edge only, plus the
 fixture's final selection when it is itself in the family — one leg
 per fixture, ranked by calibrated edge, cap 10, thin days book short.
 
-Build order (config global.build_order): Tier 1 (three_odds) first, then
-Tier 5 pools + Tier 4 ticket, then Tier 2 from Tier 4, then Tier 3 from
-Tier 1 + Tier 2 + Tier 5. Tier 1 builds first so Tier 3 (which reads
-Tier 1's built legs) always sees them. The NONSENIOR slip (tier 6)
-builds with the Tier 5 group; it is NOT tier 5, so its legs never enter
-the thousand_odds composite rest pool (which is the Tier 5 union).
-Board order (config global.board_order): Tier 1, Tier 2, Tier 3, Tier 4,
-Tier 5 (within Tier 5: 20,000 odds, Defensible 10, Match result 10,
-Halves 10, Corners 10, xG 10, Overnight), with NONSENIOR (tier 6)
-between xG 10 and Overnight.
+Build order (config global.build_order): Tier 1 (three_odds, then
+goal_rush) first, then Tier 5 pools + Tier 4 ticket, then Tier 2 from
+Tier 4, then Tier 3 from Tier 1 + Tier 2 + Tier 5. Tier 1 builds first
+so Tier 3 (which reads Tier 1's built legs) always sees them. The
+NONSENIOR slip (tier 6) builds with the Tier 5 group; it is NOT tier 5,
+so its legs never enter the thousand_odds composite rest pool (which
+is the Tier 5 union).
+Board order (config global.board_order): 3 odds, Goal Rush, Top 5,
+100 odds, 1000 odds, Lottery ticket, 20,000 odds, Defensible 10,
+Match result 10, Halves 10, Corners 10, xG 10, NONSENIOR (tier 6),
+Overnight.
 
 D8 slip honesty (3 Dec 2026): every built slip carries an "honesty"
 diagnostics dict (see slip_honesty.py) — the acca gap (claimed vs
@@ -325,8 +329,8 @@ class SlipConfigError(ValueError):
 # ---------------------------------------------------------------- config
 
 def load_config(path=None):
-    """Load and validate a slips config (v2.5, 13-slip structure; 12
-    while the Phase 4 flag is OFF).
+    """Load and validate a slips config (v2.6, 14-slip structure; 13
+    while the Phase 4 flag is OFF, top_5 dropped).
 
     Validation is fail-closed: the category list must be exactly the
     approved slips in board order, no category may be a retired name,
@@ -839,7 +843,7 @@ def validate_product_identity(products, leg_key=None):
 
 
 def singles_categories(cfg):
-    # The 13-slip structure has no singles categories (Top 10 singles is
+    # The 14-slip structure has no singles categories (Top 10 singles is
     # a pool inside the 20,000-odds slip, not separate codes). Kept so the
     # booking driver keeps working unchanged.
     return [c["name"] for c in cfg["categories"] if c.get("singles")]
@@ -1515,8 +1519,11 @@ def _goat_scoring_sibling():
 # value through _effective_rank_key() / _effective_top_n() /
 # _effective_approved() below: flag ON reads the primary keys, flag
 # OFF reads the legacy keys (and drops phase4_only categories), so a
-# flag-OFF board is byte-identical to the 12-slip base — same slips,
-# same order, same legs, same dedup. The flag itself is
+# flag-OFF board was byte-identical to the 12-slip base as adopted on
+# 10 Dec — same slips, same order, same legs, same dedup. Counts
+# since: goal_rush (14th slip, Peter 13 Dec 2026) is NOT phase4_only,
+# so today flag ON builds 14 slips and flag OFF builds 13 (top_5
+# dropped). The flag itself is
 # goat_scoring.phase4_price_blind_ranking() (worker A, following the
 # Phase 3 pattern), read LAZILY through _goat_scoring_sibling() —
 # never a top-level import (import cycle). Until that helper lands,
@@ -1572,9 +1579,9 @@ def _effective_top_n(cat):
 def _effective_approved(cfg):
     """The slip list build_slips() outputs under the current flag.
 
-    Flag ON: every approved slip (13, including top_5). Flag OFF:
-    the approved slips minus the phase4_only categories (12 — the
-    base board, byte-identical). Board order is preserved either way.
+    Flag ON: every approved slip (14, including top_5). Flag OFF:
+    the approved slips minus the phase4_only categories (13 — top_5
+    dropped, goal_rush kept). Board order is preserved either way.
     """
     approved = list(cfg["approved_slips"])
     if _phase4_enabled():
@@ -4580,8 +4587,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 sharp_closes=None, story_verdicts=None,
                 day_effect=None):
     """Build the approved slips from verdicts carrying goal_verifier
-    blocks (13 with the Phase 4 flag ON — the adopted slip list,
-    including the new Top 5 — 12 with it OFF, byte-identical to base). board_lists is accepted and IGNORED (the old merge board
+    blocks (14 with the Phase 4 flag ON — the adopted slip list,
+    including Top 5 and Goal Rush — 13 with it OFF, top_5 dropped).
+    board_lists is accepted and IGNORED (the old merge board
     lists no longer exist; pools are computed here among eligible legs
     only) — kept so existing callers keep working.
 
@@ -4654,7 +4662,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     "shortfall": str | None, "notes": [str, ...], "honesty": {...},
     "joint_rates": {...}}.
     "qualified" is the pool size. The output slip list is
-    asserted to be exactly the approved slips (13 flag ON, 12 flag
+    asserted to be exactly the approved slips (14 flag ON, 13 flag
     OFF); no retired category can be built. "honesty" is the D8 diagnostics dict (report-only:
     it never removes or re-orders a leg). "joint_rates" is the §9.1
     shared printing (joint hit rate, joint c_hat, market-implied
@@ -4669,8 +4677,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # here so report and booker build identical slips.
     verdicts = [haircut_copy(v) if isinstance(v, dict) else v
                 for v in verdicts]
-    # Phase 4: flag ON builds all 13 approved slips; flag OFF builds
-    # the base 12 (phase4_only categories — top_5 — are dropped).
+    # Phase 4: flag ON builds all 14 approved slips; flag OFF builds
+    # 13 (phase4_only categories — top_5 — are dropped).
     approved = _effective_approved(cfg)
     retired = set(cfg.get("retired") or [])
     build_order = (cfg.get("global") or {}).get("build_order") or approved
@@ -4816,7 +4824,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     for name in build_order:
         if name not in approved:
             # Phase 4: a phase4_only category (top_5) is not built
-            # while the flag is OFF — the build order lists all 13.
+            # while the flag is OFF — the build order lists all 14.
             continue
         cat = cats[name]
         kind = cat["build"]["kind"]
