@@ -1622,19 +1622,72 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
             feats["red_card_rates"] = {"home": _rc_h, "away": _rc_a}
 
     # --- Elo (beyondELO) --------------------------------------------------
+    # Audit 14 Dec 2026 (dead-data wiring): beyondELO publishes no
+    # games count, so the n>=5 gate made elo_w 0 on 107/107 fixtures
+    # even where both ratings existed. The source DOES publish rd
+    # (rating deviation, its own uncertainty) + is_ranked +
+    # last_match_date; acquire.py now carries them and
+    # elo_effective_weight() weights by rd when no games count
+    # exists. Nothing is invented: no rd and no games -> weight 0
+    # with the reason recorded.
     elo = external.get("elo") or {}
-    feats["elo_home"] = _num(_first(elo.get("home") or {}, "elo", "rating"))
-    feats["elo_away"] = _num(_first(elo.get("away") or {}, "elo", "rating"))
-    feats["elo_n_home"] = int(_num(_first(elo.get("home") or {}, "n", "games")) or 0)
-    feats["elo_n_away"] = int(_num(_first(elo.get("away") or {}, "n", "games")) or 0)
+    _elo_h = elo.get("home") or {}
+    _elo_a = elo.get("away") or {}
+    feats["elo_home"] = _num(_first(_elo_h, "elo", "rating"))
+    feats["elo_away"] = _num(_first(_elo_a, "elo", "rating"))
+    feats["elo_n_home"] = int(_num(_first(_elo_h, "n", "games")) or 0)
+    feats["elo_n_away"] = int(_num(_first(_elo_a, "n", "games")) or 0)
+    feats["elo_rd_home"] = _num(_elo_h.get("rd"))
+    feats["elo_rd_away"] = _num(_elo_a.get("rd"))
+    feats["elo_ranked_home"] = _elo_h.get("is_ranked")
+    feats["elo_ranked_away"] = _elo_a.get("is_ranked")
+    feats["elo_rank_home"] = _elo_h.get("rank")
+    feats["elo_rank_away"] = _elo_a.get("rank")
+    feats["elo_matched_home"] = _elo_h.get("matched_name")
+    feats["elo_matched_away"] = _elo_a.get("matched_name")
+    feats["elo_last_match_home"] = _elo_h.get("last_match_date")
+    feats["elo_last_match_away"] = _elo_a.get("last_match_date")
+    feats["elo_retrieved_at"] = elo.get("retrieved_at")
     feats["elo_present"] = feats["elo_home"] is not None and feats["elo_away"] is not None
+    # Youth/reserve guard: acquire.py's name normaliser strips
+    # u21/u23/ii/b suffixes, so a U21 fixture can carry the SENIOR
+    # team's Elo. That rating does not describe the side playing;
+    # block consumption (recorded, never silent) unless the matched
+    # beyondELO name itself carries the same youth/reserve marker.
+    feats["elo_blocked_reason"] = None
+    for _side, _matched in (("home", feats["elo_matched_home"]),
+                            ("away", feats["elo_matched_away"])):
+        _team = str(event.get(_side) or event.get(_side + "_team")
+                    or "")
+        _marker = _youth_reserve_marker(_team)
+        if _marker and _youth_reserve_marker(str(_matched or "")) != _marker:
+            feats["elo_blocked_reason"] = (
+                "%s side is %s (%s) but the matched beyondELO rating "
+                "is for %s -- senior rating not applied to a "
+                "youth/reserve side"
+                % (_side, _marker, _team,
+                   _matched or "an unmatched senior name"))
+            break
+    _ew, _ebasis, _ereason = elo_effective_weight(feats)
+    feats["elo_w"] = _ew
+    feats["elo_w_basis"] = _ebasis
+    feats["elo_missing_reason"] = _ereason
 
     # --- weather / injuries / news / previews ----------------------------
     weather = external.get("weather") or {}
     wv = weather.get("value") or {}
+    # Weather stays zero-weight for mu (1 Dec ruling, F-072): it is
+    # recorded and cited with its REAL retrieved_at, never a
+    # hard-coded provenance string (audit 14 Dec: rationales printed
+    # a stale 2 Dec timestamp over 14 Dec values).
     feats["weather"] = {
         "precipitation_mm": _num(wv.get("precipitation_mm")),
         "wind_speed_kmh": _num(wv.get("wind_speed_kmh")),
+        "temperature_c": _num(wv.get("temperature_c")),
+        "venue": wv.get("venue"),
+        "retrieved_at": weather.get("retrieved_at"),
+        "source": weather.get("source") or "open-meteo",
+        "weight": 0.0,
         "present": bool(wv),
     }
     feats["rain_flag"] = bool(
@@ -1670,7 +1723,57 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         feats["referee_bias"] = referee_bias_flag(
             event.get("referee_history"),
             event.get("referee_league_baseline"))
-    feats["previews"] = enrichment.get("previews") or []
+    # Previews (rule 16): rows when the preview step persisted them
+    # ({title, source, url, summary, retrieved_at}), else the
+    # searched count alone. Count-only is labelled as such in the
+    # citation -- no preview fact is ever cited from a count.
+    _pv_rows = enrichment.get("previews") or []
+    feats["previews"] = [r if isinstance(r, dict) else {"title": str(r)}
+                         for r in _pv_rows if r]
+    _pv_n = _num(enrichment.get("previews_found"))
+    feats["previews_found"] = int(_pv_n) if _pv_n is not None else len(
+        feats["previews"])
+    # Livescore overview (audit 14 Dec: fetched 107/107, dropped at
+    # the packet adapter, selector never read it). The adapter now
+    # passes the block through; form_rating feeds the
+    # RESULT_HANDICAP story signal, position/referee/stadium are
+    # cited. Referee AVERAGES are still absent upstream
+    # (referee_pending_enrich) -- coverage is recorded, no average
+    # is invented, and no cards probability moves on identity alone.
+    _ls = enrichment.get("livescore") or external.get("livescore") or {}
+    _ls_teams = _ls.get("teams") or {}
+    def _ls_side(side):
+        blk = _ls_teams.get(side) or {}
+        pos = blk.get("league_position") or {}
+        return {
+            "form_rating": _num(blk.get("form_rating")),
+            "league_position": pos.get("position"),
+            "league_size": pos.get("of"),
+            "form_last5": [m.get("result") for m in
+                           (blk.get("form_last5") or [])
+                           if isinstance(m, dict) and m.get("result")],
+        }
+    _ls_prep = enrichment.get("livescore_prep") or {}
+    _ls_phaseb = enrichment.get("livescore_phaseb") or {}
+    feats["livescore"] = {
+        "present": bool(_ls),
+        "status": _ls.get("status"),
+        "retrieved_at": _ls.get("retrieved_at"),
+        "source": _ls.get("source"),
+        "home": _ls_side("home"),
+        "away": _ls_side("away"),
+        "referee": (_ls.get("referee") or {}).get("name"),
+        "stadium": (_ls.get("stadium") or {}).get("name"),
+        "matchday": _ls.get("matchday"),
+        "missing_fields": _ls.get("missing_fields") or [],
+        "referee_avg_coverage": (
+            (_ls_prep.get("referee_avg") or {}).get("coverage")),
+        "squads_coverage": (
+            (_ls_phaseb.get("squads") or {}).get("coverage")),
+    }
+    feats["livescore_form_present"] = (
+        feats["livescore"]["home"]["form_rating"] is not None
+        and feats["livescore"]["away"]["form_rating"] is not None)
     # D-25: head-to-head is stored as a LIST OF MATCHES (dates, scores,
     # competition ids), never a pre-aggregated average. feats["h2h"] is
     # the QUALIFYING subset only -- same-competition meetings within 36
@@ -2582,6 +2685,79 @@ def elo_weight(n_home, n_away):
     return 0.25 * n / (n + 10.0)
 
 
+# beyondELO's own official-ranking threshold: a club whose rating
+# deviation exceeds 160 is unranked (stated in the source payload's
+# unranked_reason). At/above it the rating is too uncertain to blend.
+ELO_RD_MAX = 160.0
+
+
+def elo_weight_rd(rd_home, rd_away):
+    """Elo blend weight from rating deviation when no games count
+    exists (beyondELO publishes rd, not games). Same 0.25 cap as
+    the games-count path; weight falls linearly to 0 at the
+    source's own 160 ranking threshold, driven by the LESS certain
+    side. Missing rd on either side -> 0 (never guessed)."""
+    if rd_home is None or rd_away is None:
+        return 0.0
+    worst = max(float(rd_home), float(rd_away))
+    if worst >= ELO_RD_MAX:
+        return 0.0
+    return 0.25 * (1.0 - worst / ELO_RD_MAX)
+
+
+def _youth_reserve_marker(name):
+    """'u21'/'u23'/'reserve'/... marker in a team name, else None."""
+    text = " %s " % " ".join(str(name or "").lower().split())
+    for marker in ("u15", "u16", "u17", "u18", "u19", "u20", "u21",
+                   "u23", "reserves", "reserve", "youth", "academy"):
+        if " %s " % marker in text or text.rstrip().endswith(
+                " " + marker):
+            return marker
+    if text.rstrip().endswith((" ii", " b")):
+        return "reserve"
+    return None
+
+
+def elo_effective_weight(feats):
+    """(weight, basis, missing_reason) for the Elo blend.
+
+    Games-count path first (unchanged oracle rule) when both sides
+    carry n >= ELO_MIN_N; otherwise the rd path when both ratings
+    are present, ranked (is_ranked is not False) and rd < 160.
+    Every zero carries the reason it is zero -- dead data must say
+    why, in the verdict, not fail silently (audit 14 Dec)."""
+    if not feats.get("elo_present"):
+        missing = [side for side in ("home", "away")
+                   if feats.get("elo_" + side) is None]
+        return 0.0, None, ("no beyondELO rating for %s"
+                           % " and ".join(missing))
+    if feats.get("elo_blocked_reason"):
+        return 0.0, None, feats["elo_blocked_reason"]
+    w = elo_weight(feats.get("elo_n_home"), feats.get("elo_n_away"))
+    if w > 0:
+        return w, "games", None
+    ranked = (feats.get("elo_ranked_home"),
+              feats.get("elo_ranked_away"))
+    if any(r is False for r in ranked):
+        side = "home" if ranked[0] is False else "away"
+        return 0.0, None, ("beyondELO marks the %s rating unranked "
+                           "(rd %s) -- not blended"
+                           % (side, feats.get("elo_rd_" + side)))
+    w = elo_weight_rd(feats.get("elo_rd_home"),
+                      feats.get("elo_rd_away"))
+    if w > 0:
+        return w, "rating_deviation", None
+    if feats.get("elo_rd_home") is None or feats.get(
+            "elo_rd_away") is None:
+        return 0.0, None, ("beyondELO block carries neither a games "
+                           "count nor rating deviation -- weight "
+                           "cannot be set honestly, Elo not blended")
+    return 0.0, None, ("rating deviation %s/%s at or above the 160 "
+                       "ranking threshold -- Elo not blended"
+                       % (feats.get("elo_rd_home"),
+                          feats.get("elo_rd_away")))
+
+
 def elo_implied_1x2(elo_home, elo_away):
     """Elo-implied 1X2 via the logistic (400-point scale, draw share from
     the league base rate). Only the 1X2 regions are rescaled (elo_grid
@@ -2596,10 +2772,13 @@ def elo_implied_1x2(elo_home, elo_away):
     return ph, p_draw, pa
 
 
-def apply_elo_blend(grid, elo_home, elo_away, n_home, n_away):
+def apply_elo_blend(grid, elo_home, elo_away, n_home, n_away,
+                    w_override=None):
     """Rescale the grid's 1X2 regions to the Elo-implied 1X2 (result legs
-    only). Returns (new_grid, w)."""
-    w = elo_weight(n_home, n_away)
+    only). Returns (new_grid, w). w_override carries the effective
+    weight (games or rating-deviation basis, elo_effective_weight);
+    without it the legacy games-count weight applies."""
+    w = elo_weight(n_home, n_away) if w_override is None else w_override
     if w <= 0:
         return grid, 0.0
     elo = elo_implied_1x2(elo_home, elo_away)
@@ -2874,8 +3053,9 @@ def central_estimate(feats, lh, la, mu_corners_total=None):
                      "gismo h2h meetings (D-25: same competition, "
                      "<=36 months, min 3)")
 
-    # Elo blend on goal difference and W/D/L (weight from elo_weight).
-    w_elo = elo_weight(feats.get("elo_n_home"), feats.get("elo_n_away"))
+    # Elo blend on goal difference and W/D/L (effective weight:
+    # games-count or rating-deviation basis -- elo_effective_weight).
+    w_elo, _elo_basis, _elo_why = elo_effective_weight(feats)
     if w_elo > 0 and feats.get("elo_present"):
         elo = elo_implied_1x2(feats["elo_home"], feats["elo_away"])
         gd_model = mu_home - mu_away
@@ -2887,9 +3067,15 @@ def central_estimate(feats, lh, la, mu_corners_total=None):
         shift = (gd_new - gd_model) / 2.0
         mu_home = max(0.05, mu_home + shift)
         mu_away = max(0.05, mu_away - shift)
-        _adj("elo-blend", {"w": round(w_elo, 3), "gd_model": round(gd_model, 2),
+        _adj("elo-blend", {"w": round(w_elo, 3), "basis": _elo_basis,
+                           "elo_home": feats.get("elo_home"),
+                           "elo_away": feats.get("elo_away"),
+                           "rd_home": feats.get("elo_rd_home"),
+                           "rd_away": feats.get("elo_rd_away"),
+                           "gd_model": round(gd_model, 2),
                            "gd_elo": round(gd_elo, 2)},
-             "beyondELO blend on goal difference")
+             "beyondELO blend on goal difference (%s basis)"
+             % _elo_basis)
 
     mu_total = mu_home + mu_away
     if mu_corners_total is None:
@@ -3036,6 +3222,16 @@ def story_scores(feats, central, grid, half_probs):
     if xg_h is not None and xg_a is not None:
         sig["xg_diff"] = 1.0 + (xg_h - xg_a) / lg["goals"]
     sig["goal_diff"] = 1.0 + (mu_h - mu_a) / lg["goals"]
+    # Livescore form_rating (0-100 per side, audit 14 Dec wiring):
+    # a form-difference signal on the result/handicap story. Scale
+    # /200 keeps a 50-point form gap at ratio 1.25 -- a signal, not
+    # a lambda move, so it cannot double-count the gismo form rates
+    # already inside mu. Absent on either side -> no signal.
+    _ls = feats.get("livescore") or {}
+    _fr_h = (_ls.get("home") or {}).get("form_rating")
+    _fr_a = (_ls.get("away") or {}).get("form_rating")
+    if _fr_h is not None and _fr_a is not None:
+        sig["livescore_form_diff"] = 1.0 + (_fr_h - _fr_a) / 200.0
     _put("RESULT_HANDICAP", sig)
     # HALVES: first-half share + WEH strength from the half tensor.
     sig = {"h1_share": (half_probs["p_1h_over05"] / 0.75) if half_probs else 1.0,
@@ -3661,12 +3857,97 @@ def data_score_100(feats):
     return min(score, 39) if feats.get("thin_data") else min(100, score)
 
 
+def data_citations(feats):
+    """Rationale citation lines for the wired data sources (audit
+    14 Dec dead-data wiring). One line per source PRESENT in the
+    packet, stating whether it moved anything and, when it did
+    not, why -- acquired-but-unused data is labelled, never
+    silently dropped and never dressed as consumed."""
+    out = []
+    if feats.get("elo_present") or feats.get("elo_home") is not None \
+            or feats.get("elo_away") is not None:
+        w = feats.get("elo_w") or 0.0
+        if w > 0:
+            out.append(
+                "Elo (beyondELO, retrieved %s): %s vs %s, blended at "
+                "weight %.3f (%s basis)."
+                % (feats.get("elo_retrieved_at") or "not recorded",
+                   "%g" % feats["elo_home"], "%g" % feats["elo_away"],
+                   w,
+                   feats.get("elo_w_basis")))
+        else:
+            _eh, _ea = feats.get("elo_home"), feats.get("elo_away")
+            _pair = ("%g vs %g" % (_eh, _ea)) if (
+                _eh is not None and _ea is not None) else (
+                "home %s, away %s" % (
+                    "%g" % _eh if _eh is not None else "no rating",
+                    "%g" % _ea if _ea is not None else "no rating"))
+            out.append(
+                "Elo (beyondELO): %s, NOT blended -- %s."
+                % (_pair, feats.get("elo_missing_reason")
+                   or "weight is zero"))
+    ls = feats.get("livescore") or {}
+    if ls.get("present"):
+        h, a = ls.get("home") or {}, ls.get("away") or {}
+        bits = []
+        if h.get("form_rating") is not None and a.get(
+                "form_rating") is not None:
+            bits.append("form rating %g vs %g (RESULT_HANDICAP "
+                        "story signal)" % (h["form_rating"],
+                                           a["form_rating"]))
+        if h.get("league_position") is not None and a.get(
+                "league_position") is not None:
+            bits.append("league position %s vs %s"
+                        % (h["league_position"],
+                           a["league_position"]))
+        if ls.get("referee"):
+            bits.append("referee %s (identity only; referee "
+                        "averages %s, no cards move)"
+                        % (ls["referee"],
+                           ls.get("referee_avg_coverage")
+                           or "not publicly available"))
+        if bits:
+            out.append("Livescore (retrieved %s): %s."
+                       % (ls.get("retrieved_at") or "not recorded",
+                          "; ".join(bits)))
+        else:
+            out.append(
+                "Livescore block present (retrieved %s) but carries "
+                "no form/position/referee field for this fixture -- "
+                "nothing consumed."
+                % (ls.get("retrieved_at") or "not recorded"))
+    pv_n = feats.get("previews_found") or 0
+    pv_rows = feats.get("previews") or []
+    if pv_n > 0 or pv_rows:
+        titles = [str(r.get("title")) for r in pv_rows
+                  if isinstance(r, dict) and r.get("title")]
+        if titles:
+            out.append("Previews: %d found; cited: %s."
+                       % (pv_n or len(titles),
+                          "; ".join(titles[:3])))
+        else:
+            out.append(
+                "Previews: %d found (count only -- preview content "
+                "was not persisted, so no preview fact is cited; "
+                "news component carries the preview bonus)."
+                % pv_n)
+    wx = feats.get("weather") or {}
+    if wx.get("present"):
+        out.append(
+            "Weather (Open-Meteo, retrieved %s): %smm rain, %skm/h "
+            "wind at kickoff; recorded at zero weight (1 Dec "
+            "ruling -- weather never scales expected goals)."
+            % (wx.get("retrieved_at") or "not recorded",
+               wx.get("precipitation_mm"), wx.get("wind_speed_kmh")))
+    return out
+
+
 def news_score(feats):
     """News component 0-1. Neutral 0.5 with no news; +0.2 when a rule-16
     preview is present; -0.2 when a key injury is flagged. Recorded, not
     guessed -- missing news data stays neutral."""
     s = 0.5
-    if feats.get("previews"):
+    if feats.get("previews") or (feats.get("previews_found") or 0) > 0:
         s += 0.2
     inj = feats.get("injuries")
     if isinstance(inj, dict):
@@ -5032,8 +5313,23 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     grid, elo_w = apply_elo_blend(grid, feats.get("elo_home"),
                                   feats.get("elo_away"),
                                   feats.get("elo_n_home"),
-                                  feats.get("elo_n_away"))
+                                  feats.get("elo_n_away"),
+                                  w_override=feats.get("elo_w"))
     verdict["elo_w"] = round(elo_w, 4)
+    verdict["elo_w_basis"] = feats.get("elo_w_basis")
+    verdict["elo_missing_reason"] = feats.get("elo_missing_reason")
+    verdict["elo_home"] = feats.get("elo_home")
+    verdict["elo_away"] = feats.get("elo_away")
+    verdict["elo_rd_home"] = feats.get("elo_rd_home")
+    verdict["elo_rd_away"] = feats.get("elo_rd_away")
+    verdict["livescore"] = feats.get("livescore")
+    verdict["previews_found"] = feats.get("previews_found") or 0
+    verdict["preview_titles"] = [
+        str(r.get("title")) for r in (feats.get("previews") or [])
+        if isinstance(r, dict) and r.get("title")]
+    verdict["weather"] = feats.get("weather")
+    verdict["news_score"] = round(news_score(feats), 4)
+    verdict["data_citations"] = data_citations(feats)
     if elo_w:
         tensor = half_tensor(grid, h1_share)
         half_probs = half_probs_from_tensor(tensor)
@@ -6037,6 +6333,15 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
                 "odds": None, "book_odds": oc.get("book_odds"),
                 "odds_source": oc.get("odds_source"),
                 "odds_check": oc,
+                "data_citations": verdict.get("data_citations") or [],
+                "elo_w": verdict.get("elo_w"),
+                "elo_w_basis": verdict.get("elo_w_basis"),
+                "previews_found": verdict.get("previews_found"),
+                "livescore_form_present": bool(
+                    ((verdict.get("livescore") or {}).get("home")
+                     or {}).get("form_rating") is not None
+                    and ((verdict.get("livescore") or {}).get("away")
+                         or {}).get("form_rating") is not None),
                 # Phase 3 (10 Dec 2026): no selection, so no markets
                 # to fall through to — the engine No-bets on the
                 # story side as well.
@@ -6067,6 +6372,15 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
             "book_odds": oc.get("book_odds"),
             "odds_source": oc.get("odds_source"),
             "odds_check": oc,
+            "data_citations": verdict.get("data_citations") or [],
+            "elo_w": verdict.get("elo_w"),
+            "elo_w_basis": verdict.get("elo_w_basis"),
+            "previews_found": verdict.get("previews_found"),
+            "livescore_form_present": bool(
+                ((verdict.get("livescore") or {}).get("home")
+                 or {}).get("form_rating") is not None
+                and ((verdict.get("livescore") or {}).get("away")
+                     or {}).get("form_rating") is not None),
             # Phase 3 (10 Dec 2026): ordered story markets for the
             # engine's fall-through — same-story next line, then the
             # next story in arbitration order.
@@ -6857,6 +7171,54 @@ def score_shadow(story_verdicts, results_by_id, v3_verdicts_by_id=None):
 
 
 # ---------------------------------------------------------------- CLI
+def load_previews_file(path):
+    """preview_search file -> {eventId: {"rows": [...], "count": n}}.
+
+    Accepted shapes (the preview step's file, rule 16):
+      {"searched_ok": {eventId: count}}            (counts only)
+      {"previews": {eventId: [row, ...] | count}}
+      {eventId: [row, ...] | count | {"count": n, "rows": [...]}}
+    Rows are {title, source, url, summary, retrieved_at} dicts (bare
+    strings become {"title": ...}). Count-only fixtures keep
+    rows=[] -- the citation labels them count-only; no preview fact
+    is invented from a count. Unreadable file -> {} (the run
+    continues; previews_found stays 0 and the checklist WARNs)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    raw = {}
+    if isinstance(doc.get("searched_ok"), dict):
+        raw.update(doc["searched_ok"])
+    if isinstance(doc.get("previews"), dict):
+        raw.update(doc["previews"])
+    if not raw:
+        raw = {k: v for k, v in doc.items()
+               if isinstance(v, (int, float, list, dict))}
+    out = {}
+    for eid, val in raw.items():
+        rows, count = [], None
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            count = int(val)
+        elif isinstance(val, list):
+            rows = [r if isinstance(r, dict) else {"title": str(r)}
+                    for r in val if r]
+            count = len(rows)
+        elif isinstance(val, dict):
+            rows = [r if isinstance(r, dict) else {"title": str(r)}
+                    for r in (val.get("rows") or val.get("previews")
+                              or []) if r]
+            c = val.get("count", val.get("n", val.get("found")))
+            count = int(c) if isinstance(c, (int, float)) else len(rows)
+        if count is None:
+            continue
+        out[str(eid)] = {"rows": rows, "count": count}
+    return out
+
+
 def main(argv=None):
     """CLI: python3 story_selector.py events.json [--football-data f]
     [--last5 f] [--enrichment f] [--out dir] [--date YYYY-MM-DD]
@@ -6882,6 +7244,11 @@ def main(argv=None):
     ap.add_argument("--football-data", default=None)
     ap.add_argument("--last5", default=None)
     ap.add_argument("--enrichment", default=None)
+    ap.add_argument("--previews", default=None,
+                    help="preview_search_<date>.json (rule-16 rows "
+                         "and/or searched counts per eventId); "
+                         "default: preview_search_<date>.json "
+                         "beside the events file when it exists")
     ap.add_argument("--out", default=".")
     ap.add_argument("--date", default=None)
     ap.add_argument("--devig-method", default=None,
@@ -6911,6 +7278,17 @@ def main(argv=None):
     fd = _load(args.football_data)
     last5 = _load(args.last5)
     enr = _load(args.enrichment)
+    # Rule-16 previews (audit 14 Dec wiring): the preview step's
+    # file reaches the selector -- rows when persisted, searched
+    # counts otherwise -- instead of the adapter's hard-coded [].
+    _pv_path = args.previews
+    if not _pv_path and args.date:
+        _cand = os.path.join(os.path.dirname(
+            os.path.abspath(args.events)),
+            "preview_search_%s.json" % args.date)
+        if os.path.exists(_cand):
+            _pv_path = _cand
+    _previews_by_eid = load_previews_file(_pv_path) if _pv_path else {}
     if isinstance(fd, list):
         fd = {r.get("eventId"): r for r in fd if isinstance(r, dict)}
     if isinstance(last5, list):
@@ -6962,6 +7340,11 @@ def main(argv=None):
                         _merged["non_goal_rates"] = _raw.get(
                             "non_goal_rates")
                 _enr_merged[eid] = _merged
+            for _eid, _pv in _previews_by_eid.items():
+                _slot = _enr_merged.setdefault(_eid, {})
+                if isinstance(_slot, dict):
+                    _slot["previews"] = _pv["rows"]
+                    _slot["previews_found"] = _pv["count"]
             enr = _enr_merged
             _adapter_used = True
         except Exception as exc:  # adapter failure never kills the run
@@ -6970,6 +7353,14 @@ def main(argv=None):
                 "raw file shapes" % (type(exc).__name__, exc))
             fd = _fd_blocks
             enr = _enr_by_id
+    if _previews_by_eid and not _adapter_used:
+        if not isinstance(enr, dict):
+            enr = {}
+        for _eid, _pv in _previews_by_eid.items():
+            _slot = enr.setdefault(_eid, {})
+            if isinstance(_slot, dict):
+                _slot["previews"] = _pv["rows"]
+                _slot["previews_found"] = _pv["count"]
     mode = None
     if args.live and args.shadow:
         ap.error("--live and --shadow are mutually exclusive")
@@ -7003,7 +7394,10 @@ def main(argv=None):
                                "fd_rows": sum(1 for v in (fd or {}).values()
                                               if v),
                                "last5_rows": sum(
-                                   1 for v in (last5 or {}).values() if v)})
+                                   1 for v in (last5 or {}).values() if v),
+                               "previews_file": _pv_path,
+                               "previews_fixtures": len(
+                                   _previews_by_eid)})
         print(json.dumps(result["summary"], indent=1))
         # --- Early-pass story merge (7 Dec 2026 fix) ----------------------
         # The early pass's story verdicts live in

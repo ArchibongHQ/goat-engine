@@ -3186,6 +3186,28 @@ def apply_d42_exclusion(v, code):
     return code
 
 
+def _append_data_citations(v, story_verdict):
+    """Audit 14 Dec 2026 (dead-data wiring): the story selector's
+    data citations (Elo blend weight/basis or why not blended,
+    livescore form/position/referee, previews found/cited, weather
+    with its real retrieved_at at zero weight) reach the printed
+    rationale. Idempotent -- a citation already in the rationale is
+    not repeated. Wiring fields ride on the verdict for audit."""
+    cites = [c for c in (story_verdict.get("data_citations") or [])
+             if isinstance(c, str) and c]
+    if cites:
+        v["data_citations"] = cites
+        rat = v.get("rationale") or ""
+        fresh = [c for c in cites if c not in rat]
+        if fresh:
+            v["rationale"] = (rat.rstrip() + " " if rat.strip()
+                              else "") + " ".join(fresh)
+    for key in ("elo_w", "elo_w_basis", "previews_found",
+                "livescore_form_present"):
+        if story_verdict.get(key) is not None:
+            v[key] = story_verdict[key]
+
+
 def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
                          events_by_id=None, decide_pick=None,
                          final_story_flags=None, story_status="ok"):
@@ -3264,14 +3286,17 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
         entry = cand_by_eid.get(eid)
         if entry is None:
             counts["no_candidates"] += 1
+            _append_data_citations(v, story_verdict)
             continue
         dp_list, model = normalise_candidates(entry)
         if not dp_list:
             counts["no_candidates"] += 1
+            _append_data_citations(v, story_verdict)
             continue
         _apply_story_to_verdict(v, story_verdict, dp_list, model,
                                 events_by_id.get(eid), decide_pick,
                                 final_story_flags, counts)
+        _append_data_citations(v, story_verdict)
     # Final picks are settled: propagate the story odds verification
     # onto matching final verdicts so R27 can fail closed on
     # unverified story odds (D-63). Early verdicts appended later in
