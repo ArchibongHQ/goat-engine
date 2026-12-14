@@ -5,10 +5,14 @@ Gates every booked leg on the DELIVERED board (run-root slips.json /
 verdicts.json) against live midday odds (midday/odds/midday_odds.json),
 per plan section 6 as updated 2 Dec 2026 (rule 9):
 
-- DROP a booked leg only when its edge was >= +3 at booking and is < +3
-  live, OR its market is no longer offered, OR team news invalidates it.
-- FLAG-ONLY when the price moved >15% against us (live odds <= 85% of
-  analysed odds) but the live edge still clears +3.
+- DROP a booked leg only on INFORMATION (delta slice D, 14 Dec 2026):
+  team news invalidates it, OR its market is no longer offered.
+  Midday may drop on information, never price-only: a price move is
+  the market repricing, not new facts about the fixture, and the
+  morning pick was made on the story, not on holding an edge.
+- FLAG-ONLY on price alone: edge was >= +3 at booking and is < +3
+  live (status edge_below_gate_live), or the price moved >15%
+  against us. The leg stays booked; the flag is the record.
 - Legs already below the gate at booking (edge < +3, incl. Tier 1 Over 1.5
   legs whose raw_edge is None) are recorded booked_below_gate, never
   dropped on edge.
@@ -84,6 +88,25 @@ from datetime import datetime, timezone, timedelta
 VALUE_GATE_THRESHOLD = 3.0
 MOVE_FLAG_PCT = -15.0
 MARKET_1UP = "60200"
+# Information-only midday drops (14 Dec 2026): these statuses, and
+# only these, may carry action DROP. Price statuses flag.
+INFORMATION_DROP_STATUSES = ("news_invalidates",
+                             "market_no_longer_offered")
+PRICE_ONLY_STATUSES = ("edge_below_gate_live", "price_moved_over_15pct")
+
+
+def assert_information_only_drops(rows):
+    """Guard: raise if any row DROPs for a price-only (or unknown)
+    reason. Wired into gate_board so a future edit cannot quietly
+    reintroduce price-only midday drops."""
+    bad = [(r.get("eventId"), r.get("status")) for r in rows or []
+           if r.get("action") == "DROP"
+           and r.get("status") not in INFORMATION_DROP_STATUSES]
+    if bad:
+        raise ValueError(
+            "midday price-only DROP forbidden (information-only rule): "
+            "%r" % (bad,))
+    return rows
 # Double Chance market id -> the 1X2 market its live implied is derived from.
 DC_1X2_SOURCE = {"85": "83", "10": "1"}
 
@@ -339,7 +362,10 @@ def gate_leg(leg, verdict, live_event, news_invalidates, morning_prob,
     elif row["news_invalidates"]:
         row.update({"status": "news_invalidates", "action": "DROP"})
     elif row["gate_pass_booking"] is True and row["gate_pass_live"] is False:
-        row.update({"status": "edge_below_gate_live", "action": "DROP"})
+        # Information-only drops (14 Dec 2026): price-only edge loss
+        # flags, never drops. DROP above is news/market-gone only.
+        row.update({"status": "edge_below_gate_live",
+                    "action": "FLAG_ONLY"})
     elif row["move_flag_15pct"] and row["gate_pass_live"] is not False:
         row.update({"status": "price_moved_over_15pct", "action": "FLAG_ONLY"})
     elif row["gate_pass_booking"] is False or row["gate_pass_booking"] is None:
@@ -400,6 +426,7 @@ def gate_board(slips, verdicts, live_events, news_by_id=None,
             midday_prob_fn(leg["eventId"]) if midday_prob_fn else {},
             now,
         ))
+    assert_information_only_drops(rows)
     drop = [r for r in rows if r["action"] == "DROP"]
     flag = [r for r in rows if r["action"] == "FLAG_ONLY"]
     below = [r for r in rows if r["status"] == "booked_below_gate"]
@@ -409,12 +436,11 @@ def gate_board(slips, verdicts, live_events, news_by_id=None,
     gate = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(
             timespec="seconds").replace("+00:00", "Z"),
-        "gate": ("v4 raw edge >= +%.1f at live odds; move flag <= %.1f%%; "
-                 "DROP only when the edge was >= +%.1f at booking and < "
-                 "+%.1f live, or the market is no longer offered, or team "
-                 "news invalidates" % (VALUE_GATE_THRESHOLD, MOVE_FLAG_PCT,
-                                        VALUE_GATE_THRESHOLD,
-                                        VALUE_GATE_THRESHOLD)),
+        "gate": ("information-only drops: DROP only when team news "
+                 "invalidates or the market is no longer offered; "
+                 "price-only (live edge < +%.1f, move <= %.1f%%) is "
+                 "FLAG_ONLY, never DROP" % (VALUE_GATE_THRESHOLD,
+                                             MOVE_FLAG_PCT)),
         "board": ("delivered %s board: run-root verdicts.json/slips.json"
                   % (date_label or "today")),
         "live_odds_source": ("midday/odds/midday_odds.json (%d events)"
@@ -431,10 +457,10 @@ def gate_board(slips, verdicts, live_events, news_by_id=None,
     }
     flags = {
         "generated_at_utc": gate["generated_at_utc"],
-        "note": ("Midday value-gate flags (v4: DROP only when the edge was "
-                 ">= +%.1f at booking and < +%.1f live, or the market is no "
-                 "longer offered, or team news invalidates)."
-                 % (VALUE_GATE_THRESHOLD, VALUE_GATE_THRESHOLD)),
+        "note": ("Midday flags (information-only drops: DROP only on "
+                 "news invalidation or market no longer offered; "
+                 "price-only edge loss below +%.1f flags only)."
+                 % (VALUE_GATE_THRESHOLD,)),
         "drop_booked": drop,
         "flag_only_booked": flag,
         "drop_recoverable_recommend": [],
