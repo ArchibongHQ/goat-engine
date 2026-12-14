@@ -255,7 +255,10 @@ class TestBookVerify(ChecklistCase):
         self.assertIn("unaccounted shortfall", items["book-verify"]["evidence"])
 
     def test_accounted_shortfall_passes(self):
-        # requested 2, booked 1, 1 unmatched leg recorded.
+        # requested 2, booked 1, 1 unmatched leg recorded. Accounted,
+        # so not a FAIL -- but wording is recomputed: WARN naming
+        # requested != booked, never a PASS claiming equality
+        # (14 Dec 2026 audit).
         leg = dict(self.vs[0])
         self.booking = self.booking_for([leg], requested=2,
                                         unmatched=[{"eventId": "sr:match:200",
@@ -263,12 +266,13 @@ class TestBookVerify(ChecklistCase):
         self.slips = {"top_10": {"legs": [leg, dict(leg, eventId="sr:match:200",
                                                      home="Other FC")]}}
         code, items = self.check()
-        self.assertEqual(items["book-verify"]["status"], "PASS", items["book-verify"]["evidence"])
+        self.assertEqual(items["book-verify"]["status"], "WARN", items["book-verify"]["evidence"])
+        self.assertIn("requested != booked", items["book-verify"]["evidence"])
 
     def test_accounted_shortfall_passes_slip_merge(self):
-        # The same accounted drop must pass slip-merge too: booked legs are
-        # the slip legs minus exactly the unmatched legs (2 Dec board: a
-        # 39/40 booking is legitimate, not a merge failure).
+        # The same accounted drop is legitimate on slip-merge too
+        # (booked = slip legs minus unmatched), but booking rewrote
+        # the slip, so WARN with per-slip accounting, not PASS.
         leg = dict(self.vs[0])
         self.booking = self.booking_for([leg], requested=2,
                                         unmatched=[{"eventId": "sr:match:200",
@@ -276,7 +280,8 @@ class TestBookVerify(ChecklistCase):
         self.slips = {"top_10": {"legs": [leg, dict(leg, eventId="sr:match:200",
                                                      home="Other FC")]}}
         code, items = self.check()
-        self.assertEqual(items["slip-merge"]["status"], "PASS", items["slip-merge"]["evidence"])
+        self.assertEqual(items["slip-merge"]["status"], "WARN", items["slip-merge"]["evidence"])
+        self.assertIn("1/2 booked", items["slip-merge"]["evidence"])
 
     def test_display_keyed_booking_passes_slip_merge(self):
         # 11 Dec 2026 second board: slips.json keys by normalized
@@ -410,9 +415,11 @@ class TestBookVerify(ChecklistCase):
         # error, and the shortfall is fully accounted.
         self._faithful_drop_booking()
         code, items = self.check()
-        self.assertEqual(items["book-verify"]["status"], "PASS",
+        # Not a failure, but requested (1) != booked (0) is named:
+        # WARN, never PASS claiming equality.
+        self.assertEqual(items["book-verify"]["status"], "WARN",
                          items["book-verify"]["evidence"])
-        self.assertEqual(items["slip-merge"]["status"], "PASS",
+        self.assertEqual(items["slip-merge"]["status"], "WARN",
                          items["slip-merge"]["evidence"])
 
     def test_faithful_drop_with_error_passes(self):
@@ -425,7 +432,7 @@ class TestBookVerify(ChecklistCase):
                   "response — NOT retried",
             reason="bind_error: E3 POST ambiguous — NOT retried")
         code, items = self.check()
-        self.assertEqual(items["book-verify"]["status"], "PASS",
+        self.assertEqual(items["book-verify"]["status"], "WARN",
                          items["book-verify"]["evidence"])
 
     def test_faithful_drop_with_unallowed_reason_fails(self):

@@ -557,7 +557,8 @@ def drop_reason_allowed(reason):
     the binder never emits it. 'kickoff_unknown' is the C15 fail-closed
     reason for a missing kickoff time."""
     if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
-                  "band_ceiling"):
+                  "band_ceiling", "slip_definition", "overfill_cap",
+                  "family_cap", "overlap_cap"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
@@ -1402,15 +1403,27 @@ def main():
         near_thin = [x for x in near_gate if _num(x.get("previews_found")) < 10]
         uncertain = [x for x in vs if x.get("verdict") == "SELECTION" and x.get("thin_data")]
         unc_thin = [x for x in uncertain if _num(x.get("previews_found")) < 10]
+        # Headline first (14 Dec audit): the subset counts understated
+        # 92/107 fixtures with zero previews. Every fixture is owed at
+        # least one preview search, so any zero is a WARN.
+        zero_prev = [x for x in vs
+                     if x.get("previews_found") is not None
+                     and _num(x.get("previews_found")) == 0]
+        sel_vs = [x for x in vs if x.get("verdict") == "SELECTION"]
+        zero_sel = [x for x in zero_prev
+                    if x.get("verdict") == "SELECTION"]
+        zero_note = (f"{len(zero_prev)}/{len(vs)} fixtures have 0 "
+                     f"previews ({len(zero_sel)}/{len(sel_vs)} "
+                     f"selections); ")
         if len(missing_prev) > len(vs) * 0.05:
-            set_("an-previews", "WARN", f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count")
-        elif top_thin or near_thin or unc_thin:
-            set_("an-previews", "WARN",
+            set_("an-previews", "WARN", zero_note + f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count")
+        elif zero_prev or top_thin or near_thin or unc_thin:
+            set_("an-previews", "WARN", zero_note +
                  f"{len(top_thin)} of the top 20, {len(near_thin)} of {len(near_gate)} near-gate "
                  f"(|edge| <= 3) and {len(unc_thin)} of {len(uncertain)} thin-data selections "
                  f"have <10 previews recorded")
         else:
-            set_("an-previews", "PASS",
+            set_("an-previews", "PASS", zero_note +
                  f"preview count recorded on {len(vs) - len(missing_prev)}/{len(vs)} verdicts; "
                  f"top 20, near-gate and thin-data selections all >=10")
 
@@ -1626,6 +1639,7 @@ def main():
         bslips = booking.get("slips", {})
         mismatch = []
         notes = []
+        changed = []
         for name, legs in slip_legs.items():
             want = {leg_event_id(x) for x in legs}
             if not want:
@@ -1648,6 +1662,16 @@ def main():
                 continue
             got = {x.get("eventId") for x in b.get("booked_legs", [])}
             dropped = {u.get("eventId") for u in b.get("unmatched", [])}
+            # Stage-separated accounting (14 Dec audit): original-leg
+            # drops, failed backfill attempts and gate removals are
+            # different facts; conflating them broke the arithmetic.
+            _unm = b.get("unmatched", []) or []
+            _orig_drops = [u for u in _unm
+                           if u.get("stage") in (None, "bind", "mint")]
+            _bf_drops = [u for u in _unm
+                         if u.get("stage") == "backfill"]
+            _gate_drops = [u for u in _unm
+                           if u.get("stage") == "post_backfill_gate"]
             # F-351: backfilled legs are booking-time additions,
             # recorded on the entry -- they are not foreign legs.
             backfill_ids = {
@@ -1660,14 +1684,28 @@ def main():
                 mismatch.append(f"{name}: shortfall not accounted: slip legs "
                                 f"{sorted(want - got)[:3]} vs unmatched "
                                 f"{sorted(dropped)[:3]}")
-            elif dropped or backfill_ids:
-                notes.append(f"{name}: {len(dropped)} leg(s) dropped with reason, "
-                             f"{len(backfill_ids)} backfilled "
-                             f"({len(got)}/{len(want)} booked)")
-        set_("slip-merge", "PASS" if not mismatch else "FAIL",
-             ("; ".join(mismatch) if mismatch
-              else "booking legs are the slips legs minus accounted drops"
-                   + (("; " + "; ".join(notes)) if notes else "")))
+            else:
+                # Every slip is named, clean ones included (Match
+                # result 10 was omitted on 14 Dec).
+                notes.append(
+                    f"{name}: {len(_orig_drops)} original drop(s), "
+                    f"{len(_bf_drops)} failed backfill attempt(s), "
+                    f"{len(backfill_ids)} backfilled, "
+                    f"{len(_gate_drops)} gate removal(s) "
+                    f"({len(got)}/{len(want)} booked)")
+                if len(got) != len(want) or backfill_ids or dropped:
+                    changed.append(name)
+        if mismatch:
+            set_("slip-merge", "FAIL", "; ".join(mismatch))
+        elif changed:
+            set_("slip-merge", "WARN",
+                 f"booking rewrote {len(changed)} slip(s) "
+                 f"({', '.join(changed)}); final composition is "
+                 f"accounted per slip: " + "; ".join(notes))
+        else:
+            set_("slip-merge", "PASS",
+                 "every slip booked exactly as built: "
+                 + "; ".join(notes))
     else:
         set_("slip-merge", "PENDING", "no booking file yet — check after booking")
 
@@ -1748,6 +1786,7 @@ def main():
              else ("no drops" if not unmatched else f"unexplained drop reasons: {bad_reasons[:3]}"))
         # totals + codes + triple comparison
         problems = []
+        count_mismatches = []  # requested != booked, recomputed
         triple_skipped = False
         # Finding 6: bound marketId/specifier were only recorded from the
         # fix round (1 Dec 2026). A booking file dated 1 Dec 2026 or
@@ -1880,6 +1919,31 @@ def main():
                 problems.append(f"{name}: ticket legs {b.get('ticket_legs')} != booked {b.get('booked')}")
             requested = b.get("requested") or 0
             booked = b.get("booked") or 0
+            if requested != booked:
+                count_mismatches.append(
+                    f"{name} {requested}->{booked}")
+            if booked > requested:
+                problems.append(
+                    f"{name}: over-filled {booked} booked vs "
+                    f"{requested} requested (post-backfill gate "
+                    f"breach)")
+            _gate = b.get("post_backfill_gate")
+            if isinstance(_gate, dict) and not _gate.get("ok", True):
+                problems.append(
+                    f"{name}: post-backfill gate violations: "
+                    f"{'; '.join(_gate.get('violations') or [])}")
+            # Definition recomputed from the booked legs themselves:
+            # Tier 1 slips are Over 1.5 only, whatever the gate said.
+            _cat0 = b.get("category") or slip_canonical(name)
+            if _cat0 in ("three_odds", "goal_rush"):
+                for _bl in b.get("booked_legs", []):
+                    if (_bl.get("bound_market") != "Over/Under"
+                            or _bl.get("bound_outcome") != "Over 1.5"):
+                        problems.append(
+                            f"{name}: booked leg "
+                            f"{_bl.get('bound_market')} "
+                            f"{_bl.get('bound_outcome')!r} breaks the "
+                            f"Over-1.5-only definition")
             unmatched_n = len(b.get("unmatched", []))
             _added_n = len(b.get("backfill_added") or [])
             if requested + _added_n - booked != unmatched_n:
@@ -1924,12 +1988,49 @@ def main():
                                 f"marketId/specifier (e.g. {missing_ids[:3]}) — the C9 triple "
                                 f"check cannot be performed; post-fix booking files must "
                                 f"record bound ids")
+        # Defensible overlap cap recomputed on exact booked
+        # selections, denominator = Defensible requested count.
+        _by_cat = {}
+        for _n, _b in (booking.get("slips", {}) or {}).items():
+            _c = _b.get("category") or slip_canonical(_n)
+            _by_cat[_c] = _b
+        _def = _by_cat.get("defensible_10")
+        if _def and _def.get("booked_legs"):
+            def _exact(_l):
+                return (_l.get("eventId"),
+                        str(_l.get("bound_market_id") or ""),
+                        str(_l.get("bound_specifier") or ""),
+                        str(_l.get("bound_outcome") or ""))
+            _def_keys = {_exact(_l) for _l in _def["booked_legs"]}
+            _denom = _def.get("requested") or len(_def_keys)
+            for _c, _b in sorted(_by_cat.items()):
+                if _c == "defensible_10" or not _b.get("booked_legs"):
+                    continue
+                _shared = len(_def_keys & {
+                    _exact(_l) for _l in _b["booked_legs"]})
+                if _denom and _shared / _denom > 0.70:
+                    problems.append(
+                        f"defensible_10 shares {_shared} exact "
+                        f"selection(s) with {_c} "
+                        f"({_shared / _denom:.0%} of requested, "
+                        f"cap 70%)")
         coded = sum(1 for b in booking.get("slips", {}).values() if b.get("code"))
         total_slips = len(booking.get("slips", {}))
         if problems:
             set_("book-verify", "FAIL", "; ".join(problems))
+        elif count_mismatches:
+            # Wording recomputed (14 Dec audit): PASS claimed
+            # "requested = booked" while 5/9 slips differed.
+            note = (f"coded {coded}/{total_slips}; totals recompute; "
+                    f"codes match; no superseded code delivered; "
+                    f"but requested != booked on "
+                    f"{len(count_mismatches)} slip(s): "
+                    f"{', '.join(count_mismatches)}")
+            if triple_skipped:
+                note += "; triple check skipped: booking file predates bound-marketId recording"
+            set_("book-verify", "WARN", note)
         else:
-            note = (f"coded {coded}/{total_slips}; totals recompute; requested = booked; codes match; "
+            note = (f"coded {coded}/{total_slips}; totals recompute; requested = booked on every slip; codes match; "
                     f"no superseded code delivered")
             if triple_skipped:
                 note += "; triple check skipped: booking file predates bound-marketId recording"
