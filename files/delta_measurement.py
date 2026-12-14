@@ -149,11 +149,19 @@ def clv_hierarchy_report(clv_rows, env=None):
         return _off("clv_hierarchy_report")
     rows = list(clv_rows or [])
     out = _base("clv_hierarchy_report")
-    n = len(rows)
-    out["n_picks"] = n
-    if not n:
+    if not rows:
+        out["n_picks"] = 0
         out.update(status="not_available", note="no CLV rows")
         return out
+    # Denominator is picks, not rows: a pick carrying two references
+    # is one pick. Rows carry an optional pick_id; without one each
+    # row is its own pick. (First-readings fix, 14 Dec 2026: row
+    # counting understated coverage whenever a pick had >1 reference
+    # or a no-reference denominator row.)
+    pick_ids = {r.get("pick_id", ("row", i)) for i, r in enumerate(rows)}
+    n = len(pick_ids)
+    out["n_picks"] = n
+    out["n_rows"] = len(rows)
 
     def tier_of(r):
         t = r.get("tier") or r.get("reference") or "other"
@@ -178,11 +186,13 @@ def clv_hierarchy_report(clv_rows, env=None):
                 seen_best.add(pid)
                 best_here += 1
         covered += best_here
+        tier_picks = {r.get("pick_id", ("row", i))
+                      for i, r in enumerate(usable) if tier_of(r) == tier}
         tiers.append({
             "tier": tier,
             "rank": CLV_PRECEDENCE.index(tier) + 1,
             "n_rows": len(vals),
-            "coverage": round(len(vals) / n, 4),
+            "coverage": round(len(tier_picks) / n, 4),
             "mean_clv_log": round(sum(vals) / len(vals), 4) if vals else None,
             "picks_best_at_this_tier": best_here,
             "cumulative_coverage": round(covered / n, 4),
