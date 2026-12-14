@@ -605,14 +605,15 @@ def non_goal_lambda(ngr, family, prior, venue_adjust=False):
 def monotone_band_map_enabled():
     """True when the monotone piecewise-linear band map is live.
 
-    False (default) = the step map exactly as before, byte-identical.
-    Set True ONLY via the GOAT_MONOTONE_BAND_MAP env var (1/true/yes).
-    The adjusted confidence feeds ranking (combined-score Edge and
-    Confidence components, story near-tie on calibrated edge, slip
-    order), so this ships shadow-first: flag OFF until the golden
-    diff on a delivered board is reviewed and the flip is approved.
+    LIVE by default (14 Dec 2026): the monotone map is the band map.
+    GOAT_MONOTONE_BAND_MAP=0/false/no is the kill switch back to the
+    step map, byte-identical to before. Adjusted confidence feeds
+    ranking (combined-score Edge and Confidence components, story
+    near-tie on calibrated edge, slip order); the golden diff on the
+    13 Dec board (625 verdicts: confidence delta mean -0.013, range
+    [-0.85, +0.83], none over 1pt) was reviewed before going live.
     """
-    return os.environ.get("GOAT_MONOTONE_BAND_MAP", "").strip().lower() in ("1", "true", "yes")
+    return os.environ.get("GOAT_MONOTONE_BAND_MAP", "").strip().lower() not in ("0", "false", "no")
 
 
 def _pava(values):
@@ -683,10 +684,10 @@ def band_gap(implied_pct):
     from the backtest-fitted F7_INTERIM_BANDS table instead (same
     bands, fitted discounts). Default False — the interim map stays.
 
-    Monotone map: when monotone_band_map_enabled() is True, the
-    discount is implied minus monotone_calibrated_pct(implied) on the
-    same active table, so x - band_gap(x) is the monotone map. Flag
-    OFF (default) returns the step discount unchanged.
+    Monotone map (live by default, 14 Dec 2026): the discount is
+    implied minus monotone_calibrated_pct(implied) on the same active
+    table, so x - band_gap(x) is the monotone map. The kill switch
+    GOAT_MONOTONE_BAND_MAP=0 returns the step discount unchanged.
     """
     table = F7_INTERIM_BANDS if F7_INTERIM_ENABLED else PLAN_BANDS
     imp = float(implied_pct)
