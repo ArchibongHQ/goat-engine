@@ -12,6 +12,10 @@ Rules enforced by tooling, not by memory:
   and frozen-holdout fields (window, n, digest, untouched-until);
 * a frozen holdout cannot be edited after freezing — changing the
   window/digest raises; register a new hypothesis instead;
+* a bin_definition, when present (Venn-Abers P3-2, frozen 14 Dec 2026
+  on H-2026-12-14-CAL), is digest-checked the same way: editing the
+  edges, freeze date or per-bin bar after freezing fails validation —
+  a changed bin definition is a new hypothesis and a new window;
 * status moves registered -> testing -> kept|rejected|inconclusive;
   kept/rejected need a decision note. Nothing here promotes anything
   live: kept means eligible for owner review.
@@ -38,6 +42,14 @@ REQUIRED = ("id", "title", "hypothesis", "falsifier", "status",
 def holdout_digest(window, n, source):
     blob = json.dumps({"window": window, "n": n, "source": source},
                       sort_keys=True).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
+def bin_definition_digest(definition):
+    """SHA-256 of a frozen bin definition, digest field excluded.
+    Must agree with venn_abers_bins.definition_digest."""
+    defn = {k: v for k, v in (definition or {}).items() if k != "digest"}
+    blob = json.dumps(defn, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(blob).hexdigest()
 
 
@@ -97,6 +109,29 @@ def validate(registry):
                 hold.get("window"), hold.get("n"), hold.get("source")):
             errors.append("%s: frozen holdout digest mismatch — holdout "
                           "was edited after freezing" % eid)
+        bins = e.get("bin_definition")
+        if bins is not None:
+            edges = bins.get("edges") or []
+            if (len(edges) < 2 or edges[0] != 0.0 or edges[-1] != 1.0
+                    or any(b <= a for a, b in zip(edges, edges[1:]))):
+                errors.append("%s: bin_definition.edges must strictly "
+                              "increase from 0.0 to 1.0" % eid)
+            if len(bins.get("labels") or []) != len(edges) - 1:
+                errors.append("%s: bin_definition.labels must name "
+                              "every bin" % eid)
+            if not isinstance(bins.get("min_per_occupied_bin"), int) \
+                    or bins["min_per_occupied_bin"] < 1:
+                errors.append("%s: bin_definition.min_per_occupied_bin "
+                              "must be a positive int" % eid)
+            try:
+                date.fromisoformat(bins["frozen_at"])
+            except Exception:
+                errors.append("%s: bin_definition.frozen_at not an "
+                              "ISO date" % eid)
+            if bins.get("digest") != bin_definition_digest(bins):
+                errors.append("%s: bin_definition digest mismatch — "
+                              "bins were edited after freezing; register "
+                              "a new hypothesis instead" % eid)
     for week, count in sorted(per_week.items()):
         if count > MAX_PER_WEEK:
             errors.append("week %s-W%02d: %d hypotheses > cap %d"

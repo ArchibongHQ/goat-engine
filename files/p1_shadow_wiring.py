@@ -37,9 +37,10 @@ P3 cheap shadows (record-only, promotion bars in the report):
     rho=-0.10 vs independent Poisson) + story count_serial_rho summary.
     No conditional-dependence model is fitted.
   * Venn-Abers: eligibility record only (>=300 settled per occupied
-    probability bin, FINAL-PLAN s8); bin counts are not in
-    information_test.json, so eligibility is recorded as not-yet-proven,
-    never assumed.
+    bin, FINAL-PLAN s8); bins frozen 14 Dec 2026 (venn_abers_bins,
+    registry H-2026-12-14-CAL) and counted by the eligibility counter
+    in information_test.json. Older information_test.json files without
+    bin counts record eligibility as not-yet-proven, never assumed.
   * learned blend weight: w_hat recorded from information_test.json
     (0.0 on the 14 Dec sample); no blend is applied live.
   * R22 (Claude reading list): BLOCKED -- section 6/7/Appendix B were
@@ -144,22 +145,48 @@ def _calibration_record(run_dir):
                 "run folder; sample sizes not publicly available this run"}
     with open(path, encoding="utf-8") as fh:
         info = json.load(fh)
+    import venn_abers_bins as vb
+    counter_families = ((info.get("venn_abers") or {}).get("families")
+                        or {})
     families = {}
     for fam, rec in sorted((info.get("by_family") or {}).items()):
         n = int(rec.get("n") or 0)
+        counted = counter_families.get(fam) or rec.get("venn_abers")
+        if counted:
+            va = {
+                "venn_abers_eligible": bool(counted.get("eligible")),
+                "venn_abers_bin_counts": counted.get("bin_counts"),
+                "venn_abers_shortfall": counted.get("total_shortfall"),
+                "venn_abers_note": "frozen bins %s (digest %s); "
+                                   ">=300 settled per occupied bin, "
+                                   "post-freeze decisive rows only; "
+                                   "eligibility licenses the shadow "
+                                   "comparison only, never promotion"
+                                   % (vb.BIN_DEFINITION["id"],
+                                      vb.BIN_DEFINITION["digest"][:12]),
+            }
+        else:
+            va = {
+                "venn_abers_eligible": False,
+                "venn_abers_bin_counts": None,
+                "venn_abers_shortfall": None,
+                "venn_abers_note": "needs >=300 settled per occupied "
+                                   "frozen bin; bin counts not in this "
+                                   "information_test.json, eligibility "
+                                   "not assumed",
+            }
         families[fam] = {
             "n": n, "days": rec.get("days"), "rung": sel.ladder_rung(n),
-            "to_300": max(0, 300 - n),
-            "venn_abers_eligible": False,
-            "venn_abers_note": "needs >=300 settled per occupied bin; "
-                               "bin counts not in information_test.json, "
-                               "eligibility not assumed",
+            "to_300": max(0, 300 - n), **va,
         }
     overall = info.get("overall") or {}
     return {
         "source": "information_test.json",
         "n_primary": info.get("n_primary"), "days_primary": info.get("days_primary"),
         "families": families,
+        "venn_abers_bin_definition": vb.BIN_DEFINITION,
+        "venn_abers_eligible_families":
+            (info.get("venn_abers") or {}).get("eligible_families", []),
         "learned_blend_weight": {
             "w_hat": info.get("w_hat", overall.get("w_hat")),
             "w_hat_prior": overall.get("w_hat_prior"),

@@ -19,7 +19,9 @@ clearing a bar only makes a slice eligible for owner review.
     reporting-only; this experiment does not touch them.
 (c) Calibration ladder: <100/family identity only; 100-299 Beta shrunk
     toward identity; >=300/family Beta/Platt eligible; Venn-Abers
-    comparison only at >=300 per probability bin (FINAL-PLAN s8).
+    comparison only at >=300 settled per occupied bin (FINAL-PLAN s8),
+    bins frozen 14 Dec 2026 in venn_abers_bins / hypothesis registry
+    H-2026-12-14-CAL (the old ad-hoc deciles were not a definition).
     Shadow compare reports log-loss/Brier; in-sample unless the caller
     passes a frozen holdout split (see hypothesis_registry).
 """
@@ -27,6 +29,10 @@ import json
 import math
 import os
 import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import venn_abers_bins as _vb  # noqa: E402
 
 LB_ENV = "GOAT_P1_LB_SELECTOR"
 WEIGHTS_ENV = "GOAT_P1_WEIGHTS_EXP"
@@ -244,8 +250,11 @@ def ladder_rung(n):
     return "beta_platt_eligible"
 
 
-def calibration_shadow(rows, env=None, bins=10):
-    """rows: [{family, p, y}] settled. Shadow compare per family."""
+def calibration_shadow(rows, env=None):
+    """rows: [{family, p, y}] settled. Shadow compare per family.
+    Bin counts use the frozen Venn-Abers bins (venn_abers_bins); the
+    authoritative eligibility count, with its post-freeze window, is
+    venn_abers_bins.eligibility_counter over dated settled rows."""
     if not enabled(CAL_ENV, env):
         return None
     by_family = {}
@@ -258,15 +267,19 @@ def calibration_shadow(rows, env=None, bins=10):
     for family, pairs in sorted(by_family.items()):
         ps, ys = [p for p, _ in pairs], [y for _, y in pairs]
         n = len(pairs)
+        counts = [0] * len(_vb.LABELS)
+        for p in ps:
+            idx = _vb.bin_index(p)
+            if idx is not None:
+                counts[idx] += 1
         entry = {"n": n, "rung": ladder_rung(n),
                  "identity": _metrics(ps, ys),
-                 "bin_counts": [sum(1 for p in ps
-                                    if i / bins <= p < (i + 1) / bins
-                                    or (i == bins - 1 and p >= (i + 1) / bins))
-                                for i in range(bins)],
+                 "bin_counts": counts, "bin_labels": _vb.LABELS,
                  "venn_abers_eligible": False, "beta": None, "platt": None}
         entry["venn_abers_eligible"] = all(
-            c >= 300 for c in entry["bin_counts"] if c > 0) and n >= 300
+            c >= _vb.MIN_PER_BIN for c in counts if c > 0) and n >= 300
+        entry["venn_abers_shortfall"] = sum(
+            max(0, _vb.MIN_PER_BIN - c) for c in counts if c > 0)
         if n >= 100 and 0 < sum(ys) < n:
             # Beta calibration: logit(q)=a+b*log(p)-c*log(1-p); ridge
             # stronger below 300 so the fit shrinks toward identity.
@@ -286,14 +299,15 @@ def calibration_shadow(rows, env=None, bins=10):
         out[family] = entry
     return {"track": "shadow", "slice": "p1_calibration_ladder",
             "families": out, "in_sample": True,
+            "venn_abers_bin_definition": _vb.BIN_DEFINITION,
             "note": "in-sample shadow compare; promotion needs frozen "
                     "holdout (hypothesis_registry)",
             "promotion_bar": PROMOTION_BARS["calibration"]}
 
 
-def sample_size_report(rows, bins=10):
+def sample_size_report(rows):
     """Printable per-family sample sizes vs ladder/Venn-Abers bars."""
-    result = calibration_shadow(rows, env={}, bins=bins)
+    result = calibration_shadow(rows, env={})
     lines = ["family                 n  rung                  "
              "to300  min_bin  venn_abers(>=300/bin)"]
     for family, e in result["families"].items():
