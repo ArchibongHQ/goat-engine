@@ -309,13 +309,30 @@ def _import_check(directory, label):
 
 
 def check_imports(run_dir, live_dir):
-    """(d) gate-module import check + verifier_params.json presence."""
+    """(d) gate-module import check + verifier_params.json presence.
+
+    Ordering (14 Dec 2026 arming): the cron SHA gate runs preflight
+    FIRST, on a fresh run folder the sync step has not populated yet.
+    A run folder holding NONE of the F-263 set (and no
+    verifier_params.json) is unsynced, not broken — SKIP, deferred
+    until after sync_run_folder.py. A PARTIAL set is the F-263 fault
+    and still FAILs naming every missing file."""
     c = Check("(d) gate-module imports (F-263 set)")
     for label, d in (("live", live_dir), ("run folder", run_dir)):
         if label == "run folder" and (not d or not os.path.isdir(d)):
             c.skip("run folder absent — run-folder import check deferred "
                    "until after the sync step")
             continue
+        if label == "run folder":
+            present = [m for m in F263_MODULES
+                       if os.path.isfile(os.path.join(
+                           d, m.replace(".", os.sep) + ".py"))]
+            if not present and not os.path.isfile(
+                    os.path.join(d, "verifier_params.json")):
+                c.skip("run folder unsynced (no gate modules yet) — "
+                       "run-folder import check deferred until after "
+                       "sync_run_folder.py; re-run preflight after sync")
+                continue
         for f in _import_check(d, label):
             c.fail(f)
         params = os.path.join(d, "verifier_params.json")
