@@ -119,5 +119,6 @@ bodies are recorded as-is (never edited here to match the repo), so
 known 18 plus that one named failure. Closing it needs the C-plus
 paragraph restored to the live cron bodies (then re-synced), or a
 deliberate test change — a coordinator decision, not a silent edit
-in this record. No stale `only slip-eligible` / `board-only, in no
-slip` fencing is present in the synced bodies.
+in this record. `only slip-eligible` fencing is absent from all three, but the
+live midday body still carries one stale `board-only, in no slip`
+line; that is part of the same drift to close.
