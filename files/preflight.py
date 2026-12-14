@@ -334,6 +334,34 @@ def check_share_code_literals(repo_dir, live_dir):
     return c
 
 
+def check_hypothesis_registry(repo_dir, live_dir):
+    """(g) hypothesis registry validates (P1-6): weekly cap, falsifier,
+    multiplicity + frozen-holdout fields. Missing file is SKIP (input
+    absent), invalid content is FAIL -- a corrupt registry must not
+    silently pass the Loop's false-positive control."""
+    c = Check("(g) hypothesis registry validates")
+    seen = set()
+    for label, d in (("repo", repo_dir), ("live", live_dir)):
+        path = os.path.join(d, "karpathy-loop", "hypothesis_registry.json")
+        if path in seen:
+            continue
+        seen.add(path)
+        if not os.path.exists(path):
+            c.skip(f"{label}: hypothesis_registry.json absent")
+            continue
+        try:
+            import hypothesis_registry as hr
+            errors = hr.validate(hr.load(path))
+        except Exception as e:  # noqa: BLE001
+            c.fail(f"{label}: hypothesis registry unreadable: {e}")
+            continue
+        for err in errors:
+            c.fail(f"{label}: {err}")
+        if not errors:
+            c.note(f"{label}: registry valid")
+    return c
+
+
 def check_suite(repo_dir):
     """(f) full regression suite (--with-suite only)."""
     c = Check("(f) full regression suite (--with-suite)")
@@ -361,6 +389,7 @@ def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False):
         check_early_pass(run_dir),
         check_imports(run_dir, live_dir),
         check_share_code_literals(repo_dir, live_dir),
+        check_hypothesis_registry(repo_dir, live_dir),
     ]
     if with_suite:
         checks.append(check_suite(repo_dir))
