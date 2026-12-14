@@ -1934,6 +1934,42 @@ def _write_candidates(batch_no, all_cands):
         print("WARNING: candidates dump failed (%s) — batch verdicts unaffected" % e)
 
 
+
+def validate_batch_counts(ids, verdicts):
+    """Count/order self-validation against the actual batch id list.
+
+    The expected count is len(ids) from the batch input, never a
+    hardcoded batch size: batch sizes vary by day (14 Dec 2026 batch 5
+    had 18 ids, all SELECTION, and a hardcoded 30 printed a false
+    "count 18 != 30" error plus 12 phantom NO_BET). SELECTION/NO_BET
+    counts come from the actual verdicts, never by subtraction from an
+    assumed total, so no verdict is invented. Returns
+    (errs, n_selection, n_no_bet); count errors name expected vs
+    actual and the missing/extra ids.
+    """
+    errs = []
+    expected_ids = list(ids)
+    actual_ids = [v["eventId"] for v in verdicts]
+    if len(actual_ids) != len(expected_ids):
+        missing = [eid for eid in expected_ids if eid not in actual_ids]
+        extra = [eid for eid in actual_ids if eid not in expected_ids]
+        errs.append(
+            "count %d != expected %d (missing ids: %s; extra ids: %s)"
+            % (len(actual_ids), len(expected_ids), missing, extra))
+    seen = set()
+    for eid in actual_ids:
+        if eid in seen:
+            errs.append("duplicate verdict id: %s" % eid)
+        seen.add(eid)
+    for i, eid in enumerate(actual_ids):
+        if i < len(expected_ids) and eid != expected_ids[i]:
+            errs.append("order mismatch at %d: %s (expected %s)"
+                        % (i, eid, expected_ids[i]))
+    n_sel = sum(1 for v in verdicts if v["verdict"] == "SELECTION")
+    n_no_bet = sum(1 for v in verdicts if v["verdict"] == "NO_BET")
+    return errs, n_sel, n_no_bet
+
+
 def main():
     verdicts = []
     diag = []
@@ -2063,10 +2099,8 @@ def main():
                      "hn=" + str(M["halves_n"]), "ch=" + str(round(M["ch"], 2)) if M["ch"] is not None else "ch=None",
                      "ca=" + str(round(M["ca"], 2)) if M["ca"] is not None else "ca=None"))
     # ---------------- self-validation
-    errs = []
-    if len(verdicts) != 30: errs.append(f"count {len(verdicts)} != 30")
-    for i, v in enumerate(verdicts):
-        if v["eventId"] != IDS[i]: errs.append(f"order mismatch at {i}: {v['eventId']}")
+    errs, n_sel, n_no_bet = validate_batch_counts(IDS, verdicts)
+    for v in verdicts:
         if v["verdict"] == "SELECTION":
             mid = live_market_id(v["eventId"], v["market"], v["outcome"])
             if v["bookAs"]["market_id"] != mid: errs.append(f"{v['eventId']}: market_id bind fail")
@@ -2092,8 +2126,7 @@ def main():
         for e in errs: print("ERR:", e)
     else:
         print("ALL CHECKS PASSED")
-    n_sel = sum(1 for v in verdicts if v["verdict"] == "SELECTION")
-    print(f"SELECTION {n_sel} / NO_BET {30 - n_sel}")
+    print(f"SELECTION {n_sel} / NO_BET {n_no_bet}")
     print("pivoted:", [v["eventId"] for v in verdicts if v.get("pivoted")])
     top3 = sorted([v for v in verdicts if v["verdict"] == "SELECTION"],
                   key=lambda v: v["combined_score"], reverse=True)[:3]
