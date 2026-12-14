@@ -11,6 +11,7 @@ pipeline health check alerts on it the same morning.
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -101,6 +102,7 @@ class CompletenessTest(unittest.TestCase):
 class HealthWiringTest(unittest.TestCase):
     def _setup(self, led):
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         runs = os.path.join(tmp, "runs")
         os.makedirs(os.path.join(runs, "2026-12-08"))
         with open(os.path.join(runs, "2026-12-08", "codes.json"),

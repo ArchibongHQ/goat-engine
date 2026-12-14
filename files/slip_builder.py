@@ -194,6 +194,28 @@ try:
     import p2_joint_xg as _p2  # P2 joint honesty + xG-fallback labels
 except Exception:  # noqa: BLE001 - labels must never crash slips
     _p2 = None
+try:
+    import doctrine as _doctrine  # 14 Dec audit: EV rank + handicap cap
+except Exception:  # noqa: BLE001 -- doctrine must never crash slips
+    _doctrine = None
+
+# Doctrine category context: rankers do not receive the category, so
+# build_slips sets this before each category build (lottery exempt
+# from EV ranking, labelled). Single-threaded builder; reset after.
+_DOCTRINE_CATEGORY = [None]
+
+
+def _ev_prefix(v, category=None):
+    """Doctrine EV rank prefix (neg-EV tier, unpriceable, -EV lower
+    bound) or neutral zeros when killed/exempt. Inside the penalty
+    tier: a negative-EV leg never fills a clean slip ahead of a
+    non-negative-EV leg; ranking only, nothing blocks."""
+    cat = category if category is not None else _DOCTRINE_CATEGORY[0]
+    if _doctrine is None or not _doctrine.ev_rank_on():
+        return (0, 0, 0, 0.0)
+    if cat in _doctrine.LOTTERY_CATEGORIES:
+        return (0, 0, 0, 0.0)
+    return _doctrine.ev_rank_key(v)
 
 try:
     # F5b sharp edge (Week 2): sharp_edge.py annotates legs with the
@@ -1062,7 +1084,8 @@ def labelled_score(v):
 
 
 def _rank_combined(legs):
-    return sorted(legs, key=lambda x: (-labelled_score(x),
+    return sorted(legs, key=lambda x: (penalty_pts(x), *_ev_prefix(x),
+                                        -labelled_score(x),
                                         -(x.get("raw_prob") or 0),
                                         x["kickoff_wat"]))
 
@@ -1089,10 +1112,12 @@ def _rank_edge(legs):
     # edge rank too; _edge_of stays the unpenalised base because
     # haircut_copy builds ranking_edge from it.
     if _phase7_on():
-        return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
+        return sorted(legs, key=lambda x: (penalty_pts(x), *_ev_prefix(x),
+                                            -_edge_of(x),
                                             -(x.get("raw_prob") or 0),
                                             x["kickoff_wat"]))
-    return sorted(legs, key=lambda x: (penalty_pts(x), -_edge_of(x),
+    return sorted(legs, key=lambda x: (penalty_pts(x), *_ev_prefix(x),
+                                        -_edge_of(x),
                                         -(x.get("combined_score") or 0),
                                         x["kickoff_wat"]))
 
@@ -1349,13 +1374,13 @@ def _rank_story_conviction(legs):
             # kickoff — the combined score decides nothing about
             # slip order. Flag OFF keeps the old fallback.
             if _phase7_on():
-                return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+                return (pen, *_ev_prefix(x), 1, 0.0, 0.0, 0.0, 0.0,
                         -(x.get("raw_prob") or 0), x["kickoff_wat"])
-            return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+            return (pen, *_ev_prefix(x), 1, 0.0, 0.0, 0.0, 0.0,
                     -labelled_score(x),
                     -(x.get("raw_prob") or 0), x["kickoff_wat"])
-        return (pen, 0, -conv[0], -conv[1], -conv[2], -conv[3],
-                x["kickoff_wat"])
+        return (pen, *_ev_prefix(x), 0, -conv[0], -conv[1], -conv[2],
+                -conv[3], x["kickoff_wat"])
     return sorted(legs, key=key)
 
 
@@ -1700,6 +1725,22 @@ def is_under_direction(v):
     return False
 
 
+def corners_flag_on():
+    """Corners NB flag (corners_pricing.enabled is the definition;
+    env read here so the builder never crashes on a missing
+    sibling). Default OFF."""
+    return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
+        in ("1", "true", "yes")
+
+
+def is_corners_leg(v):
+    """True for a corners-family leg (family label or market name)."""
+    if not isinstance(v, dict):
+        return False
+    fam = (v.get("market_family") or v.get("family") or "").lower()
+    return fam == "corners" or "corner" in (v.get("market") or "").lower()
+
+
 def _post_audit_vetoes(v, cfg):
     """The hard vetoes on an audit-passing leg, in order:
     Under-direction, whitelist (cut families), value floor. A story
@@ -1858,6 +1899,13 @@ def eligibility(v, cfg):
         return False, f"not_selection:{v.get('verdict')}"
     if is_under_direction(v):
         return False, "under_direction"  # rule 17: Under never slips
+    if is_corners_leg(v) and not corners_flag_on():
+        # Corners flag OFF (14 Dec 2026): no corners-family leg on
+        # any slip. The board selection stands labelled; slips
+        # backfill penalty-ranked cleanest-first from the remaining
+        # eligible pool, and Corners 10 builds empty with the
+        # flag-OFF reason instead of shipping corners legs.
+        return False, "corners_flag_off"
     quarantined = quarantine_reasons(v, cfg)
     if quarantined:
         return False, "board_only_quarantine:" + "+".join(quarantined)
@@ -2131,6 +2179,8 @@ def _filtered_pool(cat, eligible, cfg):
     # cut-family pool is built (none exists after corners-in — Corners
     # 10 stays, D-f).
     pool = [v for v in pool if whitelist_check(v, cfg)[0]]
+    if not corners_flag_on():
+        pool = [v for v in pool if not is_corners_leg(v)]
     if build.get("family"):
         pool = [v for v in pool if in_family(v, build["family"], cfg)]
     # NE31: the low_variance pool filter is gone with is_low_variance
@@ -2300,6 +2350,14 @@ def _family_candidates(cat, eligible, verdicts, cfg):
     best line never enters. Ranked by calibrated edge."""
     sources = _family_sources(cat)
     family = (cat.get("build") or {}).get("family")
+    if not corners_flag_on() and (family == "corners"
+                                  or "corners" in sources):
+        # Corners flag OFF: the family pool is empty by definition;
+        # Corners 10 records the flag-OFF empty reason, never legs.
+        return [], {"best_line_candidates": 0,
+                    "final_selection_candidates": 0,
+                    "senior_eligible_fixtures": 0,
+                    "corners_flag_off": True}
     eligible_ids = {v["eventId"] for v in eligible
                     if not v.get("early_pass_done")
                     and not is_nonsenior_leg(v)}
@@ -2332,6 +2390,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             if line is None:
                 continue
             leg = _family_synthetic_leg(v, fam, line)
+            if is_corners_leg(leg) and not corners_flag_on():
+                continue
             if not whitelist_check(leg, cfg)[0]:
                 continue
             # Rank on the leg's post-normalise edge, never the stale
@@ -2341,8 +2401,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                             leg, "best_line"))
         if not options:
             continue
-        options.sort(key=lambda o: (penalty_pts(o[1]), -o[0],
-                                    -labelled_score(o[1])))
+        options.sort(key=lambda o: (penalty_pts(o[1]), *_ev_prefix(o[1]),
+                                    -o[0], -labelled_score(o[1])))
         _edge, leg, kind = options[0]
         if kind == "best_line":
             n_best += 1
@@ -2351,12 +2411,14 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         candidates.append(leg)
     if _phase7_on():
         candidates.sort(key=lambda x: (
-            penalty_pts(x), -(_num(x.get("value_edge")) or 0.0),
+            penalty_pts(x), *_ev_prefix(x),
+            -(_num(x.get("value_edge")) or 0.0),
             -(x.get("raw_prob") or 0), x.get("kickoff_wat") or "",
             x["eventId"]))
     else:
         candidates.sort(key=lambda x: (
-            penalty_pts(x), -(_num(x.get("value_edge")) or 0.0),
+            penalty_pts(x), *_ev_prefix(x),
+            -(_num(x.get("value_edge")) or 0.0),
             -labelled_score(x),
             x.get("kickoff_wat") or "", x["eventId"]))
     return candidates, {"best_line_candidates": n_best,
@@ -3653,6 +3715,84 @@ def _tier1_accumulate(ranked, build):
             "notes": acc_notes}
 
 
+def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
+                              run_dir=None):
+    """P0-6 harm feed writer (record-only, fail-open, LOUD).
+
+    Pairs shipped (with goals-rich) legs against the without
+    counterfactual and records pending pairs + the OFF shadow slip.
+    ``run_dir`` is explicit (build_slips caller); GOAT_RUN_DIR is the
+    fallback for cron shells. When neither is set the feed cannot be
+    recorded -- that used to skip silently (14 Dec 2026 revised board:
+    no pending file, no note, harm monitor starved), so it now leaves
+    a greppable NOT-recorded note. Never raises; slip unaffected.
+    """
+    if cat_name not in ("three_odds", "goal_rush"):
+        return
+    _run_dir = run_dir or os.environ.get("GOAT_RUN_DIR")
+    if not _run_dir:
+        # 14 Dec audit: board built without the export and the paired
+        # feed silently never wrote. Fall back to a date-named cwd
+        # holding verdicts.json (the run-folder shape other builders
+        # already assume).
+        _cwd = os.getcwd()
+        _base = os.path.basename(os.path.normpath(_cwd))
+        if (len(_base) == 10 and _base[4] == "-"
+                and os.path.exists(os.path.join(_cwd, "verdicts.json"))):
+            _run_dir = _cwd
+    if not _run_dir:
+        notes.append(
+            "goals-rich paired feed NOT recorded: GOAT_RUN_DIR unset, "
+            "no run_dir passed and cwd is not a date-named run folder "
+            "with verdicts.json -- harm monitor gets no ON/OFF pairs "
+            "from this board (loud skip, 14 Dec audit)")
+        return
+    try:
+        import paired_settlement as _paired
+        _base = os.path.basename(os.path.normpath(_run_dir))
+        _date = (_base if len(_base) == 10 and _base[4] == "-"
+                 else None)
+        if _date is None:
+            from datetime import datetime as _dt
+            from zoneinfo import ZoneInfo as _ZI
+            _date = _dt.now(_ZI("Africa/Lagos")).strftime("%Y-%m-%d")
+        _without = make_without()
+        _rec = _paired.record_pending(
+            _run_dir, _date, cat_name, shadow_legs, _without)
+        # Goals-rich OFF shadow slip beside the live slip (same
+        # pool/gates/accumulate, pre-bonus ranking): record-only,
+        # never booked, no code.
+        _shadow = _paired.record_shadow_slip(
+            _run_dir, _date, cat_name, shadow_legs, _without)
+        if _rec:
+            notes.append(
+                "goals-rich paired feed (P0-6): %d paired with/without "
+                "leg(s) recorded to goals_rich_paired_pending.jsonl "
+                "in %s for %s (unpaired with %d, without %d); harm "
+                "monitor settles nightly + at morning scoring"
+                % (_rec["paired"], _run_dir, _date,
+                   _rec["unpaired_with"], _rec["unpaired_without"]))
+        else:
+            notes.append(
+                "goals-rich paired feed NOT recorded: record_pending "
+                "returned None (kill switch GOAT_PAIRED_SETTLEMENT "
+                "off?) -- harm monitor gets no ON/OFF pairs from this "
+                "board (loud skip, 14 Dec audit)")
+        if _shadow:
+            notes.append(
+                "goals-rich OFF shadow slip (P0-6): %d shadow leg(s) "
+                "beside %d live leg(s) recorded to "
+                "goals_rich_shadow_slips.jsonl (record-only, never "
+                "booked, no code; same legs as live: %s)"
+                % (_shadow["shadow_legs"], _shadow["live_legs"],
+                   _shadow["same_legs"]))
+    except Exception as _exc:  # noqa: BLE001 record-only
+        notes.append(
+            "goals-rich paired feed FAILED to record (%r); slip "
+            "unaffected, harm monitor will report insufficient rows"
+            % (_exc,))
+
+
 def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  enrichment=None, league_table=None,
                                  stakes_labels=None,
@@ -3663,7 +3803,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  enforce_strict_tier=None,
                                  sharp_closes=None,
                                  sharp_missing_reason=None,
-                                 sharp_include_raw_close=False):
+                                 sharp_include_raw_close=False,
+                                 run_dir=None):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
 
@@ -3748,59 +3889,13 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         if _mode == "promoted":
             # P0-6 harm feed: pair shipped (with goals-rich) legs
             # against the without counterfactual (same pool/gates/
-            # accumulate on the pre-bonus ranking) for settlement in
-            # morning scoring. Record-only, fail-open: a feed failure
-            # is noted, never blocks the slip. Kill switch:
-            # GOAT_PAIRED_SETTLEMENT=0 (paired_settlement.enabled).
-            _run_dir = os.environ.get("GOAT_RUN_DIR")
-            if _run_dir and cat["name"] in ("three_odds", "goal_rush"):
-                try:
-                    import paired_settlement as _paired
-                    _base = os.path.basename(
-                        os.path.normpath(_run_dir))
-                    _date = (_base if len(_base) == 10
-                             and _base[4] == "-" else None)
-                    if _date is None:
-                        from datetime import datetime as _dt
-                        from zoneinfo import ZoneInfo as _ZI
-                        _date = _dt.now(
-                            _ZI("Africa/Lagos")).strftime("%Y-%m-%d")
-                    _without = _tier1_accumulate(
-                        ranked, build)["legs"]
-                    _rec = _paired.record_pending(
-                        _run_dir, _date, cat["name"],
-                        _shadow_legs, _without)
-                    # Goals-rich OFF shadow slip beside the live
-                    # slip (same pool/gates/accumulate, pre-bonus
-                    # ranking): record-only, never booked, no code.
-                    _shadow = _paired.record_shadow_slip(
-                        _run_dir, _date, cat["name"],
-                        _shadow_legs, _without)
-                    if _rec:
-                        notes.append(
-                            "goals-rich paired feed (P0-6): %d paired "
-                            "with/without leg(s) recorded to "
-                            "goals_rich_paired_pending.jsonl "
-                            "(unpaired with %d, without %d); harm "
-                            "monitor settles at morning scoring"
-                            % (_rec["paired"],
-                               _rec["unpaired_with"],
-                               _rec["unpaired_without"]))
-                    if _shadow:
-                        notes.append(
-                            "goals-rich OFF shadow slip (P0-6): %d "
-                            "shadow leg(s) beside %d live leg(s) "
-                            "recorded to goals_rich_shadow_slips.jsonl "
-                            "(record-only, never booked, no code; "
-                            "same legs as live: %s)"
-                            % (_shadow["shadow_legs"],
-                               _shadow["live_legs"],
-                               _shadow["same_legs"]))
-                except Exception as _exc:  # noqa: BLE001 record-only
-                    notes.append(
-                        "goals-rich paired feed FAILED to record "
-                        "(%r); slip unaffected, harm monitor will "
-                        "report insufficient rows" % (_exc,))
+            # accumulate on the pre-bonus ranking). Record-only,
+            # fail-open, LOUD when no run_dir (see helper). Kill
+            # switch: GOAT_PAIRED_SETTLEMENT=0.
+            _record_goals_rich_paired(
+                cat["name"], _shadow_legs,
+                lambda: _tier1_accumulate(ranked, build)["legs"],
+                notes, run_dir=run_dir)
             ranked = _shadow_ranked
     acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
@@ -4259,6 +4354,11 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
                 "main board; no standing Overnight code recorded — "
                 "early slip empty%s"
                 % (len(early), len(early_sel), detail)), counts
+    if name == "corners_10" and not corners_flag_on():
+        counts["corners_flag"] = "OFF"
+        return ("corners flag OFF (GOAT_BATCHC_CORNERS_NB): Corners 10 "
+                "not built, 0 legs; no corners-family leg on any "
+                "slip while the flag is OFF"), counts
     if name in ("corners_10", "match_result_10", "halves_10"):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
                      and not is_nonsenior_leg(v))
@@ -4397,14 +4497,21 @@ def haircut_ranking_edge(v):
     return round(base - haircut_pts(v), 4)
 
 
-def cplus_rank_key(v):
+def cplus_rank_key(v, category=None):
     """C-plus slip rank (F-350/F-351): penalty tier first (clean
-    before labelled, 25 pts per gate label), then haircut ranking
-    edge descending, then labelled score, kickoff, eventId.
+    before labelled, 25 pts per gate label), then doctrine EV
+    lower-bound (14 Dec audit; lottery exempt), then haircut
+    ranking edge descending, then stamped lower-bound EV descending
+    (audit live 14 Dec 2026: the bound breaks edge ties; a leg with
+    no bound stamped ranks as the worst bound, -1; kill switch
+    GOAT_AUDIT_LB_RANKING=0 stops the stamp upstream, so every leg
+    ties at -1 here), then labelled score, kickoff, eventId.
     Labels rank, never block."""
     edge = haircut_ranking_edge(v)
-    return (penalty_pts(v),
+    lb_ev = _num(v.get("lb_ev"))
+    return (penalty_pts(v), *_ev_prefix(v, category),
             -(edge if edge is not None else -999.0),
+            -(lb_ev if lb_ev is not None else -1.0),
             -labelled_score(v),
             str(v.get("kickoff_wat") or ""),
             str(v.get("eventId") or ""))
@@ -4436,12 +4543,13 @@ def category_rank_key(cat, v):
     if rk == "story_conviction":
         conv = _story_conviction_key(v)
         pen = penalty_pts(v)
+        ev = _ev_prefix(v, (cat or {}).get("name"))
         if conv is None:
-            return (pen, 1, 0.0, 0.0, 0.0, 0.0,
+            return (pen, *ev, 1, 0.0, 0.0, 0.0, 0.0,
                     -(_num(v.get("raw_prob")) or 0.0),
                     str(v.get("kickoff_wat") or ""),
                     str(v.get("eventId") or ""))
-        return (pen, 0, -conv[0], -conv[1], -conv[2], -conv[3],
+        return (pen, *ev, 0, -conv[0], -conv[1], -conv[2], -conv[3],
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
     if rk not in ("edge", "story_conviction", "calibrated_p"):
@@ -4452,12 +4560,12 @@ def category_rank_key(cat, v):
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
     if build.get("best_line_families") and rk == "edge":
-        return (penalty_pts(v),
+        return (penalty_pts(v), *_ev_prefix(v, (cat or {}).get("name")),
                 -(_num(v.get("value_edge")) or 0.0),
                 -labelled_score(v),
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
-    return cplus_rank_key(v)
+    return cplus_rank_key(v, (cat or {}).get("name"))
 
 
 def sort_slip_legs(name, legs, cfg=None):
@@ -4466,7 +4574,11 @@ def sort_slip_legs(name, legs, cfg=None):
         cfg = load_config()
     cat = next((c for c in cfg.get("categories") or []
                 if c.get("name") == name), None)
-    return sorted(legs or [], key=lambda v: category_rank_key(cat, v))
+    _DOCTRINE_CATEGORY[0] = name
+    try:
+        return sorted(legs or [], key=lambda v: category_rank_key(cat, v))
+    finally:
+        _DOCTRINE_CATEGORY[0] = None
 
 
 def _is_halves_leg(leg):
@@ -4585,7 +4697,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
                 sharp_closes=None, story_verdicts=None,
-                day_effect=None):
+                day_effect=None, run_dir=None):
     """Build the approved slips from verdicts carrying goal_verifier
     blocks (14 with the Phase 4 flag ON — the adopted slip list,
     including Top 5 and Goal Rush — 13 with it OFF, top_5 dropped).
@@ -4743,6 +4855,53 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
 
     def _record(name, legs, qualified, shortfall=None, notes=None):
         legs = _one_leg_per_fixture(list(legs))
+        # Doctrine (14 Dec audit): handicap family cap <=35% of legs
+        # per slip, replaced by story-aligned non-handicap
+        # alternatives from the category's own pool where the build
+        # kind has one; quota/band slips preserve count and label
+        # the cap unmet rather than break their definition. The
+        # carried Overnight slip is already booked -- never rebuilt.
+        _cat = cats[name]
+        _build = _cat.get("build") or {}
+        if _doctrine is not None and legs and not (
+                name == "overnight" and any(
+                    v.get("early_pass_done") for v in legs)):
+            _alts = []
+            if _build.get("kind") in ("top_n", "accumulate") and not \
+                    _build.get("pool_source"):
+                try:
+                    _pool = _filtered_pool(_cat, eligible, cfg)
+                except Exception:  # noqa: BLE001 -- cap never crashes
+                    _pool = []
+                _alts = sorted(
+                    (v for v in _pool
+                     if not _doctrine.is_handicap(v)
+                     and _doctrine.leg_story_aligned(v)),
+                    key=lambda v: cplus_rank_key(v, name))
+            _preserve = bool(_build.get("quota")
+                             or _build.get("target")
+                             or _build.get("kind") in (
+                                 "first_reach", "composite_first_reach")
+                             or name in _doctrine.LOTTERY_CATEGORIES)
+            legs, _cap = _doctrine.apply_handicap_cap(
+                legs, _alts, preserve_count=_preserve)
+            _note = _doctrine.cap_note(name, _cap)
+            notes = list(notes or [])
+            if _note:
+                notes.append(_note)
+            if name in _doctrine.LOTTERY_CATEGORIES and \
+                    _doctrine.ev_rank_on():
+                notes.append(
+                    "doctrine EV ranking exempt: Lottery ticket is a "
+                    "labelled lottery (w-hat=0, no edge claimed)")
+            elif _doctrine.ev_rank_on() and legs:
+                _neg = sum(1 for v in legs
+                           if (_doctrine.point_ev(v) or 0) < 0)
+                notes.append(
+                    "doctrine EV ranking: lower-bound EV inside "
+                    "penalty tier; %d/%d legs negative-EV on own "
+                    "numbers (w-hat=0, no edge claimed)"
+                    % (_neg, len(legs)))
         assert len({v["eventId"] for v in legs}) == len(legs), (
             f"{name}: a fixture appears twice in one slip")
         combined = combined_odds(legs) if legs else None
@@ -4828,6 +4987,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             continue
         cat = cats[name]
         kind = cat["build"]["kind"]
+        _DOCTRINE_CATEGORY[0] = name
         # F-260 (10 Dec 2026): the config carries "source": "early_pass"
         # at the CATEGORY level (not inside build) — check both so a
         # category-level source is honoured (F-266: the first carry
@@ -4886,7 +5046,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     enforce_strict_tier=enforce_strict_tier,
                     sharp_closes=effective_closes,
                     sharp_missing_reason=sharp_missing_reason,
-                    sharp_include_raw_close=sharp_include_raw_close)
+                    sharp_include_raw_close=sharp_include_raw_close,
+                    run_dir=run_dir)
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
@@ -4918,6 +5079,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _record(name, legs, qualified, shortfall, notes)
         else:  # pragma: no cover - load_config rejects unknown kinds
             raise SlipConfigError(f"unknown build kind {kind!r}")
+    _DOCTRINE_CATEGORY[0] = None
     # D-23: when an odds-target slip is ranked by story conviction,
     # say on the slip how many of its pool legs actually carried one.
     # A slip ranked with no conviction at all (no story verdicts
@@ -4960,6 +5122,50 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # sees the same board; later duplicates are emptied with the
     # recorded reason, so no duplicate code can be minted.
     apply_halves_guard(out, eligible, cfg)
+    # Doctrine final cap pass: the halves guard can swap a handicap
+    # leg back onto a capped slip (14 Dec replay: defensible_10
+    # 3/10 -> 4/10). Re-apply the cap after it, with alternatives
+    # that are neither handicap nor halves, so the guards do not
+    # fight. Band/quota slips preserve count and label unmet.
+    if _doctrine is not None and _doctrine.ah_cap_on():
+        for _name, _info in out.items():
+            _legs = _info.get("legs") or []
+            if not _legs or (_name == "overnight" and any(
+                    v.get("early_pass_done") for v in _legs)):
+                continue
+            if sum(1 for v in _legs if _doctrine.is_handicap(v)) <= \
+                    _doctrine.max_handicap_legs(len(_legs)):
+                continue
+            _cat = cats[_name]
+            _build = _cat.get("build") or {}
+            _alts = sorted(
+                (v for v in eligible
+                 if not _doctrine.is_handicap(v)
+                 and not _is_halves_leg(v)
+                 and _doctrine.leg_story_aligned(v)
+                 and not v.get("early_pass_done")
+                 and (is_nonsenior_leg(v) == (_name == "nonsenior"))),
+                key=lambda v: cplus_rank_key(v, _name))
+            _preserve = bool(_build.get("quota")
+                             or _build.get("target")
+                             or _build.get("kind") in (
+                                 "first_reach", "composite_first_reach")
+                             or _name in _doctrine.LOTTERY_CATEGORIES)
+            _legs, _cap = _doctrine.apply_handicap_cap(
+                _legs, _alts, preserve_count=_preserve)
+            _info["legs"] = _one_leg_per_fixture(_legs)
+            _info["combined_odds"] = combined_odds(_info["legs"]) \
+                if _info["legs"] else None
+            _disp, _renamed, _rnote = achieved_display_name(
+                _name, _info["combined_odds"], cfg)
+            _info["display_name"] = _disp
+            _info["renamed"] = _renamed
+            _note = _doctrine.cap_note(_name, _cap)
+            if _note:
+                _info["notes"].append("final pass after halves guard: "
+                                      + _note)
+            if _renamed and _rnote:
+                _info["notes"].append(_rnote)
     # F-354: printed leg order is the category rank order, whatever
     # take/guard path assembled the slip (accumulate skips, guard
     # swaps and the overnight pool all disturbed it on 13 Dec).
@@ -4998,7 +5204,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                 league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
-                sharp_closes=None, story_verdicts=None):
+                sharp_closes=None, story_verdicts=None, run_dir=None):
     """Full build with pools, eligibility funnel and exposure.
 
     Returns {"slips": <build_slips() output>, "pools": {pool_name:
@@ -5036,7 +5242,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                         team_mapping=team_mapping,
                         enforce_strict_tier=enforce_strict_tier,
                         sharp_closes=sharp_closes,
-                        story_verdicts=story_verdicts)
+                        story_verdicts=story_verdicts,
+                        run_dir=run_dir)
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
@@ -5126,6 +5333,10 @@ LEG_FIELDS = (
     "goals_rich",
     # P2-2: xG basis travels with the leg for separate calibration.
     "xg_kind", "xg_bucket",
+    # Audit live (14 Dec 2026): lower-bound ranking input + ladder
+    # rung ride on the leg so slip order is auditable from slips.json.
+    "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
+    "cal_rung", "cal_family_n", "cal_applied",
 )
 
 

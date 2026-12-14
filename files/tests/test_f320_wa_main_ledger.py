@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """F-320: WhatsApp/main-chat ledger coverage + channel completeness."""
-import importlib.util, json, os, sys, tempfile, unittest
+import importlib.util, json, os, shutil, sys, tempfile, unittest
 HERE=os.path.dirname(os.path.abspath(__file__)); FILES=os.path.dirname(HERE)
 sys.path.insert(0,FILES)
 spec=importlib.util.spec_from_file_location("delivery_ledger",os.path.join(FILES,"delivery_ledger.py"))
@@ -10,7 +10,9 @@ MAIN="main:333a271d-42c3-4857-966f-3b789842441b"
 
 class T(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.mkdtemp(); self.path=os.path.join(self.tmp,"ledger.json")
+        self.tmp=tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path=os.path.join(self.tmp,"ledger.json")
     def test_record_requires_evidence_and_prefix(self):
         with self.assertRaises(ValueError):
             dl.record_channel_delivery(self.path,"2026-12-11",WA,"whatsapp_board","")

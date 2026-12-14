@@ -519,7 +519,7 @@ for eid in ORDER:
     # not crash — neutral preview data (0 previews, neutral news 50, no
     # xG), never an invented note. The live drivers carry 5 Dec previews;
     # the golden check runs them on the 2 Dec folder.
-    pv_n, news, pv_xg, pv_note = PV.get(eid, (0, 50, None, 'No previews found'))
+    pv_n, news, pv_xg, pv_note = PV.get(eid, (0, 50, None, 'No preview entry for this fixture; previews_found=0 recorded; preview-dependent facts are Not publicly available for this fixture.'))
     # RSS news (Slice C): adjust the preview-only News value per the
     # contract (lift 50 -> 70 only on supports_recommendation, cap at
     # 40 on conflicts, zero rows = unchanged). _rss_note is appended

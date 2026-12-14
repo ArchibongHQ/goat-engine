@@ -1,5 +1,6 @@
 """P0 LIVE integration tests (constrained argmax, rule 17 preserved)."""
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -47,22 +48,39 @@ def _events():
 
 
 def test_global_argmax_under_pivots_to_best_non_under():
-    # Rule 17 preserved: Under argmax (61.0) pivots to best non-Under
-    # (Over 1.5, 55.0), original recorded, 0 Under shipped.
+    # Doctrine (14 Dec audit): story-first governs. Story pick is
+    # 1X2 Home, so argmax runs only inside the story-aligned set:
+    # the higher-scored non-aligned Over 1.5 (55.0) does NOT displace
+    # it, and the Under argmax (61.0) pivots to the aligned landing.
+    # Rule 17 preserved, 0 Under shipped, pivot recorded.
     v = [_verdict()]
     rep, shadow, devig = p0_live.apply_global_argmax(
         v, _cands(), _events(), "2026-12-14", env={})
-    assert rep["live"] and rep["swapped"] == 1 and rep["under_live"] == 0
+    assert rep["live"] and rep["under_live"] == 0
     assert rep["under_argmax"] == 1 and rep["pivoted"] == 1
-    assert v[0]["market"] == "Over/Under" and v[0]["outcome"] == "Over 1.5"
+    assert rep["story_first_aligned"] == 1
+    assert v[0]["market"] == "1X2" and v[0]["outcome"] == "Home"
+    assert v[0]["p0_live"]["selector"] == "story_first_argmax_aligned"
     assert v[0]["p0_live"]["under_direction"] is False
     assert v[0]["pivoted"] is True
     assert "Under 2.5" in v[0]["original_under_market"]
-    assert v[0]["pivot_record"]["original_under_market"] == \
-        v[0]["original_under_market"]
+    assert shadow  # paired record still written
+
+
+def test_doctrine_kill_switch_reverts_to_global_argmax():
+    # GOAT_DOCTRINE_STORY_FIRST=0: plain constrained global argmax --
+    # Under argmax pivots to best non-Under overall (Over 1.5, 55.0).
+    v = [_verdict()]
+    rep, shadow, devig = p0_live.apply_global_argmax(
+        v, _cands(), _events(), "2026-12-14",
+        env={"GOAT_DOCTRINE_STORY_FIRST": "0"})
+    assert rep["live"] and rep["swapped"] == 1 and rep["under_live"] == 0
+    assert rep["under_argmax"] == 1 and rep["pivoted"] == 1
+    assert v[0]["market"] == "Over/Under" and v[0]["outcome"] == "Over 1.5"
+    assert v[0]["p0_live"]["selector"] == \
+        "global_argmax_constrained_non_under"
     assert rep["devig_repriced"] == 1 and devig[0]["decides"] is True
     assert abs(v[0]["implied_prob"] - 50.0) < 0.2
-    assert shadow  # paired record still written
 
 
 def test_kill_switch_reverts_to_story_pick():
@@ -100,6 +118,9 @@ class TestP0Live(unittest.TestCase):
     def test_argmax(self):
         test_global_argmax_under_pivots_to_best_non_under()
 
+    def test_doctrine_kill(self):
+        test_doctrine_kill_switch_reverts_to_global_argmax()
+
     def test_kill(self):
         test_kill_switch_reverts_to_story_pick()
 
@@ -110,8 +131,10 @@ class TestP0Live(unittest.TestCase):
         test_claims_table_honest_insufficiency()
 
     def test_harm(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         test_harm_monitor_reports_without_flipping(
-            pathlib.Path(tempfile.mkdtemp()))
+            pathlib.Path(tmp))
 
 
 if __name__ == "__main__":

@@ -124,6 +124,7 @@ class TestZeroTargetSlate(unittest.TestCase):
     def test_zero_target_completes_with_well_formed_output(self):
         run_date = "2026-12-11"
         root = tempfile.mkdtemp(prefix="zero-target-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         try:
             run_dir = _build_zero_target_folder(root, run_date)
             self._run_enricher(run_dir, root)

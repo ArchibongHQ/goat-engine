@@ -4,6 +4,7 @@ recovery). One test per failure mode; all fixtures are temp dirs — no
 live crons, no sends, no booking."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ DATE = "2026-12-10"
 class JobsCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run = os.path.join(self.tmp, DATE)
         os.makedirs(self.run)
         self.crons = os.path.join(self.tmp, "runonce")
