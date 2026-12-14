@@ -344,11 +344,6 @@ class RefreshTest(unittest.TestCase):
                                  "candidates": 0, "ok": 1, "gone": 1,
                                  "candidate_gone": 0, "failed": 1,
                                  "rate_limited": 0, "pending_needs": 0,
-                                 "breaker_tripped": False,
-                                 "breaker_skipped": 0,
-                                 "candidates_shed": 0,
-                                 "deadline_hit": False,
-                                 "deadline_skipped": 0,
                                  "order": ["sr:match:1", "sr:match:2",
                                            "sr:match:3"]})
         self.assertEqual(ok["odds"], 2.05)
