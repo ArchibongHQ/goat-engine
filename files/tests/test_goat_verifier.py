@@ -843,8 +843,11 @@ def _pool_swap_board():
     ev = make_event("sr:match:1006", "Lambda FC", "Mu FC", "Test League B", [
         {"id": "1", "name": "1X2", "specifier": "",
          "outcomes": {"Home": 2.05, "Draw": 4.90, "Away": 3.10}},
+        # Over @1.65: target EV lower bound > 0, so the R23
+        # lower-bound gate (14 Dec audit-live) passes and the pool
+        # weight alone decides these tests.
         {"id": "18", "name": "Over/Under", "specifier": "2.5",
-         "outcomes": {"Over": 1.50, "Under": 2.60}},
+         "outcomes": {"Over": 1.65, "Under": 2.60}},
     ])
     board["events"].append(ev)
     board["enrichment"]["sr:match:1006"] = {
