@@ -1725,6 +1725,22 @@ def is_under_direction(v):
     return False
 
 
+def corners_flag_on():
+    """Corners NB flag (corners_pricing.enabled is the definition;
+    env read here so the builder never crashes on a missing
+    sibling). Default OFF."""
+    return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
+        in ("1", "true", "yes")
+
+
+def is_corners_leg(v):
+    """True for a corners-family leg (family label or market name)."""
+    if not isinstance(v, dict):
+        return False
+    fam = (v.get("market_family") or v.get("family") or "").lower()
+    return fam == "corners" or "corner" in (v.get("market") or "").lower()
+
+
 def _post_audit_vetoes(v, cfg):
     """The hard vetoes on an audit-passing leg, in order:
     Under-direction, whitelist (cut families), value floor. A story
@@ -1883,6 +1899,13 @@ def eligibility(v, cfg):
         return False, f"not_selection:{v.get('verdict')}"
     if is_under_direction(v):
         return False, "under_direction"  # rule 17: Under never slips
+    if is_corners_leg(v) and not corners_flag_on():
+        # Corners flag OFF (14 Dec 2026): no corners-family leg on
+        # any slip. The board selection stands labelled; slips
+        # backfill penalty-ranked cleanest-first from the remaining
+        # eligible pool, and Corners 10 builds empty with the
+        # flag-OFF reason instead of shipping corners legs.
+        return False, "corners_flag_off"
     quarantined = quarantine_reasons(v, cfg)
     if quarantined:
         return False, "board_only_quarantine:" + "+".join(quarantined)
@@ -2156,6 +2179,8 @@ def _filtered_pool(cat, eligible, cfg):
     # cut-family pool is built (none exists after corners-in — Corners
     # 10 stays, D-f).
     pool = [v for v in pool if whitelist_check(v, cfg)[0]]
+    if not corners_flag_on():
+        pool = [v for v in pool if not is_corners_leg(v)]
     if build.get("family"):
         pool = [v for v in pool if in_family(v, build["family"], cfg)]
     # NE31: the low_variance pool filter is gone with is_low_variance
@@ -2325,6 +2350,14 @@ def _family_candidates(cat, eligible, verdicts, cfg):
     best line never enters. Ranked by calibrated edge."""
     sources = _family_sources(cat)
     family = (cat.get("build") or {}).get("family")
+    if not corners_flag_on() and (family == "corners"
+                                  or "corners" in sources):
+        # Corners flag OFF: the family pool is empty by definition;
+        # Corners 10 records the flag-OFF empty reason, never legs.
+        return [], {"best_line_candidates": 0,
+                    "final_selection_candidates": 0,
+                    "senior_eligible_fixtures": 0,
+                    "corners_flag_off": True}
     eligible_ids = {v["eventId"] for v in eligible
                     if not v.get("early_pass_done")
                     and not is_nonsenior_leg(v)}
@@ -2357,6 +2390,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             if line is None:
                 continue
             leg = _family_synthetic_leg(v, fam, line)
+            if is_corners_leg(leg) and not corners_flag_on():
+                continue
             if not whitelist_check(leg, cfg)[0]:
                 continue
             # Rank on the leg's post-normalise edge, never the stale
@@ -3680,6 +3715,67 @@ def _tier1_accumulate(ranked, build):
             "notes": acc_notes}
 
 
+def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
+                              run_dir=None):
+    """P0-6 harm feed writer (record-only, fail-open, LOUD).
+
+    Pairs shipped (with goals-rich) legs against the without
+    counterfactual and records pending pairs + the OFF shadow slip.
+    ``run_dir`` is explicit (build_slips caller); GOAT_RUN_DIR is the
+    fallback for cron shells. When neither is set the feed cannot be
+    recorded -- that used to skip silently (14 Dec 2026 revised board:
+    no pending file, no note, harm monitor starved), so it now leaves
+    a greppable NOT-recorded note. Never raises; slip unaffected.
+    """
+    if cat_name not in ("three_odds", "goal_rush"):
+        return
+    _run_dir = run_dir or os.environ.get("GOAT_RUN_DIR")
+    if not _run_dir:
+        notes.append(
+            "goals-rich paired feed NOT recorded: GOAT_RUN_DIR unset "
+            "and no run_dir passed -- harm monitor gets no live pairs "
+            "from this build (record-only; slip unaffected)")
+        return
+    try:
+        import paired_settlement as _paired
+        _base = os.path.basename(os.path.normpath(_run_dir))
+        _date = (_base if len(_base) == 10 and _base[4] == "-"
+                 else None)
+        if _date is None:
+            from datetime import datetime as _dt
+            from zoneinfo import ZoneInfo as _ZI
+            _date = _dt.now(_ZI("Africa/Lagos")).strftime("%Y-%m-%d")
+        _without = make_without()
+        _rec = _paired.record_pending(
+            _run_dir, _date, cat_name, shadow_legs, _without)
+        # Goals-rich OFF shadow slip beside the live slip (same
+        # pool/gates/accumulate, pre-bonus ranking): record-only,
+        # never booked, no code.
+        _shadow = _paired.record_shadow_slip(
+            _run_dir, _date, cat_name, shadow_legs, _without)
+        if _rec:
+            notes.append(
+                "goals-rich paired feed (P0-6): %d paired with/without "
+                "leg(s) recorded to goals_rich_paired_pending.jsonl "
+                "in %s for %s (unpaired with %d, without %d); harm "
+                "monitor settles nightly + at morning scoring"
+                % (_rec["paired"], _run_dir, _date,
+                   _rec["unpaired_with"], _rec["unpaired_without"]))
+        if _shadow:
+            notes.append(
+                "goals-rich OFF shadow slip (P0-6): %d shadow leg(s) "
+                "beside %d live leg(s) recorded to "
+                "goals_rich_shadow_slips.jsonl (record-only, never "
+                "booked, no code; same legs as live: %s)"
+                % (_shadow["shadow_legs"], _shadow["live_legs"],
+                   _shadow["same_legs"]))
+    except Exception as _exc:  # noqa: BLE001 record-only
+        notes.append(
+            "goals-rich paired feed FAILED to record (%r); slip "
+            "unaffected, harm monitor will report insufficient rows"
+            % (_exc,))
+
+
 def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  enrichment=None, league_table=None,
                                  stakes_labels=None,
@@ -3690,7 +3786,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  enforce_strict_tier=None,
                                  sharp_closes=None,
                                  sharp_missing_reason=None,
-                                 sharp_include_raw_close=False):
+                                 sharp_include_raw_close=False,
+                                 run_dir=None):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
 
@@ -3775,59 +3872,13 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         if _mode == "promoted":
             # P0-6 harm feed: pair shipped (with goals-rich) legs
             # against the without counterfactual (same pool/gates/
-            # accumulate on the pre-bonus ranking) for settlement in
-            # morning scoring. Record-only, fail-open: a feed failure
-            # is noted, never blocks the slip. Kill switch:
-            # GOAT_PAIRED_SETTLEMENT=0 (paired_settlement.enabled).
-            _run_dir = os.environ.get("GOAT_RUN_DIR")
-            if _run_dir and cat["name"] in ("three_odds", "goal_rush"):
-                try:
-                    import paired_settlement as _paired
-                    _base = os.path.basename(
-                        os.path.normpath(_run_dir))
-                    _date = (_base if len(_base) == 10
-                             and _base[4] == "-" else None)
-                    if _date is None:
-                        from datetime import datetime as _dt
-                        from zoneinfo import ZoneInfo as _ZI
-                        _date = _dt.now(
-                            _ZI("Africa/Lagos")).strftime("%Y-%m-%d")
-                    _without = _tier1_accumulate(
-                        ranked, build)["legs"]
-                    _rec = _paired.record_pending(
-                        _run_dir, _date, cat["name"],
-                        _shadow_legs, _without)
-                    # Goals-rich OFF shadow slip beside the live
-                    # slip (same pool/gates/accumulate, pre-bonus
-                    # ranking): record-only, never booked, no code.
-                    _shadow = _paired.record_shadow_slip(
-                        _run_dir, _date, cat["name"],
-                        _shadow_legs, _without)
-                    if _rec:
-                        notes.append(
-                            "goals-rich paired feed (P0-6): %d paired "
-                            "with/without leg(s) recorded to "
-                            "goals_rich_paired_pending.jsonl "
-                            "(unpaired with %d, without %d); harm "
-                            "monitor settles at morning scoring"
-                            % (_rec["paired"],
-                               _rec["unpaired_with"],
-                               _rec["unpaired_without"]))
-                    if _shadow:
-                        notes.append(
-                            "goals-rich OFF shadow slip (P0-6): %d "
-                            "shadow leg(s) beside %d live leg(s) "
-                            "recorded to goals_rich_shadow_slips.jsonl "
-                            "(record-only, never booked, no code; "
-                            "same legs as live: %s)"
-                            % (_shadow["shadow_legs"],
-                               _shadow["live_legs"],
-                               _shadow["same_legs"]))
-                except Exception as _exc:  # noqa: BLE001 record-only
-                    notes.append(
-                        "goals-rich paired feed FAILED to record "
-                        "(%r); slip unaffected, harm monitor will "
-                        "report insufficient rows" % (_exc,))
+            # accumulate on the pre-bonus ranking). Record-only,
+            # fail-open, LOUD when no run_dir (see helper). Kill
+            # switch: GOAT_PAIRED_SETTLEMENT=0.
+            _record_goals_rich_paired(
+                cat["name"], _shadow_legs,
+                lambda: _tier1_accumulate(ranked, build)["legs"],
+                notes, run_dir=run_dir)
             ranked = _shadow_ranked
     acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
@@ -4286,6 +4337,11 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
                 "main board; no standing Overnight code recorded — "
                 "early slip empty%s"
                 % (len(early), len(early_sel), detail)), counts
+    if name == "corners_10" and not corners_flag_on():
+        counts["corners_flag"] = "OFF"
+        return ("corners flag OFF (GOAT_BATCHC_CORNERS_NB): Corners 10 "
+                "not built, 0 legs; no corners-family leg on any "
+                "slip while the flag is OFF"), counts
     if name in ("corners_10", "match_result_10", "halves_10"):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
                      and not is_nonsenior_leg(v))
@@ -4618,7 +4674,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
                 sharp_closes=None, story_verdicts=None,
-                day_effect=None):
+                day_effect=None, run_dir=None):
     """Build the approved slips from verdicts carrying goal_verifier
     blocks (14 with the Phase 4 flag ON — the adopted slip list,
     including Top 5 and Goal Rush — 13 with it OFF, top_5 dropped).
@@ -4967,7 +5023,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     enforce_strict_tier=enforce_strict_tier,
                     sharp_closes=effective_closes,
                     sharp_missing_reason=sharp_missing_reason,
-                    sharp_include_raw_close=sharp_include_raw_close)
+                    sharp_include_raw_close=sharp_include_raw_close,
+                    run_dir=run_dir)
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
@@ -5124,7 +5181,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                 league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
-                sharp_closes=None, story_verdicts=None):
+                sharp_closes=None, story_verdicts=None, run_dir=None):
     """Full build with pools, eligibility funnel and exposure.
 
     Returns {"slips": <build_slips() output>, "pools": {pool_name:
@@ -5162,7 +5219,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                         team_mapping=team_mapping,
                         enforce_strict_tier=enforce_strict_tier,
                         sharp_closes=sharp_closes,
-                        story_verdicts=story_verdicts)
+                        story_verdicts=story_verdicts,
+                        run_dir=run_dir)
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)

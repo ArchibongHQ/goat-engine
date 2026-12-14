@@ -9,6 +9,7 @@ fails open instead of crashing the board.
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -39,6 +40,7 @@ def verdicts():
 class P0LiveCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
     def write(self, name, data):
         with open(os.path.join(self.dir, name), "w") as f:

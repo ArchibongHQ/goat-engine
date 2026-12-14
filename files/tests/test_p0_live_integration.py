@@ -1,5 +1,6 @@
 """P0 LIVE integration tests (constrained argmax, rule 17 preserved)."""
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -130,8 +131,10 @@ class TestP0Live(unittest.TestCase):
         test_claims_table_honest_insufficiency()
 
     def test_harm(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         test_harm_monitor_reports_without_flipping(
-            pathlib.Path(tempfile.mkdtemp()))
+            pathlib.Path(tmp))
 
 
 if __name__ == "__main__":

@@ -866,6 +866,41 @@ def _atomic_write_json(path, data):
         raise
 
 
+
+def settle_paired_feed(run_dir, date):
+    """Fail-open nightly paired harm settlement (P0-6, record-only).
+
+    Same settle_run morning scoring runs as the final pass; nightly
+    settles every paired leg whose result is final so a HARM crossing
+    flags the same day, leaving the rest pending (counted). Partial
+    then final is idempotent by (date, category, slot). Never raises,
+    never changes the nightly exit code, never flips the kill switch
+    (human-only). Returns the summary dict or None on failure.
+    """
+    try:
+        import paired_settlement
+        summary = paired_settlement.settle_run(run_dir, date)
+    except Exception as exc:  # noqa: BLE001 record-only
+        print("paired harm settlement FAILED (%r); settlement.json "
+              "unaffected, morning scoring retries" % (exc,))
+        return None
+    if not summary.get("enabled"):
+        print("paired harm settlement: disabled "
+              "(GOAT_PAIRED_SETTLEMENT=0)")
+        return summary
+    print("paired harm settlement: %d settled, %d still pending, "
+          "cumulative live paired n=%d, harm %s (INSUFFICIENT below "
+          "30 live units is expected; reconstructed rows stay "
+          "labelled and excluded)"
+          % (summary["settled_today"], summary["still_pending"],
+             summary["cumulative_paired"], summary["harm_status"]))
+    if summary.get("harm_flag_path"):
+        print("HARM FLAG (same day): %s -- surface to Peter tonight; "
+              "kill switch flip is human-only, never flip it here"
+              % summary["harm_flag_path"])
+    return summary
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Nightly settlement of every analysed fixture (D-24).")
@@ -905,6 +940,7 @@ def main(argv=None):
     _atomic_write_json(out_path, merged)
     print(f"settlement: wrote {out_path} "
           f"({merged['summary']['fixtures_total']} fixtures)")
+    settle_paired_feed(run_dir, date)
     return 0
 
 

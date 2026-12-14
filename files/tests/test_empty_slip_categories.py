@@ -163,6 +163,15 @@ class TestEligibilityPhase5(unittest.TestCase):
 
 
 class TestFamilyPools(unittest.TestCase):
+    # Family-pool mechanism incl. corners_10: corners legs only
+    # exist while the corners flag is ON (14 Dec 2026 flag-OFF
+    # exclusion), so these mechanism tests enable it explicitly.
+    def setUp(self):
+        self._corners_env = mock.patch.dict(
+            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+        self._corners_env.start()
+        self.addCleanup(self._corners_env.stop)
+
     def test_family_categories_fill_from_best_lines(self):
         out = build(family_board())
         for name, market in (("corners_10", "Corners - Over/Under"),

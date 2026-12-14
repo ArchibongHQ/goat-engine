@@ -60,3 +60,170 @@ green/red claim is made. Workaround for whoever pushes: read the
 Actions tab / `gh run list` with an authenticated session, or the
 commit status on the PR page, before claiming CI evidence. Local
 targeted-suite results are not CI evidence.
+
+## 14 Dec 2026 cron body patches (permanent record)
+
+The four patched daily bodies applied 14 Dec 2026 are synced live ->
+repo byte-for-byte (frontmatter + body). Verified read-only
+14 Dec ~12:17 WAT, then re-verified after the C-PLUS restore below
+(14 Dec ~12:34 WAT) via `cron.status` and disk-copy body hashes
+(body = bytes after the frontmatter `---`):
+
+| Job | Enabled | Next run (WAT) | Body bytes | Body SHA-256 |
+|---|---|---|---|---|
+| daily-oracle-prep | true | Mon 14 Dec 2026 22:00 | 8,263 | `b9804bf3f50046414d9f119469bd67388a8e8e421b04281c200066f03ecb2a4e` |
+| daily-oracle-early-pass | true | Mon 14 Dec 2026 22:00 | 18,922 | `78948cf41ec37f6301fcd62b603587f22e26fb8d41e579c67145370538215692` |
+| daily-oracle-pipeline (main) | true | Tue 15 Dec 2026 01:00 | 61,577 | `a234c294d2e8202c5553c61aff06b278bc95b57eacdc35ed040a597fc64136b2` |
+| daily-oracle-midday-refresh | **false (held 14 Dec)** | null | 17,920 | `a13ee853e5fc165d4fc85ca978de39103f73e73894587c235c85efe669d9fbac` |
+
+Apply proof (first sync, pre-C-PLUS-restore): each disk-copy body
+SHA-256 equalled the patched body file SHA-256 from the 14 Dec
+patch slice. Disk-copy mtimes (WAT):
+prep 11:02:30, early 11:03:49, midday 11:03:07, main 11:06:48.
+The main body was therefore applied at ~11:06 WAT, after the
+11:01-11:05 apply-proof note that recorded it as built-not-applied;
+that note is superseded by the hash equality above (re-verified
+~11:58 and ~12:17 WAT). Do not re-apply the main body.
+
+Frontmatter: identical to the previous repo copies for prep, early
+and main. Midday differs in exactly one line: `enabled: false`
+(held), where the previous repo copy said `enabled: true`.
+
+Anchors verified in the synced bodies: prep `02:00 run` 0,
+`C-PLUS` 0 (prep does not analyse; not a decision body);
+early `C-PLUS` 1, `WITHHELD` 7, `Slip eligibility is separate` 0,
+`story selector LIVE step` 0, `board-only, in no slip` 0;
+main `C-PLUS` 1, `WITHHELD` 9, `02:00 run` 0,
+`board-only, in no slip` 0;
+midday `C-PLUS` 1, `INFORMATION-ONLY DROPS` 1, `news_invalidates` 1,
+`market_no_longer_offered` 1, `REVISED-BOARD RUN-ROOT RULE` 1,
+`FLAG-ONLY` 1, `02:00 pipeline` 0, `supported legs only` 0,
+`Slip eligibility is separate` 0, `board-only, in no slip` 0.
+Secret scan of the four synced files (bot-token, bearer, API-key
+assignment, GitHub-token and `sk-` patterns): 0 matches.
+
+Midday re-enable proof gate (Tue 15 Dec, before 12:00 WAT): midday
+stays disabled until the coordinator verifies, in order — still
+disabled with next run null and last run Sun 13 Dec 13:15:20 WAT;
+body SHA still `a13ee853...9fbac` with the anchors above; the
+information-only-drop clauses present; the run-root rule checked
+against the latest delivered Tue board; Peter's authority still
+standing and the morning board actually delivered. Enable is then
+`enabled: true` only, no body edit in the same change, with
+immediate read-back showing enabled and next run Tue 15 Dec
+12:00 WAT (any other next run = disable again and report), final
+verify by 11:45 WAT, hands off from 11:55 except to disable, and
+fired/not-fired confirmed ~12:05 WAT. After a successful enable,
+this record's midday `enabled: false` line is historical; a
+follow-up sync records the enabled state.
+
+C-PLUS drift closed (14 Dec 2026, coordinator decision option (a)):
+the exact 12 Dec `C-PLUS SUPERSEDES (Peter, 12 Dec 2026 16:18 WAT;
+F-350)` paragraph from the prior repo copies was restored as the
+first body paragraph of the live early, main and midday cron bodies
+(prep unchanged: it does not analyse and is not in the decision-cron
+test), preserving every other patched rule, anchor, schedule and
+enabled state (midday stays disabled/held; prep and early next run
+Mon 14 Dec 22:00 WAT; main Tue 15 Dec 01:00 WAT). The stale midday
+gating segment (`Slip eligibility is separate` ... `board-only, in
+no slip` ... labelled legs never entering the headline) contradicted
+C-plus (every fixture's story market; labels are a ranking penalty,
+never a block; headline = shipped slip legs), so it was replaced
+with the exact corresponding segment already live in the early/main
+APPROVED METHOD paragraph (`Labels never block (F-351, ...)`),
+making that paragraph identical across early, main and midday.
+Under-direction pivoting / never ship Under is unchanged. The three
+bodies above were then re-synced live -> repo byte-for-byte; body
+hashes and anchors in the table/anchor list are the post-restore
+values (superseding early `6df2453b...`, main `d597b6fd...` and
+midday `9d430e6b...` from the first sync). Secret scan of the four
+synced files: 0 matches. `test_cplus_text_in_decision_crons` is
+expected to pass on this re-sync, leaving CI at the known 18.
+
+C-PLUS drift closed for the remaining decision bodies (14 Dec 2026,
+~12:53 WAT): the live morning-scoring and nightly-scorecard bodies
+carried only mixed-case `C-plus` (in the F-351 paragraph) and no exact
+`C-PLUS` paragraph, while their repo copies passed
+`test_cplus_text_in_decision_crons`. The exact 12 Dec
+`C-PLUS SUPERSEDES (Peter, 12 Dec 2026 16:18 WAT; F-350)` paragraph
+(695 bytes, identical in all five repo decision bodies) was restored
+as the first body paragraph of both live bodies, preserving every
+other rule, schedule and enabled state. Read-back (`cron.status` +
+disk-copy hashes, body = bytes after the frontmatter `---`):
+
+| Job | Enabled | Next run (WAT) | Body bytes | Body SHA-256 |
+|---|---|---|---|---|
+| daily-oracle-morning-scoring | true | Tue 15 Dec 2026 06:45 | 6,655 | `ee0e665c844228478beecf85341d873cd587a1a7b3a214a44332d463981f0ea9` |
+| daily-oracle-nightly-scorecard | true | Mon 14 Dec 2026 23:59 | 8,137 | `026311c668473f81d32746d2ab4abbdef16f592cbbe0b989d2ad576699fe9dcf` |
+
+Pre-restore body hashes: morning 5,958 bytes
+`5f5fb8cf5f0c424b1da10b747a6973306fd64d698f4218aacc0681c49e176cc0`,
+nightly 7,440 bytes
+`e138ca2f8a858ffcf204b8cb159b6ae6898c3f2fcc60b0fa1fe54e99cda01e87`;
+each grew by exactly 697 bytes (paragraph + blank line) and the
+post-restore disk files hash-match the expected prepend byte-for-byte
+(morning file 7,250 bytes
+`c0d76b9208e95fcf5aa2c2adca70a7c42e82d8cfe2c220babf1b97fce0e884a6`,
+nightly file 8,734 bytes
+`4bcacd716baaec88dda8133893b8bcd2f4eab001f85014be25fbfffa61348a87`).
+Anchors in both synced bodies: exact `C-PLUS` 1, `F-351 SUPERSEDES` 1,
+`LABELLED SCORING` 1, `only slip-eligible` 0,
+`board-only, in no slip` 0, gate-flag exports
+(`GOAT_PHASE3_EDGE_GATE` / `GOAT_D42_NON_SENIOR_EXCLUSION` set to 1) 0.
+Secret scan of both synced files (bot-token, bearer, API-key
+assignment, GitHub-token and `sk-` patterns): 0 matches. All five
+decision bodies (early, main, midday, morning, nightly) now open with
+the exact C-PLUS paragraph; prep, early, main and midday repo copies
+were re-verified byte-identical to live in the same pass.
+
+Residuals recorded, not hidden by this sync: (1) both live bodies
+retain the long F-349 `LABELLED SCORING (Peter, 12 Dec 2026, option A;
+F-349)` paragraph under the C-PLUS/F-351 supersedes headers; the short
+`LABELLED SCORING (C-plus, F-350)` form in the prior repo copies was
+not live, so the byte-for-byte sync replaces it with the live text.
+(2) The prior repo morning-scoring copy carried a
+`P2 DAY-EFFECT REFIT (14 Dec 2026)` paragraph (merged in the P2
+day-effect commit) that was never applied to the live cron body; the
+byte-for-byte sync removes it from the repo copy. The refit itself is
+in `morning_scoring.py` code; whether the cron note should be applied
+live is a coordinator decision, not made here.
+`test_cplus_text_in_decision_crons` is expected to pass on this
+re-sync, leaving CI at the known 18.
+
+Residuals closed (14 Dec 2026, ~13:02 WAT, coordinator decision to
+apply both): paragraph-level, text-only live edits, schedules and
+enabled state preserved. (1) In both live morning-scoring and
+nightly-scorecard bodies the long F-349 `LABELLED SCORING (Peter,
+12 Dec 2026, option A; F-349)` paragraph (560 bytes) was replaced
+with the exact short prior-repo form `LABELLED SCORING (C-plus,
+F-350): headline scoring is shipped slip legs with a clean/labelled
+split; board-only labelled selections are graded separately and
+never enter headline/calibration/CLV/tracker. Labels rank, never
+block.` (229 bytes). (2) The exact prior-repo
+`P2 DAY-EFFECT REFIT (14 Dec 2026)` paragraph (519 bytes) was
+appended after the Standing rules paragraph in live morning-scoring
+only; nightly does not refit. Read-back (`cron.status` + disk-copy
+hashes, body = bytes after the frontmatter `---`), then re-synced
+live -> repo byte-for-byte (`cmp` clean for both files):
+
+| Job | Enabled | Next run (WAT) | Body bytes | Body SHA-256 |
+|---|---|---|---|---|
+| daily-oracle-morning-scoring | true | Tue 15 Dec 2026 06:45 | 6,845 | `e5dfc79cd131a77acfeb74adf5036b78deb3c31c70fea465e55e7ad34aa7695d` |
+| daily-oracle-nightly-scorecard | true | Mon 14 Dec 2026 23:59 | 7,806 | `a8386f94a322e0955994f61f6336dc257d77b83ca952f3cb07a7fe9933b5c8f2` |
+
+Deltas exactly as predicted: morning 6,655 -> 6,845 bytes
+(-331 short-for-long, +521 P2 paragraph + blank line; file 7,440
+bytes `6051c2bebf41c6a26766d947d72981831363eccb291020667050128ae53019f6`),
+nightly 8,137 -> 7,806 bytes (-331; file 8,403 bytes
+`a47634f8d879de5a1fd65bd60e201efd0c8ec0bab3a7208793fd56a07b3335bc`).
+Anchors in both synced bodies: exact `C-PLUS` 1, `F-351 SUPERSEDES`
+1, `LABELLED SCORING (C-plus, F-350)` 1, `option A; F-349` 0,
+`only slip-eligible` 0, `board-only, in no slip` 0, gate-flag
+exports (`GOAT_PHASE3_EDGE_GATE` / `GOAT_D42_NON_SENIOR_EXCLUSION`
+set to 1) 0; `P2 DAY-EFFECT REFIT` 1 in morning, 0 in nightly.
+Secret scan of both synced files (bot-token, bearer, API-key
+assignment, GitHub-token and `sk-` patterns): 0 matches.
+`test_cplus_text_in_decision_crons` is expected to pass, leaving CI
+at the known 18, name-identical to the expected-18 list. The
+tonight-first merge hold on this PR still stands; this is a branch
+update, not a merge.

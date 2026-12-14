@@ -38,6 +38,7 @@ T1 = datetime(2026, 12, 10, 12, 30, 0, tzinfo=timezone.utc)
 class TestSidecarArchive(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="d16-sidecar-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run_dir = os.path.join(self.tmp, "2026-12-10")
         os.makedirs(self.run_dir)
 
