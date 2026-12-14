@@ -343,7 +343,9 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(stats, {"selections": 3, "needs_odds_refresh": 0,
                                  "candidates": 0, "ok": 1, "gone": 1,
                                  "candidate_gone": 0, "failed": 1,
-                                 "rate_limited": 0, "pending_needs": 0,
+                                 "rate_limited": 0, "http_429": 0,
+                                 "stopped_429": False,
+                                 "pending_needs": 0,
                                  "order": ["sr:match:1", "sr:match:2",
                                            "sr:match:3"]})
         self.assertEqual(ok["odds"], 2.05)
