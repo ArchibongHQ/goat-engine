@@ -4711,6 +4711,37 @@ def _line_rules_selectable(leg, legs):
     return True
 
 
+
+def _stamp_phase2_corners_exemption(leg):
+    """Record the Phase 2 corners V-L1/V-L2 exemption ON the leg.
+
+    14 Dec 2026 defect: the selector exempted corner legs under
+    GOAT_PHASE2_STORY_FIRST but recorded nothing, and the validator
+    re-derived the exemption from ambient env at check time -- the
+    same board was WARN at closeout (flag in env) and FAIL on a
+    post-delivery rerun (flag absent). The exemption is a fact about
+    selection time, so stamp it there: phase2_corners_exempt plus a
+    step_down_reason naming both lines. The validator honours only
+    this recorded stamp, never ambient env. No stamp, no exemption.
+    Idempotent; non-corner legs and flag-OFF runs are untouched."""
+    if not isinstance(leg, dict) or leg.get("story") != "CORNERS":
+        return leg
+    if os.environ.get("GOAT_PHASE2_STORY_FIRST", "").strip().lower() \
+            not in ("1", "true", "yes"):
+        return leg
+    ld, ls = leg.get("line_distance"), leg.get("line_selected")
+    if ld is None or ls is None or ld == ls:
+        return leg
+    leg["phase2_corners_exempt"] = True
+    if not leg.get("step_down_reason"):
+        leg["step_down_reason"] = (
+            "Phase 2 story-first corners exemption "
+            "(GOAT_PHASE2_STORY_FIRST on at selection): selected line "
+            "%s vs distance line %s; corners compete on calibrated "
+            "edge, V-L1/V-L2 WARN not FAIL" % (ls, ld))
+    return leg
+
+
 # ---------------------------------------------------------------- routing
 # Non-senior routing (design C5 / OD2): one selector for all fixtures;
 # senior -> all slips; development/reserve/youth -> Non-senior slip only
@@ -4893,6 +4924,7 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                 raise ValueError("fallback produced no leg")
             fb["score"] = combined_score(fb, build_features(
                 event, fd_row, last5, enrichment))
+            _stamp_phase2_corners_exemption(fb)
             verdict.update({"story": fb["story"], "selection": fb,
                             "legs": [fb], "evaluated_not_selected": [],
                             "central": None, "adjustments": [],
@@ -5192,6 +5224,7 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
          "family": l.get("family"),
          "arbitration_score": l.get("arbitration_score")}
         for l in eligible]
+    _stamp_phase2_corners_exemption(best)
     verdict["story"] = best["story"]
     verdict["selection"] = best
     verdict["runner_up"] = runner
@@ -6259,6 +6292,7 @@ def resolve_story_disagreement(verdict, resolution, reason=None):
         if story_leg is None:
             raise ValueError("moved_to_story: no %s leg on the verdict"
                              % (story_market,))
+        _stamp_phase2_corners_exemption(story_leg)
         out["selection"] = story_leg
         out["story"] = story_leg.get("story")
         out["story_resolution"] = "moved_to_story"
