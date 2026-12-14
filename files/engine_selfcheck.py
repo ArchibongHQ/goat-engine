@@ -142,6 +142,27 @@ def verify_booked_codes(run_dir, date):
     for centry in codes_doc.get("slips") or []:
         if isinstance(centry, dict) and centry.get("category") and centry.get("code"):
             code_by_category[centry["category"]] = centry["code"]
+    # F-360: an explicit "" in the codes map plus a booking_<date>.json
+    # entry with no code is a RECORDED no-code outcome (empty slip,
+    # faithful drop, never-rebook with no standing code -- reason in
+    # the booking entry's error/note, disclosed on the board), not a
+    # missing code. 14 Dec xG 10 + Overnight failed this check, the
+    # book stage recorded failed, and deliver/main recording never
+    # happened although 12 codes were reload-verified. Absent from
+    # codes map or booking record still fails loudly below.
+    recorded_no_code = set()
+    try:
+        booking_doc = _load_json(os.path.join(
+            run_dir, "booking_%s.json" % date))
+    except Exception:
+        booking_doc = {}
+    for bname, bentry in ((booking_doc.get("slips") or {}).items()
+                          if isinstance(booking_doc, dict) else []):
+        if isinstance(bentry, dict) and not bentry.get("code"):
+            recorded_no_code.add(bname)
+            for key in ("category", "display_name"):
+                if bentry.get(key):
+                    recorded_no_code.add(bentry[key])
     for entry in slips:
         if not isinstance(entry, dict):
             problems.append("slips[] entry is not an object")
@@ -153,8 +174,13 @@ def verify_booked_codes(run_dir, date):
                 or codes_map.get(name))
         if name is None:
             problems.append("slips[] entry has no category/display_name")
-        elif code is None:
-            problems.append("slip %r has no code in codes.json" % name)
+        elif not code:
+            names = {entry.get("category"), entry.get("display_name"),
+                     entry.get("name")} - {None}
+            explicit_empty = any(
+                n in codes_map and not codes_map[n] for n in names)
+            if not (explicit_empty and names & recorded_no_code):
+                problems.append("slip %r has no code in codes.json" % name)
         legs = entry.get("legs") or []
         for leg in legs:
             if not isinstance(leg, dict):
