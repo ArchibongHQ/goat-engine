@@ -116,6 +116,12 @@ def test_ev_lower_bound_shrinks_and_penalises():
     neg = _leg("b", "totals", 40.0, 1.9, 50.0)
     assert doctrine.ev_rank_key(neg)[0] == 1
     assert doctrine.ev_rank_key(leg) < doctrine.ev_rank_key(neg)
+    # Negative calibrated value never promotes on lower bound, even
+    # with high confidence: it sorts behind a negative-EV leg whose
+    # value edge is non-negative.
+    neg_value = _leg("c", "totals", 90.0, 1.5, 66.7)
+    neg_value["value_edge"] = -2.0
+    assert doctrine.ev_rank_key(neg) < doctrine.ev_rank_key(neg_value)
 
 
 def test_slip_ranker_negative_ev_never_fills_clean_first(monkeypatch):
