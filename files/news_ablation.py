@@ -31,6 +31,16 @@ run folder. Fail-open and record-only: run_shadow never raises and
 never mutates its input, so a shadow error can never block delivery.
 Kill switch: GOAT_NEWS_ABLATION_SHADOW=0 (also off/false/no/empty).
 The explicit CLI above is an operator action and ignores the switch.
+
+Verdict stamping (14 Dec 2026): the first wired run scored rank
+changes on fallback weights with candidates_scored=0 on every row —
+verdicts carried neither stamped weights nor a candidates list, so
+pick_changed was vacuous. merge_main therefore calls
+stamp_verdicts(verdicts, candidates_by_eid) first: it stamps the
+weights each breakdown's own total proves (see infer_weights) and a
+slim scored-candidates list per selection, so the sidecar — and any
+later CLI re-run on verdicts.json — measures a real pick change.
+Stamping is record-only: no pick, score or ranking field is touched.
 """
 import argparse
 import copy
@@ -74,6 +84,145 @@ def _weights(bd):
     return out if all(v is not None for v in out.values()) else None
 
 
+# A breakdown total is the weighted sum of components rounded to
+# 1dp, itself rounded to 2dp, so a recomputation from the recorded
+# components lands within ~0.06 of the recorded total when the
+# weights are the ones that produced it.
+_TOTAL_TOL = 0.06
+# Neutralising news moves a candidate's combined score by
+# w_news * (50 - news); with news in [0, 100] and w_news = 0.10 the
+# relative shift between two candidates is at most 10 points, so a
+# candidate more than 10 below the fixture's best total can win the
+# argmax neither with nor without news. stamp_verdicts keeps only
+# that window: the argmax both ways is exact, verdicts.json stays
+# slim, and candidates_scored counts the retained, winnable pool.
+_ARGMAX_WINDOW = 10.0
+
+
+def _weight_sets():
+    """The two legal combined-weight sets, from their single home."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import goat_scoring as gs
+    return [dict(zip(COMPONENTS, gs.COMBINED_WEIGHTS_OFF)),
+            dict(zip(COMPONENTS, gs.COMBINED_WEIGHTS_ON))]
+
+
+def infer_weights(bd):
+    """Weights a breakdown provably used, or None.
+
+    Already-stamped weights win. Otherwise the recorded total is the
+    evidence: exactly one of the two legal weight sets (Phase 7 OFF /
+    ON) must reproduce it within rounding. Both matching (lowvar ~0,
+    the sets are indistinguishable) or neither matching (components
+    mutated after scoring) returns None — the caller leaves the
+    breakdown unstamped and ablate() records its fallback honestly,
+    rather than stamping a guess. Merge-time combined_weights() is
+    NOT used: the merge process env need not match the batch env
+    that scored the candidates (14 Dec: candidate totals reproduce
+    under ON, most verdict totals under OFF)."""
+    stamped = _weights(bd)
+    if stamped is not None:
+        return stamped
+    if not isinstance(bd, dict):
+        return None
+    total = _num(bd.get("total"))
+    comps = {k: _num(bd.get(k)) for k in COMPONENTS}
+    if total is None or any(v is None for v in comps.values()):
+        return None
+    matches = [w for w in _weight_sets()
+               if abs(sum(w[k] * comps[k] for k in COMPONENTS)
+                      - total) <= _TOTAL_TOL]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _candidate_breakdown(c):
+    """Normalise the batch candidate shapes to (candidate, breakdown):
+    batches 1-3 nest score.breakdown, batch 4 wraps the candidate in
+    ref{}, batches 5-6 carry score_breakdown at top level."""
+    if not isinstance(c, dict):
+        return None, None
+    if isinstance(c.get("ref"), dict):
+        merged = dict(c["ref"])
+        merged.update({k: v for k, v in c.items()
+                       if k not in ("ref", "edge") and v is not None})
+        c = merged
+    bd = (c.get("score") or {}).get("breakdown") \
+        or c.get("score_breakdown")
+    return c, bd if isinstance(bd, dict) else None
+
+
+def _slim_candidates(rec):
+    """Scored, winnable candidates from one fixture's candidate
+    record ({cands: [...]} or a bare list), slimmed to what the
+    ablation reads. Only candidates whose breakdown is complete and
+    whose weights infer_weights can prove are kept — anything else
+    ablate() would skip anyway. Sorted best-total first."""
+    cands = rec.get("cands") if isinstance(rec, dict) else rec
+    slim = []
+    for c in cands or []:
+        c, bd = _candidate_breakdown(c)
+        if c is None or bd is None:
+            continue
+        comps = {k: _num(bd.get(k)) for k in COMPONENTS}
+        if any(v is None for v in comps.values()):
+            continue
+        w = infer_weights(bd)
+        if w is None:
+            continue
+        total = _num(bd.get("total"))
+        if total is None:
+            total = round(sum(w[k] * comps[k] for k in COMPONENTS), 2)
+        slim.append({
+            "market": c.get("market_name") or c.get("market"),
+            "outcome": c.get("outcome"),
+            "specifier": c.get("specifier") or "",
+            "score_breakdown": dict(comps, total=total, weights=w),
+        })
+    if not slim:
+        return []
+    best = max(s["score_breakdown"]["total"] for s in slim)
+    kept = [s for s in slim
+            if s["score_breakdown"]["total"] >= best - _ARGMAX_WINDOW]
+    kept.sort(key=lambda s: -s["score_breakdown"]["total"])
+    return kept
+
+
+def stamp_verdicts(verdicts, candidates_by_eid):
+    """Stamp weights + scored candidates into SELECTION verdicts.
+
+    Record-only and fail-open per verdict: a verdict that cannot be
+    stamped is left exactly as it was and counted, never raised on.
+    Existing stamped weights and an existing candidates list are
+    never overwritten. No pick/score/rank field is touched, so the
+    shipped board cannot change. Returns a counts summary."""
+    summary = {"verdicts": 0, "weights_stamped": 0,
+               "weights_unproven": 0, "candidates_stamped": 0,
+               "candidates_total": 0, "errors": 0}
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        summary["verdicts"] += 1
+        try:
+            bd = v.get("score_breakdown")
+            if isinstance(bd, dict) and _weights(bd) is None:
+                w = infer_weights(bd)
+                if w is None:
+                    summary["weights_unproven"] += 1
+                else:
+                    bd["weights"] = w
+                    summary["weights_stamped"] += 1
+            if not v.get("candidates"):
+                rec = (candidates_by_eid or {}).get(v.get("eventId"))
+                slim = _slim_candidates(rec) if rec else []
+                if slim:
+                    v["candidates"] = slim
+                    summary["candidates_stamped"] += 1
+                    summary["candidates_total"] += len(slim)
+        except Exception:  # noqa: BLE001 - stamping never blocks delivery
+            summary["errors"] += 1
+    return summary
+
+
 def _fallback_weights():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import goat_scoring as gs
@@ -111,7 +260,10 @@ def _candidate_pick(candidates, neutralise):
         if s is None:
             continue
         scored += 1
-        key = "%s|%s" % (c.get("market"), c.get("outcome"))
+        # Specifier separates lines of one market (Over 2.5 vs 3.5);
+        # absent on pre-stamp records, where the key is unchanged.
+        key = "%s|%s|%s" % (c.get("market"), c.get("specifier") or "",
+                            c.get("outcome"))
         if best_score is None or s > best_score:
             best, best_score = key, s
     return best, scored

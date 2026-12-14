@@ -613,6 +613,30 @@ def main():
     # and never mutates verdicts; the wrap covers an import failure
     # too. A shadow error is logged, never blocks delivery. Kill
     # switch GOAT_NEWS_ABLATION_SHADOW=0.
+    # First stamp weights + scored candidates into the verdicts
+    # (14 Dec 2026): without them the first wired run measured rank
+    # changes on fallback weights with candidates_scored=0 on every
+    # row, so pick_changed was vacuous. Stamping is record-only (no
+    # pick/score field touched) and persists into verdicts.json, so
+    # a later CLI re-run measures the same real pick change. Its own
+    # wrap: a stamp failure still lets the shadow run, unstamped.
+    try:
+        import news_ablation as _na
+        _stamp_rep = _na.stamp_verdicts(verdicts, _cand)
+        corrections.append(('news_ablation_stamp',
+                            'weights + scored candidates stamped '
+                            'into verdicts (record-only)',
+                            _stamp_rep))
+        print("news_ablation_stamp: verdicts=%d weights=%d "
+              "unproven=%d candidates=%d fixtures=%d errors=%d"
+              % (_stamp_rep["verdicts"], _stamp_rep["weights_stamped"],
+                 _stamp_rep["weights_unproven"],
+                 _stamp_rep["candidates_total"],
+                 _stamp_rep["candidates_stamped"],
+                 _stamp_rep["errors"]))
+    except Exception as _stamp_e:  # noqa: BLE001 - never blocks delivery
+        print("WARNING: news ablation stamp failed (%s) - "
+              "board stands" % type(_stamp_e).__name__)
     try:
         import news_ablation as _na
         _na_rep = _na.run_shadow(RUN, verdicts)
