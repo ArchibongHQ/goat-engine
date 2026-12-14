@@ -1235,10 +1235,28 @@ def main():
         else:
             set_("an-corners-priced", "N/A",
                  f"corners offered on {_corn_offered} fixtures (<20)")
-        for iid, rule in (("an-no-under", "R17"), ("an-dnb", "R25"), ("an-halves", "R13"),
+        for iid, rule in (("an-dnb", "R25"), ("an-halves", "R13"),
                           ("an-score", "R22")):
             st, ev = val_status(rule)
             set_(iid, st, ev)
+        # an-no-under, live doctrine (Peter override, 14 Dec 2026):
+        # Under allowed, labelled doctrine:under_allowed and counted.
+        # The item stays HARD/blocking: an R17 FAIL (silent/unlabelled
+        # Under path) FAILs it; labelled WARNs are the doctrine working
+        # and PASS with the count named — a HARD WARN every live day
+        # would train readers to ignore HARD WARNs.
+        _st17, _ev17 = val_status("R17")
+        if _st17 == "FAIL":
+            set_("an-no-under", "FAIL", _ev17)
+        elif _st17 == "WARN":
+            _n17 = len(by_rule.get("R17", []))
+            set_("an-no-under", "PASS",
+                 f"{_n17} Under-direction selection(s) shipped labelled "
+                 f"doctrine:under_allowed (live doctrine 14 Dec 2026); "
+                 + _ev17)
+        else:
+            set_("an-no-under", _st17,
+                 "0 Under-direction selections; " + _ev17)
         # R21 (finding 8): a no-bet without a structured no_bet_reason_code
         # is a FAIL (plan §6 rule 21 — the code is required from the 2 Dec
         # run). The validator enforces the same; the checklist checks it

@@ -10,9 +10,17 @@ against the event's inventory and kickoff time).
 
 Severity:
   FAIL (blocking, exit 1) — any failure on a verdict that appears in the slips
-  file, plus the structural checks (R11 identity, R17 no-Under on any
-  selection, R21 no-bet reasons, and the R22 recompute mismatch). A board
-  with a FAIL must NOT be booked.
+  file, plus the structural checks (R11 identity, R21 no-bet reasons, and
+  the R22 recompute mismatch). A board with a FAIL must NOT be booked.
+  Live doctrine (Peter override, 14 Dec 2026): the rival doctrines go
+  LIVE on today's board, not shadow — global-argmax selection (story
+  assignment no longer gates the pick) and Under-direction selections
+  allowed. R17 therefore records every Under selection as a labelled
+  WARN (doctrine:under_allowed), never a FAIL; R29 story deviations
+  WARN only when labelled (the violation itself, or a doctrine marker,
+  in gate_labels / doctrine fields) and FAIL when unlabelled, mirroring
+  R27 — an unlabelled violation is untruthful board state, whatever the
+  doctrine. Every other HARD check is unchanged.
   WARN (non-blocking, exit 0) — a DNB/DC/halves field or edge failure on a
   verdict that is NOT in any slip. It cannot corrupt a booking, but it must
   be fixed before that verdict is ever used in a slip.
@@ -75,7 +83,9 @@ Fail-closed design (every hole the 1 Dec review found, closed):
 
 Checks:
   R11  every verdict keyed by a unique sr:match eventId.
-  R17  no Under-direction selection anywhere.
+  R17  Under-direction selections allowed live (14 Dec 2026 override);
+       each is recorded as a labelled WARN (doctrine:under_allowed)
+       and counted, never silently shipped and never a FAIL.
   R25  every DNB/DC verdict carries structured p_win / p_draw, and its
        recorded EV edge matches the EV edge within +/-1.5 pts. NE6: the EV
        edge is read from ev_value (raw_edge now follows the single
@@ -159,14 +169,56 @@ def gate_labels_of(v):
     return [str(x) for x in labels] if isinstance(labels, list) else []
 
 
-def is_labelled_board_only(v, slip_ids=()):
-    """F-348: explicitly slip-ineligible, gate-labelled, not in a slip.
+DOCTRINE_LABELS = ("global_argmax", "under_allowed",
+                   "doctrine:global_argmax", "doctrine:under_allowed")
 
-    Only this exact shape earns WARN severity for gate findings. A
-    missing slip_eligible field (legacy board) or an ineligible
-    selection with no labels recorded keeps FAIL severity: the label
-    record is what makes the gate outcome auditable and separately
-    scorable, so an unlabelled failure is still a failure."""
+
+def doctrine_marker_of(v):
+    """Live-doctrine marker on a verdict, or None (14 Dec 2026).
+
+    Contract for the selector/pipeline wiring: a global-argmax or
+    Under-allowed pick stamps ONE of gate_labels containing
+    "global_argmax"/"under_allowed" (or the doctrine:-prefixed forms),
+    doctrine/selection_doctrine/doctrine_mode/selection_mode naming
+    global_argmax/under_allowed, global_argmax=true, or argmax_rank.
+    The validator accepts every spelling so a wiring spelling choice
+    can never withhold a live board; absence of every marker on a
+    story-deviating pick is the unlabelled-violation FAIL (R29)."""
+    if not isinstance(v, dict):
+        return None
+    labels = [str(x).strip().lower() for x in gate_labels_of(v)]
+    for lab in labels:
+        if lab in DOCTRINE_LABELS:
+            return lab
+    for field in ("doctrine", "selection_doctrine", "doctrine_mode",
+                  "selection_mode"):
+        val = str(v.get(field) or "").strip().lower()
+        if "global_argmax" in val or "global-argmax" in val:
+            return "global_argmax"
+        if "under_allowed" in val or "under-allowed" in val:
+            return "under_allowed"
+    if v.get("global_argmax") is True or v.get("argmax_rank") is not None:
+        return "global_argmax"
+    # Integration wiring spelling (p0_live.py, merged PR #260):
+    # v["p0_live"] = {"selector": "global_argmax", ...}.
+    p0 = v.get("p0_live")
+    if isinstance(p0, dict) and "global_argmax" in str(
+            p0.get("selector") or "").strip().lower():
+        return "global_argmax"
+    return None
+
+
+def is_labelled_board_only(v, slip_ids=()):
+    """C-plus labelled selection: gate-labelled and not in a slip.
+
+    Labels are penalty-only and labelled legs may ship in slips
+    (R30: slip_eligible must be True); this helper only scopes the
+    story-validator severity for fixtures NOT in a slip. The old
+    docstring demanded slip_eligible=False, which R30 now FAILs as
+    incoherent — doc/code drift fixed 14 Dec 2026. A selection with
+    no labels recorded keeps FAIL severity: the label record is what
+    makes the gate outcome auditable, so an unlabelled failure is
+    still a failure."""
     return (isinstance(v, dict)
             and v.get("verdict") == "SELECTION"
             and bool(gate_labels_of(v))
@@ -250,6 +302,14 @@ def is_under_text(s):
     # checks below see the outcome, not the price. (The Both Halves
     # branches used to test t itself, so "... No @1.78" never matched.)
     core = re.sub(r"\s*@\s*\d.*$", "", t).rstrip()
+    # R19 pivot defect (14 Dec 2026): producers annotate the original
+    # as "Home To Win Either Half No (Under-direction)"; the trailing
+    # parenthetical broke every endswith check below and FAILed a
+    # truthful pivot record in every slip carrying the leg. Strip a
+    # trailing parenthetical annotation before classifying. The
+    # annotation alone never makes a market Under-direction: the
+    # market/outcome text before it must still classify.
+    core = re.sub(r"\s*\([^()]*\)\s*$", "", core).rstrip()
     if "Both Halves Under" in t and core.endswith("Yes"):
         return True
     if "Both Halves Over" in t and core.endswith("No"):
@@ -571,6 +631,17 @@ def main():
                 warns.append(_msg + labelled_note(_v))
             else:
                 fail(_msg)
+    # R29 snapshot BEFORE R27: board_gate.selection_violations stamps
+    # story_disagrees truthfully onto the verdict as a side effect, so
+    # reading story violations after R27 could never see
+    # story_disagrees_untruthful — the dishonesty check was dead code
+    # (root-cause defect, 14 Dec 2026). Snapshot first, judge later.
+    _r29_snapshot = None
+    try:
+        import story_gate as _sg_snapshot
+        _r29_snapshot = [(_v, _sg_snapshot.violations(_v)) for _v in vs]
+    except ImportError:
+        _r29_snapshot = None
     try:
         import board_gate as _board_gate
         # F-351 C-plus: labelled gate violations WARN (penalty-
@@ -579,9 +650,25 @@ def main():
         # severity home; older board_gate copies fall back to
         # FAIL-only reason_mismatches.
         if hasattr(_board_gate, "reason_findings"):
+            _doctrine_ids = {str(_v.get("eventId")): doctrine_marker_of(_v)
+                             for _v in vs if isinstance(_v, dict)
+                             and doctrine_marker_of(_v)}
             for _severity, _msg in _board_gate.reason_findings(vs):
                 if _severity == "WARN":
                     warns.append("R27 " + _msg)
+                    continue
+                # Live global-argmax doctrine (14 Dec 2026): a story
+                # deviation on a doctrine-marked pick is labelled by
+                # the marker; board_gate only knows gate_labels, so
+                # route it here. Every non-story R27 FAIL is untouched.
+                _m = re.search(r"violates (story_unaligned|no_story_pick|"
+                               r"odds_implied_only)\b", _msg)
+                _marker = next((mk for eid, mk in _doctrine_ids.items()
+                                if "(%s)" % eid in _msg), None)
+                if _m and _marker:
+                    warns.append("R27 " + _msg.replace(
+                        " [unlabelled violation]",
+                        " [labelled, doctrine:%s]" % _marker))
                 else:
                     fail("R27 " + _msg)
         else:
@@ -622,20 +709,34 @@ def main():
                  "selection may make slips (labels penalty only)"
                  % (_tag, _v.get("slip_eligible")))
 
-    # R29 story gate (F-331): every shipped SELECTION is story-directed
-    # (exact story pick or chosen+matched story fall-through), never
-    # odds-implied-only, and story_disagrees is truthful when recomputed.
+    # R29 story gate (F-331) under live global-argmax doctrine
+    # (Peter override, 14 Dec 2026): story assignment no longer gates
+    # the pick, so a story deviation is a labelled record, not a
+    # defect — WHEN it is labelled. Root cause of the 12 unlabelled
+    # violations (14 Dec, 6 early fixtures): severity routing WARNed
+    # unconditionally and labelled_note printed even with empty
+    # labels, so unlabelled deviations shipped silently. Now mirrors
+    # R27 exactly: violation in gate_labels, or a doctrine marker
+    # (doctrine_marker_of), WARNs labelled; unlabelled FAILs.
+    # story_disagrees_untruthful is dishonesty, always FAIL.
     try:
         import story_gate as _story_gate
-        for _v in vs:
-            for _viol in _story_gate.violations(_v):
+        _r29_rows = (_r29_snapshot if _r29_snapshot is not None
+                     else [(_v, _story_gate.violations(_v)) for _v in vs])
+        for _v, _viols in _r29_rows:
+            for _viol in _viols:
                 _msg=("R29 %s v %s (%s): %s — %s %s (C-plus label)"
                      % (_v.get("home"), _v.get("away"), _v.get("eventId"),
                         _viol, _v.get("market"), _v.get("outcome")))
                 if _viol == "story_disagrees_untruthful":
                     fail(_msg)
-                else:
+                elif _viol in gate_labels_of(_v):
                     warns.append(_msg + labelled_note(_v))
+                elif doctrine_marker_of(_v):
+                    warns.append(_msg + " [labelled, doctrine:%s]"
+                                 % doctrine_marker_of(_v))
+                else:
+                    fail(_msg + " [unlabelled violation]")
         _rates = _story_gate.board_rates(vs)
         print("R29 story rates: exact %s/%s, aligned %s/%s, "
               "self-check agree %s/%s"
@@ -691,8 +792,15 @@ def main():
                 continue
 
             # --- SELECTION checks ---
+            # R17 live doctrine (Peter override, 14 Dec 2026): Under
+            # allowed, recorded labelled and counted — never a FAIL,
+            # never silent. is_under stays the classifier so grading
+            # and the doctrine count keep one definition.
             if is_under(x):
-                fail(f"R17 {tag}: Under-direction selection {x.get('market')} {x.get('outcome')} @{x.get('odds')}")
+                warns.append(
+                    f"R17 {tag}: Under-direction selection "
+                    f"{x.get('market')} {x.get('outcome')} @{x.get('odds')} "
+                    f"[labelled, doctrine:under_allowed]")
 
             bd = x.get("score_breakdown") or {}
             if not bd:
@@ -1137,8 +1245,24 @@ def _check_slip_leg(name, leg, byid, fail):
                  f"!= verdict raw_prob {raw_verdict}")
         # NE31: the raw_verdict < 65 fail is gone with the 65% bar.
     if pivoted:
-        orig = (leg.get("original_under_market") if isinstance(leg, dict) else None) \
-            or x.get("original_under_market")
+        # R19 pivot defect (14 Dec 2026): producers also record the
+        # original inside pivot_record (original_under_market /
+        # original_market) and as pivot_original_market; reading only
+        # the top-level field FAILed truthful records as "records no
+        # original". Accept every recorded spelling; a record with
+        # none of them still FAILs (auditability is HARD).
+        _rec = {}
+        for _src in (leg if isinstance(leg, dict) else {}, x):
+            if isinstance(_src.get("pivot_record"), dict):
+                _rec = _src["pivot_record"]
+                break
+        orig = ((leg.get("original_under_market")
+                 or leg.get("pivot_original_market"))
+                if isinstance(leg, dict) else None) \
+            or x.get("original_under_market") \
+            or x.get("pivot_original_market") \
+            or _rec.get("original_under_market") \
+            or _rec.get("original_market")
         if not orig:
             fail(f"R19 slip {name}: pivoted leg {x.get('home')} v {x.get('away')} "
                  f"records no original Under market")

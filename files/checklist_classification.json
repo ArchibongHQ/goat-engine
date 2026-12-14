@@ -1,5 +1,5 @@
 {
-  "_doc": "H2 checklist classification (14 Dec 2026). Metadata only: class mirrors the existing blocking flag in run_checklist.json exactly; validator behaviour is unchanged. HARD = blocking, SOFT = non-blocking. Reclassifying an item is a doctrine change and needs explicit owner approval plus a validator change in the same PR.",
+  "_doc": "H2 checklist classification (14 Dec 2026), updated for live doctrine (Peter override, 14 Dec 2026: global-argmax + Under allowed go live, not shadow). Class mirrors the blocking flag in run_checklist.json exactly; HARD = blocking, SOFT = non-blocking. No item was reclassified in the doctrine change: an-no-under stays HARD (its check is now labelled-and-counted Under, not banned Under) and every other HARD item is untouched. Reclassifying any item needs explicit owner approval plus the validator change in the same PR.",
   "dated": "2026-12-14",
   "source": "files/run_checklist.json",
   "items": [
@@ -9,7 +9,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "data-acquisition owner"
+      "owner": "data-acquisition owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "acq-count",
@@ -17,7 +18,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "data-acquisition owner"
+      "owner": "data-acquisition owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "acq-identity",
@@ -25,7 +27,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "data-acquisition owner"
+      "owner": "data-acquisition owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "acq-enrich",
@@ -33,7 +36,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "data-acquisition owner"
+      "owner": "data-acquisition owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "acq-xg-fresh",
@@ -41,7 +46,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "data-acquisition owner"
+      "owner": "data-acquisition owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "acq-fd-proof",
@@ -49,7 +56,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "data-acquisition owner"
+      "owner": "data-acquisition owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "an-checklist",
@@ -57,7 +66,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "an-corners-priced",
@@ -65,7 +75,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "an-no-under",
@@ -73,7 +84,9 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14",
+      "doctrine": "Under allowed live 14 Dec 2026; HARD check = labelled (doctrine:under_allowed) and counted, never silent, never banned"
     },
     {
       "id": "an-dnb",
@@ -81,7 +94,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "an-halves",
@@ -89,7 +103,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "an-halves-data",
@@ -97,7 +112,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "an-rule21",
@@ -105,7 +122,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "an-score",
@@ -113,7 +131,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "an-previews",
@@ -121,7 +140,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "an-scored-share",
@@ -129,7 +150,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "an-verifier",
@@ -137,7 +160,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "slip-build",
@@ -145,7 +169,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "booking owner"
+      "owner": "booking owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "slip-merge",
@@ -153,7 +178,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "booking owner"
+      "owner": "booking owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "slip-validate",
@@ -161,7 +187,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "booking owner"
+      "owner": "booking owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "book-live",
@@ -169,7 +196,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "booking owner"
+      "owner": "booking owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "book-buffer",
@@ -177,7 +205,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "booking owner"
+      "owner": "booking owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "book-verify",
@@ -185,7 +214,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "booking owner"
+      "owner": "booking owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "rep-build",
@@ -193,7 +223,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "delivery owner"
+      "owner": "delivery owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "rep-fixtures",
@@ -201,7 +232,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "delivery owner"
+      "owner": "delivery owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "rep-calib",
@@ -209,7 +242,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "delivery owner"
+      "owner": "delivery owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "rep-deliver",
@@ -217,7 +251,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "delivery owner"
+      "owner": "delivery owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "wa-deliver",
@@ -225,7 +260,8 @@
       "class": "HARD",
       "blocking": true,
       "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
-      "owner": "delivery owner"
+      "owner": "delivery owner",
+      "dated": "2026-12-14"
     },
     {
       "id": "st-story-rules",
@@ -233,7 +269,10 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21",
+      "doctrine": "global-argmax live 14 Dec 2026; story deviations labelled WARN, unlabelled FAIL at validator R29"
     },
     {
       "id": "st-shadow",
@@ -241,7 +280,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "st-promotion",
@@ -249,7 +290,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "analysis owner"
+      "owner": "analysis owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     },
     {
       "id": "st-story-line",
@@ -257,7 +300,9 @@
       "class": "SOFT",
       "blocking": false,
       "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
-      "owner": "delivery owner"
+      "owner": "delivery owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
     }
   ],
   "current_fails_2026_12_14": [
@@ -289,11 +334,25 @@
   "anomalies_flagged_not_changed": [
     {
       "id": "st-story-rules",
-      "note": "SOFT (non-blocking) although its title includes no-Under; the HARD no-Under gate is an-no-under. Flagged for owner review; not reclassified here because that would change validator behaviour."
+      "note": "RESOLVED 14 Dec 2026 by live doctrine: title no longer claims no-Under; the HARD Under check is an-no-under (labelled-and-counted). Item stays SOFT; no reclassification."
     },
     {
       "id": "slip-validate",
-      "note": "HARD, but a 14 Dec WARN was recorded with validator exit 0; WARN on a HARD item ships labelled and must carry owner+fix date like a SOFT FAIL."
+      "note": "HARD, but a 14 Dec WARN was recorded with validator exit 0; WARN on a HARD item ships labelled and must carry owner+fix date like a SOFT FAIL. Owner: booking owner; review by 2026-12-21."
     }
-  ]
+  ],
+  "doctrine_change_2026_12_14": {
+    "decision": "Peter override: rival doctrines (global argmax, Under allowed) go LIVE on today's board, not shadow",
+    "owner": "Peter Archibong (decision); analysis owner (validator/checklist implementation)",
+    "dated": "2026-12-14",
+    "review_by": "2026-12-21",
+    "items_touched": [
+      "an-no-under",
+      "st-story-rules",
+      "st-shadow",
+      "an-rule21"
+    ],
+    "hard_items_reclassified": [],
+    "contract": "selector/pipeline stamps gate_labels global_argmax/under_allowed (or doctrine fields / argmax_rank) on doctrine picks; validator WARNs labelled, FAILs unlabelled story deviations (R29, mirroring R27)"
+  }
 }
