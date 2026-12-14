@@ -346,11 +346,12 @@ class TestEarlyPassSplit(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_nonsenior_is_a_twelfth_approved_slip(self):
-        # Phase 4: the config now carries 13 approved slips (top_5 is
-        # the 13th); nonsenior stays the 12th in board order.
+    def test_nonsenior_is_thirteenth_of_fourteen_approved_slips(self):
+        # Goal Rush (4596f8b) made it 14 approved slips and pushed
+        # nonsenior to 13th in board order (overnight stays last).
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(len(cfg["approved_slips"]), 13)
+        self.assertEqual(len(cfg["approved_slips"]), 14)
+        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 12)
         self.assertIn("nonsenior", cfg["approved_slips"])
         self.assertEqual(cfg["global"]["board_order"][-2], "nonsenior")
         self.assertIn("nonsenior", cfg["global"]["build_order"])
