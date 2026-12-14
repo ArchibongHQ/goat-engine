@@ -152,8 +152,9 @@ def _normalised_copy(v):
 _LABEL_REASONS = ("verifier_flag", "selfcheck_contradicted")
 
 
-# Slice 2 P0 board-only quarantine (single home: slip_builder, so
-# report and booker exclude identically); re-exported here.
+# Unsupported-evidence labels (single home: slip_builder);
+# C-plus F-350/F-351 labels + ranking penalty only, never a
+# slip fence. Re-exported here for the eligibility report.
 quarantine_reasons = slip_builder.quarantine_reasons
 board_only = slip_builder.board_only
 CONFIDENCE_FLOOR = slip_builder.CONFIDENCE_FLOOR
@@ -161,11 +162,12 @@ LONGSHOT_ODDS_CAP_DEFAULT = slip_builder.LONGSHOT_ODDS_CAP_DEFAULT
 
 
 def eligibility_v2(v, cfg):
-    """Identical to slip_builder.eligibility, including the Slice 2
-    P0 board-only quarantine: conf<40, edge<=0 with negative EV,
-    NOT_SUPPORTED/UNVERIFIABLE audit, lambda<line, equal lambda and
-    odds above the longshot cap ship on the board, never on a slip.
-    Other labels remain ranking penalty only."""
+    """Identical to slip_builder.eligibility (C-plus F-350/F-351):
+    conf<40, edge<=0 with negative EV, NOT_SUPPORTED/UNVERIFIABLE
+    audit, lambda<line, equal lambda and odds above the longshot
+    cap are labels + ranking penalty only; the leg stays
+    slip-eligible. Only product definitions fence (Under, cut
+    family, corners while the corners flag is OFF)."""
     ok, reason = slip_builder.eligibility(v, cfg)
     if ok and classify_flag(v)["scope"] == "model_disagreement":
         return True, "eligible_model_label"

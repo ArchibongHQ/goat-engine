@@ -1743,18 +1743,14 @@ def is_corners_leg(v):
 
 def _post_audit_vetoes(v, cfg):
     """The hard vetoes on an audit-passing leg, in order:
-    Under-direction, whitelist (cut families), value floor. A story
-    disagreement is a model label, not a veto (Phase 5 alignment).
-    Returns (True, "eligible") or (False, reason)."""
+    Under-direction, whitelist (cut families). C-plus (F-350/F-351):
+    story disagreement, unsupported-evidence labels
+    (quarantine_reasons) and the value floor are labels + ranking
+    penalty only, never vetoes. Returns (True, "eligible") or
+    (False, reason)."""
     if is_under_direction(v):
         return False, "under_direction"  # rule 17: Under never slips
-    quarantined = quarantine_reasons(v, cfg)
-    if quarantined:
-        return False, "board_only_quarantine:" + "+".join(quarantined)
     ok, reason = whitelist_check(v, cfg)
-    if not ok:
-        return False, reason
-    ok, reason = value_floor_check(v, cfg)
     if not ok:
         return False, reason
     return True, "eligible"
@@ -1791,10 +1787,14 @@ def _hard_trigger_of(v, cfg=None):
     return trigger if trigger in hard else None
 
 
-# ------------------------------------------------- unsupported quarantine
-# Slice 2 P0 (13 Dec 2026): a selection the evidence does not support
-# stays on the board (C-plus assignment stands, labelled) but is
-# BOARD-ONLY: excluded from every slip. Quarantine triggers:
+# ------------------------------------------------- unsupported labels
+# C-plus (F-350/F-351, DIRECTIVE_REGISTER rules 3-4): a selection
+# the evidence does not support is labelled and penalty-ranked
+# behind cleaner legs; it is NEVER board-only and never excluded
+# from slips. (The Slice 2 P0 board-only quarantine fence of
+# 13 Dec 2026 contradicted the register, which it never updated,
+# and is removed; the triggers below remain as labels/diagnostics
+# via quarantine_reasons.) Label triggers:
 #   conf_below_40        confidence < 40%
 #   edge_nonpos_neg_ev   value_edge <= 0 AND EV < 0 (both: one alone
 #                        is a ranking penalty, not unsupported)
@@ -1808,7 +1808,7 @@ def _hard_trigger_of(v, cfg=None):
 #                        25%; favourite-longshot bias loads margin on
 #                        longshots). Override:
 #                        global.eligibility.longshot_odds_cap.
-# Missing numbers never quarantine on their own (absence is labelled
+# Missing numbers never label on their own (absence is labelled
 # upstream); a present number that fails does.
 CONFIDENCE_FLOOR = 40.0
 LONGSHOT_ODDS_CAP_DEFAULT = 4.0
@@ -1831,7 +1831,9 @@ def _lambda_pair(v):
 
 
 def quarantine_reasons(v, cfg=None):
-    """Board-only quarantine reasons for one selection ([] = clean)."""
+    """Unsupported-evidence label reasons for one selection
+    ([] = clean). Labels + ranking penalty only (C-plus F-350/
+    F-351); never a slip-eligibility fence."""
     if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
         return []
     reasons = []
@@ -1881,7 +1883,10 @@ def quarantine_reasons(v, cfg=None):
 
 
 def board_only(v, cfg=None):
-    """True when the pick ships on the board but on no slip."""
+    """True when the pick carries an unsupported-evidence label
+    (quarantine_reasons non-empty). Historical name: under C-plus
+    the pick still ships on slips, penalty-ranked; it is not
+    board-only."""
     return bool(quarantine_reasons(v, cfg))
 
 
@@ -1892,9 +1897,12 @@ def eligibility(v, cfg):
     verifier and value floor are labels + ranking penalty only,
     never exclusion. Only product/integrity definitions remain:
     SELECTION verdict, non-Under direction (rule 17 pivot upstream),
-    cut-family whitelist. Slice 2 P0 supersedes the slip half of
-    C-plus: unsupported picks (quarantine_reasons) are board-only,
-    excluded from every slip; board assignment is unchanged."""
+    cut-family whitelist, and the corners family while the
+    corners flag is OFF (14 Dec 2026 product rule). Unsupported
+    picks (quarantine_reasons: conf<40, edge<=0 with negative EV,
+    NOT_SUPPORTED/UNVERIFIABLE audit, lambda<line, equal lambda,
+    odds above the longshot cap) stay slip-eligible, labelled and
+    penalty-ranked cleanest-first."""
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
     if is_under_direction(v):
@@ -1906,9 +1914,6 @@ def eligibility(v, cfg):
         # eligible pool, and Corners 10 builds empty with the
         # flag-OFF reason instead of shipping corners legs.
         return False, "corners_flag_off"
-    quarantined = quarantine_reasons(v, cfg)
-    if quarantined:
-        return False, "board_only_quarantine:" + "+".join(quarantined)
     ok, reason = whitelist_check(v, cfg)
     if not ok:
         return False, reason
