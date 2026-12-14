@@ -4,9 +4,15 @@ of the delivery step itself.
 
 Usage (normal 06:00 delivery):
   python3 create_whatsapp_jobs.py --run-dir <run folder>
-Usage (corrected / recovery board):
+Usage (corrected / recovery board, supersedes a WITHHELD page):
   python3 create_whatsapp_jobs.py --run-dir <run folder> --corrected
       --board-at 2026-12-10T10:14:00 --fixtures-at 2026-12-10T10:15:00
+Usage (REVISED / FRESH board, supersedes this morning's board):
+  python3 create_whatsapp_jobs.py --run-dir <run folder> --revised
+      --old-code "3 odds=ABC123" --old-code "100 odds=DEF456" ...
+      --board-at <future> --fixtures-at <future> --feeling-lucky-at <future>
+  (--old-code repeatable, one per superseded morning code, never the
+  Feeling Lucky code; --revised and --corrected are mutually exclusive)
 Usage (verify only, no writes):
   python3 create_whatsapp_jobs.py --run-dir <run folder> --verify-only
 
@@ -294,20 +300,53 @@ def self_record_instruction(date_str, job_id, artifact, source_file=None):
         "after the message; never resend because of it.\n")
 
 
-def build_board_body(run_dir, date_str, corrected):
+def revised_note(run_dir, date_str, old_code_specs):
+    """REVISED note or None (old_code_specs None = not revised).
+    Lazy import: normal/corrected boards never need revised_board.py;
+    --revised without it fails loud, never ships unlabelled."""
+    if old_code_specs is None:
+        return None
+    try:
+        import revised_board
+    except ImportError as exc:
+        raise ValueError(
+            "--revised needs revised_board.py beside this script "
+            f"(sync it into the run folder): {exc}")
+    pairs = revised_board.require_old_codes(
+        revised_board.parse_old_codes(old_code_specs))
+    codes_data = load_json(os.path.join(run_dir, "codes.json"))
+    new_codes = []
+    if isinstance(codes_data, dict):
+        new_codes += [part.strip()
+                      for c in (codes_data.get("codes") or {}).values()
+                      if isinstance(c, str) for part in c.split(",")]
+        new_codes += [sl.get("code")
+                      for sl in codes_data.get("slips") or []
+                      if isinstance(sl, dict)]
+    revised_board.assert_disjoint(pairs, new_codes)
+    y, m, d = map(int, date_str.split("-"))
+    label = date(y, m, d).strftime("%A %-d %b %Y")
+    return revised_board.revised_note(label, pairs)
+
+
+def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
     label = day_label(date_str)
+    note = revised_note(run_dir, date_str, old_code_specs)
     head = f"{'Corrected board' if corrected else 'Board'} for {label} — " \
            f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets."
     if corrected:
         head += (" This supersedes the WITHHELD page sent earlier — the "
                  "board is fixed and the codes below are verified.")
+    if note:
+        head = note + "\n\n" + head
     report_path = os.path.join(run_dir, "report.html")
     text = (head + "\n\nSlips (load the code — the codes are verified):\n"
             + "\n".join(lines))
+    kind = "REVISED / FRESH " if note else ("corrected " if corrected else "")
     return (
-        f"Send the {'corrected ' if corrected else ''}GOAT AI board for "
+        f"Send the {kind}GOAT AI board for "
         f"{label} to this WhatsApp chat as your final reply, with the file "
         f"{report_path} attached. Send exactly this text and nothing else:\n\n"
         f"{text}\n\n"
@@ -318,7 +357,8 @@ def build_board_body(run_dir, date_str, corrected):
     )
 
 
-def build_fixtures_body(run_dir, date_str, withheld_reason=None):
+def build_fixtures_body(run_dir, date_str, withheld_reason=None,
+                        revised=False):
     if withheld_reason is not None:
         # F-336 withheld variant: the fixtures file exists but is
         # withheld (e.g. determinism unverified, 12 Dec) or missing.
@@ -345,7 +385,9 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None):
         "Send today's all-fixtures file to this WhatsApp chat as your final "
         f"reply, with the file {path} attached. Send exactly this text and "
         "nothing else:\n\n"
-        "Here's today's all-fixtures file — every fixture with its data, "
+        + ("REVISED / FRESH BOARD — this all-fixtures file supersedes "
+           "this morning's.\n\n" if revised else "")
+        + "Here's today's all-fixtures file — every fixture with its data, "
         "markets and odds.\n\n"
         + self_record_instruction(
             date_str, f"goat-all-fixtures-whatsapp-{date_str}",
@@ -367,7 +409,8 @@ def build_feeling_lucky_body(run_dir, date_str):
     )
 
 
-def write_main_chat_package(run_dir, date_str, corrected):
+def write_main_chat_package(run_dir, date_str, corrected,
+                            old_code_specs=None):
     """F-354: the main-chat presentation package, written by the
     delivery step itself. Previously an agent wrote
     main_chat_board_delivery.txt by hand; on 13 Dec nobody did, so
@@ -376,8 +419,10 @@ def write_main_chat_package(run_dir, date_str, corrected):
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
     label = day_label(date_str)
+    note = revised_note(run_dir, date_str, old_code_specs)
     text = (
-        f"{'Corrected board' if corrected else 'Board'} for {label} — "
+        (note + "\n\n" if note else "")
+        + f"{'Corrected board' if corrected else 'Board'} for {label} — "
         f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets.\n\n"
         "Slips (load the code — the codes are verified):\n"
         + "\n".join(lines)
@@ -428,7 +473,10 @@ def create(args):
     board_id = f"goat-board-whatsapp-{date_str}"
     fx_id = f"goat-all-fixtures-whatsapp-{date_str}"
     try:
-        board_body = build_board_body(run_dir, date_str, args.corrected)
+        board_body = build_board_body(
+            run_dir, date_str, args.corrected,
+            old_code_specs=(getattr(args, "old_code", [])
+                            if getattr(args, "revised", False) else None))
     except (OSError, ValueError) as e:
         print(f"create_whatsapp_jobs: cannot build the board job: {e}",
               file=sys.stderr)
@@ -456,7 +504,10 @@ def create(args):
               "at": board_at, "timezone": "Africa/Lagos",
               "delivery_chat_id": WHATSAPP_CHAT_ID, "body": board_body}]
     try:
-        pkg = write_main_chat_package(run_dir, date_str, args.corrected)
+        pkg = write_main_chat_package(
+            run_dir, date_str, args.corrected,
+            old_code_specs=(getattr(args, "old_code", [])
+                            if getattr(args, "revised", False) else None))
         print(f"create_whatsapp_jobs: wrote {pkg}")
     except (OSError, ValueError) as e:
         print(f"create_whatsapp_jobs: main-chat package failed: {e}",
@@ -475,8 +526,9 @@ def create(args):
             return 1
         return 2
     try:
-        fx_body = build_fixtures_body(run_dir, date_str,
-                                      withheld_reason=withheld)
+        fx_body = build_fixtures_body(
+            run_dir, date_str, withheld_reason=withheld,
+            revised=getattr(args, "revised", False))
         fx_job = write_job(args.crons_dir, fx_id, fx_at,
                            f"GOAT AI — All-fixtures on WhatsApp, {date_str}",
                            fx_body, args.force)
@@ -543,13 +595,25 @@ def main(argv=None):
     p.add_argument("--feeling-lucky-at", default=None,
                    help="feeling-lucky job time (default <date>T06:12:00); "
                         "job created when feeling_lucky_message.txt exists")
-    p.add_argument("--corrected", action="store_true",
-                   help="corrected / recovery board (supersedes a WITHHELD page)")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--corrected", action="store_true",
+                      help="corrected / recovery board (supersedes a "
+                           "WITHHELD page)")
+    mode.add_argument("--revised", action="store_true",
+                      help="REVISED / FRESH board (supersedes this "
+                           "morning's board; requires --old-code)")
+    p.add_argument("--old-code", action="append", default=[],
+                   metavar="'Name=CODE'",
+                   help="a superseded morning code, repeatable; "
+                        "required with --revised; never the "
+                        "Feeling Lucky code")
     p.add_argument("--force", action="store_true",
                    help="overwrite an existing job file (only if it never fired)")
     p.add_argument("--verify-only", action="store_true",
                    help="check both jobs exist, create nothing")
     args = p.parse_args(argv)
+    if args.old_code and not args.revised:
+        p.error("--old-code only makes sense with --revised")
     if not args.run_dir:
         print("create_whatsapp_jobs: --run-dir is required (or set GOAT_RUN_DIR)",
               file=sys.stderr)

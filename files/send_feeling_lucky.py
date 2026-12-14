@@ -23,7 +23,11 @@ instructs the worker to send this message verbatim as its final reply.
 
 Usage:
     python3 send_feeling_lucky.py --run-dir <run folder>
-        [--out-dir <dir>] [--dry-run]
+        [--out-dir <dir>] [--dry-run] [--revised]
+
+--revised labels the message REVISED Feeling Lucky, superseding
+this morning's (14 Dec 2026 fresh-board path). The morning Feeling
+Lucky code is never read or printed.
 """
 import argparse
 import json
@@ -39,9 +43,19 @@ def _fmt_date(date_str):
         return date_str or ""
 
 
-def build_message(slip, code_rec):
+def build_message(slip, code_rec, revised=False):
     date_label = _fmt_date(slip.get("date"))
-    lines = [f"Feeling Lucky — {date_label}", ""]
+    if revised:
+        # Lazy import, same rule as the board builders.
+        try:
+            import revised_board
+        except ImportError as exc:
+            raise SystemExit(
+                "--revised needs revised_board.py beside this "
+                f"script (sync it into the run folder): {exc}")
+        lines = [revised_board.feeling_lucky_label(date_label), ""]
+    else:
+        lines = [f"Feeling Lucky — {date_label}", ""]
     legs = slip.get("legs") or []
     if not legs:
         lines.append("No slip today — no fixture met the thresholds "
@@ -91,6 +105,9 @@ def main():
     ap.add_argument("--run-dir", default=None)
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--revised", action="store_true",
+                    help="REVISED Feeling Lucky superseding this "
+                         "morning's (old code never printed)")
     args = ap.parse_args()
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -107,7 +124,7 @@ def main():
         with open(code_path, encoding="utf-8") as f:
             code_rec = json.load(f)
 
-    msg = build_message(slip, code_rec)
+    msg = build_message(slip, code_rec, revised=args.revised)
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "feeling_lucky_message.txt")
     tmp = out_path + ".tmp"

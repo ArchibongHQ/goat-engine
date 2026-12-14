@@ -181,7 +181,28 @@ def fmt_odds(odds):
         return str(odds)
 
 
-def build(run_dir, date):
+def _revised(old_code_specs, date_label, new_codes):
+    """REVISED note or None. Lazy import: a run folder without
+    revised_board.py still builds the normal board; --revised
+    without it fails loud, never ships unlabelled."""
+    if old_code_specs is None:
+        return None
+    try:
+        import revised_board
+    except ImportError as exc:
+        raise SystemExit(
+            "--revised needs revised_board.py beside this script "
+            f"(sync it into the run folder): {exc}")
+    try:
+        pairs = revised_board.require_old_codes(
+            revised_board.parse_old_codes(old_code_specs))
+        revised_board.assert_disjoint(pairs, new_codes)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    return revised_board.revised_note(date_label, pairs)
+
+
+def build(run_dir, date, old_code_specs=None):
     codes_path = os.path.join(run_dir, "codes.json")
     slips_path = os.path.join(run_dir, "slips.json")
     verdicts_path = os.path.join(run_dir, "verdicts.json")
@@ -244,7 +265,15 @@ def build(run_dir, date):
     header_date = "%s %d %s %d" % (weekday, day.day,
                                    day.strftime("%b"), day.year)
 
+    note = _revised(old_code_specs, header_date,
+                    [part.strip() for c in codes.values()
+                     if isinstance(c, str) for part in c.split(",")]
+                    + [s.get("code") for s in codes_slips
+                       if isinstance(s, dict)])
     lines = []
+    if note:
+        lines.append(note)
+        lines.append("")
     lines.append("GOAT AI — %s" % header_date)
     lines.append("%d selections / %d no-bets (%d fixtures)"
                  % (len(selections), len(no_bets), len(verdicts)))
@@ -405,8 +434,9 @@ def build(run_dir, date):
     if lottery_names:
         lines.append("- Lottery tickets (hit rate below 1%%): %s."
                      % ", ".join(lottery_names))
-    lines.append("- Fixtures that kicked off before 06:00 are not in "
-                 "this board.")
+    if not note:
+        lines.append("- Fixtures that kicked off before 06:00 are not in "
+                     "this board.")
     lines.append("- SRL (simulated) fixtures are never analysed or booked.")
     lines.append("- Full board with every fixture, market and rationale: "
                  "attached report.")
@@ -436,6 +466,15 @@ def main(argv):
     parser.add_argument("--date", default=None,
                         help="run date YYYY-MM-DD (default: the run-dir "
                              "name, else today in Africa/Lagos)")
+    parser.add_argument("--revised", action="store_true",
+                        help="REVISED / FRESH board superseding this "
+                             "morning's board (not --corrected / "
+                             "WITHHELD recovery)")
+    parser.add_argument("--old-code", action="append", default=[],
+                        metavar="'Name=CODE'",
+                        help="a superseded morning code, repeatable; "
+                             "required with --revised; never the "
+                             "Feeling Lucky code")
     parser.add_argument("--out", default=None,
                         help="output path (default: "
                              "<run-dir>/telegram_codes_message.txt)")
@@ -448,7 +487,10 @@ def main(argv):
             date = base
         except ValueError:
             date = datetime.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
-    text = build(args.run_dir, date)
+    if args.old_code and not args.revised:
+        parser.error("--old-code only makes sense with --revised")
+    text = build(args.run_dir, date,
+                 old_code_specs=args.old_code if args.revised else None)
     out = args.out or os.path.join(args.run_dir,
                                    "telegram_codes_message.txt")
     with open(out, "w", encoding="utf-8") as f:
