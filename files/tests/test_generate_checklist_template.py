@@ -113,6 +113,16 @@ class GenerateCase(unittest.TestCase):
         rc = gen.main(["--config", bad, "--template", tpl, "--check"])
         self.assertEqual(rc, 1)
 
+    def test_goal_rush_cap_50_derived_from_config(self):
+        cfg = {"approved_slips": ["three_odds", "goal_rush"],
+               "categories": [
+                   {"name": "three_odds", "display": "3 odds", "max_legs": 5},
+                   {"name": "goal_rush", "display": "Goal Rush", "max_legs": 50}]}
+        item = gen.slip_build_item(["3 odds", "Goal Rush"], gen.slip_caps(cfg))
+        self.assertIn("max 50 legs each (Goal Rush; others per config)",
+                      item["title"])
+        self.assertIn("leg counts <=50", item["verify"])
+
     def test_repo_template_matches_repo_config(self):
         """Guards the committed state: the repo's own template agrees
         with its own slips_config.json (11 slips)."""

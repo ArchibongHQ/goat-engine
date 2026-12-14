@@ -176,7 +176,20 @@ def readd_early_fixtures(kept, work_dir, run_date):
             continue
         early_seen.add(eid)
         if eid in seen:
+            # Already swept live: still stamp the early-pass flags, or
+            # preflight/acquire treat a completed early fixture as
+            # never done and live-fetch it after kickoff (F-256).
             report["n_early_already_present"] += 1
+            mno = eid.split(":")[-1] if isinstance(eid, str) else ""
+            done = os.path.exists(
+                os.path.join(raw_dir, "early_odds_%s.json" % mno))
+            for entry in kept:
+                if entry.get("eventId") == eid:
+                    entry["early_pass_window"] = True
+                    entry["early_pass_done"] = bool(done)
+                    break
+            report["n_early_done_true" if done
+                   else "n_early_done_false"] += 1
             continue
         seen.add(eid)
         home, away = rec.get("home"), rec.get("away")

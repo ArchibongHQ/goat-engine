@@ -70,19 +70,36 @@ def approved_slips(config):
     return list(approved), [by_name[n] for n in approved]
 
 
-def slip_build_item(display_names):
+def slip_caps(config):
+    """Approved display name -> max_legs, from categories[] (default 40)."""
+    approved, displays = approved_slips(config)
+    by_name = {c["name"]: c for c in config.get("categories", [])
+               if isinstance(c, dict) and "name" in c}
+    return {d: int(by_name[n].get("max_legs") or 40)
+            for n, d in zip(approved, displays)}
+
+
+def slip_build_item(display_names, caps=None):
     n = len(display_names)
     names = ", ".join(display_names)
+    caps = caps or {}
+    max_cap = max([caps.get(d, 40) for d in display_names] or [40])
+    holders = [d for d in display_names if caps.get(d, 40) == max_cap]
+    if len(set(caps.get(d, 40) for d in display_names)) > 1:
+        cap_text = (f"max {max_cap} legs each "
+                    f"({', '.join(holders)}; others per config)")
+    else:
+        cap_text = f"max {max_cap} legs each"
     return {
         "blocking": True,
         "id": "slip-build",
         "rule": "Plan §14",
         "stage": "C. Slips & booking",
-        "title": (f"Slip construction: {n} categories, max 40 legs each, "
+        "title": (f"Slip construction: {n} categories, {cap_text}, "
                   "one leg per match, ranked by combined score "
                   "(3 odds by c_hat); no Agree/Modify slips, "
                   "no All-selections slip"),
-        "verify": (f"slips.json: leg counts <=40, unique eventIds per slip, "
+        "verify": (f"slips.json: leg counts <={max_cap}, unique eventIds per slip, "
                    f"categories match the approved {n} ({names}), legs "
                    "ranked by combined score (3 odds by c_hat — carried as "
                    "the leg's confidence field), no banned category names."),
@@ -99,7 +116,7 @@ def diff_template(template, config):
         _, display_names = approved_slips(config)
     except ValueError as e:
         return [str(e)]
-    want = slip_build_item(display_names)
+    want = slip_build_item(display_names, slip_caps(config))
     items = template.get("items", []) if isinstance(template, dict) else []
     got = next((i for i in items if i.get("id") == "slip-build"), None)
     if got is None:
@@ -176,7 +193,7 @@ def generate(config_path, template_path, out_path=None):
     config = load_json(config_path)
     template = load_json(template_path)
     _, display_names = approved_slips(config)
-    want = slip_build_item(display_names)
+    want = slip_build_item(display_names, slip_caps(config))
     with open(template_path, encoding="utf-8") as f:
         text = f.read()
     items = template.get("items", [])
