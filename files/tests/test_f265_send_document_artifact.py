@@ -53,8 +53,7 @@ class TestSendDocumentArtifact(unittest.TestCase):
         path = os.path.join(tmp, filename)
         with open(path, "w", encoding="utf-8") as f:
             f.write("<html>test</html>")
-        return st.main(["--token", "FAKE-TOKEN-FOR-DRY-RUN",
-                        "send-document", "--file", path,
+        return st.main(["send-document", "--file", path,
                         "--chat-id", "123", "--ledger", ledger,
                         "--run-date", "2026-12-10"])
 
