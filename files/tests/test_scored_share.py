@@ -12,6 +12,7 @@ Run: python3 -m unittest discover -s tests -v
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -44,6 +45,7 @@ def _verdict(eid):
 class ScoredShareCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         os.makedirs(os.path.join(self.dir, "analysis_results"))
 
     def _write(self, name, obj, sub=""):

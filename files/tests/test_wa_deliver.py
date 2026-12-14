@@ -8,6 +8,7 @@ no test touches the live crons directory or the live 2026-12-10 jobs.
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,7 @@ class WaDeliverCase(ChecklistCase):
     def setUp(self):
         super().setUp()
         self.crons = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.crons, ignore_errors=True)
         self._old_env = os.environ.get("GOAT_WA_CRONS_DIR")
         os.environ["GOAT_WA_CRONS_DIR"] = self.crons
         self.run_date = os.path.basename(self.dir)

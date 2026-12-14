@@ -4,6 +4,7 @@ live files, no run folders, no network."""
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -25,6 +26,7 @@ def _manifest(tmp, names):
 class SyncCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.live = os.path.join(self.tmp, "live")
         self.run = os.path.join(self.tmp, "run")
         os.makedirs(self.live)

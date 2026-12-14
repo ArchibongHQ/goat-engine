@@ -58,14 +58,14 @@ def load_mutant(replacements, module_name, source_path=None):
     for old, new in replacements:
         assert src.count(old) == 1, "mutant anchor not unique: %r" % old[:80]
         src = src.replace(old, new)
-    tmp = tempfile.mkdtemp(prefix="a8_mutant_")
-    path = os.path.join(tmp, module_name + ".py")
-    with open(path, "w") as f:
-        f.write(src)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    with tempfile.TemporaryDirectory(prefix="a8_mutant_") as tmp:
+        path = os.path.join(tmp, module_name + ".py")
+        with open(path, "w") as f:
+            f.write(src)
+        spec = importlib.util.spec_from_file_location(module_name, path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
 
 
 class TestHfptsBlend(unittest.TestCase):

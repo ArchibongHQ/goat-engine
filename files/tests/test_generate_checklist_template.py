@@ -4,6 +4,7 @@ per failure mode; all fixtures are temp dirs — the real repo files are
 only read, never written, except in the final test which --check's them."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,7 @@ STALE_VERIFY = ("slips.json: leg counts <=40, unique eventIds per slip, "
 class GenerateCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.approved = ["three_odds", "hundred_odds", "xg_10"]
         self.displays = ["3 odds", "100 odds", "xG 10"]
         self.cfg = _config(self.tmp, self.approved, self.displays)

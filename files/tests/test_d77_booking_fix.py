@@ -36,6 +36,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -225,6 +226,7 @@ def _slips_9dec():
 class D77Case(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         # main() takes the date from the run-dir basename: 9 Dec,
         # the date of the incident.
         self.run_dir = os.path.join(self.dir, "2026-12-09")

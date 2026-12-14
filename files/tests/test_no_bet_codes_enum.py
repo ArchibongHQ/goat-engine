@@ -125,14 +125,18 @@ class EnumCompletenessTests(unittest.TestCase):
                       "d42_non_senior",
                       "d42_no_story", "kicked_off", "data_void",
                       "no_markets", "no_data", "no_value",
-                      "nonsenior_thin", "data_honesty_gate",
-                      "odds_check_gate"):
+                      "nonsenior_thin", "data_honesty_gate"):
             self.assertIn(known, emitted, "scan missed emitter %s" % known)
         # F-351 C-plus: the Phase-3 edge gate is removed upstream,
         # so no_positive_edge is no longer emitted anywhere (it
         # stays registered in the enum for historical boards).
         self.assertNotIn("no_positive_edge", emitted)
         self.assertIn("no_positive_edge", NO_BET_CODES)
+        # 14 Dec 2026: a gone shipped market gets a replacement
+        # assigned (C-plus); odds_check_gate is no longer emitted
+        # anywhere and stays registered for historical boards.
+        self.assertNotIn("odds_check_gate", emitted)
+        self.assertIn("odds_check_gate", NO_BET_CODES)
         missing = {c: where for c, where in emitted.items()
                    if c not in NO_BET_CODES}
         self.assertEqual(missing, {},

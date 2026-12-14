@@ -3,6 +3,7 @@ eligibility counter. Shadow only: eligibility never promotes."""
 import copy
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -109,6 +110,7 @@ class CounterTests(unittest.TestCase):
 
     def test_count_runs_reads_scores_json(self):
         root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         for date, conf in (("2026-12-13", 65), ("2026-12-14", 65)):
             os.makedirs(os.path.join(root, date))
             with open(os.path.join(root, date, "scores.json"), "w") as fh:
