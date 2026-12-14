@@ -631,6 +631,13 @@ def build_report(rows, audit, resamples=1000, seed=7):
     report["n_decisive_by_tier"] = {
         t: sum(1 for r in rows if r["tier"] == t)
         for t in ("top5", "mid", "obscure")}
+    # Flat fields for board consumers (slice B P0 section).
+    report["w_hat"] = report["overall"].get("w_hat")
+    report["passed"] = False
+    report["status"] = (
+        "not passed: w-hat CI includes 0 and paired Brier/log-loss "
+        "diffs do not favour the engine; no forecasting-edge claim "
+        "in any tier (R12 sample bars also unmet)")
     report["claims_recommendation"] = {
         tier: claims_recommendation(report["by_tier"][tier], tier)
         for tier in ("top5", "mid", "obscure")}
