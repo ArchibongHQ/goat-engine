@@ -147,23 +147,23 @@ class TestRejectionRecording(unittest.TestCase):
 class TestCalibrationBasis(unittest.TestCase):
     def test_positive_fitted_discount_applied(self):
         # F7-interim 30-40% band fitted discount +0.7 applied in full.
-        self.assertEqual(coherence_gate.band_discount(35.0), 0.7)
+        self.assertAlmostEqual(coherence_gate.band_discount(35.0), 0.7, places=9)
         v = {"raw_prob": 40.0, "implied_prob": 35.0, "odds": 2.7,
              "market_family": "1x2"}
         coherence_gate.normalise(v)
-        self.assertEqual(v["c_hat"], 39.3)
+        self.assertAlmostEqual(v["c_hat"], 39.3, places=9)
         self.assertEqual(v["calibration_basis"],
                          "f7_interim_fitted_discount_applied")
 
     def test_fitted_uplift_never_credited_and_labelled(self):
         # 60-70% band fitted -3.0 (uplift): c_hat capped at raw.
-        self.assertEqual(coherence_gate.fitted_discount(65.0), -3.0)
+        self.assertAlmostEqual(coherence_gate.fitted_discount(65.0), -3.0, places=9)
         self.assertEqual(coherence_gate.band_discount(65.0), 0.0)
         v = {"raw_prob": 70.0, "implied_prob": 65.0, "odds": 1.5,
              "market_family": "1x2"}
         coherence_gate.normalise(v)
         self.assertEqual(v["c_hat"], 70.0)
-        self.assertEqual(v["calibration_fitted_discount_pts"], -3.0)
+        self.assertAlmostEqual(v["calibration_fitted_discount_pts"], -3.0, places=9)
         self.assertEqual(v["calibration_basis"],
                          "f7_interim_fitted_uplift_not_credited")
 

@@ -111,9 +111,17 @@ class TestRecordedCalibratedEdgeDC(unittest.TestCase):
     def setUp(self):
         self._saved = gs.F7_INTERIM_ENABLED
         gs.F7_INTERIM_ENABLED = False
+        # Monotone map live by default (14 Dec 2026): historical
+        # step-map reconstructions pin under its kill switch.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
 
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     # Real DC best_line numbers (proof-3 board): DC 12 @1.25,
     # P(DC) 76.1%, margin-removed implied 74.0%, confidence 37.2
@@ -215,9 +223,17 @@ class TestValueGateRenameS4(unittest.TestCase):
     def setUp(self):
         self._saved = gs.F7_INTERIM_ENABLED
         gs.F7_INTERIM_ENABLED = False
+        # Monotone map live by default (14 Dec 2026): historical
+        # step-map reconstructions pin under its kill switch.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
 
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def test_parameter_is_named_edge_pts(self):
         params = list(inspect.signature(gs.value_gate_passes).parameters)
