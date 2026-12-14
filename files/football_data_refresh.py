@@ -449,21 +449,27 @@ def _latest_date_in_file(path):
 def download_division(season, div, raw_dir, force=False):
     """Download one division CSV. Returns (path, status).
 
-    Status is "cached" (file already fresh and force is off),
-    "downloaded", "failed: ..." — or, with force=True, "force_failed:
-    ...". The --force-download guarantee: a forced re-download must
-    never make the data worse. If the download fails, the payload is
-    bad, or the server serves data OLDER than the file it would
-    replace, the old file is restored byte-for-byte and the failure
-    is reported as force_failed, so the run never silently proceeds
-    on a stale file it thinks is fresh.
+    Status is "cached" (file already downloaded today and force is
+    off), "downloaded", "failed: ..." — or, with force=True,
+    "force_failed: ...". The cache expires daily: a CSV copied
+    forward from a previous run folder is re-downloaded, never
+    trusted forever (the Dec 2026 stall: every run reported
+    "cached" and the latest dates froze at 29 Nov-9 Dec). The
+    never-worse guarantee applies to every re-download, forced or
+    not: if the download fails, the payload is bad, or the server
+    serves data OLDER than the file it would replace, the old file
+    is restored byte-for-byte and the failure is reported, so the
+    run never silently proceeds on a stale file it thinks is fresh.
     """
     path = os.path.join(raw_dir, f"{div}.csv")
-    if os.path.exists(path) and not force and os.path.getsize(path) > 1000:
+    if (os.path.exists(path) and not force
+            and os.path.getsize(path) > 1000
+            and datetime.fromtimestamp(os.path.getmtime(path)).date()
+            == date.today()):
         return path, "cached"
     url = BASE_URL.format(season=season, div=div)
     old_bytes = old_latest = None
-    if force and os.path.exists(path):
+    if os.path.exists(path):
         with open(path, "rb") as f:
             old_bytes = f.read()
         old_latest = _latest_date_in_file(path)
@@ -472,7 +478,8 @@ def download_division(season, div, raw_dir, force=False):
         if old_bytes is not None:
             with open(path, "wb") as f:
                 f.write(old_bytes)
-            return path, f"force_failed: {reason}; old file kept"
+            prefix = "force_failed" if force else "failed"
+            return path, f"{prefix}: {reason}; old file kept"
         return path, f"failed: {reason}"
 
     req = urllib.request.Request(url, headers={"User-Agent": UA})
@@ -483,7 +490,7 @@ def download_division(season, div, raw_dir, force=False):
             return _restore(f"bad payload ({len(data)} bytes)")
         with open(path, "wb") as f:
             f.write(data)
-        if force and old_latest is not None:
+        if old_latest is not None:
             new_latest = _latest_date_in_file(path)
             if new_latest is None or new_latest < old_latest:
                 return _restore(
