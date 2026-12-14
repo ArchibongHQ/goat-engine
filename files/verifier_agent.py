@@ -151,6 +151,48 @@ def _pool_status(pool_weights, family_key, min_n, verifier_dir):
             type(exc).__name__, exc), None
 
 
+def _verifier_lb_enabled():
+    """Audit live kill switches: master + verifier lower-bound gate."""
+    for name in ("GOAT_AUDIT_LIVE", "GOAT_AUDIT_VERIFIER_LB"):
+        val = os.environ.get(name)
+        if val is not None and str(val).strip().lower() in (
+                "0", "off", "false", "no", ""):
+            return False
+    return True
+
+
+def _swap_ev_lower_bound(swapped):
+    """EV lower bound of a swap target block, or None.
+
+    Identical maths to audit_live_wiring.ev_lower_bound /
+    engine.goat_verifier_swap.ev_lower_bound (shrink toward the
+    margin-removed implied price w=0.7, minus 1 sd sqrt(p(1-p)/30));
+    inlined so the agent never depends on a driver module being
+    synced into the run folder."""
+    import math
+    try:
+        p = float(swapped.get("probability"))
+        odds = float(swapped.get("odds"))
+    except (TypeError, ValueError):
+        return None
+    if p > 1.0:
+        p /= 100.0
+    if not (0.0 < p < 1.0) or odds <= 1.0:
+        return None
+    fair = swapped.get("implied_prob")
+    try:
+        fair = float(fair) if fair is not None else None
+    except (TypeError, ValueError):
+        fair = None
+    if fair is not None and fair > 1.0:
+        fair /= 100.0
+    if fair is not None and not (0.0 < fair < 1.0):
+        fair = None
+    p_shrunk = 0.7 * p + 0.3 * fair if fair is not None else p
+    sd = math.sqrt(p * (1.0 - p) / 30.0)
+    return round(max(0.0, p_shrunk - sd) * odds - 1.0, 4)
+
+
 class VerifierAgent:
     """One run of the verifier agent. Holds the audit log; every action
     is appended to it before the run returns."""
@@ -523,6 +565,21 @@ class VerifierAgent:
             # justification is the evidence audit / second engine /
             # consensus (S6's try_s6_swap states the same exemption for
             # the consensus), not a fitted model's edge claim.
+            # Audit live (14 Dec 2026, R23): an edge-justified swap
+            # (S1/S2/S3) is approved only when the target's EV lower
+            # bound > 0, recomputed here from the record's own
+            # probability/odds/implied_prob (never a claimed ev_lb).
+            # S4/S5 and GOAL_* are exempt for the reasons above.
+            # Kill switch GOAT_AUDIT_VERIFIER_LB=0 (or master
+            # GOAT_AUDIT_LIVE=0) restores the pre-live approval rule.
+            if trigger in ("S1", "S2", "S3") and _verifier_lb_enabled():
+                ev_lb = _swap_ev_lower_bound(swapped)
+                if not (ev_lb is not None and ev_lb > 0):
+                    problems.append(
+                        "lower-bound gate (R23): swapped EV lower bound "
+                        "%s is not > 0 — an edge-justified swap needs "
+                        "a positive lower bound, not a point estimate"
+                        % (ev_lb,))
             if problems:
                 refused.append(rec)
                 self._log("refuse_swap", base_inputs,
