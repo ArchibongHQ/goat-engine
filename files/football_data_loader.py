@@ -340,16 +340,20 @@ def resolve_refresh_py(fd_dir, refresh_py=None, beside_dir=None):
 
 
 def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
-                events_path=None, force_download=False, refresh_py=None):
+                events_path=None, force_download=True, refresh_py=None):
     """Run refresh.py for ``run_date`` and load its outputs.
 
     ``run_date``: "YYYY-MM-DD". ``run_dir``: the dated run folder
     (holds events.json). ``fd_dir``: the football-data module dir;
-    defaults to <run_dir>/football_data. ``force_download``: pass
-    --force-download to refresh.py — every division file is
+    defaults to <run_dir>/football_data. ``force_download``
+    (default True — the pipeline must actually refresh: with the old
+    False default, run folders copied forward day to day reported
+    every CSV "cached" and the feed froze at 29 Nov-9 Dec 2026):
+    pass --force-download to refresh.py — every division file is
     re-downloaded, and a failed or older replacement never overwrites
     the file it would replace (the refresh guarantees it and reports
-    force_failed_downloads in coverage.json). Returns a dict with keys:
+    force_failed_downloads in coverage.json). Pass False only for a
+    deliberate offline/cache-only run. Returns a dict with keys:
     status ("ok" | "not_available"), reason (on failure), blocks
     ({eventId: canonical PACKET block — see ``build_packet_block``}),
     coverage (summary dict), refresh_stdout_tail / refresh_stderr_tail
@@ -412,6 +416,9 @@ def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
             "by_division": coverage.get("by_division"),
             "stale_divisions": coverage.get("stale_divisions"),
             "failed_downloads": coverage.get("failed_downloads"),
+            "force_download": coverage.get("force_download"),
+            "force_failed_downloads":
+                coverage.get("force_failed_downloads"),
             "divisions": DIVISION_COUNT,
         }
     return {"status": "ok",
@@ -423,12 +430,16 @@ def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
 
 
 def load_football_data(run_date, run_dir, fd_dir=None,
-                       timeout=REFRESH_TIMEOUT_SECONDS, refresh_py=None):
-    """Entry point the pipeline calls. Same contract as ``run_refresh``,
-    with the guarantee that it never raises: any unexpected error
-    becomes a not_available result."""
+                       timeout=REFRESH_TIMEOUT_SECONDS,
+                       force_download=True, refresh_py=None):
+    """Entry point the pipeline calls. Same contract as ``run_refresh``
+    (force-download on by default, so the daily run re-downloads the
+    CSVs instead of reusing the copied-forward cache), with the
+    guarantee that it never raises: any unexpected error becomes a
+    not_available result."""
     try:
         return run_refresh(run_date, run_dir, fd_dir=fd_dir, timeout=timeout,
+                           force_download=force_download,
                            refresh_py=refresh_py)
     except Exception as exc:  # noqa: BLE001 — never fail the run
         return _not_available(f"football-data loader failed: {exc}",
@@ -522,9 +533,13 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=REFRESH_TIMEOUT_SECONDS)
     ap.add_argument("--attach", action="store_true",
                     help="also attach blocks into events.json")
+    ap.add_argument("--no-force-download", action="store_true",
+                    help="cache-only run: do not re-download the CSVs "
+                         "(default is to force-download)")
     args = ap.parse_args(argv)
     result = load_football_data(args.date, args.run_dir,
-                                fd_dir=args.fd_dir, timeout=args.timeout)
+                                fd_dir=args.fd_dir, timeout=args.timeout,
+                                force_download=not args.no_force_download)
     path = write_football_data_json(args.run_dir, result)
     attached = covered = None
     if args.attach:

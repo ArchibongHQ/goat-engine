@@ -8,7 +8,10 @@ files/football_data_loader.py).
   (b) the 16 failing divisions are out-of-season (404), not stale
       and not failed;
   (c) --force-download guarantee: a forced re-download never makes
-      the data worse.
+      the data worse;
+  (d) the Dec 2026 stall: the loader force-downloads by default and
+      the refresh cache expires daily, so CSVs copied forward from
+      a previous run folder are re-downloaded, not trusted forever.
 
 No live calls: downloads are mocked; the loader test uses a stub
 refresh.py in a temp dir. Run (from files/):
@@ -160,6 +163,20 @@ class TestForceDownload(unittest.TestCase):
         self.assertTrue(status.startswith("force_failed"), status)
         self.assertEqual(_read_bytes(self.path), self.old_bytes)
 
+    def test_truncated_download_is_retried(self):
+        # 14 Dec 2026: 8 of 22 divisions IncompleteRead through the
+        # proxy on the first forced refresh; old files were kept.
+        new_bytes = _fake_csv("11/12/2026")
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=[Exception("IncompleteRead(1 bytes)"),
+                                     _FakeResponse(new_bytes)]) as fake_open, \
+                mock.patch("football_data_refresh.time.sleep"):
+            _p, status = rfr.download_division(
+                "2627", "E0", self.raw, force=True)
+        self.assertEqual(status, "downloaded")
+        self.assertEqual(fake_open.call_count, 2)
+        self.assertEqual(_read_bytes(self.path), new_bytes)
+
     def test_newer_server_data_replaces(self):
         new_bytes = _fake_csv("11/12/2026")
         with mock.patch("urllib.request.urlopen",
@@ -182,6 +199,33 @@ class TestForceDownload(unittest.TestCase):
                 "2627", "E0", self.raw, force=True)
         self.assertEqual(status, "downloaded")
         fake_open.assert_called_once()
+
+    def test_stale_cache_is_redownloaded_without_force(self):
+        # A CSV copied forward from a previous day (old mtime) must
+        # not be served from cache: that froze the feed in Dec 2026.
+        import time
+        old = time.time() - 3 * 86400
+        os.utime(self.path, (old, old))
+        new_bytes = _fake_csv("11/12/2026")
+        with mock.patch("urllib.request.urlopen",
+                        return_value=_FakeResponse(new_bytes)) as fake_open:
+            _p, status = rfr.download_division(
+                "2627", "E0", self.raw, force=False)
+        self.assertEqual(status, "downloaded")
+        fake_open.assert_called_once()
+        self.assertEqual(_read_bytes(self.path), new_bytes)
+
+    def test_older_server_data_keeps_old_file_without_force(self):
+        import time
+        old = time.time() - 3 * 86400
+        os.utime(self.path, (old, old))
+        with mock.patch("urllib.request.urlopen",
+                        return_value=_FakeResponse(
+                            _fake_csv("09/12/2026"))):
+            _p, status = rfr.download_division(
+                "2627", "E0", self.raw, force=False)
+        self.assertTrue(status.startswith("failed"), status)
+        self.assertEqual(_read_bytes(self.path), self.old_bytes)
 
 
 _STUB_REFRESH = '''\
@@ -208,9 +252,10 @@ class TestLoaderForceFlag(unittest.TestCase):
             f.write(_STUB_REFRESH)
         with open(os.path.join(run_dir, "events.json"), "w") as f:
             json.dump([], f)
+        kwargs = {} if force is None else {"force_download": force}
         result = fdl.run_refresh(
-            "2026-12-10", run_dir, fd_dir=fd_dir, force_download=force,
-            refresh_py=os.path.join(fd_dir, "refresh.py"))
+            "2026-12-10", run_dir, fd_dir=fd_dir,
+            refresh_py=os.path.join(fd_dir, "refresh.py"), **kwargs)
         argv = _read_text(os.path.join(fd_dir, "argv.log"))
         tmp.cleanup()
         return result, argv
@@ -220,10 +265,18 @@ class TestLoaderForceFlag(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertIn("--force-download", argv.split())
 
-    def test_loader_omits_force_download_by_default(self):
+    def test_loader_omits_force_download_when_asked_not_to(self):
         result, argv = self._run(False)
         self.assertEqual(result["status"], "ok")
         self.assertNotIn("--force-download", argv.split())
+
+    def test_loader_force_downloads_by_default(self):
+        # The stall: pipeline called the loader with no flag, the
+        # loader passed no --force-download, refresh.py reported
+        # every copied-forward CSV "cached" forever.
+        result, argv = self._run(None)
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("--force-download", argv.split())
 
 
 class TestCoveredPickAliases(unittest.TestCase):
