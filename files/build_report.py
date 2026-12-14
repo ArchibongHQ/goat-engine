@@ -2549,6 +2549,639 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
     return "\n".join(parts)
 
 
+# ------------------------------------------------- P0 live board section
+# Slice B (14 Dec 2026): rendering only. This section CONSUMES JSON
+# outputs other slices/integration may drop in the run folder and
+# renders them defensively: every block fail-open with a plain
+# "not yet / unavailable" line, nothing invented, absent harm/info
+# results are never rendered as OK/passed. It writes no files and
+# decides nothing. Expected (all optional) run-folder inputs:
+#   claims[_<date>].json            list or {"claims": [...]}
+#   information_test[_<date>].json  (aliases: info_test*, incremental_*)
+#   devig_shadow[_<date>].json      calibration report or record list
+#   goals_rich_harm[_<date>].json   (alias: harm_monitor*, harm_*)
+#   bundle_ledger*.jsonl/.json      (alias: daily_bundle_ledger*)
+#   candidate_coverage[_<date>].json (alias: candidate_log*)
+# Live modules (claims_policy, devig_shadow, goals_rich_harm_monitor,
+# daily_bundle_ledger, goat_pricing, information_test) are imported
+# when present beside this file; a run-folder copy without them
+# still renders from the JSON / static policy thresholds.
+
+
+def _p0_import(name):
+    try:
+        __import__(name)
+        return sys.modules[name]
+    except Exception:
+        return None
+
+
+def _p0_num(x):
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, (int, float)) and math.isfinite(float(x)):
+        return float(x)
+    return None
+
+
+def _p0_fmt(x, digits=2):
+    n = _p0_num(x)
+    return ("%%.%df" % digits) % n if n is not None else "not recorded"
+
+
+def _p0_find(run_dir, stems, date=None):
+    """First parseable JSON/JSONL in run_dir matching stems.
+
+    Returns (filename, data, corrupt_filename). Date-stamped names
+    win over undated ones. A corrupt match is reported, not hidden,
+    and never crashes the board."""
+    if not run_dir or not os.path.isdir(run_dir):
+        return None, None, None
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return None, None, None
+    cands = []
+    for name in names:
+        low = name.lower()
+        if not (low.endswith(".json") or low.endswith(".jsonl")):
+            continue
+        if any(low.startswith(stem) for stem in stems):
+            cands.append(name)
+    # Prefer the run date's file, then shortest (least decorated) name.
+    cands.sort(key=lambda n: (0 if date and date in n else 1, len(n), n))
+    corrupt = None
+    for name in cands:
+        path = os.path.join(run_dir, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if name.lower().endswith(".jsonl"):
+                    data = [json.loads(ln) for ln in f if ln.strip()]
+                else:
+                    data = json.load(f)
+            return name, data, corrupt
+        except (OSError, ValueError):
+            corrupt = corrupt or name
+    return None, None, corrupt
+
+
+def _p0_unavailable(what, fname=None, corrupt=None, extra=""):
+    if corrupt:
+        return ("<p class='note'>%s unavailable: %s is in the run "
+                "folder but could not be read as JSON. %s</p>"
+                % (esc(what), esc(corrupt), esc(extra)))
+    return ("<p class='note'>%s: not yet available for this board "
+            "(no %s result file in the run folder). %s</p>"
+            % (esc(what), esc(fname or "matching"), esc(extra)))
+
+
+def _p0_live_report(run_dir, date):
+    """Integration's p0_live_report.json, or {} (defensive)."""
+    _fname, data, _corrupt = _p0_find(run_dir, ("p0_live_report",), date)
+    return data if isinstance(data, dict) else {}
+
+
+def _p0_claims_html(run_dir, date):
+    mod = _p0_import("claims_policy")
+    min_bin = getattr(mod, "MIN_N_PER_BIN", 300) if mod else 300
+    min_days = getattr(mod, "MIN_DAYS", 30) if mod else 30
+    min_cov = getattr(mod, "MIN_CLV_COVERAGE", 0.80) if mod else 0.80
+    fname, data, corrupt = _p0_find(run_dir, ("claims",), date)
+    claims = []
+    if isinstance(data, dict):
+        claims = data.get("claims") or []
+    elif isinstance(data, list):
+        claims = data
+    by_kind = {}
+    rows = []
+    for claim in claims if isinstance(claims, list) else []:
+        if not isinstance(claim, dict):
+            continue
+        kind = str(claim.get("kind") or "unknown")
+        violations = []
+        if mod is not None:
+            try:
+                violations = list(mod.check_claim(claim))
+            except Exception as exc:  # checker itself failed: block
+                violations = ["claims checker error: %s" % exc]
+        else:
+            violations = ["claims_policy module unavailable; claim "
+                          "not checked, so not published"]
+        if violations:
+            # Blocked claim text is withheld, never published.
+            status = "BLOCKED — not published: " + "; ".join(violations)
+            text = "(withheld)"
+        else:
+            status = "Allowed by claims policy"
+            text = str(claim.get("text") or "")
+        by_kind.setdefault(kind, []).append(status)
+        rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>"
+                    % (esc(kind), esc(text), esc(status)))
+
+    def _status(kind, default):
+        got = by_kind.get(kind)
+        return "; ".join(got) if got else default
+
+    policy = [
+        ("Hit rate (per confidence bin)",
+         "&ge;%s resolved per bin, &ge;%s days, with a confidence "
+         "interval; sample size printed" % (min_bin, min_days),
+         _status("hit_rate", "Not claimed on this board")),
+        ("CLV (closing-line value)",
+         "&ge;%.0f%% closing-price coverage; labelled soft "
+         "(same-feed reference); tiers never pooled" % (100 * min_cov),
+         _status("clv", "Not claimed on this board")),
+        ("ROI", "Reported only with a confidence interval; never a "
+                "promotion or claims gate",
+         _status("roi", "Not claimed on this board")),
+        ("Forecasting edge",
+         "Incremental-information test passed for the claimed league "
+         "tier/family; narrowed to exactly where it is proven",
+         _status("forecasting_edge",
+                 "Not claimed — see information test below")),
+        ("Guaranteed-return language", "Never, at any sample size",
+         "Not used on this board"),
+    ]
+    body = "".join("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % r
+                   for r in policy)
+    if not rows:
+        for row in _p0_live_report(run_dir, date).get(
+                "claims_table") or []:
+            if not isinstance(row, dict):
+                continue
+            violations = row.get("violations") or []
+            status = ("Allowed by claims policy"
+                      if row.get("publishable") and not violations
+                      else "Not publishable yet: "
+                      + "; ".join(str(v) for v in violations))
+            by_kind.setdefault(str(row.get("kind") or "unknown"),
+                               []).append(status)
+            rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>"
+                        % (esc(row.get("kind")), esc(row.get("claim")),
+                           esc(status)))
+        if rows:
+            fname = "p0_live_report.json"
+    extra = ""
+    if rows:
+        extra = ("<p class='sub'>Claims from %s, checked against "
+                 "claims_policy:</p><table><tr><th>Kind</th>"
+                 "<th>Claim</th><th>Policy result</th></tr>%s</table>"
+                 % (esc(fname), "".join(rows)))
+    elif corrupt:
+        extra = _p0_unavailable("Supplied claims", corrupt=corrupt)
+    return ("<h3>Claims table — what may be claimed, on what evidence</h3>"
+            "<table><tr><th>Claim</th><th>Minimum evidence</th>"
+            "<th>Status on this board</th></tr>%s</table>%s"
+            % (body, extra))
+
+
+def _p0_info_html(run_dir, date):
+    fname, data, corrupt = _p0_find(
+        run_dir, ("information_test", "info_test",
+                  "incremental_information"), date)
+    if data is None:
+        # Live import: if P0-2's module has landed beside this file,
+        # ask it for a result through its known-shape accessors only.
+        for mod_name in ("information_test", "incremental_information_test",
+                         "info_test"):
+            mod = _p0_import(mod_name)
+            if mod is None:
+                continue
+            for fn_name in ("load_result", "latest_result",
+                            "result_for_date"):
+                fn = getattr(mod, fn_name, None)
+                if not callable(fn):
+                    continue
+                try:
+                    data = fn(run_dir) if fn_name != "result_for_date" \
+                        else fn(date)
+                except Exception:
+                    data = None
+                if isinstance(data, (dict, list)) and data:
+                    fname = "%s.%s()" % (mod_name, fn_name)
+                    break
+            if data:
+                break
+    if not isinstance(data, (dict, list)) or not data:
+        return ("<h3>Incremental-information test</h3>" + _p0_unavailable(
+            "Information-test result", "information_test", corrupt,
+            "Until it passes for a tier/family, no forecasting-edge "
+            "claim is made for that scope (claims table above). This "
+            "is a placeholder, not a pass."))
+    if isinstance(data, list):
+        data = {"rows": data}
+    status = (data.get("status") or data.get("verdict")
+              or data.get("result"))
+    passed = data.get("passed", data.get("information_test_passed"))
+    if status is None and passed is not None:
+        status = "passed" if passed else "not passed"
+    scalars = []
+    for key in ("n", "n_primary", "n_picks", "paired_picks", "days",
+                "days_primary", "scored_days", "weight", "w_hat",
+                "generated_at", "date"):
+        if data.get(key) is not None:
+            scalars.append("%s=%s" % (key, data[key]))
+    rows_in = []
+    for key in ("by_tier", "by_family", "tiers", "families", "groups",
+                "results", "rows"):
+        val = data.get(key)
+        if isinstance(val, dict):
+            rows_in = [dict(v, scope=k) if isinstance(v, dict)
+                       else {"scope": k, "value": v}
+                       for k, v in sorted(val.items())]
+            break
+        if isinstance(val, list) and val:
+            rows_in = [r for r in val if isinstance(r, dict)]
+            break
+    rows = []
+    for r in rows_in[:60]:
+        scope = (r.get("scope") or r.get("tier") or r.get("family")
+                 or r.get("group") or r.get("name") or "all")
+        weight = _p0_num(r.get("weight", r.get("w_hat", r.get(
+            "coefficient", r.get("beta")))))
+        ci = (r.get("ci") or r.get("w_ci")
+              or r.get("confidence_interval"))
+        ci_txt = ("[%s, %s]" % (_p0_fmt(ci[0], 3), _p0_fmt(ci[1], 3))
+                  if isinstance(ci, (list, tuple)) and len(ci) == 2
+                  else "not recorded")
+        excl = r.get("excludes_zero", r.get("significant",
+                                            r.get("passed")))
+        if excl is None and isinstance(ci, (list, tuple)) \
+                and len(ci) == 2 and _p0_num(ci[0]) is not None:
+            excl = float(ci[0]) > 0
+        rows.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+                    "<td>%s</td></tr>" % (
+                        esc(scope), _p0_fmt(weight, 3), esc(ci_txt),
+                        esc("yes" if excl else "no" if excl is not None
+                            else "not recorded"),
+                        esc(r.get("n", r.get("n_picks", "not recorded")))))
+    table = ("<table><tr><th>Tier / family</th><th>Weight</th>"
+             "<th>CI</th><th>CI excludes 0</th><th>n</th></tr>%s</table>"
+             % "".join(rows)) if rows else ""
+    overall = data.get("overall") if isinstance(
+        data.get("overall"), dict) else {}
+    if overall:
+        table += ("<p>Overall: n=%s over %s days, w-hat %s (CI %s), "
+                  "Brier diff %s, log-loss diff %s, CLV coverage %s "
+                  "(soft, same-feed).</p>" % (
+                      esc(overall.get("n", "not recorded")),
+                      esc(overall.get("days", "not recorded")),
+                      _p0_fmt(overall.get("w_hat"), 3),
+                      esc(str(overall.get("w_ci") or "not recorded")),
+                      _p0_fmt(overall.get("brier_diff"), 4),
+                      _p0_fmt(overall.get("logloss_diff"), 4),
+                      _p0_fmt(overall.get("clv_coverage"), 3)))
+    bars = data.get("r12_bars")
+    if isinstance(bars, dict) and bars:
+        table += ("<p>R12 bars: days %s/%s, paired picks %s/%s.</p>" % (
+            esc(data.get("days_primary", "?")),
+            esc(bars.get("min_days", "?")),
+            esc(data.get("n_primary", "?")),
+            esc(bars.get("min_paired_picks", "?"))))
+    recs = data.get("claims_recommendation")
+    if isinstance(recs, dict) and recs:
+        table += "<ul>" + "".join(
+            "<li>%s</li>" % esc(recs[k]) for k in sorted(recs)) + "</ul>"
+    extras = [k for k in ("brier_decomposition", "null_baselines",
+                          "murphy_decomposition", "murphy_engine")
+              if data.get(k) or overall.get(k)]
+    extra = (" Also recorded: %s." % ", ".join(extras)) if extras else ""
+    return ("<h3>Incremental-information test</h3>"
+            "<p>Result from %s: <b>%s</b>%s.%s Edge claims are "
+            "narrowed to scopes whose CI excludes 0.</p>%s"
+            % (esc(fname), esc(status or "status not recorded"),
+               (" (" + esc("; ".join(scalars)) + ")") if scalars else "",
+               esc(extra), table))
+
+
+def _p0_edge_html(verdicts):
+    edges = []
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        e = _p0_num(v.get("value_edge"))
+        if e is not None:
+            edges.append(e)
+    if not edges:
+        return ("<h3>Edge distribution (H3)</h3><p class='note'>Edge "
+                "distribution unavailable: no selection on this board "
+                "carries a numeric value_edge.</p>")
+    edges.sort()
+    n = len(edges)
+
+    def pct(p):
+        # Nearest-rank percentile, stated so the board is auditable.
+        k = max(1, math.ceil(p / 100.0 * n))
+        return edges[k - 1]
+
+    bins = [("< -5", lambda e: e < -5), ("-5 to 0", lambda e: -5 <= e < 0),
+            ("0 to 2", lambda e: 0 <= e < 2), ("2 to 5", lambda e: 2 <= e < 5),
+            ("5 to 10", lambda e: 5 <= e < 10), (">= 10", lambda e: e >= 10)]
+    rows = "".join(
+        "<tr><td>%s pts</td><td>%d</td><td>%.1f%%</td></tr>"
+        % (esc(label), c, 100.0 * c / n)
+        for label, test in bins
+        for c in [sum(1 for e in edges if test(e))])
+    pos = sum(1 for e in edges if e > 0)
+    big = sum(1 for e in edges if e >= 10)
+    return ("<h3>Edge distribution (H3) — claimed value edge, "
+            "selections only</h3>"
+            "<p>n=%d selections with a recorded edge; median %+.1f pts, "
+            "mean %+.1f, p10 %+.1f, p25 %+.1f, p75 %+.1f, p90 %+.1f, "
+            "min %+.1f, max %+.1f (nearest-rank percentiles). "
+            "%d/%d (%.1f%%) claim a positive edge; %d claim &ge;10 pts "
+            "and carry the board's large-edge flag. Claimed edge is "
+            "the model's own number, not proven edge — see the "
+            "information test. The candidate-row H3 distribution "
+            "(every priced candidate, edge component floored/capped "
+            "shares) is in Board honesty above; this table is the "
+            "shipped selections only.</p>"
+            "<table><tr><th>Claimed edge</th><th>Selections</th>"
+            "<th>Share</th></tr>%s</table>"
+            % (n, pct(50), sum(edges) / n, pct(10), pct(25), pct(75),
+               pct(90), edges[0], edges[-1], pos, n, 100.0 * pos / n,
+               big, rows))
+
+
+def _p0_devig_html(run_dir, date, verdicts):
+    pricing = _p0_import("goat_pricing")
+    live = getattr(pricing, "LIVE_DEVIG_METHOD", None) if pricing else None
+    shadow_mod = _p0_import("devig_shadow")
+    prereg = getattr(shadow_mod, "PREREG", {}) if shadow_mod else {}
+    shadow_method = prereg.get("shadow_method") if isinstance(prereg, dict) \
+        else None
+    basis = Counter(str(v.get("edge_basis") or "implied")
+                    for v in verdicts or []
+                    if isinstance(v, dict)
+                    and v.get("verdict") == "SELECTION")
+    fname, data, corrupt = _p0_find(
+        run_dir, ("devig_live", "devig_shadow", "devig"), date)
+    detail = ""
+    if isinstance(data, dict) and data:
+        methods = data.get("methods")
+        bits = []
+        if data.get("status") or data.get("verdict"):
+            bits.append(str(data.get("verdict") or data.get("status")))
+        if data.get("n_books") is not None:
+            bits.append("n_books=%s" % data["n_books"])
+        if isinstance(methods, dict):
+            for name in sorted(methods):
+                m = methods[name]
+                if isinstance(m, dict):
+                    bits.append("%s slope %s, Brier %s" % (
+                        name, _p0_fmt(m.get("slope"), 3),
+                        _p0_fmt(m.get("brier"), 4)))
+        detail = (" Shadow result (%s): %s."
+                  % (esc(fname), esc("; ".join(bits) or "recorded")))
+    elif isinstance(data, list) and data:
+        counts = Counter(str(r.get("method") or "unknown")
+                         for r in data if isinstance(r, dict))
+        live_recs = sum(1 for r in data if isinstance(r, dict)
+                        and r.get("decides"))
+        detail = (" Records (%s): %d records, methods %s, %d marked "
+                  "live/deciding." % (esc(fname), len(data),
+                                      esc(dict(counts)), live_recs))
+    elif corrupt:
+        detail = " " + _p0_unavailable("Devig shadow result",
+                                       corrupt=corrupt)
+    else:
+        detail = (" No devig result file in the run folder yet.")
+    live_methods = Counter(
+        str(v.get("devig_method_live")) for v in verdicts or []
+        if isinstance(v, dict) and v.get("devig_method_live"))
+    if live_methods:
+        live_txt = ("Shin (3-way) / power (otherwise), P0 live; "
+                    "methods on shipped picks %s" % dict(live_methods))
+    else:
+        live_txt = "%s (pre-P0 live method; no P0 devig repricing " \
+                   "recorded on this board)" % (live or "power")
+    return ("<h3>De-vig method</h3><p>Live de-vig: <b>%s</b> "
+            "(edge basis on this board: %s). Shadow/comparators: %s, "
+            "against power and proportional (legacy).%s</p>"
+            % (esc(live_txt), esc(dict(basis) or "none"),
+               esc(shadow_method or "Shin for 3-way books, power "
+                                     "fallback; power otherwise"),
+               detail))
+
+
+def _p0_harm_html(run_dir, date):
+    fname, data, corrupt = _p0_find(
+        run_dir, ("goals_rich_harm", "harm_monitor", "harm"), date)
+    if not isinstance(data, dict) or not data:
+        data = _p0_live_report(run_dir, date).get("harm_monitor")
+        if isinstance(data, dict) and data:
+            fname = "p0_live_report.json"
+    if not isinstance(data, dict) or not data:
+        mod = _p0_import("goals_rich_harm_monitor")
+        prereg = getattr(mod, "PREREG", {}) if mod else {}
+        cats = ", ".join(prereg.get("categories") or
+                         ["three_odds", "goal_rush"]) \
+            if isinstance(prereg, dict) else "three_odds, goal_rush"
+        return ("<h3>Goals-rich harm status</h3>" + _p0_unavailable(
+            "Harm-monitor result", "goals_rich_harm", corrupt,
+            "Status is therefore INSUFFICIENT / not yet run — never "
+            "read as OK. Monitor covers %s (pooled paired with/without, "
+            "always-valid confidence sequence); it flags HARM same-day "
+            "and never flips the kill switch itself." % cats))
+    primary = data.get("primary_pooled") or {}
+    status = str(data.get("status") or primary.get("status")
+                 or "not recorded")
+    cls = "warn" if status == "HARM" else "note"
+    by_cat = data.get("by_category") or {}
+    cat_txt = "; ".join(
+        "%s: %s (n=%s)" % (c, (by_cat[c] or {}).get("status", "?"),
+                           (by_cat[c] or {}).get("n", "?"))
+        for c in sorted(by_cat) if isinstance(by_cat[c], dict))
+    return ("<h3>Goals-rich harm status</h3>"
+            "<p class='%s'><b>%s</b> (%s): pooled n=%s, mean paired "
+            "diff %s/unit, confidence sequence [%s, %s], scored days "
+            "%s, kill switch currently %s.%s %s</p>"
+            % (cls, esc(status), esc(fname),
+               esc(primary.get("n", "not recorded")),
+               _p0_fmt(primary.get("mean_diff_per_unit"), 4),
+               _p0_fmt(primary.get("cs_lo"), 4),
+               _p0_fmt(primary.get("cs_hi"), 4),
+               esc(data.get("scored_days", "not recorded")),
+               esc(data.get("kill_switch_current", "not recorded")),
+               (" " + esc(cat_txt) + ".") if cat_txt else "",
+               esc(data.get("recommendation") or "")))
+
+
+def _p0_ledger_html(run_dir, date):
+    fname, data, corrupt = _p0_find(
+        run_dir, ("bundle_ledger", "daily_bundle_ledger", "ledger"),
+        date)
+    entries = []
+    if isinstance(data, list):
+        entries = [e for e in data if isinstance(e, dict)]
+    elif isinstance(data, dict) and data:
+        if isinstance(data.get("entries"), list):
+            entries = [e for e in data["entries"] if isinstance(e, dict)]
+        elif data.get("entry_hash") or data.get("bundle_hash"):
+            entries = [data]
+        elif isinstance(data.get("last_entry"), dict):
+            entries = [data["last_entry"]]
+    if not entries:
+        bundle = _p0_live_report(run_dir, date).get("bundle_ledger")
+        if isinstance(bundle, dict) and isinstance(
+                bundle.get("entry"), dict):
+            entries = [bundle["entry"]]
+            fname = "p0_live_report.json"
+    if entries:
+        last = entries[-1]
+        chain = ""
+        mod = _p0_import("daily_bundle_ledger")
+        if mod is not None and len(entries) > 1:
+            try:
+                problems = mod.verify_chain(entries)
+                chain = (" Chain check: %s."
+                         % ("intact (%d entries)" % len(entries)
+                            if not problems
+                            else "BROKEN — " + "; ".join(problems[:3])))
+            except Exception:
+                chain = " Chain check could not run."
+        return ("<h3>Daily bundle ledger hash</h3><p>Ledger (%s): "
+                "date %s, bundle hash <code>%s</code>, entry hash "
+                "<code>%s</code>, previous <code>%s</code>, committed "
+                "%s, algorithm %s.%s</p>"
+                % (esc(fname), esc(last.get("date") or "not recorded"),
+                   esc(last.get("bundle_hash") or "not recorded"),
+                   esc(last.get("entry_hash") or "not recorded"),
+                   esc(last.get("prev_hash") or "not recorded"),
+                   esc(last.get("committed_at") or "not recorded"),
+                   esc(last.get("algorithm") or "not recorded"),
+                   esc(chain)))
+    # No ledger entry yet: publish the board fingerprint (hash of the
+    # verdicts/slips bytes in this folder) clearly labelled as NOT a
+    # ledger commitment, so today still has a checkable hash.
+    fp = []
+    for name in ("verdicts.json", "slips.json"):
+        path = os.path.join(run_dir or "", name)
+        if os.path.exists(path):
+            try:
+                with open(path, "rb") as f:
+                    fp.append("%s sha256 <code>%s</code>"
+                              % (name, hashlib.sha256(f.read()).hexdigest()))
+            except OSError:
+                pass
+    fp_txt = (" Board fingerprint for checking (not a ledger "
+              "commitment): " + "; ".join(fp) + ".") if fp else ""
+    return ("<h3>Daily bundle ledger hash</h3>" + _p0_unavailable(
+        "Ledger entry", "bundle_ledger", corrupt,
+        "No hash-chained commitment has been recorded for this board "
+        "yet, so no ledger hash is claimed." + fp_txt))
+
+
+def _p0_candidate_html(run_dir, date, verdicts, events):
+    fname, data, corrupt = _p0_find(
+        run_dir, ("candidate_coverage", "candidate_log",
+                  "candidate_ledger"), date)
+    if isinstance(data, (dict, list)) and data:
+        if isinstance(data, list):
+            data = {"rows": len(data)}
+        bits = []
+        for key in ("fixtures", "offered", "offered_rows",
+                    "priced_rows", "priced_share_of_offered",
+                    "selected_rows", "offered_count", "logged",
+                    "logged_count", "rows", "row_count", "candidates",
+                    "coverage", "coverage_share", "share",
+                    "contradictions", "status", "verdict"):
+            if data.get(key) is not None:
+                val = data[key]
+                if isinstance(val, list):
+                    val = "%d (%s)" % (len(val), "; ".join(
+                        str(x) for x in val[:3]))
+                bits.append("%s=%s" % (key, val))
+        return ("<h3>Candidate coverage</h3><p>Candidate log (%s): %s. "
+                "Denominator is every offered fixture/market/line; "
+                "anything not logged is a gap, not a zero.</p>"
+                % (esc(fname), esc("; ".join(bits) or "recorded")))
+    log_dir = os.path.join(run_dir or "", "candidate_log")
+    if os.path.isdir(log_dir):
+        try:
+            logs = sorted(n for n in os.listdir(log_dir)
+                          if n.startswith("candidate_log_"))
+        except OSError:
+            logs = []
+        if logs:
+            return ("<h3>Candidate coverage</h3><p>Candidate log "
+                    "written: %s (full offered log, rolling; priced "
+                    "rows in the permanent candidate table). Offered "
+                    "/ priced / selected counts are in the H3 Edge "
+                    "distribution block in Board honesty above.</p>"
+                    % esc(", ".join(logs)))
+    # Fall back to the coverage ledger already computed from the
+    # board itself (market_coverage), labelled as board-derived.
+    if market_coverage is not None and verdicts:
+        try:
+            ev_by_id = {e["eventId"]: e for e in events or []
+                        if isinstance(e, dict) and e.get("eventId")}
+            fixtures = []
+            for v in verdicts:
+                if not isinstance(v, dict):
+                    continue
+                ev = ev_by_id.get(v.get("eventId")) or {}
+                markets = (ev.get("odds") or {}).get("markets") or []
+                fixtures.append({
+                    "markets_offered": [m.get("name") for m in markets
+                                        if isinstance(m, dict)
+                                        and m.get("status") == 0],
+                    "evaluated_families": v.get("evaluated_families") or {},
+                    "selected_family": (v.get("market_family")
+                                        if v.get("verdict") == "SELECTION"
+                                        else None)})
+            board = market_coverage.board_coverage(fixtures)
+            fams = board.get("families") or {}
+            offered = sum(r.get("offered", 0) for r in fams.values())
+            priced = sum(r.get("priced", 0) for r in fams.values())
+            cand = sum(r.get("candidate", 0) for r in fams.values())
+            contra = board.get("contradictions") or []
+            return ("<h3>Candidate coverage</h3><p>No candidate-log "
+                    "result file yet; board-derived coverage ledger: "
+                    "%s fixtures, median %s markets offered, family "
+                    "funnel offered %d &rarr; priced %d &rarr; "
+                    "candidate %d (fixture-family counts), "
+                    "contradictions %d%s. Full per-family table is in "
+                    "Market pricing coverage above.</p>"
+                    % (esc(board.get("fixtures", len(fixtures))),
+                       esc(board.get("median_markets_offered",
+                                     "not recorded")),
+                       offered, priced, cand, len(contra),
+                       (" — " + esc("; ".join(contra[:3])))
+                       if contra else ""))
+        except Exception as exc:
+            return ("<h3>Candidate coverage</h3><p class='note'>"
+                    "Candidate coverage unavailable: %s</p>"
+                    % esc(str(exc)))
+    return ("<h3>Candidate coverage</h3>" + _p0_unavailable(
+        "Candidate coverage", "candidate_coverage", corrupt))
+
+
+def p0_live_section(verdicts, events=None, run_dir=None, date=None):
+    """P0 live claims/info/edge section (rendering only, fail-open)."""
+    run_dir = run_dir or BASE
+    blocks = []
+    for fn, args in ((_p0_claims_html, (run_dir, date)),
+                     (_p0_info_html, (run_dir, date)),
+                     (_p0_edge_html, (verdicts,)),
+                     (_p0_devig_html, (run_dir, date, verdicts)),
+                     (_p0_harm_html, (run_dir, date)),
+                     (_p0_ledger_html, (run_dir, date)),
+                     (_p0_candidate_html, (run_dir, date, verdicts,
+                                           events))):
+        try:
+            blocks.append(fn(*args))
+        except Exception as exc:  # one block must not kill the board
+            blocks.append("<p class='note'>%s unavailable: %s</p>"
+                          % (esc(fn.__name__), esc(str(exc))))
+    return ("<h2 id='p0-live'>Claims, information test and edge "
+            "honesty (P0 live)</h2>\n"
+            "<p class='sub'>What this board may and may not claim, "
+            "with the evidence bar for each claim. Shadow/record-only "
+            "items decide nothing and are labelled as such.</p>\n"
+            + "\n".join(blocks))
+
+
 def run_checklist_closeout(run_dir, delivered_evidence,
                            booking_name=None):
     """F-351 close-out hook: re-run the checklist after a report
@@ -2929,7 +3562,7 @@ def main(argv=None):
 <nav><a href="#dashboard">Dashboard</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
 <a href="#block-early">Early</a><a href="#block-morning">Morning</a>
 <a href="#block-afternoon">Afternoon</a><a href="#block-evening">Evening</a>
-<a href="#notes">Notes</a></nav>
+<a href="#p0-live">Claims &amp; edge</a><a href="#notes">Notes</a></nav>
 
 <h1>GOAT AI</h1>
 <p class="sub">Game Outcome AI Technologies — Daily report — {report_date_long}</p>
@@ -2962,6 +3595,8 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 {ad_html}
 
 {market_diversity_section(verdicts, events)}
+
+{p0_live_section(verdicts, events, run_dir=BASE, date=run_date_str)}
 
 <h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
 <p class="sub">{esc(cov_line)}</p>
