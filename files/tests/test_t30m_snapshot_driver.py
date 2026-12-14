@@ -29,6 +29,7 @@ import io
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -666,6 +667,7 @@ class SnapshotTest(unittest.TestCase):
 class ResolveTest(unittest.TestCase):
     def setUp(self):
         self.run_dir = tempfile.mkdtemp(dir=TMPROOT, prefix="t30m-resolve-")
+        self.addCleanup(shutil.rmtree, self.run_dir, ignore_errors=True)
 
     def test_resolve_returns_latest_strictly_before_kickoff(self):
         # Three snapshots: T-40 (early), T-10 (latest pre-kickoff),
@@ -980,6 +982,7 @@ class MergeTest(unittest.TestCase):
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.run_dir = tempfile.mkdtemp(dir=TMPROOT, prefix="t30m-run-")
+        self.addCleanup(shutil.rmtree, self.run_dir, ignore_errors=True)
 
     def _fetch(self, eid):
         # Payload identity: the fetched eventId must match the request.

@@ -85,10 +85,15 @@ class ScratchTmpTest(unittest.TestCase):
                 os.environ["GOAT_TEST_TMPDIR"] = old
 
 
-# Largest bare-mkdtemp leakers swept 14 Dec 2026 (43 sites): every
-# mkdtemp() in these files must register an addCleanup(rmtree) so a
-# targeted unittest run (which bypasses run_tests.py's scratch sweep)
-# cannot leak run dirs into tests/tmp/, the NE5 scratch tree, or /tmp.
+# Largest bare-mkdtemp leakers swept 14 Dec 2026 (batch 1, 43 sites;
+# batch 3, every remaining file with >=2 sites, 31 sites in 13 files):
+# every mkdtemp() in these files must register an addCleanup(rmtree)
+# so a targeted unittest run (which bypasses run_tests.py's scratch
+# sweep) cannot leak run dirs into tests/tmp/, a workspace scratch
+# tree, or /tmp. Batch-3 files that already removed their dirs in
+# tearDown/finally are pinned to the same rule so a setUp failure (or
+# a future site) cannot silently leak; the two run_validator helpers
+# have no self, so they use TemporaryDirectory instead of mkdtemp.
 _SWEPT_FILES = (
     "test_closing_odds_h3.py",   # 12 sites, dir=TMPROOT (tests/tmp)
     "test_closing_odds_f1.py",   # 11 sites, dir=TMPROOT
@@ -96,6 +101,20 @@ _SWEPT_FILES = (
     "test_merge_early_pass.py",  # 5 sites, bare /tmp
     "test_goal_verifier_ne5.py", # 5 sites, dir=SCRATCH (workspace)
     "test_e3_score_path.py",     # 4 sites, dir=TMPROOT
+    # Batch 3: remaining >=2-site files.
+    "test_item4_harness.py",     # 5 sites, bare /tmp, was finally only
+    "test_booking_driver.py",    # 4 sites, bare /tmp, was tearDown/finally
+    "test_a3_ratification.py",   # 2 sites, dir=SCRATCH (tests/tmp)
+    "test_d21_one_name_one_code.py",  # 2 sites, bare /tmp, no cleanup
+    "test_f225_f230_early_skip.py",   # 2 sites, bare /tmp, was tearDown
+    "test_f336_delivery_permanent.py",  # 2 sites, bare /tmp, no cleanup
+    "test_f348_validator_selfcheck.py",  # 1 site + TemporaryDirectory helper
+    "test_item5_sharp_closing.py",  # 2 sites, bare /tmp, was finally only
+    "test_regen_e2e.py",         # 2 sites, dir=SCRATCH (workspace)
+    "test_revised_board_labelling.py",  # 2 sites, bare /tmp, no cleanup
+    "test_selfcheck_swap_gate.py",  # 2 sites, bare /tmp, no cleanup
+    "test_t30m_snapshot_driver.py",  # 2 sites, dir=TMPROOT, no cleanup
+    "test_validate_board.py",    # 1 site + TemporaryDirectory helper
 )
 
 

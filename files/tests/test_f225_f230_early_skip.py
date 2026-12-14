@@ -50,6 +50,7 @@ def _write(path, obj):
 class LoadEarlyBookedLegsCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="f225-skip-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -132,6 +133,7 @@ class EarlySkipEndToEndCase(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="f225-skip-e2e-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)

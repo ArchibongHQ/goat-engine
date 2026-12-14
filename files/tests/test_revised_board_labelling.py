@@ -8,6 +8,7 @@ withheld wording unchanged, fail-closed validation.
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -97,7 +98,9 @@ class HelperCase(unittest.TestCase):
 
 class TelegramCase(unittest.TestCase):
     def setUp(self):
-        self.run = make_run(tempfile.mkdtemp())
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        self.run = make_run(tmp)
 
     def test_revised_first_line(self):
         text = bcm.build(self.run, DATE, old_code_specs=OLD)
@@ -124,6 +127,7 @@ class TelegramCase(unittest.TestCase):
 class WhatsAppCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run = make_run(self.tmp)
         self.crons = os.path.join(self.tmp, "runonce")
         os.makedirs(self.crons)

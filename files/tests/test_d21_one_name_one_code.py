@@ -32,6 +32,7 @@ boards only — no run-folder fixtures.
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -385,6 +386,7 @@ class TestBookerMergeCodes(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="d21-booker-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.cfg = _cfg()
         self.display = slip_builder.display_map(self.cfg)
 
@@ -659,6 +661,7 @@ class TestChecklistBookVerify(unittest.TestCase):
 
     def _run_folder(self, codes_map, codes_list, booking_codes):
         tmp = tempfile.mkdtemp(prefix="d21-checklist-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         date = "2026-12-02"
         legs100 = [_leg("sr:match:1"), _leg("sr:match:2")]
         legs1000 = [_leg("sr:match:3"), _leg("sr:match:4")]
