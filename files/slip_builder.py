@@ -1700,6 +1700,22 @@ def is_under_direction(v):
     return False
 
 
+def corners_flag_on():
+    """Corners NB flag (corners_pricing.enabled is the definition;
+    env read here so the builder never crashes on a missing
+    sibling). Default OFF."""
+    return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
+        in ("1", "true", "yes")
+
+
+def is_corners_leg(v):
+    """True for a corners-family leg (family label or market name)."""
+    if not isinstance(v, dict):
+        return False
+    fam = (v.get("market_family") or v.get("family") or "").lower()
+    return fam == "corners" or "corner" in (v.get("market") or "").lower()
+
+
 def _post_audit_vetoes(v, cfg):
     """The hard vetoes on an audit-passing leg, in order:
     Under-direction, whitelist (cut families), value floor. A story
@@ -1858,6 +1874,13 @@ def eligibility(v, cfg):
         return False, f"not_selection:{v.get('verdict')}"
     if is_under_direction(v):
         return False, "under_direction"  # rule 17: Under never slips
+    if is_corners_leg(v) and not corners_flag_on():
+        # Corners flag OFF (14 Dec 2026): no corners-family leg on
+        # any slip. The board selection stands labelled; slips
+        # backfill penalty-ranked cleanest-first from the remaining
+        # eligible pool, and Corners 10 builds empty with the
+        # flag-OFF reason instead of shipping corners legs.
+        return False, "corners_flag_off"
     quarantined = quarantine_reasons(v, cfg)
     if quarantined:
         return False, "board_only_quarantine:" + "+".join(quarantined)
@@ -2131,6 +2154,8 @@ def _filtered_pool(cat, eligible, cfg):
     # cut-family pool is built (none exists after corners-in — Corners
     # 10 stays, D-f).
     pool = [v for v in pool if whitelist_check(v, cfg)[0]]
+    if not corners_flag_on():
+        pool = [v for v in pool if not is_corners_leg(v)]
     if build.get("family"):
         pool = [v for v in pool if in_family(v, build["family"], cfg)]
     # NE31: the low_variance pool filter is gone with is_low_variance
@@ -2300,6 +2325,14 @@ def _family_candidates(cat, eligible, verdicts, cfg):
     best line never enters. Ranked by calibrated edge."""
     sources = _family_sources(cat)
     family = (cat.get("build") or {}).get("family")
+    if not corners_flag_on() and (family == "corners"
+                                  or "corners" in sources):
+        # Corners flag OFF: the family pool is empty by definition;
+        # Corners 10 records the flag-OFF empty reason, never legs.
+        return [], {"best_line_candidates": 0,
+                    "final_selection_candidates": 0,
+                    "senior_eligible_fixtures": 0,
+                    "corners_flag_off": True}
     eligible_ids = {v["eventId"] for v in eligible
                     if not v.get("early_pass_done")
                     and not is_nonsenior_leg(v)}
@@ -2332,6 +2365,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             if line is None:
                 continue
             leg = _family_synthetic_leg(v, fam, line)
+            if is_corners_leg(leg) and not corners_flag_on():
+                continue
             if not whitelist_check(leg, cfg)[0]:
                 continue
             # Rank on the leg's post-normalise edge, never the stale
@@ -4259,6 +4294,11 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
                 "main board; no standing Overnight code recorded — "
                 "early slip empty%s"
                 % (len(early), len(early_sel), detail)), counts
+    if name == "corners_10" and not corners_flag_on():
+        counts["corners_flag"] = "OFF"
+        return ("corners flag OFF (GOAT_BATCHC_CORNERS_NB): Corners 10 "
+                "not built, 0 legs; no corners-family leg on any "
+                "slip while the flag is OFF"), counts
     if name in ("corners_10", "match_result_10", "halves_10"):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
                      and not is_nonsenior_leg(v))
