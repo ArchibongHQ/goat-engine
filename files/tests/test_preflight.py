@@ -44,6 +44,16 @@ class PreflightCase(unittest.TestCase):
         _copy_manifest_set(FILES, self.repo)
         _copy_manifest_set(FILES, self.live)
         _copy_manifest_set(FILES, self.run)
+        # The hypothesis registry seed is committed to the repo (and
+        # synced live) at karpathy-loop/hypothesis_registry.json, so a
+        # clean-tree fixture must carry it: without the copy check (g)
+        # SKIPs and the clean tree never proves the registry validates.
+        for d in (self.repo, self.live):
+            dst = os.path.join(d, "karpathy-loop",
+                               "hypothesis_registry.json")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(os.path.join(FILES, "karpathy-loop",
+                                      "hypothesis_registry.json"), dst)
         # A consistent early-pass picture: one early fixture, flagged.
         with open(os.path.join(self.run, "fixtures.json"), "w") as f:
             json.dump([{"eventId": "sr:match:77435264", "early_pass_done": True},
@@ -56,11 +66,28 @@ class PreflightCase(unittest.TestCase):
 
     def test_clean_tree_passes(self):
         checks = pf.run_all(self.run, self.live, self.repo, env={})
-        # (h) SHA gate SKIPs with no recorded release — never a PASS;
-        # (g) registry SKIPs absent in the fixture tree.
+        # (h) SHA gate SKIPs with no recorded release — never a PASS.
+        # (g) registry PASSes: the seed is in the repo, so a clean tree
+        # carries it and validates it; a SKIP here means the fixture
+        # (or the repo) lost the registry, not a clean tree.
         self.assertEqual([c.status for c in checks],
-                         ["PASS"] * 5 + ["SKIP", "PASS", "SKIP"],
+                         ["PASS"] * 5 + ["SKIP", "PASS", "PASS"],
                          self._faults(checks))
+
+    def test_corrupt_registry_fails_naming_it(self):
+        """Seeded fault: the live registry loses its hypotheses list —
+        pre-flight FAILs check (g) naming the registry, proving the
+        clean-tree PASS above is validation, not absence."""
+        path = os.path.join(self.live, "karpathy-loop",
+                            "hypothesis_registry.json")
+        with open(path, "w") as f:
+            json.dump({"hypotheses": "not-a-list"}, f)
+        checks = pf.run_all(self.run, self.live, self.repo, env={})
+        by_name = {c.name: c for c in checks}
+        reg = by_name["(g) hypothesis registry validates"]
+        self.assertEqual(reg.status, "FAIL", reg.notes)
+        self.assertTrue(any("hypotheses" in n for n in reg.notes),
+                        reg.notes)
 
     def test_stale_template_fails_naming_it(self):
         """Seeded fault (F-257 shape): live template says one fewer

@@ -604,6 +604,44 @@ def main():
         print("WARNING: p1 shadow wiring failed (%s) - board stands"
               % type(_p1_e).__name__)
 
+    # News ablation shadow (14 Dec 2026, issue #296): record-only
+    # sidecar news_ablation_shadow.json in the run folder — picks,
+    # ranks and top-20 membership with the news component neutralised,
+    # evidence for a later news-weight decision. Runs here, after
+    # p0_live settled the shipped picks, so the record describes the
+    # board that actually ships. Fail-open: run_shadow never raises
+    # and never mutates verdicts; the wrap covers an import failure
+    # too. A shadow error is logged, never blocks delivery. Kill
+    # switch GOAT_NEWS_ABLATION_SHADOW=0.
+    try:
+        import news_ablation as _na
+        _na_rep = _na.run_shadow(RUN, verdicts)
+        if not _na_rep.get("enabled"):
+            print("news_ablation_shadow: disabled "
+                  "(GOAT_NEWS_ABLATION_SHADOW)")
+        elif _na_rep.get("error"):
+            print("WARNING: news ablation shadow failed (%s) - "
+                  "board stands" % _na_rep["error"])
+            corrections.append(('news_ablation_shadow',
+                                'shadow failed (%s)' % _na_rep["error"],
+                                'board stands'))
+        else:
+            corrections.append(('news_ablation_shadow',
+                                'record-only sidecar written',
+                                {k: _na_rep[k] for k in (
+                                    "selections_scored",
+                                    "selections_skipped", "rank_changed",
+                                    "topn_changed", "pick_changed")}))
+            print("news_ablation_shadow: scored=%d skipped=%d "
+                  "rank_changed=%d topn_changed=%d pick_changed=%d"
+                  % (_na_rep["selections_scored"],
+                     _na_rep["selections_skipped"],
+                     _na_rep["rank_changed"], _na_rep["topn_changed"],
+                     _na_rep["pick_changed"]))
+    except Exception as _na_e:  # noqa: BLE001 - shadow never blocks delivery
+        print("WARNING: news ablation shadow wiring failed (%s) - "
+              "board stands" % type(_na_e).__name__)
+
     verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
     sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']
     nbs = [v for v in verdicts if v.get('verdict') != 'SELECTION']

@@ -56,6 +56,7 @@ scoring run (step 5), after refresh.py republishes parsed.json -- never
 before. Until then it is not_available with the reason recorded.
 """
 
+import gzip
 import json
 import math
 import os
@@ -557,9 +558,16 @@ def load_fd_consensus_index(parsed_path):
     meta records generated_at and the latest date per division, so a
     missing row can report exactly how stale the data is.
     """
-    if not os.path.exists(parsed_path):
+    # The acquired feed is often stored gzipped only (parsed.json.gz,
+    # 2-11 Dec 2026 run folders): reading plain parsed.json alone made
+    # the consensus index silently empty for those days. Accept either.
+    actual = parsed_path
+    if not os.path.exists(actual) and os.path.exists(actual + ".gz"):
+        actual = actual + ".gz"
+    if not os.path.exists(actual):
         return {}, {"parsed_json": parsed_path, "exists": False}
-    with open(parsed_path) as f:
+    opener = gzip.open if actual.endswith(".gz") else open
+    with opener(actual, "rt", encoding="utf-8") as f:
         doc = json.load(f)
     index, latest = {}, {}
     for div, block in (doc.get("divisions") or {}).items():
@@ -571,7 +579,7 @@ def load_fd_consensus_index(parsed_path):
                 continue
             key = (div, row.get("HomeTeam"), row.get("AwayTeam"), str(date))
             index[key] = row
-    meta = {"parsed_json": parsed_path, "exists": True,
+    meta = {"parsed_json": actual, "exists": True,
             "generated_at": doc.get("generated_at"),
             "latest_date_by_division": latest,
             "n_closing_rows": len(index)}
@@ -707,3 +715,59 @@ def closing_price_from_football_data(pick, fd_index, fd_meta, fd_block, date_iso
         "usable": True,
         "usable_why": "football-data consensus (average closing prices; no sharp line)",
     }, None
+
+
+# ------------------------------------------- per-pick consensus recorder
+def consensus_clv_for_pick(pick, fd_entry, fd_reason=None):
+    """Per-pick football-data consensus CLV as its OWN field.
+
+    Recorded beside the headline CLV (like sharp_clv), never instead of
+    it: previously the consensus was only a fallback when no SportyBet
+    close existed, so a pick with a bookie close carried no consensus
+    row at all and the CLV hierarchy read football_data_consensus /
+    soft_close as zero even where the feed had the fixture. Reference-
+    only by standing rule -- consensus never becomes a pick, ranking or
+    pricing input. Missing is never zero: no entry records
+    not_available with the exact reason (uncovered fixture, unsupported
+    family, or the closing row not yet in the acquired feed)."""
+    if fd_entry is None:
+        return {"consensus_clv": NOT_AVAILABLE,
+                "reference": "football_data_consensus",
+                "closing_source_tier": TIER_SOFT,
+                "reference_only": True,
+                "reason": fd_reason or "football-data consensus "
+                          "unavailable for this pick"}
+    row = clv_for_pick(pick, fd_entry)
+    row["consensus_clv"] = row.pop("clv")
+    row["consensus_clv_log"] = row.pop("clv_log", None)
+    row["consensus_clv_linear"] = row.pop("clv_linear", None)
+    row["consensus_clv_pct"] = row.pop("clv_pct", None)
+    row["reference_only"] = True
+    return row
+
+
+def mean_consensus_clv(consensus_rows):
+    """Mean per-pick consensus CLV (log form) + coverage.
+
+    Reference-only coverage measurement: reported beside the headline
+    SportyBet-tier CLV, never pooled into it. n (measurable) is always
+    printed beside rows (considered)."""
+    available = [r for r in consensus_rows
+                 if r.get("consensus_clv") == "available"
+                 and r.get("usable", True)
+                 and r.get("consensus_clv_log") is not None]
+    n = len(consensus_rows)
+    logs = [r["consensus_clv_log"] for r in available]
+    mean_log = (sum(logs) / len(logs)) if logs else None
+    return {
+        "n_picks": n,
+        "n_with_consensus_close": len(available),
+        "consensus_coverage": round(len(available) / n, 4) if n else 0.0,
+        "mean_consensus_clv_log": round(mean_log, 4) if mean_log is not None else None,
+        "mean_consensus_clv_pct": round(100.0 * mean_log, 2) if mean_log is not None else None,
+        "reference": "football_data_consensus",
+        "reference_only": True,
+        "note": ("Football-data closing consensus (AvgC/MaxC/BFEC), "
+                 "recorded per pick beside the headline CLV. Coverage "
+                 "only -- never pooled, never a pick input."),
+    }
