@@ -1694,8 +1694,8 @@ def _post_audit_vetoes(v, cfg):
     Under-direction, whitelist (cut families), value floor. A story
     disagreement is a model label, not a veto (Phase 5 alignment).
     Returns (True, "eligible") or (False, reason)."""
-    if is_under_direction(v) and not (os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in ("0", "off", "false", "no", "")):
-        return False, "under_direction"  # P0 LIVE: Under slips allowed
+    if is_under_direction(v):
+        return False, "under_direction"  # rule 17: Under never slips
     quarantined = quarantine_reasons(v, cfg)
     if quarantined:
         return False, "board_only_quarantine:" + "+".join(quarantined)
@@ -1845,8 +1845,8 @@ def eligibility(v, cfg):
     excluded from every slip; board assignment is unchanged."""
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
-    if is_under_direction(v) and not (os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in ("0", "off", "false", "no", "")):
-        return False, "under_direction"  # P0 LIVE: Under slips allowed
+    if is_under_direction(v):
+        return False, "under_direction"  # rule 17: Under never slips
     quarantined = quarantine_reasons(v, cfg)
     if quarantined:
         return False, "board_only_quarantine:" + "+".join(quarantined)

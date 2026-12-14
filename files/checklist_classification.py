@@ -2,9 +2,9 @@
 
 Class mirrors the ``blocking`` flag in run_checklist.json exactly
 (HARD = blocking, SOFT = non-blocking). Live doctrine (Peter override,
-14 Dec 2026: global-argmax + Under allowed go live, not shadow)
-reclassified NOTHING: an-no-under stays HARD, its check changed from
-"banned" to "labelled and counted" in the validator/template in the
+14 Dec 2026: constrained global-argmax live, rule 17 preserved)
+reclassified NOTHING: an-no-under stays HARD, any Under selection
+FAILs in the validator/template in the
 same PR. This module checks the classification file stays in sync
 with the checklist template — class, owner and date on every item —
 so a silent reclassification (which would weaken or strengthen a

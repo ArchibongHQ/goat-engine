@@ -183,9 +183,10 @@ CUT_FAMILIES = frozenset({
 
 
 def _p0_live():
-    """P0 LIVE doctrine flag (14 Dec 2026): global-argmax live.
-    Rule 17 never-Under is preserved (conflict resolution same day):
-    this flag never licenses an Under-direction pick."""
+    """P0 LIVE doctrine flag: constrained global-argmax live.
+    GOAT_P0_LIVE=0 reverts to the story path. Rule 17 never-Under
+    is preserved either way (14 Dec 2026 conflict resolution): an
+    Under argmax pivots to the best non-Under candidate."""
     return os.environ.get("GOAT_P0_LIVE", "1").strip().lower() not in (
         "0", "off", "false", "no", "")
 
@@ -2195,7 +2196,7 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
         new_market or "", new_outcome or "")
     if not new_family:
         new_family = "unclassified"  # C-plus: story wins, labelled downstream
-    if _is_under_candidate(ref):
+    if _is_under_candidate(ref):  # rule 17: never swap to Under
         counts["swap_blocked_under"] = \
             counts.get("swap_blocked_under", 0) + 1
         return False

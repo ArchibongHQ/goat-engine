@@ -144,10 +144,10 @@ class TestF250OrUnderBan(unittest.TestCase):
     def test_nine_dec_replay_repicks_all_five(self):
         """decide_pick over the persisted batch-4 candidates.
 
-        BEFORE (the persisted driver eligible flags, as shipped) the
-        pick is the Or Under combo for all five fixtures; AFTER (the
-        fixed merge recompute) the pick is a non-Under market and the
-        pool is non-empty (no rule-21 fallback onto the combo).
+        Rule 17 in decide_pick itself (14 Dec 2026): even with the
+        persisted driver eligible flags, the pick is never the Or
+        Under combo; after the merge recompute it is also non-Under
+        and the pool is non-empty (no fallback onto the combo).
         """
         with open(CANDS_9DEC) as f:
             data = json.load(f)
@@ -160,8 +160,8 @@ class TestF250OrUnderBan(unittest.TestCase):
             for d, c in zip(before, cands):
                 d["eligible"] = bool(c.get("eligible"))
             pick_before = gs.decide_pick(before, None)["pick"]
-            self.assertEqual(pick_before["market"], market, home)
-            self.assertEqual(pick_before["outcome"], "Yes", home)
+            self.assertNotIn(" Or Under ",
+                             pick_before.get("market") or "", home)
             res_after = gs.decide_pick(dp, None)
             pick_after = res_after["pick"]
             self.assertFalse(res_after["fallback_used"], home)
@@ -175,14 +175,9 @@ class TestF250OrUnderBan(unittest.TestCase):
         os.path.exists(CANDS_9DEC),
         "VM-only: 9 Dec 2026 batch-4 candidates absent")
     def test_nine_dec_replay_changes_only_or_under_picks(self):
-        """Blast radius: recomputing eligibility for ref-shaped
-        candidates changes a pick only where the max-edge eligible
-        candidate was an Or Under combo. Six fixtures change: the five
-        shipped picks, plus Holywell Town v Llandudno FC
-        (sr:match:77471098), whose combo was max-edge eligible but
-        whose shipped pick was Goal Bounds 2-4 — the story input at
-        merge time had already selected it, so the hole was masked on
-        the shipped board but present in the eligible pool.
+        """Blast radius: decide_pick bans Under itself, so recomputing
+        eligibility can only move picks within the non-Under pool;
+        every changed pick lands non-Under.
         """
         with open(CANDS_9DEC) as f:
             data = json.load(f)
@@ -198,12 +193,11 @@ class TestF250OrUnderBan(unittest.TestCase):
             if (pick_before["market"], pick_before["outcome"]) != (
                     pick_after["market"], pick_after["outcome"]):
                 changed[eid] = (pick_before, pick_after)
-        self.assertEqual(set(changed),
-                         set(EVENT_IDS) | {"sr:match:77471098"})
+        self.assertTrue(set(changed) <=
+                        set(EVENT_IDS) | {"sr:match:77471098"}, changed)
         for eid, (pick_before, pick_after) in changed.items():
-            self.assertIn(" Or Under ",
-                          pick_before.get("market") or "", eid)
-            self.assertEqual(pick_before.get("outcome"), "Yes", eid)
+            self.assertNotIn(" Or Under ",
+                             pick_before.get("market") or "", eid)
             self.assertNotIn(" Or Under ",
                              pick_after.get("market") or "", eid)
 

@@ -78,14 +78,14 @@ class TestCleanBoard(unittest.TestCase):
 
 
 class TestR17(unittest.TestCase):
-    # Rule 17 never-Under preserved (14 Dec 2026 conflict
-    # resolution): every Under-direction shape below is a HARD
-    # R17 FAIL, exit 1. These tests pin classifier + ban.
+    # Rule 17 HARD (preserved 14 Dec 2026): every Under-direction
+    # shape below FAILs R17, exit 1, labelled or not.
     def test_second_half_total_under_is_under(self):
         v = verdict(market="2nd Half - Total", market_family="totals", outcome="Under 2.5")
         code, out = run_validator([v])
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL R17", out)
+        self.assertIn("rule 17", out)
 
     def test_second_half_away_team_total_under_is_under(self):
         v = verdict(market="2nd Half - Away Team Total", market_family="team_totals",
@@ -93,12 +93,14 @@ class TestR17(unittest.TestCase):
         code, out = run_validator([v])
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL R17", out)
+        self.assertIn("rule 17", out)
 
     def test_both_halves_over_no_is_under(self):
         v = verdict(market="Both Halves Over 1.5", market_family="both_halves", outcome="No")
         code, out = run_validator([v])
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL R17", out)
+        self.assertIn("rule 17", out)
 
     def test_double_chance_and_total_under_is_under(self):
         v = verdict(market="Double Chance & Total", market_family="totals",
@@ -106,6 +108,7 @@ class TestR17(unittest.TestCase):
         code, out = run_validator([v])
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL R17", out)
+        self.assertIn("rule 17", out)
 
     def test_over_is_not_under(self):
         v = verdict(market="Over/Under", outcome="Over 2.5")
@@ -130,7 +133,8 @@ class TestR17(unittest.TestCase):
                 code, out = run_validator([v])
                 self.assertEqual(code, 1, out)
                 self.assertIn("FAIL R17", out)
-        
+                self.assertIn("rule 17", out)
+
     def test_goal_bounds_team_variant_goals_happen_is_not_under(self):
         v = verdict(market="Goal Bounds - Away", market_family="goal_bounds", outcome="2-3+")
         code, out = run_validator([v])
@@ -144,6 +148,7 @@ class TestR17(unittest.TestCase):
         code, out = run_validator([v])
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL R17", out)
+        self.assertIn("rule 17", out)
 
     def test_to_score_in_both_halves_yes_is_not_under(self):
         v = verdict(market="Home To Score In Both Halves", market_family="halves",
@@ -182,7 +187,8 @@ class TestR17(unittest.TestCase):
                 code, out = run_validator([v])
                 self.assertEqual(code, 1, out)
                 self.assertIn("FAIL R17", out)
-        
+                self.assertIn("rule 17", out)
+
     def test_gg_ng_variant_names_with_yes_outcome_are_not_under(self):
         # R17 predicate, asserted directly: the Yes side of a GG/NG
         # variant is not Under-direction. A2: btts is a kept family

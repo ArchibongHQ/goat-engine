@@ -2,13 +2,15 @@
 """P0 LIVE integration (Peter override 14 Dec 2026 02:16 WAT).
 
 Don't shadow: the P0 rivals go live on today's board.
-  * shadow_books global-argmax is the LIVE selection path: per fixture
-    the argmax candidate (combined score, every family) replaces the
-    story-assigned pick -- restricted to non-Under-direction
-    candidates. Rule 17 never-Under is preserved (14 Dec 2026
-    conflict resolution): an Under argmax pivots to the best
-    non-Under alternative, recorded pivoted/original_under_market,
-    and validator R17 stays HARD FAIL for any Under selection.
+  * shadow_books global-argmax is the LIVE selection path, CONSTRAINED
+    by rule 17 (14 Dec 2026 conflict resolution: go-live audit vs the
+    standing never-Under rule -- pivot Unders, preserve the rule, never
+    silently allow): per fixture the best NON-Under candidate (combined
+    score, every family) replaces the story-assigned pick. When the
+    unrestricted argmax is Under-direction it pivots to that best
+    non-Under candidate and records pivoted/original_under_market.
+    Validator R17 / checklist an-no-under stay HARD FAIL on any shipped
+    Under selection.
   * devig Shin (3-way) / power (otherwise) is the LIVE fair price:
     implied_prob / raw_edge are repriced from the picked market's full
     outcome set in events.json (devig_shadow.shadow_record, decides
@@ -88,18 +90,17 @@ def devig_live_record(event, verdict, date):
     return rec
 
 
-
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 
 
 def is_under_pick(market, outcome, family=None):
     """Under-direction, mirroring validate_board.is_under (R17 HARD).
 
-    One classifier contract: any pick this returns True for must
-    never ship; the global-argmax pool excludes it and pivot_unders
-    replaces a shipped one. Corners Under counts (validator arm via
-    Total/Over/Under name), Both Halves Over No counts, Or Under
-    combos count."""
+    One classifier contract: a pick this returns True for must never
+    ship. The constrained argmax pool excludes it, so a shipped Under
+    can only come from a path that bypassed this selector -- and R17
+    FAILs it. Corners/cards Total Under counts, Both Halves Over No
+    counts, Or Under combos count, Win Either Half No counts."""
     m, o = (market or ""), str(outcome or "")
     fam = (family or "").strip().lower()
     if "Both Halves Under" in m and o == "Yes":
@@ -125,6 +126,20 @@ def is_under_pick(market, outcome, family=None):
     if "Result" in m and "Total Goals" in m and "Under" in o:
         return True
     return False
+
+
+def _cand_is_under(c):
+    """Candidate Under check: explicit driver flag OR R17 classifier."""
+    ref = c.get("ref") if isinstance(c.get("ref"), dict) else {}
+    if c.get("under") is True or ref.get("under") is True:
+        return True
+    if (c.get("direction") or ref.get("direction") or "") == "under":
+        return True
+    return is_under_pick(c.get("market") or ref.get("market_name")
+                         or ref.get("market"),
+                         c.get("outcome") or ref.get("outcome"),
+                         c.get("family") or ref.get("family"))
+
 
 
 def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
@@ -233,7 +248,12 @@ def pivot_unders(verdicts, cand_by_eid, events_by_id=None, date=None):
 
 
 def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env=None):
-    """Swap each SELECTION verdict to its global-argmax candidate.
+    """Swap each SELECTION verdict to its best NON-Under candidate.
+
+    Constrained global argmax: the unrestricted argmax is computed
+    for the pivot record; when it is Under-direction the shipped pick
+    pivots to the highest-combined-score non-Under candidate and
+    records pivoted/original_under_market (rule 17/18).
 
     Returns (report, shadow_rows, devig_records). Mutates verdicts only
     when enabled; shadow rows are always built (paired record)."""
@@ -243,6 +263,7 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
     live = enabled(env)
     rep = {"live": live, "date": date, "fixtures": len(verdicts),
            "swapped": 0, "unchanged": 0, "under_live": 0,
+           "pivoted": 0, "under_argmax": 0, "no_non_under": 0,
            "no_candidates": 0, "swap_blocked": {}, "devig_repriced": 0,
            "devig_unpriced": 0, "story_exact": 0, "story_aligned": 0}
     shadow_rows, devig_records = [], []
@@ -260,48 +281,93 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
         dp_list, model = gm.normalise_candidates(entry)
         pool = [c for c in dp_list
                 if _num(c.get("combined_score")) is not None
-                and _num(c.get("odds")) and c["odds"] > 1.0
-                and not is_under_pick(c.get("market"), c.get("outcome"),
-                                      c.get("family"))]
+                and _num(c.get("odds")) and c["odds"] > 1.0]
         if not pool:
             rep["no_candidates"] += 1
             continue
-        best = max(pool, key=lambda c: c["combined_score"])
+        unrestricted = max(pool, key=lambda c: c["combined_score"])
+        non_under_pool = [c for c in pool if not _cand_is_under(c)]
         live_pick = {"market": v.get("market"), "outcome": v.get("outcome"),
                      "combined_score": v.get("combined_score"),
                      "odds": v.get("odds"), "confidence": v.get("confidence")}
         shadow_rows.extend(sb.build_shadow_rows(eid, date, pool, live_pick))
-        under = gm._is_under_candidate(best.get("ref") or best)
+        if not non_under_pool:
+            # No legal landing: keep the story pick; if it is Under,
+            # R17 FAILs honestly -- never silently allow.
+            rep["no_non_under"] += 1
+            if live and is_under_pick(v.get("market"), v.get("outcome"),
+                                      v.get("market_family")):
+                rep["under_live"] += 1
+            continue
+        best = max(non_under_pool, key=lambda c: c["combined_score"])
+        under_argmax = _cand_is_under(unrestricted)
+        if under_argmax:
+            rep["under_argmax"] += 1
+        original_under = None
+        if under_argmax:
+            original_under = "%s %s @%s" % (
+                unrestricted.get("market"), unrestricted.get("outcome"),
+                unrestricted.get("odds"))
         same = (best.get("market"), best.get("outcome")) == (v.get("market"), v.get("outcome"))
+        swap_ok = same
         if live and not same:
             counts = {}
             ok = gm._swap_pick(
                 v, best, model, events_by_id.get(eid),
-                "P0 LIVE global-argmax (owner override 14 Dec 2026): "
-                "unrestricted argmax over %d candidates, Under-direction "
-                "allowed; story assignment is a label, not the selector."
-                % len(pool), counts)
+                "P0 LIVE constrained global-argmax (14 Dec 2026): best "
+                "non-Under candidate over %d candidates (%d non-Under); "
+                "rule 17 never-Under preserved%s; story assignment is "
+                "a label, not the selector."
+                % (len(pool), len(non_under_pool),
+                   "; Under argmax %s pivoted" % original_under
+                   if original_under else ""), counts)
+            swap_ok = bool(ok)
             if ok:
                 rep["swapped"] += 1
                 v["rationale"] = (
-                    "Assigned market: %s %s @ %.2f. P0 LIVE global-argmax: "
-                    "highest combined score (%.2f) over %d candidates, "
-                    "all families and directions eligible."
+                    "Assigned market: %s %s @ %.2f. P0 LIVE constrained "
+                    "global-argmax: highest combined score (%.2f) over "
+                    "%d non-Under candidates, all families eligible.%s"
                     % (v["market"], v["outcome"], v["odds"],
-                       best["combined_score"], len(pool)))
+                       best["combined_score"], len(non_under_pool),
+                       " Pivoted from Under argmax %s (rule 17)."
+                       % original_under if original_under else ""))
             else:
                 for k, n in counts.items():
                     rep["swap_blocked"][k] = rep["swap_blocked"].get(k, 0) + n
         elif same:
             rep["unchanged"] += 1
         if live:
-            v["p0_live"] = {"selector": "global_argmax",
-                            "under_direction": bool(under and (same or rep)),
-                            "pool_size": len(pool),
-                            "argmax_combined_score": best["combined_score"]}
-            # under flag reflects the shipped pick, not just the argmax
-            v["p0_live"]["under_direction"] = gm._board_pick_is_under(v)
-            if v["p0_live"]["under_direction"]:
+            shipped_under = is_under_pick(
+                v.get("market"), v.get("outcome"), v.get("market_family"))
+            pivoted_here = bool(original_under and swap_ok
+                                and not shipped_under)
+            if pivoted_here:
+                rep["pivoted"] += 1
+                v["pivoted"] = True
+                v["original_under_market"] = original_under
+                v["pivot_record"] = {
+                    "original_under_market": original_under,
+                    "pivoted_to": "%s %s" % (v.get("market"),
+                                             v.get("outcome")),
+                    "reason": "rule 17 never-Under: Under argmax pivoted "
+                              "to best non-Under candidate",
+                    "unrestricted_argmax_score":
+                        unrestricted["combined_score"],
+                    "non_under_pool_size": len(non_under_pool)}
+            v["p0_live"] = {
+                "selector": "global_argmax_constrained_non_under",
+                "under_direction": bool(shipped_under),
+                "pool_size": len(pool),
+                "non_under_pool_size": len(non_under_pool),
+                "argmax_combined_score": best["combined_score"],
+                "unrestricted_argmax": {
+                    "market": unrestricted.get("market"),
+                    "outcome": unrestricted.get("outcome"),
+                    "combined_score": unrestricted["combined_score"],
+                    "under_direction": bool(under_argmax)},
+                "pivoted_from_under": pivoted_here}
+            if shipped_under:
                 rep["under_live"] += 1
             sp = v.get("story_pick") or {}
             exact = (v.get("market"), v.get("outcome")) == (sp.get("market"), sp.get("outcome"))
@@ -384,7 +450,7 @@ def claims_table():
 def bundle_commit(verdicts, date, run_dir):
     """Commit the board bundle to the hash-chained ledger (live)."""
     import daily_bundle_ledger as ledger
-    bundle = {"date": date, "selector": "p0_live_global_argmax",
+    bundle = {"date": date, "selector": "p0_live_global_argmax_constrained_non_under",
               "picks": [{"eventId": v.get("eventId"), "market": v.get("market"),
                          "outcome": v.get("outcome"), "odds": v.get("odds")}
                         for v in verdicts if v.get("verdict") == "SELECTION"]}
@@ -438,8 +504,10 @@ def main(argv=None):
         if isinstance(doc, dict):
             doc["verdicts"] = verdicts
             doc["p0_live"] = {k: rep[k] for k in
-                              ("live", "swapped", "under_live", "story_exact_rate",
-                               "story_aligned_rate", "devig_repriced")}
+                              ("live", "swapped", "under_live", "pivoted",
+                               "under_argmax", "no_non_under",
+                               "story_exact_rate", "story_aligned_rate",
+                               "devig_repriced")}
         with open(vpath, "w") as f:
             json.dump(doc, f)
         rep["bundle_ledger"] = bundle_commit(verdicts, args.date, args.run_dir)
@@ -453,6 +521,7 @@ def main(argv=None):
         json.dump(rep, f, indent=1, sort_keys=True, default=str)
     print(json.dumps({k: rep[k] for k in
                       ("live", "fixtures", "swapped", "unchanged", "under_live",
+                       "pivoted", "under_argmax", "no_non_under",
                        "no_candidates", "swap_blocked", "devig_repriced",
                        "devig_unpriced", "story_exact_rate", "story_aligned_rate")},
                      indent=1))

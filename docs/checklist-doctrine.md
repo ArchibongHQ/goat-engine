@@ -10,35 +10,35 @@ apart, so no gate can be silently weakened or strengthened by editing one
 file. Reclassifying an item is a doctrine change: it needs explicit owner
 approval and the validator change in the same pull request.
 
-## Live doctrine — global argmax live, never-Under preserved (14 Dec 2026)
+## Live doctrine — constrained global argmax, never-Under preserved (14 Dec 2026)
 
-Conflict resolution: the audit implementations go **live on today's
-board, not shadow**, and the never-Under standing rule is preserved.
-Story assignment no longer gates the pick (global argmax over every
-non-Under candidate); an Under argmax pivots to the best non-Under
-alternative. Owner:
+Conflict resolution (go-live audit vs standing never-Under): the
+constrained global argmax goes **live**, story assignment no longer
+gates the pick, but rule 17 stands — an Under argmax pivots to the
+best non-Under candidate, original recorded. Owner:
 Peter Archibong (decision), analysis owner (validator/checklist
 implementation). Dated 2026-12-14, review by 2026-12-21.
 
 What changed, and only this:
 
-- **R17 / `an-no-under` (HARD/blocking):** Under-direction selections
-  never ship. Validator R17 is a HARD FAIL on any Under selection;
-  pivots record `pivoted` + `original_under_market`. Zero Unders PASS.
+- **R17 / `an-no-under` (HARD/blocking):** any Under-direction
+  selection FAILs, labelled or not. PASS evidence names 0 Unders and
+  the pivoted-from-Under count.
 - **R29 story gate:** a story deviation (`story_unaligned`,
   `no_story_pick`, `odds_implied_only`) is a labelled record under
   global argmax — WARN when the violation itself is in `gate_labels`
   or a doctrine marker is stamped, **FAIL when unlabelled** (mirroring
   R27). `story_disagrees_untruthful` is dishonesty and always FAILs.
 - **V-S1/V-S2/V-F1 (story validator):** no-story / global-argmax picks
-  and Under selections are labelled WARNs, not FAILs. A retired or
-  unknown story name still FAILs V-S1.
+  are labelled WARNs; Under selections FAIL (V-S2/V-F1, rule 17). A
+  retired or unknown story name still FAILs V-S1.
 - **Contract for the selector/pipeline wiring:** stamp ONE of
-  `gate_labels` containing `global_argmax` / `under_allowed` (or the
-  `doctrine:`-prefixed forms), `doctrine` / `selection_doctrine` /
-  `doctrine_mode` / `selection_mode` naming global-argmax/under-allowed,
+  `gate_labels` containing `global_argmax` (or the
+  `doctrine:`-prefixed form), `doctrine` / `selection_doctrine` /
+  `doctrine_mode` / `selection_mode` naming global-argmax,
   `global_argmax=true`, `argmax_rank`, or the integration
-  wiring's `p0_live.selector = "global_argmax"` (PR #260) on doctrine picks. The
+  wiring's `p0_live.selector = "global_argmax_constrained_non_under"`
+  on doctrine picks, plus `pivoted`/`original_under_market` on pivots. The
   validator accepts every spelling, so a wiring spelling choice can
   never withhold a live board; stamping nothing on a story-deviating
   pick is the unlabelled-violation FAIL.
