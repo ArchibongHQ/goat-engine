@@ -364,7 +364,13 @@ def ev_rank_key(leg):
     missing is never zero, never first."""
     ev = point_ev(leg)
     lb = ev_lower_bound(leg)
-    neg_tier = 1 if (ev is not None and ev < 0) else 0
+    # Negative calibrated value edge is negative value too, even when
+    # confidence*odds arithmetic disagrees: such a leg never fills a
+    # clean slip ahead of a non-negative-value leg (data-rich route
+    # rule: route-ins never pad negative value).
+    value_edge = _num(leg.get("value_edge")) if isinstance(leg, dict) else None
+    neg_tier = 1 if ((ev is not None and ev < 0)
+                     or (value_edge is not None and value_edge < 0)) else 0
     return (neg_tier, 1 if lb is None else 0,
             -(lb if lb is not None else 0.0))
 
