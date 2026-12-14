@@ -60,3 +60,53 @@ green/red claim is made. Workaround for whoever pushes: read the
 Actions tab / `gh run list` with an authenticated session, or the
 commit status on the PR page, before claiming CI evidence. Local
 targeted-suite results are not CI evidence.
+
+## 14 Dec 2026 cron body patches (permanent record)
+
+The four patched daily bodies applied 14 Dec 2026 are synced live ->
+repo byte-for-byte (frontmatter + body). Verified read-only
+14 Dec ~12:17 WAT via `cron.status` / `cron.list` and disk-copy body
+hashes (body = bytes after the frontmatter `---`):
+
+| Job | Enabled | Next run (WAT) | Body bytes | Body SHA-256 |
+|---|---|---|---|---|
+| daily-oracle-prep | true | Mon 14 Dec 2026 22:00 | 8,263 | `b9804bf3f50046414d9f119469bd67388a8e8e421b04281c200066f03ecb2a4e` |
+| daily-oracle-early-pass | true | Mon 14 Dec 2026 22:00 | 18,225 | `6df2453ba48dede701c1efc8f80dd9fd7000a0ebabb2e64143825e05bfddd77a` |
+| daily-oracle-pipeline (main) | true | Tue 15 Dec 2026 01:00 | 60,880 | `d597b6fdbaada7e6f663d361c96bc66f98c272e6c5b1810a11414980f656bca5` |
+| daily-oracle-midday-refresh | **false (held 14 Dec)** | null | 17,331 | `9d430e6beb8929b15dfa22060583dbc1c6334349c4abcd7ec455816291c1bd45` |
+
+Apply proof: each disk-copy body SHA-256 equals the patched body file
+SHA-256 from the 14 Dec patch slice. Disk-copy mtimes (WAT):
+prep 11:02:30, early 11:03:49, midday 11:03:07, main 11:06:48.
+The main body was therefore applied at ~11:06 WAT, after the
+11:01-11:05 apply-proof note that recorded it as built-not-applied;
+that note is superseded by the hash equality above (re-verified
+~11:58 and ~12:17 WAT). Do not re-apply the main body.
+
+Frontmatter: identical to the previous repo copies for prep, early
+and main. Midday differs in exactly one line: `enabled: false`
+(held), where the previous repo copy said `enabled: true`.
+
+Anchors verified in the synced bodies: prep `02:00 run` 0;
+early `WITHHELD` 7, `Slip eligibility is separate` 0,
+`story selector LIVE step` 0; main `WITHHELD` 9, `02:00 run` 0;
+midday `INFORMATION-ONLY DROPS` 1, `news_invalidates` 1,
+`market_no_longer_offered` 1, `REVISED-BOARD RUN-ROOT RULE` 1,
+`FLAG-ONLY` 1, `02:00 pipeline` 0, `supported legs only` 0.
+Secret scan of the four synced files (bot-token, bearer, API-key
+assignment, GitHub-token and `sk-` patterns): 0 matches.
+
+Midday re-enable proof gate (Tue 15 Dec, before 12:00 WAT): midday
+stays disabled until the coordinator verifies, in order — still
+disabled with next run null and last run Sun 13 Dec 13:15:20 WAT;
+body SHA still `9d430e6b...c1bd45` with the anchors above; the
+information-only-drop clauses present; the run-root rule checked
+against the latest delivered Tue board; Peter's authority still
+standing and the morning board actually delivered. Enable is then
+`enabled: true` only, no body edit in the same change, with
+immediate read-back showing enabled and next run Tue 15 Dec
+12:00 WAT (any other next run = disable again and report), final
+verify by 11:45 WAT, hands off from 11:55 except to disable, and
+fired/not-fired confirmed ~12:05 WAT. After a successful enable,
+this record's midday `enabled: false` line is historical; a
+follow-up sync records the enabled state.
