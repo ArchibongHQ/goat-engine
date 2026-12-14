@@ -1,0 +1,299 @@
+{
+  "_doc": "H2 checklist classification (14 Dec 2026). Metadata only: class mirrors the existing blocking flag in run_checklist.json exactly; validator behaviour is unchanged. HARD = blocking, SOFT = non-blocking. Reclassifying an item is a doctrine change and needs explicit owner approval plus a validator change in the same PR.",
+  "dated": "2026-12-14",
+  "source": "files/run_checklist.json",
+  "items": [
+    {
+      "id": "acq-srl",
+      "stage": "A. Acquisition & identity",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "data-acquisition owner"
+    },
+    {
+      "id": "acq-count",
+      "stage": "A. Acquisition & identity",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "data-acquisition owner"
+    },
+    {
+      "id": "acq-identity",
+      "stage": "A. Acquisition & identity",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "data-acquisition owner"
+    },
+    {
+      "id": "acq-enrich",
+      "stage": "A. Acquisition & identity",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "data-acquisition owner"
+    },
+    {
+      "id": "acq-xg-fresh",
+      "stage": "A. Acquisition & identity",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "data-acquisition owner"
+    },
+    {
+      "id": "acq-fd-proof",
+      "stage": "A. Acquisition & identity",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "data-acquisition owner"
+    },
+    {
+      "id": "an-checklist",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-corners-priced",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-no-under",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-dnb",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-halves",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-halves-data",
+      "stage": "B. Analysis correctness",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-rule21",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-score",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-previews",
+      "stage": "B. Analysis correctness",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-scored-share",
+      "stage": "B. Analysis correctness",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "an-verifier",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "slip-build",
+      "stage": "C. Slips & booking",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "booking owner"
+    },
+    {
+      "id": "slip-merge",
+      "stage": "C. Slips & booking",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "booking owner"
+    },
+    {
+      "id": "slip-validate",
+      "stage": "C. Slips & booking",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "booking owner"
+    },
+    {
+      "id": "book-live",
+      "stage": "C. Slips & booking",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "booking owner"
+    },
+    {
+      "id": "book-buffer",
+      "stage": "C. Slips & booking",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "booking owner"
+    },
+    {
+      "id": "book-verify",
+      "stage": "C. Slips & booking",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "booking owner"
+    },
+    {
+      "id": "rep-build",
+      "stage": "D. Report & delivery",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "delivery owner"
+    },
+    {
+      "id": "rep-fixtures",
+      "stage": "D. Report & delivery",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "delivery owner"
+    },
+    {
+      "id": "rep-calib",
+      "stage": "D. Report & delivery",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "delivery owner"
+    },
+    {
+      "id": "rep-deliver",
+      "stage": "D. Report & delivery",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "delivery owner"
+    },
+    {
+      "id": "wa-deliver",
+      "stage": "D. Report & delivery",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "delivery owner"
+    },
+    {
+      "id": "st-story-rules",
+      "stage": "B. Analysis correctness",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "st-shadow",
+      "stage": "B. Analysis correctness",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "st-promotion",
+      "stage": "B. Analysis correctness",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "analysis owner"
+    },
+    {
+      "id": "st-story-line",
+      "stage": "D. Report & delivery",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "delivery owner"
+    }
+  ],
+  "current_fails_2026_12_14": [
+    {
+      "id": "acq-xg-fresh",
+      "class": "SOFT",
+      "evidence": "xg_join_2026-12-14.json missing - the xG join never ran; board shipped goals-only",
+      "owner": "data-acquisition owner",
+      "fix_by": "2026-12-21",
+      "fix": "wire the 22:00 prep xG join into the 14 Dec run path or record the loud failure in the run log; verify xg_join_<date>.json status ok on the next run"
+    },
+    {
+      "id": "an-scored-share",
+      "class": "SOFT",
+      "evidence": "scored_share.json missing or corrupt - board header carries no scored-share figure",
+      "owner": "analysis owner",
+      "fix_by": "2026-12-21",
+      "fix": "emit scored_share.json in the merge step and fail the header render loudly when it is absent"
+    },
+    {
+      "id": "rep-fixtures",
+      "class": "SOFT",
+      "evidence": "all_fixtures_2026-12-14.html missing from the run folder - fixtures file withheld, board unaffected",
+      "owner": "delivery owner",
+      "fix_by": "2026-12-21",
+      "fix": "root-cause step 9B on the 14 Dec run and add its exit status to the delivery log"
+    }
+  ],
+  "anomalies_flagged_not_changed": [
+    {
+      "id": "st-story-rules",
+      "note": "SOFT (non-blocking) although its title includes no-Under; the HARD no-Under gate is an-no-under. Flagged for owner review; not reclassified here because that would change validator behaviour."
+    },
+    {
+      "id": "slip-validate",
+      "note": "HARD, but a 14 Dec WARN was recorded with validator exit 0; WARN on a HARD item ships labelled and must carry owner+fix date like a SOFT FAIL."
+    }
+  ]
+}
