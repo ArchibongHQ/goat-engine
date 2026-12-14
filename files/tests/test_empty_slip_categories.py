@@ -22,10 +22,12 @@ import build_telegram_codes_message as telegram  # noqa: E402
 CONFIG = os.path.join(STAGE, "slips_config.json")
 
 
-def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier=""):
+def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier="",
+         raw_prob=70.0):
     return {"market": market, "market_id": str(market_id),
             "specifier": specifier, "outcome": outcome, "odds": odds,
-            "raw_prob": 70.0, "combined_score": 60.0, "confidence": 68.0,
+            "raw_prob": raw_prob, "combined_score": 60.0,
+            "confidence": 68.0,
             "value_edge": edge, "raw_edge": edge,
             "implied_prob": 100.0 / odds,
             "score_breakdown": {"edge": 50.0 + edge, "confidence": 68,
@@ -97,9 +99,13 @@ def family_board(n=14):
             "double_chance": {"best_line": line(
                 "Double Chance", "10", "Home or Draw", odds=1.30,
                 edge=1.0)},
+            # raw_prob coherent with the claimed edge: family
+            # candidates rank on the post-normalise (shrunk) edge
+            # since 14 Dec 2026, so an incoherent raw 70.0 at
+            # implied 69.0 would shrink below the both_halves line.
             "halves": {"best_line": line(
                 "2nd Half - Double Chance", "85", "Home or Draw",
-                odds=1.45, edge=8.5 - i * 0.1)},
+                odds=1.45, edge=8.5 - i * 0.1, raw_prob=77.0)},
             "both_halves": {"best_line": line(
                 "Both Halves Under X.5", "59", "No", odds=1.55,
                 edge=3.0, specifier="total=1.5")},

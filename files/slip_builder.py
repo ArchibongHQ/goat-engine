@@ -2212,6 +2212,27 @@ def _leg_truth(leg, v, normalise=True):
     return leg
 
 
+def _restore_recorded_best_line_raw_prob(leg, line):
+    """R19 (14 Dec 2026): a best-line leg's raw_prob is an exact copy
+    of the recorded best_line raw_prob -- that is the validator's
+    contract. A best_line that was never normalised at merge (family
+    not selected; the P0 global-argmax swap does not normalise
+    evaluated_families) records the unshrunk claim, so _leg_truth's
+    coherence normalise shrank the leg copy only (Halves 10:
+    Chrobry Glogow 56.3 vs recorded 70.1, Psim Yogyakarta 50.8 vs
+    60.5) and R19 failed a truthful leg. Restore the recorded value;
+    the shrink stays disclosed in halves_shrunk_prob /
+    raw_prob_unshrunk and in confidence/value_edge, which remain on
+    the shrunk basis. An already-normalised best_line records the
+    shrunk value, so this is a no-op there -- never a double shrink,
+    and the gate is not weakened: the leg must still match the
+    recorded source exactly."""
+    recorded = _num(line.get("raw_prob"))
+    if recorded is not None:
+        leg["raw_prob"] = recorded
+    return leg
+
+
 def _family_synthetic_leg(v, fam, line):
     """A verdict-shaped leg for a family best line. Carries the exact
     bookAs triple (market_id / market_name / specifier /
@@ -2254,6 +2275,7 @@ def _family_synthetic_leg(v, fam, line):
     leg["rationale"]=v.get("rationale")
     leg["story_pick"]=v.get("story_pick")
     _leg_truth(leg, v)
+    _restore_recorded_best_line_raw_prob(leg, line)
     if v.get("track") is not None:
         leg["track"] = v["track"]
     return leg
@@ -2301,7 +2323,11 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             leg = _family_synthetic_leg(v, fam, line)
             if not whitelist_check(leg, cfg)[0]:
                 continue
-            options.append((float(line["value_edge"]), leg, "best_line"))
+            # Rank on the leg's post-normalise edge, never the stale
+            # claimed best_line edge (14 Dec: claimed 16.6 vs shrunk
+            # 7.5 on the Chrobry halves line).
+            options.append((_num(leg.get("value_edge")) or 0.0,
+                            leg, "best_line"))
         if not options:
             continue
         options.sort(key=lambda o: (penalty_pts(o[1]), -o[0],
@@ -2741,6 +2767,7 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
     if v.get("track") is not None:
         leg["track"] = v["track"]
     _leg_truth(leg, v)
+    _restore_recorded_best_line_raw_prob(leg, line)
     # F5b: a synthetic totals leg gets its sharp edge + report-only
     # flag exactly like a selected leg (the line is an Over 1.5
     # totals leg, so the Pinnacle 1X2 mapping covers it). With
