@@ -35,6 +35,16 @@ class ShaGateWiring(unittest.TestCase):
                 self.assertLess(text.index("GOAT_SHA_GATE=refuse"),
                                 text.index("C-PLUS SUPERSEDES"))
 
+    def test_sync_runs_before_preflight(self):
+        # Ordering fix (14 Dec 2026): fresh run folder has no gate
+        # modules, so sync_run_folder.py must precede preflight.
+        for name in (EARLY, MAIN):
+            with self.subTest(cron=name):
+                text = body(name)
+                self.assertIn("sync_run_folder.py", text)
+                self.assertLess(text.index("sync_run_folder.py"),
+                                text.index("GOAT_SHA_GATE=refuse"))
+
     def test_sha_gate_fail_stops_and_is_never_silent(self):
         for name in (EARLY, MAIN):
             with self.subTest(cron=name):
