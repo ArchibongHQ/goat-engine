@@ -217,25 +217,68 @@ def push_split(v, raw=None):
     probability); Draw No Bet records the conditional
     P(win)/(1-P(draw)). Neither is a hit rate. This recovers the
     unconditional split; explicit DNB p_win/p_draw win when present.
-    """
+
+    14 Dec 2026 audit: on whole-line picks whose candidate carried
+    no p_push (Teplice Home +2.0, Crystal Palace U21 Home 0) the old
+    code treated raw_prob as P(win), folding the push mass into
+    "Win" (79.0 printed vs true 71.1). The explicit unconditional
+    p_win those verdicts do carry recovers the push exactly:
+    push = 2*(raw - p_win) on whole lines, and for DNB
+    push = 100 - p_win/raw_prob. When neither p_push nor p_win is
+    recorded the split is UNKNOWN (known=False): the value
+    probability must never be printed as a win probability."""
     if raw is None:
         raw = _num(v.get("raw_prob"))
     if raw is None:
         return None
+    try:
+        import metric_definitions as _md
+        push_capable = _md.is_push_capable(v)
+    except Exception:
+        push_capable = is_dnb(v)
     push = push_prob(v)
+    explicit_win = _pct(v.get("p_win"))
+    source = "recorded"
     if is_dnb(v):
-        explicit = _pct(v.get("p_win"))
-        # After a first normalise p_win is already unconditional;
-        # before it, the drivers record the selected side's win prob.
-        win = explicit if explicit is not None \
-            and explicit + push <= 100.5 else raw * (100.0 - push) / 100.0
+        if push:
+            win = explicit_win if explicit_win is not None \
+                and explicit_win + push <= 100.5 \
+                else raw * (100.0 - push) / 100.0
+        elif explicit_win is not None and raw > 0:
+            # raw is conditional: win+lose = win / (raw/100).
+            recovered = 100.0 - explicit_win / (raw / 100.0)
+            if 0.5 < recovered < 60.0 \
+                    and explicit_win + recovered <= 100.5:
+                win, push, source = explicit_win, recovered, \
+                    "recovered_from_p_win"
+            else:
+                return {"win": raw, "push": 0.0, "lose": 100.0 - raw,
+                        "known": False, "source": "unknown"}
+        else:
+            return {"win": raw, "push": 0.0, "lose": 100.0 - raw,
+                    "known": False, "source": "unknown"}
     elif push:
         win = raw - 0.5 * push
+    elif push_capable:
+        if explicit_win is not None:
+            recovered = 2.0 * (raw - explicit_win)
+            if 0.5 < recovered and explicit_win + recovered <= 100.5:
+                win, push, source = explicit_win, recovered, \
+                    "recovered_from_p_win"
+            elif abs(raw - explicit_win) <= 0.6:
+                win, source = explicit_win, "recorded_zero_push"
+            else:
+                return {"win": raw, "push": 0.0, "lose": 100.0 - raw,
+                        "known": False, "source": "unknown"}
+        else:
+            return {"win": raw, "push": 0.0, "lose": 100.0 - raw,
+                    "known": False, "source": "unknown"}
     else:
         win = raw
     win = min(max(win, 0.0), max(0.0, 100.0 - push))
     lose = max(0.0, 100.0 - win - push)
-    return {"win": win, "push": push, "lose": lose}
+    return {"win": win, "push": push, "lose": lose,
+            "known": True, "source": source}
 
 
 def ev_pts(win_pct, push_pct, odds):
@@ -311,6 +354,8 @@ def candidate_ev(c):
     if is_halves(c):
         raw = shrink_halves_prob(raw, implied)
     split = push_split(c, raw=raw)
+    if not split.get("known", True):
+        return None  # push split unknown: EV unknown, never folded
     return ev_pts(split["win"], split["push"], odds)
 
 
@@ -388,15 +433,28 @@ def normalise(v):
                 v["both_halves_shrunk_prob"] = raw
     v["raw_prob"] = round(raw, 1)
     split = push_split(v, raw=raw)
+    split_known = split.get("known", True)
+    v["push_split_known"] = split_known
+    # Provenance survives re-normalise: a split recovered from
+    # p_win on the first pass reads "recorded" on the second.
+    if not (v.get("push_split_source") == "recovered_from_p_win"
+            and split.get("source") == "recorded"):
+        v["push_split_source"] = split.get("source")
     discount = band_discount(implied)
     thin_discount = THIN_DISCOUNT_PTS if is_thin(v) else 0.0
     v["thin_discount_pts"] = thin_discount
+    # Unknown split: split["win"] is the value probability, so the
+    # calibrated number stays on the value basis and is labelled
+    # as such -- it is not a true win probability (14 Dec audit).
     win_cal = round(min(split["win"],
                         max(0.0, split["win"] - discount
                             - thin_discount)), 1)
     odds = _num(v.get("odds"))
-    ev = ev_pts(split["win"], split["push"], odds)
-    if is_dnb(v) and split["push"] < 100.0:
+    ev = ev_pts(split["win"], split["push"], odds) if split_known \
+        else None
+    if not split_known:
+        value_basis = win_cal
+    elif is_dnb(v) and split["push"] < 100.0:
         value_basis = win_cal / (100.0 - split["push"]) * 100.0
     else:
         value_basis = win_cal + 0.5 * split["push"]
@@ -409,26 +467,43 @@ def normalise(v):
         "f7_interim_fitted_uplift_not_credited") + (
         "+thin_discount_5" if thin_discount else "")
     v["confidence"] = win_cal
-    v["confidence_basis"] = "calibrated_unconditional_win_prob"
+    v["confidence_basis"] = (
+        "calibrated_unconditional_win_prob" if split_known else
+        "calibrated_value_prob_push_split_unknown")
     v["raw_edge"] = round(raw - implied, 1)
     v["value_edge"] = round(value_basis - implied, 1)
     v["ev_value"] = ev
     v["negative_ev"] = bool(ev is not None and ev < 0)
     v["edge_basis"] = "calibrated_ev"
     # Unconditional split, printed wherever confidence is printed.
-    v["p_win_pct"] = round(split["win"], 1)
-    v["p_push_pct"] = round(split["push"], 1)
-    v["p_lose_pct"] = round(split["lose"], 1)
-    # p_push stays a fraction on the verdict (driver/merge
-    # convention); p_push_pct is the percent form.
-    v["p_push"] = round(split["push"] / 100.0, 4)
-    v["p_lose"] = round(split["lose"] / 100.0, 4)
-    if split["push"] or is_dnb(v):
+    # Unknown split: every split field is None -- a fabricated
+    # win/lose pair is exactly the folded-push defect.
+    if split_known:
+        v["p_win_pct"] = round(split["win"], 1)
+        v["p_push_pct"] = round(split["push"], 1)
+        v["p_lose_pct"] = round(split["lose"], 1)
+        try:
+            import metric_definitions as _md
+            v["p_conditional_win_pct"] = _md.conditional_win_pct(
+                split["win"], split["push"])
+        except Exception:
+            v["p_conditional_win_pct"] = None
+        # p_push stays a fraction on the verdict (driver/merge
+        # convention); p_push_pct is the percent form.
+        v["p_push"] = round(split["push"] / 100.0, 4)
+        v["p_lose"] = round(split["lose"] / 100.0, 4)
+    else:
+        v["p_win_pct"] = v["p_push_pct"] = v["p_lose_pct"] = None
+        v["p_conditional_win_pct"] = None
+        v["p_push"] = None
+        v["p_lose"] = None
+        v["p_win"] = None
+    if split_known and (split["push"] or is_dnb(v)):
         # p_win is the selected leg's unconditional win probability
         # on push markets (DNB/AH/whole-line totals). On no-push
         # markets the recorded p_win keeps its driver meaning.
         v["p_win"] = round(split["win"] / 100.0, 4)
-    if is_dc_or_dnb(v):
+    if split_known and is_dc_or_dnb(v):
         v["p_win_dc"] = round(split["win"], 1)
         v["dc_basis"] = ("unconditional EV: P(win)=%.1f%% "
                          "P(push)=%.1f%% P(lose)=%.1f%% "
@@ -459,6 +534,9 @@ def coherence_violations(v):
         out.append("evidence_delta_gt_10")
     if odds_implied_only(v):
         out.append("odds_implied_only")
+    split = push_split(v)
+    if split is not None and not split.get("known", True):
+        out.append("push_split_unknown")
     return out
 
 
@@ -489,6 +567,33 @@ _PICK_SENTENCE_RE = re.compile(
     r"@\s*\d+\.\d+", re.IGNORECASE)
 
 
+def _sanitise_narrative(s):
+    """Constants must not dress as fixture data (14 Dec audit F4).
+
+    "league mean 2.60" printed on 28/30 rationales across unrelated
+    leagues is the global default prior; "book-implied total" equal
+    to the model lambda total (30/30) is a tautology, not a
+    cross-check; "ppg None" is a leaked null; ".." is a template
+    seam. Relabel/strip each, never invent a replacement number."""
+    s = re.sub(r"league mean (\d+(?:\.\d+)?)",
+               r"league-mean prior \1 (default constant, not "
+               r"league-measured)", s, flags=re.IGNORECASE)
+    s = re.sub(r"book-implied total n/a where available",
+               "book-implied total not recorded", s,
+               flags=re.IGNORECASE)
+    m = re.search(r"total (\d+(?:\.\d+)?); book-implied total "
+                  r"(\d+(?:\.\d+)?) where available", s)
+    if m and m.group(1) == m.group(2):
+        s = s.replace(m.group(0),
+                      "total %s; book-implied total not "
+                      "independently recorded" % m.group(1))
+    s = s.replace("(ppg None, pos None)",
+                  "(ppg/pos Not publicly available)")
+    s = re.sub(r"\bNone\b", "Not publicly available", s)
+    s = re.sub(r"\.\.(?!\d)", ".", s)
+    return s
+
+
 def fixture_narrative(v):
     """Fixture-level data sentences restored from the pre-assignment
     rationale (Slice 3 P0 item 4). The F-351 template dropped the
@@ -511,6 +616,7 @@ def fixture_narrative(v):
             continue
         if total + len(s) > 700 or len(kept) >= 5:
             break
+        s = _sanitise_narrative(s)
         kept.append(s if s.endswith(".") else s + ".")
         total += len(s)
     return " ".join(kept)
@@ -565,7 +671,9 @@ def gaps_and_sources(v):
                     "verdict %.0f; published is the story score, "
                     "not averaged)" % (div, story, legacy))
     if is_thin(v):
-        bits.append("thin discount -%.1f pts applied to confidence"
+        bits.append("thin-data penalty -%.1f pts applied to "
+                    "confidence (fixed policy constant, not "
+                    "fixture calibration)"
                     % (_num(v.get("thin_discount_pts"))
                        or THIN_DISCOUNT_PTS))
     kind = str(v.get("xg_kind") or "none").lower()
@@ -615,25 +723,73 @@ def regenerate_rationale(v, labels=None):
         v.get("outcome") or "",
         (" @ %.2f" % odds) if odds else "")]
     conf = _num(v.get("confidence"))
+    split_known = split is not None and split.get("known", True)
     if conf is not None:
-        parts.append("Confidence %.1f%% is the calibrated true win "
-                     "probability." % conf)
-    if split is not None:
-        if split["push"]:
-            parts.append("Win %.1f%%, push %.1f%%, lose %.1f%% "
-                         "(unconditional)." % (split["win"],
-                                               split["push"],
-                                               split["lose"]))
+        if split_known:
+            parts.append("Confidence %.1f%% is the calibrated "
+                         "unconditional win probability." % conf)
         else:
-            parts.append("Win %.1f%%, lose %.1f%%."
+            parts.append("Confidence %.1f%% is on the calibrated "
+                         "value-probability basis (win/push/lose "
+                         "split not recorded; not a true win "
+                         "probability)." % conf)
+    if split is not None and split_known:
+        if split["push"]:
+            cond = None
+            try:
+                import metric_definitions as _md
+                cond = _md.conditional_win_pct(split["win"],
+                                               split["push"])
+            except Exception:
+                pass
+            parts.append("Unconditional payoff split: win %.1f%%, "
+                         "push %.1f%%, lose %.1f%%."
+                         % (split["win"], split["push"],
+                            split["lose"]))
+            if cond is not None:
+                parts.append("Conditional on no push: win %.1f%% "
+                             "(conditional basis)." % cond)
+        else:
+            parts.append("Win %.1f%%, lose %.1f%% (unconditional; "
+                         "no push outcome, so conditional = "
+                         "unconditional)."
                          % (split["win"], split["lose"]))
+    elif split is not None:
+        parts.append("Push-capable market but the win/push/lose "
+                     "split is not recorded: the value probability "
+                     "%.1f%% is not a win probability and push is "
+                     "not folded into Win; EV is unknown until the "
+                     "split is recorded." % split["win"])
     implied = _num(v.get("implied_prob"))
     if implied is not None:
-        parts.append("Implied %.1f%%, value edge %+.1f pts, raw edge "
-                     "%+.1f pts, EV %+.1f pts."
-                     % (implied, _num(v.get("value_edge")) or 0.0,
-                        _num(v.get("raw_edge")) or 0.0,
-                        _num(v.get("ev_value")) or 0.0))
+        # Print the exact basis value_edge arithmetic uses, so the
+        # sentence reconciles: c_hat_value_prob - implied = edge.
+        value_prob = _num(v.get("c_hat_value_prob"))
+        ev = _num(v.get("ev_value"))
+        basis = ("calibrated conditional win probability"
+                 if is_dnb(v) else
+                 "calibrated win + half push" if split_known
+                 and split["push"] else
+                 "calibrated win probability")
+        parts.append(
+            "Value probability %.1f%% (%s); implied %.1f%% "
+            "(de-vigged, same basis); value edge %+.1f pts "
+            "(= value probability - implied), raw edge %+.1f pts, "
+            "EV %s (unconditional)."
+            % (value_prob if value_prob is not None else 0.0, basis,
+               implied, _num(v.get("value_edge")) or 0.0,
+               _num(v.get("raw_edge")) or 0.0,
+               ("%+.1f pts" % ev) if ev is not None else "unknown"))
+    # Reconciling sentence: a pick whose own numbers argue against
+    # it must say why it still ships (14 Dec audit F3).
+    _ev = _num(v.get("ev_value"))
+    if (_ev is not None and _ev < 0) or (conf is not None
+                                         and conf < 50.0) or \
+            "story_unaligned" in (labels or []):
+        parts.append("This selection ships under the every-fixture "
+                     "doctrine: negative EV / low confidence / "
+                     "story disagreement is a ranking penalty, "
+                     "not a value claim.")
     _src = v.get("rationale_pre_assignment") or v.get("rationale") or ""
     _lam = re.search(r"lambda H (\d+(?:\.\d+)?) / A (\d+(?:\.\d+)?)",
                      _src) or re.search(
