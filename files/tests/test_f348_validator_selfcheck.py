@@ -161,14 +161,19 @@ class TestStoryValidatorBoardContext(unittest.TestCase):
         fails, _warns = sv.check_story_rules([story_verdict()])
         self.assertTrue(any(f.startswith("V-L1") for f in fails), fails)
 
-    def test_under_on_board_labelled_still_fails(self):
+    def test_under_on_board_labelled_warns_live_doctrine(self):
+        # Live doctrine 14 Dec 2026: Under allowed on board, labelled
+        # WARN (doctrine:under_allowed), never a FAIL, never silent.
         v = story_verdict()
         v["selection"]["direction"] = "under"
         v["selection"]["outcome"] = "Under 2.5"
-        fails, _warns = sv.check_story_rules(
+        fails, warns = sv.check_story_rules(
             [v], board_ids={"sr:match:100"},
             labelled_ids={"sr:match:100"})
-        self.assertTrue(any(f.startswith("V-S2") for f in fails), fails)
+        self.assertFalse(any(f.startswith("V-S2") for f in fails), fails)
+        self.assertTrue(any(w.startswith("V-S2")
+                            and "doctrine:under_allowed" in w
+                            for w in warns), warns)
 
 
 def leg_result(eid, hard=True):
