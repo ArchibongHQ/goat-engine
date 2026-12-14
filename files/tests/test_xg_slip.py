@@ -313,11 +313,14 @@ class TestXgSlipProof(unittest.TestCase):
         for v in xg_slip["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
         self.assertAlmostEqual(xg_slip["combined_odds"], 4.76, places=2)
+        # Same 9 legs; order is the F-354 legacy rank key (penalty
+        # tier, doctrine EV prefix, labelled score) the builder
+        # fill and final sort now share.
         self.assertEqual(
             [v["eventId"] for v in xg_slip["legs"]],
-            ["sr:match:73018778", "sr:match:72204004", "sr:match:72340112",
-             "sr:match:67015512", "sr:match:72202754", "sr:match:72758398",
-             "sr:match:72204356", "sr:match:72203998", "sr:match:72758392"])
+            ["sr:match:73018778", "sr:match:72758392", "sr:match:72340112",
+             "sr:match:72202754", "sr:match:72204004", "sr:match:67015512",
+             "sr:match:72204356", "sr:match:72758398", "sr:match:72203998"])
 
     def test_board_has_13_slips_in_board_order_flag_off(self):
         # Flag OFF (default): top_5 builds only when the Phase 4 flag
