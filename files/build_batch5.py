@@ -350,7 +350,7 @@ PREV = {
 # drivers). n=0 gives no data-score points and no xG blend; the note is
 # honest, never invented.
 _PREV_MISSING = {'n': 0, 'goals': 50, 'home': 50, 'away': 50,
-                 'low': False, 'news': False, 'note': 'No previews found'}
+                 'low': False, 'news': False, 'note': 'No preview entry for this fixture; previews_found=0 recorded; preview-dependent facts are Not publicly available for this fixture.'}
 
 # ------------------------------------------------------------- model build
 # FIX 5 Dec 2026 (§6 steps 2-3, D-b/B2, Amendments A2/A3): 16
