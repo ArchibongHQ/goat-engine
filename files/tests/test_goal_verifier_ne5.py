@@ -844,6 +844,10 @@ class TestDecideGoalAction(unittest.TestCase):
         # covered by test_f7_interim_calibration.py. Never delete a pin.
         self._saved_f7 = _goat_scoring.F7_INTERIM_ENABLED
         _goat_scoring.F7_INTERIM_ENABLED = False
+        # Monotone map live by default (14 Dec 2026): step pins under
+        # its kill switch.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
         # Engine pick: totals Over 2.5 @2.00, confidence 50 -> ĉ 50.0
         # (not thin, so no thin correction), edge 0.0.
         self.verdict = make_verdict(odds=2.00, confidence=50,
@@ -857,6 +861,10 @@ class TestDecideGoalAction(unittest.TestCase):
 
     def tearDown(self):
         _goat_scoring.F7_INTERIM_ENABLED = self._saved_f7
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def _story(self, market="BTTS", outcome="Yes", odds=1.80, edge_pts=12.0,
                final_p=0.62, implied_prob=None):

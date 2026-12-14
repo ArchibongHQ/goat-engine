@@ -3608,7 +3608,18 @@ def band_discount(prob):
     """Interim band-map discount (probability points) for a claimed
     probability. Fitted on a mechanical Poisson model, NOT on GOAT AI's
     own picks -- interim only, replaced by a fitted calibration after 30
-    scored days (P5 temperature scaling is the 30-day target)."""
+    scored days (P5 temperature scaling is the 30-day target).
+
+    Live monotone form (14 Dec 2026): the same interim table through
+    goat_scoring's piecewise-linear PAVA map, clipped [1, 99] -- the
+    step form ranked 69.99% above 70.00% (60.99 vs 58.00 adjusted)
+    and mapped claims under ~20% to negative probabilities. The kill
+    switch GOAT_MONOTONE_BAND_MAP=0 restores the step form."""
+    from goat_scoring import (PLAN_BANDS, monotone_band_map_enabled,
+                              monotone_calibrated_pct)
+    if monotone_band_map_enabled():
+        pct = float(prob) * 100.0
+        return (pct - monotone_calibrated_pct(pct, PLAN_BANDS)) / 100.0
     for edge, disc in BAND_DISCOUNT:
         if prob < edge:
             return disc

@@ -783,9 +783,17 @@ class TestS6Swap(unittest.TestCase):
     def setUp(self):
         self._saved = _goat_scoring.F7_INTERIM_ENABLED
         _goat_scoring.F7_INTERIM_ENABLED = False
+        # Monotone map live by default (14 Dec 2026): step pins under
+        # its kill switch.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
 
     def tearDown(self):
         _goat_scoring.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def test_s6_fires_to_the_outlier(self):
         ev, v, consensus = fire_fixture()

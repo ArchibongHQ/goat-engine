@@ -34,11 +34,20 @@ class TestV4GateIsRaw(unittest.TestCase):
     # Force the flag off so the scenario is exact; the fitted map is
     # covered by test_f7_interim_calibration.py. Never delete a pin.
     def setUp(self):
+        # Step-map pins: monotone map is live by default (14 Dec 2026),
+        # so pin these scenarios under its kill switch. Live monotone
+        # behaviour is covered by test_p0_monotone_band_map.py.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
         self._saved = gs.F7_INTERIM_ENABLED
         gs.F7_INTERIM_ENABLED = False
 
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def test_a_raw_edge_plus7_calibrated_minus2_passes_gate_ranks_low(self):
         # raw 74% vs margin-removed implied 67%: raw edge +7 -> gate PASSES.
@@ -220,11 +229,20 @@ class TestCornerDiscountOnce(unittest.TestCase):
     # Force the flag off so the scenario is exact; the fitted map is
     # covered by test_f7_interim_calibration.py. Never delete a pin.
     def setUp(self):
+        # Step-map pins: monotone map is live by default (14 Dec 2026),
+        # so pin these scenarios under its kill switch. Live monotone
+        # behaviour is covered by test_p0_monotone_band_map.py.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
         self._saved = gs.F7_INTERIM_ENABLED
         gs.F7_INTERIM_ENABLED = False
 
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def test_d_corner_minus4_applies_once(self):
         # Bucaramanga v Cali, 2 Dec early pass (real verdict):
@@ -338,11 +356,20 @@ class TestScoreShape(unittest.TestCase):
     # Force the flag off so the scenario is exact; the fitted map is
     # covered by test_f7_interim_calibration.py. Never delete a pin.
     def setUp(self):
+        # Step-map pins: monotone map is live by default (14 Dec 2026),
+        # so pin these scenarios under its kill switch. Live monotone
+        # behaviour is covered by test_p0_monotone_band_map.py.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
         self._saved = gs.F7_INTERIM_ENABLED
         gs.F7_INTERIM_ENABLED = False
 
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def test_edge_component_clips(self):
         # FIX 5 Dec 2026 (§2(a)): signed Edge on [-20,+20] -> [0,100];
@@ -424,11 +451,20 @@ class TestRecordedCalibratedEdge(unittest.TestCase):
     # Force the flag off so the scenario is exact; the fitted map is
     # covered by test_f7_interim_calibration.py. Never delete a pin.
     def setUp(self):
+        # Step-map pins: monotone map is live by default (14 Dec 2026),
+        # so pin these scenarios under its kill switch. Live monotone
+        # behaviour is covered by test_p0_monotone_band_map.py.
+        self._saved_mono = os.environ.get("GOAT_MONOTONE_BAND_MAP")
+        os.environ["GOAT_MONOTONE_BAND_MAP"] = "0"
         self._saved = gs.F7_INTERIM_ENABLED
         gs.F7_INTERIM_ENABLED = False
 
     def tearDown(self):
         gs.F7_INTERIM_ENABLED = self._saved
+        if self._saved_mono is None:
+            os.environ.pop("GOAT_MONOTONE_BAND_MAP", None)
+        else:
+            os.environ["GOAT_MONOTONE_BAND_MAP"] = self._saved_mono
 
     def test_non_ev_is_confidence_minus_implied(self):
         v = {"confidence": 58, "implied_prob": 61.7, "raw_prob": 70.6,
