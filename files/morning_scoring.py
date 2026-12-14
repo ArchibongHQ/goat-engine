@@ -1183,6 +1183,36 @@ def main(argv=None):
         doc = tracker_doc_html(tracker, RUNS, strip,
                                datetime.now(WAT).strftime("%Y-%m-%d %H:%M WAT"))
         atomic_write_text(args.tracker_doc, doc)
+
+    # P0-2 (live, 14 Dec 2026): regenerate the incremental-information
+    # test over every scored day and publish it into this run folder
+    # and today's board folder, so build_report.py prints the panel
+    # and the per-tier claims narrowing on the board.  Failure here
+    # never blocks scoring or delivery: it prints a warning and the
+    # board panel says "not yet published".
+    try:
+        import information_test as _it
+        _rows, _audit = _it.load_rows(RUNS)
+        _report = _it.build_report(_rows, _audit, resamples=500)
+        _md = _it.render_markdown(_report)
+        _targets = {run_dir}
+        _today = os.path.join(
+            RUNS, datetime.now(WAT).strftime("%Y-%m-%d"))
+        if os.path.isdir(_today):
+            _targets.add(_today)
+        for _t in _targets:
+            atomic_write_json(os.path.join(_t, "information_test.json"),
+                              _report)
+            atomic_write_text(os.path.join(_t, "information_test.md"),
+                              _md)
+        print("Information test (P0-2): n=%s over %s days, w-hat=%s "
+              "-> %s" % (_report["n_primary"], _report["days_primary"],
+                         _report["overall"].get("w_hat"),
+                         ", ".join(sorted(_targets))))
+    except Exception as _exc:  # noqa: BLE001 - publish step, not a gate
+        print("warning: information test publish failed: %r" % (_exc,),
+              file=sys.stderr)
+
     print(plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note))
     print(f"\nTracker: {args.tracker} ({n_days} days). "
           f"Strip: {run_dir}/postmortem_{date_iso}.html")

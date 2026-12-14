@@ -114,6 +114,80 @@ def _calibration_line_html(run_dir):
                     "calibration map was frozen before the price scrape.")
     return "<p class=\"sub\">%s</p>" % esc(line)
 
+
+def _information_test_html(run_dir):
+    """P0-2 incremental-information panel for the board header.
+
+    Reads information_test.json (written by information_test.py via
+    morning scoring) from the run folder.  Publishes w-hat vs the
+    de-vigged close, paired Brier/log-loss diffs, per-tier CLV
+    coverage and the claims-narrowing line for each tier.  Absent or
+    unreadable file: the panel says so plainly, never invents numbers.
+    """
+    path = os.path.join(run_dir, "information_test.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rep = json.load(f)
+        o = rep["overall"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ("<p class=\"sub\">Information test (P0-2): not yet "
+                "published for this board \u2014 no "
+                "information_test.json in the run folder.</p>")
+
+    def ci(v):
+        try:
+            return "[%.3f, %.3f]" % (float(v[0]), float(v[1]))
+        except (TypeError, ValueError, IndexError):
+            return "n/a"
+
+    def num(v, nd=3):
+        return "n/a" if v is None else "%.*f" % (nd, float(v))
+
+    rows = []
+    for tier in ("top5", "mid", "obscure"):
+        b = (rep.get("by_tier") or {}).get(tier) or {}
+        if not b.get("n"):
+            rows.append("<tr><td>%s</td><td>0</td><td colspan=\"5\">"
+                        "no resolved picks with a de-vigged close</td></tr>"
+                        % tier)
+            continue
+        rows.append(
+            "<tr><td>%s</td><td>%s</td><td>%s %s</td><td>%s %s</td>"
+            "<td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                tier, b["n"], num(b.get("w_hat")), ci(b.get("w_ci")),
+                num(b.get("brier_diff"), 4), ci(b.get("brier_diff_ci")),
+                num(b.get("logloss_diff"), 4),
+                num((rep.get("clv_coverage_decisive_by_tier") or {})
+                    .get(tier, b.get("clv_coverage"))),
+                num(b.get("clv_mean_log"), 4)))
+    claims = "".join(
+        "<li>%s</li>" % esc(t)
+        for t in (rep.get("claims_recommendation") or {}).values())
+    bars = rep.get("r12_bars") or {}
+    return (
+        "<div class=\"postmortem\"><h3>Information test (P0-2): do we "
+        "know anything the closing price does not?</h3>"
+        "<p>Resolved picks with a de-vigged close: %s over %s days. "
+        "Engine weight w-hat %s, 95%% CI %s (prior fit %s). Paired "
+        "Brier diff engine\u2212market %s CI %s; log-loss diff %s CI %s "
+        "(negative favours the engine). R12 sample bars "
+        "(\u226528 days, \u22653,000 paired picks): days %s, picks %s "
+        "\u2014 until both are met this panel is a measurement, and "
+        "claims are narrowed to what it proves.</p>"
+        "<table><tr><th>League tier</th><th>n</th><th>w-hat [CI]</th>"
+        "<th>Brier diff [CI]</th><th>Log-loss diff</th>"
+        "<th>CLV coverage (of decisive)</th><th>CLV mean (log)</th></tr>%s</table>"
+        "<ul>%s</ul></div>" % (
+            rep.get("n_primary"), rep.get("days_primary"),
+            num(o.get("w_hat")), ci(o.get("w_ci")),
+            num(o.get("w_hat_prior")), num(o.get("brier_diff"), 4),
+            ci(o.get("brier_diff_ci")), num(o.get("logloss_diff"), 4),
+            ci(o.get("logloss_diff_ci")),
+            "met" if bars.get("days_met") else "NOT met",
+            "met" if bars.get("picks_met") else "NOT met",
+            "".join(rows), claims))
+
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 ARNETT_ID = "sr:match:74695564"  # 02:00 WAT, kicks off before the 06:00 delivery
 SRL_MARKER = "Srl"
@@ -3550,6 +3624,7 @@ def main(argv=None):
     # D-19 (10 Dec 2026): publish the frozen calibration (fit sample
     # size + Brier score) in the board header.
     calibration_html = _calibration_line_html(BASE)
+    information_html = _information_test_html(BASE)
     ad_html = ad_wiring_section(verdicts_sorted, slips, events,
                                 coverage=coverage)
 
@@ -3571,6 +3646,7 @@ calibrated engine (true implied probability, half-level Both Halves data, combin
 Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
 {postmortem_html}
 {calibration_html}
+{information_html}
 
 <h2 id="dashboard">Dashboard</h2>
 <div class="statgrid">
