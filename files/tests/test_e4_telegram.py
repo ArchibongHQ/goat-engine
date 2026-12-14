@@ -481,6 +481,42 @@ class TestCodesMessageBuilder(unittest.TestCase):
                 "Best value 5 — unbooked — no code "
                 "(E3 POST ambiguous — NOT retried)", text)
 
+    def test_renamed_slip_code_emitted_once_not_duplicate_line(self):
+        # 14 Dec 2026 duplicate-line defect: slips.json carries the
+        # achieved name ("800.17 odds", category thousand_odds) while
+        # codes.json keys the same code by the target name
+        # ("1000 odds"). The builder emitted the code twice: a bogus
+        # canonical "1000 odds — CODE — 0 legs @?" line, then the real
+        # line. One name, one code, one line.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _synthetic_run(tmp)
+            slips_path = os.path.join(run, "slips.json")
+            with open(slips_path, encoding="utf-8") as f:
+                slips = json.load(f)
+            slips["slips"].append(
+                {"name": "800.17 odds", "category": "thousand_odds",
+                 "legs": [{"eventId": "sr:match:2"},
+                          {"eventId": "sr:match:3"}],
+                 "combined_odds": 800.17, "hit_rate": 0.005})
+            with open(slips_path, "w", encoding="utf-8") as f:
+                json.dump(slips, f)
+            codes_path = os.path.join(run, "codes.json")
+            with open(codes_path, encoding="utf-8") as f:
+                codes = json.load(f)
+            codes["codes"]["1000 odds"] = "GGGGGG"
+            codes["slips"] = [
+                {"category": "thousand_odds",
+                 "display_name": "1000 odds", "code": "GGGGGG",
+                 "status": "booked", "legs": 2,
+                 "requested_legs": 2, "combined_odds": 1261.86}]
+            with open(codes_path, "w", encoding="utf-8") as f:
+                json.dump(codes, f)
+            text = _repo_bcm().build(run, "2026-12-02")
+            self.assertEqual(text.count("GGGGGG"), 1)
+            self.assertNotIn("0 legs @?", text)
+            self.assertIn("1000 odds — GGGGGG — 2 legs @800.17",
+                          text)
+
     @requires_fixture("runs_2026_12_01")
     def test_builds_from_the_real_1_dec_run_folder(self):
         run = os.path.expanduser(
