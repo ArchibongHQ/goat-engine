@@ -35,6 +35,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 import unittest
 
 ROLLOUT_FLAGS = ("GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
@@ -73,7 +74,16 @@ def _worker(modules, result_path):
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
     for mod in modules:
-        suite.addTests(loader.loadTestsFromName(mod))
+        try:
+            suite.addTests(loader.loadTestsFromName(mod))
+        except Exception:
+            traceback.print_exc()
+            # A module that fails to import (CI: missing optional
+            # dependency/fixture) must surface as one error test,
+            # like unittest discover's _FailedTest, never kill the
+            # worker and lose the whole shard's result.
+            suite.addTests(loader.loadTestsFromName(
+                "unittest.loader._FailedTest"))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     payload = {
         "testsRun": result.testsRun,
