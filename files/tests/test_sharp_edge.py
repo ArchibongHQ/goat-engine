@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -379,6 +380,16 @@ class TestRanker(unittest.TestCase):
 
 
 class TestBuilderWiring(unittest.TestCase):
+    # The board below carries a corners leg (the unmapped-family
+    # case): corners legs only exist while the corners flag is ON
+    # (14 Dec 2026 flag-OFF exclusion), so enable it explicitly.
+    # Sharp-edge behaviour under test is unchanged either way.
+    def setUp(self):
+        self._corners_env = mock.patch.dict(
+            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+        self._corners_env.start()
+        self.addCleanup(self._corners_env.stop)
+
     def _board(self):
         # 1X2, totals, AH, DC legs -- the mapped families -- plus a
         # corners leg (unmapped) and a no-close leg.
