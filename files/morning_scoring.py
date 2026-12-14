@@ -1213,6 +1213,29 @@ def main(argv=None):
         print("warning: information test publish failed: %r" % (_exc,),
               file=sys.stderr)
 
+    # P0-6 harm + shadow settlement (14 Dec 2026): settle the
+    # goals-rich paired with/without feed and the shadow books from
+    # today's scores, write the cumulative paired file + harm report
+    # + shadow evaluation into the run folder. Record-only; the harm
+    # monitor recommends, never flips the kill switch (human-only).
+    # Kill switch GOAT_PAIRED_SETTLEMENT=0. Failure never blocks
+    # scoring or delivery: warn and continue.
+    try:
+        import paired_settlement as _paired
+        _summary = _paired.settle_run(run_dir, date_iso)
+        if _summary.get("enabled"):
+            print("Paired/shadow settlement: settled %d paired row(s) "
+                  "(%d still pending, cumulative %d), harm %s, "
+                  "shadow %s" % (
+                      _summary["settled_today"],
+                      _summary["still_pending"],
+                      _summary["cumulative_paired"],
+                      _summary["harm_status"],
+                      _summary["shadow"]))
+    except Exception as _exc:  # noqa: BLE001 - record-only, not a gate
+        print("warning: paired/shadow settlement failed: %r" % (_exc,),
+              file=sys.stderr)
+
     print(plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note))
     print(f"\nTracker: {args.tracker} ({n_days} days). "
           f"Strip: {run_dir}/postmortem_{date_iso}.html")

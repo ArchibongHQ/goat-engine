@@ -3735,6 +3735,45 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                [r.get("eventId") for r in _shadow_legs],
                int(_gr.get("max_per_league") or 2)))
         if _mode == "promoted":
+            # P0-6 harm feed: pair shipped (with goals-rich) legs
+            # against the without counterfactual (same pool/gates/
+            # accumulate on the pre-bonus ranking) for settlement in
+            # morning scoring. Record-only, fail-open: a feed failure
+            # is noted, never blocks the slip. Kill switch:
+            # GOAT_PAIRED_SETTLEMENT=0 (paired_settlement.enabled).
+            _run_dir = os.environ.get("GOAT_RUN_DIR")
+            if _run_dir and cat["name"] in ("three_odds", "goal_rush"):
+                try:
+                    import paired_settlement as _paired
+                    _base = os.path.basename(
+                        os.path.normpath(_run_dir))
+                    _date = (_base if len(_base) == 10
+                             and _base[4] == "-" else None)
+                    if _date is None:
+                        from datetime import datetime as _dt
+                        from zoneinfo import ZoneInfo as _ZI
+                        _date = _dt.now(
+                            _ZI("Africa/Lagos")).strftime("%Y-%m-%d")
+                    _without = _tier1_accumulate(
+                        ranked, build)["legs"]
+                    _rec = _paired.record_pending(
+                        _run_dir, _date, cat["name"],
+                        _shadow_legs, _without)
+                    if _rec:
+                        notes.append(
+                            "goals-rich paired feed (P0-6): %d paired "
+                            "with/without leg(s) recorded to "
+                            "goals_rich_paired_pending.jsonl "
+                            "(unpaired with %d, without %d); harm "
+                            "monitor settles at morning scoring"
+                            % (_rec["paired"],
+                               _rec["unpaired_with"],
+                               _rec["unpaired_without"]))
+                except Exception as _exc:  # noqa: BLE001 record-only
+                    notes.append(
+                        "goals-rich paired feed FAILED to record "
+                        "(%r); slip unaffected, harm monitor will "
+                        "report insufficient rows" % (_exc,))
             ranked = _shadow_ranked
     acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
