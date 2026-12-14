@@ -497,7 +497,7 @@ class TestBuilderWiring(unittest.TestCase):
         # a rank input. Even with a post-load config mutation
         # naming "sharp_edge" (load_config rejects it — see
         # test_rank_key_locked_out_by_d13), the pool keeps its
-        # C-plus/legacy rank order (combined score here), sharp
+        # C-plus/legacy rank order (shared rank key here), sharp
         # records ride along, and legs are NOT sharp-sorted.
         vs = self._board()
         cfg = slip_builder.load_config()
@@ -514,8 +514,13 @@ class TestBuilderWiring(unittest.TestCase):
         available = [p for p in pcts if p is not None]
         self.assertEqual(len(available), 4)
         self.assertNotEqual(available, sorted(available, reverse=True))
-        combined = [l["combined_score"] for l in legs]
-        self.assertEqual(combined, sorted(combined, reverse=True))
+        # Order is the shared F-354 rank key (penalty tier, doctrine
+        # EV prefix, labelled score) -- never the sharp edge. Raw
+        # combined_score alone no longer orders the pool.
+        cat = next(c for c in cfg["categories"]
+                   if c["name"] == "defensible_10")
+        keys = [slip_builder.category_rank_key(cat, l) for l in legs]
+        self.assertEqual(keys, sorted(keys))
 
 class TestReportWiring(unittest.TestCase):
     def test_leg_fields_carry_sharp_edge(self):
