@@ -19,6 +19,15 @@ MAX_SKIPPED guards apply to the aggregate, and the final
 "Ran N tests in Xs" + OK/FAILED lines keep the shape
 acceptance.parse_suite_result and CI grep for. Worker logs are
 kept under tests/tmp/suite_workers/ for failure detail.
+
+Hermetic flags (14 Dec 2026): the canonical suite configuration is
+the seven rollout flags UNSET (pipeline cron rule) — flag-OFF tests
+assert legacy behaviour and flag-ON tests pin their flag internally
+(mock.patch.dict). Exported rollout flags in the caller's shell
+therefore must not contaminate the run: the runner strips them
+before discovery/workers, so the suite result is identical whether
+the caller exported them or not. No test is skipped or weakened;
+flag-ON behaviour stays covered by the tests that pin it.
 """
 import glob
 import json
@@ -27,6 +36,14 @@ import subprocess
 import sys
 import time
 import unittest
+
+ROLLOUT_FLAGS = ("GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
+                 "GOAT_PHASE3_EDGE_GATE",
+                 "GOAT_PHASE4_PRICE_BLIND_RANKING",
+                 "GOAT_PHASE5_VERIFIER_FOLDIN",
+                 "GOAT_D42_NON_SENIOR_EXCLUSION", "GOAT_PHASE7_OBJECTIVE")
+for _flag in ROLLOUT_FLAGS:
+    os.environ.pop(_flag, None)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
