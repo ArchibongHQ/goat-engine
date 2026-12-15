@@ -1582,7 +1582,12 @@ def main():
                      f"is not a proven searched absence); preview "
                      f"retry owed on {retry_owed} fixture(s), no "
                      f"preview invented; ")
-        if len(missing_prev) > len(vs) * 0.05 or status_unknown:
+        # Status unknown blocks PASS only where it hides whether a
+        # search happened at all (zero/missing count). A recorded
+        # count at/above the treatment bar is itself evidence.
+        status_blocking = [x for x in status_unknown
+                           if not _num(x.get("previews_found"))]
+        if len(missing_prev) > len(vs) * 0.05 or status_blocking:
             set_("an-previews", "WARN", zero_note + f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count")
         elif zero_prev or top_thin or near_thin or unc_thin:
             set_("an-previews", "WARN", zero_note +

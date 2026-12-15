@@ -129,11 +129,15 @@ class TestPushNotFolded(unittest.TestCase):
 
 class TestMetricDefinitions(unittest.TestCase):
     def test_story_denominator_is_selections_not_fixtures(self):
+        # Truth slice 15 Dec 2026: exact recomputes from shipped
+        # market/outcome, so fixtures carry them.
         verdicts = (
             [{"verdict": "SELECTION", "story_exact_match": True,
-              "story_pick": {"market": "M"}}] * 57
+              "market": "M", "outcome": "Home",
+              "story_pick": {"market": "M", "outcome": "Home"}}] * 57
             + [{"verdict": "SELECTION", "story_exact_match": False,
-                "story_pick": {"market": "M"}}] * 11
+                "market": "M", "outcome": "Away",
+                "story_pick": {"market": "M", "outcome": "Home"}}] * 11
             + [{"verdict": "NO_BET"}] * 39)
         rates = md.story_rates(verdicts)
         self.assertEqual(rates["selections"], 68)
