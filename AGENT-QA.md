@@ -17,7 +17,7 @@ writes it. They exist so regressions cannot reach the main branch quietly.
 
 1. Test-first: write the test, watch it fail, then write the code.
    A bug fix starts with a failing test that reproduces the bug.
-2. A separate reviewer - not the author - proposes and writes additional
+2. A separate reviewer (not the author) proposes and writes additional
    tests. Nobody is the only reviewer of their own code.
 3. Unit tests are the bulk; integration tests cover the seams; sites get
    Playwright end-to-end tests for core flows.
@@ -45,3 +45,28 @@ writes it. They exist so regressions cannot reach the main branch quietly.
   non-blocking. Never retry-until-green.
 - Prefer property-based tests where a rule can be stated; treat
   coverage percentage as a weak, gameable signal.
+
+## Writing enforcement
+
+- Prose surfaces (README, docs, markdown, text, HTML copy, templates,
+  letters) must pass `python3 .qa/qa_enforcement.py writing-scan`.
+  It refuses banned patterns (default: the em dash character) with
+  file and line. Code, code blocks, string literals where needed,
+  and test fixtures for the gate itself are exempt.
+- Configure patterns, paths, and exclusions in qa.toml [writing].
+  Changing that config is a gate change and needs a named reason.
+
+### Writing scope in this repo
+
+- The scan covers the cleaned surfaces named in qa.toml [writing]
+  paths: README.md, AGENT-QA.md, the pull request template and the
+  scaffold templates under .qa/templates.
+- Legacy prose is not yet in scope. Measured on 15 Dec 2026, tracked
+  prose outside the scoped paths still holds 5,453 banned character
+  occurrences (em dash U+2014 and en dash U+2013), much of it in
+  legacy plans, logs, frozen outputs and cron prompts. That prose is
+  cleaned in its own slices, never by a blind rewrite.
+- Expansion rule: a surface joins [writing] paths only when it is
+  cleaned to zero, and no new prose file ships outside the scan. A
+  new prose file is either added to paths in the same pull request
+  (clean to zero) or the pull request states why it is exempt.
