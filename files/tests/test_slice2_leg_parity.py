@@ -118,6 +118,73 @@ class TestCleanLbEv(unittest.TestCase):
         self.assertIn("negative lb_ev", label)
         self.assertIn("Lottery", label)
 
+    # Peter, 15 Dec 2026: negative lb_ev is excluded from every
+    # clean slip; only the Lottery keeps it, labelled. The
+    # already-booked Overnight record is the one other exception,
+    # labelled, because its legs cannot be unbooked. Regression:
+    # a Tre Fiori leg at lb_ev -0.476 shipped label-only on the
+    # hundred/thousand slips in the final-1710 pre-booking slips.
+    FORMER_LABEL_ONLY = ("hundred_odds", "thousand_odds",
+                         "twenty_thousand_odds", "three_odds",
+                         "goal_rush", "nonsenior")
+
+    def test_former_label_only_categories_are_clean(self):
+        for category in self.FORMER_LABEL_ONLY:
+            with self.subTest(category=category):
+                kept, removed, label = lp.apply_clean_lb_filter(
+                    category, self._legs())
+                self.assertEqual([l["eventId"] for l in kept], ["a"])
+                self.assertEqual(len(removed), 2)
+                self.assertIsNone(label)
+                self.assertFalse(lp.clean_lb_ok(
+                    category, {"lb_ev": -0.476}))
+                self.assertFalse(lp.clean_lb_ok(category, {}))
+                self.assertTrue(lp.clean_lb_ok(
+                    category, {"lb_ev": 0.0}))
+
+    def test_overnight_record_keeps_labelled(self):
+        kept, removed, label = lp.apply_clean_lb_filter(
+            "overnight", self._legs())
+        self.assertEqual(len(kept), 3)
+        self.assertEqual(removed, [])
+        self.assertIn("negative lb_ev", label)
+
+    def test_unknown_category_is_clean_not_label_only(self):
+        kept, removed, label = lp.apply_clean_lb_filter(
+            "some_future_slip", self._legs())
+        self.assertEqual([l["eventId"] for l in kept], ["a"])
+        self.assertEqual(len(removed), 2)
+        self.assertIsNone(label)
+
+    def test_category_sets_partition_the_approved_slips(self):
+        import json
+        cfg_path = os.path.join(os.path.dirname(__file__), "..",
+                                "slips_config.json")
+        with open(cfg_path) as f:
+            approved = {c["name"] for c in json.load(f)["categories"]}
+        self.assertEqual(lp.LABEL_ONLY_CATEGORIES,
+                         frozenset({"lottery_ticket", "overnight"}))
+        self.assertFalse(lp.CLEAN_CATEGORIES
+                         & lp.LABEL_ONLY_CATEGORIES)
+        self.assertEqual(lp.CLEAN_CATEGORIES
+                         | lp.LABEL_ONLY_CATEGORIES, approved)
+
+    def test_slip_gate_enforces_clean_on_former_label_only(self):
+        for category in self.FORMER_LABEL_ONLY:
+            with self.subTest(category=category):
+                legs = self._legs()
+                if category in ("three_odds", "goal_rush"):
+                    # Tier 1 definition legs: Over 1.5 only.
+                    legs = [dict(l, market="Over/Under",
+                                 outcome="Over 1.5") for l in legs]
+                kept, removed, rec = \
+                    slip_gate.enforce_post_backfill(
+                        category, legs, 3, {})
+                self.assertEqual(
+                    [l["eventId"] for l, _s in kept], ["a"])
+                self.assertTrue(any(r == "negative_lb_ev"
+                                    for _l, r in removed))
+
     def test_slip_gate_enforces_clean_and_labels_lottery(self):
         kept, removed, rec = slip_gate.enforce_post_backfill(
             "top_5", self._legs(), 3, {})
@@ -158,6 +225,33 @@ class TestShippedAudit(unittest.TestCase):
                           "labelled, no edge claimed"]}]
         self.assertEqual(lp.audit_shipped_legs(lot, [v]), [])
 
+    def test_shipped_negative_lb_fails_even_labelled_off_lottery(self):
+        # A face label does not make a clean slip clean: the
+        # final-1710 hundred/thousand slips carried the label and
+        # the negative leg. Only Lottery and the already-booked
+        # Overnight record may ship it, and only labelled.
+        v = verdict()
+        l = dict(v, lb_ev=-0.476)
+        note = ["%s: 1 of 1 leg(s) negative lb_ev (or lb_ev "
+                "missing), labelled, no edge claimed"]
+        for category in ("hundred_odds", "thousand_odds",
+                         "twenty_thousand_odds", "three_odds",
+                         "goal_rush", "nonsenior"):
+            with self.subTest(category=category):
+                slips = [{"name": category, "category": category,
+                          "legs": [l],
+                          "notes": [note[0] % category]}]
+                violations = lp.audit_shipped_legs(slips, [v])
+                self.assertTrue(
+                    any("clean slip" in x for x in violations),
+                    violations)
+        overnight = [{"name": "Overnight", "category": "overnight",
+                      "legs": [l],
+                      "notes": [note[0] % "overnight"]}]
+        self.assertEqual(lp.audit_shipped_legs(overnight, [v]), [])
+        unlabelled = [dict(overnight[0], notes=[])]
+        self.assertTrue(lp.audit_shipped_legs(unlabelled, [v]))
+
 
 class TestBackfillRefill(unittest.TestCase):
     def test_refill_excludes_negative_lb_clean_allows_lottery(self):
@@ -174,6 +268,23 @@ class TestBackfillRefill(unittest.TestCase):
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
                                max_legs=40, category="lottery_ticket")
         self.assertEqual(len(out["legs"]), 1)
+
+    def test_refill_excludes_negative_lb_on_hundred_odds(self):
+        import book_slips_api as book
+        cand = {"eventId": "x", "home": "A", "away": "B",
+                "market": "1X2", "market_id": "1", "specifier": "",
+                "outcome": "Home", "odds": 2.0, "c_hat": 60.0,
+                "confidence": 60.0, "implied_prob": 48.0,
+                "lb_ev": -0.476, "kickoff_wat": "2099-01-01T00:00:00Z"}
+        binder = lambda c: ({"odds": 2.0}, None, {})  # noqa: E731
+        for category in ("hundred_odds", "thousand_odds",
+                         "twenty_thousand_odds", "three_odds",
+                         "goal_rush", "nonsenior"):
+            with self.subTest(category=category):
+                out = book.refill_slip(
+                    [], [dict(cand)], binder, want_legs=1,
+                    max_legs=40, category=category)
+                self.assertEqual(out["legs"], [])
 
     def test_refill_reprices_at_bound_odds(self):
         import book_slips_api as book

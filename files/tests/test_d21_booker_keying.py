@@ -92,7 +92,11 @@ def leg(eid, odds):
     n = eid.split(":")[-1]
     return {"eventId": eid, "home": f"Home{n} FC", "away": f"Away{n} FC",
             "market": "1X2", "market_id": "1", "specifier": "",
-            "outcome": "Home", "odds": odds}
+            "outcome": "Home", "odds": odds,
+            # Clean-slip lb_ev fields (15 Dec 2026): every
+            # non-Lottery slip excludes negative/missing lb_ev.
+            "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
+            "implied_prob": 50.0}
 
 
 # Tier 1 (three_odds) definition is Over/Under "Over 1.5" only
@@ -112,7 +116,9 @@ def leg_over(eid, odds):
     return {"eventId": eid, "home": f"Home{n} FC", "away": f"Away{n} FC",
             "market": "Over/Under", "market_id": "18",
             "specifier": "total=1.5",
-            "outcome": "Over 1.5", "odds": odds}
+            "outcome": "Over 1.5", "odds": odds,
+            "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
+            "implied_prob": 50.0}
 
 
 def _five_at_two():

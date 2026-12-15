@@ -250,7 +250,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
     slip holding the fixture books that market."""
 
     def _verdict(self, i, pick_market, pick_outcome, pick_odds,
-                 combined, line_odds=1.30, line_combined=90.0):
+                 combined, line_odds=1.50, line_combined=90.0):
         return {
             "eventId": f"sr:match:900000{i:02d}",
             "home": f"Home {i}", "away": f"Away {i}",
@@ -273,8 +273,8 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                     # when the events inventory offers FT Over 1.5
                     # (see _events()). The book test needs >= 3 legs,
                     # so _verdicts() carries three fixtures.
-                    "reason": ("Priced: Over 1.5 @1.30 P 72.0% imp "
-                               "65.0%; Over 2.5 @2.00 P 50.0% imp 45.0%."),
+                    "reason": ("Priced: Over 1.5 @1.50 P 72.0% imp "
+                               "66.7%; Over 2.5 @2.00 P 50.0% imp 45.0%."),
                     "best_line": {
                         "market": "Over/Under", "market_id": "18",
                         "specifier": "total=1.5", "outcome": "Over 1.5",
@@ -321,7 +321,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
         return [{"eventId": v["eventId"], "home": v["home"],
                  "away": v["away"],
                  "odds": {"markets": [{"id": "18", "name": "Over/Under",
-                                       "outcomes": {"Over 1.5": 1.30,
+                                       "outcomes": {"Over 1.5": 1.50,
                                                     "Under 1.5": 3.50}}]}}
                 for v in self._verdicts()]
 

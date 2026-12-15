@@ -21,10 +21,14 @@ selection must carry a parity record proving, for THAT leg:
 - evidence clears the floor (SUPPORTED or WEAKLY_SUPPORTED;
   UNVERIFIABLE / NOT_SUPPORTED / missing fails parity).
 
-Clean-slip rule (same slice): a clean (non-Lottery) slip excludes
-negative-lb_ev legs, and legs whose lb_ev is missing (unverifiable
-is not clean). The Lottery ticket keeps them, labelled on its face
-as negative lb_ev with no edge claimed.
+Clean-slip rule (Peter, 15 Dec 2026): every non-Lottery slip is
+clean on lb_ev. It excludes negative-lb_ev legs, and legs whose
+lb_ev is missing (unverifiable is not clean). The Lottery ticket
+alone keeps them, labelled on its face as negative lb_ev with no
+edge claimed. The one other exception is the Overnight slip when
+it is the already-booked early-pass record: its legs cannot be
+unbooked, so they ship labelled, never as clean. A face label on
+any other slip does not make a negative leg acceptable.
 
 Pure module, no I/O: slip_builder, book_slips_api, slip_gate and
 validate_board all judge the same legs by the same rules.
@@ -33,23 +37,20 @@ import math
 import re
 
 LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
-# Already-booked record slips: legs cannot be unbooked at build time,
-# so they are labelled, not filtered. They still face the shipped
-# audit as labelled, never as clean.
-# Clean slips are the quality slips presented as defensible picks:
-# they exclude negative-lb_ev legs outright. Accumulator, band,
-# Tier 1 calibrated-pool and NONSENIOR slips are labelled products
-# (like the Lottery): they keep negative-lb_ev legs only under a
-# face label naming the count, never as clean. Overnight is an
-# already-booked record, labelled for the same reason. Unknown or
-# custom categories are not judged clean: their definition is
-# unknown, so the gate cannot call them clean or dirty.
+# Label-only slips keep negative/missing lb_ev legs under a face
+# label, never as clean: the Lottery ticket, and Overnight as the
+# already-booked early-pass record (its legs cannot be unbooked
+# at build time; they still face the shipped audit as labelled).
+# Every other approved slip is clean and excludes such legs
+# outright, accumulator, band, Tier 1 and NONSENIOR slips
+# included. An unknown or custom category is judged clean too:
+# only the two named exceptions may carry a negative leg, so a
+# new slip cannot become label-only by omission.
+LABEL_ONLY_CATEGORIES = frozenset({"lottery_ticket", "overnight"})
 CLEAN_CATEGORIES = frozenset({
-    "top_5", "defensible_10", "match_result_10", "halves_10",
-    "corners_10", "xg_10"})
-LABEL_ONLY_CATEGORIES = frozenset({
-    "lottery_ticket", "overnight", "three_odds", "goal_rush",
-    "hundred_odds", "thousand_odds", "twenty_thousand_odds",
+    "three_odds", "goal_rush", "top_5", "hundred_odds",
+    "thousand_odds", "twenty_thousand_odds", "defensible_10",
+    "match_result_10", "halves_10", "corners_10", "xg_10",
     "nonsenior"})
 C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship
 EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
@@ -267,8 +268,12 @@ def stamp_parity(leg, verdict, bound_odds=None):
 
 
 def clean_lb_ok(category, leg):
-    """True when a leg may sit on this slip under the lb_ev rule."""
-    if category not in CLEAN_CATEGORIES:
+    """True when a leg may sit on this slip under the lb_ev rule.
+
+    Only the label-only exceptions (Lottery, already-booked
+    Overnight record) may carry a negative or missing lb_ev.
+    Every other category, known or not, is clean."""
+    if category in LABEL_ONLY_CATEGORIES:
         return True
     lb_ev = _num((leg or {}).get("lb_ev"))
     return lb_ev is not None and lb_ev >= 0
@@ -293,7 +298,7 @@ def apply_clean_lb_filter(category, legs):
     lb_ev legs; Lottery and already-booked record slips keep them
     under a face label."""
     legs = list(legs or [])
-    if category not in CLEAN_CATEGORIES:
+    if category in LABEL_ONLY_CATEGORIES:
         return legs, [], lottery_label(category, legs)
     kept = [l for l in legs if clean_lb_ok(category, l)]
     removed = [l for l in legs if not clean_lb_ok(category, l)]
@@ -303,7 +308,8 @@ def apply_clean_lb_filter(category, legs):
 def audit_shipped_legs(slips, verdicts):
     """Violations for shipped slips: no shipped leg absent from the
     verdicts without a passing parity record, no negative-lb_ev leg
-    on a clean slip, Lottery negative legs only under their label."""
+    on a clean slip (labelled or not), and Lottery / already-booked
+    Overnight negative legs only under their face label."""
     by_id = {}
     for v in verdicts or []:
         if isinstance(v, dict) and v.get("eventId"):
