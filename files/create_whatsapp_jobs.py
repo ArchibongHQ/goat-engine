@@ -64,6 +64,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sys
 from datetime import date
 
@@ -213,6 +214,22 @@ def day_label(date_str):
     return f"{dt.strftime('%A')} {dt.day} {dt.strftime('%b')}"
 
 
+def display_copy(run_dir, date_str, src_name, kind):
+    """FILENAME RULE (6 Dec, re-broken 15 Dec): attachments carry the
+    full display name on every channel, never bare report.html /
+    all_fixtures_<date>.html (WhatsApp showed just "Report").
+    Copy (same bytes) to the display name and return that path."""
+    y, m, d = map(int, date_str.split("-"))
+    dt = date(y, m, d)
+    name = (f"G.O.A.T. {kind} - {dt.strftime('%A')} - "
+            f"{dt.day}-{dt.month}-{dt.year}.html")
+    src = os.path.join(run_dir, src_name)
+    dst = os.path.join(run_dir, name)
+    if os.path.exists(src) and os.path.abspath(src) != os.path.abspath(dst):
+        shutil.copyfile(src, dst)
+    return dst
+
+
 def job_file(crons_dir, job_id, at):
     return os.path.join(crons_dir, f"{job_id}__runonce@{at}.md")
 
@@ -359,7 +376,7 @@ def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
                  "board is fixed and the codes below are verified.")
     if note:
         head = note + "\n\n" + head
-    report_path = os.path.join(run_dir, "report.html")
+    report_path = display_copy(run_dir, date_str, "report.html", "Punter Report")
     text = (head + "\n\nSlips (SportyBet code and load link for each "
             "slip — the codes are verified):\n"
             + "\n".join(lines))
@@ -399,7 +416,7 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
                 notice if os.path.exists(notice) else None)
             + "Do nothing else."
         )
-    path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
+    path = display_copy(run_dir, date_str, f"all_fixtures_{date_str}.html", "All Fixtures")
     return (
         "Send today's all-fixtures file to this WhatsApp chat as your final "
         f"reply, with the file {path} attached. Send exactly this text and "
@@ -446,9 +463,9 @@ def write_main_chat_package(run_dir, date_str, corrected,
         "Slips (SportyBet code and load link for each slip — "
         "the codes are verified):\n"
         + "\n".join(lines)
-        + f"\n\nReport: {os.path.join(run_dir, 'report.html')}"
+        + f"\n\nReport: {display_copy(run_dir, date_str, 'report.html', 'Punter Report')}"
         + f"\nAll fixtures: "
-          f"{os.path.join(run_dir, f'all_fixtures_{date_str}.html')}\n")
+          f"{display_copy(run_dir, date_str, f'all_fixtures_{date_str}.html', 'All Fixtures')}\n")
     path = os.path.join(run_dir, "main_chat_board_delivery.txt")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -501,7 +518,7 @@ def create(args):
         print(f"create_whatsapp_jobs: cannot build the board job: {e}",
               file=sys.stderr)
         return 1
-    fx_path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
+    fx_path = display_copy(run_dir, date_str, f"all_fixtures_{date_str}.html", "All Fixtures")
     withheld = getattr(args, "fixtures_withheld", None)
     if withheld is None and os.path.exists(os.path.join(
             run_dir, f"all_fixtures_withheld_{date_str}.txt")):

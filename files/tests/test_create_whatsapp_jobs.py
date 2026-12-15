@@ -74,7 +74,9 @@ class JobsCase(unittest.TestCase):
         self.assertIn("- xG 10: unbooked — no code (booking failed, not retried)", text)
         self.assertIn("Do not include the Feeling Lucky code.", text)
         fx_text = open(fx, encoding="utf-8").read()
-        self.assertIn(f"all_fixtures_{DATE}.html", fx_text)
+        self.assertIn("G.O.A.T. All Fixtures - Thursday - 10-12-2026.html", fx_text)
+        self.assertIn("G.O.A.T. Punter Report - Thursday - 10-12-2026.html", text)
+        self.assertNotIn("/report.html", text)
 
     def test_corrected_board_text_supersedes_withheld(self):
         self.assertEqual(cw.main(self.args("--corrected")), 0)
@@ -162,7 +164,8 @@ class F354DeliveryRegistration(JobsCase):
         self.assertTrue(os.path.exists(pkg))
         text = open(pkg, encoding="utf-8").read()
         self.assertIn("J01G9U", text)
-        self.assertIn("report.html", text)
+        self.assertIn("G.O.A.T. Punter Report - Thursday - 10-12-2026.html", text)
+        self.assertNotIn("/report.html", text)
         specs = json.load(open(os.path.join(
             self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
         ids = [s["id"] for s in specs["jobs"]]
