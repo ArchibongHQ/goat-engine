@@ -837,6 +837,16 @@ def _no_market_or_data(v, cand_record=None):
         return "srl"
     if v.get("no_bet_reason_code") in ("kicked_off", "buffer"):
         return "kicked_off"
+    # D-42 hard gate (15 Dec): a thin non-senior fixture stays
+    # NO_BET. F-348 every-fixture assignment must not resurrect it
+    # (15 Dec final board: 3 D-42 fixtures came back as selections
+    # with null combined_score/market_id and failed R22/R24/R32).
+    _code = str(v.get("no_bet_reason_code") or "")
+    _data = data_score(v)
+    _thin = bool(v.get("thin_data")) or (_data is not None and _data < 40)
+    if _code.startswith("d42") or (
+            (v.get("level") or "Senior") != "Senior" and _thin):
+        return "nonsenior_thin"
     if not v.get("market") and not (
             isinstance(cand_record, dict)
             and (cand_record.get("cands") or cand_record.get("candidates"))) \
@@ -930,6 +940,8 @@ def best_aligned_candidate(v, cand_record, require_aligned=True):
             continue
         if c["confidence"] is None or c["odds"] is None:
             continue
+        if c["confidence"] <= 0:
+            continue  # c_hat-zero probability truth, never assigned
         if require_aligned and not _aligned(c, v):
             continue
         if c.get("raw_prob") is None and c["implied_prob"] is not None \
@@ -1438,8 +1450,15 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 _sp=v.get("story_pick") or {}
                 _exact=(v.get("market"),v.get("outcome"))==(_sp.get("market"),_sp.get("outcome"))
                 _under="under" in str(v.get("outcome") or "").strip().lower() or "Or Under" in str(v.get("market") or "")
-                if (_exact or _current_aligned(v)) and not _under:
+                _prob_truth = coherence_gate is not None and any(
+                    x in coherence_gate.PROBABILITY_TRUTH_VIOLATIONS
+                    for x in violations)
+                if (_exact or _current_aligned(v)) and not _under \
+                        and not _prob_truth:
                     # C-plus: story assignment stands; gates label+penalise only.
+                    # Probability-truth violations are structural:
+                    # they fall through to a clean candidate or
+                    # NO_BET, never ship labelled (c_hat 0, 15 Dec).
                     _label_selection(v, violations)
                     counts["labelled_selections"]=counts.get("labelled_selections",0)+1
                     violations=[]

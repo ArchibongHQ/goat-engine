@@ -292,7 +292,9 @@ def slip_overlap(legs_a, legs_b, cap=LEG_SHARING_CAP,
 
 
 def overlap_line(overlap):
-    if not overlap or overlap.get("jaccard") is None:
+    if not overlap or overlap.get("jaccard") is None or \
+            overlap.get("leg_sharing") is None or \
+            overlap.get("leg_sharing_cap") is None:
         return ""
     line = ("Overlap %s vs %s: Jaccard %.3f · leg-sharing %.1f%% "
             "(cap %.0f%%)%s"

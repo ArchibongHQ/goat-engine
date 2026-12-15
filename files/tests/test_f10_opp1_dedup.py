@@ -437,7 +437,7 @@ class TestReplay(unittest.TestCase):
     def test_7dec_nonsenior_routing(self):
         # C-plus (F-350/F-351) + D-17 routing: every assigned
         # selection is slip-eligible, non-senior legs route to
-        # NONSENIOR (11 of them, Premier League Cup / U21 / U23),
+        # NONSENIOR (9 of them after 15 Dec Phase0/1 clean lb_ev routing; was 11),
         # hundred_odds reaches its [100,200) band in 12 senior legs
         # (doctrine EV ranking, 14 Dec audit-live PR #363)
         # and defensible_10 holds a different 10, so no pair dedups
@@ -461,7 +461,7 @@ class TestReplay(unittest.TestCase):
         self.assertNotEqual({v["eventId"] for v in dup["legs"]},
                             set(kept_ids))
         ns = built["nonsenior"]
-        self.assertEqual(len(ns["legs"]), 11)
+        self.assertEqual(len(ns["legs"]), 9)  # 15 Dec Phase0/1 re-pin: clean-slip lb_ev gate routes 2 fewer
         self.assertTrue(all(slip_builder.is_nonsenior_leg(v)
                             for v in ns["legs"]))
         # No non-senior leg on any senior slip (Overnight exempt:

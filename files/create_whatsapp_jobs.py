@@ -539,7 +539,26 @@ def create(args):
         print(f"create_whatsapp_jobs: cannot determine a YYYY-MM-DD date "
               f"from run dir {run_dir!r} (pass --date)", file=sys.stderr)
         return 1
+    # Revised old-code validation runs before the checklist gate so
+    # a revised board with no do-not-place codes fails for that
+    # reason (exit 1), not masked by checklist refusal.
+    if getattr(args, "revised", False):
+        try:
+            revised_note(run_dir, date_str,
+                         getattr(args, "old_code", []) or [])
+        except (OSError, ValueError) as e:
+            print(f"create_whatsapp_jobs: cannot build the board job: {e}",
+                  file=sys.stderr)
+            return 1
+    # A withheld-fixtures notice is the honest delivery when the
+    # board is withheld; it must not be blocked by the very
+    # checklist failure it discloses.
+    _withheld_notice = getattr(args, "fixtures_withheld", None) \
+        is not None or os.path.exists(os.path.join(
+            run_dir, f"all_fixtures_withheld_{date_str}.txt"))
     decision, error = checklist_delivery_decision(run_dir)
+    if _withheld_notice:
+        decision, error = None, None
     if error or (decision and decision["withhold"]):
         why = error or ("blocking checklist failure(s): " + ", ".join(
             f"{i.get('id')} {i.get('status')}"

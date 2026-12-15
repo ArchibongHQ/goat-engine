@@ -134,7 +134,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
-        self.assertEqual(manifest["master_version"], "v9")
+        self.assertEqual(manifest["master_version"], "v10")  # v10: 15 Dec Phase0/1 R29/R31/R32, see promotion_log
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -176,12 +176,12 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         backstop, landed 2 Dec 2026.)"""
         validate_txt = read_text(os.path.join(
             CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
-        self.assertIn("124 verdicts checked, 500 FAIL, 21 WARN", validate_txt)  # v9: F-350/F-351, see promotion_log
+        self.assertIn("124 verdicts checked, 524 FAIL, 51 WARN", validate_txt)  # v10: 15 Dec Phase0/1, see promotion_log
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
-        self.assertEqual(len(fails), 500, fails)
+        self.assertEqual(len(fails), 524, fails)
         r27 = [f for f in fails if " FAIL R27 " in f]
-        self.assertEqual(len(r27), 257, r27)  # v9: 113 + 123 no_story_pick (F-350) + 21 raw_edge_quarantine (F-351 25->10pts)
+        self.assertEqual(len(r27), 267, r27)  # v10: v9 257 + 10 probability-truth R27 (15 Dec Phase0/1)
         for known in KNOWN_FAILS:
             self.assertTrue(any(known in f for f in fails),
                             "known failure not pinned: %s" % known)

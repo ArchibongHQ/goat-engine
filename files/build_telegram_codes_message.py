@@ -454,6 +454,24 @@ def build(run_dir, date, old_code_specs=None):
     lines.append("- Full board with every fixture, market and rationale: "
                  "attached report.")
     text = "\n".join(lines) + "\n"
+    if utf16_len(text) > MAX_TEXT_UTF16:
+        # One Telegram message is the contract. Compact the code
+        # label (code and load link stay beside each other) and
+        # drop the boilerplate notes before any code is touched.
+        import re as _re
+        text = _re.sub(r"SportyBet code: ([A-Z0-9]+) — Load: ",
+                       r"\1 ", text)
+        text = text.replace(
+            "Slip codes — SportyBet (load link beside each code)",
+            "Slip codes (SportyBet load link beside each code)")
+        keep = []
+        for _line in text.splitlines():
+            if _line.startswith("- SRL (simulated)") or \
+                    _line.startswith("- Full board with every") or \
+                    _line.startswith("- Fixtures that kicked off"):
+                continue
+            keep.append(_line)
+        text = "\n".join(keep) + "\n"
 
     # Safety: every code in codes.json must survive into the message.
     # Unbooked markers are dicts, not codes — they carry no code to
@@ -465,7 +483,9 @@ def build(run_dir, date, old_code_specs=None):
         if not isinstance(code, str) or not code:
             continue
         for part in booking_links.split_codes(code):
-            if booking_links.code_text(part) not in text:
+            if booking_links.code_text(part) not in text and \
+                    ("%s %s" % (part, booking_links.load_url(part))) \
+                    not in text:
                 missing.append(part + " (SportyBet load link)")
     for name, code in codes.items():
         if not isinstance(code, str) or not code:

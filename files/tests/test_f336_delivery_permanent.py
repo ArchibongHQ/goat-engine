@@ -82,6 +82,10 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
              "w").write("<html/>")
         open(os.path.join(self.run, "feeling_lucky_message.txt"),
              "w").write("Feeling Lucky\n")
+        # Slice 3: board delivery requires a passing checklist.
+        json.dump({"items": [{"id": "book-verify", "status": "PASS",
+                              "blocking": True}]},
+                  open(os.path.join(self.run, "checklist.json"), "w"))
 
     def _job(self, prefix):
         names = [n for n in os.listdir(self.crons)

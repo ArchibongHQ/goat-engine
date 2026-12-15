@@ -315,7 +315,12 @@ def audit_shipped_legs(slips, verdicts):
         category = slip.get("category") or slip.get("name") or "?"
         name = slip.get("name") or category
         legs = slip.get("legs") or []
+        # slips.json carries the face label in the singular "note"
+        # string (build_report); the builder's internal form is a
+        # "notes" list. Read both, or every labelled Lottery slip
+        # false-fails R31 parity (15 Dec final board).
         notes = " ".join(str(n) for n in slip.get("notes") or [])
+        notes = (notes + " " + str(slip.get("note") or "")).strip()
         label = lottery_label(category, legs)
         if label and category in LABEL_ONLY_CATEGORIES and \
                 "negative lb_ev" not in notes:

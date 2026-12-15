@@ -252,7 +252,7 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R11", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("391 FAIL", out)  # 14 Dec P0-live unlabelled-violation re-baseline (clean 385)
+        self.assertIn("415 FAIL", out)  # 15 Dec Phase0/1 re-baseline (clean 409)
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
@@ -272,7 +272,7 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("387 FAIL", out)  # 14 Dec P0-live unlabelled-violation re-baseline (clean 385)
+        self.assertIn("411 FAIL", out)  # 15 Dec Phase0/1 re-baseline (clean 409)
 
     def test_r21_strip_variant_prefers_coded_nobet(self):
         """Unit-level: with a coded NO_BET present, the strip variant is
