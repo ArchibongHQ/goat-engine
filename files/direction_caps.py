@@ -373,6 +373,15 @@ def apply_direction_caps(legs, alternatives, preserve_count=False,
             record["replaced"] += 1
         elif preserve_count:
             break  # labelled UNMET below, count preserved
+        elif all(any(_is_violator(l, k) for k, _ in violations)
+                 for l in out):
+            # Every remaining leg violates a cap (e.g. a one-family
+            # slip is 100% family at any size, and a two-leg slip
+            # allows floor(0.35 * 2) = 0 family legs): dropping can
+            # only meet the caps by emptying the slip. Non-quota
+            # slips book short, never skipped, so keep the legs
+            # and label UNMET below instead of dropping to zero.
+            break
         else:
             del out[idx]
             record["dropped"] += 1
