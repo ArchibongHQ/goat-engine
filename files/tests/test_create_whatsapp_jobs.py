@@ -69,8 +69,8 @@ class JobsCase(unittest.TestCase):
         self.assertIn(f"id: goat-board-whatsapp-{DATE}", text)
         self.assertIn("chat_id: 63900d8c-9e95-41f7-9cae-791f1141a763", text)
         self.assertIn("Board for Thursday 10 Dec — 3 fixtures, 2 selections, 1 no-bets.", text)
-        self.assertIn("- 3 odds: J01G9U — 5 legs @2.42", text)
-        self.assertIn("- 100 odds: TH43UT — 11 legs @56.99", text)
+        self.assertIn("- 3 odds: SportyBet code: J01G9U — Load: https://www.sportybet.com/ng/?shareCode=J01G9U — 5 legs @2.42", text)
+        self.assertIn("- 100 odds: SportyBet code: TH43UT — Load: https://www.sportybet.com/ng/?shareCode=TH43UT — 11 legs @56.99", text)
         self.assertIn("- xG 10: unbooked — no code (booking failed, not retried)", text)
         self.assertIn("Do not include the Feeling Lucky code.", text)
         fx_text = open(fx, encoding="utf-8").read()
@@ -154,7 +154,7 @@ class F354DeliveryRegistration(JobsCase):
     def test_snake_case_categories_do_not_duplicate_slip_lines(self):
         self._snake_case_codes()
         lines = cw.slip_lines(self.run, DATE)
-        self.assertEqual(lines.count("- 3 odds: J01G9U — 5 legs @2.42"), 1)
+        self.assertEqual(lines.count("- 3 odds: SportyBet code: J01G9U — Load: https://www.sportybet.com/ng/?shareCode=J01G9U — 5 legs @2.42"), 1)
         self.assertFalse(any("? legs" in ln for ln in lines), lines)
         self.assertTrue(any(ln.startswith("- xG 10:") for ln in lines))
 
