@@ -679,7 +679,11 @@ def gaps_and_sources(v):
                     % (_num(v.get("thin_discount_pts"))
                        or THIN_DISCOUNT_PTS))
     kind = str(v.get("xg_kind") or "none").lower()
-    if kind in ("", "none"):
+    if kind in ("apwin", "shadow", "apwin_shadow") or str(
+            v.get("xg_source") or "").lower() == "apwin":
+        bits.append("xG: Not publicly available (no engine xG "
+                    "input; APWin shadow only)")
+    elif kind in ("", "none"):
         bits.append("xG: Not publicly available (no engine xG input)")
     else:
         bits.append("xG: %s (source %s)" % (

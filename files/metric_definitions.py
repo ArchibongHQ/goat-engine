@@ -153,21 +153,60 @@ def is_partition_book(odds):
     return 0.98 <= booksum <= PARTITION_BOOKSUM_MAX
 
 
-def story_rates(verdicts, aligned_fn=None):
-    """Story exact/aligned counts on the frozen denominator.
+def _norm(x):
+    return " ".join(str(x or "").strip().lower().split())
 
-    Denominator is shipped SELECTIONs -- never all fixtures.
-    aligned_fn(v) decides alignment (story_gate via data_honesty);
-    without it, exact match is the only alignment counted."""
+
+def _story_pick_of(v):
+    try:
+        import story_gate
+        return story_gate.story_pick_of(v)
+    except Exception:
+        sp = v.get("story_pick") or {}
+        return sp if isinstance(sp, dict) and sp.get("market") else None
+
+
+def _exact(v):
+    sp = _story_pick_of(v)
+    return bool(sp) and _norm(v.get("market")) == _norm(sp.get("market")) \
+        and _norm(v.get("outcome")) == _norm(sp.get("outcome"))
+
+
+def _pivot_original(v):
+    rec = v.get("pivot_record") if isinstance(
+        v.get("pivot_record"), dict) else {}
+    return (v.get("original_under_market") or v.get("pivot_original_market")
+            or rec.get("original_under_market")
+            or rec.get("original_market") or rec.get("original_story"))
+
+
+def story_rates(verdicts, aligned_fn=None):
+    """Story/pivot counts: the single source every surface reads.
+
+    Denominator is shipped SELECTIONs, never all fixtures. Counts are
+    recomputed from the final shipped market/outcome, never summed
+    from stored flags: on 15 Dec 2026 the stored flags read exact 88
+    and aligned-fallthrough 92 with 13 disagrees on 105 selections,
+    which only reconciles as exact + fallthrough-only = aligned and
+    aligned + disagrees = selections. fallthrough-only is therefore
+    aligned minus exact by construction here, and pivoted is counted
+    on the final verdicts with unrecorded originals named apart."""
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    exact = sum(1 for v in sels if v.get("story_exact_match"))
+    exact_flags = [_exact(v) for v in sels]
+    exact = sum(exact_flags)
     if aligned_fn is not None:
-        aligned = sum(1 for v in sels if aligned_fn(v))
+        aligned = sum(1 for v, e in zip(sels, exact_flags)
+                      if e or aligned_fn(v))
     else:
-        aligned = exact
-    missing = sum(1 for v in sels
-                  if not (v.get("story_pick") or {}).get("market"))
+        try:
+            import story_gate
+            aligned = sum(1 for v in sels if story_gate.is_aligned(v))
+        except Exception:
+            aligned = exact
+    aligned = max(aligned, exact)
+    missing = sum(1 for v in sels if _story_pick_of(v) is None)
+    pivoted = [v for v in sels if v.get("pivoted")]
     n = len(sels)
     return {
         "selections": n,
@@ -176,6 +215,11 @@ def story_rates(verdicts, aligned_fn=None):
         "story_exact_match_rate": round(exact / n, 4) if n else None,
         "story_aligned": aligned,
         "story_aligned_rate": round(aligned / n, 4) if n else None,
+        "story_fallthrough_only": aligned - exact,
+        "story_disagrees": n - aligned,
         "story_pick_missing": missing,
+        "pivoted": len(pivoted),
+        "pivoted_unrecorded": sum(1 for v in pivoted
+                                  if not _pivot_original(v)),
         "metric_definitions_version": METRIC_DEFINITIONS_VERSION,
     }

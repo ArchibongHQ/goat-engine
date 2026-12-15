@@ -702,12 +702,11 @@ def paired_feed_status(sdata, run):
     """(status, evidence) for the paired-feed-recorded item.
 
     Promoted goals-rich three_odds/goal_rush slips must have live
-    pending pairs recorded at build (goals_rich_paired_pending.jsonl
-    rows per promoted category). WARN, never FAIL: the feed is
-    record-only and must not withhold a board -- but a missing feed
-    must never again pass silently (14 Dec 2026 revised board).
-    Shadow-only / no promoted note -> N/A.
-    """
+    pending pairs recorded at build. Synthetic/test rows never
+    count as live (15 Dec 2026: 8 synthetic rows labelled live sat
+    in the feed and this item PASSed). Evidence always states the
+    harm truth: settled live paired units against the 30 needed,
+    INSUFFICIENT below it. WARN, never FAIL: record-only feed."""
     promoted, not_recorded = [], []
     slips = (sdata.get("slips") if isinstance(sdata, dict) else None)
     for slip in slips or []:
@@ -724,36 +723,78 @@ def paired_feed_status(sdata, run):
     if not promoted:
         return ("N/A", "no promoted goals-rich three_odds/goal_rush "
                        "slip on this board (shadow/off day)")
+
+    def _synthetic(row):
+        try:
+            import goals_rich_harm_monitor as _harm
+            return _harm.is_synthetic_row(row)
+        except Exception:
+            return False
+
+    def _live_settled_units():
+        total = 0
+        for name in ("goals_rich_paired.jsonl",
+                     "goals_rich_harm_rows.jsonl"):
+            path = os.path.join(run, name)
+            if not os.path.exists(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    for line in f:
+                        if line.strip():
+                            row = json.loads(line)
+                            if not _synthetic(row) and str(
+                                    row.get("source") or "live") == "live":
+                                total += 1
+            except (OSError, ValueError):
+                pass
+            break
+        return total
+
+    settled = _live_settled_units()
+    harm_truth = ("harm monitor INSUFFICIENT %d/30 live paired "
+                  "units" % settled if settled < 30 else
+                  "harm monitor %d/30 live paired units" % settled)
     if not_recorded:
         return ("WARN", "paired feed NOT recorded for %s (slip note "
                         "says so): harm monitor gets no live pairs "
-                        "from this build; record-only, board not "
-                        "withheld" % ", ".join(sorted(set(not_recorded))))
+                        "from this build; %s; record-only, board not "
+                        "withheld" % (", ".join(sorted(set(not_recorded))),
+                                      harm_truth))
     path = os.path.join(run, "goals_rich_paired_pending.jsonl")
-    counts = {}
+    counts, synthetic = {}, 0
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line:
                     row = json.loads(line)
+                    if _synthetic(row):
+                        synthetic += 1
+                        continue
                     counts[row.get("category")] = \
                         counts.get(row.get("category"), 0) + 1
     except (OSError, ValueError) as e:
         return ("WARN", "promoted %s but goals_rich_paired_pending"
                         ".jsonl unreadable/missing (%s): harm monitor "
-                        "gets no live pairs from this build; "
+                        "gets no live pairs from this build; %s; "
                         "record-only, board not withheld"
-                % (", ".join(sorted(set(promoted))), e))
+                % (", ".join(sorted(set(promoted))), e, harm_truth))
     missing = [c for c in sorted(set(promoted)) if not counts.get(c)]
     if missing:
-        return ("WARN", "goals_rich_paired_pending.jsonl has no rows "
-                        "for promoted %s (counts %s); record-only, "
-                        "board not withheld" % (", ".join(missing),
-                                                 counts))
+        return ("WARN", "goals_rich_paired_pending.jsonl has no live "
+                        "rows for promoted %s (live counts %s, %d "
+                        "synthetic row(s) quarantined, never counted "
+                        "as live); %s; record-only, board not withheld"
+                % (", ".join(missing), counts, synthetic, harm_truth))
+    if synthetic:
+        return ("WARN", "live paired pending rows recorded per "
+                        "promoted category: %s, but %d synthetic "
+                        "row(s) quarantined from the feed; %s; "
+                        "record-only, board not withheld"
+                % (counts, synthetic, harm_truth))
     return ("PASS", "live paired pending rows recorded per promoted "
-                    "category: %s" % counts)
-
+                    "category: %s; %s" % (counts, harm_truth))
 
 def main():
     args = sys.argv[1:]
@@ -1528,10 +1569,20 @@ def main():
         sel_vs = [x for x in vs if x.get("verdict") == "SELECTION"]
         zero_sel = [x for x in zero_prev
                     if x.get("verdict") == "SELECTION"]
+        ge10 = [x for x in vs if _num(x.get("previews_found")) >= 10]
+        status_unknown = [x for x in vs if not x.get("preview_status")]
+        retry_owed = len({id(x) for x in
+                          zero_prev + missing_prev + top_thin
+                          + near_thin + unc_thin})
         zero_note = (f"{len(zero_prev)}/{len(vs)} fixtures have 0 "
                      f"previews ({len(zero_sel)}/{len(sel_vs)} "
-                     f"selections); ")
-        if len(missing_prev) > len(vs) * 0.05:
+                     f"selections); {len(ge10)}/{len(vs)} reached "
+                     f"10 sources; preview_status unknown on "
+                     f"{len(status_unknown)}/{len(vs)} (a zero there "
+                     f"is not a proven searched absence); preview "
+                     f"retry owed on {retry_owed} fixture(s), no "
+                     f"preview invented; ")
+        if len(missing_prev) > len(vs) * 0.05 or status_unknown:
             set_("an-previews", "WARN", zero_note + f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count")
         elif zero_prev or top_thin or near_thin or unc_thin:
             set_("an-previews", "WARN", zero_note +

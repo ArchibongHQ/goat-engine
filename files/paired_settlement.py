@@ -78,9 +78,24 @@ def enabled(env=None):
     return str(val).strip().lower() not in ("0", "off", "false", "no", "")
 
 
+def _is_synthetic_leg(leg):
+    try:
+        import goals_rich_harm_monitor as _harm
+        return _harm.is_synthetic_event_id(
+            (leg or {}).get("eventId")) or bool(
+                isinstance(leg, dict) and leg.get("synthetic"))
+    except Exception:
+        return False
+
+
 def leg_record(leg):
-    """One paired leg in feed shape, or None if unusable."""
+    """One paired leg in feed shape, or None if unusable.
+
+    Synthetic/test event ids are unusable in the live feed: they
+    are quarantined by the caller count, never written as live."""
     if not isinstance(leg, dict) or not leg.get("eventId"):
+        return None
+    if _is_synthetic_leg(leg):
         return None
     odds = leg.get("odds")
     if not isinstance(odds, (int, float)):
@@ -163,12 +178,27 @@ def record_pending(run_dir, date, category, with_legs, without_legs,
         return None
     rows, unpaired_with, unpaired_without = paired_rows(
         date, category, with_legs, without_legs)
+    quarantined = sum(
+        1 for leg in list(with_legs or []) + list(without_legs or [])
+        if _is_synthetic_leg(leg))
+    # One synthetic pair is one quarantined unit, not two legs.
+    quarantined = (quarantined + 1) // 2 if quarantined else 0
     path = os.path.join(run_dir, PENDING_NAME)
-    kept = [r for r in _read_jsonl(path)
-            if not (r.get("date") == str(date)
-                    and r.get("category") == category)]
+    kept = []
+    for r in _read_jsonl(path):
+        if r.get("date") == str(date) and r.get("category") == category:
+            continue
+        try:
+            import goals_rich_harm_monitor as _harm
+            if _harm.is_synthetic_row(r):
+                quarantined += 1
+                continue  # removed from the live feed, quarantined
+        except Exception:
+            pass
+        kept.append(r)
     _write_jsonl(path, kept + rows)
     return {"category": category, "paired": len(rows),
+            "quarantined_synthetic": quarantined,
             "unpaired_with": unpaired_with,
             "unpaired_without": unpaired_without, "path": path}
 
@@ -238,6 +268,12 @@ def settle_paired_rows(pending, lookup, scores_by_id):
     """Settled harm-monitor rows + still-pending count. Pure."""
     settled, still_pending = [], 0
     for row in pending or []:
+        try:
+            import goals_rich_harm_monitor as _harm
+            if _harm.is_synthetic_row(row):
+                continue  # quarantined: never settles as live
+        except Exception:
+            pass
         w_res, w_profit = _leg_profit(row["with"], lookup, scores_by_id)
         wo_res, wo_profit = _leg_profit(row["without"], lookup,
                                          scores_by_id)

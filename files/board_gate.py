@@ -243,6 +243,15 @@ def selection_violations(v):
         out.append("below_confidence_floor")
     if story_against(v) and not has_override_reason(v):
         out.append("story_against_without_reason")
+    # Corners flag OFF: a corners verdict is shadow only, never a
+    # plain selection (15 Dec 2026: one corners SELECTION shipped on
+    # the board while slips excluded corners). The gate replaces it
+    # where a non-corners market exists; where none exists this
+    # label plus corners_shadow is the only permitted form.
+    if _is_corners_candidate({"family": v.get("market_family"),
+                              "market": v.get("market")}) \
+            and not _corners_flag_on():
+        out.append("corners_flag_off_shadow")
     if data_honesty is not None and "data_score_published" in v:
         for viol in data_honesty.honesty_violations(v):
             if viol == "story_disagrees_unaligned":
@@ -293,7 +302,8 @@ def selection_violations(v):
                 # aligned definition for flag, label and R29 rate.
                 v["story_exact_match"] = story_gate.exact_match(v)
                 v["story_aligned_fallthrough"] = \
-                    story_gate.aligned_fallthrough(v)
+                    story_gate.aligned_fallthrough(v) \
+                    and not v["story_exact_match"]
                 v["story_disagrees"] = not story_gate.is_aligned(v)
             elif viol not in out:
                 out.append(viol)
@@ -424,6 +434,8 @@ def fallthrough_candidates(v, cand_record, min_odds=None,
         reasons = []
         if c["under"]:
             reasons.append("under_direction")  # rule 17 never-Under
+        if _is_corners_candidate(c) and not _corners_flag_on():
+            reasons.append("corners_flag_off")
         if not c["market"] or not c["outcome"]:
             reasons.append("missing_market_outcome")
         if (c["market"], c["outcome"]) == (v.get("market"),
@@ -792,7 +804,8 @@ def _swap_to(v, c, violations, reason=None):
     if story_gate is not None:
         v["story_exact_match"] = story_gate.exact_match(v)
         v["story_aligned_fallthrough"] = \
-            story_gate.aligned_fallthrough(v)
+            story_gate.aligned_fallthrough(v) \
+            and not v["story_exact_match"]
         v["story_disagrees"] = not story_gate.is_aligned(v)
     v["decision_reason"] = (
         "board gate fall-through (%s): %s replaced by %s %s at "
@@ -905,6 +918,8 @@ def best_aligned_candidate(v, cand_record, require_aligned=True):
             continue
         c = _cand_fields(raw_c)
         if c["under"] or not c["market"] or not c["outcome"]:  # rule 17
+            continue
+        if _is_corners_candidate(c) and not _corners_flag_on():
             continue
         if c["confidence"] is None or c["odds"] is None:
             continue
@@ -1108,6 +1123,45 @@ def assign_replacement(v, price_fn=None):
     return False
 
 
+def _is_corners_verdict(v):
+    return _is_corners_candidate({"family": v.get("market_family"),
+                                  "market": v.get("market")})
+
+
+def _replace_or_shadow_corners(v, cand_record, counts):
+    """Corners flag OFF at verdict level: replace a corners SELECTION
+    with the best non-corners market (story-aligned first), or stamp
+    it shadow-labelled when no non-corners market exists. A plain
+    corners selection never leaves this gate while the flag is OFF."""
+    if not _is_corners_verdict(v) or _corners_flag_on():
+        v.pop("corners_shadow", None)
+        return False
+    pool = fallthrough_candidates(v, cand_record)
+    cand = pool[0] if pool else best_aligned_candidate(
+        v, cand_record, require_aligned=False)
+    if cand is None:
+        lines = _best_line_candidates(v)
+        if lines:
+            lines.sort(key=lambda c: _replacement_rank(v, c),
+                       reverse=True)
+            cand = lines[0]
+    if cand is not None:
+        original = "%s %s" % (v.get("market"), v.get("outcome"))
+        _swap_to(v, cand, ["corners_flag_off"],
+                 reason="corners flag OFF: corners selection replaced "
+                        "by best non-corners market")
+        v["corners_replaced_from"] = original
+        v.pop("corners_shadow", None)
+        counts["corners_replaced"] = counts.get("corners_replaced", 0) + 1
+        return True
+    v["corners_shadow"] = True
+    v["corners_shadow_reason"] = (
+        "corners flag OFF (GOAT_BATCHC_CORNERS_NB): shadow only, "
+        "no non-corners market priced; never a slip leg")
+    counts["corners_shadow"] = counts.get("corners_shadow", 0) + 1
+    return False
+
+
 def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                      early_exempt=True, defer_odds_refresh=True):
     """Apply Batch A in place; return the gate report.
@@ -1169,6 +1223,11 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             counts["equal_lambda_flagged"] += 1
         if v.get("verdict") == "SELECTION":
             counts["selections_before"] += 1
+            if not (early_exempt and v.get("early_pass_done")):
+                _replace_or_shadow_corners(v, cand_record, counts)
+            elif _is_corners_verdict(v) and not _corners_flag_on():
+                # Booked early pick: never rewritten, but labelled.
+                v["corners_shadow"] = True
             if coherence_gate is not None and not (
                     early_exempt and v.get("early_pass_done")):
                 coherence_gate.normalise(v)

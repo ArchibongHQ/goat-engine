@@ -202,14 +202,24 @@ def reconcile(v, story=None, now=None, event=None):
     if news is not None and (rows is None or rows <= 0):
         bd["news"] = min(news, NEWS_ZERO_ROWS_CAP)
         v["news_score_capped"] = bd["news"] != news
-    # xG basis printed honestly.
+    # xG basis printed honestly. APWin is shadow only (F-355): its
+    # coverage must never read as engine xG coverage.
     kind = str(story.get("xg_kind") or v.get("xg_kind") or "none").lower()
-    v["xg_kind"] = kind
-    v["xg_basis"] = ("engine xG: %s (source %s)" % (
-        kind, story.get("xg_source") or v.get("xg_source") or "none")
-        if kind not in ("", "none") else
-        "engine xG: Not publicly available — preview xG only, "
-        "not an engine input")
+    source = str(story.get("xg_source") or v.get("xg_source")
+                 or "none")
+    if kind in ("apwin", "shadow", "apwin_shadow") or \
+            source.lower() == "apwin":
+        v["xg_kind"] = "none"
+        v["xg_shadow_source"] = "APWin"
+        v["xg_basis"] = ("engine xG: Not publicly available; APWin "
+                         "xG is shadow only, not an engine input, "
+                         "affects selections: no")
+    else:
+        v["xg_kind"] = kind
+        v["xg_basis"] = ("engine xG: %s (source %s)" % (kind, source)
+            if kind not in ("", "none") else
+            "engine xG: Not publicly available, preview xG only, "
+            "not an engine input")
     # Story agreement, truthful at market+outcome level.
     sp = story_pick_of(v, story)
     ru = story_runner_up_of(v, story)
@@ -226,7 +236,8 @@ def reconcile(v, story=None, now=None, event=None):
         exact = (_norm(v.get("market")) == _norm(sp["market"])
                  and _norm(v.get("outcome")) == _norm(sp["outcome"]))
         v["story_exact_match"] = exact
-        v["story_aligned_fallthrough"] = story_aligned_fallthrough(v)
+        v["story_aligned_fallthrough"] = (
+            story_aligned_fallthrough(v) and not exact)
         v["story_disagrees"] = not story_is_aligned(v)
     # Fresh-odds re-derivation: exact shipped market+outcome in the
     # event inventory is the odds_check (story check describes a
