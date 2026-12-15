@@ -1,0 +1,1 @@
+{"description":"Participation-only loyalty points: append-only hash-chained ledger, streak ladder and repair, non-cash redeem catalogue, 12-month expiry paused while paid.","engines":{"node":">=22 <27"},"exports":"./src/loyalty.js","name":"@goat-ai/loyalty","private":true,"scripts":{"test":"node --test test/*.test.js"},"type":"module","version":"0.1.0"}
