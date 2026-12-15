@@ -908,8 +908,27 @@ def main():
                 code = x.get("no_bet_reason_code")
                 reason = (x.get("no_bet_reason") or "").lower()
                 if code is not None:
-                    if code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
-                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL only)")
+                    if code == "nonsenior_thin":
+                        # D-42 hard gate: a thin non-senior fixture
+                        # must stay NO_BET (R32 FAILs it shipped),
+                        # so the code is a C-plus exception only
+                        # when the fixture really is non-senior
+                        # with Data < 40 (15 Dec final board: R21
+                        # and R32 contradicted each other).
+                        _bd = x.get("score_breakdown") or {}
+                        _data = _num(_bd.get("data")) if isinstance(
+                            _bd, dict) else None
+                        if _data is None:
+                            _data = _num(x.get("data_score_published"))
+                        if (x.get("level") or "Senior") == "Senior" \
+                                or _data is None or _data >= 40:
+                            fail(f"R21 {tag}: no_bet_reason_code "
+                                 f"'nonsenior_thin' but level is "
+                                 f"{x.get('level')!r} with Data "
+                                 f"{_data} (D-42 needs non-senior "
+                                 f"and Data < 40)")
+                    elif code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
+                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/D-42 nonsenior-thin only)")
                     else:
                         if code == "data_void":
                             data_voids.append(tag)

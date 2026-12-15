@@ -1480,8 +1480,12 @@ def main():
         # (slip_eligible=false, board-only, scored separately, never
         # headline) -- never a No bet and never a slip leg. Only
         # kicked-off / no-markets / no-data / SRL may remain NO_BET.
+        # nonsenior_thin is the D-42 hard gate (thin non-senior
+        # fixtures must stay NO_BET; validator R21 cross-checks
+        # level/Data and R32 FAILs them shipped).
         _allowed_nobet = ("kicked_off", "buffer", "no_markets",
-                          "no_data", "srl", "data_void")
+                          "no_data", "srl", "data_void",
+                          "nonsenior_thin")
         _sel = [x for x in vs if x.get("verdict") == "SELECTION"]
         _lab = [x for x in _sel if x.get("gate_labels")]
         _problems21 = []
@@ -1499,7 +1503,7 @@ def main():
         if _bad_nobet:
             _problems21.append(
                 f"{len(_bad_nobet)} NO_BET(s) outside kicked-off/"
-                f"no-markets/no-data/SRL (gate failures must ship "
+                f"no-markets/no-data/SRL/D-42 (gate failures must ship "
                 f"labelled with a market): {_bad_nobet[:3]}")
         _unlabelled_ineligible = [
             x.get("eventId") for x in _sel
