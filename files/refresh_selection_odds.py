@@ -326,7 +326,11 @@ def _rescue_gone(verdict, payload):
         return price, find_market_implied(payload, book_as)
 
     try:
-        return bool(assign_replacement(verdict, price_fn=price_fn))
+        # Slice 8: this path runs only because the shipped market
+        # is gone from the fresh payload; price_fn is the live
+        # booking-price check a runner-up promotion must pass.
+        return bool(assign_replacement(
+            verdict, price_fn=price_fn, market_gone=True))
     except Exception:
         return False
 

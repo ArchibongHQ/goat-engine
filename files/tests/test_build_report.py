@@ -107,9 +107,8 @@ class TestFingerprint(ChecklistSectionCase):
         with open(os.path.join(self.dir, "checklist.json"), "w") as f:
             json.dump(data, f)
         html = self.section()
-        # Slice 7 delivery truth: a checklist with no board
-        # fingerprint cannot be shown as describing this board, so
-        # the table is withheld and the notice says why.
+        # Slice 7 delivery truth: no fingerprint means the checklist
+        # cannot be shown as describing this board; table withheld.
         self.assertNotIn("All fixtures acquired", html)
         self.assertIn("no board fingerprint", html)
 

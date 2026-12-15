@@ -40,20 +40,28 @@ export function multiplierForStreak(streakDays) {
 export const EARN_RULES = Object.freeze({
   daily_checkin: Object.freeze({ basePoints: 50, dailyLimit: 1 }),
   read_board: Object.freeze({ basePoints: 20, dailyLimit: 3 }),
-  complete_lesson: Object.freeze({ basePoints: 100, dailyLimit: 2 }),
-  quiz_completed: Object.freeze({ basePoints: 75, dailyLimit: 2 }),
-  feedback_submitted: Object.freeze({ basePoints: 50, dailyLimit: 1 }),
-  profile_completed: Object.freeze({ basePoints: 100, dailyLimit: 1, once: true }),
+  read_rationale: Object.freeze({ basePoints: 50, dailyLimit: 3 }),
+  challenge_submission: Object.freeze({ basePoints: 100, dailyLimit: 2 }),
+  code_hub_share: Object.freeze({ basePoints: 75, dailyLimit: 2 }),
+  chat_analyse: Object.freeze({ basePoints: 10, dailyLimit: 5 }),
+  chat_convert: Object.freeze({ basePoints: 10, dailyLimit: 5 }),
+  chat_book: Object.freeze({ basePoints: 10, dailyLimit: 5 }),
+  referral: Object.freeze({ basePoints: 200, dailyLimit: 3 }),
+  on_time_renewal: Object.freeze({ basePoints: 150, dailyLimit: 1 }),
+  set_responsible_limits: Object.freeze({ basePoints: 100, dailyLimit: 1, once: true }),
 });
 
 // Redeem catalogue: non-cash perks only. No betting credit, no free bets,
 // no cash-out, no odds boosts. limitWindowDays null = lifetime limit.
 export const REDEEM_CATALOGUE = Object.freeze([
-  Object.freeze({ id: 'profile_badge', name: 'Profile badge', points: 1000, kind: 'cosmetic', maxRedemptions: 1, limitWindowDays: null }),
-  Object.freeze({ id: 'report_export', name: 'Analysis report export', points: 1500, kind: 'feature', maxRedemptions: 4, limitWindowDays: 30 }),
-  Object.freeze({ id: 'priority_support_week', name: 'Priority support for 7 days', points: 2500, kind: 'feature', maxRedemptions: 2, limitWindowDays: 30 }),
-  Object.freeze({ id: 'pro_day', name: 'One extra Pro day', points: 4000, kind: 'subscription_time', maxRedemptions: 4, limitWindowDays: 30 }),
-  Object.freeze({ id: 'pro_week', name: 'One extra Pro week', points: 20000, kind: 'subscription_time', maxRedemptions: 1, limitWindowDays: 30 }),
+  Object.freeze({ id: 'chat_priority_pass', name: 'Chat priority pass', points: 1000, kind: 'feature', maxRedemptions: 1, limitWindowDays: 30 }),
+  Object.freeze({ id: 'extra_challenge_entry', name: 'Extra challenge entry slot', points: 1500, kind: 'feature', maxRedemptions: 4, limitWindowDays: 30 }),
+  Object.freeze({ id: 'jjc_day', name: 'One JJC day', points: 2000, kind: 'subscription_time', maxRedemptions: 4, limitWindowDays: 30 }),
+  Object.freeze({ id: 'obong_owo_day', name: 'One Obong Owo day', points: 4000, kind: 'subscription_time', maxRedemptions: 4, limitWindowDays: 30 }),
+  Object.freeze({ id: 'odogwu_day', name: 'One Odogwu day', points: 6000, kind: 'subscription_time', maxRedemptions: 2, limitWindowDays: 30 }),
+  Object.freeze({ id: 'renewal_discount', name: 'Renewal discount', points: 5000, kind: 'discount', maxRedemptions: 1, limitWindowDays: 30 }),
+  Object.freeze({ id: 'merch', name: 'Branded merch', points: 20000, kind: 'merch', maxRedemptions: 1, limitWindowDays: 90 }),
+  Object.freeze({ id: 'founder_meeting_draw', name: 'Founder meeting draw entry', points: 3000, kind: 'draw', maxRedemptions: 2, limitWindowDays: 30 }),
 ]);
 
 export const DEFAULT_CAPS = Object.freeze({

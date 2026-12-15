@@ -22,7 +22,7 @@ export const ACTIONS = Object.freeze(['chat', 'analyse', 'convert', 'book']);
 function freezePolicy(policy) {
   Object.freeze(policy.chat);
   Object.freeze(policy.capabilities);
-  Object.freeze(policy.support);
+  Object.freeze(policy.support); Object.freeze(policy.quotas);
   return Object.freeze(policy);
 }
 
@@ -32,7 +32,7 @@ export const TIERS = Object.freeze({
     displayName: 'Free Trial',
     chat: { enabled: false, delayMs: null },
     capabilities: { chat: false, analyse: false, convert: false, book: false },
-    support: { acknowledgementMs: null, responseWindowMs: null },
+    support: { acknowledgementMs: null, responseWindowMs: null }, quotas:{queriesPerDay:0,conversionsPerDay:0},
   }),
   jjc: freezePolicy({
     id: 'jjc',
@@ -41,7 +41,7 @@ export const TIERS = Object.freeze({
     // Chat is allowed; convert and book are reserved for the tiers above.
     // Analyse stays available in chat. Change this one line if the ladder
     // is ever re-cut, the queue reads only this table.
-    capabilities: { chat: true, analyse: true, convert: false, book: false },
+    capabilities: { chat: true, analyse: true, convert: true, book: false }, quotas:{queriesPerDay:10,conversionsPerDay:1},
     support: { acknowledgementMs: 0, responseWindowMs: 24 * HOUR_MS },
   }),
   'obong-owo': freezePolicy({
@@ -49,14 +49,14 @@ export const TIERS = Object.freeze({
     displayName: 'Ọbọñg Owo',
     chat: { enabled: true, delayMs: 10 * SECOND_MS },
     capabilities: { chat: true, analyse: true, convert: true, book: true },
-    support: { acknowledgementMs: 0, responseWindowMs: 4 * HOUR_MS },
+    support: { acknowledgementMs: 0, responseWindowMs: 4 * HOUR_MS }, quotas:{queriesPerDay:50,conversionsPerDay:10},
   }),
   odogwu: freezePolicy({
     id: 'odogwu',
     displayName: 'Òdógwú',
     chat: { enabled: true, delayMs: 0 },
     capabilities: { chat: true, analyse: true, convert: true, book: true },
-    support: { acknowledgementMs: 0, responseWindowMs: 0 },
+    support: { acknowledgementMs: 0, responseWindowMs: 0 }, quotas:{queriesPerDay:200,conversionsPerDay:50},
   }),
 });
 

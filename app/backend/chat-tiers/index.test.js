@@ -42,7 +42,7 @@ test('tier policy matches the decided ladder', () => {
   }
   assert.equal(canPerform('jjc', 'chat'), true);
   assert.equal(canPerform('jjc', 'analyse'), true);
-  assert.equal(canPerform('jjc', 'convert'), false);
+  assert.equal(canPerform('jjc', 'convert'), true);
   assert.equal(canPerform('jjc', 'book'), false);
 });
 
@@ -121,8 +121,7 @@ test('enforceDelay: exact delay boundaries per tier', () => {
     enqueuedAtMs: T0,
     nowMs: T0 + 999_999,
   });
-  assert.equal(jjcConvert.rejected, true);
-  assert.equal(jjcConvert.reason, 'capability_not_in_tier');
+  assert.equal(jjcConvert.ready, true); // JJC 1 conversion/day taste, quota enforced by caller
 });
 
 test('billing stub fails closed and only passes an active subscription', () => {

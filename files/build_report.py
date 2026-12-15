@@ -328,6 +328,51 @@ def render_story_line(sv):
     return f"<p class='story-line'>{text}</p>"
 
 
+def render_two_picks(v):
+    """Slice 8 two-picks block for one fixture: first pick and the
+    story-aligned runner-up, each with confidence, odds and EV, why
+    the first won, and the runner-up gate state. Reads the stamped
+    verdict["two_picks"]; older verdicts without the stamp render
+    the honest no-record line instead of inventing a runner-up."""
+    tp = (v or {}).get("two_picks") if isinstance(v, dict) else None
+    if not isinstance(tp, dict):
+        return ("<p class='two-picks'>Two picks: not recorded for "
+                "this fixture on this board.</p>")
+
+    def _line(label, pick):
+        if not pick:
+            return "%s: none" % label
+        return ("%s: <b>%s %s</b> @ <b>%s</b> · confidence <b>%s%%</b>"
+                " · EV <b>%s pts</b>"
+                % (label, esc(pick.get("market") or "?"),
+                   esc(pick.get("outcome") or ""),
+                   fmt_odds(pick.get("odds")),
+                   ("%.1f" % pick["confidence"]
+                    if isinstance(pick.get("confidence"),
+                                  (int, float)) else "—"),
+                   fmt_edge(pick.get("ev_value"))))
+
+    parts = [_line("First pick", tp.get("first"))]
+    runner = tp.get("runner_up")
+    if runner:
+        gate = ("clean under the same gates" if runner.get("clean")
+                else "gate labels: %s" % ", ".join(
+                    runner.get("gate_labels") or ["labelled"]))
+        parts.append(_line("Runner-up (story-aligned)", runner)
+                     + " · " + esc(gate))
+    else:
+        parts.append("Runner-up: none (%s)"
+                     % esc(tp.get("runner_up_reason")
+                           or "no distinct runner-up priced"))
+    parts.append("Why the first pick won: %s"
+                 % esc(tp.get("why_first_won") or "not recorded"))
+    parts.append("Runner-up is never auto-promoted over a standing "
+                 "first pick; promotion only when the first market "
+                 "is gone, the runner-up is clean under the same "
+                 "gates, and its live booking price verifies.")
+    return "<p class='two-picks'>%s</p>" % " · ".join(parts)
+
+
 def kickoff_short(v):
     s = v.get("kickoff_wat", "")
     return s[11:16] if len(s) >= 16 else s
@@ -2291,6 +2336,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                      f"{esc(_xg_label)}</span></p>")
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
+    body += render_two_picks(v)
     body += render_goal_verifier(v)
     body += render_llm_check_line(v)
 

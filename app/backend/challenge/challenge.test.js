@@ -44,11 +44,11 @@ test('periodKeys use WAT day, Monday week and calendar month', () => {
 
 test('validation: 30-minute lock, exactly 30 minutes passes', () => {
   const inside = validateSubmission(
-    { userId: 'u1', legs: [leg('e1', 5, 29)] }, { submittedAt: T0 });
+    { tier: 'jjc', userId: 'u1', legs: [leg('e1', 5, 29)] }, { submittedAt: T0 });
   assert.equal(inside.ok, false);
   assert.ok(inside.errors.some((e) => e.code === 'lock_window'));
   const exact = validateSubmission(
-    { userId: 'u1', legs: [leg('e1', 5, 30)] }, { submittedAt: T0 });
+    { tier: 'jjc', userId: 'u1', legs: [leg('e1', 5, 30)] }, { submittedAt: T0 });
   assert.equal(exact.ok, true);
   assert.equal(exact.category, 'odds-5');
   assert.equal(exact.totalOdds, 5);
@@ -58,28 +58,28 @@ test('validation: shape, odds, duplicates, floor and daily limit', () => {
   const codes = (input, opts = {}) =>
     validateSubmission(input, { submittedAt: T0, ...opts }).errors.map((e) => e.code);
   assert.ok(codes(null).includes('invalid_submission'));
-  assert.ok(codes({ userId: '', legs: slip5() }).includes('invalid_user'));
-  assert.ok(codes({ userId: 'u1', legs: [] }).includes('no_legs'));
-  assert.ok(codes({ userId: 'u1', legs: [leg('e1', 1)] }).includes('invalid_odds'));
-  assert.ok(codes({ userId: 'u1', legs: [leg('e1', 2.5), leg('e1', 2)] }).includes('duplicate_event'));
-  assert.ok(codes({ userId: 'u1', legs: [leg('e1', 4.9)] }).includes('below_minimum'));
-  assert.ok(codes({ userId: 'u1', legs: slip5() }, { submissionsToday: 3 }).includes('daily_limit'));
+  assert.ok(codes({ tier: 'jjc', userId: '', legs: slip5() }).includes('invalid_user'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: [] }).includes('no_legs'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: [leg('e1', 1)] }).includes('invalid_odds'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: [leg('e1', 2.5), leg('e1', 2)] }).includes('duplicate_event'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: [leg('e1', 4.9)] }).includes('below_minimum'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: slip5() }, { submissionsToday: 3 }).includes('daily_limit'));
   const many = Array.from({ length: 51 }, (_, i) => leg(`e${i}`, 1.1));
-  assert.ok(codes({ userId: 'u1', legs: many }).includes('too_many_legs'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: many }).includes('too_many_legs'));
 });
 
 test('store: max 3 per WAT day, resets next day, other users unaffected', () => {
   const { store, setNow } = storeAt();
   for (let i = 0; i < 3; i++)
-    assert.equal(store.submit({ userId: 'u1', legs: slip5() }).ok, true);
-  const fourth = store.submit({ userId: 'u1', legs: slip5() });
+    assert.equal(store.submit({ tier: 'jjc', userId: 'u1', legs: slip5() }).ok, true);
+  const fourth = store.submit({ tier: 'jjc', userId: 'u1', legs: slip5() });
   assert.equal(fourth.ok, false);
   assert.ok(fourth.errors.some((e) => e.code === 'daily_limit'));
-  assert.equal(store.submit({ userId: 'u2', legs: slip5() }).ok, true);
+  assert.equal(store.submit({ tier: 'jjc', userId: 'u2', legs: slip5() }).ok, true);
   setNow(new Date('2026-12-16T09:00:00Z'));
   // Legs from slip5() kick off before the new clock, so use fresh kickoffs.
   const fresh = [leg('e1', 2.5, 60 * 26), leg('e2', 2, 60 * 26)];
-  assert.equal(store.submit({ userId: 'u1', legs: fresh }).ok, true);
+  assert.equal(store.submit({ tier: 'jjc', userId: 'u1', legs: fresh }).ok, true);
   assert.equal(store.size, 5);
 });
 
@@ -104,7 +104,7 @@ test('settlement: win, loss, push, void and pending', () => {
 
 test('store settle: unknown, double settle, partial then final', () => {
   const { store } = storeAt();
-  const { entry } = store.submit({ userId: 'u1', legs: slip5() });
+  const { entry } = store.submit({ tier: 'jjc', userId: 'u1', legs: slip5() });
   assert.equal(store.settle('nope', {}).ok, false);
   assert.equal(store.settle(entry.id, { e1: 'bogus' }).ok, false);
   assert.equal(store.settle(entry.id, { e1: 'win' }).entry.status, 'pending');
@@ -122,8 +122,8 @@ test('store settle: unknown, double settle, partial then final', () => {
 
 test('pooling: by period and category, with counts', () => {
   const { store } = storeAt();
-  store.submit({ userId: 'u1', legs: slip5() });
-  store.submit({ userId: 'u2', legs: [leg('e9', 120)] });
+  store.submit({ tier: 'jjc', userId: 'u1', legs: slip5() });
+  store.submit({ tier: 'jjc', userId: 'u2', legs: [leg('e9', 120)] });
   const day = store.pool({ period: 'day', at: T0 });
   assert.equal(day.periodKey, '2026-12-15');
   assert.equal(day.entryCount, 2);
@@ -142,7 +142,7 @@ test('pooling: by period and category, with counts', () => {
 test('leaderboards: daily/weekly/monthly windows and category filter', () => {
   const { store, setNow } = storeAt();
   const win = (userId, odds) => {
-    const { entry } = store.submit({ userId, legs: [leg(`e-${userId}-${odds}`, odds, 60 * 24 * 30)] });
+    const { entry } = store.submit({ tier:'jjc', userId, legs: [leg(`e-${userId}-${odds}`, odds, 60 * 24 * 30)] });
     store.settle(entry.id, { [entry.legs[0].eventId]: 'win' });
   };
   win('u1', 10); win('u2', 20);
@@ -157,7 +157,7 @@ test('leaderboards: daily/weekly/monthly windows and category filter', () => {
   assert.equal(store.leaderboard({ period: 'month', at: '2027-01-05T09:00:00Z' }).rows.length, 0);
   // Category filter: u2's 20 is odds-5 band, a 120 win is odds-100 band.
   setNow(T0);
-  const { entry } = store.submit({ userId: 'u3', legs: [leg('big', 120, 60 * 24 * 30)] });
+  const { entry } = store.submit({ tier: 'jjc', userId: 'u3', legs: [leg('big', 120, 60 * 24 * 30)] });
   store.settle(entry.id, { big: 'win' });
   const band = store.leaderboard({ period: 'day', at: T0, category: 'odds-100' });
   assert.deepEqual(band.rows.map((r) => r.userId), ['u3']);
@@ -190,7 +190,7 @@ test('monthly no-loss: needs 12 settled, zero losses, at least one win', () => {
     setNow(new Date(Date.UTC(2026, 11, day, 9)));
     const eventId = `ev${n++}`;
     const { entry, ok } = store.submit(
-      { userId, legs: [leg(eventId, 6, 60 * 24 * 40)] });
+      { tier: 'jjc', userId, legs: [leg(eventId, 6, 60 * 24 * 40)] });
     assert.equal(ok, true);
     store.settle(entry.id, { [eventId]: result });
   };
