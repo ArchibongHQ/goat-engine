@@ -1205,11 +1205,31 @@ def delivery_completeness(ledger_or_path, run_date,
                     "status": status,
                     "statuses_seen": seen})
     for kind in expected_channel_kinds or ():
-        if not any(channel_kind(c) == kind for c in channels):
+        # Slice A (15 Dec 2026): presence in the ledger is not
+        # coverage. A channel with only non-board, superseded or
+        # otherwise unsent entries and nothing SENT read ok
+        # (vacuous ok). An expected kind is covered only when a
+        # channel of that kind has a SENT board family or a SENT
+        # withheld notice; partial SENT is named per channel above.
+        kind_channels = [c for c in channels
+                         if channel_kind(c) == kind]
+        covered = any(channels[c]["sent"]
+                      or channels[c]["withheld_sent"]
+                      for c in kind_channels)
+        if not covered:
             for family in CHANNEL_EXPECTED_FAMILIES[kind]:
-                missing.append({"channel": kind, "family": family,
-                                "status": "NEVER_ATTEMPTED",
-                                "statuses_seen": []})
+                seen = sorted({
+                    status
+                    for c in kind_channels
+                    for status in channels[c]["statuses"].get(
+                        family, [])})
+                missing.append({
+                    "channel": kind_channels[0] if kind_channels
+                    else kind,
+                    "family": family,
+                    "status": seen[-1] if seen
+                    else "NEVER_ATTEMPTED",
+                    "statuses_seen": seen})
     return {"ok": not missing, "run_date": run_date,
             "board_generated_at": board_generated_at,
             "expected_families": list(EXPECTED_FAMILIES),
@@ -1603,7 +1623,8 @@ def main(argv):
                    help="whatsapp:<chat_id> or main:<chat_id>")
     p.add_argument("--artifact", required=True,
                    help="whatsapp_board / all_fixtures / feeling_lucky / "
-                        "codes_text / report.html")
+                        "codes_text / report.html / codes_text_early / "
+                        "midday_update / all_fixtures_midday")
     p.add_argument("--evidence", required=True,
                    help="cron run id verified succeeded / message id / "
                         "read-back note")
