@@ -1144,13 +1144,18 @@ def main(argv=None, fetch_fn=None):
                      ", ".join(str(e) for e in dead_converted[:5])),
                   flush=True)
     snapshot_payloads = {}
-    snapshot_id = _new_snapshot_id()
+    # --now pins the whole run clock, not just dead-leg
+    # conversion: without it the R32 stale-cache guard judges a
+    # repro payload against the real clock and rejects it.
+    now_fn = (lambda: args.now) if args.now else _now_iso
+    snapshot_id = _new_snapshot_id(now_fn)
     batch_stats = {}
     if args.batch and fetch_fn is None and not args.dry_run:
         batch_stats = batch_refresh(
             verdicts, date=args.date,
             include_candidates=args.candidates,
-            snapshot=snapshot_payloads, snapshot_id=snapshot_id)
+            snapshot=snapshot_payloads, snapshot_id=snapshot_id,
+            now_fn=now_fn)
     if fetch_fn is None:
         # Cache reuse must stay inside the R32 snapshot window.
         fetch_fn = make_fetch_fn(
@@ -1165,7 +1170,7 @@ def main(argv=None, fetch_fn=None):
                     force_all=args.force_all,
                     snapshot=snapshot_payloads,
                     skip_event_ids=batch_stats.get("batch_ok_ids"),
-                    snapshot_id=snapshot_id)
+                    snapshot_id=snapshot_id, now_fn=now_fn)
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
         report = apply_board_gate(verdicts, {}, {},

@@ -203,10 +203,16 @@ class TestCoherenceGateCode(unittest.TestCase):
         # No behaviour change beyond the code: with data + markets a
         # coherence violation labels, never NO_BETs (F-348/C-plus).
         v = verdict("sr:match:8", 60.0)
+        # Coherent maths, negative edge only: confidence = c_hat
+        # and ev = 50 x 1.9 - 100 = -5. Probability-truth defects
+        # (confidence/c_hat mismatch, ev off basis) are structural
+        # since 15 Dec and must not ship labelled; this fixture
+        # pins the label path, so it must not carry one.
         v.update({"value_edge": -3.0, "raw_edge": -3.0, "ev_value": -5.0,
-                  "c_hat": 40.0})
+                  "confidence": 50.0, "c_hat": 50.0})
         board_gate.apply_board_gate([v], {}, {}, early_exempt=False)
         self.assertEqual(v["verdict"], "SELECTION")
+        self.assertTrue(v.get("gate_labels"))
         self.assertIsNone(v.get("no_bet_reason_code"))
 
 

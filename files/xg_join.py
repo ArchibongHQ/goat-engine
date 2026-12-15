@@ -149,6 +149,68 @@ def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
             "selections_with_xg": selections_with_xg}
 
 
+def _failed_coverage(run_dir, verdicts_path):
+    """Coverage block for a failed gate: honest zeros, labelled.
+
+    Before this, a failed join wrote coverage {} and downstream
+    could not tell 0 of 105 from not counted. Verdicts are read
+    only to count them; they are never written on this path, no
+    xG value is invented, and picks are unchanged. When the
+    APWin shadow file is present its coverage counts are copied
+    in under a shadow label only: APWin is unpromoted, its
+    values never enter verdict["xg"] here."""
+    total = 0
+    try:
+        vdata = _load_json(verdicts_path)
+        verdicts = vdata if isinstance(vdata, list) else \
+            (vdata.get("verdicts", []) if isinstance(vdata, dict) else [])
+        total = len(verdicts)
+    except (OSError, ValueError):
+        total = 0
+    coverage = {
+        "verdicts": total,
+        "verdicts_with_xg": 0,
+        "selections": 0,
+        "selections_with_xg": 0,
+        "fotmob": {"verdicts": total, "verdicts_with_xg": 0,
+                   "selections": 0, "selections_with_xg": 0},
+        "fotmob_rows": 0,
+        "coverage_mode": "unavailable_goals_only",
+        "picks_unchanged": True,
+    }
+    try:
+        shadow = _load_json(os.path.join(run_dir, "apwin_xg_shadow.json"))
+        cov = shadow.get("coverage") if isinstance(shadow, dict) else None
+        if isinstance(cov, dict):
+            coverage["apwin_shadow"] = {
+                "label": "shadow_only_unpromoted",
+                "fixtures": cov.get("fixtures"),
+                "fixtures_both_teams": cov.get("fixtures_both_teams"),
+                "fixtures_any_team": cov.get("fixtures_any_team"),
+            }
+    except (OSError, ValueError):
+        pass
+    return coverage
+
+
+def resolve_run_date(run_dir, explicit=None):
+    """Run date for the join. The day folder is named by date,
+    but revised and final boards live in subfolders such as
+    final-1710, whose basename is not a date. Fall back to the
+    parent folder name, then give up loudly: guessing a date
+    would risk joining stale rows."""
+    if explicit:
+        return explicit
+    run_dir = os.path.normpath(run_dir)
+    for name in (os.path.basename(run_dir),
+                 os.path.basename(os.path.dirname(run_dir))):
+        try:
+            date.fromisoformat(name)
+            return name
+        except ValueError:
+            continue
+    return None
+
 def run(run_dir, run_date, source="footystats", n=5):
     """Run the gate + join. Returns (exit_code, report dict).
 
@@ -193,6 +255,7 @@ def run(run_dir, run_date, source="footystats", n=5):
         "coverage": {},
     }
     if not ok:
+        report["coverage"] = _failed_coverage(run_dir, verdicts_path)
         with open(report_path, "w") as f:
             json.dump(report, f, indent=1)
         print("XG_JOIN FAILED: " + "; ".join(failures))
@@ -287,8 +350,10 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=xf.DEFAULT_RECENT_N,
                     help="recent matches per team (default: 5)")
     args = ap.parse_args(argv)
-    run_date = args.date or os.path.basename(
-        os.path.normpath(args.run_dir))
+    run_date = resolve_run_date(args.run_dir, args.date)
+    if run_date is None:
+        ap.error("cannot derive run date from the run folder name; "
+                 "pass --date YYYY-MM-DD")
     try:
         date.fromisoformat(run_date)
     except ValueError:
