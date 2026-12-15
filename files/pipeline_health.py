@@ -104,6 +104,59 @@ def load_stage_results(run_dir):
 
 DEFAULT_CRONS_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")
+WHATSAPP_GRACE = timedelta(minutes=30)
+WHATSAPP_JOB_PREFIXES = {
+    "board": ("goat-board-whatsapp-{date}__runonce@",
+              "goat-whatsapp-board-{date}__runonce@"),
+    "all_fixtures": ("goat-all-fixtures-whatsapp-{date}__runonce@",
+                     "goat-whatsapp-all-fixtures-{date}__runonce@"),
+    "feeling_lucky": ("goat-feeling-lucky-whatsapp-{date}__runonce@",
+                      "goat-whatsapp-feeling-lucky-{date}__runonce@"),
+}
+MAIN_PACKAGE_NAMES = ("main_chat_board_delivery.txt",
+                      "main_chat_fresh_board_delivery.txt",
+                      "main_chat_second_board_delivery.txt")
+
+
+def _whatsapp_schedule(crons_dir, date):
+    """{family: latest parseable fire time} from runonce job files.
+
+    A matching file with an unparseable stamp is not scheduled
+    (F-362): it must never suppress an alert forever. Latest fire
+    wins so a revised job supersedes the morning one. A job file is
+    still not registration proof (F-354); the after-grace alert is
+    the safety net."""
+    try:
+        names = os.listdir(crons_dir)
+    except OSError:
+        return {}
+    schedule = {}
+    for family, templates in WHATSAPP_JOB_PREFIXES.items():
+        prefixes = tuple(t.format(date=date) for t in templates)
+        for name in names:
+            if not name.startswith(prefixes):
+                continue
+            stamp = name.split("__runonce@", 1)[1].removesuffix(".md")
+            try:
+                fire = datetime.fromisoformat(stamp)
+            except ValueError:
+                continue
+            if fire.tzinfo is None:
+                fire = fire.replace(tzinfo=WAT)
+            fire = fire.astimezone(WAT)
+            if fire.date().isoformat() != date:
+                # A stray other-day job must never suppress today.
+                continue
+            if family not in schedule or fire > schedule[family]:
+                schedule[family] = fire
+    return schedule
+
+
+def _main_package(run_dir):
+    for name in MAIN_PACKAGE_NAMES:
+        if os.path.exists(os.path.join(run_dir, name)):
+            return name
+    return None
 
 
 def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
@@ -121,7 +174,7 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
     crons_dir = crons_dir or DEFAULT_CRONS_DIR
     gaps, covered = [], {}
     # Telegram: ledger SENT families (withheld variant counts).
-    sent, wa_sent = set(), set()
+    sent, wa_sent, wa_attempted = set(), set(), {}
     ledger_path = ledger_path or DEFAULT_LEDGER_PATH
     try:
         import importlib.util
@@ -134,11 +187,18 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
         report = mod.delivery_completeness(
             ledger_path, date,
             expected_channel_kinds=["telegram", "whatsapp"])
+        wa_attempted = {}
         for chan, det in (report.get("channels") or {}).items():
             if mod.channel_kind(chan) == "telegram":
                 sent.update(det.get("sent") or [])
             elif mod.channel_kind(chan) == "whatsapp":
                 wa_sent.update(det.get("sent") or [])
+                for fam, statuses in (det.get("statuses")
+                                      or {}).items():
+                    bad = [x for x in mod.ATTEMPTED_STATUSES
+                           if x in statuses]
+                    if bad and fam not in wa_sent:
+                        wa_attempted[fam] = bad[0]
     except Exception as exc:  # noqa: BLE001 - named gap, not silence
         gaps.append(f"telegram: ledger unverifiable ({exc!r})")
     for family in ("codes", "report", "all_fixtures"):
@@ -146,58 +206,40 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
             covered[f"telegram/{family}"] = "SENT"
         else:
             gaps.append(f"telegram/{family}: not SENT")
-    # WhatsApp: scheduled self-recording jobs cover their families.
-    try:
-        names = os.listdir(crons_dir)
-    except OSError:
-        names = []
-    wa = {"board": (f"goat-board-whatsapp-{date}__runonce@",
-                    f"goat-whatsapp-board-{date}__runonce@"),
-          "all_fixtures": (f"goat-all-fixtures-whatsapp-{date}__runonce@",
-                           f"goat-whatsapp-all-fixtures-{date}__runonce@"),
-          "feeling_lucky": (f"goat-feeling-lucky-whatsapp-{date}__runonce@",
-                            f"goat-whatsapp-feeling-lucky-{date}__runonce@")}
+    # WhatsApp: scheduled self-recording jobs cover their families
+    # only until fire + grace (F-354/F-362).
+    schedule = _whatsapp_schedule(crons_dir, date)
     now_wat = _now_wat(now)
-    for family, prefixes in wa.items():
+    for family in WHATSAPP_JOB_PREFIXES:
+        fire = schedule.get(family)
         if family in wa_sent:
             covered[f"whatsapp/{family}"] = "SENT (ledger)"
-        elif any(n.startswith(prefix) for n in names
-                 for prefix in prefixes):
-            # F-354: a job file is not a scheduled job (files under
-            # crons/runonce/ are read-only copies; 13 Dec both jobs
-            # existed on disk and never fired). Cover only until
-            # fire time + grace; after that, no ledger SENT is a gap.
-            fire = None
-            for n in names:
-                if any(n.startswith(prefix) for prefix in prefixes) \
-                        and "__runonce@" in n:
-                    stamp = n.split("__runonce@", 1)[1].removesuffix(".md")
-                    try:
-                        fire = datetime.fromisoformat(stamp).replace(
-                            tzinfo=WAT)
-                    except ValueError:
-                        fire = None
-                    break
-            if fire is not None and now_wat > fire + timedelta(minutes=30):
-                gaps.append(
-                    f"whatsapp/{family}: job file exists but no ledger "
-                    f"SENT 30m after fire time {fire:%H:%M} WAT "
-                    f"(unregistered or never fired)")
-            else:
-                covered[f"whatsapp/{family}"] = \
-                    "job scheduled (self-records)"
+        elif family in wa_attempted:
+            gaps.append(
+                f"whatsapp/{family}: attempted, status "
+                f"{wa_attempted[family]}, no SENT; scheduled cover "
+                f"does not apply")
+        elif fire is not None and now_wat <= fire + WHATSAPP_GRACE:
+            covered[f"whatsapp/{family}"] = (
+                f"SCHEDULED fire {fire:%H:%M} WAT, grace until "
+                f"{fire + WHATSAPP_GRACE:%H:%M} WAT (self-records)")
+        elif fire is not None:
+            gaps.append(
+                f"whatsapp/{family}: job file exists but no ledger "
+                f"SENT 30m after fire time {fire:%H:%M} WAT "
+                f"(unregistered or never fired)")
         elif family == "feeling_lucky" and not os.path.exists(
                 os.path.join(run_dir, "feeling_lucky_message.txt")):
             covered[f"whatsapp/{family}"] = "no feeling-lucky message"
         else:
             gaps.append(f"whatsapp/{family}: no job scheduled")
-    # Main: presentation package present for the parent to present.
-    for name in ("main_chat_board_delivery.txt",
-                 "main_chat_fresh_board_delivery.txt",
-                 "main_chat_second_board_delivery.txt"):
-        if os.path.exists(os.path.join(run_dir, name)):
-            covered["main/package"] = name
-            break
+    # Main: package present is plan coverage only, never delivery
+    # proof. Ledger SENT after presentation is the one truth the
+    # health check judges (F-362).
+    package = _main_package(run_dir)
+    if package:
+        covered["main/package"] = (
+            f"{package} present (not yet presented/recorded)")
     else:
         gaps.append("main/package: no main_chat_*_delivery.txt")
     return {"ok": not gaps, "date": date, "covered": covered,
@@ -309,9 +351,11 @@ def _delivery_completeness(ledger_path, date, run_dir=None):
             ledger_path, date,
             board_generated_at=(_board_generated_at(run_dir)
                                 if run_dir else None),
-            expected_channel_kinds=(["telegram", "whatsapp", "main"]
-                                    if run_dir and board_present(run_dir)
-                                    else None))
+            expected_channel_kinds=(
+                ["telegram", "whatsapp", "main"]
+                if run_dir and (board_present(run_dir)
+                                or _main_package(run_dir))
+                else None))
     except Exception:  # noqa: BLE001 - caller turns this into an alert
         return None
 
@@ -410,26 +454,41 @@ def evaluate_health(runs_root, date, now=None, ledger_path=None,
                 reasons.append(
                     f"delivery completeness unverifiable for {date}: "
                     f"ledger unreadable at {ledger_path}")
-            elif not completeness["ok"]:
-                # F-361: WhatsApp jobs fire 06:10/06:12/07:15, after
-                # this 06:05 check; a scheduled self-recording job
-                # covers its family until fire+grace (same semantics
-                # as validate_delivery_plan), else every healthy day
-                # false-alerts NEVER_ATTEMPTED. Past grace with no
-                # ledger SENT still alerts.
-                plan = validate_delivery_plan(
-                    run_dir, ledger_path=ledger_path,
-                    crons_dir=crons_dir, date=date, now=now_wat)
-                scheduled = {
-                    k.split("/", 1)[1] for k, v in
-                    (plan.get("covered") or {}).items()
-                    if k.startswith("whatsapp/")
-                    and v.startswith("job scheduled")}
+            else:
+                # F-362: a WhatsApp family whose job has not fired
+                # (or is inside grace) is SCHEDULED, not missing.
+                # Reclassify in the completeness doc itself, not
+                # only in reasons, so no consumer reads
+                # NEVER_ATTEMPTED for a healthy scheduled job.
+                # Attempted-but-unresolved statuses still alert.
+                schedule = _whatsapp_schedule(
+                    crons_dir or DEFAULT_CRONS_DIR, date)
+                missing, scheduled = [], []
                 for gap in completeness["missing"]:
-                    if gap["family"] in scheduled and (
-                            gap["channel"] == "whatsapp" or
-                            str(gap["channel"]).startswith("whatsapp:")):
-                        continue
+                    fire = schedule.get(gap["family"])
+                    if (fire is not None
+                            and now_wat <= fire + WHATSAPP_GRACE
+                            and gap["status"] in (
+                                "NEVER_ATTEMPTED", "STALE_BEFORE_BOARD")
+                            and (gap["channel"] == "whatsapp" or
+                                 str(gap["channel"]).startswith(
+                                     "whatsapp:"))):
+                        scheduled.append({
+                            "channel": gap["channel"],
+                            "family": gap["family"],
+                            "status": "SCHEDULED",
+                            "fire_at_wat": fire.isoformat(
+                                timespec="seconds"),
+                            "grace_until_wat": (
+                                fire + WHATSAPP_GRACE).isoformat(
+                                    timespec="seconds"),
+                        })
+                    else:
+                        missing.append(gap)
+                completeness["missing"] = missing
+                completeness["scheduled"] = scheduled
+                completeness["ok"] = not missing
+                for gap in missing:
                     reasons.append(
                         f"delivery incomplete {date}: {gap['family']} "
                         f"not SENT on channel {gap['channel']} "
@@ -529,9 +588,9 @@ def main(argv=None):
         now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
     date = args.date or _now_wat(now).strftime("%Y-%m-%d")
     try:
-        ledger = args.ledger or (
-            DEFAULT_LEDGER_PATH if os.path.exists(DEFAULT_LEDGER_PATH)
-            else None)
+        # F-362: a missing default ledger alerts as unverifiable
+        # after 06:00, never silence.
+        ledger = args.ledger or DEFAULT_LEDGER_PATH
         result = evaluate_health(args.runs_root, date, now=now,
                                  ledger_path=ledger,
                                  crons_dir=args.crons_dir)
