@@ -347,7 +347,7 @@ class RefreshTest(unittest.TestCase):
                                  "failed": 1,
                                  "rate_limited": 0, "http_429": 0,
                                  "stopped_429": False,
-                                 "pending_needs": 0,
+                                 "pending_needs": 1,
                                  "order": ["sr:match:1", "sr:match:2",
                                            "sr:match:3"]})
         self.assertEqual(ok["odds"], 2.05)
@@ -458,7 +458,7 @@ class MainTest(_TmpDir):
         self.write_json("swapped.json", {"verdicts": [_selection()]})
         code = refresh_mod.main(
             ["--run-dir", self.dir, "--date", "2030-01-02",
-             "--swapped", "swapped.json", "--pace", "0"],
+             "--swapped", "swapped.json", "--pace", "0", "--no-regate"],
             fetch_fn=lambda eid: _payload(price=2.30))
         self.assertEqual(code, 0)
         with open(os.path.join(self.dir, "verdicts.json")) as f:

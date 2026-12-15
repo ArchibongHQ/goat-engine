@@ -261,6 +261,11 @@ def mark_gone(verdict):
         "No bet (%s): shipped market no longer offered at fresh "
         "odds check and no assignable replacement market remains "
         "priced." % GONE_CODE)
+    # Fresh-payload proof: events.json is the morning inventory
+    # and still lists the markets; R21 must judge this no-bet on
+    # the fresh check, not the stale packet (15 Dec Barrow).
+    verdict["no_markets_proof"] = {
+        "checked_at": _now_iso(), "source": "fresh_event_payload"}
     evaluated = verdict.get("evaluated_families") or {}
     if isinstance(evaluated, dict):
         for family in evaluated.values():
@@ -554,7 +559,8 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
     return "ok"
 
 
-def _rescue_gone(verdict, payload):
+def _rescue_gone(verdict, payload, retrieved_at=None, source=None,
+                 snapshot_id=None, now_fn=_now_iso):
     """Assign a replacement market still offered in the fresh
     payload; True when assigned. Board-gate import is lazy and
     defensive: a missing sibling falls back to mark_gone."""
@@ -577,8 +583,31 @@ def _rescue_gone(verdict, payload):
         # Slice 8: this path runs only because the shipped market
         # is gone from the fresh payload; price_fn is the live
         # booking-price check a runner-up promotion must pass.
-        return bool(assign_replacement(
+        assigned = bool(assign_replacement(
             verdict, price_fn=price_fn, market_gone=True))
+        if assigned:
+            # The replacement was priced from this fresh payload:
+            # stamp its odds check with this snapshot, never the
+            # gone market's old checked_at (R32 span, 15 Dec).
+            checked_at = retrieved_at or now_fn()
+            check = verdict.get("odds_check")
+            check = dict(check) if isinstance(check, dict) else {}
+            check.update({
+                "checked": True, "book_odds": verdict.get("odds"),
+                "market": verdict.get("market"),
+                "outcome": verdict.get("outcome"), "match": True,
+                "odds_source": source or "book_fresh",
+                "checked_at": checked_at})
+            if snapshot_id:
+                check["snapshot_id"] = snapshot_id
+                verdict["odds_snapshot_id"] = snapshot_id
+            verdict["odds_check"] = check
+            verdict["odds_retrieved_at"] = checked_at
+            verdict["odds_age_hours"] = _age_hours(checked_at,
+                                                   now_fn())
+            verdict.pop("needs_odds_refresh", None)
+            verdict.pop("odds_snapshot_carried", None)
+        return assigned
     except Exception:
         return False
 
@@ -616,12 +645,26 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
                    key=_queue_priority)
     # F-346: already-fresh selections (batch/inventory check inside
-    # the 1h gate) are not re-fetched per-event, unless force_all.
+    # the 2h gate) are not re-fetched per-event.
+    def _checked_age_hours(v):
+        checked = (v.get("odds_check") or {}).get("checked_at")
+        if not checked:
+            return None
+        try:
+            return _age_hours(str(checked), now_fn())
+        except Exception:
+            return None
+
+    # R32 (15 Dec final board): odds_age_hours is stamped when the
+    # price was checked and then goes stale on the verdict; a
+    # selection checked 18h ago still read age 0.5 and was carried
+    # into the new snapshot without a fetch. Age is recomputed
+    # from checked_at against now, every run.
     rest = sorted((v for v in sels if not v.get("needs_odds_refresh")
                    and (force_all
-                        or (v.get("odds_age_hours") or 99) > 1
-                        or not (v.get("odds_check") or {}).get(
-                            "checked_at"))),
+                        or (_checked_age_hours(v) is None)
+                        or _checked_age_hours(v)
+                        > SNAPSHOT_WINDOW_SECONDS / 3600.0)),
                   key=_queue_priority)
     candidates = []
     if include_candidates:
@@ -671,6 +714,14 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
         if isinstance(payload, dict) and payload.get(
                 "bizCode") == RATE_LIMIT_BIZ_CODE:
             stats["rate_limited"] += 1
+        if retrieved_at and _payload_usable(payload) \
+                and _age_hours(str(retrieved_at), now_fn()) \
+                > SNAPSHOT_WINDOW_SECONDS / 3600.0:
+            # A cached payload retrieved outside the snapshot
+            # window would price this leg off an old snapshot
+            # (R32 span). Fail closed: pending, never stale.
+            payload = None
+            stats["stale_cache"] = stats.get("stale_cache", 0) + 1
         if isinstance(payload, dict) and payload.get("http_status") == 429:
             # Hard stop: no more requests to this provider in this
             # run. Already-refreshed fixtures keep their coherent
@@ -682,6 +733,12 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             break
         if not _payload_usable(payload):
             stats["failed"] += 1
+            if verdict.get("verdict") == "SELECTION":
+                # A failed fetch must not leave a stale snapshot
+                # stamp looking priced (R32 mixed snapshot, 15 Dec).
+                verdict["needs_odds_refresh"] = True
+                verdict.pop("odds_snapshot_id", None)
+                verdict.pop("odds_snapshot_carried", None)
             if base_pace:
                 current_pace = min(5.0, max(current_pace * 2,
                                             base_pace, 0.5))
@@ -695,7 +752,11 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             if outcome == "gone":
                 if verdict.get("verdict") == "SELECTION":
                     stats["gone"] += 1
-                    if _rescue_gone(verdict, payload):
+                    if _rescue_gone(verdict, payload,
+                                    retrieved_at=retrieved_at,
+                                    source=source,
+                                    snapshot_id=snapshot_id,
+                                    now_fn=now_fn):
                         stats["rescued"] += 1
                     else:
                         mark_gone(verdict)
@@ -912,7 +973,9 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
             stats["batch_ok_ids"].append(verdict.get("eventId"))
         elif verdict.get("verdict") == "SELECTION":
             stats["batch_gone"] += 1
-            if _rescue_gone(verdict, got[0]):
+            if _rescue_gone(verdict, got[0], retrieved_at=got[1],
+                            source=source, snapshot_id=snapshot_id,
+                            now_fn=now_fn):
                 stats["batch_rescued"] = stats.get("batch_rescued", 0) + 1
             else:
                 mark_gone(verdict)
@@ -977,10 +1040,14 @@ def build_parser():
                              "(default max(pace, 1.0))")
     parser.add_argument("--max-attempts", type=int, default=MAX_ATTEMPTS,
                         help="19411 retry attempts per event")
-    parser.add_argument("--regate", action="store_true",
+    parser.add_argument("--regate", action=argparse.BooleanOptionalAction,
+                        default=True,
                         help="re-apply board gate (no deferral) after "
-                             "refresh so pending provisional picks "
-                             "become truthful NO_BETs")
+                             "refresh so repriced picks are re-labelled "
+                             "or fall through (15 Dec final board: "
+                             "Zaragoza repriced into negative value "
+                             "edge, unlabelled, validator FAIL). "
+                             "--no-regate only for diagnostics.")
     parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
@@ -1085,7 +1152,10 @@ def main(argv=None, fetch_fn=None):
             include_candidates=args.candidates,
             snapshot=snapshot_payloads, snapshot_id=snapshot_id)
     if fetch_fn is None:
-        fetch_fn = make_fetch_fn(run_dir, args.cache_max_age,
+        # Cache reuse must stay inside the R32 snapshot window.
+        fetch_fn = make_fetch_fn(
+            run_dir,
+            min(args.cache_max_age, SNAPSHOT_WINDOW_SECONDS - 300),
                                  dry_run=args.dry_run,
                                  max_attempts=args.max_attempts)
     stats = refresh(verdicts, fetch_fn, date=args.date, pace=args.pace,

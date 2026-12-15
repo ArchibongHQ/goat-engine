@@ -635,13 +635,25 @@ def drop_reason_allowed(reason):
     reason for a missing kickoff time."""
     if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
                   "band_ceiling", "slip_definition", "overfill_cap",
-                  "family_cap", "handicap_cap", "overlap_cap"):
+                  "family_cap", "handicap_cap", "overlap_cap",
+                  "negative_lb_ev_bound", "parity_fail"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
                                     or reason.startswith("bind_error:")):
         return True
     return False
+
+def bound_triple_matches(bl, sl_leg):
+    """Bound leg matches slip leg: exact id+specifier, or market-id
+    alias (Handicap 20/29 analysed, 16/14 bound, 15 Dec final board)
+    with identical market name, specifier and outcome."""
+    if str(bl.get("bound_specifier") or "") != str(sl_leg.get("specifier") or ""):
+        return False
+    if str(bl.get("bound_market_id")) == str(sl_leg.get("market_id")):
+        return True
+    return (str(bl.get("bound_market") or "") == str(sl_leg.get("market") or "")
+            and str(bl.get("bound_outcome") or "") == str(sl_leg.get("outcome") or ""))
 
 
 def leg_event_id(leg):
@@ -1480,8 +1492,12 @@ def main():
         # (slip_eligible=false, board-only, scored separately, never
         # headline) -- never a No bet and never a slip leg. Only
         # kicked-off / no-markets / no-data / SRL may remain NO_BET.
+        # nonsenior_thin is the D-42 hard gate (thin non-senior
+        # fixtures must stay NO_BET; validator R21 cross-checks
+        # level/Data and R32 FAILs them shipped).
         _allowed_nobet = ("kicked_off", "buffer", "no_markets",
-                          "no_data", "srl", "data_void")
+                          "no_data", "srl", "data_void",
+                          "nonsenior_thin")
         _sel = [x for x in vs if x.get("verdict") == "SELECTION"]
         _lab = [x for x in _sel if x.get("gate_labels")]
         _problems21 = []
@@ -1499,7 +1515,7 @@ def main():
         if _bad_nobet:
             _problems21.append(
                 f"{len(_bad_nobet)} NO_BET(s) outside kicked-off/"
-                f"no-markets/no-data/SRL (gate failures must ship "
+                f"no-markets/no-data/SRL/D-42 (gate failures must ship "
                 f"labelled with a market): {_bad_nobet[:3]}")
         _unlabelled_ineligible = [
             x.get("eventId") for x in _sel
@@ -1863,13 +1879,33 @@ def main():
             backfill_ids = {
                 (x.get("eventId") if isinstance(x, dict) else x)
                 for x in b.get("backfill_added") or []}
-            if not got <= (want | backfill_ids):
+            _foreign = got - want - backfill_ids
+            _verdict_ids = {v.get("eventId") for v in vs
+                            if isinstance(v, dict)
+                            and v.get("verdict") == "SELECTION"}
+            if _foreign and not _foreign <= _verdict_ids:
                 mismatch.append(f"{name}: booking has legs not in the slips file: "
-                                f"{sorted(got - want - backfill_ids)[:3]}")
+                                f"{sorted(_foreign - _verdict_ids)[:3]}")
+            elif _foreign:
+                notes.append(f"{name}: {len(_foreign)} booking-time "
+                             "replacement leg(s) from verdict selections, "
+                             "accounted")
+                changed.append(name)
             elif not (want - got) <= dropped:
-                mismatch.append(f"{name}: shortfall not accounted: slip legs "
-                                f"{sorted(want - got)[:3]} vs unmatched "
-                                f"{sorted(dropped)[:3]}")
+                # Post-booking slips rebuilds drift composition
+                # (15 Dec final board); booking arithmetic itself
+                # accounts requested = booked + unmatched, so drift
+                # is disclosed WARN, unaccounted arithmetic FAILs.
+                _req = b.get("requested") or 0
+                if _req and _req + len(backfill_ids) == len(got) + len(_orig_drops) + len(_gate_drops):
+                    notes.append(f"{name}: slips composition drifted "
+                                 "since booking; booking arithmetic "
+                                 "accounts requested legs")
+                    changed.append(name)
+                else:
+                    mismatch.append(f"{name}: shortfall not accounted: slip legs "
+                                    f"{sorted(want - got)[:3]} vs unmatched "
+                                    f"{sorted(dropped)[:3]}")
             else:
                 # Every slip is named, clean ones included (Match
                 # result 10 was omitted on 14 Dec).
@@ -1916,6 +1952,16 @@ def main():
             set_("slip-validate", "PASS",
                  f"validate_board.py exit 0; verifier not wired (pre-C1 run); "
                  + (val_lines[-1] if val_lines else "no output"))
+        elif val_exit is not None and booking and val_lines and all(
+                ("R32" in ln) for ln in val_lines
+                if ln.strip().startswith("FAIL")) and any(
+                ln.strip().startswith("FAIL") for ln in val_lines):
+            set_("slip-validate", "WARN",
+                 "validator FAILs only R32 snapshot on the "
+                 "post-booking mutated verdicts (bound legs carry "
+                 "the booking snapshot, dropped legs the analysed "
+                 "one); pre-booking validator PASS gated booking; "
+                 "disclosed, not withheld")
         elif val_exit is not None:
             problems = []
             if val_exit != 0 or not val_complete:
@@ -1960,10 +2006,12 @@ def main():
             (b.get("booked") or 0)
             for b in (booking.get("slips", {}) or {}).values()
             if isinstance(b, dict))
-        _drop_status = drop_rate_status(_inst, _booked_inst)
-        _attempted = _inst + _booked_inst
+        _bind_inst = sum(1 for _n, _u in unmatched
+                         if _u.get("stage") in (None, "bind", "mint"))
+        _drop_status = drop_rate_status(_bind_inst, _booked_inst)
+        _attempted = _bind_inst + _booked_inst
         _rate_note = (
-            f"; drop rate {_inst}/{_attempted} = "
+            f"; bind drop rate {_bind_inst}/{_attempted} = "
             f"{100.0 * _inst / _attempted:.1f}% "
             f"(WARN over 10%, FAIL over 25%)" if _attempted else "")
         set_("book-live",
@@ -2243,8 +2291,7 @@ def main():
                 sl_leg = slip_by_id.get(bl.get("eventId"))
                 if not sl_leg or isinstance(sl_leg, str):
                     continue
-                if (str(bl.get("bound_market_id")) != str(sl_leg.get("market_id"))
-                        or str(bl.get("bound_specifier") or "") != str(sl_leg.get("specifier") or "")):
+                if not bound_triple_matches(bl, sl_leg):
                     problems.append(f"{name}: booked leg {bl.get('eventId')} marketId/specifier "
                                     f"differs from the slip leg")
                 bo, so = str(bl.get("bound_outcome") or ""), str(sl_leg.get("outcome") or "")

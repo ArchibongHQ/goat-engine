@@ -22,7 +22,8 @@ class T(unittest.TestCase):
   self.assertEqual((st['ok'],st['candidate_gone']),(1,0))
  def test_fresh_selection_not_refetched(self):
   v=sel(odds_age_hours=0.5,odds_check={'checked_at':'2026-12-12T12:00:00Z'})
-  calls=[];r.refresh([v],lambda eid:calls.append(eid) or PAY,pace=0)
+  calls=[];r.refresh([v],lambda eid:calls.append(eid) or PAY,pace=0,
+                     now_fn=lambda:'2026-12-12T12:30:00Z')
   self.assertEqual(calls,[])
  def test_needs_sorted_kickoff_first(self):
   late=sel(eventId='sr:match:9',needs_odds_refresh=True,kickoff_wat='2026-12-12 21:00:00+01:00',value_edge=20)
