@@ -25,8 +25,10 @@ validator R27 via board_gate.selection_violations):
    raw_prob - implied (identity; wrong-field raw_edge cannot ship).
 2. Labels (C-plus: rank, never block): raw_edge <= 0, calibrated
    value_edge <= 0, or ev_value < 0. ev_value is recomputed on the
-   single unconditional basis (F-351): EV pts = P(win)*odds +
-   P(push) - 100, with P(win)/P(push)/P(lose) unconditional.
+   single unconditional basis (F-351) from c_hat (Phase 0 slice 1,
+   15 Dec 2026 audit): EV pts = c_hat*odds + P(push) - 100, with
+   c_hat the calibrated unconditional win probability. Raw-basis EV
+   printed +40.4 on a c_hat 0.0 pick (Zaragoza); that cannot ship.
    raw_prob for a whole-line push market is the value probability
    P(win) + 0.5*P(push); it must never be re-added to the push
    (that double-count inflated EV by the push probability on
@@ -330,6 +332,21 @@ def candidate_ev(c):
     in percent, p_push in percent or fraction, p_win/p_draw as
     fractions (DNB)."""
     odds = _num(c.get("odds"))
+    if not odds:
+        return None
+    c_hat = _pct(c.get("c_hat"))
+    if c_hat is not None:
+        # One probability truth: a stamped c_hat prices the leg,
+        # whatever raw_prob/confidence the leg also carries.
+        if c.get("push_split_known") is False:
+            return None
+        if _num(c.get("raw_prob")) is not None:
+            split = push_split(c)
+            if split is not None and not split.get("known", True):
+                return None  # EV unknown until the split is recorded
+            if split is not None:
+                return ev_pts(c_hat, split["push"], odds)
+        return ev_pts(c_hat, push_prob(c), odds)
     raw = _num(c.get("raw_prob"))
     if raw is not None and raw <= 1.0:
         raw *= 100.0
@@ -356,7 +373,12 @@ def candidate_ev(c):
     split = push_split(c, raw=raw)
     if not split.get("known", True):
         return None  # push split unknown: EV unknown, never folded
-    return ev_pts(split["win"], split["push"], odds)
+    # Ranking prices the same c_hat normalise will stamp: raw win
+    # less band + thin discounts, never the raw win alone.
+    win_cal = round(min(split["win"], max(
+        0.0, split["win"] - band_discount(implied)
+        - (THIN_DISCOUNT_PTS if is_thin(c) else 0.0))), 1)
+    return ev_pts(win_cal, split["push"], odds)
 
 
 def odds_implied_only(v):
@@ -450,8 +472,9 @@ def normalise(v):
                         max(0.0, split["win"] - discount
                             - thin_discount)), 1)
     odds = _num(v.get("odds"))
-    ev = ev_pts(split["win"], split["push"], odds) if split_known \
-        else None
+    # EV from c_hat plus the push split, never raw win (15 Dec audit:
+    # Zaragoza raw EV +40.4 on c_hat 0.0; c_hat EV is -100).
+    ev = ev_pts(win_cal, split["push"], odds) if split_known else None
     if not split_known:
         value_basis = win_cal
     elif is_dnb(v) and split["push"] < 100.0:
@@ -467,6 +490,11 @@ def normalise(v):
         "f7_interim_fitted_uplift_not_credited") + (
         "+thin_discount_5" if thin_discount else "")
     v["confidence"] = win_cal
+    # c_hat is the only confidence: every confidence field carries
+    # the same number (15 Dec: confidence_calibrated differed from
+    # c_hat by over 5 points on 31 of 69 picks).
+    v["confidence_calibrated"] = win_cal
+    v["ev_basis"] = "c_hat_plus_push"
     v["confidence_basis"] = (
         "calibrated_unconditional_win_prob" if split_known else
         "calibrated_value_prob_push_split_unknown")
@@ -508,12 +536,56 @@ def normalise(v):
         v["dc_basis"] = ("unconditional EV: P(win)=%.1f%% "
                          "P(push)=%.1f%% P(lose)=%.1f%% "
                          "confidence=%.1f%% EV=%s pts"
-                         % (split["win"], split["push"], split["lose"],
+                         % (win_cal, split["push"],
+                            max(0.0, 100.0 - win_cal - split["push"]),
                             win_cal, ev))
     return {"c_hat": win_cal, "raw_edge": v["raw_edge"],
             "value_edge": v["value_edge"], "ev_value": ev,
             "p_win_pct": v["p_win_pct"], "p_push_pct": v["p_push_pct"],
             "p_lose_pct": v["p_lose_pct"]}
+
+
+# Phase 0 slice 1 (15 Dec 2026 audit): structural truth defects.
+# These FAIL the board in board_gate.reason_findings even when
+# labelled; a label cannot make three probabilities one.
+PROBABILITY_TRUTH_VIOLATIONS = (
+    "confidence_field_mismatch", "ev_basis_mismatch",
+    "c_hat_zero_shipped")
+CONFIDENCE_FIELD_TOLERANCE_PTS = 1.0
+EV_BASIS_TOLERANCE_PTS = 0.2
+
+
+def probability_truth_violations(v):
+    """One-probability-truth defects on a shipped selection.
+
+    confidence, c_hat and confidence_calibrated must agree within
+    1 point; ev_value must equal c_hat*odds + P(push) - 100 (the
+    push split normalise stamped); a c_hat of 0 never ships."""
+    out = []
+    fields = [x for x in (_pct(v.get("confidence")), _pct(v.get("c_hat")),
+                          _pct(v.get("confidence_calibrated")))
+              if x is not None]
+    if len(fields) > 1 and max(fields) - min(fields) \
+            > CONFIDENCE_FIELD_TOLERANCE_PTS:
+        out.append("confidence_field_mismatch")
+    c_hat = _pct(v.get("c_hat"))
+    if c_hat is not None and c_hat <= 0:
+        out.append("c_hat_zero_shipped")
+    ev = _num(v.get("ev_value"))
+    odds = _num(v.get("odds"))
+    if ev is not None and c_hat is not None and odds:
+        split = push_split(v) if _num(v.get("raw_prob")) is not None \
+            else None
+        if v.get("push_split_known") is False or (
+                split is not None and not split.get("known", True)):
+            out.append("ev_basis_mismatch")
+        else:
+            expected = ev_pts(c_hat, split["push"] if split
+                              else push_prob(v), odds)
+            if expected is None or abs(ev - expected) \
+                    > EV_BASIS_TOLERANCE_PTS:
+                out.append("ev_basis_mismatch")
+    return out
 
 
 def coherence_violations(v):
@@ -539,6 +611,9 @@ def coherence_violations(v):
     # validator's R25 WARN territory, not an unlabelled FAIL.
     if v.get("push_split_known") is False:
         out.append("push_split_unknown")
+    for viol in probability_truth_violations(v):
+        if viol not in out:
+            out.append(viol)
     return out
 
 
@@ -729,30 +804,36 @@ def regenerate_rationale(v, labels=None):
         v.get("market") or "Not publicly available",
         v.get("outcome") or "",
         (" @ %.2f" % odds) if odds else "")]
-    conf = _num(v.get("confidence"))
+    conf = _pct(v.get("c_hat"))
+    if conf is None:
+        conf = _num(v.get("confidence"))
     split_known = split is not None and split.get("known", True)
     if conf is not None:
         if split_known:
-            parts.append("Confidence %.1f%% is the calibrated "
+            parts.append("Confidence (c_hat) %.1f%% is the calibrated "
                          "unconditional win probability." % conf)
         else:
-            parts.append("Confidence %.1f%% is on the calibrated "
+            parts.append("Confidence (c_hat) %.1f%% is on the calibrated "
                          "value-probability basis (win/push/lose "
                          "split not recorded; not a true win "
                          "probability)." % conf)
     if split is not None and split_known:
+        # Printed split reconciles with c_hat: win is c_hat, push is
+        # the recorded split, lose is the remainder. The raw split
+        # win (Zaragoza 3.6 against c_hat 0.0) never prints as Win.
+        _win = conf if conf is not None else split["win"]
+        _lose = max(0.0, 100.0 - _win - split["push"])
         if split["push"]:
             cond = None
             try:
                 import metric_definitions as _md
-                cond = _md.conditional_win_pct(split["win"],
+                cond = _md.conditional_win_pct(_win,
                                                split["push"])
             except Exception:
                 pass
             parts.append("Unconditional payoff split: win %.1f%%, "
                          "push %.1f%%, lose %.1f%%."
-                         % (split["win"], split["push"],
-                            split["lose"]))
+                         % (_win, split["push"], _lose))
             if cond is not None:
                 parts.append("Conditional on no push: win %.1f%% "
                              "(conditional basis)." % cond)
@@ -760,7 +841,7 @@ def regenerate_rationale(v, labels=None):
             parts.append("Win %.1f%%, lose %.1f%% (unconditional; "
                          "no push outcome, so conditional = "
                          "unconditional)."
-                         % (split["win"], split["lose"]))
+                         % (_win, _lose))
     elif split is not None:
         parts.append("Push-capable market but the win/push/lose "
                      "split is not recorded: the value probability "
@@ -782,11 +863,12 @@ def regenerate_rationale(v, labels=None):
             "Value probability %.1f%% (%s); implied %.1f%% "
             "(de-vigged, same basis); value edge %+.1f pts "
             "(= value probability - implied), raw edge %+.1f pts, "
-            "EV %s (unconditional)."
+            "EV %s."
             % (value_prob if value_prob is not None else 0.0, basis,
                implied, _num(v.get("value_edge")) or 0.0,
                _num(v.get("raw_edge")) or 0.0,
-               ("%+.1f pts" % ev) if ev is not None else "unknown"))
+               ("%+.1f pts (c_hat plus push split)" % ev)
+               if ev is not None else "unknown"))
     # Reconciling sentence: a pick whose own numbers argue against
     # it must say why it still ships (14 Dec audit F3).
     _ev = _num(v.get("ev_value"))
@@ -853,17 +935,22 @@ def leg_labels(leg, aligned=None):
     val = _num(leg.get("value_edge"))
     if val is not None and val <= 0:
         out.append("negative_value_edge")
-    conf = _num(leg.get("confidence"))
+    conf = _pct(leg.get("c_hat"))
+    if conf is None:
+        conf = _num(leg.get("confidence"))
     if conf is None or conf < 40.0:
         out.append("below_confidence_floor")
     raw_edge = _num(leg.get("raw_edge"))
     if raw_edge is not None and raw_edge <= 0:
         out.append("raw_edge_nonpositive")
-    ev = _num(leg.get("ev_value"))
-    if ev is None:
-        ev = candidate_ev(leg)
-        if ev is not None:
-            leg["ev_value"] = ev
+    # Ranking EV always recomputes from c_hat; a stale raw-basis
+    # ev_value carried on the leg must not price or rank it.
+    ev = candidate_ev(leg)
+    if ev is not None:
+        leg["ev_value"] = ev
+        leg["ev_basis"] = "c_hat_plus_push"
+    else:
+        ev = _num(leg.get("ev_value"))
     if ev is not None and ev < 0:
         out.append("negative_ev")
     if leg.get("thin_data"):
