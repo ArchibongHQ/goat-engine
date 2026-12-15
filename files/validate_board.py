@@ -966,6 +966,37 @@ def main():
                     fail(f"R26 slip {name}: validator error on leg {leg!r} "
                          f"({type(e).__name__}: {e})")
 
+    # R31 slip league audit (Slice C, 15 Dec 2026): three_odds and
+    # goal_rush are priority-first (goals-rich leagues first). The
+    # validator has no eligible pool, so bypass is not judged here;
+    # the trace gate judges it where the pool exists. Here: a shipped
+    # goals_rich stamp that disagrees with the registry FAILs (stale
+    # evidence), missing stamps, unknown country, and unresolved
+    # leagues WARN, and the per-slip class summary always prints.
+    if sl is not None:
+        try:
+            import slip_league_audit as _sla
+            _audit = _sla.audit_slips(sl, pool=None)
+            for _name in sorted(_audit["slips"]):
+                _row = _audit["slips"][_name]
+                print("R31 %s: %d leg(s), priority classes %s, "
+                      "resolved %d, unresolved %d, unknown "
+                      "country %d" % (_name, _row["legs"],
+                                      _row["priority_classes"],
+                                      _row["resolved"],
+                                      len(_row["unresolved"]),
+                                      len(_row["unknown_country"])))
+            for _f in _audit["findings"]:
+                _msg = "R31 %s" % _f["message"]
+                if _f["severity"] == "FAIL":
+                    fail(_msg)
+                else:
+                    warns.append(_msg)
+        except Exception as e:
+            fail("R31 slip_league_audit unavailable (%s: %s): "
+                 "priority-first cannot be verified, do not book"
+                 % (type(e).__name__, e))
+
     # D-19 (10 Dec 2026): calibration freeze — a real board may only be
     # booked from a calibration map frozen before the day's price scrape.
     # Scoped to dated run folders (daily-runs/<YYYY-MM-DD>/): the
