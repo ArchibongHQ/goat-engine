@@ -385,6 +385,15 @@ What never leaves the machine: run folders, the history database and `.env` stay
 - Unavailable data is recorded as "Not publicly available", never invented.
 - A failed board is never silent: the WITHHELD page goes to the same channels as the board.
 
+## Quality gates
+
+QA Enforcement is adopted in this repo (`qa.toml`, `.qa/qa_enforcement.py`,
+`AGENT-QA.md`). The full suite runs in CI on every push and pull request,
+flags off and flags on, plus a nightly run. Pull requests that weaken tests
+or change gate configuration without a named `Test-change-reason:` are
+refused. Merges go through the QA merge gate, which requires green CI on
+the exact head commit. See `AGENT-QA.md` for the working rules.
+
 ## Contributing
 
 Contributions follow the Standard Procedure above: branch, atomic signed commits, PR with `Closes #n`. The most useful contributions are findings with evidence — a failing case with the fixture, the market and the numbers — filed as `F-NNN` so the fix can be verified against it. Data corrections (a wrong rate, a stale source) are welcome with the same bar: the correction, its source, and the check that proves it.
