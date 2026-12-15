@@ -72,6 +72,19 @@ export const STRATEGIES = Object.freeze([
 ]);
 
 const fail = (reason, extra = {}) => ({ ok: false, reason, ...extra });
+// Exact own-key tier lookup: arrays, objects and prototype keys never coerce.
+const tierById = (tierId) => (typeof tierId === 'string' && Object.hasOwn(TIERS, tierId) ? TIERS[tierId] : null);
+const SECRET_KEY = /password|token|secret|apikey|linkcode|pendingcode/;
+function stripSecrets(value) {
+  if (Array.isArray(value)) return value.map(stripSecrets);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (SECRET_KEY.test(k.toLowerCase().replace(/[^a-z]/g, ''))) continue;
+    out[k] = stripSecrets(v);
+  }
+  return out;
+}
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 export const round2 = (v) => Math.round(v * 100) / 100;
 
@@ -94,7 +107,7 @@ export function formatWAT(ms) {
 }
 
 export function reportsForTier(tierId) {
-  const tier = TIERS[tierId];
+  const tier = tierById(tierId);
   if (!tier) return null;
   return REPORT_CATALOGUE.map((r) => ({
     ...r,
@@ -105,8 +118,8 @@ export function reportsForTier(tierId) {
   }));
 }
 
-export function tierMeters({ tierId, usage = {}, nowMs }) {
-  const tier = TIERS[tierId];
+export function tierMeters({ tierId, usage = {}, nowMs } = {}) {
+  const tier = tierById(tierId);
   if (!tier) return null;
   const resetAtMs = nextLagosMidnight(nowMs);
   const meter = (used, limit) => ({
@@ -347,12 +360,14 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
     accessBlock,
     meters() { return tierMeters({ tierId: state.profile.tier, usage: usageToday(), nowMs: now() }); },
     setTier(tierId) {
-      if (!TIERS[tierId]) return fail('unknown_tier');
+      if (state.deleted) return fail('account_deleted');
+      if (!tierById(tierId)) return fail('unknown_tier');
       state.profile.tier = tierId;
       log('profile.tier_preview', { tier: tierId, note: 'Local preview only. Real entitlement comes from the signed payment webhook in the public app.' });
       return { ok: true, tier: tierId, note: 'Local preview only. No entitlement granted, no money moved.' };
     },
     updateProfile({ displayName, email } = {}) {
+      if (state.deleted) return fail('account_deleted');
       if (displayName !== undefined) {
         if (typeof displayName !== 'string' || !displayName.trim() || displayName.length > 80) return fail('display_name_invalid');
         state.profile.displayName = displayName.trim();
@@ -365,6 +380,7 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
       return { ok: true, profile: { ...state.profile } };
     },
     updateSettings(patch = {}) {
+      if (state.deleted) return fail('account_deleted');
       for (const key of ['boardAlerts', 'feelingLuckyAlerts', 'emailDigest']) {
         if (patch[key] !== undefined) {
           if (typeof patch[key] !== 'boolean') return fail('setting_must_be_boolean', { key });
@@ -400,39 +416,53 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
     },
     setLimits(patch = {}) {
       if (state.deleted) return fail('account_deleted');
-      const next = { ...state.responsible.limits };
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return fail('limit_patch_invalid');
+      // Lowers (and new limits) apply at once. Raises and removals cool
+      // for 24 hours, even inside a mixed patch.
+      const immediate = { ...state.responsible.limits };
+      const pending = { ...state.responsible.limits };
       let isRaise = false;
       for (const key of ['dailyNaira', 'weeklyNaira', 'monthlyNaira']) {
         if (patch[key] === undefined) continue;
         if (patch[key] !== null && (!isNum(patch[key]) || patch[key] < 0 || patch[key] > 100000000)) return fail('limit_invalid', { key });
         const current = state.responsible.limits[key];
-        if (current !== null && (patch[key] === null || patch[key] > current)) isRaise = true;
-        next[key] = patch[key];
+        if (current !== null && (patch[key] === null || patch[key] > current)) {
+          isRaise = true;
+          pending[key] = patch[key];
+        } else {
+          immediate[key] = patch[key];
+          pending[key] = patch[key];
+        }
       }
-      if (next.dailyNaira !== null && next.weeklyNaira !== null && next.weeklyNaira < next.dailyNaira) return fail('weekly_limit_below_daily');
-      if (next.weeklyNaira !== null && next.monthlyNaira !== null && next.monthlyNaira < next.weeklyNaira) return fail('monthly_limit_below_weekly');
+      for (const next of [immediate, pending]) {
+        if (next.dailyNaira !== null && next.weeklyNaira !== null && next.weeklyNaira < next.dailyNaira) return fail('weekly_limit_below_daily');
+        if (next.weeklyNaira !== null && next.monthlyNaira !== null && next.monthlyNaira < next.weeklyNaira) return fail('monthly_limit_below_weekly');
+      }
+      state.responsible.limits = immediate;
       if (isRaise) {
         const appliesAt = now() + DAY;
-        state.responsible.pendingLimitRaise = { limits: next, appliesAt: new Date(appliesAt).toISOString() };
+        state.responsible.pendingLimitRaise = { limits: pending, appliesAt: new Date(appliesAt).toISOString() };
         log('responsible.limit_raise_pending', { appliesAt: new Date(appliesAt).toISOString() });
-        return { ok: true, applied: false, pending: state.responsible.pendingLimitRaise, limits: { ...state.responsible.limits }, note: 'Raising or removing a limit takes effect after a 24 hour cooling period. Lowering applies at once.' };
+        return { ok: true, applied: false, pending: JSON.parse(JSON.stringify(state.responsible.pendingLimitRaise)), limits: { ...immediate }, note: 'Raising or removing a limit takes effect after a 24 hour cooling period. Lowering applies at once.' };
       }
-      state.responsible.limits = next;
       state.responsible.pendingLimitRaise = null;
-      log('responsible.limits_set', { ...next });
-      return { ok: true, applied: true, limits: { ...next } };
+      log('responsible.limits_set', { ...immediate });
+      return { ok: true, applied: true, limits: { ...immediate } };
     },
     applyPendingLimitRaise() {
+      if (state.deleted) return fail('account_deleted');
       const pending = state.responsible.pendingLimitRaise;
       if (!pending) return { ok: true, applied: false };
       if (now() < Date.parse(pending.appliesAt)) return { ok: true, applied: false, appliesAt: pending.appliesAt };
-      state.responsible.limits = pending.limits;
+      state.responsible.limits = { ...pending.limits };
       state.responsible.pendingLimitRaise = null;
       log('responsible.limit_raise_applied', {});
       return { ok: true, applied: true, limits: { ...state.responsible.limits } };
     },
     checkSpend(amountNaira, period = 'dailyNaira') {
-      if (!isNum(amountNaira) || amountNaira < 0) return fail('amount_invalid');
+      if (state.deleted) return fail('account_deleted', { allowed: false });
+      if (!isNum(amountNaira) || amountNaira < 0) return fail('amount_invalid', { allowed: false });
+      if (!['dailyNaira', 'weeklyNaira', 'monthlyNaira'].includes(period)) return fail('period_invalid', { allowed: false });
       const limit = state.responsible.limits[period];
       if (limit === null || limit === undefined) return { ok: true, allowed: true, limit: null };
       return { ok: true, allowed: amountNaira <= limit, limit, amountNaira };
@@ -442,7 +472,7 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
       log('account.export', {});
       return {
         ok: true,
-        export: {
+        export: stripSecrets({
           format: 'goat-ai-user-export-v1', exportedAt: new Date(now()).toISOString(),
           exportedAtWAT: formatWAT(now()), timezone: TIMEZONE,
           profile: { ...state.profile }, settings: { ...state.settings },
@@ -453,7 +483,7 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
           telegram: { linked: state.telegram.linked, handle: state.telegram.handle },
           audit: JSON.parse(JSON.stringify(state.audit)),
           note: 'Local beta export. Passwords and session tokens are never included.',
-        },
+        }),
       };
     },
     deleteAccount({ confirm } = {}) {
@@ -473,11 +503,18 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
       if (block) return fail(block);
       if (!bookmaker || !BOOKMAKERS.includes(bookmaker)) return fail('bookmaker_required', { bookmakers: BOOKMAKERS });
       if (code !== null && (typeof code !== 'string' || !/^[A-Za-z0-9-]{4,32}$/.test(code.trim()))) return fail('code_format_invalid');
+      if (!Array.isArray(legs)) return fail('legs_must_be_array');
       if (legs.length) { const v = validateLegs(legs); if (!v.ok) return v; }
       if (!code && !legs.length) return fail('code_or_legs_required');
+      const cleanLegs = legs.map((l) => ({
+        fixture: l.fixture, market: l.market,
+        ...(l.selection !== undefined ? { selection: l.selection } : {}),
+        odds: l.odds,
+        ...(l.confidence !== undefined ? { confidence: l.confidence } : {}),
+      }));
       const slip = {
         id: `slip_${randomBytes(6).toString('hex')}`, bookmaker,
-        code: code ? code.trim() : null, legs, label: String(label || '').slice(0, 80),
+        code: code ? code.trim() : null, legs: cleanLegs, label: String(label || '').slice(0, 80),
         combinedOdds: legs.length ? combinedOdds(legs) : null,
         source: 'user-entered', savedAt: new Date(now()).toISOString(), savedAtWAT: formatWAT(now()),
       };
@@ -486,15 +523,21 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
       return { ok: true, slip };
     },
     recordUsage(kind) {
+      if (state.deleted) return fail('account_deleted');
       const usage = usageToday();
       if (kind === 'queries') usage.queries += 1;
       if (kind === 'conversions') usage.conversions += 1;
       return usage;
     },
     addScored(entry) {
+      if (state.deleted) return fail('account_deleted');
       const check = scorePerformance([entry]);
       if (!check.ok) return check;
-      const row = { ...entry, recordedAt: new Date(now()).toISOString() };
+      const row = {
+        claimedConfidence: entry.claimedConfidence, won: entry.won,
+        ...(entry.odds !== undefined ? { odds: entry.odds } : {}),
+        recordedAt: new Date(now()).toISOString(),
+      };
       state.scored.push(row);
       log('performance.scored_recorded', { won: entry.won });
       return { ok: true, entry: row, performance: scorePerformance(state.scored) };
@@ -505,7 +548,8 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
       const block = accessBlock();
       if (block) return fail(block);
       if (!['chat', 'analyse', 'convert', 'book'].includes(kind)) return fail('queue_kind_invalid');
-      const tier = TIERS[state.profile.tier];
+      const tier = tierById(state.profile.tier);
+      if (!tier) return fail('unknown_tier');
       const job = {
         id: `job_${randomBytes(6).toString('hex')}`, kind, tier: tier.id,
         queueRank: tier.queueRank, chatDelayMs: tier.chatDelayMs,
@@ -529,6 +573,7 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
       };
     },
     telegramLinkConfirm({ code, handle } = {}) {
+      if (state.deleted) return fail('account_deleted');
       if (!state.telegram.pendingCode) return fail('no_pending_link');
       if (now() > state.telegram.pendingExpiresAt) { state.telegram.pendingCode = null; return fail('link_code_expired'); }
       if (code !== state.telegram.pendingCode) return fail('link_code_mismatch');

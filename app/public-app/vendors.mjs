@@ -8,10 +8,53 @@
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
 import { vendorStatus } from './local-services.mjs';
 
+// Personal data must never reach the DeepSeek fallback. Structured
+// identifiers (emails in plain or obfuscated form, phone, national
+// id, bank and card numbers, credential shapes) are redacted in
+// place. Free-text personal data (a name given in an introduction, a
+// birth date, a home address, a stated password) cannot be stripped
+// reliably word by word, so if any residual risk pattern survives
+// the targeted pass the whole text fails closed to '[redacted]'
+// rather than leaking the parts a regex did not recognise.
+const RESIDUAL_RISK = new RegExp([
+  String.raw`\b(password|passcode|passwd|pwd|api[ -]?key|access token|auth token)\b`,
+  String.raw`\b(my name is|call me|i am|i'm|this is)\s+[A-Z][a-z]+`,
+  String.raw`\b(name|email|phone|address|dob|date of birth)\s*(is|:|=)`,
+  String.raw`\b(born|date of birth|dob|birthday)\b`,
+  String.raw`\b(live at|lives at|live in|lives in|based in|located in|reside|resides|home address|my address|i am from|i'm from)\b`,
+  String.raw`\b\d{1,5}\s+[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)*\s+(street|avenue|road|close|crescent|lane|drive|boulevard|way|st|ave|rd)\b`,
+  String.raw`\b(mr|mrs|miss|ms|dr)\.?\s+[A-Z][a-z]+\s+[A-Z][a-z]+`,
+  String.raw`\b(passport|nin|bvn|national id|driver'?s licen[cs]e|account number|bank account|card number|cvv|sort code)\b[^.]{0,24}[A-Za-z0-9]{3,}`,
+].join('|'), 'i');
+
 export function stripPersonalData(text = '') {
-  return String(text)
-    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[redacted]')
-    .replace(/(\+?234|0)[789][01]\d{8}/g, '[redacted]');
+  const stripped = String(text)
+    // Credential assignments and bearer tokens.
+    .replace(/\b(password|passcode|passwd|pwd|pin|otp|secret|api[ -]?key|token)\b\s*(?:is|:|=)\s*\S+/gi, '[redacted]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/g, '[redacted]')
+    // Known key shapes.
+    .replace(/\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]+/g, '[redacted]')
+    .replace(/\bwhsec_[A-Za-z0-9+/=_-]+/g, '[redacted]')
+    .replace(/\bAIza[A-Za-z0-9_-]{10,}/g, '[redacted]')
+    // Obfuscated then plain email addresses.
+    .replace(/[A-Za-z0-9._%+-]+\s*(?:@|\[at\]|\(at\)|\{at\}|\bat\b)\s*[A-Za-z0-9-]+(?:\s*(?:\.|\[dot\]|\(dot\)|\bdot\b)\s*[A-Za-z]{2,})+/gi, '[redacted]')
+    .replace(/[^\s@]+@[^\s@]+/g, '[redacted]')
+    // IBAN and crypto wallet shapes.
+    .replace(/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?\b/g, '[redacted]')
+    .replace(/\b0x[0-9a-fA-F]{40}\b/g, '[redacted]')
+    .replace(/\bbc1[ac-hj-np-z02-9]{25,60}\b/gi, '[redacted]')
+    // Passport-style alphanumeric ids.
+    .replace(/\b[A-Z]{1,2}\d{7,9}\b/g, '[redacted]')
+    // Dotted digit groups (card or phone written with dots). Decimal
+    // odds such as 1.85 have short groups and survive.
+    .replace(/\b\d{3,}(?:\.\d{3,})+\b/g, (m) => (m.replace(/\D/g, '').length >= 9 ? '[redacted]' : m))
+    // Any long digit run, however grouped with spaces, dashes or
+    // parentheses: Nigerian and international phones, NIN, BVN,
+    // bank account and card numbers. Short runs (scores, odds
+    // counts, years, fixture dates) survive.
+    .replace(/\+?\d(?:[\s().-]*\d)+/g, (m) => (m.replace(/\D/g, '').length >= 9 ? '[redacted]' : m))
+    .replace(/\b\d{9,}\b/g, '[redacted]');
+  return RESIDUAL_RISK.test(stripped) ? '[redacted]' : stripped;
 }
 
 export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
