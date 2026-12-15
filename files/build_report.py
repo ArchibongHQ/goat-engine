@@ -1985,6 +1985,12 @@ def checklist_section():
                 "<p class=\"sub\">No checklist was generated for this run — run_checklist.py "
                 "must run after booking and before the report is built (plan §16).</p>\n")
     fp = data.get("board_fingerprint") or {}
+    if not fp:
+        return ("<h2 id=\"checklist\">Run checklist</h2>\n"
+                "<p class=\"sub\">This checklist carries no board "
+                "fingerprint, so it cannot be shown as describing "
+                "this board. Re-run run_checklist.py on the current "
+                "board before delivery.</p>\n")
     if fp:
         stale = None
         for key, fname in (("verdicts", "verdicts.json"), ("slips", "slips.json")):
@@ -2018,7 +2024,7 @@ def checklist_section():
         f"{esc(str(x.get('status', '?')))}</span></td>"
         f"<td>{esc(x.get('evidence') or '—')}</td></tr>"
         for i, x in enumerate(data.get("items", []), 1))
-    fp_note = "" if fp else " (fingerprint not recorded — this checklist predates the fingerprint check)"
+    fp_note = ""
     return (f"<h2 id=\"checklist\">Run checklist</h2>\n"
             f"<p class=\"sub\">The run's todo list, checked off as the work was done — "
             f"{s.get('PASS', 0)} pass, {s.get('FAIL', 0)} fail, {s.get('WARN', 0)} warn, "

@@ -406,6 +406,11 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
         if os.path.exists(notice):
             with open(notice, encoding="utf-8") as f:
                 text = f.read().strip() or text
+        else:
+            # Slice 7: the self-record binds to the sent file hash;
+            # the notice must exist on disk to be that file.
+            with open(notice, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
         return (
             "Send this all-fixtures withheld notice to this WhatsApp "
             "chat as your final reply. Send exactly this text and "
@@ -413,7 +418,7 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
             + self_record_instruction(
                 date_str, f"goat-all-fixtures-whatsapp-{date_str}",
                 "all_fixtures_withheld",
-                notice if os.path.exists(notice) else None)
+                notice)
             + "Do nothing else."
         )
     path = display_copy(run_dir, date_str, f"all_fixtures_{date_str}.html", "All Fixtures")
