@@ -121,8 +121,16 @@ def _fingerprint_failure(run_dir, checklist):
     Missing fingerprint was vacuous ok: a stale all-PASS checklist
     read as no gate failure for a board it never checked."""
     fp = checklist.get("board_fingerprint") or {}
-    for key, fname in (("verdicts", "verdicts.json"),
-                       ("slips", "slips.json")):
+    for key, default in (("verdicts", "verdicts.json"),
+                         ("slips", "slips.json")):
+        # Early checklists fingerprint early_verdicts.json /
+        # early_slips.json; honour the recorded filename (basename
+        # only, fail closed on any path) instead of assuming the
+        # main-board names (16 Dec 2026 early withheld false FAIL).
+        fname = (fp.get(key) or {}).get("file") or default
+        if fname != os.path.basename(fname):
+            return "%s fingerprint file %r is not a plain filename" \
+                % (key, fname)
         want = ((fp.get(key) or {}).get("sha256"))
         path = os.path.join(run_dir, fname)
         if not want:

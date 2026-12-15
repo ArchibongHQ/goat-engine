@@ -37,6 +37,13 @@ from datetime import datetime, timezone
 # closed (no ungated early board may be booked).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
+    import leg_parity as _parity
+except ImportError as _parity_err:  # fail closed, like board_gate
+    _parity = None
+    _PARITY_ERR = _parity_err
+else:
+    _PARITY_ERR = None
+try:
     from board_gate import gate_early_verdicts
 except ImportError as _bg_err:  # pragma: no cover - staged layout
     gate_early_verdicts = None
@@ -225,8 +232,25 @@ def ranked_verdicts(cat_name, verdicts):
                   key=lambda v: _sb.category_rank_key(cat, v))
 
 
+def _parity_or_die():
+    if _parity is None:
+        raise SystemExit(
+            "leg_parity unavailable (%s) -- early slip lb_ev "
+            "unverifiable, do not book" % _PARITY_ERR)
+    return _parity
+
+
+def clean_early_legs(category, legs):
+    """Clean early slips (NONSENIOR) drop negative/missing lb_ev
+    legs and ship short; Overnight keeps them under its face label
+    (leg_parity label-only record rule)."""
+    kept, _removed, _label = _parity_or_die().apply_clean_lb_filter(
+        category, legs)
+    return kept
+
+
 def leg(v):
-    return {
+    out = {
         "eventId": v["eventId"],
         "home": v["home"],
         "away": v["away"],
@@ -244,7 +268,15 @@ def leg(v):
         "combined_score": v["combined_score"],
         "pivoted": bool(v.get("pivoted")),
         "thin_data": bool(v.get("thin_data")),
+        "c_hat": v.get("c_hat") if v.get("c_hat") is not None
+                 else v.get("confidence"),
+        "implied_prob": v.get("implied_prob"),
+        "lb_ev": v.get("lb_ev"),
     }
+    # 16 Dec 2026 early withheld: leg() dropped lb_ev, so the
+    # Overnight slip shipped unlabelled and R31 parity failed it.
+    # Stamp the leg's own lb fields (existing lb_ev is kept).
+    return _parity_or_die().ensure_lb_fields(out)
 
 def slip_doc(name, display_name, legs, hit_rate_note=None):
     odds = 1.0
@@ -260,10 +292,15 @@ def slip_doc(name, display_name, legs, hit_rate_note=None):
             hit *= float(v["p_win"])
         else:
             hit *= lg["raw_prob"] / 100.0
+    category = {"Overnight": "overnight",
+                "NONSENIOR": "nonsenior"}.get(name, name)
+    label = _parity_or_die().lottery_label(category, legs)
     return {
         "name": name,
+        "category": category,
         "display_name": display_name,
         "legs": legs,
+        **({"notes": [label]} if label else {}),
         "combined_odds": round(odds, 2),
         "estimated_hit_rate": round(hit, 4),
         "mean_combined_score": round(sum(l["combined_score"] for l in legs) / len(legs), 2) if legs else 0,
@@ -335,7 +372,10 @@ def main():
         legs = [leg(v) for v in ranked_verdicts("overnight", selections)]
         senior_v, nonsenior_v = split_nonsenior(selections)
         senior_legs = [leg(v) for v in ranked_verdicts("overnight", senior_v)]
-        nonsenior_legs = [leg(v) for v in ranked_verdicts("nonsenior", nonsenior_v)][:NONSENIOR_MAX_LEGS]
+        nonsenior_legs = clean_early_legs(
+            "nonsenior",
+            [leg(v) for v in ranked_verdicts("nonsenior", nonsenior_v)]
+        )[:NONSENIOR_MAX_LEGS]
         s = slip_doc("Overnight", "Overnight", senior_legs,
                      hit_rate_note="All early senior selections as one slip (pre-verifier board); "
                                    "the post-verifier rebuild keeps supported legs only. "
@@ -370,7 +410,11 @@ def main():
         senior_elig = [(v, r) for v, r in elig if senior_eligible(v)[0]]
         nonsenior_elig = [(v, r) for v, r in elig if not senior_eligible(v)[0]]
         legs = [leg(v) for v in ranked_verdicts("overnight", [v for v, _ in senior_elig])]
-        ns_legs = [leg(v) for v in ranked_verdicts("nonsenior", [v for v, _ in nonsenior_elig])][:NONSENIOR_MAX_LEGS]
+        ns_legs = clean_early_legs(
+            "nonsenior",
+            [leg(v) for v in ranked_verdicts(
+                "nonsenior", [v for v, _ in nonsenior_elig])]
+        )[:NONSENIOR_MAX_LEGS]
         s = slip_doc("Overnight", "Overnight", legs,
                      hit_rate_note="Post-verifier rebuild: supported legs only "
                                    "(KEEP+SUPPORTED or SWAP+SUPPORTED-target). "
