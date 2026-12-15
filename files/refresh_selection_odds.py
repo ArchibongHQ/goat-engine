@@ -616,7 +616,7 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
                    key=_queue_priority)
     # F-346: already-fresh selections (batch/inventory check inside
-    # the 2h gate) are not re-fetched per-event.
+    # the 1h gate) are not re-fetched per-event, unless force_all.
     rest = sorted((v for v in sels if not v.get("needs_odds_refresh")
                    and (force_all
                         or (v.get("odds_age_hours") or 99) > 1
