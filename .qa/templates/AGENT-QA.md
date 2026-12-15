@@ -17,7 +17,7 @@ writes it. They exist so regressions cannot reach the main branch quietly.
 
 1. Test-first: write the test, watch it fail, then write the code.
    A bug fix starts with a failing test that reproduces the bug.
-2. A separate reviewer - not the author - proposes and writes additional
+2. A separate reviewer (not the author) proposes and writes additional
    tests. Nobody is the only reviewer of their own code.
 3. Unit tests are the bulk; integration tests cover the seams; sites get
    Playwright end-to-end tests for core flows.
@@ -45,3 +45,13 @@ writes it. They exist so regressions cannot reach the main branch quietly.
   non-blocking. Never retry-until-green.
 - Prefer property-based tests where a rule can be stated; treat
   coverage percentage as a weak, gameable signal.
+
+## Writing enforcement
+
+- Prose surfaces (README, docs, markdown, text, HTML copy, templates,
+  letters) must pass `python3 .qa/qa_enforcement.py writing-scan`.
+  It refuses banned patterns (default: the em dash character) with
+  file and line. Code, code blocks, string literals where needed,
+  and test fixtures for the gate itself are exempt.
+- Configure patterns, paths, and exclusions in qa.toml [writing].
+  Changing that config is a gate change and needs a named reason.

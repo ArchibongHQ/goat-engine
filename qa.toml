@@ -19,3 +19,21 @@ names = ["GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST", "GOAT_PHASE4_PRI
 # Live copy is the pipeline files dir; drift compares repo files/
 # against it: drift --live <live-parent> --repo .
 paths = ["files"]
+
+[writing]
+# Banned patterns in prose surfaces only. Code, code blocks, inline
+# code and test fixtures for the gate itself are exempt. Patterns are
+# regular expressions, named by code point: U+2014 (em dash) and
+# U+2013 (en dash as prose punctuation).
+#
+# Honest scope: paths lists only surfaces cleaned to zero (README,
+# agent rules, pull request template, scaffold templates). Legacy
+# prose is not yet in scope. Measured on 15 Dec 2026, tracked prose
+# outside these paths still holds 5,453 banned character occurrences,
+# much of it in legacy plans, logs, frozen outputs and cron prompts.
+# Expansion rule: a surface joins paths only when cleaned to zero,
+# and no new prose file ships outside the scan.
+enabled = true
+banned_patterns = ["\\u2014", "\\u2013"]
+paths = ["README.md", "AGENT-QA.md", ".github/pull_request_template.md", ".qa/templates"]
+exclude = []
