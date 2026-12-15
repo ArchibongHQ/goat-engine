@@ -10,8 +10,14 @@ before(async () => {
 });
 after(() => server.close());
 
-const post = async (path, body) => {
-  const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+let token;
+const post = async (path, body, auth = true) => {
+  if (auth && !token) {
+    const r = await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'p0@example.com', password: 'password123', ageDeclared18: true }) });
+    token = (await r.json()).token;
+  }
+  const headers = { 'content-type': 'application/json', ...(auth && token ? { authorization: `Bearer ${token}` } : {}) };
+  const r = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) });
   return { status: r.status, body: await r.json() };
 };
 
@@ -47,7 +53,7 @@ test('chat gate enforces tier delay, free trial rejected', async () => {
 test('challenge submit, category and leaderboard end to end', async () => {
   const kickoffAt = new Date(Date.now() + 3 * 3600e3).toISOString();
   const r = await post('/api/challenge/submit', {
-    userId: 'u1', tier: 'jjc',
+    tier: 'jjc',
     legs: [
       { eventId: 'e1', selection: 'Home win', odds: 2.5, kickoffAt },
       { eventId: 'e2', selection: 'Over 1.5', odds: 2.4, kickoffAt },
@@ -56,7 +62,7 @@ test('challenge submit, category and leaderboard end to end', async () => {
   assert.equal(r.status, 201);
   assert.equal(r.body.entry.category, 'odds-5');
   const dup = await post('/api/challenge/submit', {
-    userId: 'u1', tier: 'jjc',
+    tier: 'jjc',
     legs: [{ eventId: 'e3', selection: 'Away win', odds: 6, kickoffAt }],
   });
   assert.equal(dup.status, 422); // one entry per category per day
@@ -65,21 +71,21 @@ test('challenge submit, category and leaderboard end to end', async () => {
 });
 
 test('code hub requires bookmaker, lists newest, report works', async () => {
-  const bad = await post('/api/code-hub', { submitterId: 'u1', bookmaker: '', category: '3-odds', code: 'ABC123' });
+  const bad = await post('/api/code-hub', { bookmaker: '', category: '3-odds', code: 'ABC123' });
   assert.equal(bad.status, 422);
-  const ok = await post('/api/code-hub', { submitterId: 'u1', bookmaker: 'SportyBet', category: '3-odds', code: 'ABC123', legs: 3, totalOdds: 3.1 });
+  const ok = await post('/api/code-hub', { bookmaker: 'SportyBet', category: '3-odds', code: 'ABC123', legs: 3, totalOdds: 3.1 });
   assert.equal(ok.status, 201);
   const list = await (await fetch(base + '/api/code-hub')).json();
   assert.equal(list.entries[0].code, 'ABC123');
   assert.equal(list.entries[0].bookmaker, 'SportyBet');
-  const rep = await post('/api/code-hub/report', { id: ok.body.entry.id, reporterId: 'u2' });
+  const rep = await post('/api/code-hub/report', { id: ok.body.entry.id });
   assert.equal(rep.status, 200);
 });
 
 test('rewards earn is participation only', async () => {
-  const ok = await post('/api/rewards/earn', { userId: 'u1', action: 'daily_checkin', idempotencyKey: 'k1' });
+  const ok = await post('/api/rewards/earn', { action: 'daily_checkin', idempotencyKey: 'k1' });
   assert.equal(ok.status, 201);
-  const bad = await post('/api/rewards/earn', { userId: 'u1', action: 'betting', idempotencyKey: 'k2' });
+  const bad = await post('/api/rewards/earn', { action: 'betting', idempotencyKey: 'k2' });
   assert.equal(bad.status, 422);
   const info = await (await fetch(base + '/api/rewards')).json();
   assert.ok(info.redeem.length > 0);

@@ -1,0 +1,182 @@
+// Canonical admin policy for live proof. One list drives the guard, the
+// screens map and the RBAC matrix tests, so copies cannot drift apart.
+// No real keys, no subscriber data, no invented numbers: unknown stays null.
+
+export const ROLES = ['viewer', 'operator', 'admin'];
+export const RANK = { viewer: 1, operator: 2, admin: 3 };
+export const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
+
+// Every checklist Section C screen, where it is served, and its read gate.
+// Abuse rules had no screen upstream; the liveproof layer serves it.
+export const SCREENS = [
+  { id: 'shell-login', label: 'Admin UI shell and login', route: '/', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'overview', label: 'Overview', route: '/api/overview', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'users', label: 'Users and tiers', route: '/api/users', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'entitlements', label: 'Entitlements', route: '/api/entitlements', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'payments', label: 'Payments and reconciliation', route: '/api/payments', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'reconciliation-queue', label: 'Reconciliation mismatch queue', route: '/liveproof/reconciliation', minRole: 'operator', source: 'liveproof-admin' },
+  { id: 'board', label: 'Board runs and withheld incidents', route: '/api/board-runs', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'challenge', label: 'Challenge moderation and prizes', route: '/api/challenge', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'code-hub', label: 'Code Hub moderation queue', route: '/api/code-hub', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'support', label: 'Support queue and draft approval', route: '/api/support', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'costs', label: 'Costs vs caps', route: '/api/costs', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'kill-switches', label: 'Kill switches', route: '/api/kill-switches', minRole: 'operator', source: 'admin-ui' },
+  { id: 'audit', label: 'Audit log viewer', route: '/api/audit', minRole: 'admin', source: 'admin-ui' },
+  { id: 'audit-filter', label: 'Audit log filter by actor and reference', route: '/liveproof/audit', minRole: 'admin', source: 'liveproof-admin' },
+  { id: 'vendors', label: 'Vendor status', route: '/liveproof/vendors', minRole: 'viewer', source: 'liveproof-admin' },
+  { id: 'feature-flags', label: 'Feature flags', route: '/liveproof/flags', minRole: 'viewer', source: 'liveproof-admin' },
+  { id: 'abuse-rules', label: 'Abuse rules', route: '/liveproof/abuse-rules', minRole: 'viewer', source: 'liveproof-admin' },
+  { id: 'step-up', label: 'Privileged action step-up MFA', route: '/api/auth/step-up', minRole: 'operator', source: 'admin-ui' },
+];
+
+export const READS = SCREENS.filter((s) => s.route.startsWith('/api/') && s.id !== 'step-up')
+  .map(({ route, minRole, id }) => ({ id, route, minRole }));
+
+// Every mutation: reason required, step-up required, audit entry required.
+// The guard enforces reason and step-up before forwarding, for operator
+// mutations too. Upstream alone only step-up gates admin mutations.
+export const MUTATIONS = [
+  { id: 'kill-switch.toggle', method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', auditAction: 'kill_switch.toggle', status: 'ready' },
+  { id: 'feature-flag.toggle', method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', auditAction: 'feature_flag.toggle', status: 'ready' },
+  { id: 'user.tier', method: 'POST', path: '/api/users/:id/tier', minRole: 'admin', auditAction: 'user.tier_change', status: 'ready' },
+  { id: 'user.suspend', method: 'POST', path: '/api/users/:id/suspend', minRole: 'admin', auditAction: 'user.suspend_toggle', status: 'ready' },
+  { id: 'entitlement.revoke', method: 'POST', path: '/api/entitlements/:id/revoke', minRole: 'admin', auditAction: 'entitlement.revoke', status: 'ready' },
+  { id: 'payment.reconcile', method: 'POST', path: '/api/payments/:id/reconcile', minRole: 'admin', auditAction: 'payment.reconcile', status: 'ready' },
+  { id: 'challenge.prize-fulfil', method: 'POST', path: '/api/challenge/prizes/:id/fulfil', minRole: 'admin', auditAction: 'challenge.prize_fulfil', status: 'ready' },
+  { id: 'incident.acknowledge', method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge', minRole: 'operator', auditAction: 'incident.acknowledge', status: 'ready' },
+  { id: 'challenge.moderation', method: 'POST', path: '/api/challenge/moderation/:id', minRole: 'operator', auditAction: 'challenge.moderation', status: 'ready' },
+  { id: 'code-hub.moderation', method: 'POST', path: '/api/code-hub/moderation/:id', minRole: 'operator', auditAction: 'code_hub.moderation', status: 'ready' },
+  { id: 'support.draft-approve', method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'operator', auditAction: 'support.draft_decision', status: 'ready' },
+  { id: 'support.draft-reject', method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'operator', auditAction: 'support.draft_decision', status: 'ready' },
+  { id: 'local-placeholder.create', method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator', auditAction: 'local_placeholder.create', status: 'ready', localOnly: true },
+  // Checklist step-up actions with no upstream route yet. The guard still
+  // refuses them without step-up and reason, and a stepped-up admin gets a
+  // clean 404, never a silent success. Backend routes are the blocker.
+  { id: 'entitlement.grant', method: 'POST', path: '/api/entitlements/grant', minRole: 'admin', auditAction: 'entitlement.grant', status: 'gated_no_route' },
+  { id: 'entitlement.extend', method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', auditAction: 'entitlement.extend', status: 'gated_no_route' },
+  { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.refund', status: 'gated_no_route' },
+  { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'gated_no_route' },
+].map((m) => ({ ...m, reasonRequired: true, stepUpRequired: true, auditRequired: true }));
+
+export const emptyState = (label, rows) => ({
+  empty: rows.length === 0,
+  note: rows.length === 0
+    ? `${label}: no records yet. Empty is honest. Nothing is invented.`
+    : `${label}: ${rows.length} record(s).`,
+});
+
+// --- Reconciliation mismatch queue -------------------------------------
+// Only explicit evidence makes a mismatch. A row missing the fields needed
+// to judge it is counted as insufficient data, never guessed into the queue.
+// Queue drains oldest first, target zero (checklist Q12), owner named.
+const PAID = new Set(['success', 'paid', 'successful']);
+const NEXT_ACTION = {
+  duplicate_reference: 'Check the vendor ledger for the duplicate reference, refund or void the extra charge.',
+  paid_no_entitlement: 'Grant the paid entitlement or refund, then record the decision.',
+  entitled_no_payment: 'Verify payment with the vendor, revoke the entitlement if unpaid.',
+  amount_mismatch: 'Compare charged amount with the tier price, correct or refund the difference.',
+  stale_pending: 'Poll the vendor for final status, expire the pending record if abandoned.',
+  unreconciled: 'Match against the vendor settlement record and mark reconciled.',
+};
+
+export function reconciliationQueue(payments, { now = new Date(), stalePendingHours = 24 } = {}) {
+  const refs = new Map();
+  for (const p of payments) if (p.reference) refs.set(p.reference, (refs.get(p.reference) || 0) + 1);
+  const queue = [];
+  let insufficientData = 0;
+  for (const p of payments) {
+    const kinds = [];
+    if (p.reference && refs.get(p.reference) > 1) kinds.push('duplicate_reference');
+    if (PAID.has(p.status) && p.entitled === false) kinds.push('paid_no_entitlement');
+    if (p.entitled === true && p.status && !PAID.has(p.status)) kinds.push('entitled_no_payment');
+    if (p.expectedAmountKobo != null && p.amountKobo != null && p.amountKobo !== p.expectedAmountKobo) kinds.push('amount_mismatch');
+    const created = p.createdAt ? new Date(p.createdAt).getTime() : null;
+    const ageHours = created == null ? null : Math.max(0, (now.getTime() - created) / 3600000);
+    if (p.status === 'pending' && ageHours != null && ageHours > stalePendingHours) kinds.push('stale_pending');
+    if (kinds.length === 0 && p.reconciled === false) kinds.push('unreconciled');
+    if (kinds.length === 0) {
+      if (p.status == null && p.entitled == null && p.reconciled == null) insufficientData += 1;
+      continue;
+    }
+    for (const kind of kinds) {
+      queue.push({
+        paymentId: p.id ?? null, reference: p.reference ?? null, kind,
+        ageHours: ageHours == null ? null : Math.round(ageHours * 10) / 10,
+        owner: p.owner ?? 'unassigned', nextAction: NEXT_ACTION[kind],
+        createdAt: p.createdAt ?? null,
+      });
+    }
+  }
+  queue.sort((a, b) => String(a.createdAt || '9999').localeCompare(String(b.createdAt || '9999')));
+  const byKind = {};
+  for (const q of queue) byKind[q.kind] = (byKind[q.kind] || 0) + 1;
+  return {
+    total: payments.length, mismatchCount: queue.length, target: 0, byKind,
+    insufficientData, queue, drainOrder: 'oldest first',
+    queueOwner: queue.length ? 'operator on duty, admin reconciles' : 'none needed, queue empty',
+    oldestAgeHours: queue.length ? queue[0].ageHours : null,
+    ...emptyState('Reconciliation mismatch queue', queue),
+  };
+}
+
+// --- Feature flags: owner, expiry, cohort -------------------------------
+// Upstream flags carry only name and enabled. Owner and expiry metadata is
+// not recorded yet, so it reads unassigned and null with an alert, until a
+// flag registry is wired. Expired is null when expiry is unknown.
+export function enrichFlag(flag, meta = {}, now = new Date()) {
+  const expiry = meta.expiry ?? null;
+  const expired = expiry == null ? null : new Date(expiry).getTime() < now.getTime();
+  const alerts = [];
+  if (!meta.owner) alerts.push('owner_unassigned');
+  if (expiry == null) alerts.push('expiry_missing');
+  if (expired) alerts.push('expired_flag');
+  if (expiry != null && !expired && new Date(expiry).getTime() - now.getTime() < 14 * 86400000) alerts.push('expiring_within_14_days');
+  return {
+    name: flag.name, enabled: flag.enabled, owner: meta.owner ?? 'unassigned',
+    expiry, expired, cohort: meta.cohort ?? 'none', alerts,
+  };
+}
+
+// --- Vendor status -------------------------------------------------------
+// Health, last successful call and cap headroom are unknown until a vendor
+// is configured and called. Unknown is null, never zero or a guess.
+export function enrichVendor(vendor) {
+  const configured = vendor.status !== 'placeholder_not_configured';
+  return {
+    ...vendor,
+    health: configured ? (vendor.health ?? 'unknown') : 'not_configured',
+    lastSuccessfulCall: vendor.lastSuccessfulCall ?? null,
+    capHeadroom: vendor.cap != null && vendor.used != null ? vendor.cap - vendor.used : null,
+  };
+}
+
+// --- Abuse rules ----------------------------------------------------------
+// Rule shapes ready for Q61. Thresholds and owners are not approved yet, so
+// they stay null and unassigned with blockers listed, not invented values.
+export const ABUSE_RULES = [
+  { id: 'failed-login-burst', signal: 'failed logins per account and IP', threshold: null, window: null, action: 'lock and alert', owner: null },
+  { id: 'payment-velocity', signal: 'payment attempts per account', threshold: null, window: null, action: 'hold entitlement and review', owner: null },
+  { id: 'code-hub-spam', signal: 'reported Code Hub posts per account', threshold: null, window: null, action: 'queue for moderation, suspend on repeat', owner: null },
+  { id: 'challenge-abuse', signal: 'Challenge entries flagged per account', threshold: null, window: null, action: 'hold prize, manual verification', owner: null },
+  { id: 'support-abuse', signal: 'support messages per account', threshold: null, window: null, action: 'rate limit and operator review', owner: null },
+  { id: 'scraping', signal: 'board reads per account and IP', threshold: null, window: null, action: 'rate limit, then suspend', owner: null },
+];
+
+export function validateAbuseRule(rule) {
+  const blockers = [];
+  if (!rule.signal) blockers.push('signal_missing');
+  if (rule.threshold == null) blockers.push('threshold_not_approved');
+  if (!rule.window) blockers.push('window_not_approved');
+  if (!rule.action) blockers.push('action_missing');
+  if (!rule.owner) blockers.push('owner_unassigned');
+  return { ...rule, owner: rule.owner ?? 'unassigned', ready: blockers.length === 0, blockers };
+}
+
+// --- Audit filter ----------------------------------------------------------
+// Filter by actor, by reference (audit id or target), or by action.
+export function filterAudit(entries, { actor, ref, action } = {}) {
+  return entries.filter((e) =>
+    (!actor || e.actor === actor) &&
+    (!ref || e.id === ref || e.target === ref) &&
+    (!action || e.action === action));
+}

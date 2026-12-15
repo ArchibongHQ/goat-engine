@@ -1,0 +1,325 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startLiveproofAdmin } from '../server.mjs';
+import {
+  READS, MUTATIONS, SCREENS, RANK, reconciliationQueue, enrichFlag,
+  enrichVendor, validateAbuseRule, filterAudit, emptyState,
+} from '../policy.mjs';
+
+const PASSWORD = 'local-admin-placeholder';
+const NOW = new Date('2026-12-16T00:30:00.000Z');
+let app; let base;
+
+const seed = {
+  users: [{ id: 'u1', tier: 'jjc', status: 'active' }],
+  entitlements: [{ id: 'e1', userId: 'u1', status: 'active' }],
+  payments: [
+    { id: 'p-clean', reference: 'ref-clean', status: 'success', entitled: true, reconciled: true, amountKobo: 20000, expectedAmountKobo: 20000, createdAt: '2026-12-15T10:00:00.000Z' },
+    { id: 'p-no-ent', reference: 'ref-no-ent', status: 'success', entitled: false, reconciled: false, createdAt: '2026-12-14T10:00:00.000Z' },
+    { id: 'p-no-pay', reference: 'ref-no-pay', status: 'failed', entitled: true, reconciled: false, createdAt: '2026-12-15T11:00:00.000Z' },
+    { id: 'p-amount', reference: 'ref-amount', status: 'success', entitled: true, reconciled: false, amountKobo: 15000, expectedAmountKobo: 20000, createdAt: '2026-12-15T12:00:00.000Z' },
+    { id: 'p-dup-a', reference: 'ref-dup', status: 'success', entitled: true, reconciled: true, createdAt: '2026-12-15T13:00:00.000Z' },
+    { id: 'p-dup-b', reference: 'ref-dup', status: 'success', entitled: true, reconciled: true, createdAt: '2026-12-15T13:05:00.000Z' },
+    { id: 'p-stale', reference: 'ref-stale', status: 'pending', entitled: false, reconciled: false, createdAt: '2026-12-13T10:00:00.000Z' },
+    { id: 'p-unknown', reference: 'ref-unknown', createdAt: '2026-12-15T14:00:00.000Z' },
+    { id: 'p-reconcile', reference: 'ref-reconcile', status: 'success', entitled: true, reconciled: false, createdAt: '2026-12-15T15:00:00.000Z' },
+  ],
+  boardRuns: [{ id: 'b1', status: 'WITHHELD' }],
+  incidents: [{ id: 'i1', status: 'open' }],
+  challengeQueue: [{ id: 'c1', status: 'pending' }],
+  prizes: [{ id: 'pr1', status: 'pending' }],
+  codeHubQueue: [{ id: 'ch1', status: 'pending' }],
+  supportQueue: [
+    { id: 's1', status: 'pending', draft: 'Local placeholder draft.' },
+    { id: 's2', status: 'pending', draft: 'Local placeholder draft two.' },
+  ],
+};
+
+before(async () => {
+  app = await startLiveproofAdmin({ seed, now: () => NOW });
+  base = app.base;
+});
+after(() => app.close());
+
+async function call(path, { method = 'GET', token, body, baseUrl = base } = {}) {
+  const res = await fetch(baseUrl + path, {
+    method,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let parsed = {};
+  try { parsed = JSON.parse(text); } catch { parsed = { text }; }
+  return { status: res.status, body: parsed, text };
+}
+async function login(role, baseUrl = base) {
+  const r = await call('/api/auth/login', { method: 'POST', body: { username: role, password: PASSWORD }, baseUrl });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.token;
+}
+async function stepped(role, baseUrl = base) {
+  const token = await login(role, baseUrl);
+  const r = await call('/api/auth/step-up', { method: 'POST', token, body: { password: PASSWORD }, baseUrl });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return token;
+}
+
+// Concrete valid calls for every ready mutation, keyed by policy id.
+const CALLS = {
+  'kill-switch.toggle': ['/api/kill-switches/feature%3Apayments', { engaged: true }],
+  'feature-flag.toggle': ['/api/feature-flags/conversion', { enabled: false }],
+  'user.tier': ['/api/users/u1/tier', { tier: 'jjc' }],
+  'user.suspend': ['/api/users/u1/suspend', { suspended: false }],
+  'entitlement.revoke': ['/api/entitlements/e1/revoke', {}],
+  'payment.reconcile': ['/api/payments/p-reconcile/reconcile', {}],
+  'challenge.prize-fulfil': ['/api/challenge/prizes/pr1/fulfil', {}],
+  'incident.acknowledge': ['/api/board-runs/incidents/i1/acknowledge', {}],
+  'challenge.moderation': ['/api/challenge/moderation/c1', { decision: 'approve' }],
+  'code-hub.moderation': ['/api/code-hub/moderation/ch1', { decision: 'reject' }],
+  'support.draft-approve': ['/api/support/s1/draft-approve', {}],
+  'support.draft-reject': ['/api/support/s2/draft-reject', {}],
+  'local-placeholder.create': ['/api/local-placeholder/queue-item', { kind: 'support' }],
+};
+const GATED_CALLS = {
+  'entitlement.grant': '/api/entitlements/grant',
+  'entitlement.extend': '/api/entitlements/e1/extend',
+  'payment.refund': '/api/payments/p-clean/refund',
+  'user.role-change': '/api/users/u1/role',
+};
+
+test('admin binds loopback only and health says never public', async () => {
+  assert.equal(app.server.address().address, '127.0.0.1');
+  const r = await call('/health');
+  assert.equal(r.body.public, false);
+  assert.equal(r.body.separateOrigin, true);
+  assert.ok(!r.text.includes(PASSWORD));
+});
+
+test('screens map covers every Section C screen', async () => {
+  const labels = SCREENS.map((s) => s.label).join(' | ');
+  for (const want of ['Overview', 'Users and tiers', 'Entitlements', 'Payments and reconciliation',
+    'Board runs and withheld incidents', 'Challenge moderation', 'Code Hub moderation',
+    'Support queue', 'Costs vs caps', 'Kill switches', 'Audit log', 'Vendor status',
+    'Feature flags', 'Abuse rules', 'step-up MFA']) {
+    assert.ok(labels.includes(want), `screen present: ${want}`);
+  }
+  const token = await login('viewer');
+  const page = await call('/', { token });
+  assert.ok(page.text.includes('Feature flags'), 'upstream shell serves screens');
+  const policy = await call('/liveproof/policy', { token });
+  assert.equal(policy.body.screens.length, SCREENS.length);
+  assert.ok(policy.body.mutations.every((m) => m.reasonRequired && m.stepUpRequired && m.auditRequired));
+});
+
+test('RBAC read matrix: anon, viewer, operator, admin on every read', async () => {
+  const tokens = { viewer: await login('viewer'), operator: await login('operator'), admin: await login('admin') };
+  for (const read of READS) {
+    assert.equal((await call(read.route)).status, 401, `anon refused ${read.route}`);
+    for (const role of ['viewer', 'operator', 'admin']) {
+      const want = RANK[role] >= RANK[read.minRole] ? 200 : 403;
+      const r = await call(read.route, { token: tokens[role] });
+      assert.equal(r.status, want, `${role} ${read.route} want ${want} got ${r.status}`);
+    }
+  }
+  // Liveproof reads follow the same matrix shape.
+  const live = [
+    ['/liveproof/policy', 'viewer'], ['/liveproof/vendors', 'viewer'],
+    ['/liveproof/flags', 'viewer'], ['/liveproof/abuse-rules', 'viewer'],
+    ['/liveproof/reconciliation', 'operator'], ['/liveproof/audit', 'admin'],
+  ];
+  for (const [route, minRole] of live) {
+    assert.equal((await call(route)).status, 401, `anon refused ${route}`);
+    for (const role of ['viewer', 'operator', 'admin']) {
+      const want = RANK[role] >= RANK[minRole] ? 200 : 403;
+      assert.equal((await call(route, { token: tokens[role] })).status, want, `${role} ${route}`);
+    }
+  }
+});
+
+test('RBAC mutation refusal matrix: every ready mutation refuses anon, viewer, wrong role, no step-up, no reason', async () => {
+  const viewer = await login('viewer');
+  const operator = await stepped('operator');
+  const adminPlain = await login('admin');
+  const admin = await stepped('admin');
+  for (const m of MUTATIONS.filter((x) => x.status === 'ready')) {
+    const [path, body] = CALLS[m.id];
+    const withReason = { ...body, reason: 'matrix refusal rehearsal' };
+    assert.equal((await call(path, { method: 'POST', body: withReason })).status, 401, `anon ${m.id}`);
+    const v = await call(path, { method: 'POST', token: viewer, body: withReason });
+    assert.equal(v.status, 403, `viewer ${m.id}`);
+    if (m.minRole === 'admin') {
+      const o = await call(path, { method: 'POST', token: operator, body: withReason });
+      assert.equal(o.status, 403, `operator on admin mutation ${m.id}`);
+      assert.equal(o.body.error, 'forbidden', `operator error ${m.id}`);
+    }
+    const noStep = await call(path, { method: 'POST', token: adminPlain, body: withReason });
+    assert.equal(noStep.status, 403, `admin without step-up ${m.id}`);
+    assert.equal(noStep.body.error, 'step_up_required', `step-up error ${m.id}`);
+    const noReason = await call(path, { method: 'POST', token: admin, body });
+    assert.equal(noReason.status, 422, `admin without reason ${m.id}`);
+    assert.equal(noReason.body.error, 'reason_required', `reason error ${m.id}`);
+    const blank = await call(path, { method: 'POST', token: admin, body: { ...body, reason: '   ' } });
+    assert.equal(blank.status, 422, `admin blank reason ${m.id}`);
+    if (m.minRole === 'operator') {
+      const opNoReason = await call(path, { method: 'POST', token: operator, body });
+      assert.equal(opNoReason.status, 422, `operator without reason ${m.id}`);
+      const opPlain = await login('operator');
+      const opNoStep = await call(path, { method: 'POST', token: opPlain, body: withReason });
+      assert.equal(opNoStep.status, 403, `operator without step-up ${m.id}`);
+      assert.equal(opNoStep.body.error, 'step_up_required', `operator step-up error ${m.id}`);
+    }
+  }
+});
+
+test('gated mutations refuse cleanly and never silently succeed', async () => {
+  const adminPlain = await login('admin');
+  const admin = await stepped('admin');
+  for (const m of MUTATIONS.filter((x) => x.status === 'gated_no_route')) {
+    const path = GATED_CALLS[m.id];
+    assert.equal((await call(path, { method: 'POST', token: adminPlain, body: { reason: 'rehearsal' } })).status, 403, `no step-up ${m.id}`);
+    assert.equal((await call(path, { method: 'POST', token: admin, body: {} })).status, 422, `no reason ${m.id}`);
+    const r = await call(path, { method: 'POST', token: admin, body: { reason: 'rehearsal' } });
+    assert.equal(r.status, 404, `stepped admin gets clean 404, no fake success: ${m.id}`);
+  }
+});
+
+test('reconciliation mismatch queue: kinds, oldest first, target zero, insufficient data not guessed', async () => {
+  const operator = await login('operator');
+  const r = await call('/liveproof/reconciliation', { token: operator });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.target, 0);
+  assert.equal(r.body.insufficientData, 1, 'row with no evidence is not a mismatch');
+  const kinds = r.body.queue.map((q) => q.kind);
+  for (const kind of ['paid_no_entitlement', 'entitled_no_payment', 'amount_mismatch', 'duplicate_reference', 'stale_pending', 'unreconciled']) {
+    assert.ok(kinds.includes(kind), `kind present ${kind}`);
+  }
+  assert.equal(r.body.byKind.duplicate_reference, 2);
+  const times = r.body.queue.map((q) => q.createdAt);
+  assert.deepEqual(times, [...times].sort(), 'oldest first drain order');
+  assert.ok(r.body.queue.every((q) => q.owner && q.nextAction), 'owner and next action on every queue row');
+  assert.ok(!kinds.includes('insufficient'), 'no invented kind');
+  // Pure logic: clean and empty inputs stay honest.
+  assert.equal(reconciliationQueue([], { now: NOW }).mismatchCount, 0);
+  assert.equal(reconciliationQueue([], { now: NOW }).empty, true);
+  assert.equal(reconciliationQueue([{ id: 'x', status: 'success', entitled: true, reconciled: true }], { now: NOW }).mismatchCount, 0);
+});
+
+test('vendors, flags and abuse rules: honest unknowns, alerts, blockers', async () => {
+  const viewer = await login('viewer');
+  const vendors = await call('/liveproof/vendors', { token: viewer });
+  assert.ok(vendors.body.vendors.length >= 10);
+  assert.ok(vendors.body.vendors.every((v) => v.health === 'not_configured'
+    && v.lastSuccessfulCall === null && v.capHeadroom === null), 'unknown vendor facts stay null');
+  assert.ok(!vendors.text.includes(PASSWORD));
+  assert.equal(enrichVendor({ name: 'x', status: 'configured', cap: 100, used: 30 }).capHeadroom, 70);
+  assert.equal(enrichVendor({ name: 'x', status: 'configured' }).capHeadroom, null);
+
+  const flags = await call('/liveproof/flags', { token: viewer });
+  assert.ok(flags.body.flags.length >= 5);
+  assert.ok(flags.body.flags.every((f) => f.owner === 'unassigned' && f.expiry === null
+    && f.expired === null && f.alerts.includes('owner_unassigned')
+    && f.alerts.includes('expiry_missing')), 'flag owner and expiry gaps alert, not invented');
+  const expired = enrichFlag({ name: 'old', enabled: true }, { owner: 'ops', expiry: '2026-01-01', cohort: 'beta' }, NOW);
+  assert.equal(expired.expired, true);
+  assert.ok(expired.alerts.includes('expired_flag'));
+  const soon = enrichFlag({ name: 'soon', enabled: false }, { owner: 'ops', expiry: '2026-12-25' }, NOW);
+  assert.ok(soon.alerts.includes('expiring_within_14_days'));
+
+  const abuse = await call('/liveproof/abuse-rules', { token: viewer });
+  assert.equal(abuse.body.ready, false);
+  assert.ok(abuse.body.rules.every((r) => r.threshold === null && r.owner === 'unassigned'
+    && r.blockers.includes('threshold_not_approved') && r.blockers.includes('owner_unassigned')));
+  const readyRule = validateAbuseRule({ signal: 's', threshold: 5, window: '1h', action: 'lock', owner: 'ops' });
+  assert.equal(readyRule.ready, true);
+});
+
+test('every ready mutation succeeds with step-up and reason, and writes its audit entry', async () => {
+  const admin = await stepped('admin');
+  const operator = await stepped('operator');
+  for (const m of MUTATIONS.filter((x) => x.status === 'ready')) {
+    const [path, body] = CALLS[m.id];
+    const token = m.minRole === 'admin' ? admin : operator;
+    const reason = `live proof ${m.id}`;
+    const r = await call(path, { method: 'POST', token, body: { ...body, reason } });
+    assert.ok([200, 201].includes(r.status), `${m.id} got ${r.status} ${JSON.stringify(r.body)}`);
+    const audit = await call(`/liveproof/audit?action=${encodeURIComponent(m.auditAction)}`, { token: admin });
+    const entry = audit.body.entries.find((e) => e.reason === reason);
+    assert.ok(entry, `audit entry for ${m.id}`);
+    assert.equal(entry.action, m.auditAction);
+    assert.equal(entry.role, m.minRole);
+    assert.ok(entry.actor && entry.target && entry.at, `audit fields for ${m.id}`);
+  }
+  // State actually changed, not just reported.
+  const ent = await call('/api/entitlements', { token: admin });
+  assert.equal(ent.body.entitlements[0].status, 'revoked');
+  const payments = await call('/api/payments', { token: admin });
+  assert.equal(payments.body.payments.find((p) => p.id === 'p-reconcile').reconciled, true);
+  const support = await call('/api/support', { token: admin });
+  assert.equal(support.body.queue.find((s) => s.id === 's1').status, 'draft_approved');
+  assert.equal(support.body.queue.find((s) => s.id === 's2').status, 'draft_rejected');
+});
+
+test('audit filter by actor, reference and action; no delete route', async () => {
+  const admin = await stepped('admin');
+  const all = await call('/liveproof/audit', { token: admin });
+  assert.ok(all.body.total > 0);
+  const byActor = await call('/liveproof/audit?actor=local-admin', { token: admin });
+  assert.ok(byActor.body.entries.length > 0);
+  assert.ok(byActor.body.entries.every((e) => e.actor === 'local-admin'));
+  const first = all.body.entries[0];
+  const byRef = await call(`/liveproof/audit?ref=${encodeURIComponent(first.id)}`, { token: admin });
+  assert.equal(byRef.body.entries.length, 1);
+  assert.equal(byRef.body.entries[0].id, first.id);
+  const byTarget = await call('/liveproof/audit?ref=feature%3Apayments', { token: admin });
+  assert.ok(byTarget.body.entries.every((e) => e.target === 'feature:payments'));
+  assert.deepEqual(filterAudit(all.body.entries, { actor: 'nobody' }), []);
+  const del = await call('/api/audit', { method: 'DELETE', token: admin });
+  assert.equal(del.status, 404, 'audit log has no delete route');
+  const operator = await login('operator');
+  assert.equal((await call('/liveproof/audit', { token: operator })).status, 403);
+});
+
+test('honest empty states and step-up expiry on a fresh empty instance', async () => {
+  let clock = new Date('2026-12-16T01:00:00.000Z');
+  const empty = await startLiveproofAdmin({ seed: {}, now: () => clock });
+  try {
+    const viewer = await login('viewer', empty.base);
+    const overview = await call('/api/overview', { token: viewer, baseUrl: empty.base });
+    assert.equal(overview.body.counts.users, 0);
+    assert.equal(overview.body.counts.payments, 0);
+    const operator = await login('operator', empty.base);
+    const queue = await call('/liveproof/reconciliation', { token: operator, baseUrl: empty.base });
+    assert.equal(queue.body.mismatchCount, 0);
+    assert.equal(queue.body.empty, true);
+    assert.ok(queue.body.note.includes('honest'));
+    assert.equal(emptyState('X', []).empty, true);
+
+    const admin = await stepped('admin', empty.base);
+    const ok = await call('/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token: admin, body: { engaged: true, reason: 'fresh step-up' }, baseUrl: empty.base,
+    });
+    assert.equal(ok.status, 200);
+    clock = new Date(clock.getTime() + 6 * 60 * 1000);
+    const stale = await call('/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token: admin, body: { engaged: false, reason: 'stale step-up' }, baseUrl: empty.base,
+    });
+    assert.equal(stale.status, 403);
+    assert.equal(stale.body.error, 'step_up_required');
+    const reStep = await call('/api/auth/step-up', { method: 'POST', token: admin, body: { password: PASSWORD }, baseUrl: empty.base });
+    assert.equal(reStep.status, 200);
+    const retry = await call('/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token: admin, body: { engaged: false, reason: 'after re step-up' }, baseUrl: empty.base,
+    });
+    assert.equal(retry.status, 200);
+    // Wrong step-up password never opens the gate.
+    const admin2 = await login('admin', empty.base);
+    const bad = await call('/api/auth/step-up', { method: 'POST', token: admin2, body: { password: 'wrong' }, baseUrl: empty.base });
+    assert.equal(bad.status, 401);
+    const blocked = await call('/api/feature-flags/conversion', {
+      method: 'POST', token: admin2, body: { enabled: true, reason: 'bad step-up' }, baseUrl: empty.base,
+    });
+    assert.equal(blocked.status, 403);
+  } finally {
+    empty.close();
+  }
+});

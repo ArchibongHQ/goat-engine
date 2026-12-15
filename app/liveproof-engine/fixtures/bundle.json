@@ -1,0 +1,790 @@
+{
+  "fixtureOnly": true,
+  "boardDate": "2026-12-16",
+  "fixtures": [
+    {
+      "eventId": "e1"
+    },
+    {
+      "eventId": "e2"
+    }
+  ],
+  "slips": [
+    {
+      "id": "s1",
+      "kind": "clean",
+      "legs": [
+        {
+          "fixtureId": "e1",
+          "market": "Home win",
+          "lbEv": 0.02
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "kind": "lottery",
+      "labelled": true,
+      "legs": [
+        {
+          "fixtureId": "e2",
+          "market": "BTTS yes",
+          "lbEv": -0.05
+        }
+      ]
+    }
+  ],
+  "xg": {
+    "reportDate": "2026-12-16",
+    "failedDisclosed": false,
+    "picksHashBefore": "p",
+    "picksHashAfter": "p",
+    "rows": [
+      {
+        "eventId": "e1",
+        "homeXg": 1.4,
+        "awayXg": 0.9,
+        "source": "fixture"
+      },
+      {
+        "eventId": "e2",
+        "homeXg": 1.1,
+        "awayXg": 1,
+        "source": "fixture"
+      }
+    ]
+  },
+  "presentation": {
+    "bundleHash": "abc123def456",
+    "ledger": [
+      {
+        "boardDate": "2026-12-16",
+        "bundleHash": "abc123def456"
+      }
+    ]
+  },
+  "calibration": {
+    "fitted": false,
+    "scored": [
+      {
+        "day": "2026-11-01",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-01",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-02",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-02",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-03",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-03",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-04",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-04",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-05",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-05",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-06",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-06",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-07",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-07",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-08",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-08",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-09",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-09",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-10",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-10",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-11",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-11",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-12",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-12",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-13",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-13",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-14",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-14",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-15",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-15",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-16",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-16",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-17",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-17",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-18",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-18",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-19",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-19",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-20",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-20",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-21",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-21",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-22",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-22",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-23",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-23",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-24",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-24",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-25",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-25",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-26",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-26",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-27",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-27",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-28",
+        "prob": 0.6,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-28",
+        "prob": 0.4,
+        "outcome": 0
+      },
+      {
+        "day": "2026-11-29",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-29",
+        "prob": 0.4,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-30",
+        "prob": 0.6,
+        "outcome": 1
+      },
+      {
+        "day": "2026-11-30",
+        "prob": 0.4,
+        "outcome": 0
+      }
+    ]
+  },
+  "shadow": {
+    "cornersFlag": "OFF",
+    "rows": [
+      {
+        "fixtureId": "sh0",
+        "label": "shadow",
+        "day": "2026-11-01",
+        "outcome": 0
+      },
+      {
+        "fixtureId": "sh1",
+        "label": "shadow",
+        "day": "2026-11-02",
+        "outcome": 1
+      },
+      {
+        "fixtureId": "sh2",
+        "label": "shadow",
+        "day": "2026-11-03",
+        "outcome": 0
+      },
+      {
+        "fixtureId": "sh3",
+        "label": "shadow",
+        "day": "2026-11-04",
+        "outcome": 1
+      },
+      {
+        "fixtureId": "sh4",
+        "label": "shadow",
+        "day": "2026-11-05",
+        "outcome": 0
+      },
+      {
+        "fixtureId": "sh5",
+        "label": "shadow",
+        "day": "2026-11-06",
+        "outcome": 1
+      },
+      {
+        "fixtureId": "sh6",
+        "label": "shadow",
+        "day": "2026-11-07",
+        "outcome": 0
+      }
+    ]
+  },
+  "harm": {
+    "pairs": [
+      {
+        "id": "p0",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p1",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p2",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p3",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p4",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p5",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p6",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p7",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p8",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p9",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p10",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p11",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p12",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p13",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p14",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p15",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p16",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p17",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p18",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p19",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p20",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p21",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p22",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p23",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p24",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p25",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p26",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p27",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 0
+      },
+      {
+        "id": "p28",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      },
+      {
+        "id": "p29",
+        "withProb": 0.62,
+        "withoutProb": 0.55,
+        "outcome": 1
+      }
+    ]
+  },
+  "nbCorners": {
+    "rows": [
+      {
+        "fixtureId": "e1",
+        "mean": 9.5,
+        "dispersion": 12,
+        "pmf": [
+          0.0009139310526001757,
+          0.004845959999833477,
+          0.013918047906498508,
+          0.028699230566888424,
+          0.04755395762536739,
+          0.06723908427028664,
+          0.08417916364070853,
+          0.09564542845555477,
+          0.10037209207109124,
+          0.09855657619383609,
+          0.09145133465428003,
+          0.08081745853168978,
+          0.06844424298129546,
+          0.05583287083983954,
+          0.04405417549655134,
+          0.033740717357049026,
+          0.025158412796752946,
+          0.018309542555229028,
+          0.01303431259422649,
+          0.009093706461088258,
+          0.006228131518117445
+        ]
+      }
+    ]
+  },
+  "dixonColes": {
+    "rows": [
+      {
+        "fixtureId": "e1",
+        "lambdaHome": 1.5,
+        "lambdaAway": 1.1,
+        "rho": -0.08,
+        "matrix": [
+          [
+            0.08416814458934625,
+            0.07197417311173772,
+            0.04498385819483604,
+            0.01649408133810656,
+            0.004535872367979313,
+            0.0009978919209554453,
+            0.00018294685217516503
+          ],
+          [
+            0.10171556695956323,
+            0.13249790959206253,
+            0.067475787292254,
+            0.024741122007159822,
+            0.006803808551968963,
+            0.001496837881433167,
+            0.0002744202782627473
+          ],
+          [
+            0.08364767019700914,
+            0.09201243721670999,
+            0.05060684046919045,
+            0.018555841505369847,
+            0.005102856413976718,
+            0.0011226284110748739,
+            0.0002058152086970603
+          ],
+          [
+            0.041823835098504625,
+            0.046006218608355055,
+            0.02530342023459526,
+            0.009277920752684935,
+            0.0025514282069883623,
+            0.0005613142055374377,
+            0.00010290760434853028
+          ],
+          [
+            0.01568393816193926,
+            0.017252331978133167,
+            0.009488782587973234,
+            0.003479220282256856,
+            0.0009567855776206372,
+            0.00021049282707653942,
+            0.00003859035163069891
+          ],
+          [
+            0.004705181448581759,
+            0.005175699593439931,
+            0.002846634776391959,
+            0.0010437660846770525,
+            0.0002870356732861901,
+            0.00006314784812296159,
+            0.000011577105489209627
+          ],
+          [
+            0.0011762953621454394,
+            0.0012939248983599822,
+            0.0007116586940979897,
+            0.00026094152116926307,
+            0.0000717589183215475,
+            0.000015786962030740394,
+            0.000002894276372302406
+          ]
+        ]
+      }
+    ]
+  },
+  "registry": {
+    "lastNightlyRun": "2026-12-16T01:00:00+01:00",
+    "hypotheses": [
+      {
+        "id": "h1",
+        "statement": "fixture hypothesis",
+        "keeps": 3,
+        "lastChecked": "2026-12-16T01:00:00+01:00"
+      }
+    ]
+  },
+  "karpathy": {
+    "runs": [
+      {
+        "at": "2026-12-16T01:00:00+01:00",
+        "role": "proposer",
+        "revalidated": 1,
+        "registryWritten": true
+      }
+    ]
+  },
+  "signedLedger": {
+    "entry": {
+      "boardDate": "2026-12-16",
+      "bundle": "fixture-board-bundle",
+      "bundleHash": "fad64fe889b0be8b815db19a8ec971b3e940bc3f9d28da9f6da17ca63fbd0f8f",
+      "sig": "a7e642473ef38c104f40eba763bb75087f8ba86dc409c5d2bb9a28c971fed12a"
+    },
+    "publishedAt": "2026-12-16T06:00:00+01:00",
+    "earliestKickoff": "2026-12-16T13:00:00+01:00"
+  },
+  "scoredShare": {
+    "days": [
+      {
+        "day": "2026-11-01",
+        "scored": 98,
+        "total": 100
+      },
+      {
+        "day": "2026-11-02",
+        "scored": 98,
+        "total": 100
+      },
+      {
+        "day": "2026-11-03",
+        "scored": 98,
+        "total": 100
+      },
+      {
+        "day": "2026-11-04",
+        "scored": 98,
+        "total": 100
+      },
+      {
+        "day": "2026-11-05",
+        "scored": 98,
+        "total": 100
+      },
+      {
+        "day": "2026-11-06",
+        "scored": 98,
+        "total": 100
+      },
+      {
+        "day": "2026-11-07",
+        "scored": 98,
+        "total": 100
+      }
+    ]
+  },
+  "boardReview": {
+    "withheld": [
+      {
+        "day": "2026-12-15",
+        "cause": "fixture cause",
+        "fix": "fixture fix",
+        "regressionTest": "test/engine.test.mjs",
+        "gateWeakened": false
+      }
+    ]
+  }
+}
