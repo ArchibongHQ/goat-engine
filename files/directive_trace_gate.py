@@ -114,7 +114,11 @@ def _run_check(check, artefacts):
             "artefact %r holds %d item(s)" % (name, count)
     if kind in ("slip_leg_stamp", "slip_max_legs", "no_under_legs",
                 "slip_priority_audit"):
-        cats = dict(sla.slip_categories(data))
+        # Shipped slips use display names; register checks name
+        # category ids. Canonicalise so the check binds to the
+        # real artefact instead of silently missing it.
+        cats = {sla.canonical_category(name): legs
+                for name, legs in sla.slip_categories(data)}
         if kind == "slip_priority_audit":
             pool = artefacts.get(check.get("pool_artefact") or "pool")
             if isinstance(pool, dict) and isinstance(
