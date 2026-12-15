@@ -413,6 +413,57 @@ def slip_rank_keys(cat, key, legs, verdict_by_id):
             for x in legs]
 
 
+_XG_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_XG_JOIN_FILE_RE = re.compile(r"^xg_join_(\d{4}-\d{2}-\d{2})\.json$")
+
+
+def resolve_xg_join(run):
+    """Find the xG join report for a run folder. Returns
+    (report, error, xg_date).
+
+    The day folder is named by date (2026-12-15) but revised and
+    final boards live in subfolders (final-1710, revised-1254).
+    Deriving the date from the folder basename alone looked for
+    xg_join_final-1710.json, which never exists, and FAILed
+    acq-xg-fresh on every final board even when the real report
+    sat in the same folder (15 Dec 2026). Resolution order:
+    folder basename if it is a date, else parent folder basename
+    if it is a date, else the single dated xg_join report in the
+    folder. The report is read from the run folder first, then
+    the parent day folder. A report whose own date field does
+    not match the file date is an error, never a pass, so a
+    stale copied report cannot satisfy the check."""
+    run = os.path.normpath(run)
+    base = os.path.basename(run)
+    parent = os.path.dirname(run)
+    xg_date = None
+    if _XG_DATE_RE.match(base):
+        xg_date = base
+    elif _XG_DATE_RE.match(os.path.basename(parent)):
+        xg_date = os.path.basename(parent)
+    else:
+        found = []
+        try:
+            found = sorted(m.group(1) for m in
+                           (_XG_JOIN_FILE_RE.match(f)
+                            for f in os.listdir(run)) if m)
+        except OSError:
+            found = []
+        if len(found) == 1:
+            xg_date = found[0]
+    if xg_date is None:
+        return None, None, base
+    for folder in (run, parent):
+        path = os.path.join(folder, f"xg_join_{xg_date}.json")
+        if os.path.exists(path):
+            xj, xj_err = safe_load(path)
+            if isinstance(xj, dict) and xj.get("date") not in (None, xg_date):
+                return None, (f"report date {xj.get('date')!r} does not "
+                              f"match file date {xg_date!r}"), xg_date
+            return xj, xj_err, xg_date
+    return None, None, xg_date
+
+
 def xg_fresh_status(xj, xj_err, xg_date):
     """(status, evidence) for acq-xg-fresh (F-354).
 
@@ -652,6 +703,13 @@ def bound_triple_matches(bl, sl_leg):
         return False
     if str(bl.get("bound_market_id")) == str(sl_leg.get("market_id")):
         return True
+    # Alias ids only: Handicap analysed 20/29, bound 16/14. Any
+    # other id mismatch is a triple mismatch, even when the market
+    # name and outcome text agree (C9 must stay able to fail).
+    alias_pairs = {frozenset(("20", "16")), frozenset(("29", "14"))}
+    if frozenset((str(bl.get("bound_market_id")),
+                  str(sl_leg.get("market_id")))) not in alias_pairs:
+        return False
     return (str(bl.get("bound_market") or "") == str(sl_leg.get("market") or "")
             and str(bl.get("bound_outcome") or "") == str(sl_leg.get("outcome") or ""))
 
@@ -1311,9 +1369,7 @@ def main():
     # so a failed xG step must not stop the board. A missing report is
     # also FAIL: the join never ran at all, which is a wiring failure.
     if "acq-xg-fresh" in items:
-        _xg_date = os.path.basename(os.path.normpath(run))
-        _xj, _xj_err = safe_load(os.path.join(
-            run, f"xg_join_{_xg_date}.json"))
+        _xj, _xj_err, _xg_date = resolve_xg_join(run)
         _st, _ev = xg_fresh_status(_xj, _xj_err, _xg_date)
         set_("acq-xg-fresh", _st, _ev)
 
