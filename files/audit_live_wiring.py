@@ -172,6 +172,80 @@ def ev_lower_bound(chance, odds, fair_prob=None, sd_mult=1.0, z=1.0):
     return scored["ev_lb"] if scored else None
 
 
+def restamp_selection(v, env=None):
+    """Recompute pick-derived stamps from the CURRENT pick fields.
+
+    Final-1710 audit (15 Dec 2026): apply_live stamped lb_*, direction
+    and the market-shrunk claim at merge time, then board-gate swaps,
+    verifier swaps and odds refresh changed market/odds/c_hat/implied
+    without restamping. 38/40 stamped selections shipped
+    lb_ev != lb_chance*odds-1 (5 falsely positive), 2 nonsenior
+    selections had no lb stamp at all, and every market-shrunk claim
+    described a superseded price. coherence_gate.normalise -- the one
+    place every pick mutation already passes through -- now calls
+    this after recomputing c_hat/EV, so the stamps always describe
+    the shipped pick. Unpriceable picks get the stamps cleared,
+    never left stale. Returns True when lb fields were stamped."""
+    if not isinstance(v, dict):
+        return False
+    # Direction always describes the current market/outcome; the
+    # favourite side is a fixture fact and is preserved by classify.
+    try:
+        import direction_caps as _dc
+        _dc.stamp_direction(v)
+    except Exception:  # noqa: BLE001 direction is a stamp, not a gate
+        pass
+    chance = _prob_pct(v.get("c_hat"))
+    if chance is None and _num(v.get("c_hat")) == 0:
+        chance = 0.0
+    if chance is None:
+        chance = _prob_pct(v.get("confidence"))
+    fair = _prob_pct(v.get("implied_prob"))
+    odds = _num(v.get("odds"))
+    stamped = False
+    if enabled(LB_ENV, env) and chance is not None and odds \
+            and odds > 1.0:
+        import p1_selector_shadow as sel
+        sd_mult = XG_SD_MULT.get(v.get("xg_bucket"), 1.25) \
+            if enabled(XG_ENV, env) else 1.0
+        sd = math.sqrt(chance * (1.0 - chance) / 30.0) * sd_mult
+        scored = sel.score_candidate({
+            "market": v.get("market"), "outcome": v.get("outcome"),
+            "family": v.get("market_family"), "odds": odds,
+            "chance": chance, "fair_prob": fair, "sd": sd,
+            "thin": bool(v.get("thin_data")),
+            "data_score": v.get("verdict_data_score")})
+        if scored:
+            v["lb_chance"] = scored["chance_lb"]
+            v["lb_ev"] = scored["ev_lb"]
+            v["lb_rank_score"] = scored["rank_score"]
+            v["lb_sd"] = scored["sd"]
+            v["lb_shrink_weight"] = scored["shrink_weight"]
+            stamped = True
+    if not stamped:
+        for key in ("lb_chance", "lb_ev", "lb_rank_score", "lb_sd",
+                    "lb_shrink_weight"):
+            v[key] = None
+    combined = _num(v.get("combined_score"))
+    if combined is None:
+        combined = _num(v.get("confidence")) or 0.0
+    lb_ev = _num(v.get("lb_ev"))
+    v["live_rank_score"] = round(
+        combined + LB_RANK_WEIGHT * max(-1.0, min(1.0, lb_ev))
+        if lb_ev is not None else combined, 4)
+    # Market-shrunk claim: at effective w-hat 0 the printed claim IS
+    # the current de-vigged price; a stale implied must not print.
+    if _num(v.get("calibration_effective_w")) == 0.0 \
+            and fair is not None:
+        v["confidence_market_shrunk_pct"] = round(fair * 100.0, 2)
+        printed = v.get("calibration_printed")
+        if isinstance(printed, str) and "market-shrunk claim" in printed:
+            v["calibration_printed"] = printed.rsplit(
+                "market-shrunk claim", 1)[0] + \
+                "market-shrunk claim %.1f%%" % (fair * 100.0)
+    return stamped
+
+
 def _candidate_rows(entry, verdict):
     """Batch candidates -> score_candidate input shape (as p1 wiring)."""
     rows = []
