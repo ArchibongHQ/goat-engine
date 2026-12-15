@@ -596,6 +596,52 @@ def main():
                 if eid:
                     slip_ids.add(eid)
 
+    # Slice 2 parity gate (15 Dec audit): no shipped leg absent from
+    # the verdicts without a passing parity record; clean slips
+    # exclude negative/missing lb_ev; Lottery keeps them labelled.
+    if sl is not None:
+        try:
+            import leg_parity as _parity
+            _display_to_cat = {
+                "Lottery ticket": "lottery_ticket",
+                "Top 5": "top_5", "3 odds": "three_odds",
+                "Goal Rush": "goal_rush", "100 odds": "hundred_odds",
+                "1000 odds": "thousand_odds",
+                "20,000 odds": "twenty_thousand_odds",
+                "Defensible 10": "defensible_10",
+                "Match result 10": "match_result_10",
+                "Halves 10": "halves_10", "Corners 10": "corners_10",
+                "xG 10": "xg_10", "NONSENIOR": "nonsenior",
+                "Overnight": "overnight"}
+            _slips = []
+            if isinstance(sl, dict) and isinstance(
+                    sl.get("slips"), list):
+                for _s in sl["slips"]:
+                    if isinstance(_s, dict):
+                        _slips.append({
+                            "name": _s.get("name"),
+                            "category": _s.get("category") or
+                            _display_to_cat.get(_s.get("name"),
+                                                _s.get("name")),
+                            "legs": [l for l in _s.get("legs") or []
+                                     if isinstance(l, dict)],
+                            "notes": _s.get("notes") or []})
+            else:
+                for _name, _legs in slip_categories(sl):
+                    if _legs:
+                        _slips.append({
+                            "name": _name,
+                            "category": _display_to_cat.get(
+                                _name, _name),
+                            "legs": [l for l in _legs
+                                     if isinstance(l, dict)],
+                            "notes": []})
+            for _violation in _parity.audit_shipped_legs(_slips, vs):
+                fail("R31 parity: " + _violation)
+        except ImportError:
+            fail("R31 parity: leg_parity module absent; shipped-leg "
+                 "parity cannot be verified")
+
     data_voids = []
 
     # R27 Batch A board gate (11 Dec 2026, F-310), structural: no shipped

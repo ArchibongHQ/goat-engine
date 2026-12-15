@@ -142,6 +142,14 @@ except ImportError:
     except ImportError:
         _slip_gate_mod = None
 try:
+    import leg_parity as _parity_mod
+except ImportError:
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import leg_parity as _parity_mod
+    except ImportError:
+        _parity_mod = None
+try:
     import slip_eligibility as _slip_eligibility_mod
 except ImportError:
     try:
@@ -706,7 +714,8 @@ def _leg_kickoff_dt(leg):
 def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 floor=None, ceiling=None, halves_exempt=False,
                 rank_mode="cplus", now=None, exclude_event_ids=None,
-                buffer_min=KICKOFF_BUFFER_MIN, leg_ok=None):
+                buffer_min=KICKOFF_BUFFER_MIN, leg_ok=None,
+                category=None):
     """Refill one slip after booking drops (F-351 P0).
 
     current: [(leg, selection)] already bound. pool: candidate legs
@@ -775,6 +784,33 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
             continue
         if leg_ok is not None and not leg_ok(cand):
             continue  # outside the slip definition; never backfill
+        if _parity_mod is not None and category is not None:
+            sourced = str(cand.get("sourced_from") or "")
+            if (sourced.startswith("family_best_line:")
+                    or sourced in ("tier1_calibrated_pool",
+                                   "totals_best_line", "backfill")) \
+                    and not (cand.get("parity") or {}).get("ok"):
+                drops.append({
+                    "eventId": eid, "match": f"{cand.get('home')} v "
+                    f"{cand.get('away')}", "market": cand.get("market"),
+                    "outcome": cand.get("outcome"),
+                    "market_id": cand.get("market_id"),
+                    "specifier": cand.get("specifier"),
+                    "reason": "parity_fail", "stage": "backfill"})
+                seen_events.add(eid)
+                continue
+            _parity_mod.ensure_lb_fields(cand)
+            if not _parity_mod.clean_lb_ok(category, cand):
+                drops.append({
+                    "eventId": eid, "match": f"{cand.get('home')} v "
+                    f"{cand.get('away')}", "market": cand.get("market"),
+                    "outcome": cand.get("outcome"),
+                    "market_id": cand.get("market_id"),
+                    "specifier": cand.get("specifier"),
+                    "reason": "negative_lb_ev", "stage": "backfill",
+                    "lb_ev": cand.get("lb_ev")})
+                seen_events.add(eid)
+                continue
         ko = _leg_kickoff_dt(cand)
         if ko is not None and (ko - now).total_seconds() \
                 < buffer_min * 60:
@@ -818,6 +854,25 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
             seen_events.add(eid)
             seen_keys.add(_leg_key(cand))
             continue
+        if _parity_mod is not None and category is not None:
+            _parity_mod.ensure_lb_fields(
+                cand, odds=float(sel["odds"]))
+            if isinstance(cand.get("parity"), dict):
+                cand["parity"]["bound_odds"] = float(sel["odds"])
+                cand["parity"]["lb_ev"] = cand.get("lb_ev")
+                cand["parity"]["repriced"] = True
+            if not _parity_mod.clean_lb_ok(category, cand):
+                drops.append({
+                    "eventId": eid, "match": f"{cand.get('home')} v "
+                    f"{cand.get('away')}", "market": cand.get("market"),
+                    "outcome": cand.get("outcome"),
+                    "market_id": cand.get("market_id"),
+                    "specifier": cand.get("specifier"),
+                    "reason": "negative_lb_ev_bound",
+                    "stage": "backfill", "live_odds": sel["odds"],
+                    "lb_ev": cand.get("lb_ev")})
+                seen_events.add(eid)
+                continue
         if ceiling is not None and legs \
                 and total() * float(sel["odds"]) >= ceiling:
             drops.append({
@@ -881,7 +936,8 @@ def backfill_leg_record(leg):
         "eventId", "home", "away", "market", "market_family",
         "market_id", "specifier", "outcome", "odds", "kickoff_wat",
         "ranking_penalty_pts", "combined_score_labelled",
-        "sourced_from")}
+        "sourced_from", "c_hat", "confidence_calibrated", "lb_ev",
+        "lb_chance", "evidence_verdict", "parity")}
 
 
 def slip_target(category, slip, cfg):
@@ -942,6 +998,10 @@ def _tier1_backfill_pool(verdicts):
             continue
         leg = dict(v)
         leg.update({
+            "c_hat": line.get("confidence"),
+            "confidence": line.get("confidence"),
+            "implied_prob": line.get("implied_prob"),
+            "raw_prob": line.get("raw_prob"),
             "market": line["market"], "market_family": "totals",
             "market_id": str(line["market_id"]),
             "specifier": line["specifier"], "outcome": line["outcome"],
@@ -954,6 +1014,8 @@ def _tier1_backfill_pool(verdicts):
                        "specifier": line["specifier"],
                        "selection_desc": line["outcome"]},
         })
+        if _parity_mod is not None:
+            _parity_mod.stamp_parity(leg, v)
         pool.append(leg)
     return pool
 
@@ -1005,6 +1067,25 @@ def backfill_pool_for_category(category, verdicts, cfg,
             pool = sb._filtered_pool(cat, eligible, cfg)
     except Exception:
         return []
+    # Slice 2 parity: non-verdict candidates must carry a passing
+    # parity record; clean categories drop negative/missing lb_ev.
+    if _parity_mod is not None:
+        by_id = {str(v.get("eventId")): v for v in verdicts
+                 if isinstance(v, dict)}
+        gated = []
+        for leg in pool:
+            verdict = by_id.get(str(leg.get("eventId") or ""))
+            if verdict is not None and not _parity_mod.is_verdict_leg(
+                    leg, verdict):
+                if not (leg.get("parity") or {}).get("ok"):
+                    _parity_mod.stamp_parity(leg, verdict)
+                if not (leg.get("parity") or {}).get("ok"):
+                    continue
+            _parity_mod.ensure_lb_fields(leg)
+            if not _parity_mod.clean_lb_ok(category, leg):
+                continue
+            gated.append(leg)
+        pool = gated
     # One leg per fixture, penalty-ranked (Tier 1 by c_hat in
     # refill_slip; family candidates keep their family leg).
     ranked = sorted(pool, key=_penalty_rank_key)
@@ -2233,6 +2314,7 @@ def main():
                         halves_exempt=halves_exempt,
                         rank_mode=rank_mode,
                         leg_ok=_definition_predicate(category, cfg),
+                        category=category,
                         exclude_event_ids={
                             d.get("eventId") for d in original_drops})
                     current = result["legs"]
@@ -2603,7 +2685,8 @@ def main():
                     want_legs=_want, max_legs=_max, floor=_floor,
                     ceiling=_ceiling, halves_exempt=_hex,
                     rank_mode=_rank,
-                    leg_ok=_definition_predicate(_category, cfg))
+                    leg_ok=_definition_predicate(_category, cfg),
+                    category=_category)
                 _backfill_added.extend(_result["added"])
                 _candidates_dropped += _result["candidates_dropped"]
                 _new_drops = [dict(d, slip=name)

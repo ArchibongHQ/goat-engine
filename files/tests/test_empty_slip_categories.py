@@ -23,14 +23,14 @@ CONFIG = os.path.join(STAGE, "slips_config.json")
 
 
 def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier="",
-         raw_prob=70.0):
+         raw_prob=95.0):
     return {"market": market, "market_id": str(market_id),
             "specifier": specifier, "outcome": outcome, "odds": odds,
             "raw_prob": raw_prob, "combined_score": 60.0,
-            "confidence": 68.0,
+            "confidence": 92.0,
             "value_edge": edge, "raw_edge": edge,
             "implied_prob": 100.0 / odds,
-            "score_breakdown": {"edge": 50.0 + edge, "confidence": 68,
+            "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                                 "data": 70, "lowvar": 85, "news": 70,
                                 "total": 60.0}}
 
@@ -47,9 +47,9 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "market_family": market_family, "market_id": "18",
         "specifier": "total=2.5", "odds": odds, "raw_prob": 70.0,
-        "combined_score": 60.0, "confidence": 65,
+        "combined_score": 60.0, "confidence": 92, "c_hat": 92.0,
         "implied_prob": 100.0 / odds, "value_edge": edge,
-        "score_breakdown": {"edge": 50.0 + edge, "confidence": 65,
+        "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                             "data": 70, "lowvar": 85, "news": 70,
                             "total": 60.0},
         "thin_data": False, "early_pass_done": early, "pivoted": False,
@@ -105,7 +105,7 @@ def family_board(n=14):
             # implied 69.0 would shrink below the both_halves line.
             "halves": {"best_line": line(
                 "2nd Half - Double Chance", "85", "Home or Draw",
-                odds=1.45, edge=8.5 - i * 0.1, raw_prob=77.0)},
+                odds=1.80, edge=8.5 - i * 0.1, raw_prob=97.0)},
             "both_halves": {"best_line": line(
                 "Both Halves Under X.5", "59", "No", odds=1.55,
                 edge=3.0, specifier="total=1.5")},

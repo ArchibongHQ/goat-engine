@@ -686,6 +686,8 @@ class TestR19R26BestLine(unittest.TestCase):
                "combined_score": line["combined_score"],
                "confidence": line["confidence"],
                "sourced_from": "totals_best_line",
+               "c_hat": 70.0, "lb_ev": 0.05,
+               "parity": {"ok": True, "reasons": []},
                "evaluated_not_selected": True,
                "h2h_check": "unavailable"}
         leg.update(over)
@@ -770,7 +772,8 @@ class TestR19R26Tier1CalibratedPool(unittest.TestCase):
                # Tier 1 calibrated-pool fields
                # (slip_builder._tier1_synthetic_leg): the leg's
                # raw_prob is its Dixon-Coles p_model.
-               "p_model_pct": 72.0, "c_hat": 60.0,
+               "p_model_pct": 72.0, "c_hat": 60.0, "lb_ev": 0.05,
+               "parity": {"ok": True, "reasons": []},
                "combined_xg": 2.60, "xg_band": "acceptable",
                "market_band": "C"}
         leg.update(over)

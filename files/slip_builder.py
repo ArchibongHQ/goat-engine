@@ -198,6 +198,10 @@ try:
     import doctrine as _doctrine  # 14 Dec audit: EV rank + handicap cap
 except Exception:  # noqa: BLE001 -- doctrine must never crash slips
     _doctrine = None
+try:
+    import leg_parity as _parity  # slice 2: themed/backfill parity
+except Exception:  # noqa: BLE001
+    _parity = None
 
 # Doctrine category context: rankers do not receive the category, so
 # build_slips sets this before each category build (lottery exempt
@@ -2342,6 +2346,8 @@ def _family_synthetic_leg(v, fam, line):
     leg["story_pick"]=v.get("story_pick")
     _leg_truth(leg, v)
     _restore_recorded_best_line_raw_prob(leg, line)
+    if _parity is not None:
+        _parity.stamp_parity(leg, v)
     if v.get("track") is not None:
         leg["track"] = v["track"]
     return leg
@@ -2395,6 +2401,9 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             if line is None:
                 continue
             leg = _family_synthetic_leg(v, fam, line)
+            if _parity is not None and not (
+                    leg.get("parity") or {}).get("ok"):
+                continue  # themed parity: direction/lb/cal/floors
             if is_corners_leg(leg) and not corners_flag_on():
                 continue
             if not whitelist_check(leg, cfg)[0]:
@@ -3285,6 +3294,8 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
     }
     leg["raw_edge"] = leg["value_edge"]
     _leg_truth(leg, v, normalise=False)
+    if _parity is not None:
+        _parity.stamp_parity(leg, v)
     if v.get("track") is not None:
         leg["track"] = v["track"]
     # F5b: a Tier 1 synthetic leg is an Over 1.5 totals leg, so the
@@ -4899,6 +4910,43 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # carried Overnight slip is already booked -- never rebuilt.
         _cat = cats[name]
         _build = _cat.get("build") or {}
+        # Slice 2: clean slips exclude negative/missing lb_ev legs;
+        # Lottery (and the already-booked Overnight record) keep
+        # them labelled on the slip face. Non-verdict legs without
+        # a passing parity record never ship on any slip.
+        if _parity is not None and legs:
+            _by_id = {str(v.get("eventId")): v for v in verdicts
+                      if isinstance(v, dict)}
+            _kept = []
+            _parity_removed = 0
+            for _leg in legs:
+                _v = _by_id.get(str(_leg.get("eventId") or ""))
+                if _v is not None and not _parity.is_verdict_leg(
+                        _leg, _v):
+                    if not (_leg.get("parity") or {}).get("ok"):
+                        _parity.stamp_parity(_leg, _v)
+                    if not (_leg.get("parity") or {}).get("ok"):
+                        _parity_removed += 1
+                        continue
+                _parity.ensure_lb_fields(_leg)
+                _kept.append(_leg)
+            legs = _kept
+            legs, _lb_removed, _label = \
+                _parity.apply_clean_lb_filter(name, legs)
+            notes = list(notes or [])
+            if _parity_removed:
+                notes.append(
+                    "parity gate: %d non-verdict leg(s) removed "
+                    "(direction/lb_ev/calibration/c_hat/evidence "
+                    "parity failed); ships short, never padded"
+                    % _parity_removed)
+            if _lb_removed:
+                notes.append(
+                    "clean-slip lb_ev gate: %d negative/missing "
+                    "lb_ev leg(s) excluded; ships short, never "
+                    "padded" % len(_lb_removed))
+            if _label:
+                notes.append(_label)
         if _doctrine is not None and legs and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):
