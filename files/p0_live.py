@@ -456,6 +456,16 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
         elif _choice.get("selector") == \
                 "story_first_fallthrough_global_argmax":
             rep["story_first_fallthrough"] += 1
+        elif _choice.get("selector") == \
+                "story_first_no_aligned_candidate":
+            # Argmax story only: no aligned candidate, assigned
+            # pick stands; best is the assigned pick for the
+            # record fields below, never a global-argmax swap.
+            rep["story_first_no_aligned"] = \
+                rep.get("story_first_no_aligned", 0) + 1
+            best = {"market": v.get("market"),
+                    "outcome": v.get("outcome"),
+                    "combined_score": v.get("combined_score") or 0.0}
         if under_argmax and _choice.get("pivot_landing") == \
                 "story_aligned_non_handicap":
             rep["pivot_non_handicap"] += 1

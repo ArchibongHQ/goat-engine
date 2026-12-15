@@ -249,6 +249,20 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         if enabled(XG_ENV, env):
             v["xg_bucket"] = bucket
             xg_counts[bucket] = xg_counts.get(bucket, 0) + 1
+        # xG label on every pick (15 Dec 2026 audit Phase 1), not
+        # only fallback picks and not kill-switch dependent: the
+        # reader must see the basis without opening raw data.
+        if bucket == "xg_real":
+            v["xg_label"] = "xG real (source %s)" % (
+                v.get("xg_source") or "Not publicly available")
+        elif bucket in ("xg_proxy", "xg_mirrored"):
+            v["xg_label"] = ("xG fallback label: %s xG (source %s), "
+                             "not real engine xG" % (
+                                 bucket[3:], v.get("xg_source")
+                                 or "Not publicly available"))
+        else:
+            v["xg_label"] = ("xG fallback: no engine xG input "
+                             "(Not publicly available)")
         sd_mult = XG_SD_MULT.get(bucket, 1.25) \
             if enabled(XG_ENV, env) else 1.0
         # --- lower bound on the shipped pick + LB-best candidate ---
@@ -312,10 +326,23 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
             news = _num(bd.get("news"))
             w_news = _num((bd.get("weights") or {}).get("news"))
             if combined is not None and news is not None:
-                neutral = combined - (w_news if w_news is not None
-                                      else 0.10) * (news - 50.0)
-                v["news_neutral_score"] = round(neutral, 4)
-                v["news_delta_pts"] = round(combined - neutral, 4)
+                verified = _num(v.get("news_rows_verified"))
+                if not verified:
+                    # News delta zero when verified rows are zero
+                    # (15 Dec 2026 audit: delta nonzero on 35 picks
+                    # with 0 verified rows; the constant news
+                    # component is not evidence and moves nothing).
+                    v["news_neutral_score"] = round(combined, 4)
+                    v["news_delta_pts"] = 0.0
+                    v["news_delta_basis"] = (
+                        "zero: no verified news rows")
+                else:
+                    neutral = combined - (w_news if w_news is not None
+                                          else 0.10) * (news - 50.0)
+                    v["news_neutral_score"] = round(neutral, 4)
+                    v["news_delta_pts"] = round(combined - neutral, 4)
+                    v["news_delta_basis"] = (
+                        "verified news rows: %.0f" % verified)
         # --- calibration ladder (rung applied: identity until the
         # fitted-map promotion bar + owner approval clear) ---
         if enabled(CAL_ENV, env):

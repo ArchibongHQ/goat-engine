@@ -3073,8 +3073,13 @@ _D42_DEV_MARKERS = (
 
 
 def d42_exclusion_on():
-    """C-plus: thin/non-senior/no-story never exclude analysis/assignment."""
-    return False
+    """D-42 hard gate (15 Dec 2026 audit Phase 1): always on.
+
+    The env flag can no longer disable it. Scope is the standing
+    exception only: a non-senior fixture with thin data (Data < 40)
+    gets no market. Senior fixtures, rich/average non-senior
+    fixtures, and senior no-story fixtures stay analysed."""
+    return True
 
 
 def d42_classify(v):
@@ -3104,10 +3109,13 @@ def d42_data_score(v):
     """Data score 0-100 for one verdict: score_breakdown["data"] when
     present, else None. The thin_data flag is NOT a score — see
     d42_is_thin for the fallback."""
-    sb = v.get("score_breakdown") or {}
-    d = sb.get("data")
-    if isinstance(d, (int, float)) and not isinstance(d, bool):
-        return d
+    # Published score is the board's Data truth (story score);
+    # score_breakdown is its mirror, story_data_100 its source.
+    for d in (v.get("data_score_published"),
+              (v.get("score_breakdown") or {}).get("data"),
+              v.get("story_data_100")):
+        if isinstance(d, (int, float)) and not isinstance(d, bool):
+            return d
     return None
 
 
@@ -3138,8 +3146,8 @@ def d42_exclusion_code(v, has_story=True):
     cls, _why = d42_classify(v)
     if cls != "senior":
         return D42_NON_SENIOR_CODE
-    if not has_story:
-        return D42_NO_STORY_CODE
+    # Senior thin / no-story: analysed and labelled, never excluded
+    # (every-fixture doctrine; D-42 hard arm is non-senior only).
     return None
 
 

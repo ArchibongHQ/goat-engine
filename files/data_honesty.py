@@ -309,7 +309,18 @@ def board_rates(verdicts):
     agree = sum(1 for o in outcomes if o in ("AGREE", "AGREED", "SUPPORTED"))
     contradicted = sum(1 for o in outcomes if o == "CONTRADICTED")
     n = rates["selections"]
+    audit_counts = {}
+    for v in sels:
+        ea = ((v.get("goal_verifier") or {}).get("evidence_audit")
+              or {})
+        verdict = ea.get("verdict") or "UNVERIFIABLE"
+        audit_counts[verdict] = audit_counts.get(verdict, 0) + 1
+    supported = audit_counts.get("SUPPORTED", 0)
     rates.update({
+        "evidence_supported": supported,
+        "evidence_supported_share": (round(supported / n, 4)
+                                     if n else None),
+        "evidence_audit_counts": audit_counts,
         "selfcheck_agree": agree,
         "selfcheck_agree_rate": round(agree / n, 4) if n else None,
         "selfcheck_contradicted": contradicted,

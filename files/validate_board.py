@@ -1025,6 +1025,24 @@ def main():
                  "priority-first cannot be verified, do not book"
                  % (type(e).__name__, e))
 
+    # R32 D-42 hard gate (15 Dec 2026 audit Phase 1): a shipped
+    # SELECTION on a thin non-senior fixture FAILs the board, on
+    # every path (merge, early pass, backfill). merge_main converts
+    # these to NO_BET; this is the shipped-artefact proof.
+    try:
+        import goat_merge as _gm32
+        for _v in vs:
+            if isinstance(_v, dict) and \
+                    _gm32.d42_exclusion_code(_v, True):
+                fail("R32 D-42 hard gate: thin non-senior selection "
+                     "shipped: %s v %s (%s, Data %s < 40)"
+                     % (_v.get("home"), _v.get("away"),
+                        _v.get("level"),
+                        _gm32.d42_data_score(_v)))
+    except Exception as e:
+        fail("R32 D-42 check unavailable (%s: %s): do not book"
+             % (type(e).__name__, e))
+
     # D-19 (10 Dec 2026): calibration freeze — a real board may only be
     # booked from a calibration map frozen before the day's price scrape.
     # Scoped to dated run folders (daily-runs/<YYYY-MM-DD>/): the
