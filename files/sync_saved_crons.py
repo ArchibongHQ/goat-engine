@@ -145,8 +145,9 @@ def main(argv=None):
         for row in public:
             print("%-28s %s/%s" % (row["action"], row["section"],
                                    row["name"]))
-        print("applied: %s" % (", ".join(applied) or "none (dry-run)"
-                               if not args.apply else "none"))
+        print("applied: %s" % (", ".join(applied) if applied
+                               else "none (dry-run)" if not args.apply
+                               else "none"))
     pending = [r for r in plan if r["action"] == "update"
                and r["name"] not in applied]
     refused = [r for r in plan if r["action"].startswith("refuse-")
