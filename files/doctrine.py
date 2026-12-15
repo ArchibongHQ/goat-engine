@@ -455,8 +455,31 @@ def apply_handicap_cap(legs, alternatives, frac=None,
     displaced = handicap_idx[::-1][:excess]
     out = list(legs)
     for i in displaced:
-        if alts:
-            out[i] = alts.pop(0)
+        # Final-1710 audit: preserve_count means quota/band slip.
+        # Replacing a displaced leg with a higher-odds alternative
+        # raised the combined product out of its band (100 odds
+        # shipped 472.06 in [100,200); 1000 odds 5001.20 in
+        # [1000,2000)). A band-preserving replacement never raises
+        # the product: take the highest-odds alternative at or
+        # below the displaced leg's odds (closest product, rank
+        # order breaks ties); with none, keep the leg and label
+        # the cap unmet rather than break the band definition.
+        chosen = None
+        if alts and preserve_count:
+            displaced_odds = _num(out[i].get("odds"))
+            fitting = [a for a in alts
+                       if displaced_odds is not None
+                       and (_num(a.get("odds")) or 0) <= displaced_odds]
+            if fitting:
+                chosen = max(
+                    fitting,
+                    key=lambda a: (_num(a.get("odds")) or 0,
+                                   -alts.index(a)))
+        elif alts:
+            chosen = alts[0]
+        if chosen is not None:
+            alts.remove(chosen)
+            out[i] = chosen
             record["replaced"] += 1
         elif preserve_count:
             record["cap_met"] = False
