@@ -1,0 +1,87 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GOAT AI local placeholder API",
+    "version": "0.1.0",
+    "description": "Local beta placeholder surface. No real money, no real users."
+  },
+  "paths": {
+    "/api/board/last": {
+      "get": {
+        "summary": "Last board, cacheable for offline",
+        "responses": {
+          "200": {
+            "description": "Board with issuedAt"
+          }
+        }
+      }
+    },
+    "/api/payments/status": {
+      "get": {
+        "summary": "Pending payment status by reference",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "confirming, waiting or confirmed"
+          }
+        }
+      }
+    },
+    "/api/admin/overview": {
+      "get": {
+        "summary": "Admin overview, placeholder data locally",
+        "responses": {
+          "200": {
+            "description": "Counts and health"
+          }
+        }
+      }
+    },
+    "/api/admin/flags": {
+      "get": {
+        "summary": "Feature flags with owner and expiry",
+        "responses": {
+          "200": {
+            "description": "Flag list"
+          }
+        }
+      },
+      "post": {
+        "summary": "Toggle flag, reason required, audited",
+        "responses": {
+          "200": {
+            "description": "Updated flag"
+          }
+        }
+      }
+    },
+    "/api/admin/kill-switches": {
+      "post": {
+        "summary": "Trip or clear a kill switch, reason required, audited",
+        "responses": {
+          "200": {
+            "description": "Updated switch"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "adminSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Placeholder. Real admin auth at integration."
+      }
+    }
+  }
+}
