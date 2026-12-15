@@ -685,7 +685,8 @@ def main():
                                                 _s.get("name")),
                             "legs": [l for l in _s.get("legs") or []
                                      if isinstance(l, dict)],
-                            "notes": _s.get("notes") or []})
+                            "notes": _s.get("notes") or [],
+                            "note": _s.get("note") or ""})
             else:
                 for _name, _legs in slip_categories(sl):
                     if _legs:
