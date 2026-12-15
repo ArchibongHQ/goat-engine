@@ -47,6 +47,33 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goals_rich as gr  # noqa: E402
 
 PRIORITY_SLIPS = ("three_odds", "goal_rush")
+
+# Shipped slips.json uses display names, and a shortfall slip is
+# renamed to its achieved odds (2.71 odds is three_odds). Without
+# this map the priority gate would never fire on the real board.
+_DISPLAY_NAMES = {
+    "goal rush": "goal_rush", "top 5": "top_5",
+    "100 odds": "hundred_odds", "1000 odds": "thousand_odds",
+    "1,000 odds": "thousand_odds",
+    "20000 odds": "twenty_thousand_odds",
+    "20,000 odds": "twenty_thousand_odds",
+    "lottery ticket": "lottery_ticket",
+    "defensible 10": "defensible_10",
+    "match result 10": "match_result_10",
+    "halves 10": "halves_10", "corners 10": "corners_10",
+    "xg 10": "xg_10", "nonsenior": "nonsenior",
+    "overnight": "overnight",
+}
+
+
+def canonical_category(name):
+    """Category id for a slip name or display name."""
+    key = str(name or "").strip().lower()
+    if key in _DISPLAY_NAMES:
+        return _DISPLAY_NAMES[key]
+    if key.endswith(" odds"):
+        return "three_odds"  # achieved-odds rename of three_odds
+    return key.replace(" ", "_")
 CLASS_LABELS = {0: "tier_a", 1: "tier_b_or_measured_rich",
                 2: "measured_ok_or_strong", 3: "unmeasured",
                 4: "measured_low"}
@@ -177,7 +204,7 @@ def audit_slips(slips, pool=None, registry=None, max_per_league=2):
                             "but the registry recomputes %d (%s); the "
                             "artefact does not prove the directive"
                             % (name, stamp["priority_class"], cls, label))
-            elif name in PRIORITY_SLIPS:
+            elif canonical_category(name) in PRIORITY_SLIPS:
                 finding("WARN", "stamp_missing", name, leg,
                         "%s: priority slip leg has no goals_rich "
                         "stamp; class and reason must be stamped on "
@@ -189,9 +216,10 @@ def audit_slips(slips, pool=None, registry=None, max_per_league=2):
             "resolved": resolved,
             "unresolved": unresolved,
             "unknown_country": unknown_country,
-            "priority_slip": name in PRIORITY_SLIPS,
+            "category": canonical_category(name),
+            "priority_slip": canonical_category(name) in PRIORITY_SLIPS,
         }
-        if name not in PRIORITY_SLIPS or pool is None:
+        if canonical_category(name) not in PRIORITY_SLIPS or pool is None:
             continue
         shipped_ids = {leg.get("eventId") for leg, _c in shipped}
         shipped_classes = [c for _leg, c in shipped]

@@ -168,6 +168,22 @@ class TestSlipLeagueAudit(unittest.TestCase):
                          {f["code"] for f in report["findings"]})
         self.assertIn("hundred_odds", report["slips"])
 
+    def test_display_names_map_to_priority_categories(self):
+        # Shipped slips.json uses display names. Goal Rush is
+        # goal_rush, and a renamed achieved-odds slip (2.71 odds)
+        # is three_odds. Both must get the priority gate, or the
+        # gate silently never fires on the real board.
+        for display in ("Goal Rush", "2.71 odds", "3 odds"):
+            report = sla.audit_slips(
+                slips_doc(display, [leg("1", "Eredivisie")]))
+            self.assertIn("stamp_missing",
+                          {f["code"] for f in report["findings"]},
+                          display)
+        report = sla.audit_slips(
+            slips_doc("100 odds", [leg("1", "Eredivisie")]))
+        self.assertNotIn("stamp_missing",
+                         {f["code"] for f in report["findings"]})
+
     def test_slips_shapes(self):
         legs = [stamped(leg("1", "Eredivisie"))]
         for doc in (slips_doc("three_odds", legs),
