@@ -38,6 +38,7 @@ never lose the WITHHELD page or event — it is reported on stderr and
 recorded in the event's ``ledger_notice`` field instead.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -114,6 +115,28 @@ def _load_event(path):
         return json.load(f)
 
 
+def _fingerprint_failure(run_dir, checklist):
+    """Slice 7: a checklist that cannot prove it describes the
+    current verdicts/slips is itself a blocking gate failure.
+    Missing fingerprint was vacuous ok: a stale all-PASS checklist
+    read as no gate failure for a board it never checked."""
+    fp = checklist.get("board_fingerprint") or {}
+    for key, fname in (("verdicts", "verdicts.json"),
+                       ("slips", "slips.json")):
+        want = ((fp.get(key) or {}).get("sha256"))
+        path = os.path.join(run_dir, fname)
+        if not want:
+            return "no %s hash in board_fingerprint" % key
+        if not os.path.isfile(path):
+            return "%s missing, checklist fingerprint unverifiable" % fname
+        with open(path, "rb") as fh:
+            got = hashlib.sha256(fh.read()).hexdigest()
+        if got != want:
+            return ("%s hash %s does not match checklist "
+                    "fingerprint %s" % (fname, got[:12], want[:12]))
+    return None
+
+
 def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              chat_id="chat"):
     try:
@@ -126,6 +149,14 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         print("ERROR: %s" % exc, file=sys.stderr)
         return 1
     failing = gate_failure_items(checklist.get("items", []))
+    fp_problem = _fingerprint_failure(run_dir, checklist)
+    if fp_problem:
+        failing = [{"id": "checklist-fingerprint",
+                    "title": "Checklist fingerprint matches this board",
+                    "rule": "blocking: a stale or unfingerprinted "
+                            "checklist withholds, never passes",
+                    "blocking": True, "status": "FAIL",
+                    "evidence": fp_problem}] + failing
     if not failing:
         print("no gate failure in %s; nothing withheld" % run_dir)
         return 2

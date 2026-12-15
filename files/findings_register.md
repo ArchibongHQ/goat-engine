@@ -4382,11 +4382,12 @@ band ceilings, kickoff/gone-market booking integrity.
 - Source: Peter 13 Dec 08:50 WAT "address these issues" (WhatsApp unproven, deliver stage failed).
 - Claim: create_whatsapp_jobs.py wrote job .md files into crons/runonce/ and reported "verified — both WhatsApp jobs exist", but files there are read-only copies of saved definitions; writing one does not register it with the scheduler. The 06:10 board and 07:15 all-fixtures jobs were never in cron.list, had no runs, and never sent. Feeling Lucky sent only because that job was created via cron.add. Same delivery step also never wrote main_chat_board_delivery.txt (previously hand-written by an agent), so validate_delivery_plan failed the deliver stage at 05:40 WAT. Board body also duplicated every slip line ('? legs') because slips use snake_case categories + display_name while codes{} is keyed by display name.
 - Evidence: cron.list/cron.runs empty for both ids 13 Dec ~08:51 WAT; WhatsApp chat history newest board-related message = Feeling Lucky 05:43 WAT, no board/all-fixtures; stage_results.json deliver=failed 05:40:52 WAT; ledger untouched 05:29 WAT until repair records.
-- Status: fixed (live; repo PR pending connector fallback, SSH fetch blocked)
+- Status: fixed
+- Note: live; repo PR pending connector fallback, SSH fetch blocked (13 Dec 2026 filing). The second 13 Dec filing under this id (gate FAILs root-caused) is kept below as F-354 (part), same convention as F-353 (part), so ids stay unique and ordered.
 - Fix: slip_lines dedupes display-name codes keys; delivery step writes main_chat_board_delivery.txt and whatsapp_job_specs.json (registered:false) and prints NOT-registered warning requiring cron.add + cron.list confirmation; pipeline_health validate_delivery_plan names a gap when a WhatsApp job file is 30m past fire time with no ledger SENT. Repair sends 13 Dec registered via cron.add 08:54/08:56 WAT; Feeling Lucky + main codes/report ledger-recorded from proven evidence.
 - Verifier: tests/test_create_whatsapp_jobs.py F354DeliveryRegistration; tests/test_f336_delivery_permanent.py F354PostFireWhatsAppGapTest.
 
-### F-354 — 13 Dec gate FAILs root-caused (checklist/booking accounting drift)
+### F-354 (part) — 13 Dec gate FAILs root-caused (checklist/booking accounting drift)
 - Date: 2026-12-13
 - Severity: HIGH
 - Source: Peter order 13 Dec 08:50 WAT; main board shipped 18 PASS / 6 FAIL / 7 WARN, early board withheld, watcher validator 4 R22 FAILs, suite killed.
@@ -4400,7 +4401,9 @@ band ceilings, kickoff/gone-market booking integrity.
 - Severity: MEDIUM
 - Source: Peter 13 Dec 09:53 WAT "Wire APWin xG in free, shadow first"; probe `~/workspace/scratch/firecrawl-xg-probe-2026-12-13/REPORT.md` (23/30 valid, senior 84.6%, method undocumented, differs from Football Charts; Firecrawl subscription rejected — fetcher, not source).
 - Claim: xG coverage 0% on 13 Dec board (FotMob 401, FBref dead, no gismo xG); APWin public team pages carry season xG/xGA for most senior teams free.
-- Status: fixed (shadow)
+- Status: fixed
+- Note: shadow only; promotion bar below.
+- Evidence: probe `~/workspace/scratch/firecrawl-xg-probe-2026-12-13/REPORT.md` (23/30 valid, senior 84.6%); xG coverage 0% on 13 Dec board.
 - Fix: `files/apwin_xg.py` + `apwin_xg_config.json` (shadow=true, kill switch) + `apwin_aliases.json` (probe-verified seed). Identity gate (alias + seniority match, exact slug only), freshness gate (current season, matches played, as-of), provenance source=APWin method-unknown, separate `apwin_xg`/`apwin_xga` fields in enrich_v2 — never blended into `xg`, never overwrites FotMob/Football Charts. 22:00 prep step writes `apwin_xg_shadow.json` sidecar with coverage (teams/fixtures, senior vs non-senior, misses by league) + would-be shadow lambdas; selections/probabilities/confidence unchanged. Cache 3-day TTL, bounded budget, failure = disclosed unavailable, never blocks board.
 - Promotion: >=14 scored shadow days + agreement vs Football Charts/FotMob where both exist + hit/CLV bar + Peter decision. APWin ToS/counsel call required before subscriber-facing reliance.
 - Verifier: `files/tests/test_apwin_xg_shadow.py` (11 tests).
@@ -4410,8 +4413,9 @@ band ceilings, kickoff/gone-market booking integrity.
 - Severity: HIGH
 - Source: 13 Dec board audit (`~/workspace/scratch/board-audit-2026-12-13/REPORT.md`), Slice 4 P0 corners.
 - Claim: corners template 13 final (Away O3.5 8, H/A O3.5 69%); live mu from unverified last-5 for-only rates with no venue/against split (max total 17.2, Away overrated); batches 1-5 priced no team 2.5 so story 2.5 converted to 3.5 while batch6 shipped exact 2.5; corner discount 0 under Phase 2 and distance guard exempt for corners, so low team lines won on raw probability; total-vs-team never compared on shadow NB EV (shadow total EV>0 0/348, team won story ranking 70/72).
-- Evidence: audit report corners template section; code inspection 13 Dec (story last-5 path for-only, `_side_rates` averaging unusable/excluded rows and trusting inflated `matches_with_data`, season fallback inventing against=for, driver line sets 3.5/4.5 in batches 1-5).
-- Status: fixed (NB flag stays OFF; proof bar unmet)
+- Evidence: `~/workspace/scratch/board-audit-2026-12-13/REPORT.md` corners template section; `files/corners_pricing.py`; code inspection 13 Dec (story last-5 path for-only, `_side_rates` averaging unusable/excluded rows and trusting inflated `matches_with_data`, season fallback inventing against=for, driver line sets 3.5/4.5 in batches 1-5).
+- Status: fixed
+- Note: NB flag stays OFF; proof bar unmet.
 - Fix: verified rates only (usable, corners not excluded, finite for+against, per-game average <=15 quarantine, n = verified rows); venue rows partial-pooled nv/(nv+3) toward overall in `corners_pricing.team_expectations` and live `goat_scoring.non_goal_lambda`; season-only against = league prior flagged `rates_verified=False`, priced/recorded never selectable in NB path; story mu prefers verified lastx for/against over last-5 for-only and carries the +0.95 home-advantage split (total unchanged). Distance/low-line penalty 4pts/rung below distance line (cap 12) in NB pricing, shadow would_select, and every live batch driver; >1 rung below distance priced but not in_set, flag-independent. Batch parity: team Over 2.5 priced + in_set-eligible in batches 1-6. Shadow: per-fixture `corners_total_vs_team` record-only row (best total vs best team Over on NB EV, winner, margin, verified/venue provenance) + shadow log header winner/EV-positive counts. `proof_bar_passes` codifies promotion bar (>=7 held days, Brier<=implied, ROI>=0, fair CLV>=0, missing fails closed); `GOAT_BATCHC_CORNERS_NB` default OFF and shadow record-only even with flag on; corners haircut unchanged.
 - Verifier: `files/tests/test_corners_slice4_p0.py` (16 tests); F-338 expectation updated for venue split (total unchanged).
 ### F-357 — Slice 3 P0: rationale data narrative restored, thin discount enforced (13 Dec 2026)
@@ -4421,7 +4425,7 @@ band ceilings, kickoff/gone-market booking integrity.
 - Claim: final rationale template mentioned form/xG/H2H/news/gaps on 0/625 (pre-assignment median 916 chars vs final 371); thin median confidence 60.1 because coherence normalise recomputed confidence as raw - band and refunded the NE28 -5 thin discount; xG 0/625, previews 0/625, news rows 23/625 with absence never printed; score divergence (501/625 >= 20 pts) labelled only; evidence-audit text could describe a stale pre-assignment market.
 - Status: fixed
 - Fix: `coherence_gate.normalise` subtracts the -5 thin discount (flag, story flag, or published score < 40) and stamps `thin_discount_pts`; `regenerate_rationale` restores market-independent fixture-data sentences from the pre-assignment text (pick/runner-up/stale-odds sentences dropped), always prints Data & gaps (published score, divergence with story vs legacy scores and not-averaged resolution, thin discount, xG/news/preview absence, sources), and labels a stale evidence audit instead of printing it as judging the assigned leg (`evidence_audit_stale`); `data_honesty.reconcile` records `data_score_divergence_resolution`.
-- Evidence: replay on the 13 Dec board (625): Fixture data 528/625, Form 402/625, xG absence 625/625, no-verified-news 602/625, previews 625/625, divergence 625/625, median rationale 371 -> 1164 chars, thin median confidence 60.1 -> 55.1 (55 thin legs discounted).
+- Evidence: `files/coherence_gate.py` normalise replay on the 13 Dec board (625): Fixture data 528/625, Form 402/625, xG absence 625/625, no-verified-news 602/625, previews 625/625, divergence 625/625, median rationale 371 -> 1164 chars, thin median confidence 60.1 -> 55.1 (55 thin legs discounted).
 - Verifier: `files/tests/test_slice3_rationale_confidence.py` (11 tests, TDD red first).
 ### F-358 — Family calibration P1: Away team totals, Both Halves data, weak DC/DNB, Draw Or Over (13 Dec 2026)
 - Date: 2026-12-13
@@ -4434,12 +4438,27 @@ band ceilings, kickoff/gone-market booking integrity.
 - Verifier: `files/tests/test_f358_family_calibration.py` (18 tests); F-333/F-351/phase4/slip-structure suites green.
 ### F-359 — P0-4 shadow books: No-Under counterfactual + global-argmax, record-only (14 Dec 2026)
 - Date: 2026-12-14
-- Severity: MEDIUM (doctrine measurement; zero live change)
+- Severity: MEDIUM
+- Note: doctrine measurement; zero live change.
 - Source: amended P0 approval 14 Dec 2026; FINAL-PLAN.md P0-4 + section 8 R12 (promotion bars corrected).
 - Claim: story-first selection and the No-Under rule are live doctrine never priced against their counterfactuals; without paired shadow records any relaxation debate is argument, not evidence.
-- Status: fixed (shadow, record-only; not wired into analysis drivers)
+- Status: fixed
+- Note: shadow, record-only; not wired into analysis drivers.
+- Evidence: `files/shadow_books.py` + `files/tests/test_shadow_books.py` (11 tests); pre-registered bar hashed 2026-12-14 in code.
 - Fix: new `files/shadow_books.py` records per fixture (a) best Under-direction candidate the pivot displaced and (b) unrestricted global argmax over all candidates, each paired with the live pick, deep-copied so board/inputs cannot be mutated (asserted in tests). Settlement at closing odds alongside live: hit, ROI at closing, CLV, paired Brier/log-loss vs devigged market and vs live, day-clustered bootstrap CI. Flag `GOAT_SHADOW_BOOKS` default ON (record-only), `0/off/false/no` kill switch records nothing and exits 0 so board delivery is never blocked. Pre-registered bar hashed/dated 2026-12-14 (sha256 cc29746824c964457e49517b1849fc17d26436eaef76c39226d37232b6030f37): >=28 scored days + >=3,000 paired rows + family share <=35%, primary paired Brier/log-loss CI upper bound < 0 vs market and vs live, CLV secondary, ROI never the gate; clearing the bar still requires explicit owner approval before any doctrine change.
 - Verifier: `files/tests/test_shadow_books.py` (11 tests: synthetic pairing, settlement, no-live-mutation board-unchanged, kill switch, bar/hash).
+
+### F-360 — P1-1/P1-2 shadow: NB corners per-league dispersion + Dixon-Coles scoreline space (14 Dec 2026)
+- Date: 2026-12-14
+- Severity: MEDIUM
+- Note: model shadow; zero live change.
+- Source: FINAL-PLAN.md P1-1 + P1-2 as amended by section 8 (R8/R1, R12 bars); issue #266.
+- Claim: corners NB pricing carried one global variance ratio and Over lines only, so per-league dispersion and team/total/Under coherence were unmeasured; goal families were priced by separate paths, the F-351 class (push double-count, families disagreeing).
+- Status: fixed
+- Note: shadow, record-only; corners flag GOAT_BATCHC_CORNERS_NB stays OFF, no live pick change, never ship Under.
+- Fix: `files/nb_corners_shadow.py` — per-league VR partial-pooled to prior 1.19 (K=30 pseudo-matches, clip [1,2]), home/away/total all offered lines from one NB space (common p, total exact under independence), Poisson comparator per row, paired Brier/log-loss evaluator, kill switch GOAT_NB_CORNERS_SHADOW. `files/dixon_coles_shadow.py` — one DC matrix (rho=-0.10 unfitted prior; per-league fit is follow-up) deriving 1X2/DC/DNB/AH incl quarter lines/totals/team totals/BTTS via (win,push,lose) settlement grids, kill switch GOAT_DIXON_COLES_SHADOW. Both decides=False/selectable=False, Under rows flagged never selectable, pre-registered R12 bars hashed/dated 2026-12-14 in code (>=28 days, >=3,000 paired rows, family share <=35%, day-clustered CI upper <0 vs Poisson/market resp. market/incumbent, CLV secondary, ROI never gate, human promotion). Not wired into analysis drivers: sidecar writers only, so board delivery cannot be blocked; wiring is a later slice once a caller supplies mus/lambdas per fixture.
+- Evidence: `files/nb_corners_shadow.py` + `files/dixon_coles_shadow.py`; golden tests DC=sum of 1X2 parts, DNB push=draw prob, quarter=mean of adjacent, all triples sum 1; NB held-out sanity on synthetic overdispersed counts (real corners history DB empty, 0 bytes) NB beats Poisson Brier/log-loss with VR fitted on train half only.
+- Verifier: `files/tests/test_p1_nb_corners_dixon_coles_shadow.py` (12 tests).
 
 ### F-361 — Stage/delivery bookkeeping false failure (14 Dec 2026)
 - Date: 2026-12-14
@@ -4450,12 +4469,23 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: verify_booked_codes accepts explicit "" + booking-record no-code (absent from either still FAILs); evaluate_health honours scheduled WhatsApp coverage until fire+30m (past grace no SENT still alerts); record-stage/record-outcome `--reconcile-evidence` appends correction records keeping the superseded record verbatim with reconciled-at WAT + evidence source, never backdated; `delivery_ledger.py record-main-presentation` one-command CLI + cron owner named (parent/close-out after presentation); cron text: a failed book record never cancels deliver/main recording when delivery actually happens. Guard not weakened: unrecorded missing codes, stale WhatsApp jobs and unrecorded main still alert.
 - Verifier: `files/tests/test_f361_stage_delivery_bookkeeping.py` (8 tests); verify-codes on the real 14 Dec run folder PASS 14 slips/107 verdicts/0 problems.
-### F-360 — P1-1/P1-2 shadow: NB corners per-league dispersion + Dixon-Coles scoreline space (14 Dec 2026)
+
+### F-362 — book-verify accounting: backfill-candidate drops break the shortfall identity (14 Dec 2026)
 - Date: 2026-12-14
-- Severity: MEDIUM (model shadow; zero live change)
-- Source: FINAL-PLAN.md P1-1 + P1-2 as amended by section 8 (R8/R1, R12 bars); issue #266.
-- Claim: corners NB pricing carried one global variance ratio and Over lines only, so per-league dispersion and team/total/Under coherence were unmeasured; goal families were priced by separate paths, the F-351 class (push double-count, families disagreeing).
-- Status: fixed (shadow, record-only; corners flag GOAT_BATCHC_CORNERS_NB stays OFF, no live pick change, never ship Under)
-- Fix: `files/nb_corners_shadow.py` — per-league VR partial-pooled to prior 1.19 (K=30 pseudo-matches, clip [1,2]), home/away/total all offered lines from one NB space (common p, total exact under independence), Poisson comparator per row, paired Brier/log-loss evaluator, kill switch GOAT_NB_CORNERS_SHADOW. `files/dixon_coles_shadow.py` — one DC matrix (rho=-0.10 unfitted prior; per-league fit is follow-up) deriving 1X2/DC/DNB/AH incl quarter lines/totals/team totals/BTTS via (win,push,lose) settlement grids, kill switch GOAT_DIXON_COLES_SHADOW. Both decides=False/selectable=False, Under rows flagged never selectable, pre-registered R12 bars hashed/dated 2026-12-14 in code (>=28 days, >=3,000 paired rows, family share <=35%, day-clustered CI upper <0 vs Poisson/market resp. market/incumbent, CLV secondary, ROI never gate, human promotion). Not wired into analysis drivers: sidecar writers only, so board delivery cannot be blocked; wiring is a later slice once a caller supplies mus/lambdas per fixture.
-- Evidence: golden tests DC=sum of 1X2 parts, DNB push=draw prob, quarter=mean of adjacent, all triples sum 1; NB held-out sanity on synthetic overdispersed counts (real corners history DB empty, 0 bytes) NB beats Poisson Brier/log-loss with VR fitted on train half only.
-- Verifier: `files/tests/test_p1_nb_corners_dixon_coles_shadow.py` (12 tests).
+- Severity: HIGH
+- Source: revised board booked/delivered 14:04-14:09 WAT, 9 codes reload-verified; post-booking checklist 22 PASS / 1 FAIL / 8 WARN / 1 N/A / 0 PENDING, the FAIL book-verify.
+- Claim: `unmatched` carries three kinds of drop — original slip legs dropped at bind, counted legs (original or successfully backfilled) dropped at mint, and backfill CANDIDATES tried and dropped before they could be added (stage=backfill, or stage=mint for a candidate that bound then failed the mint recheck). The checklist identity `requested + backfill_added - booked == len(unmatched)` only balances the first two kinds; candidates are in neither term. 14 Dec: 100 odds requested 14 + backfilled 5 - booked 15 = 4 against 5 unmatched (1 candidate, Van Spor FK v Esenler Erokspor, BOOK_AS_NOT_OFFERED); Defensible 10 requested 10 + backfilled 3 - booked 10 = 3 against 5 unmatched (2 candidates). The booker comment asserted the false identity. E3-ambiguous and reload-mismatch entries also omitted `backfill_added` entirely, and the NEVER_REBOOK carried entry reset `requested` to the booked count, orphaning any early unmatched drops.
+- Evidence: `~/workspace/daily-runs/2026-12-14/booking_2026-12-14.json` (100 odds / Defensible 10 entries, stage split bind 4+backfill 1 / bind 3+backfill 2), `revised-1345/booking.log` (backfill +5 -> 15 legs, +3 -> 10 legs; 25 drop instances), `revised-1345/verify_codes.log` (9 codes reload-verified OK), pre-fix `checklist.json` 22/1/8/1/0.
+- Status: fixed
+- Fix: run copy live 14 Dec; permanent PR held at the tonight merge gate, not merged. `refill_slip` returns `candidates_dropped`; the booker records `backfill_candidates_dropped` on every slip entry shape (success, faithful drop, mint-buffer no-code, E3 ambiguous, reload mismatch, journal skip preserved verbatim, NEVER_REBOOK carried accounting preserved) and in codes.json. The checklist identity is `requested + backfill_added + backfill_candidates_dropped - booked == len(unmatched)`, cross-checks a recorded count against the candidate drops in `unmatched`, and derives the count from recorded stages on pre-F-362 booking files (stage=backfill always a candidate; stage=mint a candidate only when its event is in neither the slip legs nor backfill_added) — today's booking file reconciles truthfully with no history rewritten. Faithful-drop test uses the same identity.
+- Verifier: `files/tests/test_run_checklist.py` TestBookVerify +6 (legacy candidate, recorded candidate, recorded-count mismatch FAILs, mint candidate, mint counted leg not double-counted, faithful drop with candidate); `files/tests/test_f351_slice_b.py` TestBackfillCandidateAccounting +2. Checklist rerun on the 14 Dec run folder after the run-copy fix: 23 PASS / 0 FAIL / 8 WARN / 1 N/A / 0 PENDING, only book-verify changed (FAIL -> PASS); booking/codes files untouched, board codes unaffected. Pre-existing on freeze 5656f47: 2 test_f354_gate_repair rank-key failures (separate held fix).
+
+### F-363 — Snapshot incoherence, hcp dialect drops, no drop-rate gate (15 Dec 2026)
+- Date: 2026-12-15
+- Severity: HIGH
+- Source: 15 Dec board audit Phase 0 items 4-5; withheld recurred 13:23 WAT.
+- Claim: selection prices spliced inventory stamps (21:02Z) with refresh stamps (01:25Z), so slips priced off two snapshots; booking dropped 85 of 218 attempted leg instances (84 BOOK_AS_NOT_OFFERED) with no rate gate. Root bind cause: Handicap market 14 (3-way, hcp=0:1, Away (0:1)) and market 16 (Asian, hcp=-1, Away (+1.0)) share the name; verdicts carried market 16's priced product under id 14, exact-id binding dropped them, and no binder parsed the hcp=X:Y dialect.
+- Evidence: `~/workspace/daily-runs/2026-12-15/booking_2026-12-15.json` drop_summary 85 instances / 84 BOOK_AS_NOT_OFFERED; verdict odds_check checked_at span 2026-12-14T21:02:28Z to 2026-12-15T01:25:35Z; Peterborough United v Notts County inventory market 14 hcp=0:1 Away (0:1) @1.64 beside market 16 hcp=-1 Away (+1.0) @1.32, verdict market_id 14 with the 16 product.
+- Status: fixed
+- Fix: hcp=X:Y folds to the home-signed line X-Y in all three binders and refresh pricing; bind prefers the exact priced product (name + specifier + outcome, unique) under a corrected market id, recorded as market_id_corrected_from, never the same-line different-settlement market; dialect binds recorded. Refresh stamps one snapshot_id per run (batch and per-event tiers share it, fresh selections carried in explicitly), refuses a priced board (exit 4; --invalidate-priced-board renames slips/checklist/report aside) and always refuses a booked board. validate_board R32 fails mixed or partial snapshot ids, pending needs_odds_refresh, or selection prices spanning over 60 minutes. Checklist book-live drop-rate gate: WARN over 10 percent of attempted leg instances, FAIL over 25 percent (under 10 attempted, WARN only).
+- Verifier: `files/tests/test_slice4_snapshot_specifier_droprate.py` (12 tests, real 15 Dec Peterborough inventory and withheld timestamp replay).

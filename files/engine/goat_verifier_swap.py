@@ -140,9 +140,51 @@ def write_swap_log_atomic(path, records):
     os.replace(tmp, path)
 
 
+def _verifier_lb_enabled():
+    """Audit live kill switches (14 Dec 2026): master + verifier LB."""
+    for name in ("GOAT_AUDIT_LIVE", "GOAT_AUDIT_VERIFIER_LB"):
+        val = os.environ.get(name)
+        if val is not None and str(val).strip().lower() in (
+                "0", "off", "false", "no", ""):
+            return False
+    return True
+
+
+def ev_lower_bound(probability, odds, fair_prob=None):
+    """EV lower bound: chance shrunk toward the de-vigged market
+    price (w=0.7 when no sample n), minus 1 sd (sqrt(p(1-p)/30)),
+    times odds minus 1. Identical maths to
+    audit_live_wiring.ev_lower_bound / p1_selector_shadow.
+    score_candidate; duplicated here so the engine package never
+    imports the driver layer. None when unpriceable."""
+    import math
+    try:
+        p = float(probability)
+        o = float(odds)
+    except (TypeError, ValueError):
+        return None
+    if p > 1.0:
+        p /= 100.0
+    if not (0.0 < p < 1.0) or o <= 1.0:
+        return None
+    fair = None
+    if fair_prob is not None:
+        try:
+            fair = float(fair_prob)
+        except (TypeError, ValueError):
+            fair = None
+        if fair is not None and fair > 1.0:
+            fair /= 100.0
+        if fair is not None and not (0.0 < fair < 1.0):
+            fair = None
+    p_shrunk = 0.7 * p + 0.3 * fair if fair is not None else p
+    sd = math.sqrt(p * (1.0 - p) / 30.0)
+    return round(max(0.0, p_shrunk - sd) * o - 1.0, 4)
+
+
 def _leg_block(market, market_id, specifier, outcome, odds, probability,
                edge, confidence, combined_score, calibrated_edge=None,
-               implied_prob=None, family=None):
+               implied_prob=None, family=None, ev_lb=None):
     # NE5: "family" (the market family of the leg, e.g. "double_chance")
     # is carried so _apply_repairs can update the verdict's
     # market_family on a swap — without it the swapped verdict keeps
@@ -168,6 +210,10 @@ def _leg_block(market, market_id, specifier, outcome, odds, probability,
     # equating implied_prob with raw_prob (defect 2).
     if implied_prob is not None:
         block["implied_prob"] = implied_prob
+    # Audit live (14 Dec 2026): the swap target's EV lower bound rides
+    # on the block so the agent re-checks the same number.
+    if ev_lb is not None:
+        block["ev_lb"] = ev_lb
     return block
 
 
@@ -225,7 +271,7 @@ def _delta_block(new_block, old_block, p_mm_new=None, p_mm_old=None,
 
 
 def evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
-                        require_improvement=True):
+                        require_improvement=True, require_lb=False):
     """All eligible swap targets for one fixture, ranked.
 
     require_improvement (default True, the merged verifier's rule):
@@ -394,6 +440,16 @@ def evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
                 improves = score_clears or pmm_clears
             if not improves:
                 continue
+            # Audit live (14 Dec 2026, R23): an edge-justified swap
+            # (S1/S2, require_lb=True from decide_swap) only when the
+            # target's EV lower bound > 0. S4/S5 compliance swaps and
+            # the Goal Verifier clause-(C) path do not pass
+            # require_lb: their justification is not an edge claim.
+            # Kill switch GOAT_AUDIT_VERIFIER_LB=0.
+            cand_ev_lb = ev_lower_bound(prob, odds, imp_mr)
+            if (require_lb and _verifier_lb_enabled()
+                    and not (cand_ev_lb is not None and cand_ev_lb > 0)):
+                continue
             sources = _num_or_none(verdict.get("sources_checked")) or 0
             # P1 evidence kind: a candidate whose probability comes from
             # the live 1X2 itself rests on the market (the benchmark), not
@@ -419,6 +475,7 @@ def evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
                 "calibrated_edge": round(cand_cal, 1),
                 "implied_prob": round(imp_pct, 1),
                 "combined_score": round(cand_score, 1),
+                "ev_lb": cand_ev_lb,
                 "family": family,
                 "evidence_kind": evidence_kind,
                 "tie_break": (
@@ -552,7 +609,9 @@ def decide_swap(verdict, leg, event, record, ctx, params, rederived,
     d6 = checks.get("D6", {})
     if d5.get("status") == "DISAGREE" and d6.get("status") == "DISAGREE" \
             and not rederived.get("web_fact_confirmed"):
-        candidates = evaluate_candidates(verdict, leg, event, record, ctx, params, rederived)
+        # Audit live R23: edge-justified swap only on EV lower bound > 0.
+        candidates = evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
+                                         require_lb=True)
         if candidates:
             action, rec = _make_swap(base, candidates[0], "S1",
                                      "D5 p_mm gap %s pp with no confirmed web fact; D6 ev_mm %s%% — "
@@ -575,7 +634,9 @@ def decide_swap(verdict, leg, event, record, ctx, params, rederived,
     # S2 — re-derived arithmetic contradicts the pick and supports a
     # different market with a higher re-derived combined score by >= 2.
     if any(code in disagree for code in ("D1", "D2", "D3", "D4")):
-        candidates = evaluate_candidates(verdict, leg, event, record, ctx, params, rederived)
+        # Audit live R23: edge-justified swap only on EV lower bound > 0.
+        candidates = evaluate_candidates(verdict, leg, event, record, ctx, params, rederived,
+                                         require_lb=True)
         if candidates:
             action, rec = _make_swap(base, candidates[0], "S2",
                                      "re-derived arithmetic (%s) supports a different market by >= 2 pts"
@@ -694,10 +755,12 @@ def _make_swap(base, target, trigger, reason, evidence, verdict):
                          target["edge"], target["confidence"], target["combined_score"],
                          calibrated_edge=target.get("calibrated_edge"),
                          implied_prob=target.get("implied_prob"),
-                         family=target.get("family"))
+                         family=target.get("family"),
+                         ev_lb=target.get("ev_lb"))
     ev = dict(evidence)
     ev["p_mm_swapped"] = target["p_mm"]
     ev["ev_mm_swapped"] = target["ev_mm"]
+    ev["ev_lb_swapped"] = target.get("ev_lb")
     delta = _delta_block(swapped, original,
                          p_mm_new=target["p_mm"], p_mm_old=ev["p_mm_original"],
                          ev_mm_new=target["ev_mm"], ev_mm_old=ev["ev_mm_original"])

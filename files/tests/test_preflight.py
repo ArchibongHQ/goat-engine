@@ -75,7 +75,7 @@ class PreflightCase(unittest.TestCase):
         # carries it and validates it; a SKIP here means the fixture
         # (or the repo) lost the registry, not a clean tree.
         self.assertEqual([c.status for c in checks],
-                         ["PASS"] * 5 + ["SKIP", "PASS", "PASS"],
+                         ["PASS"] * 5 + ["SKIP", "PASS", "PASS", "PASS"],  # +(j) slice 3
                          self._faults(checks))
 
     def test_corrupt_registry_fails_naming_it(self):
@@ -165,6 +165,20 @@ class PreflightCase(unittest.TestCase):
         checks = pf.run_all(self.run, self.live, self.repo)
         faults = self._faults(checks)
         self.assertTrue(any("S4J5NU" in f for f in faults), faults)
+
+    def test_unsynced_run_folder_skips_import_check_not_fail(self):
+        """Ordering (14 Dec 2026): cron runs preflight FIRST on a fresh
+        folder sync has not populated — none of the F-263 set present
+        is SKIP (deferred), never FAIL. Partial set still FAILs (see
+        test_missing_run_module_fails_naming_it)."""
+        fresh = os.path.join(self.tmp, "2026-12-15")
+        os.makedirs(fresh)
+        checks = pf.run_all(fresh, self.live, self.repo)
+        by_name = {c.name: c for c in checks}
+        d = by_name["(d) gate-module imports (F-263 set)"]
+        self.assertEqual(d.status, "SKIP", d.notes)
+        self.assertTrue(any("unsynced" in n for n in d.notes), d.notes)
+        self.assertNotIn("FAIL", [c.status for c in checks])
 
     def test_no_run_dir_skips_run_checks_not_fail(self):
         checks = pf.run_all(None, self.live, self.repo)

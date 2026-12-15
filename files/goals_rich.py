@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""F-352 goals-rich league prioritisation (Option A, Peter 12 Dec 2026).
+"""F-352 goals-rich league prioritisation (Peter 12 + 15 Dec 2026).
 
-Soft, dynamic, gate-preserving: Tier A/B leagues get earlier
-enrichment and a small ranking-only bonus in three_odds / top_5.
+three_odds / goal_rush are priority-first (15 Dec): registry Tier A,
+then Tier B / measured goals-rich, then measured-ok or strong-fixture
+evidence, then unmeasured leagues, then measured-low leagues last.
+Unmeasured/low legs fill only after every priority leg, with the
+reason stamped on the leg. Tier A/B also get earlier enrichment and
+a small ranking-only bonus in three_odds / top_5.
 The bonus never changes confidence, probability, edge, EV, story or
 eligibility, and applies only inside the leg's C-plus penalty tier
 (clean legs still rank before labelled legs), so it cannot rescue a
@@ -77,8 +81,10 @@ def resolve(leg, registry=None):
     if len(matches) == 1:
         # Bare names that exist in several countries (Premier League)
         # carry requires_country: no hint, no bonus, never a guess.
-        if matches[0].get("requires_country") and not _country_hint(leg):
-            return None
+        if matches[0].get("requires_country"):
+            hint = _country_hint(leg)
+            if not hint or hint != _norm(matches[0]["country"]):
+                return None
         return matches[0]
     hint = _country_hint(leg)
     if hint:
@@ -167,19 +173,63 @@ def bonus(category, leg, registry=None, weights=None):
     return float(table.get(entry["tier"], 0.0))
 
 
+def priority(leg, registry=None):
+    """(class, label, reason) for three_odds/goal_rush ordering.
+
+    0 registry Tier A, 1 Tier B or measured goals-rich league,
+    2 measured-ok league or strong fixture evidence (market band A
+    with book lambda >= 3.0), 3 unmeasured league (no sourced rate:
+    deprioritised fill, never silently treated as goals-rich),
+    4 measured-low league (watch tier or below the goals floor).
+    Probability/EV/confidence are untouched; this only orders."""
+    entry = resolve(leg, registry)
+    if entry is not None and entry.get("seniority") == "senior":
+        if entry["tier"] == "A":
+            return 0, "tier_a", "priority goals-rich league Tier A"
+        if entry["tier"] == "B":
+            return 1, "tier_b", "priority goals-rich league Tier B"
+        return 4, "measured_low", (
+            "measured-low league (watch tier): fill only after "
+            "priority, strong and unmeasured legs")
+    status = str(leg.get("league_status") or "")
+    mean = leg.get("league_mean_total")
+    prior = leg.get("league_over15_prior")
+    if status == "usable" and mean is not None and prior is not None:
+        if mean >= 2.80 and prior >= 0.75:
+            return 1, "measured_rich", "measured goals-rich league"
+        if mean >= 2.60 and prior >= 0.70:
+            return 2, "measured_ok", "measured league above goals floor"
+        return 4, "measured_low", (
+            "measured-low league: fill only after priority, strong "
+            "and unmeasured legs")
+    lam_book = leg.get("lam_book")
+    if leg.get("market_band") == "A" and lam_book is not None \
+            and lam_book >= 3.0:
+        return 2, "strong_fixture", (
+            "unmeasured league but strong fixture evidence "
+            "(Over 2.5 band A, book lambda %.2f)" % lam_book)
+    return 3, "unmeasured", (
+        "unmeasured league (no sourced goals rate): deprioritised "
+        "fill only after priority and strong legs")
+
+
 def annotate(category, leg, registry=None, weights=None):
     """Stamp leg['goals_rich'] audit dict; returns bonus points."""
     entry = resolve(leg, registry)
     pts = bonus(category, leg, registry, weights)
+    cls, label, reason = priority(leg, registry)
+    audit = {"bonus_pts": pts, "priority_class": cls,
+             "priority": label, "priority_reason": reason,
+             "registry_version": (registry or load_registry())["version"]}
     if entry is not None:
         m = entry["metrics"]
-        leg["goals_rich"] = {
+        audit.update({
             "key": entry["key"], "tier": entry["tier"],
-            "bonus_pts": pts, "goals_per_match": m["goals_per_match"],
+            "goals_per_match": m["goals_per_match"],
             "over25_pct": m["over25_pct"], "over15_pct": m["over15_pct"],
             "sample": m["sample"],
-            "registry_version": (registry or load_registry())["version"],
-        }
+        })
+    leg["goals_rich"] = audit
     return pts
 
 
@@ -198,7 +248,8 @@ def shadow_rank(category, legs, penalty_fn, edge_fn=None,
             score = (c * 100.0 if 0 < c <= 1 else c) + pts
         else:
             score = (edge_fn(v) if edge_fn else 0) + pts
-        return (penalty_fn(v), -score, v.get("kickoff_wat") or "",
+        pclass = priority(v, registry)[0] if category == "three_odds" else 0
+        return (penalty_fn(v), pclass, -score, v.get("kickoff_wat") or "",
                 str(v.get("eventId")))
     return sorted(legs, key=key)
 

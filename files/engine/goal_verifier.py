@@ -670,12 +670,38 @@ def target_passes_checks(target, event, verdict=None):
 # Verifiability fail-closes (half DNB/DC, Home/Away No Bet, no live
 # 1X2) are NOT shadow-logged: their EV is uncomputable, they are not
 # part of the B3 question, and they stay blocked under every option.
+# Schema b3_shadow/2 (writer fix, 14 Dec 2026): every row is a
+# complete pair -- blocked `target` vs the leg that actually
+# shipped (`shipped`: the swap winner on SWAP, a copy of `original`
+# on KEEP_LABELLED), each with pick/odds/chat, and settlement has a
+# blocked half and a shipped half (result + closing price each).
+# /1 rows have no shipped leg on SWAP and never count toward the
+# decision bar; the sample clock starts on the first /2 PASS day.
 B3_SHADOW_FLAG = "GOAT_B3_SHADOW"
 
 
 def b3_shadow_enabled(env=None):
     return (env or os.environ).get(B3_SHADOW_FLAG, "").strip().lower() \
         not in ("0", "off", "false", "no")
+
+
+def _b3_candidate_leg(cand, chat):
+    """One candidate-shaped leg (blocked target or shipped winner)
+    as recorded on a B3 shadow row. Pure."""
+    cand = cand or {}
+    return {
+        "market": cand.get("market"),
+        "outcome": cand.get("outcome"),
+        "odds": _num(cand.get("odds")),
+        "specifier": cand.get("specifier"),
+        "market_id": cand.get("market_id"),
+        "family": (cand.get("family") or infer_family(
+            cand.get("market") or "", cand.get("outcome") or "")),
+        "probability": _num(cand.get("probability")),
+        "implied_prob": _num(cand.get("implied_prob")),
+        "edge": _num(cand.get("edge")),
+        "chat": chat,
+    }
 
 
 def _b3_blocked_record(verdict, cand, event, engine_chat, trigger,
@@ -700,7 +726,7 @@ def _b3_blocked_record(verdict, cand, event, engine_chat, trigger,
     if not under_original and not swap_gain_ok(cand_chat, engine_chat):
         return None  # clause (C) would have blocked it anyway
     return {
-        "schema": "b3_shadow/1",
+        "schema": "b3_shadow/2",
         "record_only": True,
         "decides": False,
         "clause": "B3",
@@ -721,42 +747,61 @@ def _b3_blocked_record(verdict, cand, event, engine_chat, trigger,
             "family": (verdict.get("market_family") or infer_family(
                 verdict.get("market") or "",
                 verdict.get("outcome") or "")),
+            "implied_prob": _num(verdict.get("implied_prob")),
+            "edge": _num(verdict.get("value_edge")),
             "chat": engine_chat,
         },
-        "target": {
-            "market": cand.get("market"),
-            "outcome": cand.get("outcome"),
-            "odds": _num(cand.get("odds")),
-            "specifier": cand.get("specifier"),
-            "market_id": cand.get("market_id"),
-            "family": family,
-            "probability": _num(cand.get("probability")),
-            "implied_prob": _num(cand.get("implied_prob")),
-            "edge": _num(cand.get("edge")),
-            "chat": cand_chat,
-        },
+        "target": _b3_candidate_leg(cand, cand_chat),
+        # Stamped by _emit_b3_shadow once the shipped leg is known
+        # (winner on SWAP, original on KEEP_LABELLED); None here so
+        # a row that somehow bypasses emit reads as pair-incomplete,
+        # never as silently paired with the original.
+        "shipped": None,
         "family": family,
         "chat_gain_pts": gain,
         "rule25_ev_pts": round(ev, 1),
-        # Settlement-ready: a settler fills these from the final
-        # score (DNB push on a draw, DC win/lose) and the closing
-        # price; nothing here pre-judges the result.
-        "settlement": {"status": "pending", "result": None,
-                       "home_goals": None, "away_goals": None,
-                       "closing_odds": None, "settled_at": None},
+        # Settlement-ready, both legs: a settler fills these from
+        # the final score and each leg's closing price. `result`
+        # is "win" / "loss" / "refund" (DNB push on a draw, either
+        # leg); closing_implied_prob is the de-vigged closing
+        # probability in points, the CLV input. Nothing here
+        # pre-judges the result.
+        "settlement": {
+            "status": "pending",
+            "home_goals": None, "away_goals": None,
+            "blocked": {"result": None, "closing_odds": None,
+                        "closing_implied_prob": None},
+            "shipped": {"result": None, "closing_odds": None,
+                        "closing_implied_prob": None},
+            "settled_at": None},
     }
 
 
-def _emit_b3_shadow(sink, records, action, winner_gain):
+def _emit_b3_shadow(sink, records, action, winner_gain,
+                    winner=None, winner_chat=None):
     """Annotate collected B3 records with what actually shipped and
     whether the blocked target would have won the ranking, then
     hand them to the sink (a list to extend, or a callable).
+    `shipped` is the winning target's leg on SWAP (pick/odds/chat)
+    and a copy of the original leg on KEEP_LABELLED, so every row
+    is a complete blocked-vs-shipped pair. Provisional on SWAP:
+    the driver re-stamps via _finalize_b3_shadow after the
+    target-audit / pool gates, which can revert the swap.
     Fail-open: a broken sink never touches the decision."""
     if sink is None or not records or not b3_shadow_enabled():
         return
     try:
         for rec in records:
             rec["action_taken"] = action
+            if action == "SWAP":
+                rec["shipped"] = (
+                    _b3_candidate_leg(
+                        winner,
+                        winner_chat if winner_chat is not None
+                        else _num((winner or {}).get("chat")))
+                    if winner is not None else None)
+            else:
+                rec["shipped"] = dict(rec.get("original") or {})
             rec["winner_chat_gain_pts"] = (
                 round(winner_gain, 1) if winner_gain is not None
                 else None)
@@ -773,6 +818,33 @@ def _emit_b3_shadow(sink, records, action, winner_gain):
         pass
 
 
+def _finalize_b3_shadow(records, final_action, final_target=None):
+    """Re-stamp one leg's B3 records with the FINAL shipped leg.
+
+    decide_goal_action emits provisionally; downstream the
+    swap-target audit gate and the M1 pool gate can revert a SWAP
+    to KEEP_LABELLED, in which case the original pick shipped, not
+    the winner. Without this re-stamp those rows would pair the
+    blocked leg against a pick that never shipped.
+    `would_have_swapped` / `winner_chat_gain_pts` are NOT touched:
+    they rank the blocked target against the compliant winner,
+    which is the counterfactual the bar counts (absent B3 the
+    winner still outranks it, and a reverted winner does not fall
+    through to the next candidate). Pure; fail-open at the caller.
+    """
+    for rec in records or []:
+        reverted = (rec.get("action_taken") == "SWAP"
+                    and final_action != "SWAP")
+        rec["swap_reverted"] = bool(reverted)
+        if final_action == "SWAP" and final_target is not None:
+            rec["action_taken"] = "SWAP"
+            rec["shipped"] = _b3_candidate_leg(
+                final_target, _num(final_target.get("chat")))
+        elif final_action in ("KEEP_LABELLED", "KEEP"):
+            rec["action_taken"] = final_action
+            rec["shipped"] = dict(rec.get("original") or {})
+
+
 def write_b3_shadow_log(records, out_dir, date, prefix="",
                         timestamp=None):
     """Write <prefix>b3_shadow_<date>.jsonl in out_dir: meta header
@@ -786,7 +858,7 @@ def write_b3_shadow_log(records, out_dir, date, prefix="",
     path = os.path.join(out_dir, "%sb3_shadow_%s.jsonl" % (prefix, date))
     try:
         meta = {"record_only": True, "kind": "b3_shadow",
-                "schema": "b3_shadow/1", "date": date,
+                "schema": "b3_shadow/2", "date": date,
                 "recorded_at": timestamp, "rows": len(records),
                 "note": "record-only; B3 stays; settle the blocked "
                         "set before any keep/remove/narrow call"}
@@ -1214,7 +1286,8 @@ def decide_goal_action(verdict, audit, story_pick, candidates,
         # is pinned by the tests).
         target["chat"] = _chat
         target["chat_gain"] = round(_gain, 1)
-        _emit_b3_shadow(b3_shadow_sink, b3_blocked, "SWAP", _gain)
+        _emit_b3_shadow(b3_shadow_sink, b3_blocked, "SWAP", _gain,
+                        winner=target, winner_chat=_chat)
         if under_original:
             return ("SWAP", target, trigger,
                     "S5: Under-direction selection (rule 17) pivoted "
@@ -2100,11 +2173,19 @@ def run_goal_verifier(args, params, timestamp):
             if phase5:
                 m1_fired, m1_detail, _pg, _eg, _hard = m1_gap(
                     verdict, p2)
+            # B3 shadow: per-leg sink, finalized below once the
+            # target-audit / pool gates settle what actually ships
+            # (a reverted SWAP ships the original, not the winner).
+            b3_leg_records = []
             action, target, trigger, reason = decide_goal_action(
                 verdict, audit, story_pick, candidates, event=event, ctx=ctx,
                 s6_evaluation=s6_evaluation, independence=independence,
                 m1_fired=m1_fired, m1_detail=m1_detail,
-                b3_shadow_sink=b3_shadow_records)
+                b3_shadow_sink=b3_leg_records)
+            # Join the run list now (same dicts): finalize below
+            # mutates them in place, and a crash before finalize
+            # still leaves the rows, provisionally stamped.
+            b3_shadow_records.extend(b3_leg_records)
             if phase5 and action == "KEEP":
                 # Hard-integrity contract (11 Dec 2026 redesign): a
                 # leg failing D2/D3/D7/D8 never ships plain. If no
@@ -2239,6 +2320,15 @@ def run_goal_verifier(args, params, timestamp):
                 # golden-master outputs and must not gain fields.
                 p2["verifier_label_scope"] = _scope
                 verdict["verifier_swap_id"] = label_rec.get("swap_id")
+            # B3 shadow finalize: action is final here (both revert
+            # gates are above). Fail-open, in place on the dicts
+            # already in the run list.
+            try:
+                _finalize_b3_shadow(
+                    b3_leg_records, action,
+                    target if action == "SWAP" else None)
+            except Exception:  # noqa: BLE001 — record-only
+                pass
             block = {"agreement": agreement, "evidence_audit": audit,
                      "action": action, "swap": swap_block,
                      "swap_target_audit": swap_target_audit,

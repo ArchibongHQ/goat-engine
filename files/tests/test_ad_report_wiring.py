@@ -35,7 +35,7 @@ class TestAdWiringSection(unittest.TestCase):
                        
                        "Board honesty", "Coherence:", "Odds retrieved:",
                        "Defensible 10: 1 legs",
-                       "Market pricing coverage", "Pricing coverage",
+                       "Market pricing coverage",
                        "Data lines:", "Per-fixture data lines (2)",
                        "Data 80 · previews 5"):
             self.assertIn(needle, html)

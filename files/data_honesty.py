@@ -70,10 +70,27 @@ def _pick_record(sp):
     # board_gate._aligned's family branch dead code on every live
     # verdict (reconcile runs before the gate), so fall-through
     # alignment silently narrowed to exact market or side only.
-    rec = {"market": sp.get("market"), "outcome": sp.get("outcome")}
-    for k in ("family", "market_family", "story", "line"):
+    rec = {"market": sp.get("market"),
+           "outcome": sp.get("outcome") or sp.get("outcome_label")}
+    # Slice 8: keep pick metrics (confidence/odds/EV/arbitration) so
+    # reconcile does not strip the two-picks record back to a name.
+    for k in ("family", "market_family", "story", "line", "specifier",
+              "odds", "confidence", "ev_value", "value_edge",
+              "raw_edge", "raw_prob", "implied_prob",
+              "arbitration_score", "direction", "story_aligned"):
         if sp.get(k) is not None:
             rec[k] = sp[k]
+    if rec.get("confidence") is None:
+        _adj = ((sp.get("score") or {}).get("confidence_adj"))
+        _base = _adj if _adj is not None else sp.get("final_p")
+        if isinstance(_base, (int, float)):
+            rec["confidence"] = round(float(_base) * 100.0, 1)
+    if rec.get("implied_prob") is None and isinstance(
+            sp.get("p_fair"), (int, float)):
+        rec["implied_prob"] = round(float(sp["p_fair"]) * 100.0, 1)
+    if rec.get("ev_value") is None and isinstance(
+            sp.get("ev"), (int, float)):
+        rec["ev_value"] = round(float(sp["ev"]) * 100.0, 1)
     if rec.get("market_family") and not rec.get("family"):
         rec["family"] = rec["market_family"]
     return rec
@@ -202,14 +219,24 @@ def reconcile(v, story=None, now=None, event=None):
     if news is not None and (rows is None or rows <= 0):
         bd["news"] = min(news, NEWS_ZERO_ROWS_CAP)
         v["news_score_capped"] = bd["news"] != news
-    # xG basis printed honestly.
+    # xG basis printed honestly. APWin is shadow only (F-355): its
+    # coverage must never read as engine xG coverage.
     kind = str(story.get("xg_kind") or v.get("xg_kind") or "none").lower()
-    v["xg_kind"] = kind
-    v["xg_basis"] = ("engine xG: %s (source %s)" % (
-        kind, story.get("xg_source") or v.get("xg_source") or "none")
-        if kind not in ("", "none") else
-        "engine xG: Not publicly available — preview xG only, "
-        "not an engine input")
+    source = str(story.get("xg_source") or v.get("xg_source")
+                 or "none")
+    if kind in ("apwin", "shadow", "apwin_shadow") or \
+            source.lower() == "apwin":
+        v["xg_kind"] = "none"
+        v["xg_shadow_source"] = "APWin"
+        v["xg_basis"] = ("engine xG: Not publicly available; APWin "
+                         "xG is shadow only, not an engine input, "
+                         "affects selections: no")
+    else:
+        v["xg_kind"] = kind
+        v["xg_basis"] = ("engine xG: %s (source %s)" % (kind, source)
+            if kind not in ("", "none") else
+            "engine xG: Not publicly available, preview xG only, "
+            "not an engine input")
     # Story agreement, truthful at market+outcome level.
     sp = story_pick_of(v, story)
     ru = story_runner_up_of(v, story)
@@ -226,7 +253,8 @@ def reconcile(v, story=None, now=None, event=None):
         exact = (_norm(v.get("market")) == _norm(sp["market"])
                  and _norm(v.get("outcome")) == _norm(sp["outcome"]))
         v["story_exact_match"] = exact
-        v["story_aligned_fallthrough"] = story_aligned_fallthrough(v)
+        v["story_aligned_fallthrough"] = (
+            story_aligned_fallthrough(v) and not exact)
         v["story_disagrees"] = not story_is_aligned(v)
     # Fresh-odds re-derivation: exact shipped market+outcome in the
     # event inventory is the odds_check (story check describes a
@@ -284,22 +312,35 @@ def honesty_violations(v):
 
 
 def board_rates(verdicts):
-    """Published board-face rates: story exact-match, self-check agree."""
+    """Published board-face rates on the frozen denominators
+    (metric_definitions, 14 Dec 2026 audit): story exact/aligned and
+    self-check agree are all over shipped SELECTIONs, never over
+    all fixtures -- the drift that quoted 8/107 beside 57/68."""
+    import metric_definitions
+    rates = metric_definitions.story_rates(
+        verdicts, aligned_fn=story_is_aligned)
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    exact = sum(1 for v in sels if v.get("story_exact_match"))
-    aligned = sum(1 for v in sels if story_is_aligned(v))
     outcomes = [str((v.get("engine_selfcheck") or {}).get("outcome")
                     or "").upper() for v in sels]
     agree = sum(1 for o in outcomes if o in ("AGREE", "AGREED", "SUPPORTED"))
     contradicted = sum(1 for o in outcomes if o == "CONTRADICTED")
-    n = len(sels)
-    return {"selections": n, "story_exact_match": exact,
-            "story_exact_match_rate": round(exact / n, 4) if n else None,
-            "story_aligned": aligned,
-            "story_aligned_rate": round(aligned / n, 4) if n else None,
-            "selfcheck_agree": agree,
-            "selfcheck_agree_rate": round(agree / n, 4) if n else None,
-            "selfcheck_contradicted": contradicted,
-            "label": ("engine picks, story-unconfirmed"
-                      if n and agree == 0 else "story-confirmed")}
+    n = rates["selections"]
+    audit_counts = {}
+    for v in sels:
+        ea = ((v.get("goal_verifier") or {}).get("evidence_audit")
+              or {})
+        verdict = ea.get("verdict") or "UNVERIFIABLE"
+        audit_counts[verdict] = audit_counts.get(verdict, 0) + 1
+    supported = audit_counts.get("SUPPORTED", 0)
+    rates.update({
+        "evidence_supported": supported,
+        "evidence_supported_share": (round(supported / n, 4)
+                                     if n else None),
+        "evidence_audit_counts": audit_counts,
+        "selfcheck_agree": agree,
+        "selfcheck_agree_rate": round(agree / n, 4) if n else None,
+        "selfcheck_contradicted": contradicted,
+        "label": ("engine picks, story-unconfirmed"
+                  if n and agree == 0 else "story-confirmed")})
+    return rates

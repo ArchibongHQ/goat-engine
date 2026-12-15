@@ -4,9 +4,13 @@
 Reads the bot token from the project .env (TELEGRAM_BOT_TOKEN) via
 goat_env.py — the single source of truth for all GOAT AI credentials
 (1 Dec 2026, Peter's direction: store all in env, call from there).
-The token is never in this file, never in an argument, never printed
-and never in a log. The one exception is --token, which exists for the
-dry-run transport check with a FAKE token and must never carry a real one.
+The token is never in this file, never in any process argument (neither
+this script's nor curl's), never printed and never in a log. Telegram
+requires the token in the request URL path, so that URL is fed to curl
+through its stdin config (-K -), never as a curl argument: argv is
+world-readable via ps / /proc/<pid>/cmdline for the life of the process.
+There is no --token flag; tests inject a fake token only through the
+token_override function parameter.
 
 Commands:
     send_telegram.py verify
@@ -48,6 +52,10 @@ import goat_env
 # ORACLE import item 1: the delivery ledger (dedupe + 2xx != delivery).
 # Lives beside this file in the goal files dir; stdlib only.
 import delivery_ledger as dl
+try:
+    import withheld_page as _withheld_page
+except ImportError:
+    _withheld_page = None
 
 API_TEMPLATE = "https://api.telegram.org/bot{}/"
 CHAT_FILE = os.path.expanduser(
@@ -74,21 +82,51 @@ def build_url(method, token_override=None):
     """The method URL with the credential in the path, as /bot{}/ requires.
 
     The token comes from the project .env (TELEGRAM_BOT_TOKEN) via
-    goat_env — never from an argument (except the --token FAKE-token
-    dry-run override), never printed, never logged. The URL is never
-    printed or logged anywhere in this script.
+    goat_env, or from the token_override function parameter in tests
+    (fake tokens only) — never from a command-line argument, never
+    printed, never logged. The returned URL carries the token, so it
+    must only ever reach curl via the stdin config in call_api(); it
+    is never printed or logged anywhere in this script.
     """
     token = token_override or goat_env.require("TELEGRAM_BOT_TOKEN")
     return ("https://api.telegram.org/bot"
             + urllib.parse.quote(token, safe="") + "/" + method)
 
 
-def curl_call(args, timeout):
-    """Run curl the way the Bookie scripts do. Returns (rc, stdout)."""
+def _curl_config_line(option, value):
+    """One curl -K config line: option = "value", safely quoted.
+
+    Backslash, double-quote, CR, LF and tab are escaped for curl's
+    config parser (verified against curl 8.5.0: it un-escapes \\, \",
+    \r, \n, \t inside a quoted value). A raw newline could otherwise
+    inject extra config options; the escaped form cannot, and a
+    multi-line caption survives the trip byte-for-byte.
+    """
+    escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
+               .replace("\r", "\\r").replace("\n", "\\n")
+               .replace("\t", "\\t"))
+    return '%s = "%s"' % (option, escaped)
+
+
+def curl_call(args, timeout, config_lines=()):
+    """Run curl with non-secret argv only. Returns (rc, stdout).
+
+    The token-bearing URL (and any form fields) travel in config_lines,
+    fed to curl on stdin via -K -, so they never appear in curl's argv
+    (world-readable in ps / /proc/<pid>/cmdline). As a regression guard,
+    any argv entry that looks like a Bot API URL is refused before exec,
+    without echoing it.
+    """
+    for arg in args:
+        if "api.telegram.org" in arg:
+            raise TelegramError(
+                "refusing to pass a Bot API URL as a curl argument; "
+                "it must go through the stdin config", kind="transport")
+    config = ("\n".join(config_lines) + "\n").encode("utf-8")
     try:
         out = subprocess.run(
-            ["curl", "-s", "-m", str(timeout)] + args,
-            capture_output=True, timeout=timeout + 10)
+            ["curl", "-s", "-m", str(timeout), "-K", "-"] + args,
+            input=config, capture_output=True, timeout=timeout + 10)
     except subprocess.TimeoutExpired:
         raise TelegramError(
             "curl timed out after %ss; the request may or may not have "
@@ -99,19 +137,20 @@ def curl_call(args, timeout):
     return out.returncode, out.stdout
 
 
-def curl_json(args, timeout):
-    """Run curl with args (URL last), body to a temp file, HTTP code from -w.
+def curl_json(args, timeout, config_lines=()):
+    """Run curl with non-secret args; URL/fields in config_lines (stdin).
 
-    Returns (http_code, parsed_json). Raises TelegramError on a curl
-    failure or an unparseable body. The URL is never included in an
-    error message.
+    Body goes to a temp file, HTTP code comes from -w. Returns
+    (http_code, parsed_json). Raises TelegramError on a curl failure or
+    an unparseable body. The URL is never in argv and never included in
+    an error message.
     """
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(prefix="send_telegram_", suffix=".json")
         os.close(fd)
         rc, stdout = curl_call(
-            args + ["-o", tmp, "-w", "%{http_code}"], timeout)
+            args + ["-o", tmp, "-w", "%{http_code}"], timeout, config_lines)
         if rc != 0:
             raise TelegramError(
                 "curl failed (rc=%d) calling the Bot API; check the network "
@@ -135,20 +174,22 @@ def curl_json(args, timeout):
             os.remove(tmp)
 
 
-def call_api(url, curl_args, timeout):
+def call_api(url, curl_args, timeout, config_lines=()):
     """One Bot API call with the 429/403/401 rules. Returns result.
 
     A 429 waits the returned retry_after (capped) and retries once. A 403
     fails at once with a clear message. A 401 fails at once: the token is
     bad. Any other non-ok reply fails with Telegram's own description.
-    The URL is passed to curl but never printed or logged.
+    The token-bearing URL is passed to curl only via its stdin config
+    (-K -); it is never in any argv, printed, or logged. curl_args must
+    therefore contain non-secret options only.
     """
-    args = curl_args + [url]
+    config = [_curl_config_line("url", url)] + list(config_lines)
     wait = None
     for attempt in range(2):
         if wait is not None:
             time.sleep(wait)
-        http_code, payload = curl_json(args, timeout)
+        http_code, payload = curl_json(curl_args, timeout, config)
         if payload.get("ok"):
             return payload.get("result")
         error_code = payload.get("error_code", http_code)
@@ -190,19 +231,58 @@ def api_get(method, token_override=None, timeout=30, query=None):
 
 
 def api_post_json(method, payload, token_override=None, timeout=60):
+    """JSON POST. The payload (chat id, message text) goes to curl as
+    -d @<path> from a 0600 temp file, never as an argv string; stdin is
+    already taken by the -K config, so -d @- is not available. The temp
+    file lives across call_api's one 429 retry and is deleted in finally.
+    """
     url = build_url(method, token_override)
-    return call_api(url, ["-X", "POST", "-H", "Content-Type: application/json",
-                          "-d", json.dumps(payload)], timeout)
+    fd, path = tempfile.mkstemp(prefix="send_telegram_payload_",
+                                suffix=".json")
+    try:
+        os.fchmod(fd, 0o600)  # mkstemp is already 0600; make it explicit
+        with os.fdopen(fd, "wb") as f:
+            f.write(json.dumps(payload).encode("utf-8"))
+        return call_api(url, ["-X", "POST",
+                              "-H", "Content-Type: application/json",
+                              "-d", "@" + path], timeout)
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def api_post_multipart(method, fields, token_override=None, timeout=180):
-    """Multipart POST for sendDocument. fields is a list of curl -F args.
+    """Multipart POST for sendDocument. fields is a list of curl -F /
+    --form-string argument pairs (the existing caller shape).
 
-    Text fields use --form-string so a value starting with @ is sent
-    literally instead of being read as a file by curl.
+    The pairs are translated into stdin-config lines (form / form-string)
+    so chat id, caption and the document path never sit in curl argv
+    either. Text fields use --form-string so a value starting with @ is
+    sent literally instead of being read as a file by curl. Any other
+    argument shape is refused (fail closed) rather than passed through
+    to argv.
     """
     url = build_url(method, token_override)
-    return call_api(url, ["-X", "POST"] + fields, timeout)
+    config = []
+    it = iter(fields)
+    for flag in it:
+        if flag in ("-F", "--form"):
+            option = "form"
+        elif flag == "--form-string":
+            option = "form-string"
+        else:
+            raise TelegramError(
+                "unsupported multipart argument %r; only -F/--form and "
+                "--form-string pairs are accepted" % flag,
+                kind="transport")
+        try:
+            value = next(it)
+        except StopIteration:
+            raise TelegramError(
+                "multipart flag %s without a value" % flag,
+                kind="transport")
+        config.append(_curl_config_line(option, value))
+    return call_api(url, ["-X", "POST"], timeout, config)
 
 
 def utf16_len(text):
@@ -294,7 +374,7 @@ def save_chat_id(chat_id, username, first_name):
 
 
 def cmd_verify(args):
-    result = api_get("getMe", token_override=args.token)
+    result = api_get("getMe")
     username = result.get("username", "?")
     print("Bot verified: @%s (id %s, name %s)"
           % (username, result.get("id"), result.get("first_name", "")))
@@ -302,8 +382,7 @@ def cmd_verify(args):
 
 
 def cmd_get_chat_id(args):
-    result = api_get("getUpdates", token_override=args.token,
-                     query={"limit": 100})
+    result = api_get("getUpdates", query={"limit": 100})
     private = []
     for update in result or []:
         message = update.get("message") or {}
@@ -474,8 +553,7 @@ def cmd_send_text(args):
                 # is one message in parts, and a keyboard on every part
                 # would show the same buttons several times.
                 payload["reply_markup"] = reply_markup
-            result = api_post_json(
-                "sendMessage", payload, token_override=args.token)
+            result = api_post_json("sendMessage", payload)
             # May be None: the ledger then records AMBIGUOUS, not SENT
             # (and a multi-chunk send with ANY chunk missing its id is
             # AMBIGUOUS — see delivery_ledger.record_result).
@@ -559,8 +637,7 @@ def cmd_send_document(args):
     if caption:
         fields += ["--form-string", "caption=%s" % caption]
     try:
-        result = api_post_multipart("sendDocument", fields,
-                                    token_override=args.token)
+        result = api_post_multipart("sendDocument", fields)
     except TelegramError as exc:
         dl.record_result(args.ledger, key, ok=False, http_code=exc.http_code,
                          error_code=exc.error_code, kind=exc.kind, error=str(exc),
@@ -582,13 +659,10 @@ def cmd_send_document(args):
 def main(argv):
     parser = argparse.ArgumentParser(
         description="Send GOAT AI board deliveries via the Telegram bot. "
-                    "The token comes from the project .env "
-                    "(TELEGRAM_BOT_TOKEN) unless --token is given.")
-    parser.add_argument(
-        "--token", default=None,
-        help="TEST ONLY: use this token instead of the .env credential, "
-             "for the dry-run transport check with a FAKE token. Never pass "
-             "a real token here; production runs read the project .env.")
+                    "The token comes only from the project .env "
+                    "(TELEGRAM_BOT_TOKEN); there is deliberately no "
+                    "token flag, so a credential can never sit in this "
+                    "process's argv or shell history.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("verify", help="call getMe and print the bot username")
@@ -616,6 +690,10 @@ def main(argv):
                    help="attach an inline keyboard: path to a JSON file "
                         "with {\"inline_keyboard\": [[...]]}; attached to "
                         "the first chunk only (board v2, 4 Dec 2026)")
+    p.add_argument("--run-dir", default=None,
+                   help="run folder holding checklist.json for the "
+                        "blocking-FAIL withheld gate (default: beside "
+                        "--file)")
     p.add_argument("--ledger-override", default=None, metavar="NOTE",
                    help="authorised ledger override: re-send even though "
                         "this run-date/artifact already shows SENT. The "
@@ -635,6 +713,10 @@ def main(argv):
     p.add_argument("--ledger", default=dl.DEFAULT_LEDGER_PATH)
     p.add_argument("--run-date", default=None,
                    help="run date YYYY-MM-DD (default: today in Africa/Lagos)")
+    p.add_argument("--run-dir", default=None,
+                   help="run folder holding checklist.json for the "
+                        "blocking-FAIL withheld gate (default: beside "
+                        "--file)")
     p.add_argument("--ledger-override", default=None, metavar="NOTE",
                    help="authorised ledger override (see send-text): "
                         "re-send an already-SENT report, recording the "
@@ -643,6 +725,43 @@ def main(argv):
     p.set_defaults(func=cmd_send_document)
 
     args = parser.parse_args(argv)
+    # Slice 3: blocking checklist FAIL withholds hard on Telegram
+    # too; cosmetic failures are disclosed, never withholding.
+    # Withheld/notice artifacts are exempt: the WITHHELD page itself
+    # must still send. The checklist is read from --run-dir when
+    # given, else beside the file being sent, when present.
+    if getattr(args, "command", None) in ("send-text", "send-document"):
+        artifact = str(getattr(args, "artifact", "") or "")
+        fname = os.path.basename(getattr(args, "file", "") or "")
+        if "withheld" not in artifact and "withheld" not in fname:
+            run_dir = getattr(args, "run_dir", None) or os.path.dirname(
+                os.path.abspath(args.file))
+            checklist = os.path.join(run_dir, "checklist.json")
+            if os.path.exists(checklist):
+                if _withheld_page is None:
+                    print("send_telegram: WITHHELD -- withheld_page "
+                          "module absent; delivery refused",
+                          file=sys.stderr)
+                    return 3
+                try:
+                    items = json.load(open(checklist)).get("items") or []
+                except (OSError, ValueError) as e:
+                    print(f"send_telegram: WITHHELD -- checklist "
+                          f"unreadable ({e}); delivery refused",
+                          file=sys.stderr)
+                    return 3
+                decision = _withheld_page.delivery_decision(items)
+                if decision["withhold"]:
+                    print("send_telegram: WITHHELD -- blocking "
+                          "checklist failure(s): " + ", ".join(
+                              f"{i.get('id')} {i.get('status')}"
+                              for i in decision["blocking"])
+                          + "; board not delivered", file=sys.stderr)
+                    return 3
+                if decision["cosmetic"]:
+                    print("send_telegram: " + _withheld_page
+                          .cosmetic_disclosure(decision["cosmetic"]),
+                          file=sys.stderr)
     try:
         return args.func(args)
     except TelegramError as exc:

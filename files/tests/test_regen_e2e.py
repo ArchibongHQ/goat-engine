@@ -110,6 +110,7 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
+                     "booking_links.py", "p2_joint_xg.py",
                      "league_base_rates.json"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
@@ -319,7 +320,7 @@ class TestRegenEndToEnd(unittest.TestCase):
         self.assertEqual(
             sorted(s["name"] for s in slips),
             sorted(["100 odds", "1000 odds", "20,000 odds", "3 odds",
-                    "Corners 10", "Defensible 10", "Halves 10",
+                    "Corners 10", "Defensible 10", "Goal Rush", "Halves 10",
                     "Lottery ticket", "Match result 10", "NONSENIOR",
                     "Overnight", "xG 10"]))
         # The checklist step ran and recorded the verifier outcome
@@ -359,7 +360,8 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      "goat_verifier_market_model.py"):
             shutil.copy(os.path.join(STAGE, "engine", name),
                         os.path.join(_engine_dir, name))
-        for name in ("build_report.py", "slip_builder.py"):
+        for name in ("build_report.py", "slip_builder.py",
+                     "booking_links.py", "p2_joint_xg.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         with open(os.path.join(STAGE, "slips_config.json"),

@@ -173,6 +173,16 @@
       "dated": "2026-12-14"
     },
     {
+      "id": "paired-feed-recorded",
+      "stage": "C. Slips & booking",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded; record-only feed never withholds a board",
+      "owner": "harm-monitor owner",
+      "dated": "2026-12-14",
+      "review_by": "2026-12-21"
+    },
+    {
       "id": "slip-merge",
       "stage": "C. Slips & booking",
       "class": "HARD",

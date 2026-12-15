@@ -28,6 +28,7 @@ Brier/log-loss day-clustered CI, >=28 days, >=3,000 paired picks).
 import hashlib
 import json
 import math
+import re
 import sys
 
 PREREG = {
@@ -54,6 +55,41 @@ BOUND_R = PREREG["bound_R_per_unit"]
 MIN_N = PREREG["min_paired_units_for_harm_flag"]
 CATEGORIES = tuple(PREREG["categories"])
 
+
+
+_SYNTHETIC_SOURCES = ("synthetic", "test", "fake", "simulated",
+                      "fixture", "mock")
+
+
+def is_synthetic_event_id(event_id):
+    """Test-fixture event ids never settle as live pairs.
+
+    15 Dec 2026: sr:match:90000001.. rows labelled source=live sat
+    in the live pending feed. Real Sportradar ids are 7-8 digits;
+    the 900000xx block and 11111111 are the test-fixture convention
+    across the suite, and short ids are not real matches."""
+    text = str(event_id or "")
+    digits = text.rsplit(":", 1)[-1]
+    if not digits.isdigit():
+        return bool(text) and not text.startswith("sr:match:")
+    return (len(digits) < 7 or digits.startswith("1111")
+            or re.fullmatch(r"900000\d\d", digits) is not None)
+
+
+def is_synthetic_row(row):
+    if not isinstance(row, dict):
+        return False
+    if row.get("synthetic") is True:
+        return True
+    if str(row.get("source") or "").strip().lower() in _SYNTHETIC_SOURCES:
+        return True
+    for side in ("with", "without"):
+        leg = row.get(side)
+        if isinstance(leg, dict) and is_synthetic_event_id(
+                leg.get("eventId")):
+            return True
+    return is_synthetic_event_id(row.get("eventId")) \
+        if row.get("eventId") else False
 
 def pair_profit(odds, result):
     """Profit per unit stake: win -> odds-1, lose -> -1, push -> 0."""
@@ -171,13 +207,37 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
     """
     by_cat = {c: [] for c in CATEGORIES}
     recon_by_cat = {c: [] for c in CATEGORIES}
-    ignored = invalid = 0
+    ignored = invalid = quarantined_synthetic = 0
+    excluded_identical = excluded_duplicate = 0
+    seen_pairs = set()
     days = set()
     for row in rows or []:
         cat = str((row or {}).get("category") or "")
         if cat not in by_cat:
             ignored += 1
             continue
+        if is_synthetic_row(row):
+            # Quarantined, never primary: synthetic rows labelled
+            # live must not manufacture or dilute a harm verdict.
+            quarantined_synthetic += 1
+            continue
+        _w, _wo = row.get("with") or {}, row.get("without") or {}
+        def _key(leg):
+            return (str(leg.get("eventId")), str(leg.get("market")),
+                    str(leg.get("outcome")),
+                    str(leg.get("specifier")))
+        _recon = str(row.get("source") or "live") == "reconstructed"
+        if not _recon and (row.get("informative") is False or (
+                _w.get("eventId") and _wo.get("eventId")
+                and _key(_w) == _key(_wo))):
+            excluded_identical += 1
+            continue
+        if not _recon and _w.get("eventId") and _wo.get("eventId"):
+            pair_key = (str(row.get("date")), _key(_w), _key(_wo))
+            if pair_key in seen_pairs:
+                excluded_duplicate += 1
+                continue
+            seen_pairs.add(pair_key)
         try:
             diff = paired_diff(row)
         except (TypeError, ValueError, KeyError):
@@ -226,6 +286,9 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
         },
         "by_category": {c: summarise(by_cat[c]) for c in CATEGORIES},
         "scored_days": len(days),
+        "n_quarantined_synthetic": quarantined_synthetic,
+        "n_excluded_identical_pairs": excluded_identical,
+        "n_excluded_duplicate_pairs": excluded_duplicate,
         "rows_ignored_other_category": ignored,
         "rows_invalid": invalid,
         "alpha": alpha, "delta_harm_per_unit": delta, "bound_R": bound,

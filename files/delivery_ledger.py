@@ -954,6 +954,16 @@ def ledger_integrity_check(ledger_or_path):
             "duplicate_notices": dupes}
 
 
+ATTEMPTED_STATUSES = ("AMBIGUOUS", "FAILED_TERMINAL", "INTENDED",
+                      "NOT_SENT")
+_PRESENTATION_RE = re.compile(r"\[presentation_id: ([^\]]+)\]")
+
+
+def presentation_id_of(evidence):
+    match = _PRESENTATION_RE.search(str(evidence or ""))
+    return match.group(1).strip() if match else None
+
+
 def record_channel_delivery(path, run_date, channel, artifact, evidence,
                             source_file=None, content=None):
     """Record a WhatsApp/main-chat delivery from evidence (F-320).
@@ -965,6 +975,16 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
     the existing key; new evidence (corrected board) creates a new
     attempt-N entry, history untouched. ``channel`` is prefixed, e.g.
     ``whatsapp:<chat_id>`` / ``main:<chat_id>``.
+
+    Dedupe also requires a content-hash match when a source file (or
+    content proof) is supplied (14 Dec 2026): the revised WhatsApp
+    jobs reused the morning job ids, so their evidence string was
+    identical to the morning entry while the artifact bytes had
+    changed, and evidence-only dedupe swallowed the revised delivery.
+    Same evidence + different hash is a new attempt; same evidence +
+    same hash deduplicates. A supplied hash against a hash-less
+    latest entry cannot prove identical content, so it also records
+    a new attempt.
     """
     if not evidence or not str(evidence).strip():
         raise ValueError("record_channel_delivery requires evidence")
@@ -974,8 +994,22 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         content = proof_for_file(source_file)
     ledger = load_ledger(path)
     _k, latest = _latest_entry(ledger, run_date, artifact, channel)
+    new_hash = content.get("content_sha256") if content else None
+    new_pid = presentation_id_of(evidence)
+    old_pid = presentation_id_of(latest.get("evidence")) if latest else None
+    distinct_presentation = bool(new_pid and old_pid
+                                 and new_pid != old_pid)
     if latest is not None and latest.get("status") == SENT \
-            and latest.get("evidence") == evidence:
+            and not distinct_presentation and (
+            # Same content already SENT: a retry with reworded
+            # evidence is still the same delivery (F-362), unless it
+            # carries a different presentation_id (a distinct
+            # presentation is recorded, never silently discarded).
+            (new_hash is not None
+             and new_hash == latest.get("content_sha256"))
+            or (latest.get("evidence") == evidence
+                and (new_hash is None
+                     or new_hash == latest.get("content_sha256")))):
         return {"key": _k, "status": SENT, "deduplicated": True}
     attempt_number = (latest.get("attempt_number", 1) + 1) if latest else 1
     key = make_key(run_date, artifact, channel, attempt=attempt_number)
@@ -1064,7 +1098,8 @@ def _entry_time(entry):
 
 def delivery_completeness(ledger_or_path, run_date,
                           board_generated_at=None,
-                          expected_channel_kinds=None):
+                          expected_channel_kinds=None,
+                          expected_fingerprints=None):
     """Same-day completeness verdict for one run date. Read-only.
 
     Per channel (chat_id in the entry key): if any board family was
@@ -1085,6 +1120,14 @@ def delivery_completeness(ledger_or_path, run_date,
     makes a wholly absent channel a named gap instead of vacuous
     ok — the 11 Dec fresh board passed completeness on second-board
     WhatsApp/main entries.
+
+    Slice 7 (15 Dec 2026) delivery truth: a withheld notice only
+    covers when it is itself fresh for this board, and when
+    ``expected_fingerprints`` names the current artefact hash for a
+    family (keyed by family, or by (channel_kind, family)), a SENT
+    entry satisfies that family only with a matching
+    ``content_sha256``. A hashless or mismatched SENT is named
+    FINGERPRINT_MISSING / FINGERPRINT_MISMATCH, never vacuous ok.
     """
     ledger = (load_ledger(ledger_or_path)
               if isinstance(ledger_or_path, (str, os.PathLike))
@@ -1101,11 +1144,16 @@ def delivery_completeness(ledger_or_path, run_date,
         chan = channels.setdefault(chat_id, {"sent": set(),
                                              "statuses": {},
                                              "stale_sent": set(),
+                                             "presentations": {},
+                                             "fingerprint_bad": {},
                                              "withheld_sent": False})
         family = artifact_family(entry.get("artifact"))
         if str(entry.get("artifact") or "").startswith("withheld") \
                 and entry.get("status") == SENT:
-            chan["withheld_sent"] = True
+            when = _entry_time(entry)
+            if not board_generated_at or (
+                    when and when >= str(board_generated_at)):
+                chan["withheld_sent"] = True
         if family is None:
             continue
         chan["statuses"].setdefault(family, []).append(
@@ -1115,9 +1163,26 @@ def delivery_completeness(ledger_or_path, run_date,
             if board_generated_at:
                 when = _entry_time(entry)
                 fresh = bool(when and when >= str(board_generated_at))
+            want = None
+            if expected_fingerprints:
+                want = expected_fingerprints.get(
+                    (channel_kind(chat_id), family),
+                    expected_fingerprints.get(family))
+            if fresh and want:
+                got = entry.get("content_sha256")
+                if got != want:
+                    chan["fingerprint_bad"][family] = (
+                        "FINGERPRINT_MISSING" if not got
+                        else "FINGERPRINT_MISMATCH")
+                    fresh = False
             if fresh:
                 chan["sent"].add(family)
-            else:
+                chan["fingerprint_bad"].pop(family, None)
+                pid = presentation_id_of(entry.get("evidence"))
+                if pid:
+                    chan["presentations"].setdefault(pid, set()).add(family)
+            elif entry.get("status") == SENT and not (
+                    want and family in chan["fingerprint_bad"]):
                 chan["stale_sent"].add(family)
     missing, detail = [], {}
     for chat_id in sorted(channels):
@@ -1126,34 +1191,76 @@ def delivery_completeness(ledger_or_path, run_date,
             "sent": sorted(chan["sent"]),
             "stale_sent": sorted(chan["stale_sent"]),
             "withheld_sent": chan["withheld_sent"],
+            "fingerprint_bad": dict(chan["fingerprint_bad"]),
             "statuses": {f: sorted(set(v))
                          for f, v in sorted(chan["statuses"].items())},
         }
         # With freshness, a channel with only stale sends is partial
         # for THIS board, not complete. Without it, withheld-only or
         # nothing-sent stays non-partial as before.
-        if not chan["sent"] and not (board_generated_at
-                                     and chan["statuses"]):
+        if not chan["sent"] and not chan["fingerprint_bad"] and not (
+                board_generated_at and chan["statuses"]):
             continue
         if chan["withheld_sent"] and not chan["sent"] \
                 and not board_generated_at:
             continue
+        satisfied = set(chan["sent"])
+        if channel_kind(chat_id) == "main":
+            # Peter, 15 Dec 2026: main delivery counts only when
+            # codes, report and all-fixtures are all shown in ONE
+            # presentation. Families satisfy only as the largest
+            # single-presentation group; separate partial
+            # presentations never add up to complete.
+            groups = sorted(chan["presentations"].values(),
+                            key=lambda g: (len(g), sorted(g)))
+            satisfied = set(groups[-1]) if groups else set()
         for family in expected_families(chat_id):
-            if family not in chan["sent"]:
+            if family not in satisfied:
                 seen = sorted(set(chan["statuses"].get(family, [])))
-                status = seen[-1] if seen else "NEVER_ATTEMPTED"
-                if family in chan["stale_sent"]:
+                attempted = [x for x in ATTEMPTED_STATUSES if x in seen]
+                if family in chan["fingerprint_bad"]:
+                    status = chan["fingerprint_bad"][family]
+                elif attempted:
+                    # Attempted-but-unresolved always wins over a
+                    # stale SENT: it must alert, never read scheduled.
+                    status = attempted[0]
+                elif family in chan["sent"]:
+                    status = "PARTIAL_PRESENTATION"
+                elif family in chan["stale_sent"]:
                     status = "STALE_BEFORE_BOARD"
+                else:
+                    status = seen[-1] if seen else "NEVER_ATTEMPTED"
                 missing.append({
                     "channel": chat_id, "family": family,
                     "status": status,
                     "statuses_seen": seen})
     for kind in expected_channel_kinds or ():
-        if not any(channel_kind(c) == kind for c in channels):
+        # Slice A (15 Dec 2026): presence in the ledger is not
+        # coverage. A channel with only non-board, superseded or
+        # otherwise unsent entries and nothing SENT read ok
+        # (vacuous ok). An expected kind is covered only when a
+        # channel of that kind has a SENT board family or a SENT
+        # withheld notice; partial SENT is named per channel above.
+        kind_channels = [c for c in channels
+                         if channel_kind(c) == kind]
+        covered = any(channels[c]["sent"]
+                      or channels[c]["fingerprint_bad"]
+                      or channels[c]["withheld_sent"]
+                      for c in kind_channels)
+        if not covered:
             for family in CHANNEL_EXPECTED_FAMILIES[kind]:
-                missing.append({"channel": kind, "family": family,
-                                "status": "NEVER_ATTEMPTED",
-                                "statuses_seen": []})
+                seen = sorted({
+                    status
+                    for c in kind_channels
+                    for status in channels[c]["statuses"].get(
+                        family, [])})
+                missing.append({
+                    "channel": kind_channels[0] if kind_channels
+                    else kind,
+                    "family": family,
+                    "status": seen[-1] if seen
+                    else "NEVER_ATTEMPTED",
+                    "statuses_seen": seen})
     return {"ok": not missing, "run_date": run_date,
             "board_generated_at": board_generated_at,
             "expected_families": list(EXPECTED_FAMILIES),
@@ -1357,6 +1464,21 @@ def _cli_completeness(args):
 
 
 def _cli_record_delivery(args):
+    # Slice 7: a WhatsApp/main board record without the sent file is
+    # a hashless claim completeness cannot verify. Refuse it; the
+    # caller records immediately after delivery with the file sent.
+    kind = channel_kind(args.channel)
+    family = artifact_family(args.artifact)
+    if kind in ("whatsapp", "main") and family in (
+            "board", "codes", "report", "all_fixtures",
+            "feeling_lucky"):
+        if not args.source_file or not os.path.isfile(
+                args.source_file) or not os.path.getsize(
+                args.source_file):
+            raise ValueError(
+                "--source-file <file sent> is REQUIRED for a "
+                "%s %s board record; hashless WhatsApp/main board "
+                "record refused" % (kind, args.artifact))
     out = record_channel_delivery(args.ledger, args.run_date, args.channel,
                                   args.artifact, args.evidence,
                                   source_file=args.source_file)
@@ -1365,13 +1487,14 @@ def _cli_record_delivery(args):
 
 
 def _cli_record_main_presentation(args):
-    # F-361: one command for the three main families, owned by the
-    # parent/close-out agent AFTER the board is presented in main
-    # chat (the coordinator cannot record after its own final reply,
-    # which is why main sat NEVER_ATTEMPTED on 14 Dec).
+    # F-361/F-362: one command for the three main families, owned by
+    # the parent/close-out agent AFTER the board is presented in
+    # main chat. --run-dir binds each entry to the presented
+    # artifact hash/size and makes retries deduplicate on content.
     out = record_main_chat_presentation(
         args.ledger, args.run_date, args.chat_id,
-        ("codes_text", "report", "all_fixtures"), args.evidence)
+        evidence=args.evidence, run_dir=args.run_dir,
+        message_ref=args.message_ref)
     print(json.dumps(out, sort_keys=True))
     return 0
 
@@ -1395,21 +1518,91 @@ def _cli_resolve(args):
     return 0
 
 
-def record_main_chat_presentation(path, run_date, chat_id, artifacts,
-                                  evidence):
-    """F-351: record main-chat entries AFTER presentation.
+def _main_artifact_source(run_dir, run_date, artifact):
+    """Presented file for a main family, or raise (fail loud)."""
+    import glob as _glob
+    family = artifact_family(artifact)
+    candidates = {
+        # Fresh/second package is the revised board actually
+        # presented; it must never be shadowed by the stale
+        # original package.
+        "codes": ["main_chat_fresh_board_delivery.txt",
+                  "main_chat_second_board_delivery.txt",
+                  "main_chat_board_delivery.txt"],
+        "report": ["report.html"],
+        "all_fixtures": ["all_fixtures_%s.html" % run_date,
+                         "all_fixtures_withheld_%s.txt" % run_date],
+    }.get(family, [])
+    for name in candidates:
+        candidate = os.path.join(run_dir, name)
+        if os.path.isfile(candidate):
+            return candidate
+    if family == "report":
+        found = sorted(_glob.glob(os.path.join(
+            run_dir, "*Punter Report*.html")))
+        if found:
+            return found[0]
+    raise ValueError(
+        "main presentation artifact %r not found in run dir %s; "
+        "refusing to record without the presented file"
+        % (artifact, run_dir))
 
-    The coordinator calls this only once the board/codes/report
-    have actually been presented in main chat -- never before
-    (a pre-recorded SENT would prove nothing). One entry per
-    artifact family; identical evidence deduplicates, so a
-    repeated close-out is safe. Returns {artifact: result}."""
-    if not artifacts:
-        raise ValueError("record_main_chat_presentation needs artifacts")
+
+def record_main_chat_presentation(path, run_date, chat_id,
+                                  artifacts=None, evidence=None,
+                                  run_dir=None, message_ref=None,
+                                  presentation_id=None):
+    """F-351/F-362: record main-chat entries AFTER presentation.
+
+    One complete presentation only (Peter, 15 Dec 2026): codes,
+    report and all-fixtures together, bound to the presented files
+    in ``run_dir`` by hash/size. ``run_dir`` is required; a missing,
+    empty or non-regular presented file fails loud before any entry
+    is written. All three entries share one presentation_id
+    (message_ref when known, else derived from the artifact hashes,
+    so a retry deduplicates and a distinct presentation does not).
+    Never call before presentation, never from package existence
+    alone. Returns {artifact: result}."""
+    artifacts = tuple(artifacts or ("codes_text", "report",
+                                    "all_fixtures"))
+    families = {artifact_family(a) for a in artifacts}
+    if families != set(EXPECTED_FAMILIES) or len(artifacts) != 3:
+        raise ValueError(
+            "main presentation must record codes, report and "
+            "all_fixtures together in one presentation; partial "
+            "recording refused")
+    if not evidence or not str(evidence).strip():
+        raise ValueError("record_main_chat_presentation needs evidence")
+    if not run_dir:
+        raise ValueError(
+            "record_main_chat_presentation needs run_dir so entries "
+            "bind to presented artifact hashes; hashless recording "
+            "refused")
+    sources, proofs = {}, {}
+    for artifact in artifacts:
+        source = _main_artifact_source(run_dir, run_date, artifact)
+        proof = proof_for_file(source)
+        if not proof.get("byte_length"):
+            raise ValueError(
+                "presented artifact %r is empty; refusing to record"
+                % source)
+        sources[artifact], proofs[artifact] = source, proof
+    if not presentation_id:
+        if message_ref:
+            presentation_id = str(message_ref)
+        else:
+            import hashlib
+            digest = hashlib.sha256("|".join(
+                proofs[a]["content_sha256"] for a in artifacts)
+                .encode()).hexdigest()[:16]
+            presentation_id = "%s:%s:%s" % (run_date, chat_id, digest)
+    evidence = "%s [presentation_id: %s]" % (evidence, presentation_id)
+    if message_ref:
+        evidence = "%s [message_ref: %s]" % (evidence, message_ref)
     return {artifact: record_channel_delivery(
-        path, run_date, "main:%s" % chat_id, artifact, evidence)
+        path, run_date, "main:%s" % chat_id, artifact, evidence,
+        source_file=sources[artifact], content=proofs[artifact])
         for artifact in artifacts}
-
 
 def main(argv):
     parser = argparse.ArgumentParser(
@@ -1476,7 +1669,8 @@ def main(argv):
                    help="whatsapp:<chat_id> or main:<chat_id>")
     p.add_argument("--artifact", required=True,
                    help="whatsapp_board / all_fixtures / feeling_lucky / "
-                        "codes_text / report.html")
+                        "codes_text / report.html / codes_text_early / "
+                        "midday_update / all_fixtures_midday")
     p.add_argument("--evidence", required=True,
                    help="cron run id verified succeeded / message id / "
                         "read-back note")
@@ -1491,6 +1685,11 @@ def main(argv):
     p.add_argument("--chat-id", required=True)
     p.add_argument("--evidence", required=True,
                    help="presentation evidence / reconciled-at note")
+    p.add_argument("--run-dir", required=True,
+                   help="run folder: bind entries to presented "
+                        "artifact hashes/sizes, fail loud if missing")
+    p.add_argument("--message-ref", default=None,
+                   help="main-chat message reference, when known")
     p.set_defaults(func=_cli_record_main_presentation)
 
     p = sub.add_parser("escalate", help="append-only escalation of an "

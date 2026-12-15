@@ -491,7 +491,7 @@
    "enabled": true,
    "shadow": false,
    "kill_switch": false,
-   "note": "F-352 Option A; Peter 13 Dec 2026 21:43 WAT: goals-rich priority ACTIVE (not shadow) on three_odds and its duplicate goal_rush; top_5 remains shadow. Ranking-only bonus inside penalty tier; kill_switch=true restores prior ranking.",
+   "note": "Peter 13 Dec 2026 active on three_odds/goal_rush, top_5 shadow; Peter 15 Dec 2026 priority-first: Tier A, Tier B/measured-rich, measured-ok/strong, unmeasured fill, measured-low excluded unless strong or pool <3. Registry measured from settled history sample>=100. Kill switch restores prior ranking.",
    "weights": {
     "three_odds": {
      "A": 1.5,
@@ -513,7 +513,10 @@
     "three_odds",
     "goal_rush"
    ]
-  }
+  },
+  "family_cap": 0.35,
+  "handicap_cap": 0.35,
+  "family_cap_note": "15 Dec 2026 audit slice 3: post-backfill gate caps any market family at 35% of a general slip (definition slips exempt) and handicap families combined at 35% of every slip; band ceilings and shortfall notes enforced on the final booked composition."
  },
  "retired": [
   "strongest_5",

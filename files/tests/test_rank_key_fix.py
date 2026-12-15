@@ -71,7 +71,9 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
         cats, err = rc.load_slip_categories()
         self.assertIsNone(err)
         by = {v["eventId"]: v for v in verdicts}
-        return rc.slip_rank_keys(cats[cat_name], legs, by)
+        cat = cats[cat_name]
+        return rc.slip_rank_keys(cat, rc.effective_rank_key(cat),
+                                 legs, by)
 
     def test_flags_on_builder_order_passes_checker(self):
         self.set_flags(True)
@@ -80,8 +82,8 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
         self.assertEqual([v["eventId"] for v in ranked],
                          ["sr:match:2", "sr:match:3", "sr:match:1"])
         legs = [merge_early.leg(v) for v in ranked]
-        keys, label = self.checker_keys("overnight", legs, vs)
-        self.assertEqual(keys, sorted(keys), label)
+        keys = self.checker_keys("overnight", legs, vs)
+        self.assertEqual(keys, sorted(keys))
 
     def test_flags_off_builder_order_passes_checker(self):
         # Legacy combined_score: builder final sort is labelled-score
@@ -91,8 +93,8 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
         vs = self.legs()
         ranked = merge_early.ranked_verdicts("overnight", vs)
         legs = [merge_early.leg(v) for v in ranked]
-        keys, label = self.checker_keys("overnight", legs, vs)
-        self.assertEqual(keys, sorted(keys), label)
+        keys = self.checker_keys("overnight", legs, vs)
+        self.assertEqual(keys, sorted(keys))
         self.assertEqual(ranked[-1]["eventId"], "sr:match:1")
 
     def test_family_haircut_swap_flags_on(self):
@@ -124,8 +126,11 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
         for d in ("2026-12-13", "2026-12-14"):
             base = f"/home/hatch/workspace/daily-runs/{d}"
             pre = os.path.join(base, "early_slips.json.pre-watcher-sort-bak")
-            if not os.path.exists(pre):
-                self.skipTest(f"evidence absent {pre}")
+            evidence = [pre,
+                        os.path.join(base, "early_verdicts.json"),
+                        os.path.join(base, "early_slips.json")]
+            if not all(os.path.exists(p) for p in evidence):
+                self.skipTest(f"evidence absent under {base}")
             doc = json.load(open(pre))
             vd = json.load(open(os.path.join(base, "early_verdicts.json")))
             vs = vd["verdicts"] if isinstance(vd, dict) else vd
@@ -137,7 +142,8 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
                     continue
                 cat = cats["overnight" if slip["name"] == "Overnight"
                            else "nonsenior"]
-                keys, _ = rc.slip_rank_keys(cat, legs, by)
+                keys = rc.slip_rank_keys(
+                    cat, rc.effective_rank_key(cat), legs, by)
                 self.assertNotEqual(keys, sorted(keys),
                                     f"{d} {slip['name']} should reproduce")
                 shared = sorted(legs, key=lambda l: rc.category_rank_key(

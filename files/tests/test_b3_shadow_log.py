@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """B3 shadow log (option A prep, 14 Dec 2026): record-only logging
 of would-be swaps clause (B3) blocks. B3 stays; no action changes.
+Schema b3_shadow/2 (writer fix): every row is a complete pair --
+blocked target vs shipped leg (winner on SWAP, original on
+KEEP_LABELLED), settlement halves for both legs.
 
 Run targeted only:
   cd files && python3 -m unittest tests.test_b3_shadow_log -v
@@ -51,6 +54,36 @@ def decide(cands, sink, event=EVENT, v=None):
         b3_shadow_sink=sink)
 
 
+def assert_pair_complete(case, rec):
+    """The decision bar's pair: both legs fully identified, both
+    settlement halves present. Fake-row proof for KEEP and SWAP."""
+    case.assertEqual(rec["schema"], "b3_shadow/2")
+    case.assertTrue(rec["event_id"])
+    case.assertIsNotNone(rec["chat_gain_pts"])
+    case.assertIsNotNone(rec["rule25_ev_pts"])
+    for leg_name in ("target", "shipped"):
+        leg = rec[leg_name]
+        case.assertIsNotNone(leg, leg_name)
+        for field in ("market", "outcome", "specifier",
+                      "market_id", "family", "implied_prob", "edge"):
+            case.assertIn(field, leg, (leg_name, field))
+        for field in ("market", "outcome", "specifier",
+                      "market_id", "family"):
+            case.assertIn(field, leg, (leg_name, field))
+            case.assertIsNotNone(leg[field], (leg_name, field))
+        case.assertGreater(leg["odds"], 1.0, leg_name)
+        case.assertIsNotNone(leg["chat"], leg_name)
+    settle = rec["settlement"]
+    case.assertEqual(settle["status"], "pending")
+    for half in ("blocked", "shipped"):
+        case.assertEqual(
+            set(settle[half]),
+            {"result", "closing_odds", "closing_implied_prob"}, half)
+        case.assertIsNone(settle[half]["result"], half)
+        case.assertIsNone(settle[half]["closing_odds"], half)
+        case.assertIsNone(settle[half]["closing_implied_prob"], half)
+
+
 class TestB3ShadowRecord(unittest.TestCase):
     def test_blocked_dnb_recorded_action_unchanged(self):
         sink = []
@@ -72,8 +105,16 @@ class TestB3ShadowRecord(unittest.TestCase):
         self.assertEqual(rec["action_taken"], "KEEP_LABELLED")
         self.assertTrue(rec["would_have_swapped"])
         self.assertEqual(rec["settlement"]["status"], "pending")
-        self.assertIsNone(rec["settlement"]["result"])
-        self.assertIsNone(rec["settlement"]["closing_odds"])
+        self.assertNotIn("result", rec["settlement"])  # /2: per-leg
+        self.assertNotIn("closing_odds", rec["settlement"])
+        # KEEP_LABELLED: shipped leg is the original pick, copied.
+        self.assertEqual(rec["shipped"]["market"], "Over/Under")
+        self.assertEqual(rec["shipped"]["outcome"], "Over 2.5")
+        self.assertEqual(rec["shipped"]["odds"], 2.0)
+        self.assertEqual(rec["shipped"]["chat"],
+                         rec["original"]["chat"])
+        self.assertIsNot(rec["shipped"], rec["original"])
+        assert_pair_complete(self, rec)
 
     def test_blocked_double_chance_recorded(self):
         sink = []
@@ -84,6 +125,7 @@ class TestB3ShadowRecord(unittest.TestCase):
         self.assertEqual(action, "KEEP_LABELLED")
         self.assertEqual([r["family"] for r in sink],
                          ["double_chance"])
+        assert_pair_complete(self, sink[0])
 
     def test_no_sink_default_records_nothing_and_same_action(self):
         action, target, _trig, _r = gv.decide_goal_action(
@@ -133,6 +175,17 @@ class TestB3ShadowRecord(unittest.TestCase):
         self.assertTrue(sink[0]["would_have_swapped"])
         self.assertLess(sink[0]["winner_chat_gain_pts"],
                         sink[0]["chat_gain_pts"])
+        # SWAP: shipped leg is the winner, not the original.
+        shipped = sink[0]["shipped"]
+        self.assertEqual(shipped["market"], "1X2")
+        self.assertEqual(shipped["outcome"], "Home")
+        self.assertEqual(shipped["odds"], 1.40)
+        self.assertEqual(shipped["market_id"], "1")
+        self.assertEqual(shipped["implied_prob"], 65.0)
+        self.assertEqual(shipped["chat"], winner["chat"])
+        self.assertNotEqual(shipped["market"],
+                            sink[0]["original"]["market"])
+        assert_pair_complete(self, sink[0])
 
     def test_under_pivot_block_recorded(self):
         sink = []
@@ -141,6 +194,42 @@ class TestB3ShadowRecord(unittest.TestCase):
         self.assertEqual((action, trigger), ("KEEP_LABELLED", "S5"))
         self.assertEqual(len(sink), 1)
         self.assertTrue(sink[0]["under_pivot"])
+
+
+class TestB3ShadowFinalize(unittest.TestCase):
+    def _swap_sink(self):
+        winner = {"market": "1X2", "outcome": "Home", "market_id": "1",
+                  "specifier": "", "odds": 1.40, "probability": 0.70,
+                  "implied_prob": 65.0, "edge": 0.0, "family": "1x2",
+                  "confidence": 70.0, "combined_score": 50.0}
+        sink = []
+        action, target, _t, _r = decide([dnb_target(), winner], sink)
+        self.assertEqual(action, "SWAP")
+        return sink, target
+
+    def test_reverted_swap_restamps_shipped_to_original(self):
+        # Target-audit / pool gate reverts: original shipped.
+        sink, _target = self._swap_sink()
+        would = sink[0]["would_have_swapped"]
+        gv._finalize_b3_shadow(sink, "KEEP_LABELLED", None)
+        rec = sink[0]
+        self.assertEqual(rec["action_taken"], "KEEP_LABELLED")
+        self.assertTrue(rec["swap_reverted"])
+        self.assertEqual(rec["shipped"]["market"], "Over/Under")
+        self.assertEqual(rec["shipped"]["odds"], 2.0)
+        # Ranking counterfactual untouched by the revert.
+        self.assertEqual(rec["would_have_swapped"], would)
+        assert_pair_complete(self, rec)
+
+    def test_confirmed_swap_finalize_keeps_winner(self):
+        sink, target = self._swap_sink()
+        gv._finalize_b3_shadow(sink, "SWAP", target)
+        rec = sink[0]
+        self.assertEqual(rec["action_taken"], "SWAP")
+        self.assertFalse(rec["swap_reverted"])
+        self.assertEqual(rec["shipped"]["market"], "1X2")
+        self.assertEqual(rec["shipped"]["chat"], target["chat"])
+        assert_pair_complete(self, rec)
 
 
 class TestB3ShadowKillSwitchAndFailOpen(unittest.TestCase):
@@ -178,9 +267,12 @@ class TestB3ShadowWriter(unittest.TestCase):
                 lines = [json.loads(x) for x in fh]
         self.assertEqual(len(lines), 2)  # header + 1 row, no append
         self.assertEqual(lines[0]["kind"], "b3_shadow")
+        self.assertEqual(lines[0]["schema"], "b3_shadow/2")
         self.assertEqual(lines[0]["rows"], 1)
+        self.assertEqual(lines[1]["schema"], "b3_shadow/2")
         self.assertEqual(lines[1]["run_date"], "2026-12-14")
         self.assertEqual(lines[1]["settlement"]["status"], "pending")
+        assert_pair_complete(self, lines[1])
 
     def test_early_prefix_and_empty_and_kill_switch(self):
         with tempfile.TemporaryDirectory() as tmp:

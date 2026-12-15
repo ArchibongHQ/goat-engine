@@ -93,9 +93,12 @@ class TestBatchC(unittest.TestCase):
         assert v["score_breakdown"]["news"] == 40
 
     def test_board_rates(self):
+        # Truth slice 15 Dec 2026: counts recompute from shipped
+        # market/outcome, so the non-exact fixture ships a
+        # different outcome, not only a False stored flag.
         vs = [sel(story_exact_match=True,
                   engine_selfcheck={"outcome": "CONTRADICTED"}),
-              sel(story_exact_match=False,
+              sel(story_exact_match=False, outcome="Over 1.5",
                   engine_selfcheck={"outcome": "UNVERIFIED"})]
         r = dh.board_rates(vs)
         assert r["story_exact_match"] == 1 and r["selfcheck_agree"] == 0

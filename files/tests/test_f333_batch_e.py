@@ -2,6 +2,7 @@
 guard, verifier label split, family edge audit."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from engine import phase5_checks
 class RegenCodesTest(unittest.TestCase):
     def _board(self, html):
         td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
         codes = {"codes": {"3 odds": "AAA111", "9.59 odds": "BBB222"}}
         cp = os.path.join(td, "codes.json")
         rp = os.path.join(td, "report.html")
@@ -48,9 +50,12 @@ class RegenCodesTest(unittest.TestCase):
 
 
 def _entry(artifact, channel, status, when):
-    return {"run_date": "2026-12-11", "artifact": artifact,
-            "chat_id": channel, "status": status,
-            "created_at_utc": when, "updated_at_utc": when}
+    entry = {"run_date": "2026-12-11", "artifact": artifact,
+             "chat_id": channel, "status": status,
+             "created_at_utc": when, "updated_at_utc": when}
+    if str(channel).startswith("main:"):
+        entry["evidence"] = "presented [presentation_id: p1]"
+    return entry
 
 
 class LedgerFreshnessTest(unittest.TestCase):

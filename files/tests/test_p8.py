@@ -1050,7 +1050,12 @@ class TestS6Swap(unittest.TestCase):
         red["checks"]["D5"] = {"status": "DISAGREE", "gap_pp": 25.0}
         red["checks"]["D6"] = {"status": "DISAGREE", "ev_mm": -12.0}
         red["web_fact_confirmed"] = False
-        action, rec = decide(ev, v, enrichment, consensus, red)
+        # Pin S1-before-S6 precedence itself: the R23 lower-bound
+        # gate (14 Dec audit-live, pinned in test_audit_live_wiring)
+        # would block this fixture's S1 target on EV lower bound.
+        with mock.patch.dict(os.environ,
+                             {"GOAT_AUDIT_VERIFIER_LB": "0"}):
+            action, rec = decide(ev, v, enrichment, consensus, red)
         self.assertEqual(action, "swap")
         self.assertEqual(rec["trigger"], "S1")
         self.assertNotIn("s6_evaluation", red)

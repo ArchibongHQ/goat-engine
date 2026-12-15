@@ -53,6 +53,8 @@ class F348(unittest.TestCase):
   leg=slip_builder._tier1_synthetic_leg(x,r)
   # F-351: leg-level labels for the Tier 1 leg itself (Over 1.5 vs
   # story Handicap Away = unaligned), not inherited verdict labels.
-  self.assertEqual(leg["gate_labels"],["story_unaligned"])
+  # One-probability truth: c_hat 70 at 1.25 is EV -12.5, so
+  # negative_ev is a truthful leg label beside story_unaligned.
+  self.assertEqual(leg["gate_labels"],["negative_ev","story_unaligned"])
   self.assertTrue(leg["board_slip_eligible"])
 if __name__=="__main__": unittest.main()

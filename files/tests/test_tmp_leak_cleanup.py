@@ -85,15 +85,20 @@ class ScratchTmpTest(unittest.TestCase):
                 os.environ["GOAT_TEST_TMPDIR"] = old
 
 
-# Largest bare-mkdtemp leakers swept 14 Dec 2026 (batch 1, 43 sites;
-# batch 3, every remaining file with >=2 sites, 31 sites in 13 files):
+# Bare-mkdtemp leakers swept 14 Dec 2026 (batch 1, 43 sites in the
+# six largest files; batch 3, every remaining file with >=2 sites,
+# 31 sites in 13 files; batch 4, the single-site files, 46 files):
 # every mkdtemp() in these files must register an addCleanup(rmtree)
-# so a targeted unittest run (which bypasses run_tests.py's scratch
-# sweep) cannot leak run dirs into tests/tmp/, a workspace scratch
-# tree, or /tmp. Batch-3 files that already removed their dirs in
-# tearDown/finally are pinned to the same rule so a setUp failure (or
-# a future site) cannot silently leak; the two run_validator helpers
-# have no self, so they use TemporaryDirectory instead of mkdtemp.
+# (addClassCleanup for setUpClass) so a targeted unittest run (which
+# bypasses run_tests.py's scratch sweep) cannot leak run dirs into
+# tests/tmp/, a workspace scratch tree, or /tmp. Files that already
+# removed their dirs in tearDown/finally/close are pinned to the same
+# rule so a setUp failure (or a future site) cannot silently leak;
+# helpers with no self use TemporaryDirectory instead of mkdtemp, so
+# a swept file may have zero mkdtemp sites left. Batch 2 (eight
+# 3-site files) is in flight separately and joins this list when it
+# lands; run_tests.py is excluded (its scratch_tmp context manager
+# removes its own dir, pinned behaviourally above).
 _SWEPT_FILES = (
     "test_closing_odds_h3.py",   # 12 sites, dir=TMPROOT (tests/tmp)
     "test_closing_odds_f1.py",   # 11 sites, dir=TMPROOT
@@ -115,6 +120,54 @@ _SWEPT_FILES = (
     "test_selfcheck_swap_gate.py",  # 2 sites, bare /tmp, no cleanup
     "test_t30m_snapshot_driver.py",  # 2 sites, dir=TMPROOT, no cleanup
     "test_validate_board.py",    # 1 site + TemporaryDirectory helper
+    # Batch 4: single-site files (1 site each unless noted).
+    "test_a8_ratification.py",  # TemporaryDirectory helper, no self
+    "test_book_scripts.py",
+    "test_book_slips_api.py",
+    "test_call_counter.py",
+    "test_checklist_fresh_fails.py",
+    "test_closing_odds_c1.py",
+    "test_corners_coverage.py",
+    "test_create_whatsapp_jobs.py",
+    "test_d21_booker_keying.py",
+    "test_d71_f233_specifier.py",  # TemporaryDirectory helper, was finally only
+    "test_d77_booking_fix.py",
+    "test_delta_process_verifier.py",  # TemporaryDirectory helper, no self
+    "test_e2_real_shape.py",  # test.addCleanup in _FakeHelper
+    "test_enrich_v2_zero_target.py",
+    "test_f260_overnight_carry.py",
+    "test_f273_coverage_date.py",
+    "test_f317_delivery_completeness.py",
+    "test_f320_wa_main_ledger.py",
+    "test_f333_batch_e.py",
+    "test_f340_stream_refresh.py",  # was lambda __import__ cleanup
+    "test_f5a_sharp_harden.py",  # test.addCleanup in _FakeHelper
+    "test_fix2_f8.py",  # addClassCleanup, setUpClass
+    "test_fix3_c7.py",
+    "test_generate_checklist_template.py",
+    "test_goal_verifier_promote.py",
+    "test_goat_verify.py",
+    "test_item2_manifest.py",
+    "test_item3_acceptance.py",
+    "test_merge_main_ev_clobber.py",
+    "test_ne13_family_scores.py",
+    "test_ne18_checklist_regen.py",
+    "test_ne9_run_logging.py",  # 1 site, cleanup at both call sites
+    "test_oddspapi_counting_boundary.py",  # test.addCleanup in _FakeHelper
+    "test_p0_live_board_rendering.py",
+    "test_p0_live_doctrine_validator.py",  # TemporaryDirectory helper, no self
+    "test_p0_live_integration.py",
+    "test_phase2_d67_fixes.py",  # addClassCleanup, setUpClass
+    "test_phase2_story_first.py",
+    "test_phase5_verifier_foldin.py",
+    "test_reader.py",
+    "test_scored_share.py",
+    "test_sidecar_archive.py",
+    "test_sync_run_folder.py",
+    "test_venn_abers_bins.py",
+    "test_verifier_agent.py",
+    "test_wa_deliver.py",
+    "test_preflight.py",  # already clean, pinned here too
 )
 
 
@@ -123,7 +176,7 @@ class SweptFilesCleanupTest(unittest.TestCase):
         for name in _SWEPT_FILES:
             with open(os.path.join(HERE, name)) as f:
                 tree = ast.parse(f.read(), name)
-            mkdtemps = cleanups = 0
+            mkdtemps = cleanups = tempdirs = 0
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
                     continue
@@ -131,11 +184,15 @@ class SweptFilesCleanupTest(unittest.TestCase):
                 if isinstance(func, ast.Attribute) and func.attr == "mkdtemp":
                     mkdtemps += 1
                 elif (isinstance(func, ast.Attribute)
-                      and func.attr == "addCleanup" and node.args
+                      and func.attr == "TemporaryDirectory"):
+                    tempdirs += 1
+                elif (isinstance(func, ast.Attribute)
+                      and func.attr in ("addCleanup", "addClassCleanup")
+                      and node.args
                       and isinstance(node.args[0], ast.Attribute)
                       and node.args[0].attr == "rmtree"):
                     cleanups += 1
-            self.assertGreater(mkdtemps, 0, name)
+            self.assertGreater(mkdtemps + tempdirs, 0, name)
             self.assertGreaterEqual(
                 cleanups, mkdtemps,
                 f"{name}: {mkdtemps} mkdtemp() but only {cleanups} "

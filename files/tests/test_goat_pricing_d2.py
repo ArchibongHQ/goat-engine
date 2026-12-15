@@ -19,7 +19,7 @@ COVENTRY = [2.44, 3.59, 3.03]
 
 class TestLiveIsPower(unittest.TestCase):
     def test_live_method_is_power(self):
-        self.assertEqual(g.LIVE_DEVIG_METHOD, "power")
+        self.assertEqual(g.LIVE_DEVIG_METHOD, "shin (3-way) / power")
         self.assertEqual(g.SHADOW_DEVIG_METHOD, "oo_epc")
         self.assertEqual(g.LEGACY_DEVIG_METHOD, "proportional")
 
@@ -51,7 +51,9 @@ class TestLiveIsPower(unittest.TestCase):
 
     def test_devig_live_record(self):
         rec = g.devig_live(COVENTRY)
-        self.assertEqual(rec["method"], "power")
+        # P0 LIVE 14 Dec 2026: Shin for 3-way books, power otherwise.
+        self.assertEqual(rec["method"], "shin")
+        self.assertEqual(g.devig_live(COVENTRY[:2])["method"], "power")
         self.assertTrue(rec["decides"])
         self.assertAlmostEqual(rec["overround"], 0.018421, places=5)
         self.assertAlmostEqual(rec["booksum"], 1.018421, places=5)
@@ -67,7 +69,7 @@ class TestOoEpcShadow(unittest.TestCase):
         rec = g.oo_epc_shadow(COVENTRY)
         self.assertEqual(rec["method"], "oo_epc")
         self.assertFalse(rec["decides"])
-        self.assertEqual(rec["live_method"], "power")
+        self.assertEqual(rec["live_method"], "shin")  # 3-way live = Shin
         self.assertAlmostEqual(sum(rec["probabilities"]), 1.0, places=5)
         self.assertAlmostEqual(sum(rec["live_probabilities"]), 1.0, places=5)
 
@@ -129,7 +131,7 @@ class TestDevigTrialRecord(unittest.TestCase):
         rec = g.devig_trial_record(rows)
         self.assertEqual(rec["status"], "insufficient_data")
         self.assertIsNone(rec["winner"])
-        self.assertEqual(rec["live_method"], "power")
+        self.assertEqual(rec["live_method"], "shin")  # 3-way live = Shin
         self.assertIn("ONLY if it wins", rec["switch_rule"])
 
     def test_trial_judges_at_min_n_without_switching_live(self):
@@ -137,7 +139,7 @@ class TestDevigTrialRecord(unittest.TestCase):
         rec = g.devig_trial_record(rows)
         self.assertEqual(rec["status"], "ok")
         self.assertIsNotNone(rec["winner"])
-        self.assertEqual(rec["live_method"], "power")
+        self.assertEqual(rec["live_method"], "shin")  # 3-way live = Shin
         for m in ("power", "oo_epc", "proportional"):
             self.assertIsNotNone(rec["methods"][m])
 

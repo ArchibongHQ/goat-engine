@@ -9,6 +9,7 @@ Run (from files/): python3 -m pytest tests/test_checklist_fresh_fails.py
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -39,25 +40,57 @@ class T(unittest.TestCase):
 
 
     def test_corners_phase2_exemption_warns_not_fails(self):
-        os.environ["GOAT_PHASE2_STORY_FIRST"] = "1"
+        # 97d7794: the exemption is RECORDED on the leg at selection
+        # time (phase2_corners_exempt + step_down_reason), never
+        # re-derived from ambient env. A stamped leg WARNs with or
+        # without the flag; an unstamped leg FAILs even with it set.
+        # Env is restored in finally: the old version set the flag,
+        # asserted, then popped -- on failure the flag leaked into
+        # later tests in the same process (see test_d75 corners leg).
         from story_validator import check_story_rules
-        v = {"eventId": "sr:match:1", "story": "CORNERS",
-             "selection": {"story": "CORNERS", "market": "Team Corners",
-                           "line": 2.5, "line_selected": 2.5,
-                           "line_distance": 4.5, "step_down_reason": None},
-             "legs": [{"story": "CORNERS", "market": "Team Corners", "line": 2.5},
-                      {"story": "CORNERS", "market": "Team Corners", "line": 4.5}]}
-        fails, warns = check_story_rules([v])
-        assert not [f for f in fails if f.startswith(("V-L1", "V-L2"))], fails
-        assert [w for w in warns if w.startswith(("V-L1", "V-L2"))], warns
-        os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
-        fails, _ = check_story_rules([v])
-        assert [f for f in fails if f.startswith(("V-L1", "V-L2"))], fails
+        def verdict(stamped):
+            sel = {"story": "CORNERS", "market": "Team Corners",
+                   "line": 2.5, "line_selected": 2.5,
+                   "line_distance": 4.5, "step_down_reason": None}
+            if stamped:
+                sel["phase2_corners_exempt"] = True
+                sel["step_down_reason"] = (
+                    "Phase 2 story-first corners exemption "
+                    "(GOAT_PHASE2_STORY_FIRST on at selection): "
+                    "selected line 2.5 vs distance line 4.5")
+            return {"eventId": "sr:match:1", "story": "CORNERS",
+                    "selection": sel,
+                    # Full ladder: V-L1 counts rungs, so 2.5 vs 4.5
+                    # needs the 3.5 rung recorded to be >1 rung below.
+                    "legs": [{"story": "CORNERS", "market": "Team Corners",
+                              "line": line}
+                             for line in (2.5, 3.5, 4.5)]}
+        saved = os.environ.get("GOAT_PHASE2_STORY_FIRST")
+        try:
+            for flag in (None, "1"):
+                if flag is None:
+                    os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+                else:
+                    os.environ["GOAT_PHASE2_STORY_FIRST"] = flag
+                fails, warns = check_story_rules([verdict(stamped=True)])
+                assert not [f for f in fails
+                            if f.startswith(("V-L1", "V-L2"))], fails
+                assert [w for w in warns
+                        if w.startswith(("V-L1", "V-L2"))], warns
+                fails, _ = check_story_rules([verdict(stamped=False)])
+                assert [f for f in fails
+                        if f.startswith(("V-L1", "V-L2"))], fails
+        finally:
+            if saved is None:
+                os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+            else:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = saved
 
 
     def test_verify_booked_codes_category_and_alt_legs(self):
         from engine_selfcheck import verify_booked_codes
         run = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
         json.dump({"codes": {"9.59 odds": "ABC123"},
                    "slips": [{"category": "hundred_odds",
                               "display_name": "9.59 odds", "code": "ABC123"}]},

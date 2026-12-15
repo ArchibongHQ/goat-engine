@@ -53,12 +53,69 @@ def bin_definition_digest(definition):
     return hashlib.sha256(blob).hexdigest()
 
 
+ENV_PATH = "GOAT_HYPOTHESIS_REGISTRY"
+
+
+def candidate_paths(run_dir=None, env=None):
+    """Where the registry may live, in order. The module is copied
+    flat into each daily run folder but karpathy-loop/ is not, so the
+    module-relative DEFAULT_PATH alone died FileNotFoundError on the
+    14 Dec board. Search: explicit env override, the run folder,
+    beside this module (repo/live files layout)."""
+    env = os.environ if env is None else env
+    paths = []
+    if env.get(ENV_PATH):
+        paths.append(env[ENV_PATH])
+    if run_dir:
+        paths.append(os.path.join(run_dir, "karpathy-loop",
+                                  "hypothesis_registry.json"))
+    paths.append(DEFAULT_PATH)
+    seen, out = set(), []
+    for p in paths:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+def resolve_path(run_dir=None, env=None):
+    """First existing registry path, or None."""
+    for p in candidate_paths(run_dir, env):
+        if os.path.exists(p):
+            return p
+    return None
+
+
 def load(path=DEFAULT_PATH):
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            "hypothesis registry not found at %s -- searched path "
+            "does not exist; set %s or place the file at "
+            "karpathy-loop/hypothesis_registry.json beside the "
+            "module / in the run folder (fail-loud: an absent "
+            "registry must never read as zero hypotheses)"
+            % (path, ENV_PATH))
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
 
 
+def load_resolved(run_dir=None, env=None):
+    """(registry, path, searched). Fail-loud when absent everywhere:
+    FileNotFoundError naming every searched path."""
+    searched = candidate_paths(run_dir, env)
+    path = resolve_path(run_dir, env)
+    if path is None:
+        raise FileNotFoundError(
+            "hypothesis registry not found; searched: %s -- set %s "
+            "or sync karpathy-loop/hypothesis_registry.json into "
+            "the run folder (fail-loud, never zero hypotheses by "
+            "default)" % (", ".join(searched), ENV_PATH))
+    return load(path), path, searched
+
+
 def save(registry, path=DEFAULT_PATH):
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(registry, fh, indent=1, sort_keys=True)

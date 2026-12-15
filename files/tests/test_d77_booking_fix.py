@@ -36,6 +36,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -198,12 +199,12 @@ def _leg_for(eid):
         return {"eventId": eid, "home": home, "away": away,
                 "market": "Over/Under", "market_id": "18",
                 "specifier": "total=1.5", "outcome": "Over 1.5",
-                "odds": 1.50}
+                "odds": 1.50, "c_hat": 92.0, "lb_ev": 0.05}
     ev = EVENTS[eid]
     odds = ev["markets"][0]["outcomes"][0]["odds"]
     return {"eventId": eid, "home": home, "away": away,
             "market": "1X2", "market_id": "1", "specifier": "",
-            "outcome": "Home", "odds": odds}
+            "outcome": "Home", "odds": odds, "c_hat": 92.0, "lb_ev": 0.05}
 
 
 def _slips_9dec():
@@ -225,6 +226,7 @@ def _slips_9dec():
 class D77Case(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         # main() takes the date from the run-dir basename: 9 Dec,
         # the date of the incident.
         self.run_dir = os.path.join(self.dir, "2026-12-09")

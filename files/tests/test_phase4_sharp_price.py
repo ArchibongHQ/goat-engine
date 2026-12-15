@@ -42,7 +42,9 @@ import slip_builder
 FLAG_ENV = "GOAT_PHASE4_PRICE_BLIND_RANKING"
 REGEN_TIME = "2026-12-03 08:00:00+01:00"
 
-APPROVED = ["three_odds", "hundred_odds", "thousand_odds",
+# Goal Rush joined 13 Dec 2026 (Peter 21:43 WAT, duplicate of
+# three_odds, max 50): built board flag-OFF is 13 slips.
+APPROVED = ["three_odds", "goal_rush", "hundred_odds", "thousand_odds",
             "lottery_ticket", "twenty_thousand_odds", "defensible_10",
             "match_result_10", "halves_10", "corners_10", "xg_10",
             "nonsenior", "overnight"]

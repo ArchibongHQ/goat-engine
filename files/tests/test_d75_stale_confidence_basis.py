@@ -95,12 +95,21 @@ class D75Cluster1Case(unittest.TestCase):
         # The re-checked confidences in the table above are the fitted
         # recomputation from raw_prob; pin them to the live module so
         # a future band flip fails loudly here instead of silently.
-        for row in CLUSTER1:
-            with self.subTest(event=row[0]):
-                _eid, fam, _o, raw, imp, _r, thin, _pw, fit = row
-                got = gs.confidence_from_raw(
-                    raw, imp, corner=(fam == "corners"), thin=thin)
-                self.assertAlmostEqual(got, fit, delta=0.6)
+        # The table is the flag-OFF basis (corners leg includes the
+        # -4 corner discount), so pin hermetically: with
+        # GOAT_PHASE2_STORY_FIRST leaked/set, sr:match:77435268 reads
+        # 80.378 instead of 76.378 and this pin false-fails.
+        saved = os.environ.pop("GOAT_PHASE2_STORY_FIRST", None)
+        try:
+            for row in CLUSTER1:
+                with self.subTest(event=row[0]):
+                    _eid, fam, _o, raw, imp, _r, thin, _pw, fit = row
+                    got = gs.confidence_from_raw(
+                        raw, imp, corner=(fam == "corners"), thin=thin)
+                    self.assertAlmostEqual(got, fit, delta=0.6)
+        finally:
+            if saved is not None:
+                os.environ["GOAT_PHASE2_STORY_FIRST"] = saved
 
 
 class D75Cluster2Case(unittest.TestCase):

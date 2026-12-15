@@ -681,7 +681,7 @@ def _leg_key(x):
 
 def categories(vs, full, cfg, regen_time=None, events=None,
                enrichment=None, stakes_parsed_path=None, stakes_as_of=None,
-               team_mapping=None, story_verdicts=None):
+               team_mapping=None, story_verdicts=None, run_dir=None):
     """Build every configured slip from verdicts + merge board lists.
 
     Delegates entirely to slip_builder (slips_config.json is the only
@@ -717,7 +717,8 @@ def categories(vs, full, cfg, regen_time=None, events=None,
                                      stakes_parsed_path=stakes_parsed_path,
                                      stakes_as_of=stakes_as_of,
                                      team_mapping=team_mapping,
-                                     story_verdicts=story_verdicts)
+                                     story_verdicts=story_verdicts,
+                                     run_dir=run_dir)
     cats = {name: info["legs"] for name, info in built.items()}
     singles = slip_builder.singles_categories(cfg)
     top10 = []
@@ -752,6 +753,7 @@ def categories(vs, full, cfg, regen_time=None, events=None,
 # ---------------------------------------------------------------------------
 
 _BIND_SPEC_KV_RE = re.compile(r"^(total|line|hcp)\s*=\s*(-?\d+(?:\.\d+)?)$")
+_BIND_SPEC_HCP_XY_RE = re.compile(r"^hcp\s*=\s*(\d+)\s*:\s*(\d+)$")
 _BIND_SPEC_BARE_RE = re.compile(r"^(-?\d+(?:\.\d+)?)$")
 _BIND_OVER_UNDER_RE = re.compile(r"^(Over|Under)\s+(-?\d+(?:\.\d+)?)$")
 _BIND_HCP_PAREN_RE = re.compile(r"^(Home|Away)\s*\(\s*([+-]?\d+(?:\.\d+)?)\s*\)$")
@@ -767,6 +769,11 @@ def _bind_parse_specifier_line(specifier):
     text = str(specifier).strip()
     if not text:
         return None, None
+    m = _BIND_SPEC_HCP_XY_RE.match(text)
+    if m:
+        # 3-way dialect hcp=X:Y: home starts X, away Y, so the
+        # home-signed line is X-Y (hcp=0:1 == hcp=-1, 15 Dec).
+        return "hcp", float(int(m.group(1)) - int(m.group(2)))
     m = _BIND_SPEC_KV_RE.match(text)
     if m:
         return ("total" if m.group(1) in ("total", "line") else "hcp",
@@ -800,6 +807,9 @@ def _bind_entry_line(market, outcome_desc=None):
 
     def _from_desc(text):
         text = str(text).strip()
+        m = re.match(r"^(Home|Draw|Away)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)$", text)
+        if m:
+            return "hcp", float(int(m.group(2)) - int(m.group(3)))
         m = _BIND_OVER_UNDER_RE.match(text)
         if m:
             return "total", float(m.group(2))
@@ -1135,7 +1145,8 @@ def main():
                                        stakes_parsed_path=stakes_parsed_path,
                                        stakes_as_of=stakes_as_of,
                                        team_mapping=team_mapping,
-                                       story_verdicts=story_verdicts)
+                                       story_verdicts=story_verdicts,
+                                       run_dir=RUN)
     print("bookable legs:", len(bookable))
     for name, legs in cats.items():
         print(f"  {name}: {len(legs)} legs")

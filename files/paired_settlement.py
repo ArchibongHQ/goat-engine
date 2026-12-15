@@ -78,9 +78,24 @@ def enabled(env=None):
     return str(val).strip().lower() not in ("0", "off", "false", "no", "")
 
 
+def _is_synthetic_leg(leg):
+    try:
+        import goals_rich_harm_monitor as _harm
+        return _harm.is_synthetic_event_id(
+            (leg or {}).get("eventId")) or bool(
+                isinstance(leg, dict) and leg.get("synthetic"))
+    except Exception:
+        return False
+
+
 def leg_record(leg):
-    """One paired leg in feed shape, or None if unusable."""
+    """One paired leg in feed shape, or None if unusable.
+
+    Synthetic/test event ids are unusable in the live feed: they
+    are quarantined by the caller count, never written as live."""
     if not isinstance(leg, dict) or not leg.get("eventId"):
+        return None
+    if _is_synthetic_leg(leg):
         return None
     odds = leg.get("odds")
     if not isinstance(odds, (int, float)):
@@ -131,9 +146,19 @@ def paired_rows(date, category, with_legs, without_legs,
         with_recs, without_recs)
     rows = []
     for slot, (w, wo) in enumerate(pairs):
+        # Identical with/without legs: diff 0 by construction, no
+        # information about goals-rich. Recorded for audit, marked
+        # informative=False so the harm monitor never counts it
+        # toward the 30-unit gate (15 Dec audit slice E).
+        informative = not (
+            w["eventId"] == wo["eventId"]
+            and w["market"] == wo["market"]
+            and w["outcome"] == wo["outcome"]
+            and w["specifier"] == wo["specifier"])
         rows.append({"date": str(date), "category": category,
                      "slot": slot, "status": "pending",
-                     "source": source, "with": w, "without": wo})
+                     "source": source, "informative": informative,
+                     "with": w, "without": wo})
     return rows, unpaired_with, unpaired_without
 
 
@@ -163,12 +188,27 @@ def record_pending(run_dir, date, category, with_legs, without_legs,
         return None
     rows, unpaired_with, unpaired_without = paired_rows(
         date, category, with_legs, without_legs)
+    quarantined = sum(
+        1 for leg in list(with_legs or []) + list(without_legs or [])
+        if _is_synthetic_leg(leg))
+    # One synthetic pair is one quarantined unit, not two legs.
+    quarantined = (quarantined + 1) // 2 if quarantined else 0
     path = os.path.join(run_dir, PENDING_NAME)
-    kept = [r for r in _read_jsonl(path)
-            if not (r.get("date") == str(date)
-                    and r.get("category") == category)]
+    kept = []
+    for r in _read_jsonl(path):
+        if r.get("date") == str(date) and r.get("category") == category:
+            continue
+        try:
+            import goals_rich_harm_monitor as _harm
+            if _harm.is_synthetic_row(r):
+                quarantined += 1
+                continue  # removed from the live feed, quarantined
+        except Exception:
+            pass
+        kept.append(r)
     _write_jsonl(path, kept + rows)
     return {"category": category, "paired": len(rows),
+            "quarantined_synthetic": quarantined,
             "unpaired_with": unpaired_with,
             "unpaired_without": unpaired_without, "path": path}
 
@@ -238,6 +278,12 @@ def settle_paired_rows(pending, lookup, scores_by_id):
     """Settled harm-monitor rows + still-pending count. Pure."""
     settled, still_pending = [], 0
     for row in pending or []:
+        try:
+            import goals_rich_harm_monitor as _harm
+            if _harm.is_synthetic_row(row):
+                continue  # quarantined: never settles as live
+        except Exception:
+            pass
         w_res, w_profit = _leg_profit(row["with"], lookup, scores_by_id)
         wo_res, wo_profit = _leg_profit(row["without"], lookup,
                                          scores_by_id)
@@ -248,6 +294,7 @@ def settle_paired_rows(pending, lookup, scores_by_id):
             "date": row["date"], "category": row["category"],
             "slot": row["slot"], "status": "settled",
             "source": row.get("source") or "live",
+            "informative": row.get("informative", True),
             "with": dict(row["with"], result=w_res),
             "without": dict(row["without"], result=wo_res),
             "profit_with": round(w_profit, 6),
@@ -495,8 +542,54 @@ def reconstruct_pairs(run_dir, date):
             "path": os.path.join(run_dir, RECONSTRUCTED_NAME)}
 
 
-def settle_run(run_dir, date, env=None):
-    """Settle paired + shadow rows for one run folder. Record-only."""
+
+def _kill_switch_current(run_dir, config_path=None):
+    """Current global.goals_rich.kill_switch, read-only (never written).
+
+    Search: explicit config_path, else <run>/slips_config.json, else
+    the config beside this module. Unreadable/missing -> None (the
+    harm report then states null honestly, never a guessed False).
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = ([config_path] if config_path else
+                  [os.path.join(run_dir, "slips_config.json"),
+                   os.path.join(here, "slips_config.json")])
+    for path in candidates:
+        try:
+            with open(path, encoding="utf-8") as f:
+                cfg = json.load(f)
+            val = ((cfg.get("global") or {}).get("goals_rich") or {}
+                   ).get("kill_switch")
+            if isinstance(val, bool):
+                return val
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None
+
+
+def _today_lagos():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+
+
+def settle_run(run_dir, date, env=None, config_path=None,
+               today=None):
+    """Settle paired + shadow rows for one run folder. Record-only.
+
+    Idempotent: a partial nightly settle followed by the
+    final morning settle replaces today's rows by
+    (date, category, slot), never duplicates. Existing
+    reconstructed pending rows are re-derived from
+    slips.json + current scores so they settle as
+    results land -- labelled source="reconstructed",
+    excluded from the live cumulative feed and the
+    harm verdict/min-n, exactly as before. The harm
+    report states the current kill_switch (read-only;
+    flipping it stays human-only) and is copied into
+    today's sibling run folder when that exists and
+    differs, so today's board panel can show it.
+    """
     if not enabled(env):
         return {"enabled": False}
     lookup, scores_by_id = _grade_lookup(run_dir)
@@ -523,17 +616,57 @@ def settle_run(run_dir, date, env=None):
         by_key, key=lambda k: (str(k[0]), str(k[1]), k[2] or 0))]
     _write_jsonl(os.path.join(run_dir, PAIRED_NAME), cumulative)
 
-    # Reconstructed backfill rows (if any) ride along for the
-    # monitor's separate summary only; they never enter the live
-    # cumulative feed above or the primary verdict.
-    recon_rows = [r for r in _read_jsonl(
-        os.path.join(run_dir, RECONSTRUCTED_NAME))
-        if r.get("status") == "settled"]
+    # Reconstructed backfill rows ride along for the monitor's
+    # separate summary only; they never enter the live cumulative
+    # feed above or the primary verdict. Existing reconstructed rows
+    # are re-derived (slips.json + current scores) so pending ones
+    # settle as results land instead of staying pending forever
+    # (14 Dec 2026: 27 pending, settle_run never reconstructed).
+    # Fail-open, and never wipe existing rows: if re-derivation
+    # yields nothing (e.g. slips note no longer reconstructable),
+    # the prior file is restored untouched. No file -> no
+    # spontaneous reconstruction here; backfill stays an explicit
+    # --reconstruct act, never a silent side effect of settling.
+    recon_path = os.path.join(run_dir, RECONSTRUCTED_NAME)
+    recon_summary = None
+    if os.path.exists(recon_path) and os.path.exists(
+            os.path.join(run_dir, "slips.json")):
+        try:
+            with open(recon_path, encoding="utf-8") as f:
+                prior_recon = f.read()
+            recon_summary = reconstruct_pairs(run_dir, date)
+            if not recon_summary.get("reconstructed") and \
+                    prior_recon.strip():
+                with open(recon_path, "w", encoding="utf-8") as f:
+                    f.write(prior_recon)
+                recon_summary = dict(recon_summary,
+                                     restored_prior=True)
+        except Exception as _exc:  # noqa: BLE001 record-only
+            recon_summary = {"error": repr(_exc)}
+    recon_rows = [r for r in _read_jsonl(recon_path)
+                  if r.get("status") == "settled"]
     import goals_rich_harm_monitor as harm
-    report = harm.monitor(cumulative + recon_rows)
+    report = harm.monitor(
+        cumulative + recon_rows,
+        kill_switch=_kill_switch_current(run_dir, config_path))
     harm_path = os.path.join(run_dir, "goals_rich_harm_%s.json" % date)
     with open(harm_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2, sort_keys=True)
+    # Copy the harm report (not the feed) into today's run folder so
+    # today's board panel shows the latest verdict instead of
+    # "not yet run" (morning scoring settles yesterday's folder).
+    harm_today_copy = None
+    try:
+        today_name = today or _today_lagos()
+        today_dir = os.path.join(parent, str(today_name))
+        if (str(today_name) != str(date)
+                and os.path.isdir(today_dir)):
+            harm_today_copy = os.path.join(
+                today_dir, os.path.basename(harm_path))
+            with open(harm_today_copy, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=2, sort_keys=True)
+    except Exception:  # noqa: BLE001 record-only copy
+        harm_today_copy = None
     harm_flag_path = write_harm_flag(run_dir, date, report)
     shadow_slips = settle_shadow_slips(run_dir, lookup, scores_by_id)
 
@@ -565,6 +698,8 @@ def settle_run(run_dir, date, env=None):
             "cumulative_paired": len(cumulative),
             "harm_status": report["status"],
             "harm_path": harm_path,
+            "harm_today_copy": harm_today_copy,
+            "reconstructed": recon_summary,
             "harm_flag_path": harm_flag_path,
             "n_live_paired_units": report["n_live_paired_units"],
             "n_reconstructed_paired_units":

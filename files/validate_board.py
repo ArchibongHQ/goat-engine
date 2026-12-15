@@ -467,6 +467,66 @@ def _r22_weights():
     return (0.40, 0.20, 0.15, 0.15, 0.10), False
 
 
+
+SNAPSHOT_WINDOW_SECONDS = 3600.0
+
+
+def snapshot_coherence_violations(vs):
+    """R32: one fresh odds snapshot prices the whole board.
+
+    15 Dec 2026 withheld replay: inventory prices stamped 21:02Z
+    were spliced with a refresh stamped 01:25Z, so slips priced
+    off two snapshots and the gate withheld the board. A board
+    fails when selection prices span more than the snapshot
+    window, when snapshot ids are mixed or partial, or when a
+    selection still needs its odds refresh (a priced board with
+    a pending refresh is incoherent by construction)."""
+    from datetime import datetime, timezone
+    problems = []
+    sels = [v for v in vs if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"]
+    pending = [v for v in sels if v.get("needs_odds_refresh")]
+    if pending:
+        problems.append(
+            "snapshot: %d selection(s) still need odds refresh; "
+            "reprice in one snapshot, then validate, before slips "
+            "or booking" % len(pending))
+    ids = {v.get("odds_snapshot_id") for v in sels
+           if v.get("odds_snapshot_id")}
+    if len(ids) > 1:
+        problems.append(
+            "snapshot: mixed odds snapshot ids %s; one fresh "
+            "snapshot must price the board" % sorted(ids))
+    elif ids and any(not v.get("odds_snapshot_id") for v in sels):
+        problems.append(
+            "snapshot: partial odds snapshot %s; every selection "
+            "must be repriced in the same snapshot"
+            % sorted(ids))
+    times = []
+    for v in sels:
+        checked = (v.get("odds_check") or {}).get("checked_at") \
+            if isinstance(v.get("odds_check"), dict) else None
+        if not checked:
+            continue
+        try:
+            times.append(datetime.fromisoformat(
+                str(checked).replace("Z", "+00:00")))
+        except ValueError:
+            continue
+    if len(times) > 1:
+        spread = (max(times) - min(times)).total_seconds()
+        if spread > SNAPSHOT_WINDOW_SECONDS:
+            problems.append(
+                "snapshot: selection odds span %.1f hours "
+                "(%s to %s), over the %.0f-minute snapshot window; "
+                "take one fresh odds snapshot, reprice every "
+                "selection, then validate"
+                % (spread / 3600.0, min(times).isoformat(),
+                   max(times).isoformat(),
+                   SNAPSHOT_WINDOW_SECONDS / 60.0))
+    return problems
+
+
 def main():
     args = sys.argv[1:]
     # Positional form: verdicts.json [slips.json] [events.json]; flag form:
@@ -596,6 +656,56 @@ def main():
                 if eid:
                     slip_ids.add(eid)
 
+    # Slice 2 parity gate (15 Dec audit): no shipped leg absent from
+    # the verdicts without a passing parity record; clean slips
+    # exclude negative/missing lb_ev; Lottery keeps them labelled.
+    if sl is not None:
+        try:
+            import leg_parity as _parity
+            _display_to_cat = {
+                "Lottery ticket": "lottery_ticket",
+                "Top 5": "top_5", "3 odds": "three_odds",
+                "Goal Rush": "goal_rush", "100 odds": "hundred_odds",
+                "1000 odds": "thousand_odds",
+                "20,000 odds": "twenty_thousand_odds",
+                "Defensible 10": "defensible_10",
+                "Match result 10": "match_result_10",
+                "Halves 10": "halves_10", "Corners 10": "corners_10",
+                "xG 10": "xg_10", "NONSENIOR": "nonsenior",
+                "Overnight": "overnight"}
+            _slips = []
+            if isinstance(sl, dict) and isinstance(
+                    sl.get("slips"), list):
+                for _s in sl["slips"]:
+                    if isinstance(_s, dict):
+                        _slips.append({
+                            "name": _s.get("name"),
+                            "category": _s.get("category") or
+                            _display_to_cat.get(_s.get("name"),
+                                                _s.get("name")),
+                            "legs": [l for l in _s.get("legs") or []
+                                     if isinstance(l, dict)],
+                            "notes": _s.get("notes") or [],
+                            "note": _s.get("note") or ""})
+            else:
+                for _name, _legs in slip_categories(sl):
+                    if _legs:
+                        _slips.append({
+                            "name": _name,
+                            "category": _display_to_cat.get(
+                                _name, _name),
+                            "legs": [l for l in _legs
+                                     if isinstance(l, dict)],
+                            "notes": []})
+            _slips = [s for s in _slips if s["category"] in
+                      _parity.CLEAN_CATEGORIES |
+                      _parity.LABEL_ONLY_CATEGORIES]
+            for _violation in _parity.audit_shipped_legs(_slips, vs):
+                fail("R31 parity: " + _violation)
+        except ImportError:
+            fail("R31 parity: leg_parity module absent; shipped-leg "
+                 "parity cannot be verified")
+
     data_voids = []
 
     # R27 Batch A board gate (11 Dec 2026, F-310), structural: no shipped
@@ -629,6 +739,8 @@ def main():
                 warns.append(_msg + labelled_note(_v))
             else:
                 fail(_msg)
+    for _msg in snapshot_coherence_violations(vs):
+        fail("R32 " + _msg)
     # R29 snapshot BEFORE R27: board_gate.selection_violations stamps
     # story_disagrees truthfully onto the verdict as a side effect, so
     # reading story violations after R27 could never see
@@ -692,6 +804,30 @@ def main():
         fail("R28 corners_pricing unavailable — line-exact check "
              "cannot be verified, do not book")
 
+    # R28b corners flag OFF (15 Dec 2026): no plain corners
+    # SELECTION at verdict level. Shadow-labelled corners
+    # (corners_shadow + corners_flag_off_shadow gate label) WARN;
+    # unlabelled corners FAIL, however clean the rest of the pick.
+    import os as _os
+    if str(_os.environ.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
+            not in ("1", "true", "yes"):
+        for _v in vs:
+            if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
+                continue
+            _fam = str(_v.get("market_family") or "").lower()
+            if _fam != "corners" and "corner" not in str(
+                    _v.get("market") or "").lower():
+                continue
+            _msg = ("R28b %s v %s (%s): corners selection %s %s while "
+                    "corners flag OFF" % (
+                        _v.get("home"), _v.get("away"), _v.get("eventId"),
+                        _v.get("market"), _v.get("outcome")))
+            if _v.get("corners_shadow") and \
+                    "corners_flag_off_shadow" in gate_labels_of(_v):
+                warns.append(_msg + " [shadow-labelled, never a slip leg]")
+            else:
+                fail(_msg + " [unlabelled corners verdict leak]")
+
     # R30 eligibility coherence (C-plus): every SELECTION is
     # slip-eligible; labels are penalty only and may ship in slips
     # with labels printed. slip_eligible=False is incoherent.
@@ -736,10 +872,14 @@ def main():
                 else:
                     fail(_msg + " [unlabelled violation]")
         _rates = _story_gate.board_rates(vs)
-        print("R29 story rates: exact %s/%s, aligned %s/%s, "
-              "self-check agree %s/%s"
+        print("R29 story rates: exact %s/%s, fallthrough-only %s, "
+              "aligned %s/%s, disagrees %s, pivoted %s "
+              "(unrecorded %s), self-check agree %s/%s"
               % (_rates["story_exact_match"], _rates["selections"],
+                 _rates.get("story_fallthrough_only"),
                  _rates["story_aligned"], _rates["selections"],
+                 _rates.get("story_disagrees"), _rates.get("pivoted"),
+                 _rates.get("pivoted_unrecorded"),
                  _rates["selfcheck_agree"], _rates["selections"]))
     except ImportError:
         fail("R29 story_gate.py unavailable — story gate cannot be "
@@ -965,6 +1105,55 @@ def main():
                 except Exception as e:
                     fail(f"R26 slip {name}: validator error on leg {leg!r} "
                          f"({type(e).__name__}: {e})")
+
+    # R31 slip league audit (Slice C, 15 Dec 2026): three_odds and
+    # goal_rush are priority-first (goals-rich leagues first). The
+    # validator has no eligible pool, so bypass is not judged here;
+    # the trace gate judges it where the pool exists. Here: a shipped
+    # goals_rich stamp that disagrees with the registry FAILs (stale
+    # evidence), missing stamps, unknown country, and unresolved
+    # leagues WARN, and the per-slip class summary always prints.
+    if sl is not None:
+        try:
+            import slip_league_audit as _sla
+            _audit = _sla.audit_slips(sl, pool=None)
+            for _name in sorted(_audit["slips"]):
+                _row = _audit["slips"][_name]
+                print("R31 %s: %d leg(s), priority classes %s, "
+                      "resolved %d, unresolved %d, unknown "
+                      "country %d" % (_name, _row["legs"],
+                                      _row["priority_classes"],
+                                      _row["resolved"],
+                                      len(_row["unresolved"]),
+                                      len(_row["unknown_country"])))
+            for _f in _audit["findings"]:
+                _msg = "R31 %s" % _f["message"]
+                if _f["severity"] == "FAIL":
+                    fail(_msg)
+                else:
+                    warns.append(_msg)
+        except Exception as e:
+            fail("R31 slip_league_audit unavailable (%s: %s): "
+                 "priority-first cannot be verified, do not book"
+                 % (type(e).__name__, e))
+
+    # R32 D-42 hard gate (15 Dec 2026 audit Phase 1): a shipped
+    # SELECTION on a thin non-senior fixture FAILs the board, on
+    # every path (merge, early pass, backfill). merge_main converts
+    # these to NO_BET; this is the shipped-artefact proof.
+    try:
+        import goat_merge as _gm32
+        for _v in vs:
+            if isinstance(_v, dict) and \
+                    _gm32.d42_exclusion_code(_v, True):
+                fail("R32 D-42 hard gate: thin non-senior selection "
+                     "shipped: %s v %s (%s, Data %s < 40)"
+                     % (_v.get("home"), _v.get("away"),
+                        _v.get("level"),
+                        _gm32.d42_data_score(_v)))
+    except Exception as e:
+        fail("R32 D-42 check unavailable (%s: %s): do not book"
+             % (type(e).__name__, e))
 
     # D-19 (10 Dec 2026): calibration freeze — a real board may only be
     # booked from a calibration map frozen before the day's price scrape.

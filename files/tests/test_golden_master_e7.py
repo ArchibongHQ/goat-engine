@@ -134,7 +134,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
-        self.assertEqual(manifest["master_version"], "v8")
+        self.assertEqual(manifest["master_version"], "v10")  # v10: 15 Dec Phase0/1 R29/R31/R32, see promotion_log
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -151,6 +151,11 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         """(b) The master pins the corrected board's FAILING outputs (M3):
         validate 218 FAIL / 21 WARN, verify ENGINE_MISMATCH 24/13/3/0.
         A master that claimed this board was clean would be a lie.
+        (v9: was 356 FAIL / 21 WARN before F-350/F-351 (Peter-approved
+        12 Dec 2026) — R27 now also FAILs the 123 unlabelled
+        no_story_pick selections and 21 more raw_edge_quarantine
+        (label line 25->10pts); 500 FAIL / 21 WARN, R27 113->257.
+        v8 added the F-326/F-331 R27-raw/R29 findings, 218->356.)
         (v7: was 120 FAIL / 21 WARN before the Batch A board gate
         (F-310, landed 11 Dec 2026) — validator rule R27 now FAILs the
         98 shipped selections that violate the board gate: 92
@@ -171,12 +176,12 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         backstop, landed 2 Dec 2026.)"""
         validate_txt = read_text(os.path.join(
             CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
-        self.assertIn("124 verdicts checked, 356 FAIL, 21 WARN", validate_txt)
+        self.assertIn("124 verdicts checked, 524 FAIL, 51 WARN", validate_txt)  # v10: 15 Dec Phase0/1, see promotion_log
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
-        self.assertEqual(len(fails), 356, fails)
+        self.assertEqual(len(fails), 524, fails)
         r27 = [f for f in fails if " FAIL R27 " in f]
-        self.assertEqual(len(r27), 113, r27)
+        self.assertEqual(len(r27), 267, r27)  # v10: v9 257 + 10 probability-truth R27 (15 Dec Phase0/1)
         for known in KNOWN_FAILS:
             self.assertTrue(any(known in f for f in fails),
                             "known failure not pinned: %s" % known)
@@ -349,7 +354,9 @@ class TestAsofPatch(unittest.TestCase):
             for dep in ("board_gate.py", "goat_scoring.py",
                         "story_gate.py", "no_bet_codes.py",
                         "coherence_gate.py", "data_honesty.py",
-                        "fixture_stream.py"):
+                        "fixture_stream.py", "corners_pricing.py",
+                        "leg_parity.py", "direction_caps.py",
+                        "goals_rich.py", "slip_league_audit.py"):
                 dep_src = os.path.join(LIVE_FILES, dep)
                 if os.path.isfile(dep_src):
                     shutil.copy(dep_src, os.path.join(td, dep))

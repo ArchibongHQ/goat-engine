@@ -84,7 +84,11 @@ def assert_disjoint(pairs, new_codes):
 def revised_note(date_label, pairs):
     """The one note every channel carries, verbatim (prep §5)."""
     require_old_codes(pairs)
-    old = " · ".join(f"{name} {code}" for name, code in pairs)
+    # Superseded codes are labelled SportyBet so the reader knows
+    # which bookmaker they were for, but they get NO load link:
+    # a clickable link invites placing a DO NOT PLACE code.
+    old = " · ".join(f"{name} SportyBet code {code}"
+                     for name, code in pairs)
     return (
         f"REVISED / FRESH BOARD — {date_label}, re-analysed and "
         "re-booked after this morning's board. Use ONLY the codes "

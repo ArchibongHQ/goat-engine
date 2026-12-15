@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
+import booking_links  # SportyBet code + load link on delivered boards
 try:
     import slip_eligibility  # Batch B: scoped flags + eligibility report
 except ImportError:
@@ -325,6 +326,51 @@ def render_story_line(sv):
         parts.append("<span class='badge flag'>thin data</span>")
     text = " &middot; ".join(p for p in parts if p)
     return f"<p class='story-line'>{text}</p>"
+
+
+def render_two_picks(v):
+    """Slice 8 two-picks block for one fixture: first pick and the
+    story-aligned runner-up, each with confidence, odds and EV, why
+    the first won, and the runner-up gate state. Reads the stamped
+    verdict["two_picks"]; older verdicts without the stamp render
+    the honest no-record line instead of inventing a runner-up."""
+    tp = (v or {}).get("two_picks") if isinstance(v, dict) else None
+    if not isinstance(tp, dict):
+        return ("<p class='two-picks'>Two picks: not recorded for "
+                "this fixture on this board.</p>")
+
+    def _line(label, pick):
+        if not pick:
+            return "%s: none" % label
+        return ("%s: <b>%s %s</b> @ <b>%s</b> · confidence <b>%s%%</b>"
+                " · EV <b>%s pts</b>"
+                % (label, esc(pick.get("market") or "?"),
+                   esc(pick.get("outcome") or ""),
+                   fmt_odds(pick.get("odds")),
+                   ("%.1f" % pick["confidence"]
+                    if isinstance(pick.get("confidence"),
+                                  (int, float)) else "—"),
+                   fmt_edge(pick.get("ev_value"))))
+
+    parts = [_line("First pick", tp.get("first"))]
+    runner = tp.get("runner_up")
+    if runner:
+        gate = ("clean under the same gates" if runner.get("clean")
+                else "gate labels: %s" % ", ".join(
+                    runner.get("gate_labels") or ["labelled"]))
+        parts.append(_line("Runner-up (story-aligned)", runner)
+                     + " · " + esc(gate))
+    else:
+        parts.append("Runner-up: none (%s)"
+                     % esc(tp.get("runner_up_reason")
+                           or "no distinct runner-up priced"))
+    parts.append("Why the first pick won: %s"
+                 % esc(tp.get("why_first_won") or "not recorded"))
+    parts.append("Runner-up is never auto-promoted over a standing "
+                 "first pick; promotion only when the first market "
+                 "is gone, the runner-up is clean under the same "
+                 "gates, and its live booking price verifies.")
+    return "<p class='two-picks'>%s</p>" % " · ".join(parts)
 
 
 def kickoff_short(v):
@@ -650,6 +696,13 @@ _LEG_FIELDS = (
     "ranking_edge", "family_haircut",
     # P2-2: xG basis for separate calibration.
     "xg_kind", "xg_bucket",
+    # Audit live (14 Dec 2026): lower-bound ranking input + ladder.
+    "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
+    "cal_rung", "cal_family_n", "cal_applied",
+    # Slice 6: direction + market-shrunk claim (mirror slip_builder).
+    "side", "favourite_side", "opposite_favourite", "plus_line",
+    "confidence_market_shrunk_pct", "calibration_effective_w",
+    "calibration_claim", "calibration_printed",
 )
 
 
@@ -762,7 +815,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             break
         except Exception:
             continue
-    _build_kwargs = dict(day_effect=_day_effect,
+    _build_kwargs = dict(run_dir=run_dir, day_effect=_day_effect,
         exclude_event_ids={ARNETT_ID},
         events=events, enrichment=enrichment,
         stakes_parsed_path=stakes_parsed_path,
@@ -1977,6 +2030,12 @@ def checklist_section():
                 "<p class=\"sub\">No checklist was generated for this run — run_checklist.py "
                 "must run after booking and before the report is built (plan §16).</p>\n")
     fp = data.get("board_fingerprint") or {}
+    if not fp:
+        return ("<h2 id=\"checklist\">Run checklist</h2>\n"
+                "<p class=\"sub\">This checklist carries no board "
+                "fingerprint, so it cannot be shown as describing "
+                "this board. Re-run run_checklist.py on the current "
+                "board before delivery.</p>\n")
     if fp:
         stale = None
         for key, fname in (("verdicts", "verdicts.json"), ("slips", "slips.json")):
@@ -2010,7 +2069,7 @@ def checklist_section():
         f"{esc(str(x.get('status', '?')))}</span></td>"
         f"<td>{esc(x.get('evidence') or '—')}</td></tr>"
         for i, x in enumerate(data.get("items", []), 1))
-    fp_note = "" if fp else " (fingerprint not recorded — this checklist predates the fingerprint check)"
+    fp_note = ""
     return (f"<h2 id=\"checklist\">Run checklist</h2>\n"
             f"<p class=\"sub\">The run's todo list, checked off as the work was done — "
             f"{s.get('PASS', 0)} pass, {s.get('FAIL', 0)} fail, {s.get('WARN', 0)} warn, "
@@ -2149,14 +2208,15 @@ def slip_table(slips, codes, display=None, booked_names=None):
         # stale 06:00 reference, since this board may be delivered at
         # any hour (the regen board went out at ~14:00 WAT).
         if s.get("standing_code") and code:
-            code_cell = (f"<b>{esc(code)}</b> <i>Standing code — already "
-                         "booked; no legs in this board's pool.</i>")
+            code_cell = (booking_links.codes_html(code, bold=True)
+                         + " <i>Standing code — already booked; no legs "
+                           "in this board's pool.</i>")
         elif len(s["legs"]) == 0:
             code_cell = ("<i>No code — %s</i>" % esc(s["empty_reason"])
                          if s.get("empty_reason") else
                          "<i>No code — no selections in this category</i>")
         elif code:
-            code_cell = esc(code)
+            code_cell = booking_links.codes_html(code)
         else:
             code_cell = ("<i>Code not yet booked — this table updates once "
                          "booking completes.</i>")
@@ -2164,7 +2224,21 @@ def slip_table(slips, codes, display=None, booked_names=None):
         if below:
             note = " <span class='neg'>Below the 1% publication threshold — listed for the record.</span>"
         if _p2 is not None:
-            for _line in (_p2.joint_line(s.get("joint_honesty")),
+            # Audit live (14 Dec 2026): joint honesty prints on every
+            # slip row. When slips.json carries none (older build,
+            # booked/regen path), compute it live from the legs here
+            # instead of silently omitting the honest joint rate.
+            _joint = s.get("joint_honesty")
+            if (not _joint or _joint.get("naive_joint") is None) \
+                    and s.get("legs"):
+                try:
+                    import audit_live_wiring as _alw
+                    _joint = _alw.joint_for_slip(
+                        s.get("category") or s.get("name"), s["legs"],
+                        combined_odds=s.get("combined_odds"))
+                except Exception:
+                    _joint = s.get("joint_honesty")
+            for _line in (_p2.joint_line(_joint),
                           _p2.overlap_line(s.get("overlap"))
                           if s.get("category") in ("goal_rush",
                                                    "three_odds") else ""):
@@ -2186,7 +2260,8 @@ def slip_table(slips, codes, display=None, booked_names=None):
             f"<td class='num'>{len(s['legs'])}</td>"
             f"<td class='num'>{fmt_combined(s['combined_odds'])}</td>"
             f"<td class='num'>{hit}</td><td>{code_cell}</td></tr>")
-    head = ("<p><b>Codes only — no stake is placed by this report.</b> "
+    head = ("<p><b>SportyBet codes only — no stake is placed by this "
+            "report.</b> Each code carries its SportyBet load link. "
             "Odds are acquisition-time Bookie Nigeria prices (~00:40 WAT); booking re-reads live odds "
             "and books at whatever live odds for the chosen market; a leg is dropped only if its market "
             "is no longer offered or its kickoff is inside 10 minutes.</p>")
@@ -2194,7 +2269,8 @@ def slip_table(slips, codes, display=None, booked_names=None):
         head += ("<p class='note'>Booking codes are being generated now and will be added to this "
                  "table once booking completes. No code is shown here yet — none has been invented.</p>")
     return (head + "<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
-            "<th>Est. hit rate</th><th>Code</th></tr>" + "".join(rows) + "</table>")
+            "<th>Est. hit rate</th><th>SportyBet code / load link</th></tr>"
+            + "".join(rows) + "</table>")
 
 
 def fixture_card(n, verdict, event, msport, story=None, enrich=None):
@@ -2253,13 +2329,25 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                      f"\"No\" wins when at least one half has 2 or more goals.</p>")
         else:
             body += ("<p class='bh-rate'>Both Halves Under 1.5 — No: measured rate Not publicly available.</p>")
-    if _p2 is not None and v["verdict"] == "SELECTION":
-        _xg_label = _p2.xg_fallback_label(v)
-        if _xg_label:
-            body += (f"<p class='meta'><span class='badge flag'>"
-                     f"{esc(_xg_label)}</span></p>")
+    if v["verdict"] == "SELECTION":
+        # xG label on every pick (15 Dec 2026 audit Phase 1):
+        # stamped xg_label first, p2 fallback label second, plain
+        # fallback text last -- never a pick with no xG basis.
+        _xg_label = v.get("xg_label")
+        if not _xg_label and _p2 is not None:
+            _xg_label = _p2.xg_fallback_label(v)
+        if not _xg_label:
+            _kind = str(v.get("xg_kind") or "none").lower()
+            _xg_label = ("xG real (source %s)" % (
+                v.get("xg_source") or "Not publicly available")
+                if _kind == "real" else
+                "xG fallback: no engine xG input "
+                "(Not publicly available)")
+        body += (f"<p class='meta'><span class='badge flag'>"
+                 f"{esc(_xg_label)}</span></p>")
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
+    body += render_two_picks(v)
     body += render_goal_verifier(v)
     body += render_llm_check_line(v)
 
@@ -2540,6 +2628,41 @@ def _payload_coverage_html(coverage):
             + "".join(rows) + "</tbody></table>" + decision_line)
 
 
+def xg_truth_line(verdicts, run_dir=None):
+    """Engine xG count and APWin shadow coverage, never blended.
+
+    15 Dec 2026: engine xG 0/105 selections while APWin shadow
+    covered 40.2% of teams (86/214) and 32.7% of fixtures with both
+    teams. Quoting 40.2% as xG coverage without the shadow label
+    would claim an engine input that does not exist."""
+    sels = [v for v in verdicts or [] if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"]
+    engine = sum(1 for v in sels
+                 if str(v.get("xg_kind") or "none").lower()
+                 not in ("", "none", "apwin", "shadow", "apwin_shadow")
+                 and str(v.get("xg_source") or "").lower() != "apwin")
+    line = "xG: engine xG %d/%d selections" % (engine, len(sels))
+    cov = None
+    try:
+        with open(os.path.join(run_dir or BASE,
+                               "apwin_xg_shadow.json")) as f:
+            cov = (json.load(f) or {}).get("coverage") or {}
+    except Exception:
+        cov = None
+    if cov:
+        line += ("; APWin shadow only: %s%% of teams (%s/%s), "
+                 "%s%% of fixtures with both teams (%s/%s); "
+                 "affects selections: no" % (
+                     cov.get("teams_pct"), cov.get("teams_covered"),
+                     cov.get("teams"), cov.get("fixtures_both_pct"),
+                     cov.get("fixtures_both_teams"),
+                     cov.get("fixtures")))
+    else:
+        line += ("; APWin shadow coverage not recorded in run "
+                 "folder; affects selections: no")
+    return line
+
+
 def ad_wiring_section(verdicts, slips, events, coverage=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
     board honesty (coherence, odds age, category contents), market
@@ -2549,19 +2672,25 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
     if data_honesty is not None:
         _r = data_honesty.board_rates(verdicts)
         parts.append(
-            "<p>Story exact-match %s/%s, story-aligned %s/%s, "
-            "self-check agree %s/%s "
-            "(contradicted %s) — %s.</p>" % (
+            "<p>Story exact-match %s/%s, fallthrough-only %s, "
+            "story-aligned %s/%s, disagrees %s, pivoted %s "
+            "(unrecorded %s), self-check agree %s/%s "
+            "(contradicted %s), %s.</p>" % (
                 _r["story_exact_match"], _r["selections"],
+                _r.get("story_fallthrough_only"),
                 _r.get("story_aligned"), _r["selections"],
+                _r.get("story_disagrees"), _r.get("pivoted"),
+                _r.get("pivoted_unrecorded"),
                 _r["selfcheck_agree"], _r["selections"],
                 _r["selfcheck_contradicted"], esc(_r["label"])))
-        _xg = {}
-        for _v in verdicts or []:
-            if _v.get("verdict") == "SELECTION":
-                _b = _v.get("xg_basis") or "engine xG: Not publicly available"
-                _xg[_b] = _xg.get(_b, 0) + 1
-        parts.append("<p>xG basis: %s</p>" % esc(str(_xg)))
+        _sup_share = _r.get("evidence_supported_share")
+        parts.append(
+            "<p>Evidence audit SUPPORTED %s/%s (%s); counts %s.</p>" % (
+                _r.get("evidence_supported"), _r["selections"],
+                ("%.1f%%" % (100 * _sup_share))
+                if _sup_share is not None else "Not publicly available",
+                esc(str(_r.get("evidence_audit_counts") or {}))))
+        parts.append("<p>%s</p>" % esc(xg_truth_line(verdicts)))
     if LAST_ELIGIBILITY_LINES:
         parts.append("<h3>Slip eligibility</h3><ul>" + "".join(
             f"<li>{esc(line)}</li>" for line in LAST_ELIGIBILITY_LINES)
@@ -2586,7 +2715,11 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             parts.append(
                 f"<p>Data lines: {comp.get('with_data_score')}/"
                 f"{comp.get('fixtures')} fixtures with data score, "
-                f"{comp.get('with_previews')} with preview count, "
+                f"{comp.get('with_previews')} with preview count "
+                f"({comp.get('previews_zero')} zero, "
+                f"{comp.get('previews_ge10')} reached 10 sources, "
+                f"preview_status unknown on "
+                f"{comp.get('preview_status_unknown')}), "
                 f"xG basis {esc(str(comp.get('xg_basis_counts')))}, "
                 f"thin-data {comp.get('thin_data')}.</p>")
             _dl = report.get("data_lines") or []
@@ -2633,15 +2766,20 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             cands = candidate_log.load_candidates(BASE)
             rows, extra = candidate_log.build_rows(
                 events, cands, verdicts, run_date)
-            problems = candidate_log.validate_rows(rows, events)
+            problems = candidate_log.validate_rows(rows, events, verdicts)
             summary = candidate_log.summarise(rows, extra)
             written = candidate_log.write_log(
                 rows, os.path.join(BASE, "candidate_log"), run_date)
             if written:
                 candidate_log.prune_full_log(
                     os.path.join(BASE, "candidate_log"))
-            text = edge_log.render_text(edge_log.edge_report(rows),
-                                        summary)
+            _expected = sum(1 for _v in verdicts or []
+                            if isinstance(_v, dict)
+                            and _v.get("verdict") == "SELECTION")
+            text = edge_log.render_text(
+                edge_log.edge_report(rows,
+                                     expected_selected=_expected),
+                summary)
             if problems:
                 text += "\nCandidate log validation FAIL: " + \
                     "; ".join(problems)
@@ -3322,19 +3460,114 @@ def p1_shadow_section(run_dir=None, date=None):
         for name, rec in sorted(slices.items())
         if isinstance(rec, dict) and rec.get("fixtures_recorded") is not None)
     return (
-        "<h2 id='p1-shadows'>Calibration sample size and P1 shadows "
-        "(record-only)</h2>\n"
+        "<h2 id='p1-shadows'>Calibration sample size and audit slices</h2>\n"
         "<p class='sub'>Confidence on this board is agent judgement "
         "discounted by the interim band map, not a fitted model. Settled "
         "sample behind calibration: <b>%s picks over %s days</b> "
         "(information test). Learned blend weight vs the market price: "
-        "<b>%s</b> (record-only, not applied). P1 shadows recorded beside "
-        "this board, deciding nothing: %s. Corners flag stays OFF.</p>\n"
+        "<b>%s</b> (recorded, not applied — no edge claim while it is "
+        "0). Lower-bound ranking, calibration ladder, joint honesty, "
+        "xG-fallback buckets and ledger verification run live (next "
+        "section); NB corners / Dixon-Coles probability spaces recorded "
+        "beside this board: %s. Corners flag stays OFF.</p>\n"
         % (cal.get("n_primary"), cal.get("days_primary"),
            blend.get("w_hat"), esc(counts))
         + ("<table><tr><th>Family</th><th>Settled n</th>"
            "<th>Calibration rung</th><th>To 300</th></tr>%s</table>\n"
            % rows if rows else ""))
+
+
+def audit_live_section(run_dir=None, date=None):
+    """Audit shadow->live section (14 Dec 2026, fail-open).
+
+    Prints what now runs live in the driver/selection path and what
+    stays evidence-gated, from audit_live_report.json plus the news
+    ablation and delta readings sidecars when present. Numbers come
+    from those files only; absent files print nothing."""
+    run_dir = run_dir or BASE
+    path = os.path.join(run_dir, "audit_live_report.json")
+    if not os.path.exists(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rep = json.load(fh)
+    except Exception:
+        return ""
+    if rep.get("killed"):
+        return ("<h2 id='audit-live'>Audit slices live wiring</h2>\n"
+                "<p class='sub'>Killed by %s — pre-live ranking and "
+                "printing restored.</p>\n" % esc(rep["killed"]))
+    lb = rep.get("lower_bound") or {}
+    ledger = rep.get("ledger") or {}
+    claims = rep.get("claims") or {}
+    rows = "".join(
+        "<tr><td>%s</td><td>%s</td></tr>" % (esc(k), esc(v))
+        for k, v in sorted((rep.get("items") or {}).items()))
+    extra = []
+    for fname, label, keys in (
+            ("news_ablation_shadow.json", "News ablation",
+             ("selections_scored", "rank_changed", "pick_changed")),
+            ("delta_readings_shadow.json", "Delta readings", ())):
+        fpath = os.path.join(run_dir, fname)
+        if not os.path.exists(fpath):
+            continue
+        try:
+            with open(fpath, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except Exception:
+            continue
+        if keys:
+            extra.append("%s: %s (decision gated on incremental CI "
+                         "excluding 0)" % (label, ", ".join(
+                             "%s=%s" % (k, doc.get(k)) for k in keys)))
+        else:
+            draw = doc.get("draw_prior_diagnostic") or {}
+            clv = doc.get("clv_hierarchy") or {}
+            ident = doc.get("identity_precision_recall") or {}
+            extra.append(
+                "%s: draw n=%s log-loss gain=%s nats (held-out bar "
+                "unmet), CLV hierarchy coverage=%s, identity=%s "
+                "(doctrine gated)" % (
+                    label, draw.get("n"), draw.get("logloss_gain_nats"),
+                    clv.get("hierarchy_coverage"), ident.get("status")))
+    direction = rep.get("direction_caps") or {}
+    shrink = rep.get("calibration_shrink") or {}
+    if direction or shrink:
+        extra.append(
+            "direction caps: opposite-favourite %s/%s classifiable, "
+            "plus-line %s selections, caps opposite 50%% / plus-line "
+            "35%% / family 35%% printed and enforced per slip; "
+            "calibration shrink: %s selections stamped, w-hat %s "
+            "(n=%s over %s days), printed claim shrunk toward the "
+            "de-vigged market, no confidence above market claimed "
+            "while the w-hat CI includes 0, rung and family n "
+            "printed per selection"
+            % (direction.get("opposite"),
+               direction.get("classifiable"),
+               direction.get("plus_line"), shrink.get("stamped"),
+               shrink.get("w_hat"), shrink.get("n_primary"),
+               shrink.get("days_primary")))
+    return (
+        "<h2 id='audit-live'>Audit slices — live wiring, gated claims</h2>\n"
+        "<p class='sub'>Lower-bound EV is a live ranking input "
+        "(stamped %s selections, mean lb_ev %s, negative share %s, "
+        "LB-best agrees with shipped pick %s). Calibration ladder "
+        "rungs applied as identity until the fitted-map bar clears: "
+        "%s. xG buckets: %s. Bundle ledger: %s (%s entries, head %s). "
+        "Learned blend weight w_hat=%s, not applied — <b>no "
+        "forecasting-edge claim</b>; corners flag OFF, APWin "
+        "unpromoted until R12 bars clear.%s</p>\n"
+        % (lb.get("stamped"), lb.get("mean_lb_ev"),
+           lb.get("negative_lb_ev_share"),
+           esc(lb.get("lb_best_agrees_with_pick") or ""),
+           esc(rep.get("calibration_rungs")),
+           esc(rep.get("xg_buckets")), esc(ledger.get("status")),
+           ledger.get("entries"),
+           esc(str(ledger.get("head_hash") or "")[:12]),
+           claims.get("w_hat"),
+           (" " + esc("; ".join(extra)) + ".") if extra else "")
+        + ("<table><tr><th>Slice</th><th>Live / gated</th></tr>%s"
+           "</table>\n" % rows if rows else ""))
 
 
 def run_checklist_closeout(run_dir, delivered_evidence,
@@ -3513,7 +3746,7 @@ def main(argv=None):
     if not overnight_code and isinstance(codes, dict):
         overnight_code = codes.get("Overnight") or codes.get("overnight")
     overnight_note = (
-        f"Overnight legs are the 22:00 early-pass selections, already booked (code {overnight_code}) — never re-booked."
+        f"Overnight legs are the 22:00 early-pass selections, already booked ({booking_links.codes_text(overnight_code)}) — never re-booked."
         if overnight_code else
         "Overnight legs are the 22:00 early-pass selections, already booked — never re-booked."
     )
@@ -3548,7 +3781,8 @@ def main(argv=None):
         slips.append({
             "name": "NONSENIOR (early pass)",
             "note": ("Non-senior early-pass selections (00:00-06:00), already booked at 22:00"
-                     + (f" (code {ns_code})" if ns_code else "")
+                     + (f" ({booking_links.codes_text(ns_code)})"
+                        if ns_code else "")
                      + " — never re-booked."),
             "legs": [_leg_object(lg) for lg in ns_legs],
             "leg_summaries": [
@@ -3796,7 +4030,7 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 Hull City U21 −0.6, Bul FC −4.7). The Top 10 singles slip is therefore ranked by value edge for
 staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
-<h2 id="codes">Slip codes</h2>
+<h2 id="codes">Slip codes — SportyBet</h2>
 {slip_table(slips, codes, display, booked_names=booked_names)}
 {ad_html}
 
@@ -3805,6 +4039,8 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 {p0_live_section(verdicts, events, run_dir=BASE, date=run_date_str)}
 
 {p1_shadow_section(run_dir=BASE, date=run_date_str)}
+
+{audit_live_section(run_dir=BASE, date=run_date_str)}
 
 <h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
 <p class="sub">{esc(cov_line)}</p>

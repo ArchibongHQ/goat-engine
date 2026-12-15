@@ -669,7 +669,7 @@ def negative_ev_label(ev):
 # the LIVE path. This module does not call b1_method_for(); it pins the
 # policy constants below and delegates the solving to ladder.
 
-LIVE_DEVIG_METHOD = "power"
+LIVE_DEVIG_METHOD = "shin (3-way) / power"  # P0 LIVE 14 Dec 2026
 SHADOW_DEVIG_METHOD = "oo_epc"
 LEGACY_DEVIG_METHOD = "proportional"
 
@@ -804,7 +804,8 @@ def oo_epc_shadow(odds):
             "the shadow trial cannot run.")
     probs, used_fallback = ladder.devig_oo_epc(odds, k=1)
     probs = [float(p) for p in probs]
-    live = power_devig(odds)
+    _live_rec = devig_live(odds)
+    live = _live_rec["probabilities"]
     return {
         "method": SHADOW_DEVIG_METHOD,
         "probabilities": [round(p, 6) for p in probs],
@@ -813,12 +814,12 @@ def oo_epc_shadow(odds):
         "fallback_note": ("OO-EPC constraint failed; E5 fell back to "
                           "proportional internally (Goto et al. prescribe "
                           "this fallback).") if used_fallback else None,
-        "live_method": LIVE_DEVIG_METHOD,
+        "live_method": _live_rec["method"],
         "live_probabilities": [round(p, 6) for p in live],
         "max_abs_diff": round(max(abs(a - b) for a, b in zip(probs, live)), 6),
         "decides": False,
         "note": ("SHADOW ONLY — these probabilities must never be used as "
-                 "the fair price. The live de-vig is power (D2)."),
+                 "the fair price. Live de-vig: Shin 3-way / power."),
     }
 
 
@@ -930,7 +931,7 @@ def devig_trial_record(scored_rows, min_n=300):
                for m, t in totals.items()}
     result = {"n": n, "min_n": min_n, "rows_skipped": skipped,
               "methods": methods, "winner": None, "status": "ok",
-              "live_method": LIVE_DEVIG_METHOD,
+              "live_method": "shin",  # 3-way rows; P0 LIVE
               "shadow_method": SHADOW_DEVIG_METHOD,
               "switch_rule": ("The shadow (OO-EPC) becomes live ONLY if it "
                               "wins this trial at n >= min_n AND Peter "
@@ -940,7 +941,7 @@ def devig_trial_record(scored_rows, min_n=300):
         result["status"] = "insufficient_data"
         result["verdict"] = (
             "Trial recorded, not judged: n=%d < min_n=%d. The live de-vig "
-            "stays power; the shadow keeps running." % (n, min_n))
+            "stays Shin (3-way); the shadow keeps running." % (n, min_n))
         return result
     winner = min(methods, key=lambda m: methods[m])
     result["winner"] = winner

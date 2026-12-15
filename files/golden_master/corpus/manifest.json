@@ -33,8 +33,8 @@
    "sha256": "4b2a4b7b182fb7db4de2db656a0e3265339ed5515809aee3683525e006b98e0a"
   },
   "outputs_frozen/validate_v6_corrected.stdout.txt": {
-   "bytes": 54085,
-   "sha256": "81f72fc711aa8b22f1dad8a1892916fd80d4f817ad9404540e24699a30d0d192"
+   "bytes": 91444,
+   "sha256": "b42061786db1f56fdb60fc96349fbe78053e47e12a19e96826c5b87fef8fc4ac"
   },
   "outputs_frozen/verifier_swaps_2026-12-01.json": {
    "bytes": 685,
@@ -51,7 +51,7 @@
   "board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
   "swap_log": "empty \u2014 swap engine not built (C1 slices 2-3); swaps == [] is the frozen output",
   "validate_exit": 1,
-  "validate_summary": "R29 story rates: exact 0/123, aligned 0/123, self-check agree 0/123",
+  "validate_summary": "R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123",
   "verify_exit": 1,
   "verify_result": "ENGINE_MISMATCH",
   "verify_summary": {
@@ -65,20 +65,20 @@
  },
  "gate_code_as_run": {
   "board_gate.py": {
-   "bytes": 42113,
-   "sha256": "5f5629d879e74f156991fd223f1d55fb1963e2f3a2fec743651e9d45ad8dea88"
+   "bytes": 92303,
+   "sha256": "947151261aea079760d90a569d874acc1ef532316f9315fc5fc158628fa3fa7a"
   },
   "goat_scoring.py": {
-   "bytes": 106081,
-   "sha256": "c1840e423498a5c648134f53033a37ecd1e0c31697f41b729a4e497899443a36"
+   "bytes": 104610,
+   "sha256": "caf06ee6a0e45cb6511f28295a30b2996d5564155dfc52aca9d8a37ae4e093b5"
   },
   "validate_board.py": {
-   "bytes": 52462,
-   "sha256": "04f08c2365f57072ef463c98ac91315d41ce13194ee8eaae53713e6249bc5f6b"
+   "bytes": 74375,
+   "sha256": "f665610dd7debb1065a849e843cdbbb943bc04c4457e7ac66f46b35ba37526a4"
   },
   "verify_board.py": {
-   "bytes": 87220,
-   "sha256": "1295290ccc80440f684bde46f161f0222f2d18c2dff4d1fd2a9bd6d48283a608"
+   "bytes": 87218,
+   "sha256": "96482490f648d8859dd087d7e26c06e61c07915474f06d80ee7d872e81ca4f68"
   }
  },
  "gate_invocation": {
@@ -109,7 +109,7 @@
  },
  "governing_objective": "Accuracy first (Peter, 1 Dec 2026 ~19:39 WAT, Option 1): the most accurate possible assessment of every SportyBet Nigeria fixture; success measured first by hit rate against claimed confidence (calibration), second by closing-line value; EV is a ranking input, never a filter. This master locks behaviour so future changes cannot silently move calibration.",
  "master": "E7 golden master",
- "master_version": "v8",
+ "master_version": "v10",
  "not_pinned": {
   "codes_v6_corrected.json / slips booking codes": "booking artefacts, not gate outputs; the gate never sees them.",
   "football_data/": "excluded from the frozen invocation by design (gismo-only run).",
@@ -125,5 +125,5 @@
   "list": "provenance/raw_gismo_file_hashes.txt"
  },
  "python": "3.12.3",
- "status": "KNOWN_FAILING \u2014 pinned as the M3 minimum, not as a clean board. validate exits 1 (R29 story rates: exact 0/123, aligned 0/123, self-check agree 0/123); verify exits 1 (ENGINE_MISMATCH 24/13/3/0). See promotion_log.json."
+ "status": "KNOWN_FAILING \u2014 pinned as the M3 minimum, not as a clean board. validate exits 1 (R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123); verify exits 1 (ENGINE_MISMATCH 24/13/3/0). See promotion_log.json."
 }

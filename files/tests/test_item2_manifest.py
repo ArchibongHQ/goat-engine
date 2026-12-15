@@ -45,6 +45,7 @@ class RealBoardMixin:
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="item2-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         for name in REAL_FILES:
             src = os.path.join(RUN_1DEC, name)
             if os.path.exists(src):

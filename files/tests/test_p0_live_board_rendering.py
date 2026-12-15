@@ -9,6 +9,7 @@ fails open instead of crashing the board.
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -39,6 +40,7 @@ def verdicts():
 class P0LiveCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
     def write(self, name, data):
         with open(os.path.join(self.dir, name), "w") as f:
@@ -93,7 +95,7 @@ class TestAbsentResults(P0LiveCase):
 
     def test_devig_live_power_shadow_record_only(self):
         html = self.section()
-        self.assertIn("Live de-vig: <b>power (pre-P0 live method", html)
+        self.assertIn("Live de-vig: <b>shin (3-way) / power (pre-P0 live method", html)  # P0-live devig record, 14 Dec 2026
         self.assertIn("No devig result file", html)
 
     def test_board_fingerprint_labelled_not_ledger(self):

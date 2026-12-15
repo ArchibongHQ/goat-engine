@@ -96,6 +96,9 @@ import sys
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import booking_links
+
 # --- design: copied from the live morning report (build_report.py) so the
 # --- three boards look like one family. Do not restyle.
 CSS = """
@@ -213,6 +216,20 @@ def headline_picks(picks):
     if any(p.get("in_slip") is not None for p in picks if isinstance(p,dict)):
         return [p for p in picks if p.get("in_slip")]
     return [p for p in picks if not is_labelled(p)]
+
+
+def code_html(code):
+    """SportyBet code + load link for a delivered scorecard cell.
+
+    "WhatsApp only" (Feeling Lucky, main flavour) and the empty
+    marker pass through untouched: no code shown, no link invented.
+    """
+    if not code or code in ("WhatsApp only", "—"):
+        return esc(code) if code else "—"
+    try:
+        return booking_links.codes_html(str(code))
+    except ValueError:
+        return esc(code)
 
 
 def esc(value):
@@ -1082,7 +1099,7 @@ def slip_detail_card(data, row):
         if pct > 0)
     out = [f"<details class=\"slip\"><summary>"
            f"<span class=\"sl1\"><span class=\"badge {badge}\">{row['status']}</span>"
-           f" {esc(name)} ({n})</span><span class=\"num\">{esc(code)}</span>"
+           f" {esc(name)} ({n})</span><span class=\"num\">{code_html(code)}</span>"
            f"<span class=\"sl3\">{row['n_win'] or 0}W · {row['n_loss'] or 0}L · "
            f"{row['n_push'] or 0} push · {row['n_pending'] or 0} pending · "
            f"{n} legs · total odds {fmt_odds(row['odds'])}</span>"
@@ -1136,7 +1153,8 @@ def section_s2(data):
         "Notional return is what 1 unit staked would return: a won slip "
         "returns its odds, a lost slip returns 0.</p>")
     html_out.append(
-        "<div class=\"scroll\"><table><tr><th>Slip</th><th>Code</th><th>Legs</th>"
+        "<div class=\"scroll\"><table><tr><th>Slip</th>"
+        "<th>SportyBet code / load link</th><th>Legs</th>"
         "<th>Won</th><th>Lost</th><th>Push</th><th>Pending</th>"
         "<th>Status</th><th>Slip odds</th><th>Notional return</th></tr>")
     for row in rows:
@@ -1144,7 +1162,7 @@ def section_s2(data):
                  else "reject" if row["status"] == "LOST" else "flag")
         code = row["code"] if row["code"] else "—"
         html_out.append(
-            f"<tr><td>{esc(row['name'])}</td><td>{esc(code)}</td>"
+            f"<tr><td>{esc(row['name'])}</td><td>{code_html(code)}</td>"
             f"<td class=\"num\">{esc(row['legs_text'])}</td>"
             f"<td class=\"num\">{row['n_win'] if row['n_win'] is not None else '—'}</td>"
             f"<td class=\"num\">{row['n_loss'] if row['n_loss'] is not None else '—'}</td>"

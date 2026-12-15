@@ -86,6 +86,7 @@ class MutantBoardTest(unittest.TestCase):
             if not os.path.exists(p):
                 self.skipTest(f"missing fixture: {p}")
         self.td = tempfile.mkdtemp(prefix="item3_test_")
+        self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
         self.v = os.path.join(self.td, "verdicts.json")
         self.s = os.path.join(self.td, "slips.json")
         self.e = os.path.join(self.td, "events.json")
@@ -102,7 +103,7 @@ class MutantBoardTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
 
-    def test_clean_copy_baseline_is_241_fail_21_warn(self):
+    def test_clean_copy_baseline_is_409_fail_51_warn(self):
         """Pins the known state of the frozen 1 Dec corrected board: the
         validator FAILs it on 241 findings (118 pre-R29 plus 123 F-331 R29 no_story_pick findings, one per frozen selection; 5 pre-Batch-A true positives
         plus 98 Batch A R27 gate findings plus 15 F-326 coherence
@@ -112,7 +113,7 @@ class MutantBoardTest(unittest.TestCase):
         Was 2 FAIL / 24 WARN before the backstop."""
         rc, out = run_validator(self.v, self.s, self.e)
         self.assertEqual(rc, 1)
-        self.assertIn("241 FAIL, 21 WARN", out)  # F-339: R27 raw<=0 + R29 story gate on frozen board
+        self.assertIn("409 FAIL, 51 WARN", out)  # 15 Dec Phase0/1 re-baseline: R31 parity + R32 snapshot/D42 findings on the frozen board (was 385/21)
         self.assertIn("RESULT: FAIL", out)
 
     def test_mutant_dnb_not_lose_edge_fails_validator(self):
