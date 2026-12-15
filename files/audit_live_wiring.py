@@ -253,7 +253,12 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
             if enabled(XG_ENV, env) else 1.0
         # --- lower bound on the shipped pick + LB-best candidate ---
         if enabled(LB_ENV, env):
-            chance = _prob_pct(v.get("confidence"))
+            # Ranking bound prices c_hat, the only confidence.
+            chance = _prob_pct(v.get("c_hat"))
+            if chance is None and _num(v.get("c_hat")) == 0:
+                chance = 0.0  # c_hat 0 is a probability, not missing
+            if chance is None:
+                chance = _prob_pct(v.get("confidence"))
             if chance is None:
                 chance = _prob_pct(v.get("raw_prob"))
             fair = _prob_pct(v.get("implied_prob"))
@@ -330,7 +335,7 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
             v["cal_to_300"] = max(0, 300 - int(n)) if n is not None \
                 else None
             v["cal_applied"] = "identity"
-            v["confidence_calibrated"] = v.get("confidence")
+            v["confidence_calibrated"] = v.get("c_hat", v.get("confidence"))
             cal_rungs[rung] = cal_rungs.get(rung, 0) + 1
     report["selections"] = len(sels)
     report["lower_bound"] = {
