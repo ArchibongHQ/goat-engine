@@ -165,6 +165,8 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
     const submitterId = requireActor(input.submitterId, 'submitterId');
     const title = optionalText(input.title, 'title', 120);
     const note = optionalText(input.note, 'note', 500);
+    const legs = Number.isInteger(input.legs) && input.legs>0 ? input.legs : null;
+    const totalOdds = Number.isFinite(input.totalOdds) && input.totalOdds>1 ? input.totalOdds : null;
 
     const submittedMs = nowMs();
     let createdMs = submittedMs;
@@ -196,7 +198,7 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
       bookmaker,
       category,
       code,
-      submitterId,
+      submitterId, legs, totalOdds,
       title,
       note,
       status: 'visible',
@@ -213,7 +215,7 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
     return copyEntry(entry);
   }
 
-  function list({ category, bookmaker, status, moderator = false } = {}) {
+  function list({ category, bookmaker, status, moderator = false, search, sort = 'newest' } = {}) {
     pruneExpired();
     const wantedCategory = category === undefined ? null : validateCategory(category);
     const wantedBookmaker = bookmaker === undefined ? null : validateBookmaker(bookmaker).toLowerCase();
@@ -231,7 +233,8 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
       })
       .filter((entry) => wantedCategory === null || entry.category === wantedCategory)
       .filter((entry) => wantedBookmaker === null || entry.bookmaker.toLowerCase() === wantedBookmaker)
-      .sort((a, b) => b.createdAtMs - a.createdAtMs || b.sequence - a.sequence)
+      .filter((entry) => !search || [entry.bookmaker,entry.code,entry.category,entry.title??''].join(' ').toLowerCase().includes(String(search).toLowerCase()))
+      .sort((a,b)=> sort==='highest-odds' ? (b.totalOdds??0)-(a.totalOdds??0) || b.sequence-a.sequence : sort==='most-legs' ? (b.legs??0)-(a.legs??0) || b.sequence-a.sequence : b.createdAtMs-a.createdAtMs || b.sequence-a.sequence)
       .map(copyEntry);
   }
 

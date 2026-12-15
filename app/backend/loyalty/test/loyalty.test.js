@@ -57,7 +57,7 @@ test('earn: participation actions credit fixed points, streak multiplier applies
   assert.equal(day3.meta.streak, 3);
   assert.equal(day3.meta.multiplier, 1.01);
   assert.equal(day3.points, 51); // round(50 * 1.01)
-  const lesson = s.earn('u1', 'complete_lesson', T0 + 2 * DAY + 3_600_000);
+  const lesson = s.earn('u1', 'challenge_submission', T0 + 2 * DAY + 3_600_000);
   assert.equal(lesson.points, 101); // round(100 * 1.01), points only
   assert.equal(s.ledger.balance('u1'), 50 + 50 + 51 + 101);
   assert.equal(s.ledger.getStreak('u1', T0 + 2 * DAY).days, 3);
@@ -92,24 +92,24 @@ test('anti-abuse: daily limits, once-ever, daily cap, velocity, idempotency', ()
   s.earn('u1', 'read_board', T0 + 120_000);
   throwsCode(() => s.earn('u1', 'read_board', T0 + 180_000), 'DAILY_LIMIT');
 
-  s.earn('u1', 'profile_completed', T0 + 240_000);
-  throwsCode(() => s.earn('u1', 'profile_completed', T0 + DAY), 'ALREADY_EARNED');
+  s.earn('u1', 'set_responsible_limits', T0 + 240_000);
+  throwsCode(() => s.earn('u1', 'set_responsible_limits', T0 + DAY), 'ALREADY_EARNED');
 
   // Daily cap 300 truncates the credit that would cross it.
   const capped = setup();
   capped.earn('u2', 'daily_checkin', T0);          // 50
-  capped.earn('u2', 'complete_lesson', T0 + 1);    // 100
-  capped.earn('u2', 'complete_lesson', T0 + 2);    // 100 -> 250
-  const crossing = capped.earn('u2', 'quiz_completed', T0 + 3); // 75 -> capped to 50
+  capped.earn('u2', 'challenge_submission', T0 + 1);    // 100
+  capped.earn('u2', 'challenge_submission', T0 + 2);    // 100 -> 250
+  const crossing = capped.earn('u2', 'code_hub_share', T0 + 3); // 75 -> capped to 50
   assert.equal(crossing.points, 50);
   assert.equal(crossing.entry.meta.capped, true);
-  throwsCode(() => capped.earn('u2', 'feedback_submitted', T0 + 4), 'DAILY_CAP');
+  throwsCode(() => capped.earn('u2', 'read_rationale', T0 + 4), 'DAILY_CAP');
   assert.equal(capped.ledger.balance('u2'), 300);
 
   const fast = setup({ hourlyEarnLimit: 2 });
   fast.earn('u3', 'read_board', T0);
-  fast.earn('u3', 'feedback_submitted', T0 + 60_000);
-  throwsCode(() => fast.earn('u3', 'quiz_completed', T0 + 120_000), 'VELOCITY_LIMIT');
+  fast.earn('u3', 'read_rationale', T0 + 60_000);
+  throwsCode(() => fast.earn('u3', 'code_hub_share', T0 + 120_000), 'VELOCITY_LIMIT');
 
   // Idempotency: same key + same request returns the original, no double
   // credit; same key + different request is a conflict; key is required.
@@ -211,12 +211,12 @@ function funded() {
   for (let d = 0; d < 3; d += 1) {
     const at = T0 + d * DAY;
     s.earn('u1', 'daily_checkin', at);
-    s.earn('u1', 'complete_lesson', at + 1);
-    s.earn('u1', 'complete_lesson', at + 2);
-    s.earn('u1', 'quiz_completed', at + 3);
-    s.earn('u1', 'quiz_completed', at + 4);
+    s.earn('u1', 'challenge_submission', at + 1);
+    s.earn('u1', 'challenge_submission', at + 2);
+    s.earn('u1', 'code_hub_share', at + 3);
+    s.earn('u1', 'code_hub_share', at + 4);
     s.earn('u1', 'read_board', at + 5);
-    s.earn('u1', 'feedback_submitted', at + 6);
+    s.earn('u1', 'read_rationale', at + 6);
   }
   return s; // > 1000 points
 }
@@ -232,26 +232,26 @@ test('redeem: catalogue is non-cash, debits once, limits enforced', () => {
   assert.ok(before >= 1000);
   const at = T0 + 3 * DAY;
   s.setNow(at);
-  const redeemed = s.ledger.redeem({ userId: 'u1', itemId: 'profile_badge', at, idempotencyKey: 'r1' });
+  const redeemed = s.ledger.redeem({ userId: 'u1', itemId: 'chat_priority_pass', at, idempotencyKey: 'r1' });
   assert.equal(redeemed.balanceAfter, before - 1000);
   assert.match(redeemed.fulfilmentCode, /^LOY-[0-9A-F]{12}$/);
-  const again = s.ledger.redeem({ userId: 'u1', itemId: 'profile_badge', at, idempotencyKey: 'r1' });
+  const again = s.ledger.redeem({ userId: 'u1', itemId: 'chat_priority_pass', at, idempotencyKey: 'r1' });
   assert.equal(again.duplicate, true);
   assert.equal(s.ledger.balance('u1'), before - 1000);
-  throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'profile_badge', at, idempotencyKey: 'r2' }),
+  throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'chat_priority_pass', at, idempotencyKey: 'r2' }),
     'REDEEM_LIMIT');
   throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'free_bet', at, idempotencyKey: 'r3' }),
     'FORBIDDEN_REDEMPTION');
   throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'cash_out', at, idempotencyKey: 'r4' }),
     'FORBIDDEN_REDEMPTION');
-  throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'pro_week', at, idempotencyKey: 'r5' }),
+  throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'merch', at, idempotencyKey: 'r5' }),
     'INSUFFICIENT_POINTS');
   assert.equal(s.ledger.verify().ok, true);
 });
 
 test('expiry: 12 months unpaid, sweep is idempotent, expired points unspendable', () => {
   const s = setup();
-  s.earn('u1', 'complete_lesson', T0); // 100 points
+  s.earn('u1', 'challenge_submission', T0); // 100 points
   const justBefore = Date.parse('2026-12-31T08:00:00Z');
   assert.equal(s.ledger.availableBalance('u1', justBefore), 100);
   const after = Date.parse('2027-01-02T08:00:00Z');
@@ -263,13 +263,13 @@ test('expiry: 12 months unpaid, sweep is idempotent, expired points unspendable'
   );
   assert.equal(s.ledger.balance('u1'), 0);
   assert.equal(s.ledger.expire({ userId: 'u1', at: after }).expired, 0);
-  throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'profile_badge', at: after, idempotencyKey: 'x1' }),
+  throwsCode(() => s.ledger.redeem({ userId: 'u1', itemId: 'chat_priority_pass', at: after, idempotencyKey: 'x1' }),
     'INSUFFICIENT_POINTS');
 });
 
 test('expiry: clock pauses while paid, resumes after', () => {
   const s = setup();
-  s.earn('u1', 'complete_lesson', T0); // 100 points, 2026-01-01
+  s.earn('u1', 'challenge_submission', T0); // 100 points, 2026-01-01
   const paidStart = Date.parse('2026-01-02T08:00:00Z');
   s.setNow(paidStart);
   assert.equal(s.ledger.setPaidStatus({ userId: 'u1', paid: true, at: paidStart }).changed, true);
@@ -285,7 +285,7 @@ test('expiry: clock pauses while paid, resumes after', () => {
   // Verified end to end on a second ledger in wall-clock order.
   const paidEnd = Date.parse('2026-07-02T08:00:00Z');
   const t = setup();
-  t.earn('u2', 'complete_lesson', T0);
+  t.earn('u2', 'challenge_submission', T0);
   t.setNow(paidStart);
   t.ledger.setPaidStatus({ userId: 'u2', paid: true, at: paidStart });
   t.setNow(paidEnd);

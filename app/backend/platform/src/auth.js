@@ -10,13 +10,15 @@ export const credentialFieldIn = (obj) =>
   obj && typeof obj === 'object' ? CREDENTIAL_FIELDS.find(f => f in obj) ?? null : null;
 
 export function createAuthStub({ ttlMs = 60 * 60_000 } = {}) {
-  const sessions = new Map();
+  const sessions = new Map(); const paused = new Set(); const excluded = new Set();
   let seq = 0;
   return {
     issueSession(input = {}) {
       const bad = credentialFieldIn(input);
       if (bad) return { ok: false, reason: `credential_field_rejected:${bad}` };
-      const { userId, tier, now } = input;
+      const { userId, tier, now, ageDeclared18 } = input;
+      if (ageDeclared18 !== true) return { ok:false, reason:'age_declaration_required' };
+      if (paused.has(userId)||excluded.has(userId)) return { ok:false, reason:'account_paused_or_excluded' };
       if (!userId || typeof userId !== 'string') return { ok: false, reason: 'missing_user_id' };
       if (!TIERS.includes(tier)) return { ok: false, reason: 'unknown_tier' };
       if (!Number.isFinite(now)) return { ok: false, reason: 'missing_now' };
@@ -27,9 +29,11 @@ export function createAuthStub({ ttlMs = 60 * 60_000 } = {}) {
     },
     verifySession(token, now) {
       const s = sessions.get(token);
-      if (!s || !Number.isFinite(now) || now >= s.expiresAt) return null; // fail closed, expiry exclusive
+      if (!s || paused.has(s.userId) || excluded.has(s.userId) || !Number.isFinite(now) || now >= s.expiresAt) return null; // fail closed, expiry exclusive
       return Object.freeze({ id: s.userId, tier: s.tier });
     },
     revokeSession(token) { return sessions.delete(token); },
+    pauseAccount(userId){ paused.add(userId); for(const [t,s] of sessions) if(s.userId===userId) sessions.delete(t); return {ok:true}; },
+    selfExclude(userId){ excluded.add(userId); for(const [t,s] of sessions) if(s.userId===userId) sessions.delete(t); return {ok:true}; },
   };
 }

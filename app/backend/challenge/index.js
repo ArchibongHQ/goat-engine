@@ -64,8 +64,12 @@ export function validateSubmission(input, { submittedAt, submissionsToday = 0 } 
   const at = submittedAt instanceof Date ? submittedAt.getTime() : Date.parse(submittedAt);
   if (!Number.isFinite(at)) errors.push(err('invalid_submitted_at', 'submittedAt must be a valid date'));
   if (!input || typeof input !== 'object') {
-    return { ok: false, errors: [err('invalid_submission', 'submission must be an object')], category: null, totalOdds: null };
+    return { ok: false, errors: [err('invalid_submission', 'submission must be an object')], category: null, totalOdds: null, practice: false };
   }
+  const tier = String(input.tier ?? '').toLowerCase().replace(/[ _]/g,'-');
+  const practice = tier === 'free-trial';
+  if (!['jjc','obong-owo','odogwu','free-trial'].includes(tier))
+    errors.push(err('tier_not_eligible', 'challenge open to JJC, Obong Owo, Odogwu; Free Trial practice only'));
   if (typeof input.userId !== 'string' || !input.userId.trim())
     errors.push(err('invalid_user', 'userId must be a non-empty string'));
   if (submissionsToday >= MAX_SUBMISSIONS_PER_DAY)
@@ -74,7 +78,7 @@ export function validateSubmission(input, { submittedAt, submissionsToday = 0 } 
   const legs = input.legs;
   if (!Array.isArray(legs) || legs.length === 0) {
     errors.push(err('no_legs', 'legs must be a non-empty array'));
-    return { ok: false, errors, category: null, totalOdds: null };
+    return { ok: false, errors, category: null, totalOdds: null, practice };
   }
   if (legs.length > MAX_LEGS)
     errors.push(err('too_many_legs', `max ${MAX_LEGS} legs per slip`));
@@ -101,7 +105,7 @@ export function validateSubmission(input, { submittedAt, submissionsToday = 0 } 
   const category = odds == null ? null : classifyCategory(odds, legs.length);
   if (odds != null && category == null)
     errors.push(err('below_minimum', 'slip must reach 5+ total odds (or 40 legs)'));
-  return { ok: errors.length === 0, errors, category, totalOdds: odds == null ? null : round4(odds) };
+  return { ok: errors.length === 0, errors, category, totalOdds: odds == null ? null : round4(odds), practice, tier };
 }
 
 /**
@@ -191,7 +195,7 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
       throw new TypeError(`invalid category "${category}"`);
     const key = periodKeys(at)[period];
     return { key, list: [...entries.values()]
-      .filter((e) => inPeriod(e, period, key) && (category == null || e.category === category)) };
+      .filter((e) => !e.practice && inPeriod(e, period, key) && (category == null || e.category === category)) };
   };
 
   return {
@@ -207,7 +211,7 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
       if (!check.ok) return { ok: false, errors: check.errors };
       const entry = {
         id: nextId(),
-        userId: input.userId,
+        userId: input.userId, tier: check.tier, practice: check.practice,
         legs: input.legs.map((leg) => ({
           eventId: String(leg.eventId), selection: leg.selection, odds: leg.odds,
           kickoffAt: new Date(leg.kickoffAt).toISOString(),
