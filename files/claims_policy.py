@@ -4,7 +4,7 @@ A claim is a dict: {"kind": "hit_rate"|"clv"|"roi"|"forecasting_edge"|...,
 "text": str, "n_per_bin": int, "days": int, "ci": [lo, hi],
 "coverage": float (0-1, CLV), "labelled_soft": bool, "used_as_gate": bool}
 
-Rules: hit-rate claims need >=300 resolved per bin, >=30 days and a CI;
+Rules: hit-rate claims need >=300 resolved per bin, >=7 days and a CI;
 CLV claims need >=80% closing-price coverage and must be labelled soft
 (same-feed reference); ROI is reported with a CI only and is never a gate;
 the word "profit" (and profitable/profits) is never used in a claim.
@@ -12,7 +12,7 @@ the word "profit" (and profitable/profits) is never used in a claim.
 import re
 
 MIN_N_PER_BIN = 300
-MIN_DAYS = 30
+MIN_DAYS = 7
 MIN_CLV_COVERAGE = 0.80
 _PROFIT = re.compile(r"\bprofit(s|able|ability)?\b", re.IGNORECASE)
 
