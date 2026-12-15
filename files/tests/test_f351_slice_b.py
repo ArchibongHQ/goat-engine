@@ -312,14 +312,17 @@ class TestLedgerAndHeadings(unittest.TestCase):
     def test_main_chat_recorded_after_presentation(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "ledger.json")
+            for name in ("main_chat_board_delivery.txt", "report.html",
+                         "all_fixtures_2026-12-12.html"):
+                open(os.path.join(d, name), "w").write(name)
             out = ledger.record_main_chat_presentation(
                 path, "2026-12-12", "mainchat",
                 ["codes_text", "report.html", "all_fixtures"],
-                "presented in main chat 17:52 WAT")
+                "presented in main chat 17:52 WAT", run_dir=d)
             again = ledger.record_main_chat_presentation(
                 path, "2026-12-12", "mainchat",
                 ["codes_text", "report.html", "all_fixtures"],
-                "presented in main chat 17:52 WAT")
+                "presented in main chat 17:52 WAT", run_dir=d)
         self.assertEqual(set(out), {"codes_text", "report.html",
                                     "all_fixtures"})
         self.assertTrue(all(v.get("deduplicated")

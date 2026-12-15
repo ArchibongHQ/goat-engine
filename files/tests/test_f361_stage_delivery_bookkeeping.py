@@ -197,9 +197,13 @@ class TestMainPresentationCli(unittest.TestCase):
     def test_record_main_presentation_cli_records_three_families(self):
         with tempfile.TemporaryDirectory() as root:
             ledger = os.path.join(root, "delivery_ledger.json")
+            for name in ("main_chat_board_delivery.txt", "report.html",
+                         "all_fixtures_%s.html" % DATE):
+                open(os.path.join(root, name), "w").write(name)
             rc = delivery_ledger.main([
                 "--ledger", ledger, "record-main-presentation",
                 "--run-date", DATE, "--chat-id", "mainchat",
+                "--run-dir", root,
                 "--evidence", "presented in main chat; reconciled "
                               "2026-12-14T07:55+01:00 from package"])
             self.assertEqual(rc, 0)
