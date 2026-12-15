@@ -211,10 +211,14 @@ class RefreshSnapshotTest(unittest.TestCase):
     def test_refresh_collects_exact_payload_and_force_all(self):
         verdict = _verdict(odds=1.90)
         snapshot = {}
+        # Pin now to the payload time: the R32 stale-cache guard
+        # rightly rejects a payload retrieved outside the snapshot
+        # window, so an unpinned clock makes this a time bomb.
         stats = refresh_mod.refresh(
             [verdict],
             lambda eid: (_payload(price=2.10), FRESH_AT),
-            date="2026-12-14", force_all=True, snapshot=snapshot)
+            date="2026-12-14", force_all=True, snapshot=snapshot,
+            now_fn=lambda: FRESH_AT)
         self.assertEqual(stats["ok"], 1)
         self.assertEqual(verdict["odds"], 2.10)
         self.assertEqual(snapshot["sr:match:1"][1], FRESH_AT)
@@ -267,9 +271,14 @@ class RefreshSnapshotTest(unittest.TestCase):
                 json.dump({"verdicts": [_verdict(odds=1.90)]}, f)
             with open(os.path.join(tmp, "events.json"), "w") as f:
                 json.dump([_base_event()], f)
+            # --no-regate: this test pins snapshot atomicity.
+            # The minimal fixture carries no data score, so the
+            # default regate (pinned in the final1710 tests)
+            # rightly strips it to NO_BET no_data.
             rc = refresh_mod.main(
                 ["--run-dir", tmp, "--date", "2026-12-14",
                  "--no-batch", "--force-all", "--pace", "0",
+                 "--no-regate",
                  "--now", "2026-12-14T11:00:00Z"],
                 fetch_fn=lambda eid: (_payload(), FRESH_AT))
             self.assertEqual(rc, 0)
@@ -321,6 +330,13 @@ class RevisedBoardInvariantTest(unittest.TestCase):
         # stamped Phase-7 total (LowVar 0.00) with OFF weights.
         import board_gate
         verdict = _verdict()
+        # Live fields must agree with the stamped components:
+        # _label_selection refreshes confidence/edge components
+        # from them (F-349), so a fixture that disagrees tests
+        # component refresh, not stamped weights. Edge component
+        # 70.1 is value_edge 8.04 on the signed [-20, +20] map.
+        verdict["confidence"] = 72.4
+        verdict["value_edge"] = 8.04
         verdict["score_breakdown"] = {
             "edge": 70.1, "confidence": 72.4, "data": 65.0,
             "lowvar": 88.6, "news": 40.0, "total": 56.27,

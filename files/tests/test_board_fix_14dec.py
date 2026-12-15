@@ -165,7 +165,12 @@ class GoneMarketReplacementTest(unittest.TestCase):
         self.assertEqual(v["odds"], 1.21)
         self.assertNotIn("corner", v["market"].lower())
         self.assertFalse(v["outcome"].lower().startswith("under"))
-        self.assertEqual(v["pivot_record"]["original_market"],
+        # R19 (15 Dec): a gone non-Under market is a replacement,
+        # not an Under pivot. No pivot_record may be stamped, or
+        # the validator fails a truthful board.
+        self.assertFalse(v["pivoted"])
+        self.assertNotIn("pivot_record", v)
+        self.assertEqual(v["replacement_record"]["original_market"],
                          "Over/Under Over 0.5")
         self.assertIsNone(v["no_bet_reason_code"])
         # R25-verifiable structured basis carried from the fixture.
