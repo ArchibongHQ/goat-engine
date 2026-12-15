@@ -816,10 +816,14 @@ def build_parser():
                              "(default max(pace, 1.0))")
     parser.add_argument("--max-attempts", type=int, default=MAX_ATTEMPTS,
                         help="19411 retry attempts per event")
-    parser.add_argument("--regate", action="store_true",
+    parser.add_argument("--regate", action=argparse.BooleanOptionalAction,
+                        default=True,
                         help="re-apply board gate (no deferral) after "
-                             "refresh so pending provisional picks "
-                             "become truthful NO_BETs")
+                             "refresh so repriced picks are re-labelled "
+                             "or fall through (15 Dec final board: "
+                             "Zaragoza repriced into negative value "
+                             "edge, unlabelled, validator FAIL). "
+                             "--no-regate only for diagnostics.")
     parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
