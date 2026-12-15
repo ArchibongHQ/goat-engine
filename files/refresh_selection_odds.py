@@ -44,6 +44,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
@@ -81,6 +82,79 @@ _GONE_NULL_FIELDS = (
 )
 
 
+SNAPSHOT_WINDOW_SECONDS = 3600.0
+PRICED_ARTEFACTS = ("slips.json", "early_slips.json",
+                    "checklist.json", "report.html")
+
+
+def _new_snapshot_id(now_fn=None):
+    stamp = (now_fn or _now_iso)().replace("-", "").replace(":", "")
+    return "snap-%s-%s" % (stamp, uuid.uuid4().hex[:8])
+
+
+def _canonical_specifier(specifier):
+    """(kind, line) with the hcp=X:Y dialect folded to X-Y."""
+    text = str(specifier or "").strip()
+    m = re.match(r"^hcp\s*=\s*(\d+)\s*:\s*(\d+)$", text)
+    if m:
+        return "hcp", float(int(m.group(1)) - int(m.group(2)))
+    m = re.match(r"^(total|line|hcp)\s*=\s*(-?\d+(?:\.\d+)?)$", text)
+    if m:
+        return ("total" if m.group(1) in ("total", "line") else "hcp",
+                float(m.group(2)))
+    return (None, None) if text else ("", None)
+
+
+def _specifier_matches(want, entry_specifier):
+    if str(entry_specifier or "") == str(want or ""):
+        return True
+    want_kind, want_line = _canonical_specifier(want)
+    entry_kind, entry_line = _canonical_specifier(entry_specifier)
+    return (want_kind is not None and want_kind == entry_kind
+            and want_line is not None and entry_line is not None
+            and abs(want_line - entry_line) < 1e-9)
+
+
+def _markets_of(payload):
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        return data.get("markets") or [] if isinstance(data, dict) else []
+    return payload if isinstance(payload, list) else []
+
+
+def _find_market(payload, book_as):
+    """Inventory-exact market for a bookAs identity, or None.
+
+    Tier 1: market_id + dialect-normalised specifier + outcome.
+    Tier 2: the exact priced product (name + specifier + outcome)
+    under a different id, unique -- 15 Dec Handicap 14/16, where
+    the verdict carried market 16's Asian product under id 14 and
+    exact-id matching dropped every such leg."""
+    book_as = book_as or {}
+    markets = [m for m in _markets_of(payload) if isinstance(m, dict)]
+    desc = book_as.get("selection_desc")
+
+    def has_outcome(m):
+        return any(isinstance(o, dict) and o.get("desc") == desc
+                   for o in m.get("outcomes") or [])
+
+    for m in markets:
+        if str(m.get("id")) == str(book_as.get("market_id")) \
+                and _specifier_matches(book_as.get("specifier"),
+                                       m.get("specifier")) \
+                and has_outcome(m):
+            return m
+    if _canonical_specifier(book_as.get("specifier"))[0] != "hcp":
+        return None
+    exact = [m for m in markets
+             if str(m.get("name") or "")
+             == str(book_as.get("market_name") or "")
+             and str(m.get("specifier") or "")
+             == str(book_as.get("specifier") or "")
+             and has_outcome(m)]
+    return exact[0] if len(exact) == 1 else None
+
+
 def _now_iso():
     return (datetime.now(timezone.utc)
             .isoformat(timespec="seconds").replace("+00:00", "Z"))
@@ -89,36 +163,22 @@ def _now_iso():
 def find_price(payload, book_as):
     """Exact booked price from an event payload, or None if gone.
 
-    `payload` is the full event response dict (data.markets) or a
-    bare markets list. The market must match book_as market_id and
-    specifier exactly, and the outcome desc exactly; anything else
-    is a different market, not a price for this pick."""
-    book_as = book_as or {}
-    if isinstance(payload, dict):
-        data = payload.get("data")
-        markets = data.get("markets") or [] if isinstance(data, dict) else []
-    elif isinstance(payload, list):
-        markets = payload
-    else:
+    The market is the inventory-exact product for the bookAs
+    identity (see _find_market): dialect specifiers normalise
+    (hcp=-1 == hcp=0:1) and a wrong market_id is repaired to the
+    exact product, never to a same-line different-settlement
+    market."""
+    market = _find_market(payload, book_as)
+    if market is None:
         return None
-    for market in markets:
-        if not isinstance(market, dict):
-            continue
-        if str(market.get("id")) != str(book_as.get("market_id")):
-            continue
-        if (market.get("specifier") or "") != (book_as.get("specifier") or ""):
-            continue
-        for outcome in market.get("outcomes") or []:
-            if not isinstance(outcome, dict):
-                continue
-            if outcome.get("desc") != book_as.get("selection_desc"):
-                continue
+    for outcome in market.get("outcomes") or []:
+        if isinstance(outcome, dict) and outcome.get("desc") == \
+                (book_as or {}).get("selection_desc"):
             try:
                 return float(outcome["odds"])
             except (KeyError, TypeError, ValueError):
                 return None
     return None
-
 
 
 def find_market_implied(payload, book_as):
@@ -127,21 +187,8 @@ def find_market_implied(payload, book_as):
     Proportional de-vig across the exact market/specifier outcomes:
     (1/odds) / sum(1/odds_i). Refreshing odds without recomputing
     implied left value/EV judged at the stale price (F-345)."""
-    book_as = book_as or {}
-    if isinstance(payload, dict):
-        data = payload.get("data")
-        markets = data.get("markets") or [] if isinstance(data, dict) else []
-    elif isinstance(payload, list):
-        markets = payload
-    else:
-        return None
-    for market in markets:
-        if not isinstance(market, dict):
-            continue
-        if str(market.get("id")) != str(book_as.get("market_id")):
-            continue
-        if (market.get("specifier") or "") != (book_as.get("specifier") or ""):
-            continue
+    market = _find_market(payload, book_as)
+    if market is not None:
         inv = {}
         for outcome in market.get("outcomes") or []:
             if not isinstance(outcome, dict):
@@ -251,7 +298,8 @@ def _age_hours(retrieved_iso, now_iso):
         return 0.0
 
 
-def _apply_payload(verdict, payload, retrieved_at, source, now_fn):
+def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
+                   snapshot_id=None):
     """Apply one usable payload; return 'ok' or 'gone'."""
     book_as = _book_as(verdict)
     price = find_price(payload, book_as)
@@ -271,6 +319,9 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn):
         "story_odds": check.get("story_odds") or price,
         "match": True, "odds_source": source,
         "checked_at": checked_at})
+    if snapshot_id:
+        check["snapshot_id"] = snapshot_id
+        verdict["odds_snapshot_id"] = snapshot_id
     verdict["odds_check"] = check
     verdict["odds_retrieved_at"] = checked_at
     # Truthful age: cache/listing retrieval time, not application time.
@@ -338,7 +389,7 @@ def _rescue_gone(verdict, payload):
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
             include_candidates=False, max_candidates=0,
-            candidate_pace=None):
+            candidate_pace=None, snapshot_id=None):
     """Refresh odds in priority tiers; return counts.
 
     Tier 1: SELECTION with needs_odds_refresh (post-gate provisional
@@ -352,14 +403,21 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     Success clears needs_odds_refresh, recomputes de-vigged implied
     and coherence value/EV at the fresh price. Failure leaves the
     flag set (pending) -- fail closed, never silently ship stale."""
+    # One fresh snapshot per refresh run (15 Dec withheld): every
+    # repriced verdict carries the same snapshot_id, and a verdict
+    # already stamped by this snapshot (batch tier) is not fetched
+    # again. validate_board R32 fails a board whose selection
+    # prices span more than the snapshot window.
+    snapshot_id = snapshot_id or _new_snapshot_id(now_fn)
     sels = [v for v in verdicts if isinstance(v, dict)
-            and v.get("verdict") == "SELECTION"]
+            and v.get("verdict") == "SELECTION"
+            and v.get("odds_snapshot_id") != snapshot_id]
     needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
                    key=_queue_priority)
     # F-346: already-fresh selections (batch/inventory check inside
     # the 2h gate) are not re-fetched per-event.
     rest = sorted((v for v in sels if not v.get("needs_odds_refresh")
-                   and ((v.get("odds_age_hours") or 99) > 2
+                   and ((v.get("odds_age_hours") or 99) > 1
                         or not (v.get("odds_check") or {}).get(
                             "checked_at"))),
                   key=_queue_priority)
@@ -376,11 +434,20 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     if candidate_pace is None:
         candidate_pace = max(pace, 1.0)
     tiers = [(needs, pace), (rest, pace), (candidates, candidate_pace)]
+    # Fresh selections skipped by the queue were priced inside the
+    # snapshot window; carry them into this snapshot explicitly so
+    # the board is one snapshot, not a partial stamp (R32).
+    _queued = {id(v) for tier, _p in tiers for v in tier}
+    for v in sels:
+        if id(v) not in _queued:
+            v["odds_snapshot_id"] = snapshot_id
+            v["odds_snapshot_carried"] = True
     stats = {"selections": len(sels), "needs_odds_refresh": len(needs),
              "candidates": len(candidates), "ok": 0, "gone": 0,
              "candidate_gone": 0, "rescued": 0, "failed": 0,
              "rate_limited": 0,
-             "pending_needs": 0, "order": []}
+             "pending_needs": 0, "order": [],
+             "snapshot_id": snapshot_id}
     source = "book_fresh_%s" % date if date else "book_fresh"
     queue = [(v, base) for tier, base in tiers for v in tier]
     current_pace = queue[0][1] if queue else pace
@@ -409,7 +476,8 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                                             base_pace, 0.5))
         else:
             outcome = _apply_payload(verdict, payload, retrieved_at,
-                                     source, now_fn)
+                                     source, now_fn,
+                                     snapshot_id=snapshot_id)
             if outcome == "gone":
                 if verdict.get("verdict") == "SELECTION":
                     stats["gone"] += 1
@@ -593,7 +661,8 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
 
 
 def batch_refresh(verdicts, *, date=None, include_candidates=False,
-                  batch_fn=fetch_listing_batch, now_fn=_now_iso):
+                  batch_fn=fetch_listing_batch, now_fn=_now_iso,
+                  snapshot_id=None):
     """Refresh the whole queue from listing pages; return stats.
 
     Unresolved verdicts keep needs_odds_refresh for the per-event
@@ -604,14 +673,17 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
     market_ids = [_book_as(v).get("market_id") for v in queue]
     by_event, requests = batch_fn(market_ids)
     source = "book_fresh_%s" % date if date else "book_fresh"
+    snapshot_id = snapshot_id or _new_snapshot_id(now_fn)
     stats = {"batch_queue": len(queue), "batch_requests": requests,
-             "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0}
+             "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0,
+             "snapshot_id": snapshot_id}
     for verdict in sorted(queue, key=_queue_priority):
         got = by_event.get(verdict.get("eventId"))
         if not got or not _payload_usable(got[0]):
             stats["batch_unresolved"] += 1
             continue
-        outcome = _apply_payload(verdict, got[0], got[1], source, now_fn)
+        outcome = _apply_payload(verdict, got[0], got[1], source, now_fn,
+                                 snapshot_id=snapshot_id)
         if outcome == "ok":
             stats["batch_ok"] += 1
         elif verdict.get("verdict") == "SELECTION":
@@ -688,6 +760,12 @@ def build_parser():
     parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
+    parser.add_argument("--invalidate-priced-board", action="store_true",
+                        help="rename priced artefacts (slips/checklist/"
+                             "report) aside before refreshing; without "
+                             "it a refresh into a priced board is "
+                             "refused (exit 4) so slips never price "
+                             "off a stale snapshot")
     parser.add_argument("--dry-run", action="store_true",
                         help="fetch and report counts, write nothing")
     return parser
@@ -714,11 +792,38 @@ def main(argv=None, fetch_fn=None):
     except (OSError, ValueError) as exc:
         print("refresh_selection_odds: %s" % exc, file=sys.stderr)
         return 2
+    if not args.dry_run:
+        booked = [n for n in os.listdir(run_dir)
+                  if n == "codes.json"
+                  or (n.startswith("booking_") and n.endswith(".json"))]
+        priced = [n for n in PRICED_ARTEFACTS
+                  if os.path.exists(os.path.join(run_dir, n))]
+        if booked:
+            print("refresh_selection_odds: refusing to refresh a "
+                  "booked board (%s); reprice before booking, in "
+                  "one snapshot, then validate" % ", ".join(booked),
+                  file=sys.stderr)
+            return 4
+        if priced and not args.invalidate_priced_board:
+            print("refresh_selection_odds: refusing to refresh into "
+                  "a priced board (%s); rebuild slips after the "
+                  "snapshot or pass --invalidate-priced-board"
+                  % ", ".join(priced), file=sys.stderr)
+            return 4
+        if priced:
+            stamp = _now_iso().replace("-", "").replace(":", "")
+            for name in priced:
+                os.replace(os.path.join(run_dir, name),
+                           os.path.join(
+                               run_dir,
+                               "%s.pre-refresh-%s.bak" % (name, stamp)))
+    snapshot_id = _new_snapshot_id()
     batch_stats = {}
     if args.batch and fetch_fn is None and not args.dry_run:
         batch_stats = batch_refresh(
             verdicts, date=args.date,
-            include_candidates=args.candidates)
+            include_candidates=args.candidates,
+            snapshot_id=snapshot_id)
     if fetch_fn is None:
         fetch_fn = make_fetch_fn(run_dir, args.cache_max_age,
                                  dry_run=args.dry_run,
@@ -726,7 +831,8 @@ def main(argv=None, fetch_fn=None):
     stats = refresh(verdicts, fetch_fn, date=args.date, pace=args.pace,
                     include_candidates=args.candidates,
                     max_candidates=args.max_candidates,
-                    candidate_pace=args.candidate_pace)
+                    candidate_pace=args.candidate_pace,
+                    snapshot_id=snapshot_id)
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
         report = apply_board_gate(verdicts, {}, {},
