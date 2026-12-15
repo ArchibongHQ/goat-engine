@@ -35,8 +35,10 @@ Rules, all deliberate:
   * Every non-empty code in codes.json must appear verbatim in the
     output; the build fails if one is lost.
 
-Stdlib only. No network, no token, no bets. Bookie Nigeria codes
-only — the file carries share codes, it never stakes money.
+Stdlib only. No network, no token, no bets. Every booked code is
+labelled SportyBet with its load link beside it (Peter, 15 Dec 2026;
+the word SportyBet is allowed on delivered boards where its codes
+appear, nowhere else). The file carries share codes, never stakes.
 """
 import argparse
 import json
@@ -44,6 +46,9 @@ import os
 import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import booking_links
 
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
@@ -296,7 +301,7 @@ def build(run_dir, date, old_code_specs=None):
                         fmt_odds(v.get("odds")), v.get("confidence", "?"),
                         _split))
     lines.append("")
-    lines.append("Slip codes — Bookie Nigeria (load via share code)")
+    lines.append("Slip codes — SportyBet (load link beside each code)")
 
     lottery_names = []
     # Category order (defect 1 fix, re-point 4 Dec 2026): the run
@@ -419,7 +424,13 @@ def build(run_dir, date, old_code_specs=None):
             legs_text = "%d/%d legs" % (n_legs, n_intended)
         else:
             legs_text = "%d legs" % n_legs
-        line = "%s — %s — %s @%s" % (heading, code, legs_text,
+        line = "%s — %s — %s @%s" % (
+            heading,
+            booking_links.codes_text(
+                code, (_entry or {}).get("loadUrl")
+                or (booked.get("loadUrl")
+                    if isinstance(booked, dict) else None)),
+            legs_text,
                                      fmt_odds(odds) if odds is not None
                                      else "?")
         if is_lottery:
@@ -448,6 +459,14 @@ def build(run_dir, date, old_code_specs=None):
     # Unbooked markers are dicts, not codes — they carry no code to
     # survive, so only string codes are checked.
     missing = []
+    # Peter, 15 Dec 2026: a code without its SportyBet load link
+    # beside it is a lost delivery element, same class as a lost code.
+    for name, code in codes.items():
+        if not isinstance(code, str) or not code:
+            continue
+        for part in booking_links.split_codes(code):
+            if booking_links.code_text(part) not in text:
+                missing.append(part + " (SportyBet load link)")
     for name, code in codes.items():
         if not isinstance(code, str) or not code:
             continue

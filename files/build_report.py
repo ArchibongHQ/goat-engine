@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
+import booking_links  # SportyBet code + load link on delivered boards
 try:
     import slip_eligibility  # Batch B: scoped flags + eligibility report
 except ImportError:
@@ -2152,14 +2153,15 @@ def slip_table(slips, codes, display=None, booked_names=None):
         # stale 06:00 reference, since this board may be delivered at
         # any hour (the regen board went out at ~14:00 WAT).
         if s.get("standing_code") and code:
-            code_cell = (f"<b>{esc(code)}</b> <i>Standing code — already "
-                         "booked; no legs in this board's pool.</i>")
+            code_cell = (booking_links.codes_html(code, bold=True)
+                         + " <i>Standing code — already booked; no legs "
+                           "in this board's pool.</i>")
         elif len(s["legs"]) == 0:
             code_cell = ("<i>No code — %s</i>" % esc(s["empty_reason"])
                          if s.get("empty_reason") else
                          "<i>No code — no selections in this category</i>")
         elif code:
-            code_cell = esc(code)
+            code_cell = booking_links.codes_html(code)
         else:
             code_cell = ("<i>Code not yet booked — this table updates once "
                          "booking completes.</i>")
@@ -2203,7 +2205,8 @@ def slip_table(slips, codes, display=None, booked_names=None):
             f"<td class='num'>{len(s['legs'])}</td>"
             f"<td class='num'>{fmt_combined(s['combined_odds'])}</td>"
             f"<td class='num'>{hit}</td><td>{code_cell}</td></tr>")
-    head = ("<p><b>Codes only — no stake is placed by this report.</b> "
+    head = ("<p><b>SportyBet codes only — no stake is placed by this "
+            "report.</b> Each code carries its SportyBet load link. "
             "Odds are acquisition-time Bookie Nigeria prices (~00:40 WAT); booking re-reads live odds "
             "and books at whatever live odds for the chosen market; a leg is dropped only if its market "
             "is no longer offered or its kickoff is inside 10 minutes.</p>")
@@ -2211,7 +2214,8 @@ def slip_table(slips, codes, display=None, booked_names=None):
         head += ("<p class='note'>Booking codes are being generated now and will be added to this "
                  "table once booking completes. No code is shown here yet — none has been invented.</p>")
     return (head + "<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
-            "<th>Est. hit rate</th><th>Code</th></tr>" + "".join(rows) + "</table>")
+            "<th>Est. hit rate</th><th>SportyBet code / load link</th></tr>"
+            + "".join(rows) + "</table>")
 
 
 def fixture_card(n, verdict, event, msport, story=None, enrich=None):
@@ -3613,7 +3617,7 @@ def main(argv=None):
     if not overnight_code and isinstance(codes, dict):
         overnight_code = codes.get("Overnight") or codes.get("overnight")
     overnight_note = (
-        f"Overnight legs are the 22:00 early-pass selections, already booked (code {overnight_code}) — never re-booked."
+        f"Overnight legs are the 22:00 early-pass selections, already booked ({booking_links.codes_text(overnight_code)}) — never re-booked."
         if overnight_code else
         "Overnight legs are the 22:00 early-pass selections, already booked — never re-booked."
     )
@@ -3648,7 +3652,8 @@ def main(argv=None):
         slips.append({
             "name": "NONSENIOR (early pass)",
             "note": ("Non-senior early-pass selections (00:00-06:00), already booked at 22:00"
-                     + (f" (code {ns_code})" if ns_code else "")
+                     + (f" ({booking_links.codes_text(ns_code)})"
+                        if ns_code else "")
                      + " — never re-booked."),
             "legs": [_leg_object(lg) for lg in ns_legs],
             "leg_summaries": [
@@ -3896,7 +3901,7 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 Hull City U21 −0.6, Bul FC −4.7). The Top 10 singles slip is therefore ranked by value edge for
 staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
-<h2 id="codes">Slip codes</h2>
+<h2 id="codes">Slip codes — SportyBet</h2>
 {slip_table(slips, codes, display, booked_names=booked_names)}
 {ad_html}
 
