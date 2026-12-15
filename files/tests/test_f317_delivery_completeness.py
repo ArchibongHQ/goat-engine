@@ -39,8 +39,11 @@ CHAT = "1115144531"
 
 def _entry(date, artifact, status, chat=CHAT, attempt=1):
     key = ledger_mod.make_key(date, artifact, chat, attempt=attempt)
-    return key, {"run_date": date, "artifact": artifact,
-                 "status": status, "attempts": []}
+    entry = {"run_date": date, "artifact": artifact,
+             "status": status, "attempts": []}
+    if str(chat).startswith("main:"):
+        entry["evidence"] = "presented [presentation_id: p1]"
+    return key, entry
 
 
 def _ledger(*entries):

@@ -30,7 +30,7 @@ class T(unittest.TestCase):
         again=dl.record_channel_delivery(self.path,"2026-12-11",WA,"feeling_lucky","cron run feeling_lucky succeeded")
         self.assertTrue(again["deduplicated"])
         for art in ("codes_text","GOAT AI Punter Report - Friday - 11-12-2026.html","all_fixtures_2026-12-11.html"):
-            dl.record_channel_delivery(self.path,"2026-12-11",MAIN,art,"presented in main chat 13:15 WAT")
+            dl.record_channel_delivery(self.path,"2026-12-11",MAIN,art,"presented in main chat 13:15 WAT [presentation_id: p1]")
         self.assertTrue(dl.delivery_completeness(self.path,"2026-12-11")["ok"])
         self.assertTrue(dl.ledger_integrity_check(self.path)["ok"])
     def test_corrected_board_new_attempt_history_kept(self):

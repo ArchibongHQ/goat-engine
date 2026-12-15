@@ -139,18 +139,27 @@ class DeliverValidationTest(unittest.TestCase):
         for artifact in ("codes_text", "report.html",
                          "all_fixtures_withheld"):
             self._sent(artifact)
-        for prefix in ("goat-board-whatsapp-", "goat-all-fixtures-"
-                       "whatsapp-", "goat-feeling-lucky-whatsapp-"):
+        # F-362: unparseable stamps no longer cover forever, so the
+        # fixture uses real fire times and evaluates before them.
+        for prefix, hhmm in (("goat-board-whatsapp-", "06:10:00"),
+                             ("goat-all-fixtures-whatsapp-", "07:15:00"),
+                             ("goat-feeling-lucky-whatsapp-", "06:12:00")):
             open(os.path.join(
-                self.crons, f"{prefix}{DATE}__runonce@x.md"), "w").write("x")
+                self.crons,
+                f"{prefix}{DATE}__runonce@{DATE}T{hhmm}.md"),
+                "w").write("x")
         open(os.path.join(self.run, "main_chat_board_delivery.txt"),
              "w").write("codes")
+        from datetime import datetime, timedelta, timezone
+        before = datetime(2026, 12, 12, 5, 50,
+                          tzinfo=timezone(timedelta(hours=1)))
         plan = health.validate_delivery_plan(
-            self.run, ledger_path=self.ledger, crons_dir=self.crons)
+            self.run, ledger_path=self.ledger, crons_dir=self.crons,
+            now=before)
         self.assertTrue(plan["ok"], plan)
         self.assertTrue(health.record_stage(
             self.run, "deliver", "ok", validate_delivery=True,
-            ledger_path=self.ledger, crons_dir=self.crons))
+            ledger_path=self.ledger, crons_dir=self.crons, now=before))
         doc = health.load_stage_results(self.run)
         self.assertEqual(doc["stages"]["deliver"]["status"], "ok")
 

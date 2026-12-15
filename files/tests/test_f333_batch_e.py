@@ -50,9 +50,12 @@ class RegenCodesTest(unittest.TestCase):
 
 
 def _entry(artifact, channel, status, when):
-    return {"run_date": "2026-12-11", "artifact": artifact,
-            "chat_id": channel, "status": status,
-            "created_at_utc": when, "updated_at_utc": when}
+    entry = {"run_date": "2026-12-11", "artifact": artifact,
+             "chat_id": channel, "status": status,
+             "created_at_utc": when, "updated_at_utc": when}
+    if str(channel).startswith("main:"):
+        entry["evidence"] = "presented [presentation_id: p1]"
+    return entry
 
 
 class LedgerFreshnessTest(unittest.TestCase):
