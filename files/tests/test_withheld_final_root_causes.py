@@ -30,6 +30,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import board_gate as bg  # noqa: E402
+import coherence_gate as cg  # noqa: E402
 import refresh_selection_odds as refresh_mod  # noqa: E402
 import validate_board as vb  # noqa: E402
 
@@ -175,6 +176,48 @@ class TestR21NonSeniorThin(unittest.TestCase):
                     no_bet_reason="No bet (nonsenior_thin).")
         code, out = self.run_validator([v])
         self.assertIn("FAIL R21", out)
+
+
+class TestDnbStructuredSplit(unittest.TestCase):
+    def test_normalise_stamps_p_draw_for_dnb(self):
+        # R25: a DNB fall-through carried p_win but no p_draw, so
+        # the validator could not verify the edge. The split is
+        # recovered in normalise; stamp it structured.
+        v = {"market": "Draw No Bet", "market_family": "draw_no_bet",
+             "outcome": "Away", "odds": 1.20, "raw_prob": 88.5,
+             "implied_prob": 80.0, "p_win": 0.7362}
+        cg.normalise(v)
+        self.assertIsNotNone(v.get("p_draw"))
+        self.assertAlmostEqual(v["p_draw"], 0.168, delta=0.01)
+
+
+class TestNoMarketsProof(unittest.TestCase):
+    def test_fresh_no_markets_proof_beats_stale_packet(self):
+        # events.json is the morning inventory; a fresh payload
+        # proof that every market is gone must not FAIL R21
+        # against the stale packet count.
+        v = verdict(no_bet_reason_code="no_markets",
+                    no_bet_reason="No bet (no_markets): shipped "
+                                  "market no longer offered.",
+                    no_markets_proof={
+                        "checked_at": "2026-12-15T16:20:41Z",
+                        "source": "fresh_event_payload"})
+        events = {"events": [{"eventId": v["eventId"],
+                              "odds": {"markets": [{}] * 190}}]}
+        with tempfile.TemporaryDirectory() as d:
+            vp = os.path.join(d, "verdicts.json")
+            ep = os.path.join(d, "events.json")
+            with open(vp, "w") as f:
+                json.dump({"verdicts": [v]}, f)
+            with open(ep, "w") as f:
+                json.dump(events, f)
+            out = StringIO()
+            with mock.patch.object(
+                    sys, "argv",
+                    ["validate_board.py", vp, "--events", ep]):
+                with redirect_stdout(out):
+                    vb.main()
+        self.assertNotIn("FAIL R21", out.getvalue())
 
 
 class TestRefreshSnapshotCarry(unittest.TestCase):

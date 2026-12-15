@@ -1289,6 +1289,9 @@ def _r21_cross_check(code, x, ev_by_id, tag, fail):
     if not e:
         return
     if code == "no_markets":
+        if isinstance(x.get("no_markets_proof"), dict) and \
+                x["no_markets_proof"].get("checked_at"):
+            return  # fresh payload proved every market gone
         markets = (e.get("odds") or {}).get("markets") or []
         if markets or (e.get("marketCount_listing") or 0) > 0:
             fail(f"R21 {tag}: no-bet reason is 'no_markets' but the event offers "

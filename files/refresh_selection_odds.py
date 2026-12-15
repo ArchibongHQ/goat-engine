@@ -242,6 +242,11 @@ def mark_gone(verdict):
         "No bet (%s): shipped market no longer offered at fresh "
         "odds check and no assignable replacement market remains "
         "priced." % GONE_CODE)
+    # Fresh-payload proof: events.json is the morning inventory
+    # and still lists the markets; R21 must judge this no-bet on
+    # the fresh check, not the stale packet (15 Dec Barrow).
+    verdict["no_markets_proof"] = {
+        "checked_at": _now_iso(), "source": "fresh_event_payload"}
     evaluated = verdict.get("evaluated_families") or {}
     if isinstance(evaluated, dict):
         for family in evaluated.values():

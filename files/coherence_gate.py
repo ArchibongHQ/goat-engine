@@ -520,6 +520,11 @@ def normalise(v):
         # convention); p_push_pct is the percent form.
         v["p_push"] = round(split["push"] / 100.0, 4)
         v["p_lose"] = round(split["lose"] / 100.0, 4)
+        if is_dnb(v):
+            # R25 structured split: validator needs p_win/p_draw;
+            # a recovered split must be stamped, not left implicit
+            # in p_push (15 Dec Omonia DNB fall-through).
+            v["p_draw"] = round(split["push"] / 100.0, 4)
     else:
         v["p_win_pct"] = v["p_push_pct"] = v["p_lose_pct"] = None
         v["p_conditional_win_pct"] = None
