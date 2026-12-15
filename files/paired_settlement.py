@@ -146,9 +146,19 @@ def paired_rows(date, category, with_legs, without_legs,
         with_recs, without_recs)
     rows = []
     for slot, (w, wo) in enumerate(pairs):
+        # Identical with/without legs: diff 0 by construction, no
+        # information about goals-rich. Recorded for audit, marked
+        # informative=False so the harm monitor never counts it
+        # toward the 30-unit gate (15 Dec audit slice E).
+        informative = not (
+            w["eventId"] == wo["eventId"]
+            and w["market"] == wo["market"]
+            and w["outcome"] == wo["outcome"]
+            and w["specifier"] == wo["specifier"])
         rows.append({"date": str(date), "category": category,
                      "slot": slot, "status": "pending",
-                     "source": source, "with": w, "without": wo})
+                     "source": source, "informative": informative,
+                     "with": w, "without": wo})
     return rows, unpaired_with, unpaired_without
 
 
@@ -284,6 +294,7 @@ def settle_paired_rows(pending, lookup, scores_by_id):
             "date": row["date"], "category": row["category"],
             "slot": row["slot"], "status": "settled",
             "source": row.get("source") or "live",
+            "informative": row.get("informative", True),
             "with": dict(row["with"], result=w_res),
             "without": dict(row["without"], result=wo_res),
             "profit_with": round(w_profit, 6),

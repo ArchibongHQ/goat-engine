@@ -666,7 +666,14 @@ def reason_findings(verdicts):
                        % (tag, viol, v.get("market"),
                           v.get("outcome"), v.get("confidence"),
                           v.get("value_edge"), v.get("raw_edge")))
-                if viol in labels:
+                if coherence_gate is not None and viol in \
+                        coherence_gate.PROBABILITY_TRUTH_VIOLATIONS:
+                    # Phase 0 slice 1: one probability truth is
+                    # structural. A label cannot ship three
+                    # confidences, a raw-basis EV, or c_hat 0.
+                    out.append(("FAIL", msg + " [probability truth: "
+                                "board fails, label does not ship it]"))
+                elif viol in labels:
                     out.append(("WARN", msg + " [labelled, "
                                 "penalty-ranked: %s]"
                                 % ",".join(str(x) for x in labels)))
@@ -1048,7 +1055,150 @@ def _replacement_rank(v, c):
             c["value_edge"] or -999, c["confidence"] or 0)
 
 
-def assign_replacement(v, price_fn=None):
+def _pick_record(market, outcome, family, story, odds, confidence,
+                 ev_value, value_edge, arbitration_score, gate_labels):
+    return {"market": market, "outcome": outcome, "family": family,
+            "story": story, "odds": _num(odds),
+            "confidence": _num(confidence),
+            "ev_value": _num(ev_value), "value_edge": _num(value_edge),
+            "arbitration_score": _num(arbitration_score),
+            "gate_labels": list(gate_labels or []),
+            "clean": not gate_labels}
+
+
+def _runner_gate_labels(v, ru):
+    """Same gates as the first pick, judged on the runner-up's own
+    numbers. The runner-up is story-directed, so its probe carries
+    itself as the story pick; the verifier block (which judged the
+    first pick) does not transfer."""
+    probe = dict(v)
+    odds = _num(ru.get("odds"))
+    conf = _num(ru.get("confidence"))
+    implied = _num(ru.get("implied_prob"))
+    if implied is None and odds and odds > 1:
+        implied = round(100.0 / odds, 1)
+    value = _num(ru.get("value_edge"))
+    if value is None and conf is not None and implied is not None:
+        value = round(conf - implied, 1)
+    ev = _num(ru.get("ev_value"))
+    if ev is None and conf is not None and odds:
+        ev = round(conf / 100.0 * odds * 100.0 - 100.0, 1)
+    probe.update({
+        "verdict": "SELECTION", "market": ru.get("market"),
+        "outcome": ru.get("outcome"),
+        "market_family": ru.get("family") or ru.get("market_family"),
+        "specifier": ru.get("specifier") or "", "odds": odds,
+        "confidence": conf, "implied_prob": implied,
+        "value_edge": value, "ev_value": ev,
+        "raw_edge": _num(ru.get("raw_edge")),
+        "raw_prob": _num(ru.get("raw_prob")) or conf,
+        "story_pick": {"market": ru.get("market"),
+                       "outcome": ru.get("outcome"),
+                       "family": ru.get("family"),
+                       "story": ru.get("story")},
+        "story_exact_match": True, "story_disagrees": False,
+        "story_aligned_fallthrough": False})
+    probe.pop("goal_verifier", None)
+    labels = selection_violations(probe)
+    outcome = str(ru.get("outcome") or "")
+    if (ru.get("direction") == "under"
+            or outcome.strip().lower().startswith("under")
+            or "Or Under" in str(ru.get("market") or "")):
+        if "under_direction" not in labels:
+            labels.append("under_direction")
+    return labels, value, ev
+
+
+def stamp_two_picks(v):
+    """Slice 8: stamp the two-picks record on every fixture verdict.
+
+    First pick = the shipped selection; runner-up = the distinct
+    story-aligned second pick with confidence, odds and EV, judged
+    by the same gates (gate_labels, clean). why_first_won names the
+    arbitration gap when the shipped pick is the story first pick,
+    and says plainly when the gate assigned a fall-through instead.
+    The runner-up is never auto-promoted: promotion needs the first
+    market gone, a clean runner-up and a verified booking price
+    (assign_replacement). Idempotent; returns the record."""
+    if not isinstance(v, dict):
+        return None
+    sp = v.get("story_pick") or {}
+    ru = v.get("story_runner_up") or {}
+    first = None
+    if v.get("verdict") == "SELECTION" and v.get("market"):
+        exact = (v.get("market"), v.get("outcome")) == (
+            sp.get("market"), sp.get("outcome"))
+        first = _pick_record(
+            v.get("market"), v.get("outcome"), v.get("market_family"),
+            sp.get("story") if exact else None, v.get("odds"),
+            v.get("confidence"), v.get("ev_value"),
+            v.get("value_edge"),
+            sp.get("arbitration_score") if exact else None,
+            v.get("gate_labels") or [])
+        first["story_aligned"] = bool(
+            exact or v.get("story_aligned_fallthrough"))
+    runner = None
+    runner_reason = None
+    if not ru.get("market") or not ru.get("outcome"):
+        runner_reason = ("no distinct story-aligned runner-up was "
+                         "priced for this fixture")
+    elif first and (ru.get("market"), ru.get("outcome")) == (
+            first["market"], first["outcome"]):
+        runner_reason = ("runner-up is the same market and outcome "
+                         "as the first pick, so there is no second "
+                         "distinct pick")
+    else:
+        labels, value, ev = _runner_gate_labels(v, ru)
+        runner = _pick_record(
+            ru.get("market"), ru.get("outcome"),
+            ru.get("family") or ru.get("market_family"),
+            ru.get("story"), ru.get("odds"), ru.get("confidence"),
+            ev, value, ru.get("arbitration_score"), labels)
+        runner["story_aligned"] = True
+        runner["specifier"] = ru.get("specifier") or ""
+    if first is None:
+        why = ("No first pick shipped for this fixture (%s); the "
+               "runner-up is shown for the record and is never "
+               "auto-promoted." % (v.get("no_bet_reason_code")
+                                   or "no bet"))
+    elif runner is None:
+        why = "First pick stands alone: %s." % runner_reason
+    elif (first["arbitration_score"] is not None
+          and runner["arbitration_score"] is not None):
+        why = ("First pick won on story arbitration %.2f to %.2f "
+               "(confidence %s%% at %s, EV %s pts, against runner-up "
+               "%s%% at %s, EV %s pts); both are story-aligned and "
+               "the runner-up faced the same gates."
+               % (first["arbitration_score"],
+                  runner["arbitration_score"],
+                  _fmt(first["confidence"]), ("%.2f" % first["odds"] if first["odds"] else "unknown"),
+                  _fmt(first["ev_value"]),
+                  _fmt(runner["confidence"]), ("%.2f" % runner["odds"] if runner["odds"] else "unknown"),
+                  _fmt(runner["ev_value"])))
+    else:
+        why = ("First pick is the board selection after the gates; "
+               "the story runner-up (%s %s, confidence %s%% at %s, "
+               "EV %s pts) is the next story-aligned market and "
+               "faced the same gates."
+               % (runner["market"], runner["outcome"],
+                  _fmt(runner["confidence"]), ("%.2f" % runner["odds"] if runner["odds"] else "unknown"),
+                  _fmt(runner["ev_value"])))
+    prior = v.get("two_picks") or {}
+    record = {"first": first, "runner_up": runner,
+              "runner_up_reason": runner_reason,
+              "why_first_won": why, "auto_promote": False,
+              "promoted_runner_up": bool(
+                  prior.get("promoted_runner_up")),
+              "promotion_policy": (
+                  "never auto-promoted over a standing first pick; "
+                  "promotion only when the first market is gone, "
+                  "the runner-up is clean under the same gates, "
+                  "and its live booking price verifies")}
+    v["two_picks"] = record
+    return record
+
+
+def assign_replacement(v, price_fn=None, market_gone=False):
     """Assign the best story-aligned / penalty-ranked replacement
     market when the shipped market is gone (C-plus: every fixture
     with markets and data gets a market; a gone market is a pivot,
@@ -1056,11 +1206,34 @@ def assign_replacement(v, price_fn=None):
     pre-filtered). price_fn(c) -> (odds, implied|None) verifies the
     candidate against a fresh payload, or None when that market is
     also gone; without price_fn the recorded best_line price stands
-    (booking live-checks gone/buffer). Returns True when assigned."""
+    (booking live-checks gone/buffer). Returns True when assigned.
+
+    Slice 8 promotion guard: a standing first pick is never replaced
+    here. The story runner-up is auto-promoted only when the first
+    market is gone (market_gone), the runner-up is clean under the
+    same gates, and price_fn verifies its live booking price; in
+    every other case the runner-up candidate is excluded from the
+    replacement pool (other story-aligned markets still assign)."""
+    if v.get("verdict") == "SELECTION" and v.get("market") \
+            and not market_gone:
+        return False
+    stamp_two_picks(v)
+    _ru = (v.get("two_picks") or {}).get("runner_up") or {}
+    _ru_key = (_ru.get("market"), _ru.get("outcome"))
+    _promote_ok = bool(market_gone and price_fn is not None
+                       and _ru and _ru.get("clean"))
     cands = _best_line_candidates(v)
+    if _ru.get("market"):
+        cands = [c for c in cands
+                 if (c.get("market"), c.get("outcome")) != _ru_key
+                 or _promote_ok]
     if not cands:
         return False
     cands.sort(key=lambda c: _replacement_rank(v, c), reverse=True)
+    if _promote_ok:
+        cands.sort(key=lambda c: (c.get("market"),
+                                  c.get("outcome")) == _ru_key,
+                   reverse=True)
     gone = v.get("gated_original_pick") or {}
     if not gone.get("market") and v.get("market"):
         gone = {"market": v.get("market"),
@@ -1119,6 +1292,17 @@ def assign_replacement(v, price_fn=None):
                       "penalty-ranked replacement assigned, "
                       "never Under (C-plus)"}
         _label_selection(v, selection_violations(v))
+        _was_runner = (c.get("market"), c.get("outcome")) == _ru_key \
+            and bool(_ru.get("market"))
+        stamp_two_picks(v)
+        if _was_runner:
+            v["two_picks"]["promoted_runner_up"] = True
+            v["two_picks"]["why_first_won"] = (
+                "Runner-up promoted only because the first market "
+                "was gone, the runner-up was clean under the same "
+                "gates, and its live booking price verified at %s."
+                % ("%.2f" % v["odds"] if _num(v.get("odds"))
+                   else "unknown"))
         return True
     return False
 
@@ -1544,6 +1728,12 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
         # shadow tier. Neither changes a verdict or a threshold.
         report["root_causes"] = gate_shadow.annotate_root_causes(verdicts)
         report["shadow_tier"] = gate_shadow.annotate_shadow_tier(verdicts)
+    # Slice 8: every fixture leaves the gate with its two-picks
+    # record (first + story runner-up, or the reason there is no
+    # runner-up), stamped on the final shipped pick.
+    for v in verdicts:
+        if isinstance(v, dict):
+            stamp_two_picks(v)
     # F-351: count and named list always agree in the artefact.
     counts["fallthroughs"] = len(report["fallthroughs"])
     return report
@@ -1585,8 +1775,10 @@ def remaining_violations(verdicts):
                 # F-349: labelled board-only selections carry gate
                 # labels by design; only unlabelled/eligible
                 # violations remain blocking.
-                if violation in _labels:  # C-plus labelled = penalty only
-                    continue
+                if violation in _labels and not (
+                        coherence_gate is not None and violation in
+                        coherence_gate.PROBABILITY_TRUTH_VIOLATIONS):
+                    continue  # C-plus labelled = penalty only
                 out.append("%s: shipped selection violates %s"
                            % (tag, violation))
         elif v.get("verdict") == "NO_BET":

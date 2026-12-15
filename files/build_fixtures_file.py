@@ -717,6 +717,11 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
     if gv_txt:
         head.append("<div class='meta'>%s</div>" % esc(gv_txt))
     head.append("<p>%s</p>" % esc(sel))
+    # Slice 8: two picks per fixture (first + story runner-up with
+    # confidence, odds, EV and why the first won), rendered by the
+    # shared board helper so both files say the same thing.
+    if verdict and hasattr(br, "render_two_picks"):
+        head.append(br.render_two_picks(verdict))
 
     if event is None:
         head.append("<p><b>Acquisition record unavailable</b> — this "

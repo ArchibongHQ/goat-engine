@@ -328,6 +328,51 @@ def render_story_line(sv):
     return f"<p class='story-line'>{text}</p>"
 
 
+def render_two_picks(v):
+    """Slice 8 two-picks block for one fixture: first pick and the
+    story-aligned runner-up, each with confidence, odds and EV, why
+    the first won, and the runner-up gate state. Reads the stamped
+    verdict["two_picks"]; older verdicts without the stamp render
+    the honest no-record line instead of inventing a runner-up."""
+    tp = (v or {}).get("two_picks") if isinstance(v, dict) else None
+    if not isinstance(tp, dict):
+        return ("<p class='two-picks'>Two picks: not recorded for "
+                "this fixture on this board.</p>")
+
+    def _line(label, pick):
+        if not pick:
+            return "%s: none" % label
+        return ("%s: <b>%s %s</b> @ <b>%s</b> · confidence <b>%s%%</b>"
+                " · EV <b>%s pts</b>"
+                % (label, esc(pick.get("market") or "?"),
+                   esc(pick.get("outcome") or ""),
+                   fmt_odds(pick.get("odds")),
+                   ("%.1f" % pick["confidence"]
+                    if isinstance(pick.get("confidence"),
+                                  (int, float)) else "—"),
+                   fmt_edge(pick.get("ev_value"))))
+
+    parts = [_line("First pick", tp.get("first"))]
+    runner = tp.get("runner_up")
+    if runner:
+        gate = ("clean under the same gates" if runner.get("clean")
+                else "gate labels: %s" % ", ".join(
+                    runner.get("gate_labels") or ["labelled"]))
+        parts.append(_line("Runner-up (story-aligned)", runner)
+                     + " · " + esc(gate))
+    else:
+        parts.append("Runner-up: none (%s)"
+                     % esc(tp.get("runner_up_reason")
+                           or "no distinct runner-up priced"))
+    parts.append("Why the first pick won: %s"
+                 % esc(tp.get("why_first_won") or "not recorded"))
+    parts.append("Runner-up is never auto-promoted over a standing "
+                 "first pick; promotion only when the first market "
+                 "is gone, the runner-up is clean under the same "
+                 "gates, and its live booking price verifies.")
+    return "<p class='two-picks'>%s</p>" % " · ".join(parts)
+
+
 def kickoff_short(v):
     s = v.get("kickoff_wat", "")
     return s[11:16] if len(s) >= 16 else s
@@ -654,6 +699,10 @@ _LEG_FIELDS = (
     # Audit live (14 Dec 2026): lower-bound ranking input + ladder.
     "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
     "cal_rung", "cal_family_n", "cal_applied",
+    # Slice 6: direction + market-shrunk claim (mirror slip_builder).
+    "side", "favourite_side", "opposite_favourite", "plus_line",
+    "confidence_market_shrunk_pct", "calibration_effective_w",
+    "calibration_claim", "calibration_printed",
 )
 
 
@@ -1981,6 +2030,12 @@ def checklist_section():
                 "<p class=\"sub\">No checklist was generated for this run — run_checklist.py "
                 "must run after booking and before the report is built (plan §16).</p>\n")
     fp = data.get("board_fingerprint") or {}
+    if not fp:
+        return ("<h2 id=\"checklist\">Run checklist</h2>\n"
+                "<p class=\"sub\">This checklist carries no board "
+                "fingerprint, so it cannot be shown as describing "
+                "this board. Re-run run_checklist.py on the current "
+                "board before delivery.</p>\n")
     if fp:
         stale = None
         for key, fname in (("verdicts", "verdicts.json"), ("slips", "slips.json")):
@@ -2014,7 +2069,7 @@ def checklist_section():
         f"{esc(str(x.get('status', '?')))}</span></td>"
         f"<td>{esc(x.get('evidence') or '—')}</td></tr>"
         for i, x in enumerate(data.get("items", []), 1))
-    fp_note = "" if fp else " (fingerprint not recorded — this checklist predates the fingerprint check)"
+    fp_note = ""
     return (f"<h2 id=\"checklist\">Run checklist</h2>\n"
             f"<p class=\"sub\">The run's todo list, checked off as the work was done — "
             f"{s.get('PASS', 0)} pass, {s.get('FAIL', 0)} fail, {s.get('WARN', 0)} warn, "
@@ -2274,13 +2329,25 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                      f"\"No\" wins when at least one half has 2 or more goals.</p>")
         else:
             body += ("<p class='bh-rate'>Both Halves Under 1.5 — No: measured rate Not publicly available.</p>")
-    if _p2 is not None and v["verdict"] == "SELECTION":
-        _xg_label = _p2.xg_fallback_label(v)
-        if _xg_label:
-            body += (f"<p class='meta'><span class='badge flag'>"
-                     f"{esc(_xg_label)}</span></p>")
+    if v["verdict"] == "SELECTION":
+        # xG label on every pick (15 Dec 2026 audit Phase 1):
+        # stamped xg_label first, p2 fallback label second, plain
+        # fallback text last -- never a pick with no xG basis.
+        _xg_label = v.get("xg_label")
+        if not _xg_label and _p2 is not None:
+            _xg_label = _p2.xg_fallback_label(v)
+        if not _xg_label:
+            _kind = str(v.get("xg_kind") or "none").lower()
+            _xg_label = ("xG real (source %s)" % (
+                v.get("xg_source") or "Not publicly available")
+                if _kind == "real" else
+                "xG fallback: no engine xG input "
+                "(Not publicly available)")
+        body += (f"<p class='meta'><span class='badge flag'>"
+                 f"{esc(_xg_label)}</span></p>")
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
+    body += render_two_picks(v)
     body += render_goal_verifier(v)
     body += render_llm_check_line(v)
 
@@ -2616,6 +2683,13 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
                 _r.get("pivoted_unrecorded"),
                 _r["selfcheck_agree"], _r["selections"],
                 _r["selfcheck_contradicted"], esc(_r["label"])))
+        _sup_share = _r.get("evidence_supported_share")
+        parts.append(
+            "<p>Evidence audit SUPPORTED %s/%s (%s); counts %s.</p>" % (
+                _r.get("evidence_supported"), _r["selections"],
+                ("%.1f%%" % (100 * _sup_share))
+                if _sup_share is not None else "Not publicly available",
+                esc(str(_r.get("evidence_audit_counts") or {}))))
         parts.append("<p>%s</p>" % esc(xg_truth_line(verdicts)))
     if LAST_ELIGIBILITY_LINES:
         parts.append("<h3>Slip eligibility</h3><ul>" + "".join(
@@ -2692,7 +2766,7 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             cands = candidate_log.load_candidates(BASE)
             rows, extra = candidate_log.build_rows(
                 events, cands, verdicts, run_date)
-            problems = candidate_log.validate_rows(rows, events)
+            problems = candidate_log.validate_rows(rows, events, verdicts)
             summary = candidate_log.summarise(rows, extra)
             written = candidate_log.write_log(
                 rows, os.path.join(BASE, "candidate_log"), run_date)
@@ -3456,6 +3530,23 @@ def audit_live_section(run_dir=None, date=None):
                 "(doctrine gated)" % (
                     label, draw.get("n"), draw.get("logloss_gain_nats"),
                     clv.get("hierarchy_coverage"), ident.get("status")))
+    direction = rep.get("direction_caps") or {}
+    shrink = rep.get("calibration_shrink") or {}
+    if direction or shrink:
+        extra.append(
+            "direction caps: opposite-favourite %s/%s classifiable, "
+            "plus-line %s selections, caps opposite 50%% / plus-line "
+            "35%% / family 35%% printed and enforced per slip; "
+            "calibration shrink: %s selections stamped, w-hat %s "
+            "(n=%s over %s days), printed claim shrunk toward the "
+            "de-vigged market, no confidence above market claimed "
+            "while the w-hat CI includes 0, rung and family n "
+            "printed per selection"
+            % (direction.get("opposite"),
+               direction.get("classifiable"),
+               direction.get("plus_line"), shrink.get("stamped"),
+               shrink.get("w_hat"), shrink.get("n_primary"),
+               shrink.get("days_primary")))
     return (
         "<h2 id='audit-live'>Audit slices — live wiring, gated claims</h2>\n"
         "<p class='sub'>Lower-bound EV is a live ranking input "

@@ -467,6 +467,66 @@ def _r22_weights():
     return (0.40, 0.20, 0.15, 0.15, 0.10), False
 
 
+
+SNAPSHOT_WINDOW_SECONDS = 3600.0
+
+
+def snapshot_coherence_violations(vs):
+    """R32: one fresh odds snapshot prices the whole board.
+
+    15 Dec 2026 withheld replay: inventory prices stamped 21:02Z
+    were spliced with a refresh stamped 01:25Z, so slips priced
+    off two snapshots and the gate withheld the board. A board
+    fails when selection prices span more than the snapshot
+    window, when snapshot ids are mixed or partial, or when a
+    selection still needs its odds refresh (a priced board with
+    a pending refresh is incoherent by construction)."""
+    from datetime import datetime, timezone
+    problems = []
+    sels = [v for v in vs if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"]
+    pending = [v for v in sels if v.get("needs_odds_refresh")]
+    if pending:
+        problems.append(
+            "snapshot: %d selection(s) still need odds refresh; "
+            "reprice in one snapshot, then validate, before slips "
+            "or booking" % len(pending))
+    ids = {v.get("odds_snapshot_id") for v in sels
+           if v.get("odds_snapshot_id")}
+    if len(ids) > 1:
+        problems.append(
+            "snapshot: mixed odds snapshot ids %s; one fresh "
+            "snapshot must price the board" % sorted(ids))
+    elif ids and any(not v.get("odds_snapshot_id") for v in sels):
+        problems.append(
+            "snapshot: partial odds snapshot %s; every selection "
+            "must be repriced in the same snapshot"
+            % sorted(ids))
+    times = []
+    for v in sels:
+        checked = (v.get("odds_check") or {}).get("checked_at") \
+            if isinstance(v.get("odds_check"), dict) else None
+        if not checked:
+            continue
+        try:
+            times.append(datetime.fromisoformat(
+                str(checked).replace("Z", "+00:00")))
+        except ValueError:
+            continue
+    if len(times) > 1:
+        spread = (max(times) - min(times)).total_seconds()
+        if spread > SNAPSHOT_WINDOW_SECONDS:
+            problems.append(
+                "snapshot: selection odds span %.1f hours "
+                "(%s to %s), over the %.0f-minute snapshot window; "
+                "take one fresh odds snapshot, reprice every "
+                "selection, then validate"
+                % (spread / 3600.0, min(times).isoformat(),
+                   max(times).isoformat(),
+                   SNAPSHOT_WINDOW_SECONDS / 60.0))
+    return problems
+
+
 def main():
     args = sys.argv[1:]
     # Positional form: verdicts.json [slips.json] [events.json]; flag form:
@@ -678,6 +738,8 @@ def main():
                 warns.append(_msg + labelled_note(_v))
             else:
                 fail(_msg)
+    for _msg in snapshot_coherence_violations(vs):
+        fail("R32 " + _msg)
     # R29 snapshot BEFORE R27: board_gate.selection_violations stamps
     # story_disagrees truthfully onto the verdict as a side effect, so
     # reading story violations after R27 could never see
@@ -1073,6 +1135,24 @@ def main():
             fail("R31 slip_league_audit unavailable (%s: %s): "
                  "priority-first cannot be verified, do not book"
                  % (type(e).__name__, e))
+
+    # R32 D-42 hard gate (15 Dec 2026 audit Phase 1): a shipped
+    # SELECTION on a thin non-senior fixture FAILs the board, on
+    # every path (merge, early pass, backfill). merge_main converts
+    # these to NO_BET; this is the shipped-artefact proof.
+    try:
+        import goat_merge as _gm32
+        for _v in vs:
+            if isinstance(_v, dict) and \
+                    _gm32.d42_exclusion_code(_v, True):
+                fail("R32 D-42 hard gate: thin non-senior selection "
+                     "shipped: %s v %s (%s, Data %s < 40)"
+                     % (_v.get("home"), _v.get("away"),
+                        _v.get("level"),
+                        _gm32.d42_data_score(_v)))
+    except Exception as e:
+        fail("R32 D-42 check unavailable (%s: %s): do not book"
+             % (type(e).__name__, e))
 
     # D-19 (10 Dec 2026): calibration freeze — a real board may only be
     # booked from a calibration map frozen before the day's price scrape.

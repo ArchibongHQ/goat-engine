@@ -202,6 +202,10 @@ try:
     import leg_parity as _parity  # slice 2: themed/backfill parity
 except Exception:  # noqa: BLE001
     _parity = None
+try:
+    import direction_caps as _direction  # Slice 6: direction caps
+except Exception:  # noqa: BLE001 -- caps must never crash slips
+    _direction = None
 
 # Doctrine category context: rankers do not receive the category, so
 # build_slips sets this before each category build (lottery exempt
@@ -3734,6 +3738,62 @@ def _tier1_accumulate(ranked, build):
             "notes": acc_notes}
 
 
+def _apply_direction_caps(name, legs, alternatives, preserve_count,
+                          notes, run_dir=None):
+    """Slice 6 direction caps at slip build (printed, enforced).
+
+    Opposite-favourite <=50% of classifiable, plus-line <=35% and
+    any family <=35% of legs (themed family exempt, printed).
+    With/without pairs are recorded pending for harm settlement
+    when a run folder is known; identical/duplicate pairs are
+    excluded by the recorder and counted in the note. Fail-open:
+    a cap error leaves legs unchanged and says so on the slip."""
+    if _direction is None or not legs:
+        return legs
+    try:
+        before = list(legs)
+        exempt = _direction.THEMED_FAMILY_EXEMPT.get(name, set())
+        legs, record = _direction.apply_direction_caps(
+            legs, alternatives, preserve_count=preserve_count,
+            exempt_families=exempt)
+        notes.append(_direction.caps_note(name, record))
+        _run_dir = run_dir or os.environ.get("GOAT_RUN_DIR")
+        if not _run_dir:
+            _cwd = os.getcwd()
+            _base = os.path.basename(os.path.normpath(_cwd))
+            if (len(_base) == 10 and _base[4] == "-"
+                    and os.path.exists(os.path.join(
+                        _cwd, "verdicts.json"))):
+                _run_dir = _cwd
+        if _run_dir and (record.get("replaced")
+                         or record.get("dropped")):
+            _base = os.path.basename(os.path.normpath(_run_dir))
+            _date = (_base if len(_base) == 10 and _base[4] == "-"
+                     else None)
+            if _date is None:
+                from datetime import datetime as _dt
+                from zoneinfo import ZoneInfo as _ZI
+                _date = _dt.now(_ZI("Africa/Lagos")).strftime(
+                    "%Y-%m-%d")
+            _rec = _direction.record_direction_paired(
+                _run_dir, _date, name, legs, before)
+            if _rec:
+                notes.append(
+                    "direction caps harm paired recording: %d "
+                    "informative with/without pair(s) recorded to "
+                    "direction_caps_paired_pending.jsonl "
+                    "(%d identical, %d duplicate excluded; "
+                    "record-only, never booked)"
+                    % (_rec["paired"], _rec["identical_excluded"],
+                       _rec["duplicates_excluded"]))
+        return legs
+    except Exception as _exc:  # noqa: BLE001 caps never crash slips
+        notes.append("direction caps FAILED to apply (%r); legs "
+                     "unchanged, shares uncapped on this slip"
+                     % (_exc,))
+        return legs
+
+
 def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
                               run_dir=None):
     """P0-6 harm feed writer (record-only, fail-open, LOUD).
@@ -5008,6 +5068,42 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     "penalty tier; %d/%d legs negative-EV on own "
                     "numbers (w-hat=0, no edge claimed)"
                     % (_neg, len(legs)))
+        # Slice 6 direction caps (15 Dec audit): printed on every
+        # slip, enforced here with story-aligned alternatives from
+        # the eligible pool; quota/band slips preserve count and
+        # label UNMET. Carried Overnight is already booked.
+        if legs and not (name == "overnight" and any(
+                v.get("early_pass_done") for v in legs)):
+            notes = list(notes or [])
+            # Story-aligned alternatives first, then the rest of
+            # the eligible pool: restricting to story-aligned only
+            # starved small slips (6/87 eligible on 10 Dec) and
+            # dropped Top 5 to zero legs instead of replacing.
+            _pool = []
+            if _direction is not None and _build.get("kind") in (
+                    "top_n", "accumulate") and not _build.get(
+                    "pool_source"):
+                try:
+                    _pool = _filtered_pool(_cat, eligible, cfg)
+                except Exception:  # noqa: BLE001 -- cap never crashes
+                    _pool = []
+            _alts = sorted(
+                _pool,
+                key=lambda v: (
+                    0 if (_doctrine is not None
+                          and _doctrine.leg_story_aligned(v)) else 1,
+                    cplus_rank_key(v, name)))
+            _preserve_dc = bool(_build.get("quota")
+                                or _build.get("target")
+                                or _build.get("kind") in (
+                                    "first_reach",
+                                    "composite_first_reach")
+                                or name in (
+                                    _doctrine.LOTTERY_CATEGORIES
+                                    if _doctrine else ()))
+            legs = _one_leg_per_fixture(_apply_direction_caps(
+                name, legs, _alts, _preserve_dc, notes,
+                run_dir=run_dir))
         # Final clean-slip guard: doctrine swaps must not reintroduce
         # negative-lb_ev or excess-halves legs after the parity gate.
         if _parity is not None and name in _parity.CLEAN_CATEGORIES:
@@ -5285,6 +5381,57 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                                       + _note)
             if _renamed and _rnote:
                 _info["notes"].append(_rnote)
+    # Slice 6 final pass: halves guard / handicap cap swaps can
+    # reintroduce a direction-cap breach; re-apply and print.
+    if _direction is not None:
+        for _name, _info in out.items():
+            _legs = _info.get("legs") or []
+            if not _legs or (_name == "overnight" and any(
+                    v.get("early_pass_done") for v in _legs)):
+                continue
+            _cat = cats[_name]
+            _build = _cat.get("build") or {}
+            _pool = []
+            if _build.get("kind") in ("top_n", "accumulate") \
+                    and not _build.get("pool_source"):
+                try:
+                    _pool = _filtered_pool(_cat, eligible, cfg)
+                except Exception:  # noqa: BLE001 -- cap never crashes
+                    _pool = []
+            _alts = sorted(
+                (v for v in _pool
+                 if not _is_halves_leg(v)
+                 and not v.get("early_pass_done")),
+                key=lambda v: (
+                    0 if (_doctrine is not None
+                          and _doctrine.leg_story_aligned(v)) else 1,
+                    cplus_rank_key(v, _name)))
+            _preserve = bool(_build.get("quota")
+                             or _build.get("target")
+                             or _build.get("kind") in (
+                                 "first_reach",
+                                 "composite_first_reach")
+                             or _name in (
+                                 _doctrine.LOTTERY_CATEGORIES
+                                 if _doctrine else ()))
+            _notes = []
+            _new = _one_leg_per_fixture(_apply_direction_caps(
+                _name, _legs, _alts, _preserve, _notes,
+                run_dir=run_dir))
+            if [v.get("eventId") for v in _new] != \
+                    [v.get("eventId") for v in _legs]:
+                _info["legs"] = _new
+                _info["combined_odds"] = combined_odds(_new) \
+                    if _new else None
+                _disp, _renamed, _rnote = achieved_display_name(
+                    _name, _info["combined_odds"], cfg)
+                _info["display_name"] = _disp
+                _info["renamed"] = _renamed
+                _info["notes"].extend(
+                    "final pass after halves guard: " + _n
+                    for _n in _notes)
+                if _renamed and _rnote:
+                    _info["notes"].append(_rnote)
     # F-354: printed leg order is the category rank order, whatever
     # take/guard path assembled the slip (accumulate skips, guard
     # swaps and the overnight pool all disturbed it on 13 Dec).
@@ -5456,6 +5603,11 @@ LEG_FIELDS = (
     # rung ride on the leg so slip order is auditable from slips.json.
     "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
     "cal_rung", "cal_family_n", "cal_applied",
+    # Slice 6: direction classification + market-shrunk printed
+    # claim ride on the leg so caps/claims audit from slips.json.
+    "side", "favourite_side", "opposite_favourite", "plus_line",
+    "confidence_market_shrunk_pct", "calibration_effective_w",
+    "calibration_claim", "calibration_printed",
 )
 
 

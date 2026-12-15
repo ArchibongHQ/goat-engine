@@ -231,12 +231,28 @@ def choose_pick(pool, verdict, under_argmax, score_key="combined_score",
             "story_first": False, "pool_size": len(pool)}
     aligned = [c for c in pool if story_aligned(c, verdict)]
     if not aligned:
+        if not under_argmax:
+            # Argmax story only (15 Dec 2026 audit Phase 1): with
+            # no story-aligned candidate the argmax does not swap
+            # the story-assigned pick for a global-best market.
+            # The caller keeps the assigned pick, labelled.
+            return None, {
+                "selector": "story_first_no_aligned_candidate",
+                "story_first": True, "story_aligned_pool": 0,
+                "pool_size": len(pool),
+                "global_argmax_market": global_best.get("market"),
+                "global_argmax_outcome": global_best.get("outcome"),
+                "global_argmax_score": global_best.get(score_key),
+                "reason": "no story-aligned non-Under candidate; "
+                          "argmax story only, assigned pick stands"}
+        # Never-Under pivot: a supported non-Under landing must
+        # ship even with no story-aligned candidate, labelled.
         return global_best, {
             "selector": "story_first_fallthrough_global_argmax",
             "story_first": True, "story_aligned_pool": 0,
             "pool_size": len(pool),
             "reason": "no story-aligned non-Under candidate; "
-                      "global argmax fall-through, labelled"}
+                      "never-Under pivot fall-through, labelled"}
     best_aligned = max(aligned, key=lambda c: c[score_key])
     record = {"selector": "story_first_argmax_aligned",
               "story_first": True,
@@ -293,6 +309,15 @@ def _prob_pct(x):
     return min(0.999, v)
 
 
+def _c_hat_frac(leg):
+    """c_hat as a fraction, 0.0 included: a zero c_hat is a real
+    probability (Zaragoza), never a missing field to fall through."""
+    v = _num(leg.get("c_hat")) if isinstance(leg, dict) else None
+    if v is None or v < 0:
+        return None
+    return v / 100.0 if v > 1.0 else v
+
+
 def point_ev(leg):
     """Point EV per unit on the engine's own numbers, or None.
 
@@ -307,6 +332,13 @@ def point_ev(leg):
     odds = _num(leg.get("odds"))
     if odds is None or odds <= 1.0:
         return None
+    c_hat = _c_hat_frac(leg)
+    if c_hat is not None:
+        # One probability truth: rank on c_hat plus push split.
+        p_push = _prob_pct(leg.get("p_push_pct"))
+        if p_push is None:
+            p_push = _prob_pct(leg.get("p_push")) or 0.0
+        return c_hat * odds + p_push - 1.0
     p_win = _prob_pct(leg.get("p_win_pct"))
     if p_win is not None:
         p_push = _prob_pct(leg.get("p_push_pct")) or 0.0
@@ -334,7 +366,9 @@ def ev_lower_bound(leg):
     odds = _num(leg.get("odds"))
     if odds is None or odds <= 1.0:
         return None
-    p = _prob_pct(leg.get("confidence"))
+    p = _c_hat_frac(leg)
+    if p is None:
+        p = _prob_pct(leg.get("confidence"))
     if p is None:
         p = _prob_pct(leg.get("raw_prob"))
     if p is None:

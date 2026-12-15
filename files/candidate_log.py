@@ -104,6 +104,7 @@ def enumerate_offered(events):
                     "edge_comp": None, "combined": None,
                     "eligible": None, "in_set": None,
                     "priced": False, "selected": False, "offered": True,
+                    "story_candidate": False,
                     # Delta slice C: price timestamps, recorded so
                     # odds-age per candidate/pick can be measured.
                     # Record only — no stale-odds gate reads these.
@@ -190,7 +191,8 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
                 market_p=(round(float(c["imp"]), 6)
                           if c.get("imp") is not None else None),
                 market_p_method="candidate_imp",
-                selected=False, offered=False, **fields))
+                selected=False, offered=False,
+                story_candidate=False, **fields))
         else:
             target.update(fields)
     selected_keys = set()
@@ -200,11 +202,83 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
                                         v.get("market"),
                                         v.get("outcome")))
     for r in rows:
+        r.setdefault("story_candidate", False)
         if _cand_key(r["event_id"], r["market"], r["outcome"]) \
                 in selected_keys and r["offered"]:
             r["selected"] = True
             selected_keys.discard(
                 _cand_key(r["event_id"], r["market"], r["outcome"]))
+    # Story candidate log complete (15 Dec 2026 audit Phase 1):
+    # batch snapshots miss story candidates (the story pick is
+    # usually not its family's best line), so the selected row and
+    # the story row are completed from the verdict itself. Values
+    # are the verdict's own fields, never invented; a story pick
+    # with no offered row is appended offered=False so validation
+    # names it instead of silently dropping it.
+    def _find(key):
+        for r in rows:
+            if _cand_key(r["event_id"], r["market"],
+                         r["outcome"]) == key:
+                return r
+        return None
+
+    def _prob(v, *keys):
+        for k in keys:
+            x = v.get(k)
+            if isinstance(x, (int, float)) and not isinstance(x, bool):
+                return round(x / 100.0 if x > 1 else float(x), 6)
+        return None
+
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        eid = v.get("eventId")
+        sel_row = _find(_cand_key(eid, v.get("market"),
+                                  v.get("outcome")))
+        if sel_row is None:
+            sel_row = dict(
+                event_id=eid, market=v.get("market"), market_id=None,
+                specifier=v.get("specifier") or "",
+                outcome=v.get("outcome"), odds=v.get("odds"),
+                market_p=None, market_p_method="unavailable",
+                model_p=None, family=v.get("market_family"),
+                raw_edge_pts=None, value_edge_pts=None,
+                edge_comp=None, combined=None, eligible=None,
+                in_set=None, priced=False, selected=True,
+                offered=False, story_candidate=False)
+            rows.append(sel_row)
+        sel_row["selected"] = True
+        if sel_row.get("model_p") is None:
+            sel_row["model_p"] = _prob(v, "confidence", "raw_prob")
+        if sel_row.get("combined") is None:
+            sel_row["combined"] = v.get("combined_score")
+        if not sel_row.get("family"):
+            sel_row["family"] = v.get("market_family")
+        if sel_row.get("model_p") is not None:
+            sel_row["priced"] = True
+        sp = v.get("story_pick") or {}
+        if isinstance(sp, dict) and sp.get("market"):
+            story_row = _find(_cand_key(eid, sp.get("market"),
+                                        sp.get("outcome")))
+            if story_row is None:
+                story_row = dict(
+                    event_id=eid, market=sp.get("market"),
+                    market_id=None, specifier=sp.get("specifier") or "",
+                    outcome=sp.get("outcome"), odds=sp.get("odds"),
+                    market_p=None, market_p_method="unavailable",
+                    model_p=_prob(sp, "confidence", "prob",
+                                  "raw_prob"),
+                    family=sp.get("family") or sp.get("market_family"),
+                    raw_edge_pts=None, value_edge_pts=None,
+                    edge_comp=None,
+                    combined=sp.get("combined_score"),
+                    eligible=None, in_set=None, priced=False,
+                    selected=False, offered=False,
+                    story_candidate=True)
+                story_row["priced"] = \
+                    story_row["model_p"] is not None
+                rows.append(story_row)
+            story_row["story_candidate"] = True
     if run_date:
         for r in rows:
             r["run_date"] = run_date
@@ -225,9 +299,11 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
                   "odds_age": odds_age}
 
 
-def validate_rows(rows, events):
+def validate_rows(rows, events, verdicts=None):
     """Independent recount: offered rows must equal the offered
-    outcome count in events. Returns list of problems ([] = pass)."""
+    outcome count in events. With verdicts, also proves the story
+    candidate log complete: every SELECTION has a selected row and
+    every story pick a story_candidate row. Returns problems."""
     offered = 0
     for ev in events or []:
         for m in ((ev.get("odds") or {}).get("markets") or []):
@@ -247,6 +323,25 @@ def validate_rows(rows, events):
             problems.append("selected row not offered: %s %s %s"
                             % (r["event_id"], r["market"], r["outcome"]))
             break
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        eid = v.get("eventId")
+        if not any(r.get("selected") and r["event_id"] == eid
+                   and r["market"] == v.get("market")
+                   and r["outcome"] == v.get("outcome")
+                   for r in rows):
+            problems.append("selected candidate missing from log: "
+                            "%s %s %s" % (eid, v.get("market"),
+                                          v.get("outcome")))
+        sp = v.get("story_pick") or {}
+        if isinstance(sp, dict) and sp.get("market") and not any(
+                r.get("story_candidate") and r["event_id"] == eid
+                and r["market"] == sp.get("market")
+                and r["outcome"] == sp.get("outcome") for r in rows):
+            problems.append("story candidate missing from log: "
+                            "%s %s %s" % (eid, sp.get("market"),
+                                          sp.get("outcome")))
     return problems
 
 
@@ -260,6 +355,9 @@ def summarise(rows, extra=None):
             round(len(priced) / max(1, sum(1 for r in rows
                                            if r["offered"])), 4)),
         "selected_rows": sum(1 for r in rows if r["selected"]),
+        "selected_logged": sum(1 for r in rows if r["selected"]),
+        "story_candidates_logged": sum(
+            1 for r in rows if r.get("story_candidate")),
         "fixtures": len({r["event_id"] for r in rows}),
         "market_p_methods": {},
     }
@@ -406,7 +504,7 @@ if __name__ == "__main__":
         sys.exit("usage: candidate_log.py <run-dir> [--sample N] [--out DIR]")
     events, candidates, verdicts, run_date = load_run(args[0], sample)
     rows, extra = build_rows(events, candidates, verdicts, run_date)
-    problems = validate_rows(rows, events)
+    problems = validate_rows(rows, events, verdicts)
     summary = summarise(rows, extra)
     summary["run_date"] = run_date
     summary["validation"] = problems or "PASS rows == offered"

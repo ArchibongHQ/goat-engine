@@ -454,6 +454,25 @@ def xg_fresh_status(xj, xj_err, xg_date):
             f"xg_join_{xg_date}.json missing — the xG join never ran")
 
 
+
+def drop_rate_status(dropped, booked):
+    """Booking drop-rate gate (15 Dec audit): WARN over 10 percent
+    of attempted leg instances dropped, FAIL over 25 percent.
+    15 Dec dropped 85 of 218 attempted (39 percent) and shipped.
+    Under 10 attempted instances the rate is not meaningful, so
+    drops WARN only."""
+    attempted = (dropped or 0) + (booked or 0)
+    if not dropped:
+        return "PASS"
+    if attempted < 10:
+        return "WARN"
+    rate = dropped / attempted
+    if rate > 0.25:
+        return "FAIL"
+    if rate > 0.10:
+        return "WARN"
+    return "PASS"
+
 def drop_counts(unmatched):
     """(unique_tuples, instances, fixtures) for booking drops --
     the three numbers the 12 Dec delivery conflated (28 claimed;
@@ -1937,13 +1956,24 @@ def main():
                 f"drop counts do not reconcile: booking drop_summary "
                 f"says {_summary.get('instances')} instance(s), "
                 f"unmatched records {_inst}")
+        _booked_inst = sum(
+            (b.get("booked") or 0)
+            for b in (booking.get("slips", {}) or {}).values()
+            if isinstance(b, dict))
+        _drop_status = drop_rate_status(_inst, _booked_inst)
+        _attempted = _inst + _booked_inst
+        _rate_note = (
+            f"; drop rate {_inst}/{_attempted} = "
+            f"{100.0 * _inst / _attempted:.1f}% "
+            f"(WARN over 10%, FAIL over 25%)" if _attempted else "")
         set_("book-live",
-             "FAIL" if (bad_reasons or _reconcile_fail) else
+             "FAIL" if (bad_reasons or _reconcile_fail
+                        or _drop_status == "FAIL") else
              ("WARN" if unmatched else "PASS"),
              (_reconcile_fail + "; " if _reconcile_fail else "")
              + (f"{_inst} leg instance(s) dropped ({_uniq} unique "
                 f"tuple(s) / {_fix} fixture(s); {len(fallbacks)} "
-                f"market-id fallbacks used)"
+                f"market-id fallbacks used){_rate_note}"
                 if unmatched else
                 f"0 legs dropped; {len(fallbacks)} market-id fallbacks used"))
         set_("book-buffer", "PASS" if not bad_reasons else "FAIL",

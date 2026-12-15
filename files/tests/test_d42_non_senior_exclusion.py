@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""Tests for D-42 non-senior / no-story handling (10 Dec 2026),
-superseded by C-plus (F-350/F-351, 12 Dec 2026).
+"""Tests for D-42 non-senior handling (10 Dec 2026; hard gate
+restored 15 Dec 2026 board audit Phase 1, Slice 5).
 
-Originally a non-senior (youth, women, reserve) or story-less
-fixture was excluded (No bet) unless Data >= 40. Under C-plus
-thin/non-senior/no-story fixtures are analysed, assigned a story
-market, labelled and routed (non-senior slip routing, D-17) —
-never excluded. d42_exclusion_on() is therefore always False and
-d42_exclusion_code() always None, whatever the
-GOAT_D42_NON_SENIOR_EXCLUSION env flag says. The classifier and
-thin test (Data < 40) remain the label/routing basis and stay
-pinned here; apply_d42_exclusion remains only as the legacy
-NO_BET shape helper, unreachable through the flag.
+A non-senior (youth, women, reserve) fixture with thin data
+(Data < 40) gets no market: d42_exclusion_on() is always True and
+the env flag cannot disable it. Senior fixtures (thin or
+no-story) and rich/average non-senior fixtures stay analysed.
+Test change reason: the C-plus label-only reading shipped two
+thin non-senior picks on 15 Dec; the audit ordered D-42 hard.
 
 Run from the pipeline files dir:
   python3 -m unittest tests.test_d42_non_senior_exclusion -v
@@ -84,32 +80,26 @@ class TestD42Flag(unittest.TestCase):
         else:
             os.environ[FLAG] = self._saved
 
-    def test_flag_defaults_off(self):
+    def test_flag_defaults_on_hard(self):
         os.environ.pop(FLAG, None)
-        self.assertFalse(gm.d42_exclusion_on())
+        self.assertTrue(gm.d42_exclusion_on())
 
-    def test_flag_on_values_still_off_cplus(self):
-        # F-351: the env flag can no longer re-enable exclusion.
-        for val in ("1", "true", "yes", "True", " YES "):
+    def test_flag_values_cannot_disable_hard_gate(self):
+        for val in ("1", "true", "0", "false", "no", "off", ""):
             os.environ[FLAG] = val
-            self.assertFalse(gm.d42_exclusion_on(), val)
+            self.assertTrue(gm.d42_exclusion_on(), val)
 
-    def test_flag_off_values(self):
-        for val in ("0", "false", "no", ""):
-            os.environ[FLAG] = val
-            self.assertFalse(gm.d42_exclusion_on(), val)
-
-    def test_flag_off_excludes_nothing(self):
-        os.environ.pop(FLAG, None)
-        self.assertIsNone(gm.d42_exclusion_code(
-            _v(league="England U21 Premier League"), True))
+    def test_hard_gate_excludes_thin_non_senior_only(self):
+        os.environ[FLAG] = "0"
+        self.assertEqual(gm.d42_exclusion_code(
+            _v(league="England U21 Premier League"), True),
+            "d42_non_senior")
         self.assertIsNone(gm.d42_exclusion_code(_v(), False))
 
 
 class TestD42ExclusionCode(unittest.TestCase):
-    # F-351: exclusion_code is always None (analysed + labelled +
-    # routed, never excluded); each case also pins the classifier /
-    # thin basis that drives the label and non-senior routing.
+    # Hard gate: thin non-senior excluded; senior and rich kept.
+    # Each case also pins the classifier / thin basis.
     def setUp(self):
         self._saved = os.environ.get(FLAG)
         os.environ[FLAG] = "1"
@@ -120,9 +110,10 @@ class TestD42ExclusionCode(unittest.TestCase):
         else:
             os.environ[FLAG] = self._saved
 
-    def test_non_senior_thin_labelled_not_excluded(self):
+    def test_non_senior_thin_excluded_hard(self):
         v = _v(league="England U21 Premier League")
-        self.assertIsNone(gm.d42_exclusion_code(v, True))
+        self.assertEqual(gm.d42_exclusion_code(v, True),
+                         "d42_non_senior")
         self.assertEqual(gm.d42_classify(v)[0], "development")
         self.assertTrue(gm.d42_is_thin(v))
 
@@ -136,12 +127,12 @@ class TestD42ExclusionCode(unittest.TestCase):
         self.assertIsNone(gm.d42_exclusion_code(v, True))
 
     def test_boundary_data_39_thin_data_40_not(self):
-        # Thin boundary still drives labelling/routing; neither
-        # side is excluded under C-plus.
+        # Thin boundary: 39 excluded, 40 kept.
         v39 = _v(league="England U21 Premier League")
         v39["score_breakdown"] = {"data": 39.0, "total": 80.0}
         self.assertTrue(gm.d42_is_thin(v39))
-        self.assertIsNone(gm.d42_exclusion_code(v39, True))
+        self.assertEqual(gm.d42_exclusion_code(v39, True),
+                         "d42_non_senior")
         rich = _rich(league="England U21 Premier League")
         self.assertFalse(gm.d42_is_thin(rich))
         self.assertIsNone(gm.d42_exclusion_code(rich, True))
@@ -172,30 +163,34 @@ class TestD42ExclusionCode(unittest.TestCase):
     def test_thin_flag_without_breakdown_falls_back(self):
         # No numeric score, but the recorded thin_data flag says
         # Data < 40 — the fallback still marks it thin for
-        # labelling/routing; it is not excluded (F-351).
+        # labelling/routing and the hard gate.
         v = _v(league="England U21 Premier League",
                score_breakdown=None, thin_data=True)
         self.assertTrue(gm.d42_is_thin(v))
-        self.assertIsNone(gm.d42_exclusion_code(v, True))
+        self.assertEqual(gm.d42_exclusion_code(v, True),
+                         "d42_non_senior")
 
-    def test_women_club_thin_labelled_not_excluded(self):
+    def test_women_club_thin_excluded_hard(self):
         v = _v(league="England Women's Super League")
         self.assertEqual(gm.d42_classify(v)[0], "women_club")
         self.assertTrue(gm.d42_is_thin(v))
-        self.assertIsNone(gm.d42_exclusion_code(v, True))
+        self.assertEqual(gm.d42_exclusion_code(v, True),
+                         "d42_non_senior")
 
-    def test_women_senior_international_thin_not_excluded(self):
+    def test_women_senior_international_thin_excluded_hard(self):
         v = _v(league="Women's World Cup Qualification")
         self.assertEqual(gm.d42_classify(v)[0], "women_senior")
         self.assertTrue(gm.d42_is_thin(v))
-        self.assertIsNone(gm.d42_exclusion_code(v, True))
+        self.assertEqual(gm.d42_exclusion_code(v, True),
+                         "d42_non_senior")
 
-    def test_reserve_thin_labelled_not_excluded(self):
+    def test_reserve_thin_excluded_hard(self):
         v = _v(league="Spain Primera Division",
                home="Real Madrid Reserves", away="Barcelona")
         self.assertEqual(gm.d42_classify(v)[0], "development")
         self.assertTrue(gm.d42_is_thin(v))
-        self.assertIsNone(gm.d42_exclusion_code(v, True))
+        self.assertEqual(gm.d42_exclusion_code(v, True),
+                         "d42_non_senior")
 
     def test_level_field_is_not_the_classifier(self):
         # The 9 Dec board carries 6 fixtures with level "Senior"
@@ -206,14 +201,15 @@ class TestD42ExclusionCode(unittest.TestCase):
             v = _v(league=league, level="Senior")
             self.assertEqual(gm.d42_classify(v)[0], "development",
                              league)
-            self.assertIsNone(gm.d42_exclusion_code(v, True), league)
+            self.assertEqual(gm.d42_exclusion_code(v, True),
+                             "d42_non_senior", league)
 
-    def test_non_senior_and_no_story_still_not_excluded(self):
-        # Both label bases present; still analysed and assigned.
+    def test_non_senior_and_no_story_excluded_hard(self):
         v = _v(league="England U21 Premier League")
         self.assertEqual(gm.d42_classify(v)[0], "development")
         self.assertTrue(gm.d42_is_thin(v))
-        self.assertIsNone(gm.d42_exclusion_code(v, False))
+        self.assertEqual(gm.d42_exclusion_code(v, False),
+                         "d42_non_senior")
 
 
 class TestD42Apply(unittest.TestCase):

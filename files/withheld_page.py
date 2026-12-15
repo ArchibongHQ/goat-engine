@@ -135,13 +135,14 @@ def gate_failure_items(items):
     """The gate-failure set (Peter's WITHHELD policy, 1 Dec 2026): every
     blocking FAIL plus every blocking PENDING (a PENDING blocking item
     stops a --final run, so it withholds just like a FAIL). Blocking
-    items first, then by id. rep-deliver is EXCLUDED: it is PENDING by
+    items first, then by id. rep-deliver and wa-deliver PENDING are EXCLUDED: they are PENDING by
     design at checklist time (the checklist runs before delivery) and
     is exempt from the --final PENDING check — listing it would put a
     spurious failure on every WITHHELD page."""
     bad = [it for it in items
            if it.get("blocking")
-           and it.get("id") != "rep-deliver"
+           and not (it.get("id") in ("rep-deliver", "wa-deliver")
+                    and it.get("status") == "PENDING")
            and it.get("status") in ("FAIL", "PENDING")]
     bad.sort(key=lambda it: (it.get("status") != "FAIL",
                              str(it.get("id", ""))))

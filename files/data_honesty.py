@@ -70,10 +70,27 @@ def _pick_record(sp):
     # board_gate._aligned's family branch dead code on every live
     # verdict (reconcile runs before the gate), so fall-through
     # alignment silently narrowed to exact market or side only.
-    rec = {"market": sp.get("market"), "outcome": sp.get("outcome")}
-    for k in ("family", "market_family", "story", "line"):
+    rec = {"market": sp.get("market"),
+           "outcome": sp.get("outcome") or sp.get("outcome_label")}
+    # Slice 8: keep pick metrics (confidence/odds/EV/arbitration) so
+    # reconcile does not strip the two-picks record back to a name.
+    for k in ("family", "market_family", "story", "line", "specifier",
+              "odds", "confidence", "ev_value", "value_edge",
+              "raw_edge", "raw_prob", "implied_prob",
+              "arbitration_score", "direction", "story_aligned"):
         if sp.get(k) is not None:
             rec[k] = sp[k]
+    if rec.get("confidence") is None:
+        _adj = ((sp.get("score") or {}).get("confidence_adj"))
+        _base = _adj if _adj is not None else sp.get("final_p")
+        if isinstance(_base, (int, float)):
+            rec["confidence"] = round(float(_base) * 100.0, 1)
+    if rec.get("implied_prob") is None and isinstance(
+            sp.get("p_fair"), (int, float)):
+        rec["implied_prob"] = round(float(sp["p_fair"]) * 100.0, 1)
+    if rec.get("ev_value") is None and isinstance(
+            sp.get("ev"), (int, float)):
+        rec["ev_value"] = round(float(sp["ev"]) * 100.0, 1)
     if rec.get("market_family") and not rec.get("family"):
         rec["family"] = rec["market_family"]
     return rec
@@ -309,7 +326,18 @@ def board_rates(verdicts):
     agree = sum(1 for o in outcomes if o in ("AGREE", "AGREED", "SUPPORTED"))
     contradicted = sum(1 for o in outcomes if o == "CONTRADICTED")
     n = rates["selections"]
+    audit_counts = {}
+    for v in sels:
+        ea = ((v.get("goal_verifier") or {}).get("evidence_audit")
+              or {})
+        verdict = ea.get("verdict") or "UNVERIFIABLE"
+        audit_counts[verdict] = audit_counts.get(verdict, 0) + 1
+    supported = audit_counts.get("SUPPORTED", 0)
     rates.update({
+        "evidence_supported": supported,
+        "evidence_supported_share": (round(supported / n, 4)
+                                     if n else None),
+        "evidence_audit_counts": audit_counts,
         "selfcheck_agree": agree,
         "selfcheck_agree_rate": round(agree / n, 4) if n else None,
         "selfcheck_contradicted": contradicted,

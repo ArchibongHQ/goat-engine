@@ -258,6 +258,8 @@ class TestTwentyThousand(unittest.TestCase):
             # Doctrine EV ranking: confidence falls with index so
             # lower-bound-EV order = edge order = index order.
             v["confidence"] = 90.0 - i * 0.5 if i < 40 else 55.0
+            v["c_hat"] = v["confidence"]
+            v.pop("lb_ev", None)
             v["raw_prob"] = v["confidence"]
             vs.append(v)
         # tune odds so target is first reached at leg 40
